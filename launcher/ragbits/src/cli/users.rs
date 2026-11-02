@@ -166,6 +166,7 @@ mod tests {
                 subject: subject.into(),
                 display_name: subject.into(),
                 role: role.into(),
+                role_source: None,
                 overrides: vec![],
                 identities: vec![],
                 disabled: false,

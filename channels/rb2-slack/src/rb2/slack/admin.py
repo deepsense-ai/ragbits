@@ -56,7 +56,13 @@ from rb2.ext.identity import SERVICE_ACCOUNT, LinkRefused, ServiceAccount
 from .account_link import CONNECTION_ID as SLACK_CONNECTION_ID
 from .client import SlackClient
 from .config import SERVICE_ACCOUNT_NAME, NewLocation, SlackSettings, default_service_account_for
-from .locations import LOCATION_PROVIDER, SHARED_CHANNEL_TYPES, location_subject, read_conversation
+from .locations import (
+    LOCATION_PROVIDER,
+    MANUAL_ORIGIN_SOURCE,
+    SHARED_CHANNEL_TYPES,
+    location_subject,
+    read_conversation,
+)
 from .operator_requests import OperatorAsks, location_enabled
 from .store import Location, LocationRequest, ThreadStore, now_utc
 
@@ -371,6 +377,7 @@ class LocationAdministration:
                 tenant_key=self.settings.tenant,
                 service_account=service_account,
                 roles=[role] if role else [],
+                origin_source=MANUAL_ORIGIN_SOURCE,
             )
         except LinkRefused as refused:
             raise ChannelActionRefused(str(refused)) from refused

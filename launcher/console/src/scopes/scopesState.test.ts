@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
     assignmentError,
-    describeAssignment,
     mappingSource,
     permissionsUrl,
     relayReason,
@@ -50,13 +49,6 @@ describe('assignmentError', () => {
         expect(assignmentError(['a'], ['b'])).toBeNull()
         expect(assignmentError([], [])).toBeNull()
         expect(assignmentError(['a', 'b'], ['b'])).toContain('b')
-    })
-})
-
-describe('describeAssignment', () => {
-    it('reads as one line', () => {
-        expect(describeAssignment({ user_id: 'u', grants: ['a'], denies: ['b'] })).toBe('grants a · denies b')
-        expect(describeAssignment({ user_id: 'u', grants: [], denies: [] })).toBe('nothing assigned')
     })
 })
 

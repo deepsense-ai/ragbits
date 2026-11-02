@@ -21,6 +21,8 @@ What lives here is the **shape** the extensions meet in, and nothing else:
   the source's own pages reads and edits for one account: its direct grants and direct denies, each
   kept apart from the other and from what the account's roles confer, and the role names the source
   knows. A shared location's access in the console (ADR 0198) is the caller.
+- :class:`AccountAuthority` and :func:`apply_account_authority` — what Ragbits records about a
+  person's account and the step that holds every identity walk to it (ADR 0222).
 
 It exists because ADR 0074 deferred exactly this and ADR 0103 built the half it was waiting for.
 A connection knows it is gated and a skill knows it is restricted, but neither may import the
@@ -39,12 +41,14 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from rb2.db import Database
 
+    from .identity import IdentityOutcome
     from .principal import Principal
 
 logger = logging.getLogger("serve")
@@ -52,6 +56,8 @@ logger = logging.getLogger("serve")
 __all__ = [
     "SCOPE_ID_MAX_CHARS",
     "SCOPE_ID_PATTERN",
+    "AccountAccess",
+    "AccountAuthority",
     "DirectScopes",
     "ScopeAdministration",
     "ScopeExplanation",
@@ -59,6 +65,7 @@ __all__ = [
     "ScopeProvenance",
     "ScopeSource",
     "TURN_SLOT",
+    "apply_account_authority",
     "grant_user_scopes",
     "held_scopes",
     "resolve_scopes",
@@ -134,6 +141,92 @@ class ScopeGrants(Protocol):
         direct grant or deny recorded before. Raises ``ValueError`` for a scope the source does not
         know."""
         ...
+
+
+@dataclass(frozen=True)
+class AccountAccess:
+    """What one person's account is allowed to be in a project, as Ragbits records it (ADR 0222): the
+    roles assigned to it, whether it is disabled, and until when it stands. ``provisioned`` false is
+    "nothing recorded": the identity contributor's own roles still apply and the rest is defaults.
+    ``source`` says who wrote the row (``console``, or what an application's provisioning named)."""
+
+    roles: tuple[str, ...] = ()
+    disabled: bool = False
+    provisioned: bool = False
+    expires_at: str | None = None
+    source: str | None = None
+
+    def expired(self, now: datetime | None = None) -> bool:
+        """Whether ``expires_at`` has passed. Evaluated, never swept; an unreadable stamp counts as
+        passed, because the row is the authority and a row nobody can read admits nobody."""
+        if self.expires_at is None:
+            return False
+        try:
+            at = datetime.fromisoformat(self.expires_at)
+        except ValueError:
+            return True
+        at = at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
+        return at <= (now or datetime.now(timezone.utc))
+
+    def active(self, now: datetime | None = None) -> bool:
+        """Whether this row admits its account right now."""
+        return not self.disabled and not self.expired(now)
+
+
+@runtime_checkable
+class AccountAuthority(Protocol):
+    """A scope source that also records who an account *is* to the project (ADR 0222) — optional.
+
+    The one store every path reads: a browser, an MCP bearer, a Slack message, a scheduled run. All
+    of them run in the project with no launcher in the path, so the record lives in the project's
+    database and is read uncached on every admission; a console edit is in force on the next one.
+    """
+
+    async def account_access(self, tenant_key: str, user_id: str, db: Database) -> AccountAccess:
+        """The account's recorded access, ``provisioned`` false when there is none."""
+        ...
+
+    async def provision_account(
+        self, tenant_key: str, user_id: str, roles: Sequence[str], source: str, db: Database
+    ) -> AccountAccess:
+        """Record ``roles`` for an account that has no record, atomically, and answer what is recorded
+        after. An account that has one is answered exactly as it is: an operator's decision is never
+        overwritten by provisioning. ``ValueError`` for a malformed role, with nothing written."""
+        ...
+
+
+async def apply_account_authority(source: Any, outcome: IdentityOutcome, db: Database) -> IdentityOutcome:
+    """Hold a resolved person to what Ragbits records about them (ADR 0222) — the last step of every
+    identity walk, whoever contributed the identity.
+
+    No record leaves the outcome as the contributor decided it, which is what keeps an application
+    that never provisioned anything working as before. A disabled or expired record refuses; a live
+    one's roles replace the principal's. A read that fails refuses too: the record is the authority,
+    so an answer without it would be a guess. A service account's roles and disabled bit are its
+    identity contributor's, read per message already (ADR 0220), and the no-auth principal has no
+    account to record.
+    """
+    from .identity import Rejected, Resolved  # `principal` reaches this module first
+
+    if not isinstance(outcome, Resolved) or not isinstance(source, AccountAuthority):
+        return outcome
+    principal = outcome.principal
+    if principal.anonymous or principal.is_service_account:
+        return outcome
+    try:
+        access = await source.account_access(principal.tenant_key, principal.user_id, db)
+    except Exception:
+        logger.exception("could not read the account's recorded access — refusing it")
+        return Rejected("Could not verify your access right now — please retry.", status_code=503)
+    if not access.provisioned:
+        return outcome
+    if not access.active():
+        return Rejected("User access is disabled", status_code=403)
+    roles = list(access.roles)
+    # What the contributor copied into `groups` from the roles it believed goes with them: a role an
+    # operator took away must not linger where an agent reads roles from.
+    groups = sorted((set(principal.groups) - set(principal.roles)) | set(roles))
+    return Resolved(replace(principal, roles=roles, groups=groups))
 
 
 @dataclass(frozen=True)

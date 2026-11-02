@@ -238,6 +238,8 @@ async def test_the_directory_answers_a_stated_shape_not_the_stored_row(db, store
         "email_verified",
         # A person or a shared location's own account (ADR 0197) — stated, like every other field.
         "kind",
+        "origin",
+        "origin_source",
     }
     users, _ = await store.list_users()
     listed = next(user for user in users if user["user_id"] == account)

@@ -62,6 +62,32 @@ the identity contributor (`ServiceAccounts`) as a `kind: "service_account"` acco
 _Avoid_: bot user, shared identity (bare), channel principal, place. Not the Google key
 a project's code may also call a service account.
 
+**Account origin**:
+How a service account came to exist, recorded with it (ADR 0223): `automatic` when a policy created it,
+`manual` when an operator did, `unknown` for one from before the record. `origin_source` names what
+created it. Reusing an account never changes it, and nothing infers it from a name or an id. A person
+has none.
+_Avoid_: bot flag, auto account (bare), source (bare)
+
+**Account inventory**:
+The optional seam by which an identity contributor lists every account of a tenant with its stored
+`kind` (`AccountInventory`, ADR 0223): what the console's lists and filters read. Not the *user
+directory*, which names people for other features.
+_Avoid_: user list, directory (bare)
+
+**Account access**:
+The project's one record of a person (`permissions/account_access`, ADR 0222): their assigned roles, a
+disabled bit and an expiry, read uncached on every path. A row holds an account to it, whoever
+contributed the identity; an account with none keeps what its contributor gave it. Written by the
+console, and once by an application's provisioning, which never overwrites a row.
+_Avoid_: role store, permissions row, user record
+
+**Project account link**:
+The launcher's record that a project's account id and a launcher subject are one person
+(`admin/project_accounts`, ADR 0222), written at sign-in. Not an *account link*, which adds a linked
+identity to an account.
+_Avoid_: account mapping, identity link
+
 **Location**:
 A shared space in a channel's medium — a Slack channel, private channel or group DM — that an
 administrator enabled and assigned to one *service account*, which is who its turns run as (ADR 0220).
@@ -216,7 +242,9 @@ _Avoid_: creator, author (a turn's author may be a grantee), admin
 **Role**:
 An agent-local label *this project's administrator* assigns to a user, carried on its own as
 `Principal.roles` / `UserContext.roles` and written by nothing but the project's own access
-directory ([ADR 0073](../docs/adr/0073-a-role-is-administrator-assigned-and-separate-from-a-group.md)).
+directory and the person's *account access*
+([ADR 0073](../docs/adr/0073-a-role-is-administrator-assigned-and-separate-from-a-group.md),
+[ADR 0222](../docs/adr/0222-a-person-is-one-account-and-the-console-is-the-authority-for-what-it-may-do.md)).
 Still agent vocabulary — ragbits ascribes no meaning to any particular role — but a name no identity
 provider can put there, which is what makes it safe to map to *scopes*. What a gate compares is the
 scope, never the role name. Analytics' *role* (a fact row's `main` / `additional` / `seen_only`) is a
@@ -297,7 +325,8 @@ A person who can sign in to the launcher's console — subject (an address, save
 credential — provisioned in the console or created through the single-use installation-owner setup link, and signable-in by password or by
 any configured provider that verifies the address (ADR 0069). With shared browser authentication (ADR 0144), the application and console use one launcher
 session. Ordinary application accounts can be registered by verified OIDC login but receive no
-console role. Python can map the launcher identity to an existing application account ID.
+console role. A person is one row in the console whichever planes they exist on, joined by a
+*project account link* (ADR 0222).
 The `Console` prefix is what keeps this apart from an agent's user: it is never bare. This names
 the *person*; the row they are stored as is an **Account** on the console plane, which is the
 word the storage records use.
@@ -315,7 +344,9 @@ _Avoid_: IdP (that is the upstream service), admin auth plugin, OAuth provider (
 A named set of console permissions an operator builds in the console and assigns to console users
 — a row in `admin/roles`, not a fixed tier. `viewer`, `manager` and `admin` are seeded with the
 permissions the three retired tiers granted, and are ordinary rows afterwards. The one role ragbits
-itself compares; an agent's *role* stays agent vocabulary, and the two never cross.
+itself compares; an agent's *role* stays agent vocabulary, and the two never cross. An account may
+hold none. `Account.role_source` records who decided it: an application's login hook may provision it
+once, and after that the console decides (ADR 0222).
 _Avoid_: role (bare, in launcher prose), permission (a role holds permissions, it is not one),
 tier, launcher role, access level
 

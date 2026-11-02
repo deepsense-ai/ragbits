@@ -236,6 +236,34 @@
     }
 }
 
+/* The message a host opened the conversation at (a search hit, `data-revealed` set for a moment by
+   the widget): tinted, then fading out, so the eye finds it among the turns around it. Like the
+   outline below it takes no room. */
+.agui-row[data-revealed]:not(.agui-row-user) > .agui-row-body,
+.agui-row-user[data-revealed] .agui-user {
+    border-radius: var(--agui-radius, 0.375rem);
+    animation: agui-revealed 2s ease-out;
+}
+@keyframes agui-revealed {
+    0%,
+    40% {
+        background: var(--agui-accent-soft);
+        box-shadow: 0 0 0 0.375rem var(--agui-accent-soft);
+    }
+    100% {
+        background: transparent;
+        box-shadow: 0 0 0 0.375rem transparent;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-row[data-revealed]:not(.agui-row-user) > .agui-row-body,
+    .agui-row-user[data-revealed] .agui-user {
+        animation: none;
+        outline: 2px solid var(--agui-accent-soft);
+        outline-offset: 0.375rem;
+    }
+}
+
 /* The whole turn is the target: a click anywhere in the question or the run that answers it toggles
    it (ConversationView's handler), and a selectable turn's two rows carry `data-turn` to say so.
    Hovering either half outlines both: the run follows its user row, `:has` lights the row from its

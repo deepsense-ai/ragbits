@@ -1,6 +1,7 @@
 //! The launcher supervises one configured project and serves its operator console.
 
 mod admin;
+mod admin_access;
 mod admin_accounts;
 mod admin_annotations;
 mod admin_auth;

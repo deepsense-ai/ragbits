@@ -22,7 +22,7 @@ function ctxWith(slots: Partial<ChatPluginUiContext['slots']>): ChatPluginUiCont
     return {
         apiUrl: 'http://api.test',
         variant: 'full',
-        store: {} as ChatPluginUiContext['store'],
+        store: { getState: () => ({ conversation: { threadId: null } }) } as unknown as ChatPluginUiContext['store'],
         uiConfig: {} as ChatPluginUiContext['uiConfig'],
         featureConfig: { enabled: true, conversation_limit: 50 },
         readOnly: false,
@@ -88,6 +88,28 @@ describe('search plugin placement', () => {
         expect(await screen.findByText('Report on Warsaw')).toBeInTheDocument()
         expect(screen.getByText('Plain chat')).toBeInTheDocument()
         expect(screen.queryByText('Hidden Warsaw')).toBeNull()
+    })
+
+    it('offers titles from the widget listing, which carries the titles the sidebar shows', async () => {
+        const listConversations = vi.fn(async () => ({
+            conversations: [
+                {
+                    conversationId: 'c1',
+                    title: 'Kept title from this browser',
+                    sdk: null,
+                    status: null,
+                    createdAt: null,
+                    updatedAt: null,
+                    owned: true,
+                    sharedBy: null,
+                },
+            ],
+            sections: [],
+        }))
+        render(<Ui ctx={{ ...ctxWith({}), listConversations } as ChatPluginUiContext} />)
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+        expect(await screen.findByText('Kept title from this browser')).toBeInTheDocument()
+        expect(fetch).not.toHaveBeenCalled()
     })
 
     it('renders nothing while the feature is off', () => {

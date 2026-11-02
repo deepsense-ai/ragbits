@@ -183,6 +183,18 @@ def test_no_console_role_rule_means_no_opinion(_clean_env, db_conn, launcher):
     assert profile["console_role"] == ""
 
 
+def test_the_hook_reports_the_id_the_applications_principals_carry(_clean_env, db_conn, launcher):
+    """What the launcher links its account to (ADR 0222): the application's key where it keeps its
+    own, the auth store's otherwise."""
+    with _client(db_conn, providers=[_google()]) as client:
+        profile = client.post(HOOK_PATH, json=_login(), headers=launcher.headers(HOOK_SCOPE)).json()
+    assert profile["account_id"] == profile["user_id"]
+
+    with _client(db_conn, providers=[_google()], account_id=lambda user: f"google_{user.subject}") as client:
+        profile = client.post(HOOK_PATH, json=_login(), headers=launcher.headers(HOOK_SCOPE)).json()
+    assert profile["account_id"].startswith("google_") and profile["account_id"] != profile["user_id"]
+
+
 def test_behind_the_launcher_the_config_names_the_launchers_providers(_clean_env, db_conn, monkeypatch):
     monkeypatch.setenv("RAGBITS_AUTH_PROVIDERS", json.dumps([{"name": "google", "display_name": "Google"}]))
     with _client(db_conn, providers=[_google()]) as client:

@@ -88,14 +88,6 @@ export function assignmentError(grants: string[], denies: string[]): string | nu
     return `A scope cannot be both granted and denied: ${both.join(', ')}.`
 }
 
-/** How a row summarises an assignment: "grants a, b · denies c". */
-export function describeAssignment(assignment: UserAssignment): string {
-    const parts: string[] = []
-    if (assignment.grants.length) parts.push(`grants ${assignment.grants.join(', ')}`)
-    if (assignment.denies.length) parts.push(`denies ${assignment.denies.join(', ')}`)
-    return parts.join(' · ') || 'nothing assigned'
-}
-
 /** What the relay's refusal means to an operator. The project's own reason (an unknown scope, an
  *  undeclared tenant) is the most useful text there is; the relay's statuses need translating. */
 export function relayReason(status: number, detail: string): string {

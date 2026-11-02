@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PROJECT_SCOPES_MANAGE, PROJECT_SCOPES_READ, type Permissions } from '../permissions'
-import { ScopesPanel } from './ScopesPanel'
+import { AccountScopes, ScopesPanel } from './ScopesPanel'
 import type { RoleMapping, Scope, UserAssignment } from './scopesState'
 
 const permissions = (...ids: string[]): Permissions => ({
@@ -102,7 +102,6 @@ describe('ScopesPanel', () => {
 
         page(permissions(PROJECT_SCOPES_READ, PROJECT_SCOPES_MANAGE))
         await screen.findByRole('form', { name: 'Map a role' })
-        await screen.findByRole('form', { name: 'Assign scopes to a user' })
     })
 
     it('maps a role to picked scopes and shows the project’s reason when refused', async () => {
@@ -129,21 +128,22 @@ describe('ScopesPanel', () => {
         await waitFor(() => expect(within(listing).queryByText('manager')).toBeNull())
     })
 
-    it('keeps a scope out of both lists of one user assignment', async () => {
+    it('leaves one person\'s exceptions to their row under Users', async () => {
         page(permissions(PROJECT_SCOPES_READ, PROJECT_SCOPES_MANAGE))
-        const form = await screen.findByRole('form', { name: 'Assign scopes to a user' })
-        fireEvent.change(within(form).getByLabelText('USER ID'), { target: { value: 'bob' } })
+        await screen.findByRole('list', { name: 'Role mappings' })
+        expect(screen.queryByRole('form', { name: 'Assign scopes to a user' })).toBeNull()
+    })
+
+    it('keeps a scope out of both lists of one account', async () => {
+        render(<AccountScopes project="travel" tenant="acme" userId="bob" mayEdit onSaved={() => {}} />)
+        const form = await screen.findByRole('form', { name: 'Direct scopes for bob' })
         const [grant, deny] = within(form).getAllByLabelText(/reports:read/)
         fireEvent.click(grant)
         expect(deny).toBeDisabled()
-        fireEvent.click(within(form).getByRole('button', { name: 'Save assignment' }))
-
+        fireEvent.click(within(form).getByRole('button', { name: 'Save scopes' }))
         await waitFor(() => expect(sent.find((call) => call.method === 'PUT')?.body).toEqual({
             user_id: 'bob', grants: ['reports:read'], denies: [],
         }))
-        const listing = await screen.findByRole('list', { name: 'User assignments' })
-        await within(listing).findByText('bob')
-        expect(within(listing).getByText('grants reports:read')).toBeInTheDocument()
     })
 
     it('offers a tenant picker only when the application declared more than one', async () => {

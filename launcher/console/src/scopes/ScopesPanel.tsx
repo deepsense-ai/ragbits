@@ -1,6 +1,6 @@
 /**
- * One project's scopes and permissions: what each project role confers and which users hold a
- * scope directly (ADR 0107). A section of the User access page, not a page of its own (ADR 0221).
+ * One project's scopes and permissions: what each project role confers, on Roles & permissions, and
+ * one account's direct grants and denies, on its row under Users (ADR 0107, ADR 0222).
  *
  * Moved here from the chat widget's header (the `permissions` plugin's panel). The page owns
  * wiring and state only. What a scope *means* is the application's; what the rule is (roles ∪
@@ -25,7 +25,6 @@ import {
     type TenantsPayload,
     type UserAssignment,
     assignmentError,
-    describeAssignment,
     mappingSource,
     permissionsUrl,
     relayReason,
@@ -194,111 +193,72 @@ function RoleMappings({ project, tenant, catalog, mayEdit }: {
 }
 
 /** Every direct assignment, and the form that replaces one. */
-function UserAssignments({ project, tenant, catalog, mayEdit }: {
+/**
+ * One account's direct grants and denies, on its row in the Access list (ADR 0222). Keyed by the id
+ * the account's principals carry, so what is edited here is what the evaluator reads.
+ */
+export function AccountScopes({ project, tenant, userId, mayEdit, onSaved }: {
     project: string
     tenant: string | undefined
-    catalog: Scope[]
+    userId: string
     mayEdit: boolean
+    onSaved: () => void
 }) {
-    const [assignments, setAssignments] = useState<UserAssignment[] | null>(null)
-    const [userId, setUserId] = useState('')
+    const [catalog, setCatalog] = useState<Scope[] | null>(null)
     const [grants, setGrants] = useState<string[]>([])
     const [denies, setDenies] = useState<string[]>([])
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
 
-    const reload = useCallback(async () => {
-        const payload = await send<{ users: UserAssignment[] }>(permissionsUrl(project, 'users', { tenant }))
-        setAssignments(payload.users)
-    }, [project, tenant])
-
     useEffect(() => {
-        reload().catch((cause) => setError(reason(cause, "Couldn't load the user assignments.")))
-    }, [reload])
-
-    const edit = (assignment: UserAssignment) => {
-        setUserId(assignment.user_id)
-        setGrants(assignment.grants)
-        setDenies(assignment.denies)
-        setError(null)
-    }
-
-    const lookup = async () => {
-        const id = userId.trim()
-        if (!id || busy) return
-        try {
-            const payload = await send<{ users: UserAssignment[] }>(permissionsUrl(project, 'users', { tenant, user_id: id }))
-            edit(payload.users[0] ?? { user_id: id, grants: [], denies: [] })
-        } catch (cause) {
-            setError(reason(cause, "Couldn't read that user's assignment."))
-        }
-    }
+        let cancelled = false
+        Promise.all([
+            send<{ scopes: Scope[] }>(permissionsUrl(project, 'scopes', { tenant })),
+            send<{ users: UserAssignment[] }>(permissionsUrl(project, 'users', { tenant, user_id: userId })),
+        ])
+            .then(([scopes, assigned]) => {
+                if (cancelled) return
+                setCatalog(scopes.scopes)
+                setGrants(assigned.users[0]?.grants ?? [])
+                setDenies(assigned.users[0]?.denies ?? [])
+            })
+            .catch((cause) => { if (!cancelled) setError(reason(cause, "Couldn't read this account's scopes.")) })
+        return () => { cancelled = true }
+    }, [project, tenant, userId])
 
     const invalid = assignmentError(grants, denies)
-
     const save = async (event: FormEvent) => {
         event.preventDefault()
-        const id = userId.trim()
-        if (!id || busy || invalid) return
+        if (busy || invalid) return
         setBusy(true)
         setError(null)
         try {
             await send(permissionsUrl(project, 'users', { tenant }), {
                 method: 'PUT',
-                body: JSON.stringify({ user_id: id, grants, denies }),
+                body: JSON.stringify({ user_id: userId, grants, denies }),
             })
-            await reload()
+            onSaved()
         } catch (cause) {
-            setError(reason(cause, "Couldn't save that assignment."))
+            setError(reason(cause, "Couldn't save these scopes."))
         } finally {
             setBusy(false)
         }
     }
-
+    if (error && !catalog) return <p className="error" role="alert">{error}</p>
+    if (!catalog) return <p className="accessUnknown">Loading scopes…</p>
     return (
-        <section className="panel">
-            <div className="panelHead"><div>
-                <h2>User assignments</h2>
-                <p>A user holds what their roles confer plus their grants, minus their denies. A deny wins. Clearing both lists removes the assignment.</p>
-            </div></div>
+        <form onSubmit={(event) => void save(event)} className="scopeForm" aria-label={`Direct scopes for ${userId}`}>
+            <p className="accessDetailNote">Held through roles, plus grants, minus denies. A deny wins over everything.</p>
+            <div className="scopePickers">
+                <ScopePicker label="Grant" catalog={catalog} selected={grants} disabled={denies} readOnly={!mayEdit} onChange={setGrants} />
+                <ScopePicker label="Deny" catalog={catalog} selected={denies} disabled={grants} readOnly={!mayEdit} onChange={setDenies} />
+            </div>
+            {invalid && <em className="accessFieldError">{invalid}</em>}
             {error && <p className="error" role="alert">{error}</p>}
-            {!assignments ? <div className="empty">Loading…</div>
-                : assignments.length === 0 ? <div className="empty">No direct assignments yet.</div>
-                    : <ul className="scopeList" aria-label="User assignments">
-                        {assignments.map((assignment) => (
-                            <li className="scopeRow" key={assignment.user_id}>
-                                <div>
-                                    <code>{assignment.user_id}</code>
-                                    <p>{describeAssignment(assignment)}</p>
-                                </div>
-                                {mayEdit && <span className="scopeRowActions">
-                                    <button type="button" disabled={busy} onClick={() => edit(assignment)}>Edit</button>
-                                </span>}
-                            </li>
-                        ))}
-                    </ul>}
-            {mayEdit && assignments && (
-                <form onSubmit={(event) => void save(event)} className="accessCreate scopeForm" aria-label="Assign scopes to a user">
-                    <div className="accessField">
-                        <label><span>USER ID</span>
-                            <span className="scopeLookup">
-                                <input type="text" value={userId} onChange={(event) => setUserId(event.target.value)} />
-                                <button type="button" disabled={busy || !userId.trim()} onClick={() => void lookup()}>Load</button>
-                            </span>
-                        </label>
-                        <em className="accessFieldHint">the id the project&apos;s identity provider minted — as the Users page shows it</em>
-                    </div>
-                    <div className="scopePickers">
-                        <ScopePicker label="Grant" catalog={catalog} selected={grants} disabled={denies} onChange={setGrants} />
-                        <ScopePicker label="Deny" catalog={catalog} selected={denies} disabled={grants} onChange={setDenies} />
-                    </div>
-                    {invalid && <em className="accessFieldError">{invalid}</em>}
-                    <div className="accessCreateActions">
-                        <button type="submit" className="is-primary" disabled={busy || !userId.trim() || !!invalid}>{busy ? 'Saving…' : 'Save assignment'}</button>
-                    </div>
-                </form>
-            )}
-        </section>
+            {mayEdit && <div className="accessCreateActions">
+                <button type="submit" className="is-primary" disabled={busy || !!invalid}>{busy ? 'Saving…' : 'Save scopes'}</button>
+            </div>}
+        </form>
     )
 }
 
@@ -341,8 +301,8 @@ export function ScopesPanel({ project, held }: {
     return (
         <section className="accessScreen scopeScreen" aria-label="Scopes and permissions">
             <div className="scopeHead"><div>
-                <h2>Scopes &amp; permissions</h2>
-                <p>What this project&apos;s users may reach: what each of its roles confers from the scopes its application declares, and the exceptions made for one person. {mayEdit ? '' : 'You can read these, not change them.'}</p>
+                <h2>Project roles</h2>
+                <p>What each of this project&apos;s roles confers, from the scopes its application declares. Exceptions for one person are on their row under Users. {mayEdit ? '' : 'You can read these, not change them.'}</p>
             </div>{several && tenant && (
                 <label className="scopeTenant"><span>TENANT</span>
                     <select aria-label="Tenant" value={tenant} onChange={(event) => { setCatalog(null); setTenant(event.target.value) }}>
@@ -354,7 +314,6 @@ export function ScopesPanel({ project, held }: {
             {!error && !catalog && <div className="empty">Loading…</div>}
             {catalog && tenant && <>
                 <RoleMappings key={`roles-${tenant}`} project={project} tenant={tenant} catalog={catalog} mayEdit={mayEdit} />
-                <UserAssignments key={`users-${tenant}`} project={project} tenant={tenant} catalog={catalog} mayEdit={mayEdit} />
             </>}
         </section>
     )

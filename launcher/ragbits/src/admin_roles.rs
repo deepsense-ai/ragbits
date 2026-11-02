@@ -1070,6 +1070,7 @@ mod tests {
             subject: subject.into(),
             display_name: subject.into(),
             role: role.into(),
+            role_source: None,
             identities: Vec::new(),
             overrides: Vec::new(),
             disabled: false,

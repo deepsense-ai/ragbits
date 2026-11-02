@@ -24,7 +24,15 @@ from rb2.core.store import Permission
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
 from rb2.search import search
-from rb2.search.search import first_match, make_snippet, normalize, searchable_rows
+from rb2.search.search import (
+    ConversationSearch,
+    MessageMatch,
+    first_match,
+    make_snippet,
+    normalize,
+    query_terms,
+    searchable_rows,
+)
 from rb2.shares.store import ConversationShareStore
 
 _STAMP = MemoryStamp(sdk="stub", version="1")
@@ -96,10 +104,23 @@ def test_normalize_strips_inline_markdown_and_maps_back():
     assert "S**QL** plan"[index_map[0] : index_map[2] + 1] == "S**QL"
 
 
-def test_snippets_are_trimmed_and_marked():
-    content = "a" * 100 + " needle " + "b" * 300
-    snippet = make_snippet(content, 101, 6)
-    assert snippet.startswith("… ") and snippet.endswith(" …") and "needle" in snippet
+def test_normalize_ignores_dashes_so_spelled_variants_meet():
+    assert normalize("SHA-256 and Start–Parse—End")[0] == "sha256 and startparseend"
+
+
+@pytest.mark.parametrize(
+    ("query", "terms"),
+    [("  Python   release ", ["python", "release"]), ("sha-256", ["sha256"]), (" *** ", [])],
+)
+def test_query_terms_are_the_normalized_words(query, terms):
+    assert query_terms(query) == terms
+
+
+def test_snippets_are_trimmed_to_whole_words_and_marked():
+    content = "lorem " * 20 + "needle " + "ipsum " * 50
+    start = content.index("needle")
+    snippet = make_snippet(content, start, 6)
+    assert snippet.startswith("… lorem") and snippet.endswith("ipsum …") and "needle" in snippet
 
 
 def test_first_match_reassembles_deltas_and_ignores_tool_events():
@@ -125,9 +146,43 @@ def test_first_match_reassembles_deltas_and_ignores_tool_events():
             {"turn_index": 0, "event": {"type": "TEXT_MESSAGE_CONTENT", "messageId": "m", "delta": "dle!"}},
         ),
     ]
-    role, snippet, _ = first_match(rows, "needle")
-    assert role == "assistant" and snippet == "needle!"
-    assert first_match(rows[:1], "needle") is None
+    match = first_match(rows, ["needle"])
+    assert (match.role, match.message_id, match.snippet) == ("assistant", "m", "needle!")
+    assert first_match(rows[:1], ["needle"]) is None
+
+
+def test_snippets_cut_at_newlines_too():
+    content = "lorem\n" * 20 + "needle\n" + "ipsum\n" * 50
+    snippet = make_snippet(content, content.index("needle"), 6)
+    assert snippet.startswith("… lorem") and snippet.endswith("ipsum …")
+
+
+@pytest.mark.parametrize(
+    ("role", "author_user_id", "author_name", "summary", "expected"),
+    [
+        ("assistant", None, None, {"owned": False, "shared_by": "Bob"}, (False, None)),
+        ("user", None, None, {"owned": True}, (True, None)),
+        ("user", None, None, {"owned": False, "shared_by": "Bob"}, (False, "Bob")),
+        ("user", "alice", "Alice", {"owned": True}, (True, None)),
+        ("user", "carol", "Carol", {"owned": True}, (False, "Carol")),
+    ],
+)
+def test_a_hit_says_whether_the_caller_wrote_it(role, author_user_id, author_name, summary, expected):
+    match = MessageMatch(role, "m", "text", None, author_user_id, author_name)
+    author = ConversationSearch._author(match, summary, "alice")
+    assert (author["by_caller"], author["author_name"]) == expected
+
+
+def test_first_match_needs_every_term_in_one_message_in_any_order():
+    rows = [
+        (
+            (None, None, i),
+            {"turn_index": 0, "event": {"type": "TEXT_MESSAGE_CONTENT", "messageId": f"m{i}", "delta": text}},
+        )
+        for i, text in enumerate(["the latest release", "Python 3.14 release notes"])
+    ]
+    assert first_match(rows, ["release", "python"]).message_id == "m1"
+    assert first_match(rows, ["latest", "python"]) is None
 
 
 # --- the route --------------------------------------------------------------------------------------
@@ -136,12 +191,13 @@ def test_first_match_reassembles_deltas_and_ignores_tool_events():
 def test_search_finds_owned_conversations_by_prose_and_is_announced(client):
     client.post("/agui", json=_run("conv-1", "Please review my Warsaw query"))
 
-    hits = client.get("/api/search", params={"q": "sql plan"}).json()["results"]
+    hits = client.get("/api/search", params={"q": "plan sql"}).json()["results"]
     assert [h["conversation_id"] for h in hits] == ["conv-1"]
     assert hits[0]["role"] == "assistant" and "**SQL** plan" in hits[0]["snippet"] and hits[0]["owned"] is True
+    assert hits[0]["message_id"] == "m1" and hits[0]["by_caller"] is False
 
     user_hit = client.get("/api/search", params={"q": "WARSAW"}).json()["results"][0]
-    assert user_hit["role"] == "user" and user_hit["title"] is not None
+    assert user_hit["role"] == "user" and user_hit["title"] is not None and user_hit["by_caller"] is True
     assert client.get("/api/search", params={"q": "nothing here"}).json()["results"] == []
     config = client.get("/api/config").json()
     assert config["features"]["search"] == {"enabled": True, "conversation_limit": 2, "result_limit": 1}

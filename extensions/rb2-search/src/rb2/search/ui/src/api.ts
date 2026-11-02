@@ -6,6 +6,12 @@ export interface SearchHit {
     conversation_id: string
     title: string | null
     role: string
+    /** The matched message, so the opened conversation can be scrolled to it. */
+    message_id: string
+    /** Whether the caller wrote the matched message. */
+    by_caller: boolean
+    /** Who wrote a user message the caller did not, where known. */
+    author_name: string | null
     snippet: string
     timestamp: string | null
     owned: boolean

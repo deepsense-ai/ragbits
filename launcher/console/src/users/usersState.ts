@@ -3,11 +3,11 @@
  * quietly wrong (validation, the create body, the arithmetic the UI warns about) are testable
  * without a DOM or a server.
  *
- * The shapes mirror the launcher's own console-user API (`/api/users`, ADR 0067). One rule
- * drives the create body: the console user and any project grants are **two identities sharing an
- * address**, provisioned in one form and never linked — the project half is relayed verbatim to
- * each project's `POST /api/auth/admin/users`, where ADR 0048's pending grant is claimed at the
- * person's first verified sign-in.
+ * The shapes mirror the launcher's own account API (`/api/users`, ADR 0067). One rule drives the
+ * create body: one form writes a person's console account and their project access under one
+ * address. The project half is relayed verbatim to each project's `POST /api/auth/admin/users`,
+ * where ADR 0048's pending grant is claimed at the person's first verified sign-in, and the Access
+ * list shows both as one row (ADR 0222).
  */
 import { EMAIL_PATTERN } from '../access/accessState'
 import {
@@ -28,6 +28,8 @@ export interface ConsoleAccount {
     subject: string
     display_name: string
     role: ConsoleRole
+    /** Who decided the role (ADR 0222). Absent means nobody has yet. */
+    role_source?: 'operator' | 'application' | 'migrated' | null
     /** Per-person exceptions on top of the role — see `../permissions`. */
     overrides?: Override[]
     /** Whether a password credential exists — sent beside the account by `list_admins`, so the
@@ -70,7 +72,7 @@ export const SIGNIN_REFUSALS: Record<string, string> = {
     untrusted_token:
         'The sign-in provider returned an identity this launcher could not verify. Ask an administrator to check the launcher log.',
     no_account:
-        'No console account holds that address. An administrator has to create it first — signing in never creates one.',
+        'No account holds that address. An administrator has to create it first.',
     unverified: 'That sign-in did not confirm the email address, so it cannot be matched to an account.',
     disabled: 'That account is disabled.',
     issuer_refused: 'The sign-in provider refused, or you cancelled.',
@@ -315,28 +317,6 @@ export interface GrantOutcome {
 
 export const grantSucceeded = (outcome: GrantOutcome): boolean => outcome.status >= 200 && outcome.status < 300
 
-/**
- * Whether `account` matches a free-text search — subject, display name, the role's id *and* its
- * shown name, and the permissions any override names.
- *
- * The role is matched by both spellings because an operator reading the table sees "Log reader"
- * and an operator reading the API sees `log-reader`, and a search that only knew one of them
- * would come up empty for whichever half the person happened to type.
- */
-export function matchesUser(account: ConsoleAccount, query: string, roles: Role[]): boolean {
-    const needle = query.trim().toLowerCase()
-    if (!needle) return true
-    const role = roles.find((candidate) => candidate.id === account.role)
-    return [
-        account.subject,
-        account.display_name,
-        account.role,
-        role?.display_name ?? '',
-        ...(account.identities ?? []),
-        ...(account.overrides ?? []).map((entry) => entry.permission),
-    ].some((field) => field.toLowerCase().includes(needle))
-}
-
 /** Whether one console user can govern the launcher: hold, launcher-wide, every governing
  *  permission, once their role and their live overrides are resolved together. */
 export function accountCanGovern(
@@ -374,16 +354,5 @@ export function isLastGoverningUser(
     return !admins.some(
         (account) =>
             account.subject !== subject && accountCanGovern(account, roles, governing, now),
-    )
-}
-
-/** The listing with one account's fields updated in place.
- *
- * A merge, not a replace: the PATCH response is the bare account — `has_password` is injected
- * only by the listing, and empty `identities` is skipped by serde — so replacing the row wholesale
- * flipped a password-holder's chip to "none yet" until a manual refresh. */
-export function withAccount(admins: ConsoleAccount[], updated: ConsoleAccount): ConsoleAccount[] {
-    return admins.map((account) =>
-        account.subject === updated.subject ? { ...account, ...updated } : account
     )
 }

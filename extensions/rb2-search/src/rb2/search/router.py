@@ -38,7 +38,7 @@ async def api_search(
         conversation_limit=extension.conversation_limit,
         result_limit=extension.result_limit,
     )
-    hits = await search.search(principal.tenant_key, q, searchable_rows(listing))
+    hits = await search.search(principal.tenant_key, q, searchable_rows(listing), principal.user_id)
     return {"query": q, "results": [asdict(hit) for hit in hits]}
 
 

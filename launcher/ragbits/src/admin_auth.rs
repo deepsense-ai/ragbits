@@ -462,6 +462,30 @@ pub async fn require_permission(
     }
 }
 
+/// Route layer for a route with one gate per plane: refuse a principal holding none of
+/// `permissions` here. The handler then answers for each plane by what the caller holds (ADR 0222).
+pub async fn require_any_permission(
+    State(permissions): State<&'static [&'static str]>,
+    params: axum::extract::RawPathParams,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let Some(principal) = request.extensions().get::<AdminPrincipal>() else {
+        tracing::error!("a permission gate ran outside require_admin");
+        return (StatusCode::INTERNAL_SERVER_ERROR, "permission gate misordered\n").into_response();
+    };
+    let project = project_of(&params);
+    if permissions.iter().any(|permission| principal.permissions.allows(permission, project)) {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::FORBIDDEN,
+            format!("this needs one of {permissions:?}, and {} holds none\n", principal.subject),
+        )
+            .into_response()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,6 +653,7 @@ mod gate {
             subject: subject.into(),
             display_name: subject.into(),
             role: role.into(),
+            role_source: None,
             identities: Vec::new(),
             overrides: Vec::new(),
             disabled: false,
@@ -1297,6 +1322,263 @@ mod gate {
                 .unwrap();
             assert_eq!(response.status(), expected, "{method} {path}");
         }
+    }
+
+    async fn access_call(
+        state: &AppState,
+        session: &str,
+        method: &str,
+        path: &str,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+        let response = crate::server::admin_routes(state)
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    fn unscoped_role(state: &AppState, id: &str, permissions: &[&str]) {
+        let now = admin_accounts::now_rfc3339();
+        crate::admin_roles::create_role(
+            &state.registry,
+            &crate::admin_roles::RoleRow {
+                id: id.into(),
+                display_name: id.into(),
+                description: String::new(),
+                grants: permissions
+                    .iter()
+                    .map(|permission| crate::admin_roles::Grant {
+                        permission: (*permission).into(),
+                        projects: None,
+                    })
+                    .collect(),
+                built_in: false,
+                edited: false,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+        )
+        .unwrap();
+    }
+
+    async fn access_state() -> AppState {
+        let state = state();
+        state.config.write().await.projects.insert(
+            "visible".into(),
+            serde_json::from_value(serde_json::json!({"path": "/tmp/visible"})).unwrap(),
+        );
+        state
+    }
+
+    const ACCOUNTS: &str = "/api/agents/visible/access/accounts";
+
+    #[tokio::test]
+    async fn the_access_routes_refuse_an_account_holding_neither_plane() {
+        use serde_json::json;
+        let state = access_state().await;
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "nobody@corp", "empty");
+        for (method, path, body) in [
+            ("GET", ACCOUNTS, json!({})),
+            ("PATCH", ACCOUNTS, json!({"subject": "root@corp", "disabled": true})),
+            ("DELETE", ACCOUNTS, json!({"subject": "root@corp"})),
+            ("GET", "/api/agents/visible/access/effective?subject=root@corp", json!({})),
+            (
+                "POST",
+                "/api/agents/visible/access/bulk",
+                json!({"accounts": [{"subject": "root@corp"}], "disabled": true}),
+            ),
+        ] {
+            let (status, _) = access_call(&state, &session, method, path, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+        }
+        let root = admin_accounts::get_account(&state.registry, "root@corp").unwrap().unwrap();
+        assert!(!root.disabled);
+    }
+
+    #[tokio::test]
+    async fn a_read_shows_only_the_planes_its_caller_holds_and_stops_at_the_project_boundary() {
+        let state = access_state().await;
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(
+            &state,
+            "project-reader",
+            crate::admin_permissions::PROJECT_USERS_READ,
+            &["visible"],
+        );
+        let project = settled_account(&state, "project@corp", "project-reader");
+        unscoped_role(&state, "console-reader", &[crate::admin_permissions::CONSOLE_USERS_READ]);
+        let console = settled_account(&state, "console@corp", "console-reader");
+
+        let (status, body) =
+            access_call(&state, &project, "GET", ACCOUNTS, serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["sections"]["console"], false);
+        assert!(body["accounts"].as_array().unwrap().is_empty(), "no console row crosses");
+
+        let other = "/api/agents/secret/access/accounts";
+        let (status, _) = access_call(&state, &project, "GET", other, serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, body) =
+            access_call(&state, &console, "GET", ACCOUNTS, serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["sections"]["project"], false);
+        let rows = body["accounts"].as_array().unwrap();
+        assert!(rows.iter().any(|row| row["subject"] == "root@corp"));
+        assert!(rows.iter().all(|row| row["kind"] == "person"));
+    }
+
+    #[tokio::test]
+    async fn a_write_needs_each_planes_own_permission() {
+        use serde_json::json;
+        let state = access_state().await;
+        settled_account(&state, "root@corp", "admin");
+        settled_account(&state, "val@corp", "viewer");
+        unscoped_role(&state, "project-manager", &[crate::admin_permissions::PROJECT_USERS_MANAGE]);
+        let session = settled_account(&state, "pm@corp", "project-manager");
+        let (status, _) = access_call(
+            &state,
+            &session,
+            "PATCH",
+            ACCOUNTS,
+            json!({"subject": "val@corp", "console_role": "admin"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a project manager mints no console admin");
+        let val = admin_accounts::get_account(&state.registry, "val@corp").unwrap().unwrap();
+        assert_eq!(val.role, "viewer");
+    }
+
+    #[tokio::test]
+    async fn the_unified_edit_keeps_the_owner_and_self_guards() {
+        use serde_json::json;
+        let state = access_state().await;
+        let session = settled_account(&state, "root@corp", "admin");
+        settled_account(&state, "val@corp", "viewer");
+
+        let (status, _) = access_call(
+            &state,
+            &session,
+            "PATCH",
+            ACCOUNTS,
+            json!({"subject": "root@corp", "disabled": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "nobody disables their own account");
+
+        let (status, _) = access_call(
+            &state,
+            &session,
+            "PATCH",
+            ACCOUNTS,
+            json!({"subject": "root@corp", "console_role": "viewer"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "the last owner stays");
+
+        let (status, _) =
+            access_call(&state, &session, "DELETE", ACCOUNTS, json!({"subject": "root@corp"}))
+                .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        let (status, _) = access_call(
+            &state,
+            &session,
+            "PATCH",
+            ACCOUNTS,
+            json!({"subject": "val@corp", "project_roles": ["member"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "no project account: refused, not dropped");
+
+        let (status, body) = access_call(
+            &state,
+            &session,
+            "PATCH",
+            ACCOUNTS,
+            json!({"subject": "val@corp", "console_role": ""}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let val = admin_accounts::get_account(&state.registry, "val@corp").unwrap().unwrap();
+        assert_eq!(val.role, "");
+        assert_eq!(val.role_source, Some(admin_accounts::RoleSource::Operator));
+    }
+
+    /// A disable lands on the next request: the session survives, and its next answer is a refusal.
+    #[tokio::test]
+    async fn a_disable_through_access_refuses_the_very_next_request() {
+        use serde_json::json;
+        let state = access_state().await;
+        let session = settled_account(&state, "root@corp", "admin");
+        let target = settled_account(&state, "val@corp", "admin");
+        let (status, _) = access_call(&state, &target, "GET", ACCOUNTS, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = access_call(
+            &state,
+            &session,
+            "PATCH",
+            ACCOUNTS,
+            json!({"subject": "val@corp", "disabled": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = access_call(&state, &target, "GET", ACCOUNTS, json!({})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    /// A bulk action acts on the accounts it names and on nothing else, and one refusal does not
+    /// stop the rest: a filter is the browser's business and never reaches this route.
+    #[tokio::test]
+    async fn a_bulk_action_touches_exactly_what_it_names() {
+        use serde_json::json;
+        let state = access_state().await;
+        let session = settled_account(&state, "root@corp", "admin");
+        settled_account(&state, "ann@corp", "viewer");
+        settled_account(&state, "bob@corp", "viewer");
+        settled_account(&state, "cat@corp", "viewer");
+        let (status, body) = access_call(
+            &state,
+            &session,
+            "POST",
+            "/api/agents/visible/access/bulk",
+            json!({"accounts": [{"subject": "ann@corp"}, {"subject": "root@corp"},
+                                {"subject": "bob@corp"}], "disabled": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["failed"], 1, "{body}");
+        let disabled = |subject: &str| {
+            admin_accounts::get_account(&state.registry, subject).unwrap().unwrap().disabled
+        };
+        assert!(disabled("ann@corp") && disabled("bob@corp"));
+        assert!(!disabled("root@corp"), "the self-lockout guard holds inside a selection");
+        assert!(!disabled("cat@corp"), "not named, not touched");
+
+        let (status, _) = access_call(
+            &state,
+            &session,
+            "POST",
+            "/api/agents/visible/access/bulk",
+            json!({"accounts": [], "disabled": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

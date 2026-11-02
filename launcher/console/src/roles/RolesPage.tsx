@@ -11,7 +11,7 @@
  * save, because "refused" arriving after a click on a form you have been filling in for a minute
  * is a bad way to learn a rule.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SearchPicker } from '../console/SearchPicker'
 import {
     byGroup,
@@ -46,7 +46,7 @@ async function send<T>(url: string, init: RequestInit): Promise<T> {
     return (text ? JSON.parse(text) : undefined) as T
 }
 
-export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: boolean }) {
+export function RolesPage({ projects, mayEdit, children }: { projects: string[]; mayEdit: boolean; children?: ReactNode }) {
     const [listing, setListing] = useState<RolesListing | null>(null)
     const [catalogue, setCatalogue] = useState<Catalogue | null>(null)
     const [error, setError] = useState('')
@@ -138,9 +138,9 @@ export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: 
     return (
         <main className="accessScreen">
             <header><div>
-                <p className="eyebrow">Console · Roles</p>
-                <h1>Roles</h1>
-                <p>What a console role lets its holders touch. Build as many as you need — a role is a set of permissions, and any permission that names a project can be narrowed to the ones you choose.</p>
+                <p className="eyebrow">Access · Roles &amp; permissions</p>
+                <h1>Roles &amp; permissions</h1>
+                <p>What a role lets its holders touch. Console roles gate this console, and project roles gate what the application lets its accounts reach. They are separate lists: neither confers the other.</p>
             </div></header>
             {error && <div className="error accessNotice" role="alert">{error}</div>}
             {notice && <div className="panel accessNotice" role="status">{notice}</div>}
@@ -240,6 +240,7 @@ export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: 
                         />
                         : null
             )}
+            {children}
         </main>
     )
 }

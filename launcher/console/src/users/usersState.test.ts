@@ -9,11 +9,9 @@ import {
     grantShape,
     hasProviderlessGrant,
     isLastGoverningUser,
-    matchesUser,
     needsProjectPassword,
     type NewUserDraft,
     validateNewUser,
-    withAccount,
 } from './usersState'
 import { CONSOLE_ROLES_MANAGE, CONSOLE_USERS_MANAGE, type Grant, type Role } from '../permissions'
 
@@ -231,31 +229,6 @@ describe('the initial project password', () => {
     })
 })
 
-describe('matchesUser', () => {
-    const roles = ROLES
-
-    it('matches on the address, the display name and both spellings of the role', () => {
-        const ada = account('ada@corp', { display_name: 'Ada Lovelace', role: 'manager' })
-        expect(matchesUser(ada, 'lovelace', roles)).toBe(true)
-        expect(matchesUser(ada, 'ADA@', roles)).toBe(true)
-        // An operator reading the table sees the shown name; one reading the API sees the id.
-        // A search that knew only one would come up empty for whichever they typed.
-        expect(matchesUser(ada, 'manager', roles)).toBe(true)
-        expect(matchesUser(ada, 'nobody', roles)).toBe(false)
-    })
-
-    it('matches a permission somebody holds by exception, which is why they are hard to find', () => {
-        const bo = account('bo@corp', {
-            overrides: [{ effect: 'allow', permission: 'admin:auth:users:manage' }],
-        })
-        expect(matchesUser(bo, 'auth:users', roles)).toBe(true)
-    })
-
-    it('an empty query keeps everyone', () => {
-        expect(matchesUser(account('ada@corp'), '   ', roles)).toBe(true)
-    })
-})
-
 describe('isLastGoverningUser', () => {
     it('is true only for the sole user who can still manage console users and roles', () => {
         const admins = [account('ada'), account('bo', { role: 'manager' })]
@@ -320,24 +293,7 @@ describe('the tick-a-project-without-typing-roles path', () => {
     })
 })
 
-describe('withAccount merges rather than replaces', () => {
-    it('keeps has_password and identities the PATCH response does not carry', () => {
-        const admins = [{ ...account('ada'), has_password: true, identities: ['corp'] }]
-        const updated = withAccount(admins, { ...account('ada'), role: 'viewer' as const })
-        expect(updated[0].role).toBe('viewer')
-        expect(updated[0].has_password).toBe(true)
-        expect(updated[0].identities).toEqual(['corp'])
-    })
-})
-
 describe('listing edits', () => {
-    it('withAccount replaces exactly the matching subject', () => {
-        const admins = [account('ada'), account('bo')]
-        const updated = withAccount(admins, account('bo', { role: 'viewer' }))
-        expect(updated[0].role).toBe('admin')
-        expect(updated[1].role).toBe('viewer')
-    })
-
     it('grantSucceeded reads the relayed status', () => {
         expect(grantSucceeded({ project: 'acme', status: 201 })).toBe(true)
         expect(grantSucceeded({ project: 'acme', status: 409, detail: 'exists' })).toBe(false)

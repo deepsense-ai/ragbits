@@ -1,9 +1,16 @@
-"""redb store for scopes, role mappings and per-user assignments. This extension owns
-``permissions/scopes``, ``permissions/role_scopes`` and ``permissions/user_scopes``.
+"""redb store for scopes, role mappings, per-user assignments and account access. This extension
+owns ``permissions/scopes``, ``permissions/role_scopes``, ``permissions/user_scopes`` and
+``permissions/account_access``.
 
-Three tables, all keyed by **tenant first** (ADR 0033): a scope catalog, a role mapping and a
-user assignment are each an administrator's decision about *their* tenant, and an administrator
-of one tenant never sees, let alone edits, another's rows.
+Four tables, all keyed by **tenant first** (ADR 0033): a scope catalog, a role mapping, a user
+assignment and an account's access are each an administrator's decision about *their* tenant, and an
+administrator of one tenant never sees, let alone edits, another's rows.
+
+``account_access`` is the project's one record of who an account is to it (ADR 0222): the roles
+assigned to a person, a disabled bit and an expiry, read uncached by every path a person arrives
+on. An account with a row is held to the row, whatever its identity contributor believes. An account
+with none keeps the contributor's roles, which is how an application that never provisioned anything
+keeps working.
 
 The combination rule lives here too, as one pure function (:func:`combine`) that the request
 path, the turn path and the routes' lock-out guard all call — three call sites, one rule
@@ -26,10 +33,11 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from rb2.core.principal import Principal
-from rb2.core.scopes import SCOPE_ID_MAX_CHARS, SCOPE_ID_PATTERN
+from rb2.core.scopes import SCOPE_ID_MAX_CHARS, SCOPE_ID_PATTERN, AccountAccess
 from rb2.history.tables import now_utc
 from rb2.ext.record import now_utc
 
@@ -62,6 +70,7 @@ SCOPE_DESCRIPTION_MAX_CHARS = 500
 #: identity provider minted, bounded only so a row key cannot be abused.
 ROLE_MAX_CHARS = 64
 USER_ID_MAX_CHARS = 200
+MAX_ACCOUNT_ROLES = 32
 #: A tenant key is an identity provider's answer — a hosted domain, a fixed name — and never a path.
 TENANT_MAX_CHARS = 200
 
@@ -71,8 +80,19 @@ SCOPES = PERMISSIONS_MODULE.table("scopes", key=("tenant_id", "scope_id"))
 ROLE_SCOPES = PERMISSIONS_MODULE.table("role_scopes", key=("tenant_id", "role"))
 # -> {grants: [...], denies: [...], updated_at}
 USER_SCOPES = PERMISSIONS_MODULE.table("user_scopes", key=("tenant_id", "user_id"))
+# -> {roles: [...], disabled, expires_at, source, created_at, updated_at, updated_by}
+ACCOUNT_ACCESS = PERMISSIONS_MODULE.table("account_access", key=("tenant_id", "user_id"))
 
-SCHEMA = Schema(version=1, tables=[SCOPES, ROLE_SCOPES, USER_SCOPES])
+
+def _upgrade(view: WriteView, from_version: int) -> None:  # noqa: ARG001 - a new, empty table
+    """v1 → v2 adds ``account_access`` and writes nothing: no account gains a row, so every principal
+    keeps exactly the roles it had until an operator or an application records otherwise (ADR 0222)."""
+
+
+SCHEMA = Schema(version=2, tables=[SCOPES, ROLE_SCOPES, USER_SCOPES, ACCOUNT_ACCESS], upgrade=_upgrade)
+
+#: What a console write stamps on the row, against what an application's provisioning named.
+CONSOLE_SOURCE = "console"
 
 
 class PermissionsError(ValueError):
@@ -279,6 +299,40 @@ def all_user_scopes_in(view: ReadView, tenant_id: str) -> list[tuple[str, frozen
     ]
 
 
+def account_access_in(view: ReadView, tenant_id: str, user_id: str) -> AccountAccess:
+    """What is recorded for one account, ``provisioned`` false when nothing is."""
+    row = view.get(ACCOUNT_ACCESS, (tenant_id, user_id))
+    if row is None:
+        return AccountAccess()
+    expires_at = row.get("expires_at")
+    return AccountAccess(
+        roles=tuple(_string_list(row, "roles")),
+        disabled=bool(row.get("disabled")),
+        provisioned=True,
+        expires_at=str(expires_at) if expires_at is not None else None,
+        source=str(row["source"]) if row.get("source") else None,
+    )
+
+
+def all_account_access_in(view: ReadView, tenant_id: str) -> dict[str, AccountAccess]:
+    """Every recorded account of one tenant, by user id."""
+    return {
+        user_id: account_access_in(view, tenant_id, user_id)
+        for (_, user_id), _ in view.prefix(ACCOUNT_ACCESS, tenant_id)
+    }
+
+
+def effective_roles_in(view: ReadView, principal: Principal) -> tuple[frozenset[str], bool]:
+    """``(roles in force, admitted)`` for a principal: the recorded ones when a row exists, and
+    whether that row still stands. A service account's are its identity contributor's (ADR 0220)."""
+    if principal.is_service_account or not principal.user_id:
+        return frozenset(principal.roles), True
+    access = account_access_in(view, principal.tenant_key, principal.user_id)
+    if not access.provisioned:
+        return frozenset(principal.roles), True
+    return frozenset(access.roles), access.active()
+
+
 def effective_scopes_in(view: ReadView, declared: Declarations, principal: Principal) -> frozenset[str]:
     """What ``principal`` holds right now, read from one snapshot.
 
@@ -292,8 +346,13 @@ def effective_scopes_in(view: ReadView, declared: Declarations, principal: Princ
     catalog = catalog_in(view, declared, principal.tenant_key)
     if principal.anonymous:
         return frozenset(catalog)
+    # A disabled or expired account holds nothing, even on a path that took no identity step — a
+    # gate must not depend on who resolved the principal it was handed.
+    roles, admitted = effective_roles_in(view, principal)
+    if not admitted:
+        return frozenset()
     grants, denies = user_scopes_in(view, principal.tenant_key, principal.user_id) if principal.user_id else ((), ())
-    return combine(catalog, role_scopes_in(view, declared, principal.tenant_key), principal.roles, grants, denies)
+    return combine(catalog, role_scopes_in(view, declared, principal.tenant_key), roles, grants, denies)
 
 
 # --- writes -----------------------------------------------------------------------------------------
@@ -431,12 +490,106 @@ def update_user_scopes(
     )
 
 
+def _validated_roles(roles: Iterable[str]) -> list[str]:
+    names = sorted(set(roles))
+    if len(names) > MAX_ACCOUNT_ROLES:
+        raise PermissionsError(f"an account holds at most {MAX_ACCOUNT_ROLES} roles")
+    for role in names:
+        validate_role(role)
+    return names
+
+
+def provision_account(txn: WriteView, tenant_id: str, user_id: str, roles: Iterable[str], source: str) -> AccountAccess:
+    """Record an account that has no record, or answer the one it has untouched. Create-only: this
+    is an application's first statement about an account, and an operator's decision outranks it."""
+    validate_user_id(user_id)
+    if not isinstance(source, str) or not source or source == CONSOLE_SOURCE:
+        raise PermissionsError("provisioning names its own source")
+    existing = account_access_in(txn, tenant_id, user_id)
+    if existing.provisioned:
+        return existing
+    stamp = now_utc()
+    txn.put(
+        ACCOUNT_ACCESS,
+        (tenant_id, user_id),
+        {
+            "roles": _validated_roles(roles),
+            "disabled": False,
+            "expires_at": None,
+            "source": source,
+            "created_at": stamp,
+            "updated_at": stamp,
+            "updated_by": source,
+        },
+    )
+    return account_access_in(txn, tenant_id, user_id)
+
+
+#: Sentinel for "leave it": ``None`` is a meaningful ``expires_at`` (it stands until removed).
+KEEP: Any = object()
+
+
+def set_account_access(
+    txn: WriteView,
+    declared: Declarations,
+    tenant_id: str,
+    user_id: str,
+    *,
+    roles: Iterable[str] | None = None,
+    disabled: bool | None = None,
+    expires_at: str | None = KEEP,
+    by: str = CONSOLE_SOURCE,
+    fallback_roles: Iterable[str] = (),
+    offered_roles: Iterable[str] = (),
+) -> AccountAccess:
+    """An operator's write: the halves given replace, the rest stay, in one transaction. The first
+    write to an account starts from ``fallback_roles`` — what it holds today — so disabling someone
+    never also strips their roles. A role must be one this tenant knows, unless the account already
+    holds it: a role retired from code must not make its holder's row unsaveable."""
+    validate_user_id(user_id)
+    stored = account_access_in(txn, tenant_id, user_id)
+    held = set(stored.roles) if stored.provisioned else set(fallback_roles)
+    names = _validated_roles(held if roles is None else roles)
+    unknown = sorted(set(names) - held - set(offered_roles) - known_roles_in(txn, declared, tenant_id))
+    if unknown:
+        raise PermissionsError(f"unknown role(s) {unknown}")
+    if expires_at is not KEEP and expires_at is not None:
+        try:
+            datetime.fromisoformat(expires_at)
+        except (TypeError, ValueError) as exc:
+            raise PermissionsError(f"{expires_at!r} is not a timestamp") from exc
+    stamp = now_utc()
+    row = txn.get(ACCOUNT_ACCESS, (tenant_id, user_id)) or {"created_at": stamp}
+    txn.put(
+        ACCOUNT_ACCESS,
+        (tenant_id, user_id),
+        {
+            **row,
+            "roles": names,
+            "disabled": stored.disabled if disabled is None else disabled,
+            "expires_at": stored.expires_at if expires_at is KEEP else expires_at,
+            "source": CONSOLE_SOURCE,
+            "updated_at": stamp,
+            "updated_by": by,
+        },
+    )
+    return account_access_in(txn, tenant_id, user_id)
+
+
+def forget_account(txn: WriteView, tenant_id: str, user_id: str) -> bool:
+    """Drop what is recorded about a removed account: its access, grants and denies."""
+    had_access = txn.delete(ACCOUNT_ACCESS, (tenant_id, user_id))
+    had_scopes = txn.delete(USER_SCOPES, (tenant_id, user_id))
+    return bool(had_access or had_scopes)
+
+
 def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     """The extension's ``on_tenant_erase`` hook: every permissions row of one tenant."""
     return {
         "scopes": view.delete_prefix(SCOPES, tenant_id),
         "role_scopes": view.delete_prefix(ROLE_SCOPES, tenant_id),
         "user_scopes": view.delete_prefix(USER_SCOPES, tenant_id),
+        "account_access": view.delete_prefix(ACCOUNT_ACCESS, tenant_id),
     }
 
 
@@ -466,6 +619,51 @@ class PermissionStore:
 
     async def aall_user_scopes(self, tenant_id: str) -> list[tuple[str, frozenset[str], frozenset[str]]]:
         return await self.db.aread(lambda view: all_user_scopes_in(view, tenant_id))
+
+    async def aaccount_access(self, tenant_id: str, user_id: str) -> AccountAccess:
+        return await self.db.aread(lambda view: account_access_in(view, tenant_id, user_id))
+
+    async def aall_account_access(self, tenant_id: str) -> dict[str, AccountAccess]:
+        return await self.db.aread(lambda view: all_account_access_in(view, tenant_id))
+
+    async def aprovision_account(
+        self, tenant_id: str, user_id: str, roles: Iterable[str], source: str
+    ) -> AccountAccess:
+        names = list(roles)
+        return await self._write(tenant_id, lambda txn: provision_account(txn, tenant_id, user_id, names, source))
+
+    async def aset_account_access(
+        self,
+        tenant_id: str,
+        user_id: str,
+        *,
+        roles: Iterable[str] | None = None,
+        disabled: bool | None = None,
+        expires_at: str | None = KEEP,
+        by: str = CONSOLE_SOURCE,
+        fallback_roles: Iterable[str] = (),
+        offered_roles: Iterable[str] = (),
+    ) -> AccountAccess:
+        names = list(roles) if roles is not None else None
+        fallback, offered = list(fallback_roles), list(offered_roles)
+        return await self._write(
+            tenant_id,
+            lambda txn: set_account_access(
+                txn,
+                self.declared,
+                tenant_id,
+                user_id,
+                roles=names,
+                disabled=disabled,
+                expires_at=expires_at,
+                by=by,
+                fallback_roles=fallback,
+                offered_roles=offered,
+            ),
+        )
+
+    async def aforget_account(self, tenant_id: str, user_id: str) -> bool:
+        return await self._write(tenant_id, lambda txn: forget_account(txn, tenant_id, user_id))
 
     async def aeffective_scopes(self, principal: Principal) -> frozenset[str]:
         return await self.db.aread(lambda view: effective_scopes_in(view, self.declared, principal))

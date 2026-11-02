@@ -27,12 +27,20 @@ from typing import TYPE_CHECKING, Any
 from rb2.core.capability import Capability, CapabilityProvider
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
-from rb2.core.scopes import DirectScopes, ScopeProvenance
+from rb2.core.scopes import AccountAccess, DirectScopes, ScopeProvenance
 from rb2.core.scopes import scopes_of as core_scopes_of
 from rb2.core.tools import ToolSpec
 from rb2.ext.identity import scopes_of as core_scopes_of
 
-from .store import EXTENSION_ID, Declarations, PermissionStore, catalog_in, role_scopes_in, user_scopes_in
+from .store import (
+    EXTENSION_ID,
+    Declarations,
+    PermissionStore,
+    catalog_in,
+    effective_roles_in,
+    role_scopes_in,
+    user_scopes_in,
+)
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -61,6 +69,17 @@ class PermissionEvaluator:
     async def has_scope(self, principal: Principal, scope: str) -> bool:
         return scope in await self.scopes_for(principal)
 
+    async def account_access(self, tenant_key: str, user_id: str) -> AccountAccess:
+        """What is recorded for an account right now (ADR 0222), uncached: for a path with no identity
+        walk to do this for it — an MCP bearer, a scheduled run."""
+        return await self.store.aaccount_access(tenant_key, user_id)
+
+    async def provision_account(
+        self, tenant_key: str, user_id: str, roles: Iterable[str], source: str
+    ) -> AccountAccess:
+        """Record an account's first roles, once; an account that has a record keeps it exactly."""
+        return await self.store.aprovision_account(tenant_key, user_id, roles, source)
+
 
 def explain_in(view: Any, declared: Declarations, principal: Principal) -> list[ScopeProvenance]:
     """Why ``principal`` holds each scope, by the same inputs :func:`effective_scopes_in` combines."""
@@ -69,9 +88,12 @@ def explain_in(view: Any, declared: Declarations, principal: Principal) -> list[
         return [ScopeProvenance(scope, ("anonymous",)) for scope in catalog]
     grants, denies = user_scopes_in(view, principal.tenant_key, principal.user_id) if principal.user_id else ((), ())
     mappings = role_scopes_in(view, declared, principal.tenant_key)
+    roles, admitted = effective_roles_in(view, principal)
+    if not admitted:
+        return []  # disabled or expired: nothing is held, and nothing here would explain otherwise
     explained = []
     for scope in sorted(set(catalog) | set(denies)):
-        sources = [f"role {role}" for role in sorted(set(principal.roles)) if scope in mappings.get(role, ())]
+        sources = [f"role {role}" for role in sorted(roles) if scope in mappings.get(role, ())]
         if scope in grants:
             sources.append("direct grant")
         if scope not in catalog:
@@ -133,6 +155,15 @@ class DeclaredScopeSource:
 
     async def role_names(self, tenant_key: str, db: Database) -> frozenset[str]:
         return await PermissionStore(db, self._declared()).aknown_roles(tenant_key)
+
+    async def account_access(self, tenant_key: str, user_id: str, db: Database) -> AccountAccess:
+        """Core's :class:`rb2.core.scopes.AccountAuthority`: what is recorded for an account."""
+        return await PermissionStore(db, self._declared()).aaccount_access(tenant_key, user_id)
+
+    async def provision_account(
+        self, tenant_key: str, user_id: str, roles: Sequence[str], source: str, db: Database
+    ) -> AccountAccess:
+        return await PermissionStore(db, self._declared()).aprovision_account(tenant_key, user_id, roles, source)
 
     async def explain_scopes(self, principal: Principal, db: Database) -> list[ScopeProvenance]:
         """Core's :class:`rb2.core.scopes.ScopeExplanation` (ADR 0209): this extension's own rule

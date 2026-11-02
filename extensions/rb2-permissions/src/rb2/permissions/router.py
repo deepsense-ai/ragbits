@@ -24,16 +24,21 @@ segment (ADR 0054): a scope id, a role name and a user id are all externally sup
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from rb2.core.identity import AccountRecord, ServiceAccounts, account_inventory, linked_identities
+from rb2.core.principal import PERSON, SERVICE_ACCOUNT
+from rb2.core.scopes import AccountAccess
 from rb2.serve.identity import Principal, get_principal
 from rb2.serve.launcher import launcher_only
 
-from .evaluate import PermissionEvaluator, permissions_of, require_scope
+from .evaluate import PermissionEvaluator, explain_in, permissions_of, require_scope
 from .store import (
     ADMIN_SCOPE,
+    KEEP,
     ROLE_MAX_CHARS,
     SCOPE_DESCRIPTION_MAX_CHARS,
     SCOPE_ID_MAX_CHARS,
@@ -104,6 +109,24 @@ class UserAssignmentIn(BaseModel):
     user_id: str = Field(min_length=1, max_length=USER_ID_MAX_CHARS)
     grants: list[str] = Field(default_factory=list, max_length=256)
     denies: list[str] = Field(default_factory=list, max_length=256)
+
+
+class AccountAccessIn(BaseModel):
+    """One account's edit. A field left out stays as it is; ``expires_at: null`` clears the expiry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(min_length=1, max_length=USER_ID_MAX_CHARS)
+    roles: list[str] | None = Field(default=None, max_length=32)
+    disabled: bool | None = None
+    expires_at: str | None = None
+    #: Who is acting, as the launcher authenticated them. Launcher-signed, so it can say.
+    by: str = Field(default="console", min_length=1, max_length=320)
+    #: The launcher vouches that a sign-in linked this person, for an identity contributor that
+    #: keeps no row for them: an application signing people straight in from the assertion.
+    linked: bool = False
+    #: Roles the identity contributor offers beside the catalog's, from the same console list.
+    offered_roles: list[str] = Field(default_factory=list, max_length=256)
 
 
 def _scope_out(scope: Scope) -> ScopeOut:
@@ -318,6 +341,47 @@ def _console_tenant(request: Request, tenant: str | None) -> str:
 
 _TENANT_QUERY: Any = Query(default=None, min_length=1, max_length=TENANT_MAX_CHARS)
 
+#: The same backstop the directory listing has: not a page size, and the answer says when it bites.
+ACCOUNT_LIMIT = 5_000
+
+
+def _account_out(
+    record: AccountRecord,
+    access: AccountAccess,
+    grants: Iterable[str] = (),
+    denies: Iterable[str] = (),
+) -> dict:
+    """One account as the console's Users and Service accounts lists read it (ADR 0222, ADR 0223)."""
+    recorded = access.provisioned and record.kind == PERSON
+    return {
+        "user_id": record.user_id,
+        "tenant_key": record.tenant_key,
+        "kind": record.kind,
+        "name": record.name,
+        "email": record.email,
+        "email_verified": record.email_verified,
+        "origin": record.origin,
+        "origin_source": record.origin_source,
+        "created_at": record.created_at,
+        "pending": record.pending,
+        "roles": sorted(access.roles if recorded else record.roles),
+        "disabled": access.disabled if recorded else record.disabled,
+        "expires_at": access.expires_at if recorded else None,
+        "access_source": access.source if recorded else None,
+        "provisioned": recorded,
+        "grants": sorted(grants),
+        "denies": sorted(denies),
+    }
+
+
+async def _inventory(request: Request, tenant: str) -> list[AccountRecord] | None:
+    inventory = account_inventory(request.app)
+    return None if inventory is None else list(await inventory.accounts(tenant))
+
+
+async def _record(request: Request, tenant: str, user_id: str) -> AccountRecord | None:
+    return next((row for row in await _inventory(request, tenant) or () if row.user_id == user_id), None)
+
 
 @console_router.get("/tenants", dependencies=[Depends(_console_read)])
 async def console_tenants(request: Request) -> dict:
@@ -366,3 +430,136 @@ async def console_set_user_assignment(
     body: UserAssignmentIn, request: Request, tenant: str | None = _TENANT_QUERY
 ) -> dict:
     return await _set_user_assignment(permissions_of(request.app), _console_tenant(request, tenant), body, None)
+
+
+@console_router.get("/accounts", dependencies=[Depends(_console_read)])
+async def console_list_accounts(request: Request, tenant: str | None = _TENANT_QUERY) -> dict:
+    """Every account of a tenant with what is recorded for it: the one read behind the console's
+    Users and Service accounts lists. ``inventory`` false means the identity contributor keeps no
+    inventory, and the launcher falls back to the project's plain directory."""
+    evaluator = permissions_of(request.app)
+    resolved = _console_tenant(request, tenant)
+    records = await _inventory(request, resolved)
+    known = await evaluator.store.aknown_roles(resolved)
+    if records is None:
+        return {
+            "tenant": resolved,
+            "inventory": False,
+            "truncated": False,
+            "accounts": [],
+            "known_roles": sorted(known),
+        }
+    access = await evaluator.store.aall_account_access(resolved)
+    direct = {uid: (grants, denies) for uid, grants, denies in await evaluator.store.aall_user_scopes(resolved)}
+    # A person recorded here that the contributor keeps no row for: an application signing people
+    # straight in from the launcher's assertion. Their record is still what applies to them.
+    listed = {record.user_id for record in records}
+    records += [
+        AccountRecord(user_id=uid, tenant_key=resolved, kind=PERSON) for uid in sorted(access) if uid not in listed
+    ]
+    return {
+        "tenant": resolved,
+        "inventory": True,
+        "truncated": len(records) > ACCOUNT_LIMIT,
+        "accounts": [
+            _account_out(record, access.get(record.user_id, AccountAccess()), *direct.get(record.user_id, ((), ())))
+            for record in records[:ACCOUNT_LIMIT]
+        ],
+        "known_roles": sorted(known),
+    }
+
+
+@console_router.get("/accounts/effective", dependencies=[Depends(_console_read)])
+async def console_account_effective(
+    request: Request,
+    user_id: str = Query(min_length=1, max_length=USER_ID_MAX_CHARS),
+    tenant: str | None = _TENANT_QUERY,
+    linked: bool = False,
+) -> dict:
+    """What one account holds in this project and why, by the evaluator's own rule — never rebuilt
+    by the console. Held to a disabled or expired row, like the account itself."""
+    evaluator = permissions_of(request.app)
+    resolved = _console_tenant(request, tenant)
+    record = await _record(request, resolved, user_id)
+    if record is None and linked:
+        record = AccountRecord(user_id=user_id, tenant_key=resolved, kind=PERSON)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Unknown account")
+    principal = Principal(
+        user_id=record.user_id,
+        tenant_key=resolved,
+        email=record.email,
+        roles=list(record.roles),
+        kind=record.kind,
+    )
+    declared = evaluator.declared
+    explained = await request.app.state.db.aread(lambda view: explain_in(view, declared, principal))
+    held = await evaluator.scopes_for(principal)
+    return {
+        "user_id": record.user_id,
+        "tenant": resolved,
+        "scopes": sorted(held),
+        "explained": [
+            {"scope": entry.scope, "sources": list(entry.sources), "denied": entry.denied} for entry in explained
+        ],
+    }
+
+
+@console_router.put("/accounts", dependencies=[Depends(_console_manage)])
+async def console_set_account(body: AccountAccessIn, request: Request, tenant: str | None = _TENANT_QUERY) -> dict:
+    """The console's one write to an account. A person's goes to ``account_access``; a service
+    account's roles and disabled bit stay its identity contributor's (ADR 0220), so its write goes
+    there. Which it is comes from the inventory's ``kind`` and nowhere else."""
+    evaluator = permissions_of(request.app)
+    resolved = _console_tenant(request, tenant)
+    inventory = account_inventory(request.app)
+    record = await _record(request, resolved, body.user_id) if inventory is not None else None
+    if inventory is not None and record is None and not body.linked:
+        raise HTTPException(status_code=404, detail="Unknown account")
+    if record is not None and record.kind == SERVICE_ACCOUNT:
+        if "expires_at" in body.model_fields_set:
+            raise HTTPException(status_code=422, detail="A service account does not expire")
+        registry = linked_identities(request.app)
+        if not isinstance(registry, ServiceAccounts) or not record.name:
+            raise HTTPException(status_code=409, detail="This project keeps no service accounts")
+        # The rule a person's roles meet, because the contributor stores what it is handed.
+        allowed = await evaluator.store.aknown_roles(resolved) | set(record.roles) | set(body.offered_roles)
+        if unknown := sorted(set(body.roles or ()) - allowed):
+            raise HTTPException(status_code=422, detail=f"unknown role(s) {unknown}")
+        updated = await registry.update_service_account(
+            tenant_key=resolved, name=record.name, roles=body.roles, disabled=body.disabled
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Unknown account")
+        direct = await evaluator.store.auser_scopes(resolved, body.user_id)
+        refreshed = AccountRecord(
+            **{**record.__dict__, "roles": tuple(updated.roles), "disabled": updated.disabled},
+        )
+        return _account_out(refreshed, AccountAccess(), *direct)
+    try:
+        access = await evaluator.store.aset_account_access(
+            resolved,
+            body.user_id,
+            roles=body.roles,
+            disabled=body.disabled,
+            expires_at=body.expires_at if "expires_at" in body.model_fields_set else KEEP,
+            by=body.by,
+            fallback_roles=record.roles if record is not None else (),
+            offered_roles=body.offered_roles,
+        )
+    except PermissionsError as exc:
+        raise _refused(exc) from exc
+    direct = await evaluator.store.auser_scopes(resolved, body.user_id)
+    person = record or AccountRecord(user_id=body.user_id, tenant_key=resolved, kind=PERSON)
+    return _account_out(person, access, *direct)
+
+
+@console_router.delete("/accounts", status_code=204, response_class=Response, dependencies=[Depends(_console_manage)])
+async def console_forget_account(
+    request: Request,
+    user_id: str = Query(min_length=1, max_length=USER_ID_MAX_CHARS),
+    tenant: str | None = _TENANT_QUERY,
+) -> Response:
+    """Forget what is recorded about an account removed from the directory (ADR 0147). Idempotent."""
+    await permissions_of(request.app).store.aforget_account(_console_tenant(request, tenant), user_id)
+    return Response(status_code=204)

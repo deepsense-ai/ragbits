@@ -90,9 +90,13 @@ class LauncherLogin:
     login: VerifiedLogin
 
 
-#: The console role this person holds, from the application's own rule (ADR 0151): ``None`` means the
-#: application has no opinion and the account's role stands; ``""`` means no role.
+#: The console role to provision this person with, from the application's own rule (ADR 0151,
+#: narrowed by ADR 0222): read only while the launcher has recorded no decision for the account, and
+#: never again after. ``None`` means no opinion yet; ``""`` means decided, no role.
 ConsoleRole = Callable[[User], "str | None"]
+#: The id this application's own requests name this person by, where that is not the auth store's —
+#: what the launcher links its account to (ADR 0222). ``None`` means the user's ``user_id``.
+AccountId = Callable[[User], str]
 #: Called after the session is written, with the login's tokens. An exception here refuses the sign-in
 #: and takes the session back; a :class:`~rb2.auth.types.SignInRefused` keeps its status.
 OnLogin = Callable[[LauncherLogin], Awaitable[None]]
@@ -139,7 +143,11 @@ def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list
 
 
 def launcher_login_router(
-    *, console_role: ConsoleRole | None, on_login: OnLogin | None, admit_launcher_identity: bool = False
+    *,
+    console_role: ConsoleRole | None,
+    on_login: OnLogin | None,
+    admit_launcher_identity: bool = False,
+    account_id: AccountId | None = None,
 ) -> APIRouter:
     """The hook's route. Inert without a launcher: the signature check refuses every call."""
     hook = APIRouter()
@@ -207,6 +215,7 @@ def launcher_login_router(
             "session_id": session_id,
             "email": identity.email,
             "full_name": user.full_name or user.username,
+            "account_id": account_id(user) if account_id is not None else user.user_id,
         }
         try:
             if isinstance(provider, DeveloperSignInProvider):

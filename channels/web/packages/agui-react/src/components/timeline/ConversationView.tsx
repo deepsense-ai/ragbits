@@ -277,12 +277,15 @@ function Node({
     gutter,
     selected,
     turn,
+    messageId,
     children,
 }: {
     kind: string
     category: string | undefined
     live: boolean
     className?: string
+    /** The message this row shows — what a host scrolls to when it opens a conversation at one. */
+    messageId?: string
     /** The selection checkbox, at the head of the turn. */
     gutter?: ReactNode
     selected?: boolean
@@ -297,6 +300,7 @@ function Node({
             data-selecting={gutter ? 'true' : undefined}
             data-selected={gutter && selected ? 'true' : undefined}
             data-turn={turn}
+            data-message-id={messageId}
         >
             {gutter}
             <span aria-hidden className="agui-spine">
@@ -413,6 +417,7 @@ const Row = memo(function Row({
             }
             selected={selected}
             turn={turn}
+            messageId={item.kind === 'user' ? item.id : item.kind === 'text' ? item.messageId : undefined}
         >
             <ItemBody item={item} onRespondToConfirmation={onRespondToConfirmation} />
             {documents && (

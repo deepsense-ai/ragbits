@@ -48,6 +48,7 @@ from .developer import DEVELOPER_PROVIDER, DeveloperRecord, DeveloperSignInProvi
 from .embed_tokens import mint_embed_token, verify_embed_token
 from .identity import EmbedTokenProvider, LauncherSessionProvider, LinkedIdentityDirectory, SessionCookieProvider
 from .launcher_login import (  # noqa: F401 — LauncherLogin and VerifiedLogin are re-exported for apps
+    AccountId,
     ConsoleRole,
     LauncherLogin,
     OnLogin,
@@ -229,6 +230,7 @@ def auth(
     user_model: type[User] = User,
     console_role: ConsoleRole | None = None,
     on_login: OnLogin | None = None,
+    account_id: AccountId | None = None,
     contribute_identity: bool = True,
     credential_status: CredentialStatus | None = None,
 ) -> Extension:
@@ -244,10 +246,15 @@ def auth(
     application's Principal; no application session is required.
 
     ``console_role`` and ``on_login`` declare the application's login hook. The launcher discovers
-    it automatically and applies any returned console role at sign-in: None preserves the current
-    role, an empty string removes it. ``on_login`` receives the application session and provider
-    tokens; a refusal takes back the session. An application with a hook requires its application
-    session on later requests.
+    it automatically. A returned console role provisions the account once, while the launcher has
+    recorded no decision for it, and is not read again after: the console is what changes it (ADR
+    0222). None is no opinion yet, an empty string is a decision for no role. ``on_login`` receives
+    the application session and provider tokens; a refusal takes back the session. An application
+    with a hook requires its application session on later requests.
+
+    ``account_id`` names the id this application's own principals carry for a user, where that is
+    not the auth store's; the launcher links its account to it, which is what makes the console's
+    view of one person one row.
 
     ``user_model`` restores the application's User subclass from hook sessions. Extra fields need
     defaults. ``credential_status`` reports the state of a credential retained by the application.
@@ -349,6 +356,7 @@ def auth(
                 console_role=console_role,
                 on_login=on_login,
                 admit_launcher_identity=admit_launcher_identity,
+                account_id=account_id,
             ),
             credential_status_router(credential_status),
         ],

@@ -10,7 +10,7 @@ use axum::{
     Json,
 };
 use http_body_util::BodyExt;
-use redb::TableDefinition;
+use redb::{ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 pub const COOKIE: &str = "ragbits_session";
@@ -33,6 +33,10 @@ pub struct ApplicationIdentity {
     /// empty, the person holds no console role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub console_role: Option<String>,
+    /// The id this application's own principals carry for this person, where that is not `user_id`
+    /// — what the launcher links its account to (ADR 0222).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     /// Resolved fresh from launcher accounts; a hook cannot supply these grants.
     #[serde(default)]
     pub permissions: crate::admin_roles::Permissions,
@@ -140,6 +144,7 @@ pub async fn prepare(
             email_verified: identity.email_verified,
             full_name: identity.email.clone(),
             console_role: None,
+            account_id: None,
             permissions: Default::default(),
         }
     };
@@ -183,10 +188,15 @@ pub async fn save(
     };
     let registry = state.registry.clone();
     let session = session.to_owned();
+    let project = state.config.read().await.projects.keys().next().cloned();
     tokio::task::spawn_blocking(move || {
         let txn = registry.database().begin_write()?;
         txn.open_table(APPLICATIONS)?
             .insert(session.as_str(), serde_json::to_string(&profile)?.as_str())?;
+        if let Some(project) = project {
+            let account = profile.account_id.as_deref().unwrap_or(&profile.user_id);
+            admin_accounts::link_session_in(&txn, &session, &project, account)?;
+        }
         txn.commit()?;
         Ok::<(), anyhow::Error>(())
     })
@@ -236,6 +246,7 @@ pub fn current(state: &AppState, headers: &HeaderMap) -> Result<Option<Applicati
         email_verified: session.account.subject.contains('@'),
         full_name: session.account.display_name.clone(),
         console_role: None,
+        account_id: None,
         permissions: Default::default(),
     });
     if profile.session_id.is_empty() {
@@ -297,6 +308,21 @@ pub async fn authorize(State(state): State<AppState>, Path(provider): Path<Strin
         return StatusCode::NOT_FOUND.into_response();
     }
     Json(serde_json::json!({"authorize_url": format!("/api/auth/login/{provider}?application=true")})).into_response()
+}
+
+/// Every live application session and the project account it names, for the one-time link backfill.
+pub(crate) fn application_accounts_in(
+    txn: &redb::WriteTransaction,
+) -> Result<Vec<(String, String)>> {
+    let table = txn.open_table(APPLICATIONS)?;
+    let mut sessions = Vec::new();
+    for row in table.iter()? {
+        let (session, json) = row?;
+        let profile: ApplicationIdentity = serde_json::from_str(json.value())?;
+        let account = profile.account_id.unwrap_or(profile.user_id);
+        sessions.push((session.value().to_owned(), account));
+    }
+    Ok(sessions)
 }
 
 pub fn forget_in(txn: &redb::WriteTransaction, session: &str) -> Result<()> {
@@ -416,6 +442,7 @@ mod tests {
                 email_verified: true,
                 full_name: "Member".into(),
                 console_role: None,
+                account_id: None,
                 permissions: Default::default(),
             }),
         )
@@ -530,6 +557,203 @@ mod automatic_hook_tests {
         state.provider.stop("travel", &record).await.unwrap();
         task.abort();
         assert!(prepare(&state, "company", &identity).await.is_err());
+    }
+
+    /// A hook that answers a role on every sign-in, as an application driven by its own groups does.
+    async fn hook_answering(role: &'static str) -> (AppState, tokio::task::JoinHandle<()>) {
+        let app = Router::new()
+            .route("/health", get(|| async { "ok" }))
+            .route(
+                "/api/console/feature-config",
+                get(|| async {
+                    Json(serde_json::json!({"features": {"auth": {"login_hook": true}}}))
+                }),
+            )
+            .route(
+                "/api/launcher/auth/login",
+                post(move |Json(body): Json<serde_json::Value>| async move {
+                    Json(serde_json::json!({"user_id": "acct_1", "account_id": "google_1",
+                        "session_id": "application-session", "email": body["email"],
+                        "full_name": "Ada", "console_role": role}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let state = crate::admin_auth::test_state();
+        let record: crate::config::ProjectRecord = serde_json::from_value(serde_json::json!({
+            "port": port, "path": ".", "framework": "pydantic_ai", "autostart": false
+        }))
+        .unwrap();
+        if let crate::provider::Provider::Local(local) = state.provider.as_ref() {
+            for instance in crate::routing::instances("travel", &record) {
+                local.attach_test_process(&instance.id).await;
+            }
+        }
+        state.config.write().await.projects.insert("travel".into(), record);
+        (state, task)
+    }
+
+    fn ada() -> crate::console_oidc::ExternalIdentity {
+        crate::console_oidc::ExternalIdentity {
+            subject: "issuer-subject".into(),
+            email: "ada@example.com".into(),
+            email_verified: true,
+            access_token: None,
+            refresh_token: None,
+            expires_in: None,
+            developer: None,
+        }
+    }
+
+    fn account(subject: &str, role: &str) -> admin_accounts::Account {
+        admin_accounts::Account {
+            subject: subject.into(),
+            display_name: subject.into(),
+            role: role.into(),
+            role_source: None,
+            identities: Vec::new(),
+            overrides: Vec::new(),
+            disabled: false,
+            created_at: admin_accounts::now_rfc3339(),
+            updated_at: admin_accounts::now_rfc3339(),
+        }
+    }
+
+    async fn sign_in(state: &AppState) -> String {
+        crate::admin::establish_session(state, "company", &ada(), &HeaderMap::new()).await.unwrap()
+    }
+
+    /// ADR 0222: the hook provisions once. The console's edit survives every later sign-in.
+    #[tokio::test]
+    async fn an_operators_edit_survives_the_hook_at_the_next_sign_in() {
+        let (state, task) = hook_answering("admin").await;
+        admin_accounts::create_account(
+            &state.registry,
+            &account("owner@example.com", "admin"),
+            None,
+        )
+        .unwrap();
+
+        sign_in(&state).await;
+        let seeded =
+            admin_accounts::get_account(&state.registry, "ada@example.com").unwrap().unwrap();
+        assert_eq!(seeded.role, "admin");
+        assert_eq!(seeded.role_source, Some(admin_accounts::RoleSource::Application));
+
+        let demote =
+            admin_accounts::AccountUpdate { role: Some("viewer".into()), ..Default::default() };
+        admin_accounts::update_account(&state.registry, "ada@example.com", demote).unwrap();
+
+        sign_in(&state).await;
+        let kept =
+            admin_accounts::get_account(&state.registry, "ada@example.com").unwrap().unwrap();
+        assert_eq!(kept.role, "viewer", "the hook said admin and the operator said viewer");
+        assert_eq!(kept.role_source, Some(admin_accounts::RoleSource::Operator));
+        task.abort();
+    }
+
+    /// ADR 0222: an upgraded account is decided. Its role stands and no hook promotes or demotes it.
+    #[tokio::test]
+    async fn the_migration_keeps_every_role_and_closes_it_to_the_hook() {
+        let (state, task) = hook_answering("admin").await;
+        for (subject, role) in
+            [("owner@example.com", "admin"), ("ada@example.com", ""), ("val@example.com", "viewer")]
+        {
+            admin_accounts::create_account(&state.registry, &account(subject, role), None).unwrap();
+        }
+        assert_eq!(
+            admin_accounts::migrate_to_one_account(&state.registry, Some("travel")).unwrap(),
+            3
+        );
+
+        sign_in(&state).await;
+        let ada = admin_accounts::get_account(&state.registry, "ada@example.com").unwrap().unwrap();
+        assert_eq!(ada.role, "", "signed in is not privileged: no silent promotion");
+        assert_eq!(ada.role_source, Some(admin_accounts::RoleSource::Migrated));
+        let val = admin_accounts::get_account(&state.registry, "val@example.com").unwrap().unwrap();
+        assert_eq!(val.role, "viewer");
+
+        // Once: an account made afterwards stays undecided, and is not stamped as an old one.
+        admin_accounts::create_account(&state.registry, &account("new@example.com", ""), None)
+            .unwrap();
+        assert_eq!(
+            admin_accounts::migrate_to_one_account(&state.registry, Some("travel")).unwrap(),
+            0
+        );
+        let fresh =
+            admin_accounts::get_account(&state.registry, "new@example.com").unwrap().unwrap();
+        assert_eq!(fresh.role_source, None);
+        task.abort();
+    }
+
+    /// The upgrade links what live sessions already prove, so a person is one row before they next
+    /// sign in, and leaves a stale session's id out of it.
+    #[tokio::test]
+    async fn the_migration_links_the_accounts_live_sessions_prove() {
+        let (state, task) = hook_answering("").await;
+        admin_accounts::create_account(
+            &state.registry,
+            &account("ada@example.com", "viewer"),
+            None,
+        )
+        .unwrap();
+        let session = admin_accounts::new_session(
+            &state.registry,
+            "ada@example.com",
+            admin_accounts::SessionOrigin::Redirect,
+            crate::config::DEFAULT_SESSION_TTL,
+        )
+        .unwrap();
+        let txn = state.registry.database().begin_write().unwrap();
+        {
+            let profile = ApplicationIdentity {
+                user_id: "acct_old".into(),
+                tenant_key: None,
+                session_id: "application-session".into(),
+                email: "ada@example.com".into(),
+                email_verified: true,
+                full_name: "Ada".into(),
+                console_role: None,
+                account_id: None,
+                permissions: Default::default(),
+            };
+            txn.open_table(APPLICATIONS)
+                .unwrap()
+                .insert(session.as_str(), serde_json::to_string(&profile).unwrap().as_str())
+                .unwrap();
+            txn.open_table(APPLICATIONS)
+                .unwrap()
+                .insert("gone", serde_json::to_string(&profile).unwrap().as_str())
+                .unwrap();
+        }
+        txn.commit().unwrap();
+        admin_accounts::migrate_to_one_account(&state.registry, Some("travel")).unwrap();
+        let links = admin_accounts::project_links(&state.registry, "travel").unwrap();
+        assert_eq!(links.get("acct_old").map(String::as_str), Some("ada@example.com"));
+        assert_eq!(links.len(), 1);
+        task.abort();
+    }
+
+    /// ADR 0222: the sign-in records which project account this launcher account is, by the id the
+    /// application's principals carry, and removing the account forgets the link with it.
+    #[tokio::test]
+    async fn a_sign_in_links_the_project_account_and_a_delete_forgets_it() {
+        let (state, task) = hook_answering("").await;
+        admin_accounts::create_account(
+            &state.registry,
+            &account("owner@example.com", "admin"),
+            None,
+        )
+        .unwrap();
+        sign_in(&state).await;
+        let links = admin_accounts::project_links(&state.registry, "travel").unwrap();
+        assert_eq!(links.get("google_1").map(String::as_str), Some("ada@example.com"));
+        assert!(!links.contains_key("acct_1"), "the application's own key, not the auth store's");
+
+        admin_accounts::delete_account(&state.registry, "ada@example.com").unwrap();
+        assert!(admin_accounts::project_links(&state.registry, "travel").unwrap().is_empty());
+        task.abort();
     }
 
     #[test]

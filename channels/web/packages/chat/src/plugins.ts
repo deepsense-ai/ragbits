@@ -15,6 +15,7 @@
 import type { ComponentType } from 'react'
 import type {
     ChatStore,
+    ConversationListing,
     ConversationReplay,
     EventPlugin,
     UiConfig,
@@ -65,6 +66,13 @@ export interface SlashCommand {
      *  commands, and hidden by a command of the same name, which is the one the server runs. */
     skill?: boolean
 }
+/** How {@link ChatPluginUiContext.openConversation} lands in the conversation it opens. */
+export interface OpenConversationOptions {
+    /** Scroll to this message (a user message id or an assistant `messageId`) and mark it briefly,
+     *  instead of landing at the latest message; ignored when the conversation has no such message. */
+    messageId?: string
+}
+
 /** A conversation opened from history — a fresh object per open, so effects keyed on its
  *  identity re-fire when the same conversation is re-opened. `null` = a fresh chat. */
 export interface OpenedConversation {
@@ -204,7 +212,10 @@ export interface ChatPluginUiContext {
      * path, with the replay folded and the access flags published (a search result, a share's
      * target). Resolves false when it could not be opened.
      */
-    openConversation: (conversationId: string) => Promise<boolean>
+    openConversation: (conversationId: string, options?: OpenConversationOptions) => Promise<boolean>
+    /** The conversation listing exactly as the sidebar shows it — the titles this browser kept
+     *  (ADR 0159) in place of the stored ones — for a plugin that offers conversations by title. */
+    listConversations?: () => Promise<ConversationListing>
     /** Reload the conversation list, after a plugin changed something its rows show (a share). */
     refreshConversations?: () => void
     /** Leave the open conversation for a fresh one, as the header's compose button does. */

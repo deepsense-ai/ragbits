@@ -230,7 +230,7 @@ async def test_tenant_erase_sweeps_every_permissions_row(db, tenant):
     with db.write_sync("permissions", replicate=False) as txn:
         counts = erase_tenant(txn, tenant)
 
-    assert counts == {"scopes": 1, "role_scopes": 1, "user_scopes": 1}
+    assert counts == {"scopes": 1, "role_scopes": 1, "user_scopes": 1, "account_access": 0}
     with db.read() as view:
         assert view.prefix(SCOPES, tenant) == []
         assert view.prefix(ROLE_SCOPES, tenant) == []

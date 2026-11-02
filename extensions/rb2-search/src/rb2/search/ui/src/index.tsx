@@ -5,11 +5,12 @@
  * `ragbits-ui build` compiles it into the app bundle, and the server enables it by listing
  * `search` in `ui.plugins`.
  *
- * Titles come from the same listing the sidebar shows (`HistoryClient.listWithSections`: the flat
- * list plus the rows of each section marked `searchable`, the set `/api/search` scans) and are
- * matched in the browser; message content is matched by the server. Picking a result opens the conversation
- * through the widget's controller (`ctx.openConversation`), so the open is authorized exactly as a
- * history-list click is.
+ * Titles come from the listing the sidebar shows (`ctx.listConversations`, with the titles this
+ * browser kept; a plain `HistoryClient.listWithSections` where the widget offers none): the flat
+ * list plus the rows of each section marked `searchable`, the set `/api/search` scans. They are
+ * matched in the browser; message content is matched by the server. Picking a result opens the
+ * conversation through the widget's controller (`ctx.openConversation`), so the open is
+ * authorized exactly as a history-list click is — a message hit at the message it matched.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -32,7 +33,10 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const [open, setOpen] = useState(false)
     const [conversations, setConversations] = useState<SearchConversation[]>([])
     const [listFailed, setListFailed] = useState(false)
+    const [currentId, setCurrentId] = useState<string | null>(null)
     const close = useCallback(() => setOpen(false), [])
+    const listConversations = ctx.listConversations
+    const store = ctx.store
 
     // Global Ctrl/Cmd+K opens the palette while the feature is on.
     useEffect(() => {
@@ -47,14 +51,14 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
         return () => window.removeEventListener('keydown', onKey)
     }, [config])
 
-    // The title list is fetched on open, not on mount: the sidebar's own list is not shared with
-    // plugins, and a fetch per open keeps it fresh without polling.
+    // The title list is fetched on open, not on mount: a fetch per open keeps it fresh without
+    // polling. The widget's listing carries the titles the sidebar shows, kept titles included.
     useEffect(() => {
         if (!open) return
         let cancelled = false
         setListFailed(false)
-        history
-            .listWithSections()
+        setCurrentId(store.getState().conversation.threadId)
+        ;(listConversations ? listConversations() : history.listWithSections())
             .then(({ conversations: rows, sections }) => {
                 if (cancelled) return
                 const searchable = sections.filter((section) => section.searchable).flatMap((section) => section.conversations)
@@ -75,7 +79,7 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
         return () => {
             cancelled = true
         }
-    }, [open, history, ctx.onAuthError])
+    }, [open, history, listConversations, store, ctx.onAuthError])
 
     if (!config) return null
     // The trigger lives in the header's centre while the widget mounts that slot (the full
@@ -102,7 +106,10 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     search={search}
                     reach={config.conversationLimit}
                     notice={listFailed ? 'Recent conversations could not load. Close and reopen search to retry.' : undefined}
-                    onSelect={(id) => void ctx.openConversation?.(id)}
+                    currentId={currentId}
+                    onSelect={(id, messageId) =>
+                        void ctx.openConversation?.(id, messageId ? { messageId } : undefined)
+                    }
                     onClose={close}
                 />
             </Presence>
@@ -133,7 +140,7 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
             className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-line bg-surface px-3 text-left text-sm text-ink-muted transition-colors hover:border-ink-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
             <Icon name="search" />
-            <span className="min-w-0 flex-1 truncate">Search conversations</span>
+            <span className="min-w-0 flex-1 truncate">Search</span>
             <kbd
                 aria-hidden
                 className="hidden shrink-0 rounded border border-line px-1.5 font-mono text-[10px] leading-4 text-ink-faint md:inline"

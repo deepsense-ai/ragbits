@@ -128,6 +128,10 @@ async def location_principal(runtime, store: ThreadStore, team_id: str, channel_
 
 #: Who the location row says enabled an automatically created location — never an operator's subject.
 AUTO_ACTOR = "slack:auto-enable"
+#: What a service account this channel creates records as its creator (ADR 0223): the policy on an
+#: incoming message, or an operator's action in the console.
+AUTOMATIC_ORIGIN_SOURCE = "slack-location-auto-create"
+MANUAL_ORIGIN_SOURCE = "slack-location-console"
 #: The Slack conversation types the automatic policy creates locations for: a public or a private
 #: channel. A group DM is enabled by an operator only; a 1:1 DM is never a location.
 AUTO_CHANNEL_TYPES = frozenset({"channel", "group"})
@@ -261,6 +265,7 @@ async def auto_enable(
             service_account=service_account,
             roles=[settings.service_account_role],
             creation_key=claim.key,
+            origin_source=AUTOMATIC_ORIGIN_SOURCE,
         )
     except LinkRefused as refused:
         logger.warning("Slack: automatic location %s refused by the identity extension: %s", msg.channel_id, refused)

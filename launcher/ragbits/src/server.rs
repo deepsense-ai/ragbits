@@ -128,6 +128,15 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             extended.join(", ")
         );
     }
+    // Once: every existing account keeps its exact role and stops answering to a login hook
+    // (ADR 0222), which is what makes the upgrade neither a promotion nor a demotion.
+    let migrated = crate::admin_accounts::migrate_to_one_account(
+        &registry,
+        config.projects.keys().next().map(String::as_str),
+    )?;
+    if migrated > 0 {
+        info!("recorded the console role decision of {migrated} existing account(s) as migrated");
+    }
     if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
         let base = config.browser_url();
         warn!("Create the application owner (expires in 30 minutes): {base}/ragbits/setup?token={token}");
@@ -566,8 +575,28 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
     let need = |permission: &'static str| {
         middleware::from_fn_with_state(permission, crate::admin_auth::require_permission)
     };
+    let any = |permissions: &'static [&'static str]| {
+        middleware::from_fn_with_state(permissions, crate::admin_auth::require_any_permission)
+    };
+    use crate::admin_access as access;
     use axum::handler::Handler;
     Router::new()
+        // One person across the launcher and the project (ADR 0222): each answer shows, and each
+        // write touches, only the planes its caller holds.
+        .route(
+            "/api/agents/{name}/access/accounts",
+            get(access::list_accounts.layer(any(access::ACCESS_READ)))
+                .patch(access::edit_account.layer(any(access::ACCESS_MANAGE)))
+                .delete(access::remove_account.layer(any(access::ACCESS_MANAGE))),
+        )
+        .route(
+            "/api/agents/{name}/access/bulk",
+            post(access::bulk_accounts).layer(any(access::ACCESS_MANAGE)),
+        )
+        .route(
+            "/api/agents/{name}/access/effective",
+            get(access::effective).layer(any(access::ACCESS_READ)),
+        )
         // Read-only project status; project configuration is changed in the file.
         .route("/api/agents", get(admin::list_agents.layer(need(perm::PROJECTS_READ))))
         .route("/api/overview", get(admin::overview).layer(need(perm::PROJECTS_READ)))

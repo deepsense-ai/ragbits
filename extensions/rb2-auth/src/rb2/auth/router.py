@@ -109,6 +109,9 @@ class AdminUserResponse(BaseModel):
     pending: bool = False
     #: ``person``, or ``service_account`` for a service account (ADR 0220) — nobody's sign-in.
     kind: str = "person"
+    #: How a service account came to exist (ADR 0223); ``None`` on a person.
+    origin: str | None = None
+    origin_source: str | None = None
 
 
 # ------------------------------------------------------------------

@@ -36,6 +36,7 @@ export const ANNOTATIONS_MANAGE = 'admin:annotations:manage'
 export const PROJECT_SCOPES_READ = 'admin:permissions:read'
 export const PROJECT_SCOPES_MANAGE = 'admin:permissions:manage'
 // A project's user directory (rb2-auth): the roles an account holds — a shared location's included.
+export const PROJECT_USERS_READ = 'admin:auth:users:read'
 export const PROJECT_USERS_MANAGE = 'admin:auth:users:manage'
 // A project's runtime feature flags (ADR 0166): the switch on the Plugins page.
 export const FEATURES_READ = 'admin:features:read'

@@ -27,10 +27,18 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from rb2.core.identity import LocationCreated, ServiceAccount
+from rb2.core.identity import (
+    ORIGIN_AUTOMATIC,
+    ORIGIN_MANUAL,
+    ORIGIN_UNKNOWN,
+    AccountRecord,
+    LocationCreated,
+    ServiceAccount,
+)
 from rb2.serve.identity import (
     Absent,
     IdentityOutcome,
@@ -45,7 +53,14 @@ from .config import embed_signing_secret
 from .credentials import normalize_email
 from .embed_tokens import verify_embed_token
 from .providers import claim_is_true
-from .session_store import SERVICE_ACCOUNT_KIND, AuthSessionStore, account_kind, new_account_id, session_store
+from .session_store import (
+    SERVICE_ACCOUNT_KIND,
+    AuthSessionStore,
+    account_kind,
+    account_origin,
+    new_account_id,
+    session_store,
+)
 from .tables import AUTH, IDENTITIES, USERS, now_utc
 
 if TYPE_CHECKING:
@@ -84,9 +99,11 @@ async def _project_access(
     ``disabled`` refuses outright, so a revocation lands on the next request rather than whenever
     the caller's session or token happens to expire.
 
-    This function is the **sole writer of** ``Principal.roles`` (ADR 0073), and that is what makes
-    the field worth trusting for a decision: whatever the caller's identity provider said, the roles
-    on the resolved principal are the ones this project's administrator recorded and nothing else.
+    This function writes ``Principal.roles`` from this project's own directory (ADR 0073), and that
+    is what makes the field worth trusting for a decision: whatever the caller's identity provider
+    said, the roles on the resolved principal are the ones this project's administrator recorded and
+    nothing else. Core's :func:`~rb2.core.scopes.apply_account_authority` has the last word after
+    it, for an account the console has recorded (ADR 0222).
     Roles keep merging into ``groups`` as well, unchanged — that is where an agent has always read
     them, and the copy runs in the safe direction, since it cannot put an IdP's group name into
     ``roles``.
@@ -247,6 +264,11 @@ LOCATION_PROVIDER_SUFFIX = "-location"
 #: The identity a service account's unique name is held under, ``<tenant>:<name>``. Nothing resolves a
 #: principal through it: it does not end in the suffix above.
 SERVICE_ACCOUNT_PROVIDER = "service-account"
+
+
+def _stamp(value: object) -> str | None:
+    """A stored timestamp on the wire, whichever shape the row keeps it in."""
+    return value.isoformat() if isinstance(value, datetime) else str(value) if value else None
 
 
 def _name_subject(tenant_key: str, name: str) -> str:
@@ -415,11 +437,20 @@ class LinkedIdentityDirectory:
     # --- service accounts (ADR 0220) --------------------------------------------------------------
 
     async def provision_location(
-        self, *, provider: str, subject: str, tenant_key: str, service_account: str, roles: Sequence[str]
+        self,
+        *,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        service_account: str,
+        roles: Sequence[str],
+        origin_source: str | None = None,
     ) -> ServiceAccount:
         wanted = list(roles)
         return await self._db.awrite(
-            lambda txn: self._provision_location_in(txn, provider, subject, tenant_key, service_account, wanted),
+            lambda txn: self._provision_location_in(
+                txn, provider, subject, tenant_key, service_account, wanted, origin_source
+            ),
             AUTH.module_id,
         )
 
@@ -438,6 +469,38 @@ class LinkedIdentityDirectory:
 
     async def location(self, provider: str, subject: str) -> ServiceAccount | None:
         return await self._db.aread(lambda view: self._location_in(view, provider, subject))
+
+    async def accounts(self, tenant_key: str) -> list[AccountRecord]:
+        """Core's :class:`~rb2.core.identity.AccountInventory`: every account of a tenant, marked
+        with the stored ``kind``. A pending grant carries no tenant yet, and is listed in each."""
+
+        def read(view: ReadView) -> list[AccountRecord]:
+            records = []
+            for (user_id,), row in view.prefix(USERS):
+                tenant = row.get("tenant_key") or (None if row.get("pending") else user_id)
+                if tenant not in (None, tenant_key):
+                    continue
+                kind = account_kind(row)
+                email = row.get("email") if kind != SERVICE_ACCOUNT_KIND else None
+                records.append(
+                    AccountRecord(
+                        user_id=user_id,
+                        tenant_key=tenant_key,
+                        kind=kind,
+                        name=row.get("name"),
+                        email=email,
+                        email_verified=AuthSessionStore._address_verified_in(view, email) if email else False,
+                        origin=account_origin(row),
+                        origin_source=row.get("origin_source"),
+                        disabled=bool(row.get("disabled")),
+                        pending=bool(row.get("pending")),
+                        roles=tuple(row.get("roles", [])),
+                        created_at=_stamp(row.get("created_at")),
+                    )
+                )
+            return records
+
+        return await self._db.aread(read)
 
     async def service_accounts(self, tenant_key: str) -> list[ServiceAccount]:
         def read(view: ReadView) -> list[ServiceAccount]:
@@ -459,11 +522,12 @@ class LinkedIdentityDirectory:
         service_account: str,
         roles: Sequence[str],
         creation_key: str,
+        origin_source: str | None = None,
     ) -> LocationCreated:
         wanted = list(roles)
         return await self._db.awrite(
             lambda txn: self._create_location_if_absent_in(
-                txn, provider, subject, tenant_key, service_account, wanted, creation_key
+                txn, provider, subject, tenant_key, service_account, wanted, creation_key, origin_source
             ),
             AUTH.module_id,
         )
@@ -477,6 +541,7 @@ class LinkedIdentityDirectory:
         service_account: str,
         roles: list[str],
         creation_key: str,
+        origin_source: str | None = None,
     ) -> LocationCreated:
         """Check and assign in one transaction (ADR 0207). A location already assigned is answered
         exactly as it is, and counts as this creation's only when its identity row carries the same
@@ -487,13 +552,15 @@ class LinkedIdentityDirectory:
         if current is not None:
             row = txn.get(IDENTITIES, (provider, subject))
             return LocationCreated(account=current, created=(row or {}).get("creation_key") == creation_key)
-        account = LinkedIdentityDirectory._ensure_service_account_in(txn, tenant_key, service_account, roles)
+        account, account_created = LinkedIdentityDirectory._ensure_service_account_in(
+            txn, tenant_key, service_account, roles, ORIGIN_AUTOMATIC, origin_source
+        )
         txn.put(
             IDENTITIES,
             (provider, subject),
             {"user_id": account.user_id, "linked_at": now_utc(), "creation_key": creation_key},
         )
-        return LocationCreated(account=account, created=True)
+        return LocationCreated(account=account, created=True, account_created=account_created)
 
     @staticmethod
     def _service_account_in(view: ReadView, user_id: str | None) -> ServiceAccount | None:
@@ -506,6 +573,9 @@ class LinkedIdentityDirectory:
             name=str(row.get("name") or ""),
             roles=tuple(row.get("roles", [])),
             disabled=bool(row.get("disabled")),
+            origin=account_origin(row) or ORIGIN_UNKNOWN,
+            origin_source=row.get("origin_source"),
+            created_at=_stamp(row.get("created_at")),
         )
 
     @staticmethod
@@ -534,14 +604,18 @@ class LinkedIdentityDirectory:
         return account
 
     @staticmethod
-    def _ensure_service_account_in(txn: WriteView, tenant_key: str, name: str, roles: list[str]) -> ServiceAccount:
+    def _ensure_service_account_in(  # noqa: PLR0913 — one account, field by field
+        txn: WriteView, tenant_key: str, name: str, roles: list[str], origin: str, origin_source: str | None
+    ) -> tuple[ServiceAccount, bool]:
         """The tenant's account of that name as it is, or a new one with ``roles`` — one transaction,
-        so two administrators naming a new account at once make one."""
+        so two administrators naming a new account at once make one. Answers whether it was made
+        here. ``origin`` is recorded with a new account only: reusing one never rewrites how it came
+        to exist (ADR 0223)."""
         if not name or not tenant_key:
             raise LinkRefused("A service account has a name and a tenant.")
         existing = LinkedIdentityDirectory._named_in(txn, tenant_key, name)
         if existing is not None:
-            return existing
+            return existing, False
         now = now_utc()
         user_id = new_account_id()
         txn.put(
@@ -554,6 +628,8 @@ class LinkedIdentityDirectory:
                 "picture": None,
                 "hd": None,
                 "provider": SERVICE_ACCOUNT_PROVIDER,
+                "origin": origin,
+                "origin_source": origin_source,
                 "tenant_key": tenant_key,
                 "created_at": now,
                 "updated_at": now,
@@ -564,18 +640,26 @@ class LinkedIdentityDirectory:
         AuthSessionStore._link_identity_in(txn, SERVICE_ACCOUNT_PROVIDER, _name_subject(tenant_key, name), user_id)
         account = LinkedIdentityDirectory._service_account_in(txn, user_id)
         assert account is not None
-        return account
+        return account, True
 
     @staticmethod
     def _provision_location_in(  # noqa: PLR0913 — one assignment, field by field
-        txn: WriteView, provider: str, subject: str, tenant_key: str, service_account: str, roles: list[str]
+        txn: WriteView,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        service_account: str,
+        roles: list[str],
+        origin_source: str | None = None,
     ) -> ServiceAccount:
         """Assign the location, moving it if it is assigned elsewhere — one transaction with the
         account's creation."""
         if not provider.endswith(LOCATION_PROVIDER_SUFFIX) or not subject or not tenant_key:
             raise LinkRefused("A location is assigned under a location provider, with a subject and a tenant.")
         LinkedIdentityDirectory._assigned_in(txn, provider, subject, tenant_key)
-        account = LinkedIdentityDirectory._ensure_service_account_in(txn, tenant_key, service_account, roles)
+        account, _ = LinkedIdentityDirectory._ensure_service_account_in(
+            txn, tenant_key, service_account, roles, ORIGIN_MANUAL, origin_source
+        )
         AuthSessionStore._link_identity_in(txn, provider, subject, account.user_id)
         return account
 

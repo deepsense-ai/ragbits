@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import inspect
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
@@ -120,6 +121,7 @@ from .scopes import (
     ScopeExplanation,
     ScopeProvenance,
     ScopeSource,
+    apply_account_authority,
     resolve_scopes,
 )
 from .session_store import RedbSessionStore, delete_sessions
@@ -128,6 +130,13 @@ from .turn_events import TurnEvents, reset_turn_events, set_turn_events
 from .usage import bind_llm_call_sink, reset_llm_call_sink
 
 logger = logging.getLogger("serve")
+
+
+def _origin_argument(method: Callable[..., Any], origin_source: str | None) -> dict[str, str | None]:
+    """``origin_source`` for an identity contributor that takes it. One written before ADR 0223 has
+    no such parameter, keeps working, and its accounts read ``unknown`` — which is the truth."""
+    return {"origin_source": origin_source} if "origin_source" in inspect.signature(method).parameters else {}
+
 
 #: Resolves user ids to display names (``name or email``) — the directory lookup the runtime
 #: needs to say "shared by Alice" and to stamp a write grantee's turn with its author. It is backed
@@ -846,7 +855,12 @@ class AgentRuntime:
         this project no longer admits the account — say so and stop), ``Resolved`` (the principal to
         hand :meth:`run_turn`, tenant and roles included).
         """
-        return await resolve_linked_identity(self.linked_identities, provider, subject)
+        outcome = await resolve_linked_identity(self.linked_identities, provider, subject)
+        if not self._scope_source_resolved:
+            self._scope_source = resolve_scopes(self.extensions)
+            self._scope_source_resolved = True
+        # The same last word as `get_principal` (ADR 0222): a message is held to the record too.
+        return await apply_account_authority(self._scope_source, outcome, self.db)
 
     async def link_identity(
         self,
@@ -878,18 +892,27 @@ class AgentRuntime:
     # --- service accounts and the locations assigned to them (ADR 0220) ---------------------------
 
     async def provision_location(
-        self, *, provider: str, subject: str, tenant_key: str, service_account: str, roles: Sequence[str]
+        self,
+        *,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        service_account: str,
+        roles: Sequence[str],
+        origin_source: str | None = None,
     ) -> ServiceAccount:
         """Assign a location to the named service account, creating the account with ``roles`` if the
         tenant has none of that name — the identity contributor's write, for a channel's
         administration. :class:`~rb2.core.identity.LinkRefused` when nothing here keeps service
         accounts, or the contributor will not assign this location."""
-        return await self._service_accounts().provision_location(
+        registry = self._service_accounts()
+        return await registry.provision_location(
             provider=provider,
             subject=subject,
             tenant_key=tenant_key,
             service_account=service_account,
             roles=list(roles),
+            **_origin_argument(registry.provision_location, origin_source),
         )
 
     async def update_service_account(
@@ -921,6 +944,7 @@ class AgentRuntime:
         service_account: str,
         roles: Sequence[str],
         creation_key: str,
+        origin_source: str | None = None,
     ) -> LocationCreated:
         """Assign a location only when it has no assignment, never changing one it has
         (:class:`~rb2.core.identity.LocationCreation`, ADR 0207). :class:`LinkRefused` when the
@@ -939,6 +963,7 @@ class AgentRuntime:
             service_account=service_account,
             roles=list(roles),
             creation_key=creation_key,
+            **_origin_argument(chain[0].create_location_if_absent, origin_source),
         )
 
     async def location_account(self, provider: str, subject: str) -> ServiceAccount | None:

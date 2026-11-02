@@ -19,6 +19,7 @@ import secrets
 from datetime import timedelta
 from typing import Any, NamedTuple
 
+from rb2.core.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 
 from .credentials import PASSWORD_PROVIDER, Credential, mask_email, normalize_email
@@ -118,6 +119,15 @@ def account_kind(row: dict | None) -> str:
     return PERSON_KIND if kind in (None, PERSON_KIND) else SERVICE_ACCOUNT_KIND
 
 
+def account_origin(row: dict | None) -> str | None:
+    """How a service account row came to exist (ADR 0223): what it recorded, or ``unknown`` for one
+    from before the field. ``None`` on a person, who has no origin to speak of. Never inferred."""
+    if account_kind(row) != SERVICE_ACCOUNT_KIND:
+        return None
+    origin = (row or {}).get("origin")
+    return origin if origin in ACCOUNT_ORIGINS else ORIGIN_UNKNOWN
+
+
 def new_account_id() -> str:
     """A fresh opaque account id.
 
@@ -160,6 +170,8 @@ def _directory_row(user_id: str, row: dict, *, email_verified: bool | None) -> d
         # A service account (ADR 0220) is listed with the people, marked, so an operator can see
         # and change its roles where they change anyone's — and can tell it is nobody's sign-in.
         "kind": account_kind(row),
+        "origin": account_origin(row),
+        "origin_source": row.get("origin_source"),
     }
 
 

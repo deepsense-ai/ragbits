@@ -32,6 +32,7 @@ from rb2.core.identity import (
     sign_in_description,
     user_directory,
 )
+from rb2.core.scopes import apply_account_authority
 
 __all__ = [
     "Absent",
@@ -68,8 +69,18 @@ async def get_principal(request: Request) -> Principal:
     """
     for provider in getattr(request.app.state, "identity_providers", ()):
         match await provider.resolve(request):
-            case Resolved(principal=principal):
-                return principal
+            case Resolved() as resolved:
+                # Whoever recognised the caller, Ragbits's record of the account has the last word
+                # (ADR 0222): one store for every contributor and every path.
+                state = request.app.state
+                held = await apply_account_authority(
+                    getattr(state, "scope_source", None), resolved, getattr(state, "db", None)
+                )
+                match held:
+                    case Resolved(principal=principal):
+                        return principal
+                    case Rejected(detail=detail, status_code=status_code):
+                        raise HTTPException(status_code=status_code, detail=detail)
             case Rejected(detail=detail, status_code=status_code):
                 raise HTTPException(status_code=status_code, detail=detail)
             case Absent():

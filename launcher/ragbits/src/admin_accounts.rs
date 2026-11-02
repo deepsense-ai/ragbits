@@ -51,6 +51,13 @@ const IDENTITIES: TableDefinition<&str, &str> = TableDefinition::new("admin/iden
 /// A superseded row keeps pointing at its account: the address is not free for whoever the issuer
 /// recycles it to, and it does not resolve by address either.
 const ADDRESSES: TableDefinition<&str, &str> = TableDefinition::new("admin/addresses");
+/// Key `{project}\0{account_id}` -> `{subject, linked_at}` — which launcher account a project's
+/// account is (ADR 0222): the account id the application's own principals carry, recorded at
+/// sign-in, where the launcher saw both halves of one person. NUL-joined like `IDENTITIES`.
+const PROJECT_ACCOUNTS: TableDefinition<&str, &str> =
+    TableDefinition::new("admin/project_accounts");
+/// Key: a one-time migration's name. A row means it ran.
+const MIGRATIONS: TableDefinition<&str, &str> = TableDefinition::new("admin/migrations");
 /// Key `{expires_at_ms:020}\t{session_id}` so the sweeper's range scan is ordered by expiry.
 const SESSIONS_BY_EXPIRY: TableDefinition<&str, &str> =
     TableDefinition::new("admin/sessions_by_expiry");
@@ -113,6 +120,20 @@ pub const BOOTSTRAP_ROLE: &str = "admin";
 
 // --- rows --------------------------------------------------------------------------------------
 
+/// Who decided an account's console role (ADR 0222). Absent means nobody has: only then may an
+/// application's login hook provision one, once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoleSource {
+    /// An operator, in the console or the CLI.
+    Operator,
+    /// The application's login hook, the one time it was asked.
+    Application,
+    /// An account from before this was recorded. Its role stands as it was and nothing changes it
+    /// but an operator: which of the other two wrote it is not known and is not guessed.
+    Migrated,
+}
+
 /// A console account as stored and as listed. Never carries the credential.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Account {
@@ -125,6 +146,9 @@ pub struct Account {
     /// `"admin"` is the retired enum's serialization and resolves against the seeded role of that
     /// id, which is what makes this change free of a migration.
     pub role: String,
+    /// Who decided `role`, once anybody has (ADR 0222).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_source: Option<RoleSource>,
     /// Permissions granted to, or taken from, this person on top of their role — each optionally
     /// narrowed to projects and optionally expiring (`crate::admin_roles::Override`).
     ///
@@ -512,6 +536,7 @@ pub fn seed_if_empty(registry: &Registry) -> Result<bool> {
                 subject: BOOTSTRAP_SUBJECT.into(),
                 display_name: "Administrator".into(),
                 role: BOOTSTRAP_ROLE.into(),
+                role_source: None,
                 identities: Vec::new(),
                 overrides: Vec::new(),
                 disabled: false,
@@ -598,6 +623,10 @@ pub enum WriteOutcome<T> {
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct AccountUpdate {
     pub role: Option<String>,
+    /// Who is deciding `role`; an operator unless the caller says otherwise. Empty `role` is a
+    /// decision too: this person holds no console role.
+    #[serde(skip)]
+    pub role_source: Option<RoleSource>,
     pub disabled: Option<bool>,
     pub display_name: Option<String>,
     /// Replaced wholesale rather than patched entry by entry, so two operators editing one
@@ -636,10 +665,12 @@ pub fn update_account(
                     // An account pointing at a role that does not exist grants nothing at all
                     // (`admin_roles::resolve`), so this would silently lock the person out under
                     // the appearance of having been given a role.
-                    if crate::admin_roles::role_from(&roles, &role)?.is_none() {
+                    if !role.is_empty() && crate::admin_roles::role_from(&roles, &role)?.is_none() {
                         unknown_role = Some(role);
                     } else {
                         account.role = role;
+                        account.role_source =
+                            Some(update.role_source.unwrap_or(RoleSource::Operator));
                     }
                 }
                 if let Some(role) = unknown_role {
@@ -725,6 +756,8 @@ pub fn delete_account(registry: &Registry, subject: &str) -> Result<WriteOutcome
                     for key in dangling {
                         identities.remove(key.as_str())?;
                     }
+                    // A link is the same gun: the next account of this address would inherit it.
+                    forget_links_in(&txn, subject)?;
                     // Addresses go the same way and for the same reason: an address row left
                     // pointing at a deleted account is one that neither resolves nor frees, so
                     // nobody could ever be given it again.
@@ -749,6 +782,132 @@ pub fn delete_account(registry: &Registry, subject: &str) -> Result<WriteOutcome
     };
     txn.commit()?;
     Ok(outcome)
+}
+
+fn project_key(project: &str, account_id: &str) -> Option<String> {
+    (!project.contains('\0') && !account_id.contains('\0'))
+        .then(|| format!("{project}\0{account_id}"))
+}
+
+fn forget_links_in(txn: &redb::WriteTransaction, subject: &str) -> Result<()> {
+    let mut links = txn.open_table(PROJECT_ACCOUNTS)?;
+    let stale: Vec<String> = links
+        .iter()?
+        .filter_map(|row| row.ok())
+        .filter(|(_, json)| {
+            serde_json::from_str::<serde_json::Value>(json.value())
+                .is_ok_and(|row| row["subject"].as_str() == Some(subject))
+        })
+        .map(|(key, _)| key.value().to_owned())
+        .collect();
+    for key in stale {
+        links.remove(key.as_str())?;
+    }
+    Ok(())
+}
+
+/// Record that `account_id` in `project` is the person `session` belongs to, inside a caller's
+/// transaction. A session that is gone records nothing. The newest sign-in wins: the session proves
+/// this subject holds this account now.
+pub(crate) fn link_session_in(
+    txn: &redb::WriteTransaction,
+    session: &str,
+    project: &str,
+    account_id: &str,
+) -> Result<()> {
+    let subject = {
+        let sessions = txn.open_table(SESSIONS)?;
+        let row = sessions
+            .get(session)?
+            .map(|json| serde_json::from_str::<SessionRow>(json.value()))
+            .transpose()?;
+        row.map(|row| row.subject)
+    };
+    let (Some(subject), Some(key)) = (subject, project_key(project, account_id)) else {
+        return Ok(());
+    };
+    if account_id.is_empty() {
+        return Ok(());
+    }
+    txn.open_table(PROJECT_ACCOUNTS)?.insert(
+        key.as_str(),
+        serde_json::json!({"subject": subject, "linked_at": now_rfc3339()}).to_string().as_str(),
+    )?;
+    Ok(())
+}
+
+/// Every `account id -> subject` link of one project.
+pub fn project_links(registry: &Registry, project: &str) -> Result<HashMap<String, String>> {
+    let txn = registry.database().begin_read()?;
+    let table = read_table!(txn, PROJECT_ACCOUNTS, HashMap::new());
+    let prefix = format!("{project}\0");
+    let mut links = HashMap::new();
+    for row in table.iter()? {
+        let (key, json) = row?;
+        let Some(account_id) = key.value().strip_prefix(&prefix) else { continue };
+        let value: serde_json::Value = serde_json::from_str(json.value())?;
+        if let Some(subject) = value["subject"].as_str() {
+            links.insert(account_id.to_owned(), subject.to_owned());
+        }
+    }
+    Ok(links)
+}
+
+/// Every current address and the account holding it. A superseded address names nobody (ADR 0071).
+pub fn current_addresses(registry: &Registry) -> Result<HashMap<String, String>> {
+    let txn = registry.database().begin_read()?;
+    let table = read_table!(txn, ADDRESSES, HashMap::new());
+    let mut addresses = HashMap::new();
+    for row in table.iter()? {
+        let (address, json) = row?;
+        let value: serde_json::Value = serde_json::from_str(json.value())?;
+        if let (Some(subject), true) = (value["subject"].as_str(), value["superseded_at"].is_null())
+        {
+            addresses.insert(address.value().to_owned(), subject.to_owned());
+        }
+    }
+    Ok(addresses)
+}
+
+/// The upgrade to one account (ADR 0222), once: stamp every existing account `migrated`, leaving its
+/// role exactly as it is, and link the project accounts live sessions already prove.
+///
+/// **Once** is the point of the marker: an account created afterwards with no decision must stay
+/// undecided for its application's first answer, and a later boot must not read it as an old one.
+/// Nobody's role is touched, an empty one included: stamping it is what stops a hook promoting a
+/// person after the upgrade. Returns how many accounts were stamped.
+pub fn migrate_to_one_account(registry: &Registry, project: Option<&str>) -> Result<usize> {
+    let txn = registry.database().begin_write()?;
+    let stamped = {
+        let mut marks = txn.open_table(MIGRATIONS)?;
+        if marks.get("one_account")?.is_some() {
+            return Ok(0);
+        }
+        let mut accounts = txn.open_table(ACCOUNTS)?;
+        let rows: Vec<Account> = accounts
+            .iter()?
+            .map(|row| Ok(serde_json::from_str(row?.1.value())?))
+            .collect::<Result<_>>()?;
+        let mut stamped = 0;
+        for mut account in rows {
+            if account.role_source.is_none() {
+                account.role_source = Some(RoleSource::Migrated);
+                accounts
+                    .insert(account.subject.as_str(), serde_json::to_string(&account)?.as_str())?;
+                stamped += 1;
+            }
+        }
+        drop(accounts);
+        if let Some(project) = project {
+            for (session, account_id) in crate::shared_auth::application_accounts_in(&txn)? {
+                link_session_in(&txn, &session, project, &account_id)?;
+            }
+        }
+        marks.insert("one_account", now_rfc3339().as_str())?;
+        stamped
+    };
+    txn.commit()?;
+    Ok(stamped)
 }
 
 /// Delete every live session belonging to `subject`, inside the caller's transaction.
@@ -1467,6 +1626,7 @@ pub fn create_first_account_from_hook(
                 subject: subject.clone(),
                 display_name: subject.clone(),
                 role: role.into(),
+                role_source: Some(RoleSource::Application),
                 identities: Vec::new(),
                 overrides: Vec::new(),
                 disabled: false,
@@ -1509,6 +1669,7 @@ mod tests {
             subject: subject.into(),
             display_name: subject.into(),
             role: role.into(),
+            role_source: None,
             identities: Vec::new(),
             overrides: Vec::new(),
             disabled: false,
@@ -2119,6 +2280,7 @@ pub fn claim_owner(
             subject: subject.clone(),
             display_name: subject.clone(),
             role: BOOTSTRAP_ROLE.into(),
+            role_source: Some(RoleSource::Operator),
             identities: Vec::new(),
             overrides: Vec::new(),
             disabled: false,

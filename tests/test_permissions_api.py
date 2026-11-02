@@ -7,6 +7,8 @@ sign in as an administrator, a plain user and a stranger from another tenant wit
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import rb2.permissions
 from fastapi import APIRouter, Depends
@@ -15,7 +17,7 @@ from rb2.core.extension import Extension, discover_extensions
 from rb2.permissions import ADMIN_SCOPE, Declarations, PermissionStore, require_scope
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Absent, IdentityContribution, Principal, Resolved
-from rb2.permissions import ADMIN_SCOPE, require_scope
+from rb2.web import WebChannel
 
 OTHER_TENANT_HEADER = "x-test-tenant"
 
@@ -181,6 +183,21 @@ def test_a_mapping_naming_an_unknown_scope_is_refused(client):
     response = client.put("/api/permissions/roles", json={"role": "reviewer", "scopes": ["nope:x"]}, headers=ADMIN)
     assert response.status_code == 422
     assert "nope:x" in response.json()["detail"]
+
+
+def test_a_console_edit_lands_on_the_next_request(client, tenant):
+    """[ADR 0222] No session to invalidate: the row is read on the request after it was written."""
+    db = client.app.state.db
+    store = PermissionStore(db, Declarations.build())
+    assert client.get("/api/reports", headers=MANAGER).status_code == 200
+
+    asyncio.run(store.aset_account_access(tenant, "meg", roles=["reviewer"], fallback_roles=["reviewer"]))
+    assert client.get("/api/reports", headers=MANAGER).status_code == 403
+    assert client.get("/api/permissions/me", headers=MANAGER).json()["roles"] == ["reviewer"]
+
+    asyncio.run(store.aset_account_access(tenant, "meg", disabled=True))
+    assert client.get("/api/permissions/me", headers=MANAGER).status_code == 403
+    assert client.get("/api/permissions/me", headers=PLAIN).status_code == 200
 
 
 def test_user_assignments_round_trip_and_a_deny_wins(client):

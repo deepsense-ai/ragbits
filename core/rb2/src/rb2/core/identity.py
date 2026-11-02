@@ -54,6 +54,13 @@ from rb2.config import base_url, base_url_is_insecure, default_tenant, default_u
 
 from .principal import SERVICE_ACCOUNT, Principal, Speaker
 
+#: How a service account came to exist (ADR 0223). Unknown is an answer, not a default to be fixed:
+#: it is what every account from before the field reads, and only a reliable record may change it.
+ORIGIN_AUTOMATIC = "automatic"
+ORIGIN_MANUAL = "manual"
+ORIGIN_UNKNOWN = "unknown"
+ACCOUNT_ORIGINS = (ORIGIN_AUTOMATIC, ORIGIN_MANUAL, ORIGIN_UNKNOWN)
+
 if TYPE_CHECKING:
     from fastapi import Request
     from rb2.db import Database
@@ -69,6 +76,13 @@ __all__ = [
     "NoAuthProvider",
     "ServiceAccount",
     "ServiceAccounts",
+    "AccountInventory",
+    "AccountRecord",
+    "ACCOUNT_ORIGINS",
+    "ORIGIN_AUTOMATIC",
+    "ORIGIN_MANUAL",
+    "ORIGIN_UNKNOWN",
+    "account_inventory",
     "LocationCreated",
     "LocationCreation",
     "Principal",
@@ -220,13 +234,21 @@ class ServiceAccount:
     tenant it was created in, and addresses it from here on; ``disabled`` stops all of its locations.
     It has no address and no credential, so nothing can sign in as it; it is reached only by
     :meth:`LinkedIdentities.principal_for` with a location's identity, which answers a
-    :data:`~rb2.core.principal.SERVICE_ACCOUNT` principal."""
+    :data:`~rb2.core.principal.SERVICE_ACCOUNT` principal.
+
+    ``origin`` says how the account came to exist (ADR 0223): ``automatic`` when a policy created it,
+    ``manual`` when an operator did, ``unknown`` when nothing recorded it — every account from before
+    this field, which is never guessed from a name or an id. Written with the account, never changed
+    by reusing it. ``origin_source`` names what created it (``slack-location-auto-create``)."""
 
     user_id: str
     tenant_key: str
     name: str
     roles: tuple[str, ...] = ()
     disabled: bool = False
+    origin: str = ORIGIN_UNKNOWN
+    origin_source: str | None = None
+    created_at: str | None = None
 
     @property
     def kind(self) -> str:
@@ -241,9 +263,10 @@ class ServiceAccounts(Protocol):
     resolved by the very read a linked person is: an identity row pointing at an account.
 
     ``provision_location`` assigns the location ``(provider, subject)`` to the service account named
-    ``service_account``, creating that account with ``roles`` when the tenant has none of that name.
-    An account that exists keeps its roles and disabled bit, and a location already assigned elsewhere
-    moves. It refuses (:class:`LinkRefused`) a subject already proving a *person*, and a location
+    ``service_account``, creating that account with ``roles`` when the tenant has none of that name,
+    of origin ``manual`` and recording ``origin_source``.
+    An account that exists keeps its roles, disabled bit and origin, and a location already assigned
+    elsewhere moves. It refuses (:class:`LinkRefused`) a subject already proving a *person*, and a location
     assigned in a different tenant: an account is never moved between tenants.
     ``update_service_account`` changes an existing account's roles or disabled bit and answers ``None``
     for an unknown name. ``location`` reads the account a location is assigned to, and
@@ -251,7 +274,14 @@ class ServiceAccounts(Protocol):
     """
 
     async def provision_location(
-        self, *, provider: str, subject: str, tenant_key: str, service_account: str, roles: Sequence[str]
+        self,
+        *,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        service_account: str,
+        roles: Sequence[str],
+        origin_source: str | None = None,
     ) -> ServiceAccount: ...
 
     async def update_service_account(
@@ -274,10 +304,12 @@ class LocationCreated:
     subject)`` is assigned to now, and whether that assignment is *this* creation's — made by this
     call, or by an earlier call that presented the same ``creation_key`` (a retry after a partial
     failure). ``created`` false is an assignment that was already there for another reason, which a
-    caller must leave exactly as it is."""
+    caller must leave exactly as it is. ``account_created`` says something else: whether this call
+    made the *account*, which assigning a location to an existing one does not (ADR 0223)."""
 
     account: ServiceAccount
     created: bool
+    account_created: bool = False
 
 
 @runtime_checkable
@@ -291,8 +323,8 @@ class LocationCreation(Protocol):
     closed without it.
 
     ``create_location_if_absent`` runs in one transaction: no identity row for ``(provider, subject)``
-    → the location is assigned to ``service_account``, created with ``roles`` if the tenant has none of
-    that name, stamped with ``creation_key``, ``created=True``; a location carrying the same
+    → the location is assigned to ``service_account``, created with ``roles`` and origin ``automatic`` if
+    the tenant has none of that name, stamped with ``creation_key``, ``created=True``; a location carrying the same
     ``creation_key`` → as it is, ``created=True``; any other assignment → as it is, ``created=False``.
     Refuses (:class:`LinkRefused`) a subject proving a person, or a location assigned in another
     tenant."""
@@ -306,7 +338,39 @@ class LocationCreation(Protocol):
         service_account: str,
         roles: Sequence[str],
         creation_key: str,
+        origin_source: str | None = None,
     ) -> LocationCreated: ...
+
+
+@dataclass(frozen=True)
+class AccountRecord:
+    """One account as an identity contributor lists it for the console (ADR 0223): the structured
+    facts the Users and Service accounts lists, their filters and their bulk selection read. ``kind``
+    is the only thing that says person or service account — never an id's prefix or a name. ``origin``
+    is ``None`` on a person and a :class:`ServiceAccount` origin otherwise. ``roles`` and ``disabled``
+    are the contributor's own view; an :class:`~rb2.core.scopes.AccountAccess` row wins over them."""
+
+    user_id: str
+    tenant_key: str
+    kind: str
+    name: str | None = None
+    email: str | None = None
+    email_verified: bool = False
+    origin: str | None = None
+    origin_source: str | None = None
+    disabled: bool = False
+    pending: bool = False
+    roles: tuple[str, ...] = ()
+    created_at: str | None = None
+
+
+@runtime_checkable
+class AccountInventory(Protocol):
+    """Every account of a tenant, people and service accounts alike — optional, implemented by the
+    same object as :class:`LinkedIdentities`, because whoever keeps the accounts is the one who can
+    say which exist and what kind each is."""
+
+    async def accounts(self, tenant_key: str) -> Sequence[AccountRecord]: ...
 
 
 async def resolve_linked_identity(
@@ -497,6 +561,12 @@ def user_directory(app: Any) -> UserDirectory | None:
     """
     factory = getattr(app.state, "user_directory", None)
     return factory(app.state.db) if factory is not None else None
+
+
+def account_inventory(app: Any) -> AccountInventory | None:
+    """This app's account inventory (ADR 0223), or ``None`` when its identity contributor keeps none."""
+    resolver = linked_identities(app)
+    return resolver if isinstance(resolver, AccountInventory) else None
 
 
 def linked_identities(app: Any) -> LinkedIdentities | None:

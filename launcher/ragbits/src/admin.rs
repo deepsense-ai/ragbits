@@ -538,12 +538,12 @@ pub async fn agent_users(
 ///
 /// Absence is a normal answer and must degrade the usage column rather than fail the listing: the
 /// directory is what makes the tab actionable.
-async fn user_usage(state: &AppState, name: &str) -> crate::console_source::Usage {
+pub(crate) async fn user_usage(state: &AppState, name: &str) -> crate::console_source::Usage {
     crate::console_source::analytics_users(state, name).await
 }
 
 /// Join per-user usage onto the directory rows, keeping both asymmetries visible.
-fn join_directory_to_usage(
+pub(crate) fn join_directory_to_usage(
     directory: Vec<serde_json::Value>,
     usage: Option<&serde_json::Value>,
 ) -> Vec<serde_json::Value> {
@@ -1066,20 +1066,29 @@ pub async fn update_agent_user(
     State(state): State<AppState>,
     Path((name, user_id)): Path<(String, String)>,
     Query(target): Query<InstanceQuery>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     if !is_relayable_user_id(&user_id) {
         return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
     }
-    let path = format!("/api/auth/admin/users/{user_id}");
-    relay_to_project(
+    // The route an older client still calls, written where every other edit is (ADR 0222): a
+    // directory row an account's record outranks would be an edit that silently did nothing.
+    let edit = match serde_json::from_value::<crate::admin_access::Edit>(serde_json::json!({
+        "project_roles": body.get("roles"),
+        "disabled": body.get("disabled"),
+    })) {
+        Ok(edit) => edit,
+        Err(_) => return (StatusCode::UNPROCESSABLE_ENTITY, "invalid access\n").into_response(),
+    };
+    crate::admin_access::write_project(
         &state,
         RelayTarget { project: &name, instance: target.instance.as_deref() },
-        Method::PATCH,
-        &path,
-        Some(body),
-        Scope::Admin,
-        DIRECTORY_TIMEOUT,
+        None,
+        &user_id,
+        &edit,
+        &principal.subject,
+        false,
     )
     .await
 }
@@ -1163,7 +1172,7 @@ pub async fn set_agent_user_password(
 /// ADR 0069 (plus-addressing included), and none of them can steer a request. The charset here and
 /// the project's `EMAIL_PATTERN` are the same set on purpose — anything the project can create,
 /// the console can address. Only a segment that is nothing but dots is refused.
-fn is_relayable_user_id(user_id: &str) -> bool {
+pub(crate) fn is_relayable_user_id(user_id: &str) -> bool {
     !user_id.is_empty()
         && !user_id.chars().all(|ch| ch == '.')
         && user_id
@@ -1172,17 +1181,17 @@ fn is_relayable_user_id(user_id: &str) -> bool {
 }
 
 /// A user-directory lookup is an indexed read of a handful of rows.
-const DIRECTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const DIRECTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What `rb2-auth` states about a directory listing in headers rather than in the body, because
 /// the body array is the wire contract every compliant image serves (`ragbits_auth.router`).
-const DIRECTORY_TRUNCATED_HEADER: &str = "x-ragbits-directory-truncated";
-const DIRECTORY_ROLES_HEADER: &str = "x-ragbits-directory-roles";
-const DIRECTORY_PROVIDERS_HEADER: &str = "x-ragbits-directory-providers";
+pub(crate) const DIRECTORY_TRUNCATED_HEADER: &str = "x-ragbits-directory-truncated";
+pub(crate) const DIRECTORY_ROLES_HEADER: &str = "x-ragbits-directory-roles";
+pub(crate) const DIRECTORY_PROVIDERS_HEADER: &str = "x-ragbits-directory-providers";
 
 /// A comma-separated header as a list, empty when absent, unparseable or blank. An older project
 /// simply does not send these, and that is a supported answer rather than an error.
-fn header_list(headers: &hyper::HeaderMap, name: &str) -> Vec<String> {
+pub(crate) fn header_list(headers: &hyper::HeaderMap, name: &str) -> Vec<String> {
     headers
         .get(name)
         .and_then(|value| value.to_str().ok())
@@ -1197,7 +1206,7 @@ fn header_list(headers: &hyper::HeaderMap, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn header_flag(headers: &hyper::HeaderMap, name: &str) -> bool {
+pub(crate) fn header_flag(headers: &hyper::HeaderMap, name: &str) -> bool {
     headers.get(name).and_then(|value| value.to_str().ok()).is_some_and(|value| value == "true")
 }
 
@@ -1214,9 +1223,9 @@ pub struct InstanceQuery {
 
 /// Where a relayed admin call goes: a project, and optionally one named instance of it.
 #[derive(Clone, Copy)]
-struct RelayTarget<'a> {
-    project: &'a str,
-    instance: Option<&'a str>,
+pub(crate) struct RelayTarget<'a> {
+    pub(crate) project: &'a str,
+    pub(crate) instance: Option<&'a str>,
 }
 
 /// Call one of a project's launcher-only routes, signed for the instance that answers.
@@ -1227,14 +1236,14 @@ struct RelayTarget<'a> {
 /// response names it in [`crate::brand::INSTANCE_HEADER`] either way.
 /// One relayed answer, before it becomes a `Response` — so a caller that needs to *read* the
 /// project's reply (to join it to something else) does not have to re-dial the instance.
-struct Relayed {
-    status: StatusCode,
-    bytes: axum::body::Bytes,
-    instance: String,
+pub(crate) struct Relayed {
+    pub(crate) status: StatusCode,
+    pub(crate) bytes: axum::body::Bytes,
+    pub(crate) instance: String,
     /// The project's own response headers. `rb2-auth` states things about a listing here rather
     /// than wrapping the body — whether the directory was capped, and which roles it declares —
     /// because the body array *is* the wire contract `ragbits-conform` probes.
-    headers: hyper::HeaderMap,
+    pub(crate) headers: hyper::HeaderMap,
 }
 
 /// A relay failure, boxed. A `Response` is wide enough that `Result<Relayed, Response>` makes
@@ -1287,7 +1296,7 @@ async fn relay_to_project(
     response
 }
 
-async fn relay_raw(
+pub(crate) async fn relay_raw(
     state: &AppState,
     target: RelayTarget<'_>,
     method: Method,
@@ -2383,7 +2392,7 @@ pub async fn login(
 /// rule out since ADR 0014; the console-auth writes were quietly breaking it on every sign-in,
 /// sign-out and account edit. A join failure is reported as the write failing, because from the
 /// caller's side it did: nothing can say whether the transaction committed.
-async fn write_off_runtime<T, F>(write: F) -> anyhow::Result<T>
+pub(crate) async fn write_off_runtime<T, F>(write: F) -> anyhow::Result<T>
 where
     F: FnOnce() -> anyhow::Result<T> + Send + 'static,
     T: Send + 'static,
@@ -2729,6 +2738,8 @@ pub async fn create_admin(
     // picked.
     let role = match admin_roles::get_role(&state.registry, &body.role) {
         Ok(Some(role)) => role.id,
+        // A person with no console role: a project's user, and nothing on the console.
+        Ok(None) if body.role.is_empty() => String::new(),
         Ok(None) => {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -2747,6 +2758,7 @@ pub async fn create_admin(
         role,
         // Filled in as providers actually link (ADR 0069): the operator no longer predicts which
         // one the person will use — any issuer that verifies the address proves them.
+        role_source: Some(admin_accounts::RoleSource::Operator),
         identities: Vec::new(),
         // A new console user holds exactly their role. Exceptions are a deliberate second act
         // (`PUT /api/users/overrides`), never something a create form can slip in.
@@ -2842,7 +2854,7 @@ fn relay_detail(bytes: &axum::body::Bytes, status: StatusCode) -> Option<String>
 /// Both sides are canonicalised before comparing: `valid_subject` normalises the body, but an
 /// edge-asserted principal carries the identity header verbatim (`AdminPrincipal` is built straight
 /// from it), so `Ada@Example.com` there and `ada@example.com` here are the same operator.
-fn refuse_self_lockout(
+pub(crate) fn refuse_self_lockout(
     principal: &crate::admin_auth::AdminPrincipal,
     subject: &str,
     verb: &str,
@@ -2884,6 +2896,7 @@ pub async fn update_admin(
     let disabling_self = body.disabled == Some(true);
     let update = admin_accounts::AccountUpdate {
         role: body.role,
+        role_source: None,
         disabled: body.disabled,
         display_name: body.display_name,
         // Not this route's business: overrides are a list, and a PATCH that could half-replace one
@@ -3612,16 +3625,23 @@ pub(crate) async fn with_session_cookies(
     response
 }
 
-/// Apply a hook role through the guarded account update for every sign-in method.
+/// Provision an account's console role from the application's hook, through the guarded update.
+///
+/// Only while nobody has decided it (ADR 0222): the first answer is recorded and the hook is not
+/// read again, so a console edit survives every later sign-in. `None` is no opinion yet.
 async fn apply_login_role(
     state: &AppState,
     mut account: admin_accounts::Account,
     role: Option<String>,
 ) -> Result<admin_accounts::Account, &'static str> {
-    if let Some(role) = role.filter(|role| *role != account.role) {
+    if let Some(role) = role.filter(|_| account.role_source.is_none()) {
         let registry = state.registry.clone();
         let subject = account.subject.clone();
-        let update = admin_accounts::AccountUpdate { role: Some(role), ..Default::default() };
+        let update = admin_accounts::AccountUpdate {
+            role: Some(role),
+            role_source: Some(admin_accounts::RoleSource::Application),
+            ..Default::default()
+        };
         match write_off_runtime(move || admin_accounts::update_account(&registry, &subject, update))
             .await
         {
@@ -3699,6 +3719,7 @@ pub(crate) async fn establish_session(
                         subject: email.clone(),
                         display_name: email,
                         role: String::new(),
+                        role_source: None,
                         identities: Vec::new(),
                         overrides: Vec::new(),
                         disabled: false,
@@ -3815,6 +3836,7 @@ mod cookie_tests {
                 subject: "ada@example.com".into(),
                 display_name: "Ada".into(),
                 role: "admin".into(),
+                role_source: None,
                 identities: Vec::new(),
                 overrides: Vec::new(),
                 disabled: false,
@@ -3832,6 +3854,7 @@ mod cookie_tests {
                 subject: "grace@example.com".into(),
                 display_name: "Grace".into(),
                 role: "admin".into(),
+                role_source: None,
                 identities: Vec::new(),
                 overrides: Vec::new(),
                 disabled: false,
@@ -3911,6 +3934,7 @@ mod cookie_tests {
                 subject: "ada@example.com".into(),
                 display_name: "Ada".into(),
                 role: "admin".into(),
+                role_source: None,
                 identities: Vec::new(),
                 overrides: Vec::new(),
                 disabled: false,
@@ -3970,6 +3994,7 @@ mod cookie_tests {
                     subject: subject.into(),
                     display_name: subject.into(),
                     role: "admin".into(),
+                    role_source: None,
                     identities: Vec::new(),
                     overrides: Vec::new(),
                     disabled: false,
@@ -5475,9 +5500,9 @@ mod tool_console_tests {
 /// identifiers in the query, never a path segment (ADR 0054), which is also why no segment guard
 /// is needed here. The catalog has no write route on purpose: a scope is declared in the
 /// application's code, and the console shows it read-only.
-const PERMISSIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+pub(crate) const PERMISSIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-fn permissions_path(resource: &str, query: Option<String>) -> String {
+pub(crate) fn permissions_path(resource: &str, query: Option<String>) -> String {
     let mut path = format!("/api/console/permissions/{resource}");
     if let Some(query) = query {
         path.push('?');

@@ -64,6 +64,7 @@ import {
     type ChatPlugin,
     type FeedbackContribution,
     type OpenedConversation,
+    type OpenConversationOptions,
     type SelectionContribution,
     type ShareConversationRequest,
     type SharedPluginContext,
@@ -217,6 +218,10 @@ export interface ChatWidgetProps {
     localTranscripts?: boolean
 }
 
+/** How long an open at one message waits for that message to render before giving up. */
+const REVEAL_WINDOW_MS = 8000
+/** How long the revealed message stays marked. */
+const REVEAL_MARK_MS = 2000
 const SIDEBAR_PREF_KEY = 'agui.sidebar'
 const THEME_PREF_KEY = 'agui.theme'
 
@@ -967,6 +972,32 @@ function Chat({
     const [scopes, setScopes] = useState<Scopes>(null)
     const permissionsOn = featureEnabled(uiConfig.features.permissions)
 
+    // A plugin may open a conversation at one message (a search hit): the open is the controller's
+    // as ever, and the transcript scrolls to the message once the fold has rendered it — see the
+    // effect beside the follow logic below. A request that finds nothing in time is dropped.
+    const pendingReveal = useRef<{ messageId: string } | null>(null)
+    const [revealNonce, setRevealNonce] = useState(0)
+    const openConversationAt = useCallback(
+        async (conversationId: string, options?: OpenConversationOptions) => {
+            const pending = options?.messageId ? { messageId: options.messageId } : null
+            pendingReveal.current = pending
+            if (pending) {
+                window.setTimeout(() => {
+                    if (pendingReveal.current === pending) pendingReveal.current = null
+                }, REVEAL_WINDOW_MS)
+            }
+            // The conversation on screen is not opened again — that would fold its replay anew and
+            // close what is docked beside it (the document the reader is looking at); it scrolls.
+            const opened =
+                options?.messageId && conversationId === threadId ? true : await onOpenConversation(conversationId)
+            if (!opened) pendingReveal.current = null
+            setRevealNonce((n) => n + 1)
+            return opened
+        },
+        [onOpenConversation, threadId]
+    )
+    const listConversations = useCallback(() => historyClient.listWithSections(), [historyClient])
+
     const pluginCtx = useMemo<SharedPluginContext>(
         () => ({
             apiUrl,
@@ -994,7 +1025,8 @@ function Chat({
             contributeSlashCommands: onSlashCommands,
             onAuthError: onAuthErrorSignal,
             shell,
-            openConversation: onOpenConversation,
+            openConversation: openConversationAt,
+            listConversations,
             refreshConversations,
             newConversation: onNewConversation,
             conversationHref: conversationHref ?? null,
@@ -1023,7 +1055,8 @@ function Chat({
             onSlashCommands,
             onAuthErrorSignal,
             shell,
-            onOpenConversation,
+            openConversationAt,
+            listConversations,
             refreshConversations,
             onNewConversation,
             conversationHref,
@@ -1134,6 +1167,26 @@ function Chat({
 
     // Switching conversations always lands at the latest message.
     useEffect(() => forceFollow(), [store, forceFollow])
+
+    // …unless it was opened at one message: once that message is on screen, centre it, mark it for
+    // a moment, and stop following so the stream does not pull the reader away from it.
+    useEffect(() => {
+        const pending = pendingReveal.current
+        const el = scrollRef.current
+        if (!pending || !el) return
+        const row = Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]')).find(
+            (node) => node.dataset.messageId === pending.messageId
+        )
+        if (!row) return
+        pendingReveal.current = null
+        followRef.current = false
+        detachedAtCount.current = itemCountRef.current
+        setFollow(false)
+        row.scrollIntoView?.({ block: 'center' })
+        // Not cleared with the effect: the next render (a streamed delta) must not cut the mark short.
+        row.dataset.revealed = 'true'
+        window.setTimeout(() => delete row.dataset.revealed, REVEAL_MARK_MS)
+    }, [items, store, revealNonce])
 
     const newBlocks = follow
         ? 0

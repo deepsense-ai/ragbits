@@ -9,6 +9,7 @@ import { usePulses, type PulseState } from './console/pulse'
 import { I, type IconName } from './console/Icons'
 import type { Permissions } from './permissions'
 import { SignInGate } from './console/SignInGate'
+import { BASE, ROUTE_PATHS, type Route, canonicalPath, parsePath } from './routes'
 import type { Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
@@ -16,12 +17,12 @@ import * as perm from './permissions'
 // Each page is its own chunk, fetched the first time it is opened: the shell loads without the
 // analytics engine, the workflow editor or any page the operator never visits.
 const AnalyticsPage = lazy(() => import('./analytics/AnalyticsPage').then(module => ({ default: module.AnalyticsPage })))
-const AccessPage = lazy(() => import('./access/AccessPage').then(module => ({ default: module.AccessPage })))
+const AccountsPage = lazy(() => import('./access/AccountsPage').then(module => ({ default: module.AccountsPage })))
+const ScopesPanel = lazy(() => import('./scopes/ScopesPanel').then(module => ({ default: module.ScopesPanel })))
 const AnnotationsPage = lazy(() => import('./annotations/AnnotationsPage').then(module => ({ default: module.AnnotationsPage })))
 const ConversationPage = lazy(() => import('./conversation/ConversationPage').then(module => ({ default: module.ConversationPage })))
 const ReportsPage = lazy(() => import('./reports/ReportsPage').then(module => ({ default: module.ReportsPage })))
 const ConversationsPage = lazy(() => import('./conversation/ConversationsPage').then(module => ({ default: module.ConversationsPage })))
-const UsersPage = lazy(() => import('./users/UsersPage').then(module => ({ default: module.UsersPage })))
 const RolesPage = lazy(() => import('./roles/RolesPage').then(module => ({ default: module.RolesPage })))
 const VectorStorePage = lazy(() => import('./vectorStore/VectorStorePage').then(module => ({ default: module.VectorStorePage })))
 const WorkflowsPage = lazy(() => import('./workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage })))
@@ -30,31 +31,7 @@ const ToolsPage = lazy(() => import('./tools/ToolsPage').then(module => ({ defau
 const ChannelsPage = lazy(() => import('./channels/ChannelsPage').then(module => ({ default: module.ChannelsPage })))
 const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({ default: module.PluginsPage })))
 
-const BASE = '/admin'
 
-/**
- * The console is one project's console. Every route below is read against the current project —
- * the one the launcher was started for (`root_project`), or the only one registered, or the one
- * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
- * bookmark lands on the same page with that project selected; new links carry no project segment.
- */
-export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'tools' | 'channels' | 'access' | 'annotations' | 'plugins' | 'users' | 'roles'
-const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', tools: '/tools', channels: '/channels', access: '/access', annotations: '/annotations', plugins: '/plugins', users: '/users', roles: '/roles' }
-const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'users', scopes: 'access' }
-
-/** The route and, for a legacy `/projects/{name}` path, the project it names. */
-export const parsePath = (pathname: string): { route: Route; project: string } => {
-    const segments = pathname.slice(BASE.length).split('/').filter(Boolean).map(decodeURIComponent)
-    if (segments[0] === 'projects') {
-        const project = segments[1] ?? ''
-        const tail = segments[2] ?? ''
-        const route: Route = tail === 'access' || tail === 'annotations' ? tail : tail === 'scopes' ? 'access' : 'overview'
-        return { route, project }
-    }
-    const head = segments[0] ?? ''
-    const route = (Object.keys(ROUTE_PATHS) as Route[]).find((r) => ROUTE_PATHS[r] === `/${head}`) ?? LEGACY[head] ?? 'overview'
-    return { route, project: '' }
-}
 const routeFromPath = (): Route => parsePath(location.pathname).route
 const projectFromPath = (): string => parsePath(location.pathname).project
 
@@ -79,7 +56,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', channels:'Channels', access:'User access', annotations:'Annotation dimensions', plugins:'Plugins', users:'Users', roles:'Roles'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -185,6 +162,8 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     // for. Hidden elements have no size, so returning asks the panels to measure again.
     const [analyticsMounted,setAnalyticsMounted]=useState(route==='analytics')
     useEffect(()=>{if(route!=='analytics')return;setAnalyticsMounted(true);window.dispatchEvent(new Event('resize'))},[route])
+    // An old address keeps working and the bar shows the one it now lives at.
+    useEffect(()=>{const canonical=canonicalPath(location.pathname);if(canonical)history.replaceState(null,'',`${canonical}${location.search}`)},[])
     useEffect(()=>{const onPop=()=>{const parsed=parsePath(location.pathname);setRoute(parsed.route);if(parsed.project)setPicked(parsed.project);setConversation(conversationTarget(location.search))};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
     const navigate=(e:MouseEvent|undefined,to:Route)=>{e?.preventDefault();history.pushState(null,'',`${BASE}${ROUTE_PATHS[to]}`);setRoute(to);scrollTo(0,0)}
     // A transcript is addressed by all three of (project, tenant, id): the launcher's record is
@@ -210,6 +189,8 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const held=me?.permissions??session?.permissions
     const canOperate=allows(held,perm.PROJECTS_OPERATE,project)
     const seeUsers=allows(held,perm.CONSOLE_USERS_READ), seeRoles=allows(held,perm.CONSOLE_ROLES_MANAGE)
+    const seeProjectUsers=allows(held,perm.PROJECT_USERS_READ,project), seeScopes=allows(held,perm.PROJECT_SCOPES_READ,project)
+    const seeAccess=seeUsers||seeProjectUsers
     const seeWorkflows=perm.allowsAnywhere(held,perm.WORKFLOWS_READ)
     const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
     const seeSimulations=perm.allows(held,perm.SIMULATIONS_READ,project)
@@ -231,14 +212,14 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
         ]},
         {cap:'Configuration', items:[
-            {route:'access',label:'User access',icon:'users',show:true},
             {route:'channels',label:'Channels',icon:'channel',show:seeChannels},
             {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
             {route:'plugins',label:'Plugins',icon:'plug',show:true},
         ]},
-        {cap:'Console', items:[
-            {route:'users',label:'Users',icon:'key',show:seeUsers},
-            {route:'roles',label:'Roles',icon:'role',show:seeRoles},
+        {cap:'Access', items:[
+            {route:'access-users',label:'Users',icon:'users',show:seeAccess},
+            {route:'access-service',label:'Service accounts',icon:'key',show:seeProjectUsers},
+            {route:'access-roles',label:'Roles & permissions',icon:'role',show:seeRoles||seeScopes},
         ]},
     ]
     const active = (r:Route) => route===r || (r==='conversations' && route==='conversation')
@@ -247,8 +228,12 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='vector-store') return <VectorStorePage project={project} permissions={held}/>
         if (route==='workflows') return <WorkflowsPage projects={agents.map(a=>a.name)} project={project} permissions={held}/>
         if (['reports','conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations and reports.</p></main>
-        if (route==='users') return seeUsers ? <UsersPage projects={agents.map(a=>a.name)} self={session?.subject} providers={session?.providers??[]}/> : <main><p className="error">Console user access is required to read users.</p></main>
-        if (route==='roles') return seeRoles ? <RolesPage projects={agents.map(a=>a.name)} mayEdit={seeRoles}/> : <main><p className="error">Console role access is required to read roles.</p></main>
+        if (route==='access-users' || route==='access-service') return (route==='access-users' ? seeAccess : seeProjectUsers)
+            ? <AccountsPage project={project} kind={route==='access-users' ? 'people' : 'service'} held={held} projects={agents.map(a=>a.name)} self={session?.subject} providers={session?.providers??[]}/>
+            : <main><p className="error">User access is required to read accounts.</p></main>
+        if (route==='access-roles') return seeRoles||seeScopes
+            ? <RolesPage projects={agents.map(a=>a.name)} mayEdit={seeRoles}>{seeScopes && <ScopesPanel project={project} held={held}/>}</RolesPage>
+            : <main><p className="error">Role access is required to read roles.</p></main>
         if (route==='reports') return <ReportsPage openConversation={openConversation}/>
         if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
         if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
@@ -259,7 +244,6 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>
         if (route==='channels') return <ChannelsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
-        if (route==='access') return <AccessPage project={project} held={held}/>
         if (!selectedProject) return null
         return <ProjectHome project={selectedProject} pulse={pulses[project]} overview={overview} loadDetail={loadDetail} action={action} busy={busy} operate={canOperate} openConversation={openConversation}/>
     }

@@ -402,3 +402,16 @@
    sits under the usage rather than beside the toggles, with the sentence that says what it costs. */
 .accessDetailRemove{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line-soft);padding-top:12px;margin-top:2px}
 .accessDetailRemove span{font-size:11.5px;line-height:1.5;color:var(--ink-faint);max-width:62ch}
+
+.accountFilters{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.accessSegment{display:inline-flex;border:1px solid var(--line);border-radius:var(--ctl-radius);overflow:hidden}
+.accessSegment button{border:0;border-radius:0;background:var(--surface);color:var(--ink-dim);min-height:var(--ctl-h);padding:var(--ctl-pad);font-size:13px;cursor:pointer}
+.accessSegment button+button{border-left:1px solid var(--line)}
+.accessSegment button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-hover);font-weight:600}
+.accessSegment small{color:var(--ink-faint);font-size:11px}
+.accountToggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-dim)}
+.accountBadges{margin-top:6px}
+.accountsTable .accessSwitch{margin-left:8px}
+.accountDetail{display:grid;gap:22px}
+.accountExpiry{display:grid;gap:4px;margin-top:12px;max-width:280px}
+.effectiveScopes{list-style:none;margin:0;padding:0}
