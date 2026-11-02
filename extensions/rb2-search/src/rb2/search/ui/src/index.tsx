@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { HistoryApiError, HistoryClient } from '@ragbits/agui'
-import { Icon } from '@ragbits/agui-react'
+import { Icon, Presence } from '@ragbits/agui-react'
 import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { createSearch, parseSearchConfig } from './api'
 import { SearchPalette, type SearchConversation } from './SearchPalette'
@@ -96,7 +96,7 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     />
                 </WorkspacePortal>
             )}
-            {open && (
+            <Presence show={open}>
                 <SearchPalette
                     conversations={conversations}
                     search={search}
@@ -105,7 +105,7 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     onSelect={(id) => void ctx.openConversation?.(id)}
                     onClose={close}
                 />
-            )}
+            </Presence>
         </>
     )
 }

@@ -14,7 +14,7 @@ Home of `extensions/rb2-auth`; also speaks for `rb2.core.identity`, `rb2.core.pr
 **Principal**:
 Who one request is *for*, resolved fresh on every request: a user id, the tenant it reads and
 writes under, an email and whether it was verified, its groups, and its *kind* — a person's account
-or a place's (ADR 0197). Never who *spoke* a turn when that is someone else: that is the turn's
+or a location's (ADR 0197). Never who *spoke* a turn when that is someone else: that is the turn's
 speaker.
 _Avoid_: user (bare), caller, identity (bare), `tenant_key` / `tenant_id` (code names)
 
@@ -47,32 +47,38 @@ _Avoid_: login method, auth type (the wire name in `/api/config`), identity prov
 
 **Account**:
 One row that roles, conversations and grants hang off, of one of two kinds (ADR 0197): a *person* —
-what a sign-in resolves to, whichever provider proved it, and what every account was before places —
-or a *place*. On the agent plane it is keyed by an allocated opaque id (`acct_<hex>`); on the
+what a sign-in resolves to, whichever provider proved it, and what every account once was — or a
+*service account*. On the agent plane it is keyed by an allocated opaque id (`acct_<hex>`); on the
 launcher plane by the subject an operator chose (ADR 0071). Never keyed by anything the identity
 provider can change. "Account" in prose with no kind named still means a person's.
 _Avoid_: user record (bare), per-provider user, `google_<sub>` and the bare address (both retired
 key shapes)
 
-**Place**:
-A shared space in a channel's medium — a Slack channel, private channel or group DM — that an
-administrator enabled, and the account it executes as (ADR 0197, ADR 0198): no address, no
-credential, nobody's sign-in; roles and direct grants like anyone's; connections bound to it alone;
-its own memory and conversations. Kept by the identity contributor (`PlaceAccounts`) as a
-`kind: "place"` account linked under a `*-place` provider and the channel's workspace-qualified name
-for it (`slack-place`, `<team>:<channel>`), provisioned once into the one tenant its workspace is
-bound to. Everyone in it talks to the agent *as the place*; nobody's own resources reach it.
-_Avoid_: channel account, service account, bot user, room, shared identity (bare), channel principal
-(the ragbits channel is the extension; the place is a space inside its medium)
+**Service account**:
+A named account that is not a person (ADR 0220): no address, no credential, nobody's sign-in; roles,
+direct grants and denies like anyone's; connections, memory and conversations of its own. Its name is
+unique in its tenant. Every *location* assigned to it executes as it and shares what it holds. Kept by
+the identity contributor (`ServiceAccounts`) as a `kind: "service_account"` account.
+_Avoid_: bot user, shared identity (bare), channel principal, place. Not the Google key
+a project's code may also call a service account.
 
-**Create-only place provisioning**:
-The optional identity capability `PlaceCreation.create_place_if_absent` (ADR 0207): make a place's
-account when none exists, under a creation key, and answer an existing one exactly as it is. Apart
-from `PlaceAccounts`, whose `provision_place` is the administrator's re-enabling write.
-_Avoid_: idempotent provisioning (an existing account is not re-provisioned), upsert
+**Location**:
+A shared space in a channel's medium — a Slack channel, private channel or group DM — that an
+administrator enabled and assigned to one *service account*, which is who its turns run as (ADR 0220).
+Linked to that account under a `*-location` provider and the channel's workspace-qualified name for
+it (`slack-location`, `<team>:<channel>`). Everyone in it talks to the agent *as the service account*;
+nobody's own resources reach it. Has its own disabled switch; the account's stops all its locations.
+_Avoid_: place, channel account, room (the ragbits channel is the extension; the location is a space
+inside its medium)
+
+**Create-only location assignment**:
+The optional identity capability `LocationCreation.create_location_if_absent` (ADR 0207): assign a
+location that has no assignment, under a creation key, and answer an existing one exactly as it is.
+Apart from `ServiceAccounts`, whose `provision_location` is the administrator's moving write.
+_Avoid_: idempotent provisioning, upsert
 
 **Speaker**:
-Who spoke a turn when that is not the principal it runs as — the person behind a place's message —
+Who spoke a turn when that is not the principal it runs as — the person behind a location's message —
 named as the channel names them (`provider`, `subject`, perhaps a display name) and recorded on the
 turn, never consulted for access and never looked up as an account (ADR 0197). Distinct from a
 turn's *author*, which is always an account (a write grantee).
@@ -202,7 +208,7 @@ _Avoid_: global logout, single logout / SLO (a different protocol), RP-initiated
 issuer's spelling of it)
 
 **Owner**:
-The account within a tenant a conversation belongs to — a person's, or a place's — stamped once from
+The account within a tenant a conversation belongs to — a person's, or a location's — stamped once from
 the authorised principal on the first turn and never reassigned; only the owner administers —
 renames, deletes, grants.
 _Avoid_: creator, author (a turn's author may be a grantee), admin

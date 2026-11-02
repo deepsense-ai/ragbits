@@ -1,6 +1,6 @@
 /**
  * One project's scopes and permissions: what each project role confers and which users hold a
- * scope directly (ADR 0107). A section of the User access page, not a page of its own (ADR 0219).
+ * scope directly (ADR 0107). A section of the User access page, not a page of its own (ADR 0221).
  *
  * Moved here from the chat widget's header (the `permissions` plugin's panel). The page owns
  * wiring and state only. What a scope *means* is the application's; what the rule is (roles ∪

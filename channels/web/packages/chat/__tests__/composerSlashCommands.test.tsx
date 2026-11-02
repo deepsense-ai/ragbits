@@ -22,6 +22,40 @@ function mount() {
 }
 
 describe('Composer slash suggestions', () => {
+    it('lists the commands above the skills, divided, even when a skill matches the name better', () => {
+        const view = render(
+            <Composer
+                sendBlocked={false}
+                onSend={() => {}}
+                onStop={() => {}}
+                slashCommands={[
+                    { name: 'plot', description: 'A skill.', skill: true },
+                    { name: 'replan', description: 'A command.' },
+                ]}
+            />
+        )
+        const ui = within(view.container)
+        fireEvent.change(ui.getByLabelText('Message the agent'), { target: { value: '/pl' } })
+        const items = [...ui.getByRole('listbox').children]
+        expect(items.map((item) => item.getAttribute('role'))).toEqual(['option', 'presentation', 'option'])
+        expect(items[0]).toHaveTextContent('/replan')
+        expect(items[2]).toHaveTextContent('/plot')
+    })
+
+    it('draws no divider when only skills match', () => {
+        const view = render(
+            <Composer
+                sendBlocked={false}
+                onSend={() => {}}
+                onStop={() => {}}
+                slashCommands={[{ name: 'plot', description: 'A skill.', skill: true }]}
+            />
+        )
+        const ui = within(view.container)
+        fireEvent.change(ui.getByLabelText('Message the agent'), { target: { value: '/' } })
+        expect(ui.getByRole('listbox').children).toHaveLength(1)
+    })
+
     it('lists matching commands with their descriptions while a command is being typed', () => {
         const { ui, box } = mount()
         expect(ui.queryByRole('listbox')).toBeNull()

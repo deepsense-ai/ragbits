@@ -204,6 +204,8 @@ export class ConversationController implements KeptTitleSource {
             return (
                 s.connection !== 'streaming' &&
                 s.phase !== 'finishing' &&
+                // A replay would drop answers held for the run's other cards (ADR 0217).
+                !s.answersQueued &&
                 (s.refusedDraft === null || s.refusedDraft.taken)
             )
         }

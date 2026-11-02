@@ -47,7 +47,7 @@ export function SelectionBar(props: SelectionBarProps) {
             className="rounded-lg border border-accent bg-surface px-3 py-2.5 text-sm shadow-sm focus-visible:outline-2 focus-visible:outline-accent"
         >
             <p className="text-ink">
-                Select the messages to include <span className="text-ink-muted">(optional)</span>
+                Click the messages to include <span className="text-ink-muted">(optional)</span>
                 <span className="text-ink-muted" role="status">
                     {'\u00a0·\u00a0'}
                     {count === 1 ? '1 selected' : `${count} selected`}

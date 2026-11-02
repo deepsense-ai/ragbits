@@ -66,14 +66,14 @@ type Instance = { id:string; revision:string; replica:number; healthy:boolean; r
 type Detail = Agent & { instances:Instance[]; config:{command:string[];env_file?:string;domain?:string;revisions?:unknown[]}; log_path?:string; live?:Record<string,unknown> }
 
 // The launcher's own version is the "current base" (ADR 0028): an image answers /health with the
-// ragbits it was built on, and one older than the launcher is on a stale base its developer has to
-// `ragbits submit` again — nobody rebuilds it for them since the build left the cluster (ADR 0028).
+// ragbits it was built on, and one older than the launcher is on a stale base: its developer rebuilds
+// the image through the deployment's image pipeline (ADR 0028, ADR 0130).
 // Images from before the field answer without it and show as "unknown", never as stale.
 type Base = { kind:'unknown' } | { kind:'current'; version:string } | { kind:'stale'; version:string; base:string }
 const versionParts = (v:string) => v.split(/[.+-]/).map(p => /^\d+$/.test(p) ? Number(p) : NaN)
 export const compareVersions = (a:string, b:string) => { const x=versionParts(a), y=versionParts(b); for (let i=0;i<Math.max(x.length,y.length);i++){ const l=x[i]??0, r=y[i]??0; if (Number.isNaN(l)||Number.isNaN(r)) return a===b?0:NaN; if (l!==r) return l<r?-1:1 } return 0 }
 export const baseOf = (version:string|null|undefined, launcher:string|undefined): Base => { if (!version) return {kind:'unknown'}; if (launcher && compareVersions(version, launcher) < 0) return {kind:'stale', version, base:launcher}; return {kind:'current', version} }
-const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="base stale" title={`Built on ragbits ${base.version}; this launcher is ${base.base}. Ask its developer to run ragbits submit again.`}>ragbits {base.version} · stale base</span> : base.kind==='current' ? <span className="base">ragbits {base.version}</span> : <span className="base unknown" title="This image answers /health without a ragbits version — built before the field existed.">ragbits unknown</span>
+const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="base stale" title={`Built on ragbits ${base.version}; this launcher is ${base.base}. Ask its developer to rebuild the image on ragbits ${base.base}.`}>ragbits {base.version} · stale base</span> : base.kind==='current' ? <span className="base">ragbits {base.version}</span> : <span className="base unknown" title="This image answers /health without a ragbits version — built before the field existed.">ragbits unknown</span>
 
 /** A refusal that keeps its status, so a 401 — the session expired under us — re-renders the gate instead of a mystery toast. */
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }

@@ -172,9 +172,17 @@ class SkillsCapability:
     leaf. ``files_for`` turns the turn's database into the file storage personal bundles live in.
     """
 
-    def __init__(self, shipped: SkillSet, *, qualifier: str, files_for: Callable[[Database], FileStorage]) -> None:
+    def __init__(
+        self,
+        shipped: SkillSet,
+        *,
+        qualifier: str,
+        files_for: Callable[[Database], FileStorage],
+        commands: frozenset[str] = frozenset(),
+    ) -> None:
         self._shipped = shipped
         self._files_for = files_for
+        self._commands = commands
         self._descriptors: tuple[ToolDescriptor, ...] = tuple(describe_tools(SkillTools, qualifier))
         self._read_tool = next(d.name for d in self._descriptors if d.method_name == SkillTools.read_skill.__name__)
         self._file_tool = next(
@@ -234,7 +242,8 @@ class SkillsCapability:
                     placement="system",
                 )
             )
-        if (picked := parse_slash(ctx.user_text)) is not None:
+        # A built-in command's name is the command's, even for a skill saved before the name was reserved.
+        if (picked := parse_slash(ctx.user_text)) is not None and picked[0] not in self._commands:
             name, arguments = picked
             skill = catalog.resolve(name)
             if skill is not None and skill.user_invocable:

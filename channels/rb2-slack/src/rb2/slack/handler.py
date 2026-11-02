@@ -2,24 +2,24 @@
 
 The order is the order of cost and of consent. First, is this even ours (a reply inside a channel
 thread the bot was never named in is not)? Then whose turn it is, which depends on *where* the message
-was written (``places.py``, ADR 0197):
+was written (``locations.py``, ADR 0197):
 
 - in a **1:1 DM** it is the person's: the runtime resolves the Slack user through the identity seam
   and the channel vouches for nothing (ADR 0186); a person nobody linked is told how to link, a
   deactivated one is told so. Then the administrator's half: the account link's connection scope
   (``connections:slack``, ADR 0143), checked on every message so a revocation lands on the next one.
   The person's own connections and memory are theirs to use here, and only here;
-- in a **channel or group DM** it is the place's: an administrator enabled it, and its turns run as
-  the place's own account — its roles, grants, connections and memory — with the person who wrote
-  recorded beside it as the turn's speaker. Nobody needs to have linked anything; a place nobody
+- in a **channel or group DM** it is the location's: an administrator enabled it, and its turns run as
+  its service account — its roles, grants, connections and memory — with the person who wrote
+  recorded beside it as the turn's speaker. Nobody needs to have linked anything; a location nobody
   enabled is told so, and noted for the console.
 
 Every refusal is said *in the thread*, because that is where they spoke. Then the thread: a Slack
-thread is one conversation, owned by whoever its turns run as — the person in a DM, the place
-elsewhere. A thread a *person* started in a channel before the channel was a place is never continued
-as the place: the thread is pointed at a fresh conversation the place owns, the old one stays the
+thread is one conversation, owned by whoever its turns run as — the person in a DM, the location
+elsewhere. A thread a *person* started in a channel before the channel was a location is never continued
+as the location: the thread is pointed at a fresh conversation the location owns, the old one stays the
 person's, private context and all, and the thread is told so (ADR 0199). The turn caps are charged
-last, only for a message that is actually about to run — the speaker's and, in a place, the place's
+last, only for a message that is actually about to run — the speaker's and, in a location, the location's
 too — and given back when the runtime does not admit the turn (busy, closing). Then the turn — a
 ``RunAgentInput`` to ``runtime.run_turn``, stamped ``slack`` (ADR 0171) — and the reply rendered as
 Slack's stream (``chat.startStream`` …) or, where that is not on offer, as one Block Kit message; an
@@ -27,7 +27,7 @@ answer too long for Slack is a lead plus the whole as a file in the thread (ADR 
 
 A button the channel posted after the answer — Confirm / Cancel, Remember / No thanks — is claimed by
 the person it was offered to, once, before it expires; and the click is held to the same checks a
-message is, against the principal the turn ran as, so a place disabled or a link revoked since the
+message is, against the principal the turn ran as, so a location disabled or a link revoked since the
 turn stopped resumes nothing.
 
 Nothing here quotes a secret or an internal id; a failed turn's error text is the runtime's own, the
@@ -115,10 +115,10 @@ from .interactions import (
     read_choice,
     respond,
 )
+from .locations import NEVER_ENABLED, LocationRefused, auto_enable, is_personal, location_principal, speaker_of
+from .locations import UNAVAILABLE as LOCATION_UNAVAILABLE
 from .memory import accept as accept_memories
 from .operator_requests import ask_blocks, ask_value
-from .places import NEVER_ENABLED, PlaceRefused, auto_enable, is_personal, place_principal, speaker_of
-from .places import UNAVAILABLE as PLACE_UNAVAILABLE
 from .private import (
     DM_HEADER,
     KEPT,
@@ -140,7 +140,7 @@ from .private import (
     share_control,
     shared_blocks,
 )
-from .renderer import PLACE_CONTEXT, THINKING, Audience, NativeChunkStream, ReplyTarget, SlackRenderer
+from .renderer import LOCATION_CONTEXT, THINKING, Audience, NativeChunkStream, ReplyTarget, SlackRenderer
 from .sessions import ActiveTurn, current_turn
 from .store import EXTENSION_ID, Pending, Thread, ThreadStore
 from .store import NOT_YOURS as STORE_NOT_YOURS
@@ -167,14 +167,14 @@ TOO_MANY = "Too many messages in the last hour — try again later."
 OTHER_TENANT = "This thread belongs to a different organisation, so I can't continue it for you."
 NOT_YOURS = "Only the person who started this thread can continue it here."
 NOT_ENABLED = (
-    "I'm not turned on in {place} yet, so I can't help here. A ragbits operator has to enable it, and it's now "
+    "I'm not turned on in {location} yet, so I can't help here. A ragbits operator has to enable it, and it's now "
     "listed as a request for them. Slack channel managers can't turn me on — it's a ragbits permission."
 )
 DISABLED = (
-    "I'm turned off in {place} right now, so I can't help here. A ragbits operator can turn me back on; "
+    "I'm turned off in {location} right now, so I can't help here. A ragbits operator can turn me back on; "
     "earlier threads here are kept."
 )
-REMOVED = "{place} no longer has its own ragbits access, so I can't help here. A ragbits operator can enable it again."
+REMOVED = "{location} no longer has its own ragbits access, so I can't help here. A ragbits operator can enable it again."
 MISSING_SLACK_SCOPE = (
     "I can't tell what kind of conversation this is, so I can't turn myself on here: this Slack app is "
     "missing the {scope} permission. A ragbits operator can add it to the app's manifest and reinstall the "
@@ -222,7 +222,7 @@ class MessageHandler:
 
         # Is this ours? In a channel the bot hears everything; it answers what named it, and replies
         # inside threads it already owns. A reply in someone else's thread is not addressed to us. A
-        # group DM is a shared place like a channel (ADR 0197): it is asked by name too — every
+        # group DM is a shared location like a channel (ADR 0197): it is asked by name too — every
         # message in it is not for the bot, and an unenabled one must not be answered at every line.
         known = await store.get_thread(msg.team_id, msg.channel_id, msg.thread_ts)
         if known is None and not is_personal(msg) and not msg.is_mention:
@@ -241,7 +241,7 @@ class MessageHandler:
             await reply(ATTACHMENTS_SKIPPED)
 
         # The thread is the conversation; whoever its turns run as owns it — the person in a DM, the
-        # place elsewhere. The row is written before the turn is admitted: a first message refused as
+        # location elsewhere. The row is written before the turn is admitted: a first message refused as
         # BUSY or INTERNAL leaves a thread row with no conversation behind it yet — the next message
         # reuses the row and the conversation catches up, so nothing is lost.
         thread, _created = await store.get_or_create_thread(
@@ -252,13 +252,13 @@ class MessageHandler:
             owner_user_id=principal.user_id,
         )
         if (thread.tenant_id, thread.owner_user_id) != (principal.tenant_key, principal.user_id):
-            if not principal.is_place:
+            if not principal.is_service_account:
                 # A DM thread whose owner is not who speaks now (the link was moved to another
                 # account): never continued as somebody else.
                 await reply(OTHER_TENANT if thread.tenant_id != principal.tenant_key else NOT_YOURS)
                 return
-            # A thread a person started here before the place had its own account (ADR 0199): their
-            # conversation stays theirs — owner, memory, history — and the place starts its own.
+            # A thread a person started here before the location ran as this account, moved here since (ADR 0199): their
+            # conversation stays theirs — owner, memory, history — and the location starts its own.
             thread = await store.start_over(
                 msg.team_id,
                 msg.channel_id,
@@ -270,7 +270,9 @@ class MessageHandler:
             if (thread.tenant_id, thread.owner_user_id) != (principal.tenant_key, principal.user_id):
                 await reply(NOT_YOURS)
                 return
-            logger.info("Slack: thread %s in %s continues as a fresh place conversation", msg.thread_ts, msg.channel_id)
+            logger.info(
+                "Slack: thread %s in %s continues as a fresh location conversation", msg.thread_ts, msg.channel_id
+            )
             await reply(STARTING_OVER)
 
         # Charged last, for a message that is about to run: a refusal above costs nobody a turn, and
@@ -319,13 +321,17 @@ class MessageHandler:
                 viewing=msg.viewing.as_forwarded() if msg.viewing is not None else None,
             ),
         )
-        # A person's private thread from a place offers its answers back to that place (ADR 0214).
+        # A person's private thread from a location offers its answers back to that location (ADR 0214).
         origin = thread.private_origin if is_personal(msg) and settings.private_follow_ups else None
-        # The first reply of a place's thread says whose access it uses — the place's, by name.
-        place = await _place_label(store, msg) if principal.is_place else None
+        # The first reply of a location's thread says whose access it uses — the location's, by name.
+        location = await _location_label(store, msg) if principal.is_service_account else None
         # Owed until an answer of this conversation actually reached the thread — not merely until the
         # thread row exists (a first message refused as busy, or one that failed, wrote that).
-        context = PLACE_CONTEXT.format(place=place) if principal.is_place and thread.answered_at is None else None
+        context = (
+            LOCATION_CONTEXT.format(location=location)
+            if principal.is_service_account and thread.answered_at is None
+            else None
+        )
         await self._run(
             runtime,
             store,
@@ -336,15 +342,15 @@ class MessageHandler:
             run_input,
             speaker=speaker,
             notice=notice,
-            place=place,
+            location=location,
             context=context,
             thread=thread,
             private_origin=origin,
         )
 
     def _charge(self, keys: tuple[str, ...]) -> bool:
-        """Charge every window ``keys`` names, or none: a speaker over their own cap costs the place
-        nothing, and a place over its cap costs the speaker nothing."""
+        """Charge every window ``keys`` names, or none: a speaker over their own cap costs the location
+        nothing, and a location over its cap costs the speaker nothing."""
         charged: list[str] = []
         for key in keys:
             if self._turn_cap.check(key):
@@ -511,17 +517,17 @@ class MessageHandler:
         msg: InboundMessage,
         turn: _Turn,
     ) -> None:
-        """After a place's answer, the asker alone — and only a linked person — is offered to take
+        """After a location's answer, the asker alone — and only a linked person — is offered to take
         their own question to their DM, as themselves."""
         outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(msg.team_id, msg.user_id))
-        if not isinstance(outcome, Resolved) or outcome.principal.is_place:
+        if not isinstance(outcome, Resolved) or outcome.principal.is_service_account:
             return
         data = {
             "question": turn.user_text,
-            "place": await _place_label(store, msg),
-            # The place's own account the answer ran as: a start or a share later is refused if the
-            # place resolves to another account, or none, by then.
-            "place_account": [turn.principal.tenant_key, turn.principal.user_id],
+            "location": await _location_label(store, msg),
+            # The service account the answer ran as: a start or a share later is refused if the
+            # location resolves to another account, or none, by then.
+            "location_account": [turn.principal.tenant_key, turn.principal.user_id],
         }
         token = await store.put_pending(
             _pending(PRIVATE_START, msg, turn, data), ttl=timedelta(seconds=settings.pending_ttl_s)
@@ -551,8 +557,8 @@ class MessageHandler:
         if pending.team_id != settings.team_id:
             await respond(client, response_url, OFFER_EXPIRED)
             return None
-        if not await _same_place(
-            runtime, store, pending.team_id, pending.channel_id, pending.data.get("place_account")
+        if not await _same_location(
+            runtime, store, pending.team_id, pending.channel_id, pending.data.get("location_account")
         ):
             await respond(client, response_url, OFFER_EXPIRED)
             return None
@@ -566,8 +572,8 @@ class MessageHandler:
             await respond(client, response_url, FORM_UNAVAILABLE.replace("the form", "our DM"), replace_original=False)
             return None
         question = str(pending.data.get("question") or pending.user_text)
-        place = str(pending.data.get("place") or "the channel")
-        header = DM_HEADER.format(place=escape_mrkdwn(place), question=escape_mrkdwn(question)[:2900])
+        location = str(pending.data.get("location") or "the channel")
+        header = DM_HEADER.format(location=escape_mrkdwn(location), question=escape_mrkdwn(question)[:2900])
         root = await client.post_message(channel=dm, thread_ts=None, text=header)
         if not root:
             await respond(client, response_url, FORM_UNAVAILABLE.replace("the form", "our DM"), replace_original=False)
@@ -600,7 +606,7 @@ class MessageHandler:
         principal: Principal,
     ) -> None:
         """The private turn: a new conversation the person owns, its first message their own question
-        — nothing of the place's — run as them in their DM thread. The person is resolved once more
+        — nothing of the location's — run as them in their DM thread. The person is resolved once more
         right before the turn is admitted: setting up the DM took Slack round trips, and access that
         changed in between (unlinked, ungranted, moved) runs nothing."""
         reply = _Replier(client, dm_msg)
@@ -621,11 +627,11 @@ class MessageHandler:
             "channel_id": pending.channel_id,
             "channel_type": pending.channel_type,
             "thread_ts": pending.thread_ts,
-            "place": str(pending.data.get("place") or "the channel"),
-            "place_account": pending.data.get("place_account"),
+            "location": str(pending.data.get("location") or "the channel"),
+            "location_account": pending.data.get("location_account"),
         }
         # Kept on the DM thread, so every later turn there — a shorter answer, a resumed question —
-        # can still offer its share to the same place.
+        # can still offer its share to the same location.
         await store.set_private_origin(thread, origin)
         if not self._charge(_cap_keys(now, dm_msg.team_id, dm_msg.user_id)):
             await reply(TOO_MANY)
@@ -668,7 +674,7 @@ class MessageHandler:
         text = renderer.text
         if not text:
             return
-        place = str(origin.get("place") or "the channel")
+        location = str(origin.get("location") or "the channel")
         if len(text) > MAX_SHARE:
             await _Replier(client, msg)(SHARE_TOO_LONG)
             return
@@ -680,8 +686,8 @@ class MessageHandler:
             await client.post_message(
                 channel=msg.channel_id,
                 thread_ts=msg.thread_ts,
-                text=SHARE_PROMPT.format(place=place),
-                blocks=share_control(token, place, text),
+                text=SHARE_PROMPT.format(location=location),
+                blocks=share_control(token, location, text),
             )
         except Exception:
             logger.warning("Slack: offering to share a private answer failed", exc_info=True)
@@ -698,15 +704,15 @@ class MessageHandler:
         keep: bool,
     ) -> None:
         """The person decided about their private answer: kept, or shared — exactly the text they
-        were shown, after the person and the place are checked again."""
+        were shown, after the person and the location are checked again."""
         response_url = str(payload.get("response_url") or "")
         pending = await _claim(store, client, payload, str(action.get("value") or ""), PRIVATE_SHARE, SHARE_EXPIRED)
         if pending is None:
             return
         origin = dict(pending.data.get("origin") or {})
-        place = str(origin.get("place") or "the channel")
+        location = str(origin.get("location") or "the channel")
         if keep:
-            await respond(client, response_url, KEPT.format(place=place))
+            await respond(client, response_url, KEPT.format(location=location))
             return
         if not settings.private_follow_ups:
             # Switched off since the answer: an outstanding Share posts nothing.
@@ -718,12 +724,14 @@ class MessageHandler:
             await respond(client, response_url, SHARE_REFUSED.format(reason="your ragbits access changed."))
             return
         channel_id = str(origin.get("channel_id") or "")
-        if not await _same_place(runtime, store, pending.team_id, channel_id, origin.get("place_account")):
-            await respond(client, response_url, SHARE_REFUSED.format(reason=f"{place} is not on any more."))
+        if not await _same_location(runtime, store, pending.team_id, channel_id, origin.get("location_account")):
+            await respond(client, response_url, SHARE_REFUSED.format(reason=f"{location} is not on any more."))
             return
         member_of = await memberships(client, pending.slack_user)
         if member_of is None or channel_id not in member_of:
-            await respond(client, response_url, SHARE_REFUSED.format(reason=f"I couldn't confirm you're in {place}."))
+            await respond(
+                client, response_url, SHARE_REFUSED.format(reason=f"I couldn't confirm you're in {location}.")
+            )
             return
         text = str(pending.data.get("text") or "")
         try:
@@ -734,7 +742,7 @@ class MessageHandler:
                 channel=channel_id,
                 thread_ts=str(origin["thread_ts"]),
                 text=escape_mrkdwn(text),
-                blocks=shared_blocks(text, pending.slack_user, place),
+                blocks=shared_blocks(text, pending.slack_user, location),
                 mrkdwn=False,
                 parse="none",
                 unfurl_links=False,
@@ -751,7 +759,7 @@ class MessageHandler:
             # No answer (a timeout, a dropped connection): Slack may have posted it. Never said to be
             # safe, never replayed — the person looks at the thread.
             logger.warning("Slack: posting a shared private answer could not be confirmed", exc_info=True)
-            await respond(client, response_url, SHARE_UNCONFIRMED.format(place=place))
+            await respond(client, response_url, SHARE_UNCONFIRMED.format(location=location))
             return
         if ts:
             try:
@@ -767,7 +775,7 @@ class MessageHandler:
             except Exception:
                 # Posted all the same: said as shared — never as something to try again.
                 logger.exception("Slack: recording a share in %s failed", channel_id)
-        await respond(client, response_url, SHARED.format(place=place))
+        await respond(client, response_url, SHARED.format(location=location))
 
     async def follow_up(
         self,
@@ -780,7 +788,7 @@ class MessageHandler:
     ) -> None:
         """The asker picked a suggested next question: claim the suggestions once, say the question
         in the thread — in a shared space everyone should see what was asked — and handle it as the
-        asker's own message, held to every check a message is (who they are now, the place, the
+        asker's own message, held to every check a message is (who they are now, the location, the
         thread, the turn cap)."""
         response_url = str(payload.get("response_url") or "")
         pick = picked(action)
@@ -819,7 +827,7 @@ class MessageHandler:
         on_start: Callable[[], Awaitable[None]] | None = None,
     ) -> bool:
         """Resume the turn a claimed button stood for with ``entries`` — held to the checks a message
-        is: who the turn runs as is asked again (a person unlinked or revoked, or a place disabled,
+        is: who the turn runs as is asked again (a person unlinked or revoked, or a location disabled,
         since the turn stopped resumes nothing), only the principal the turn stopped under resumes it
         (a thread that started over since is someone else's now), and the turn cap is charged."""
         msg = _message_of(pending)
@@ -885,7 +893,7 @@ class MessageHandler:
         speaker: Speaker | None = None,
         notice: str = "",
         user_text: str | None = None,
-        place: str | None = None,
+        location: str | None = None,
         context: str | None = None,
         thread: Thread | None = None,
         on_start: Callable[[], Awaitable[None]] | None = None,
@@ -931,15 +939,17 @@ class MessageHandler:
             client,
             ReplyTarget.of(msg),
             # What the reply may say follows whose turn it is: a person's own DM may name their
-            # connections and the project; a place's reply names nobody's (ADR 0197).
-            audience=Audience.SHARED if principal.is_place else Audience.PERSONAL,
+            # connections and the project; a location's reply names nobody's (ADR 0197).
+            audience=Audience.SHARED if principal.is_service_account else Audience.PERSONAL,
             append_interval_s=self._append_interval_s,
             long_answer_chars=settings.long_answer_chars,
             notice=notice,
             project_url=project_url(),
             chunks=NativeChunkStream(client) if isinstance(client, AgentClient) else None,
             status=_session_status(active) if active is not None else None,
-            place=place if place is not None else (await _place_label(store, msg) if principal.is_place else None),
+            location=location
+            if location is not None
+            else (await _location_label(store, msg) if principal.is_service_account else None),
             context=context,
         )
         if active is not None:
@@ -948,7 +958,7 @@ class MessageHandler:
             # finishes the reply as stopped. Who stops it is held to the requester, never to whoever
             # the turn runs as; the principal is recorded beside them, not instead of them.
             active.principal = principal
-            active.shared = principal.is_place
+            active.shared = principal.is_service_account
             # Only a Stop the registry accepted reaches the renderer — with the streams Slack already
             # ended for it — so a stream Slack closes on its own never ends the turn.
             active.on_stop(lambda: renderer.stop(finalized=active.finalized))
@@ -1015,7 +1025,7 @@ class MessageHandler:
             return
         if private_origin is not None:
             await self._offer_share(store, client, settings, msg, turn, renderer, private_origin)
-        elif settings.private_follow_ups and turn.principal.is_place:
+        elif settings.private_follow_ups and turn.principal.is_service_account:
             await self._offer_private(runtime, store, client, settings, msg, turn)
 
     async def _ask(
@@ -1065,7 +1075,7 @@ class MessageHandler:
         elif fields is not None:
             await _ephemeral(client, msg, FORM_PROMPT, answer_form_control(token))
         else:
-            elsewhere = project_url() if not turn.principal.is_place else None
+            elsewhere = project_url() if not turn.principal.is_service_account else None
             await _ephemeral(client, msg, DECLINE_PROMPT, decline_control(token, project_url=elsewhere))
 
     async def remember(
@@ -1098,7 +1108,7 @@ class MessageHandler:
         if not accepted:
             await respond(client, response_url, MEMORY_DISMISSED)
             return
-        # Stored as the principal the turn ran as — the place's own memory in a place, never the
+        # Stored as the principal the turn ran as — the location's own memory in a location, never the
         # clicker's — and only while that principal is still admitted.
         msg = _message_of(pending)
         principal = await _principal_for(runtime, store, settings, msg, _Replier(client, msg))
@@ -1230,10 +1240,10 @@ class _Turn:
 
 
 def _cap_keys(principal: Principal, team_id: str, slack_user: str) -> tuple[str, ...]:
-    """The turn-cap windows a turn is charged to: the principal's — the person's, or the place's —
-    and in a place also the speaker's, so one person cannot spend a whole channel's hour."""
+    """The turn-cap windows a turn is charged to: the principal's — the person's, or the location's —
+    and in a location also the speaker's, so one person cannot spend a whole channel's hour."""
     own = f"{principal.tenant_key}:{principal.user_id}"
-    return (own, f"slack-speaker:{team_id}:{slack_user}") if principal.is_place else (own,)
+    return (own, f"slack-speaker:{team_id}:{slack_user}") if principal.is_service_account else (own,)
 
 
 def _message_of(pending: Pending) -> InboundMessage:
@@ -1259,28 +1269,28 @@ async def _principal_for(
     *,
     client: SlackClient | None = None,
 ) -> Principal | None:
-    """Whose turn a message is (ADR 0197): the person's in a 1:1 DM, the place's anywhere else —
+    """Whose turn a message is (ADR 0197): the person's in a 1:1 DM, the location's anywhere else —
     ``None`` after saying in the thread why there is none. A message — never a click — in a
-    conversation with no place row may create it, where the automatic policy is on (``client``
+    conversation with no location row may create it, where the automatic policy is on (``client``
     given, ADR 0207)."""
     if is_personal(msg):
         return await _who(runtime, settings, msg, reply)
-    found = await place_principal(runtime, store, msg.team_id, msg.channel_id)
+    found = await location_principal(runtime, store, msg.team_id, msg.channel_id)
     if found == NEVER_ENABLED and client is not None and settings.auto_enable_channels:
         found = await auto_enable(runtime, store, settings, client, msg)
-    if isinstance(found, PlaceRefused):
-        if found == PLACE_UNAVAILABLE:
+    if isinstance(found, LocationRefused):
+        if found == LOCATION_UNAVAILABLE:
             await reply(UNAVAILABLE)
         elif found.reason == "missing_slack_scope":
             await store.note_request(msg.team_id, msg.channel_id, msg.channel_type)
             await reply(MISSING_SLACK_SCOPE.format(scope=found.detail or "channels:read"))
         elif found.reason == "disabled":
-            await reply(DISABLED.format(place=await _place_label(store, msg)))
+            await reply(DISABLED.format(location=await _location_label(store, msg)))
         elif found.reason == "removed":
-            await reply(REMOVED.format(place=_capital(await _place_label(store, msg))))
+            await reply(REMOVED.format(location=_capital(await _location_label(store, msg))))
         else:
             await store.note_request(msg.team_id, msg.channel_id, msg.channel_type)
-            refusal = NOT_ENABLED.format(place=await _place_label(store, msg))
+            refusal = NOT_ENABLED.format(location=await _location_label(store, msg))
             # A message, not a click: the refusal carries *Ask an operator* (ADR 0213).
             await reply(
                 refusal, blocks=ask_blocks(refusal, ask_value(settings.signing_secret, msg.team_id, msg.channel_id))
@@ -1294,7 +1304,7 @@ async def _who(
 ) -> Principal | None:
     """Who is speaking in a 1:1 DM (ADR 0186) — the seam answers, the channel vouches for nothing —
     and whether the administrator lets them in from Slack (ADR 0143). ``None`` after telling them why
-    not. A place's account is never a person's: a link resolving to one is refused."""
+    not. A service account is never a person's: a link resolving to one is refused."""
     outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(msg.team_id, msg.user_id))
     match outcome:
         case Resolved(principal=principal):
@@ -1311,7 +1321,7 @@ async def _who(
             return None
         case _:
             return None
-    if principal.is_place:
+    if principal.is_service_account:
         await reply(NOT_LINKED.format(project_url=project_url()))
         return None
     # The administrator's half (ADR 0143): the link's connection scope gates every message, not
@@ -1326,13 +1336,13 @@ async def _who(
     return principal
 
 
-async def _place_label(store: ThreadStore, msg: InboundMessage) -> str:
-    """How the thread names the place it is in: ``#name`` when its row knows it, otherwise by kind —
+async def _location_label(store: ThreadStore, msg: InboundMessage) -> str:
+    """How the thread names the location it is in: ``#name`` when its row knows it, otherwise by kind —
     never a guess at a name Slack did not give."""
-    place = await store.get_place(msg.team_id, msg.channel_id)
-    kind = (place.channel_type if place is not None else None) or msg.channel_type
-    if place is not None and place.name and kind != "mpim" and _SLACK_NAME.fullmatch(place.name):
-        return f"#{place.name}"
+    location = await store.get_location(msg.team_id, msg.channel_id)
+    kind = (location.channel_type if location is not None else None) or msg.channel_type
+    if location is not None and location.name and kind != "mpim" and _SLACK_NAME.fullmatch(location.name):
+        return f"#{location.name}"
     return "this group DM" if kind == "mpim" else "this channel"
 
 
@@ -1345,10 +1355,12 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-async def _same_place(runtime: AgentRuntime, store: ThreadStore, team_id: str, channel_id: str, account: Any) -> bool:
-    """Whether ``channel_id`` still resolves to the very place account ``account`` named, enabled now."""
-    found = await place_principal(runtime, store, team_id, channel_id)
-    if isinstance(found, PlaceRefused) or not isinstance(account, (list, tuple)) or len(account) != 2:
+async def _same_location(
+    runtime: AgentRuntime, store: ThreadStore, team_id: str, channel_id: str, account: Any
+) -> bool:
+    """Whether ``channel_id`` still resolves to the very service account ``account`` named, enabled now."""
+    found = await location_principal(runtime, store, team_id, channel_id)
+    if isinstance(found, LocationRefused) or not isinstance(account, (list, tuple)) or len(account) != 2:
         return False
     return [found.tenant_key, found.user_id] == list(account)
 

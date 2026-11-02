@@ -3,7 +3,7 @@
 A turn's file is announced on the wire by name and an id (``files.generated`` from rb2-files,
 ``ragbits.artifact`` from core); its URL is the server's authenticated download, which means nothing
 to a Slack audience and is never posted. Instead the channel reads the bytes *through the runtime's
-own authorization*, as the principal the turn ran as — the person in their DM, the place in a
+own authorization*, as the principal the turn ran as — the person in their DM, the location in a
 channel — so a file reaches the thread only where that principal could have downloaded it:
 
 - ``files.generated`` through the files extension's service, ``download(principal, file_id)``, which

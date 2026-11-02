@@ -36,15 +36,15 @@ export interface ChannelLink {
 }
 
 /**
- * A shared place a channel administers (ADR 0198) — a Slack channel or group DM. `status` is
+ * A shared location a channel administers (ADR 0198) — a Slack channel or group DM. `status` is
  * `enabled`, `disabled`, or `requested` (someone asked there and nobody enabled it).
  *
- * What the place's account may reach comes in parts an editor keeps apart: `roles`, the scopes
+ * What its service account may reach comes in parts an editor keeps apart: `roles`, the scopes
  * granted (`direct_scopes`) and denied (`denied_scopes`) to it directly — `null` where the project
  * records no direct scopes, absent from a project older than this editor — and `scopes`, what all of
  * that comes to in effect, for reading only. `assignable_roles` are the roles it may be given.
  */
-export interface ChannelPlace {
+export interface ChannelLocation {
   id: string
   label: string
   kind: string
@@ -56,13 +56,19 @@ export interface ChannelPlace {
   direct_scopes?: string[] | null
   denied_scopes?: string[] | null
   assignable_roles?: string[]
-  /** How the place holds each connection (ADR 0202); absent from a project older than this console. */
-  bindings?: PlaceBinding[]
+  /** The service account it runs as (ADR 0220), and whether that account is stopped. */
+  service_account?: string | null
+  service_account_disabled?: boolean
+  /** The names an operator may assign it to, and the other locations on the same account. */
+  service_accounts?: string[]
+  shared_with?: string[]
+  /** How the location holds each connection (ADR 0202); absent from a project older than this console. */
+  bindings?: LocationBinding[]
   /** Where each scope comes from, as the scope source explains it (ADR 0209); `sources: null` is unknown. */
   provenance?: ScopeProvenance[]
 }
 
-/** One scope the place holds or is denied, and where it comes from — for reading only. */
+/** One scope the location holds or is denied, and where it comes from — for reading only. */
 export interface ScopeProvenance {
   scope: string
   /** `role <name>`, `direct grant`, `default` — or `null` when the scope source does not say. */
@@ -71,7 +77,7 @@ export interface ScopeProvenance {
   effective: boolean
 }
 
-/** A place connection's lifecycle state (ADR 0210). */
+/** A location connection's lifecycle state (ADR 0210). */
 export type ConnectionState =
   | 'missing_permission'
   | 'not_configured'
@@ -82,25 +88,25 @@ export type ConnectionState =
   | 'revoked'
   | 'unbound'
 
-/** What a place's own turn last observed through a connection, while it still describes this credential. */
+/** What a location's own turn last observed through a connection, while it still describes this credential. */
 export interface ObservedResult {
   outcome: 'resolved' | 'unresolved' | 'answered' | 'raised' | string
   error?: string | null
   at: string | null
 }
 
-/** The last operator decision about a place's connection. */
-export interface PlaceEventRecord {
+/** The last operator decision about a location's connection. */
+export interface LocationEventRecord {
   event: 'consent_started' | 'consent_cancelled' | 'bound' | 'revoked' | 'unbound' | string
   by: string | null
   at: string | null
 }
 
 /**
- * One connection as a place holds it: its own grant (`account`) or a shared credential it was bound
+ * One connection as a location holds it: its own grant (`account`) or a shared credential it was bound
  * to (`shared` — a tenant-wide grant or a project key), and whether its next turn reaches it.
  */
-export interface PlaceBinding {
+export interface LocationBinding {
   connection: string
   name: string
   credential: 'account' | 'shared' | null
@@ -116,15 +122,15 @@ export interface PlaceBinding {
   pending_until?: string | null
   /** The named shared credentials to choose from (ADR 0211), labels only; empty for one credential. */
   choices?: SharedCredentialChoice[]
-  /** The named credential this place's binding chose. */
+  /** The named credential this location's binding chose. */
   choice?: string | null
-  last_event?: PlaceEventRecord | null
+  last_event?: LocationEventRecord | null
   last_credential?: ObservedResult | null
   last_call?: ObservedResult | null
   provider_health?: 'unknown'
 }
 
-/** One named shared credential a place may be bound to — never its value. */
+/** One named shared credential a location may be bound to — never its value. */
 export interface SharedCredentialChoice {
   id: string
   label: string
@@ -133,7 +139,7 @@ export interface SharedCredentialChoice {
 }
 
 /** The state of a binding, derived for a project older than ADR 0210 from what it did say. */
-export function connectionState(binding: PlaceBinding): ConnectionState {
+export function connectionState(binding: LocationBinding): ConnectionState {
   if (binding.state) return binding.state
   if (!binding.authorized) return 'missing_permission'
   if (binding.bound) return binding.available === null ? 'unknown' : binding.available ? 'connected' : 'not_configured'
@@ -166,7 +172,7 @@ export interface ConsoleChannel {
   links: ChannelLink[]
   problems: string[]
   /** Absent on a project from before channel administration (ADR 0198). */
-  places?: ChannelPlace[]
+  locations?: ChannelLocation[]
   actions?: string[]
   options?: Record<string, string[]>
 }
@@ -201,7 +207,7 @@ export function channelState(channel: ConsoleChannel): { tone: 'ok' | 'warn' | '
 /** What the console sends for one channel action; the launcher stamps the operator. */
 export interface ChannelActionRequest {
   name: string
-  place?: string
+  location?: string
   arguments?: Record<string, unknown>
 }
 
@@ -228,10 +234,10 @@ export async function channelAction(
   return ((await response.json()) as { result: Record<string, unknown> }).result
 }
 
-// --- place reads (ADR 0209) ----------------------------------------------------------------------
+// --- location reads (ADR 0209) ----------------------------------------------------------------------
 
-/** One conversation of a place, as its index says it — never a transcript. */
-export interface PlaceConversation {
+/** One conversation of a location, as its index says it — never a transcript. */
+export interface LocationConversation {
   conversation_id: string
   title: string | null
   status: string | null
@@ -244,17 +250,17 @@ export interface PlaceConversation {
   more_speakers: number
 }
 
-export interface PlaceConversationPage {
-  place: string
+export interface LocationConversationPage {
+  location: string
   tenant_id: string
-  conversations: PlaceConversation[]
+  conversations: LocationConversation[]
   total: number
   offset: number
   limit: number
 }
 
-/** One entry of a place's memory. */
-export interface PlaceMemoryEntry {
+/** One entry of a location's memory. */
+export interface LocationMemoryEntry {
   id: string
   type: string
   content: string
@@ -265,9 +271,9 @@ export interface PlaceMemoryEntry {
   inactive: boolean
 }
 
-export type PlaceMemoryPage =
+export type LocationMemoryPage =
   | { available: false; reason: string }
-  | { available: true; place: string; entries: PlaceMemoryEntry[]; total: number; offset: number; limit: number }
+  | { available: true; location: string; entries: LocationMemoryEntry[]; total: number; offset: number; limit: number }
 
 async function readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -283,34 +289,34 @@ async function readJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T
 }
 
-function placeBase(project: string, channel: string, place: string): string {
-  return `/api/agents/${encodeURIComponent(project)}/channels/${encodeURIComponent(channel)}/places/${encodeURIComponent(place)}`
+function locationBase(project: string, channel: string, location: string): string {
+  return `/api/agents/${encodeURIComponent(project)}/channels/${encodeURIComponent(channel)}/locations/${encodeURIComponent(location)}`
 }
 
-export async function placeConversations(
+export async function locationConversations(
   project: string,
   channel: string,
-  place: string,
+  location: string,
   page: { offset: number; limit: number },
-): Promise<PlaceConversationPage> {
+): Promise<LocationConversationPage> {
   const query = new URLSearchParams({ offset: String(page.offset), limit: String(page.limit) })
-  return readJson(await fetch(`${placeBase(project, channel, place)}/conversations?${query}`))
+  return readJson(await fetch(`${locationBase(project, channel, location)}/conversations?${query}`))
 }
 
-export async function placeMemory(
+export async function locationMemory(
   project: string,
   channel: string,
-  place: string,
+  location: string,
   page: { offset: number; limit: number; search: string },
-): Promise<PlaceMemoryPage> {
+): Promise<LocationMemoryPage> {
   const query = new URLSearchParams({ offset: String(page.offset), limit: String(page.limit) })
   if (page.search.trim()) query.set('search', page.search.trim())
-  return readJson(await fetch(`${placeBase(project, channel, place)}/memory?${query}`))
+  return readJson(await fetch(`${locationBase(project, channel, location)}/memory?${query}`))
 }
 
-export async function forgetPlaceMemory(project: string, channel: string, place: string, memoryId: string): Promise<void> {
+export async function forgetLocationMemory(project: string, channel: string, location: string, memoryId: string): Promise<void> {
   await readJson(
-    await fetch(`${placeBase(project, channel, place)}/memory/forget`, {
+    await fetch(`${locationBase(project, channel, location)}/memory/forget`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ memory_id: memoryId }),

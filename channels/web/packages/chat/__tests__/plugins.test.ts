@@ -87,7 +87,7 @@ describe('the two halves', () => {
 })
 
 describe('mergeSlashCommands', () => {
-    const skill = { name: 'weekly-status', description: 'A skill.' }
+    const skill = { name: 'weekly-status', description: 'A skill.', skill: true }
     const compact = { name: 'compact', description: 'Compact the conversation.', hint: '[focus]' }
 
     it('offers nothing while no plugin contributes', () => {
@@ -98,17 +98,24 @@ describe('mergeSlashCommands', () => {
         expect(mergeSlashCommands(['constructor', 'toString'], {})).toBeUndefined()
     })
 
-    it("offers every plugin's commands together, in plugin order", () => {
+    it("offers every plugin's commands before the skills, whatever the plugin order", () => {
         expect(
-            mergeSlashCommands(['app', 'skills'], { skills: [skill], app: [compact] })
+            mergeSlashCommands(['skills', 'app'], { skills: [skill], app: [compact] })
         ).toEqual([compact, skill])
     })
 
-    it('gives a name two plugins contribute to the later plugin', () => {
-        const skillNamedCompact = { name: 'compact', description: 'A skill.' }
+    it('gives a command name two plugins contribute to the later plugin', () => {
+        const otherCompact = { name: 'compact', description: 'Another compact.' }
         expect(
-            mergeSlashCommands(['app', 'skills'], { app: [compact], skills: [skillNamedCompact] })
-        ).toEqual([skillNamedCompact])
+            mergeSlashCommands(['app', 'other'], { app: [compact], other: [otherCompact] })
+        ).toEqual([otherCompact])
+    })
+
+    it('leaves out a skill named like a command', () => {
+        const skillNamedCompact = { name: 'compact', description: 'A skill.', skill: true }
+        expect(
+            mergeSlashCommands(['app', 'skills'], { app: [compact], skills: [skillNamedCompact, skill] })
+        ).toEqual([compact, skill])
     })
 
     it('keeps the commands of a contributor outside the plugin list', () => {

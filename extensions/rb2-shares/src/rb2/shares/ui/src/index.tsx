@@ -22,7 +22,7 @@ import {
     type ShareConversationRequest,
 } from '@ragbits/chat'
 import { createPortal } from 'react-dom'
-import { Icon } from '@ragbits/agui-react'
+import { Icon, Presence } from '@ragbits/agui-react'
 import { leaveSharedConversation, parseSharesConfig, type ShareApiConfig } from './api'
 import { Avatar } from './people'
 import { RecipientBanner } from './RecipientBanner'
@@ -152,21 +152,23 @@ function SharesUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     />,
                     ctx.slots.conversationTop
                 )}
-            {target && (
-                <ShareDialog
-                    client={client}
-                    conversationId={target.conversationId}
-                    conversationTitle={titleNode(target.title) ?? null}
-                    orgLinks={config.orgLinks}
-                    allowReplyGrants={config.allowReplyGrants}
-                    notifies={config.notifies}
-                    recipientNote={config.recipientNote}
-                    suggestApi={config.userSuggest ? apiConfig : null}
-                    conversationHref={ctx.conversationHref?.(target.conversationId) ?? null}
-                    onChanged={changed}
-                    onClose={close}
-                />
-            )}
+            <Presence show={target !== null}>
+                {target && (
+                    <ShareDialog
+                        client={client}
+                        conversationId={target.conversationId}
+                        conversationTitle={titleNode(target.title) ?? null}
+                        orgLinks={config.orgLinks}
+                        allowReplyGrants={config.allowReplyGrants}
+                        notifies={config.notifies}
+                        recipientNote={config.recipientNote}
+                        suggestApi={config.userSuggest ? apiConfig : null}
+                        conversationHref={ctx.conversationHref?.(target.conversationId) ?? null}
+                        onChanged={changed}
+                        onClose={close}
+                    />
+                )}
+            </Presence>
         </>
     )
 }

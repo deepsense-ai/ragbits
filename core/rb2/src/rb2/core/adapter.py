@@ -56,7 +56,7 @@ class TurnContext:
     # under the row lock, so a thread id that gets created and owned by a *different* user mid-run is
     # still refused; without it, every write grantee's turn would read as that violation.
     owner_user_id: str | None = None
-    # Who spoke this turn when that is not ``principal`` — the person behind a place's message
+    # Who spoke this turn when that is not ``principal`` — the person behind a location's message
     # (ADR 0197). Recorded and handed to the agent; never consulted for access.
     speaker: Speaker | None = None
     # the tenant's blob store — where an adapter persists artifact bytes a tool produced this turn

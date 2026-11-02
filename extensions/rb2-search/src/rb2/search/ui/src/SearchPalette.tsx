@@ -159,7 +159,7 @@ export function SearchPalette({
     const hasQuery = query.trim().length > 0
     return (
         <div
-            className="fixed inset-0 z-50 flex items-start justify-center bg-ink/30 p-4 pt-[10vh]"
+            className="agui-scrim fixed inset-0 z-50 flex items-start justify-center bg-ink/30 p-4 pt-[10vh]"
             onClick={(event) => {
                 if (event.target === event.currentTarget) onClose()
             }}
@@ -168,7 +168,7 @@ export function SearchPalette({
                 role="dialog"
                 aria-modal="true"
                 aria-label="Search conversations"
-                className="flex max-h-[75dvh] w-full max-w-lg flex-col rounded-lg border border-line bg-paper shadow-lg"
+                className="agui-pop flex max-h-[75dvh] w-full max-w-lg flex-col rounded-lg border border-line bg-paper shadow-lg"
                 data-testid="conversation-search"
             >
                 <div className="border-b border-line px-4 py-3">

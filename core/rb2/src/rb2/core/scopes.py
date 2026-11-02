@@ -20,7 +20,7 @@ What lives here is the **shape** the extensions meet in, and nothing else:
 - :class:`ScopeAdministration` and :class:`DirectScopes` — what an administrator's surface outside
   the source's own pages reads and edits for one account: its direct grants and direct denies, each
   kept apart from the other and from what the account's roles confer, and the role names the source
-  knows. A shared place's access in the console (ADR 0198) is the caller.
+  knows. A shared location's access in the console (ADR 0198) is the caller.
 
 It exists because ADR 0074 deferred exactly this and ADR 0103 built the half it was waiting for.
 A connection knows it is gated and a skill knows it is restricted, but neither may import the
@@ -139,7 +139,7 @@ class ScopeGrants(Protocol):
 @dataclass(frozen=True)
 class ScopeProvenance:
     """Where one scope an account holds — or is denied — comes from, as the source itself decided it
-    (ADR 0209): ``sources`` such as ``"role slack-place"`` or ``"direct grant"``, and whether a deny
+    (ADR 0209): ``sources`` such as ``"role slack-location"`` or ``"direct grant"``, and whether a deny
     withholds it. Reading only; never an input to a decision."""
 
     scope: str

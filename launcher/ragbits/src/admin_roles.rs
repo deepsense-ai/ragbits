@@ -594,7 +594,7 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::ANNOTATIONS_MANAGE,
         // Switching a flagged extension is operating the project, the same tier as stopping it.
         p::FEATURES_MANAGE,
-        // Enabling the agent in a shared place is operating the project's reach (ADR 0198).
+        // Enabling the agent in a shared location is operating the project's reach (ADR 0198).
         p::CHANNELS_MANAGE,
         // Deciding what the team accepted is a manager's job, not a reader's: a Viewer reads what
         // users filed, a Manager answers it. Seeding reaches new launchers only — the table is

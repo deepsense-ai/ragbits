@@ -16,12 +16,12 @@ from dataclasses import dataclass, field
 from .console_permissions import permits
 
 #: The two kinds of account a principal can be for (ADR 0197). A *person* is one human — what an
-#: account always meant before places existed, and still the default. A *place* is a shared space in
-#: a channel's medium — one Slack channel — that an administrator enabled: it executes its own turns
-#: under its own roles, grants and connections, and is never a human and never signs in.
+#: account always meant, and still the default. A *service account* is a named account that is not a
+#: human: the locations assigned to it — shared spaces in a channel's medium, such as Slack channels —
+#: execute their turns as it, under its roles, grants, connections and memory, and nothing signs in as it.
 PERSON = "person"
-PLACE = "place"
-PRINCIPAL_KINDS = (PERSON, PLACE)
+SERVICE_ACCOUNT = "service_account"
+PRINCIPAL_KINDS = (PERSON, SERVICE_ACCOUNT)
 
 
 @dataclass
@@ -43,10 +43,10 @@ class Principal:
     Anything that needs a real person — sharing, claiming a pending share — refuses an anonymous
     principal.
 
-    ``kind`` says whether the account behind ``user_id`` is a :data:`PERSON` or a :data:`PLACE`
-    (ADR 0197). A place principal carries no ``email``, can hold no session and is never a grantee:
-    whoever *spoke* a place's turn is a :class:`Speaker` handed to the turn beside it, never folded
-    into the principal — the place's roles, grants, connections and memory are the place's, and a
+    ``kind`` says whether the account behind ``user_id`` is a :data:`PERSON` or a :data:`SERVICE_ACCOUNT`
+    (ADR 0197). A location principal carries no ``email``, can hold no session and is never a grantee:
+    whoever *spoke* a location's turn is a :class:`Speaker` handed to the turn beside it, never folded
+    into the principal — the location's roles, grants, connections and memory are the location's, and a
     person's are unreachable from it.
 
     ``groups`` and ``roles`` are two different provenances and only one of them is trustworthy for
@@ -75,8 +75,8 @@ class Principal:
     #: ``groups`` rather than merged into it.
     roles: list[str] = field(default_factory=list)
     anonymous: bool = False
-    #: :data:`PERSON` or :data:`PLACE` — written only by the identity contributor that resolved the
-    #: account, like ``roles``. Defaulted so every principal built before places existed is a person.
+    #: :data:`PERSON` or :data:`SERVICE_ACCOUNT` — written only by the identity contributor that resolved the
+    #: account, like ``roles``. Defaulted so every principal built before locations existed is a person.
     kind: str = PERSON
 
     #: Validated application session, supplied only by the identity provider (ADR 0084).
@@ -93,9 +93,9 @@ class Principal:
             raise ValueError(f"Principal.kind must be one of {PRINCIPAL_KINDS}, got {self.kind!r}")
 
     @property
-    def is_place(self) -> bool:
-        """Whether this principal is a place's own account rather than a person's (ADR 0197)."""
-        return self.kind == PLACE
+    def is_service_account(self) -> bool:
+        """Whether this principal is a service account rather than a person (ADR 0220)."""
+        return self.kind == SERVICE_ACCOUNT
 
     def has_console_permission(self, permission: str) -> bool:
         """Whether the launcher's current grants permit this console action."""
@@ -107,12 +107,12 @@ class Speaker:
     """Who spoke a turn, as the channel that carried it names them — kept apart from the principal
     the turn executes as (ADR 0197).
 
-    A place's turn runs as the place; the human who wrote the message is recorded here, on the turn,
+    A location's turn runs as the location; the human who wrote the message is recorded here, on the turn,
     so replay can say who said it and an agent can address them — and nothing about access is ever
     decided from it. ``provider`` and ``subject`` are the channel's authenticated names for the
     person (``slack``, ``<team>:<user>``), workspace-qualified like a linked identity's subject;
-    ``name`` is a display name when the channel has one. No account id: the speaker of a place's turn
-    need not be linked to anyone, and a linked one is not looked up — the place does not borrow them.
+    ``name`` is a display name when the channel has one. No account id: the speaker of a location's turn
+    need not be linked to anyone, and a linked one is not looked up — the location does not borrow them.
     """
 
     provider: str

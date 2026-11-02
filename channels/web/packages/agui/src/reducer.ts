@@ -84,6 +84,10 @@ export interface ConfirmationResponseEntry {
     type: 'CONFIRMATION_RESPONSE'
     confirmationId: string
     confirmed: boolean
+    /** The answer waits for the run's other cards before it is sent (ADR 0217). */
+    queued?: boolean
+    /** The approval changed the call's arguments (ADR 0217). */
+    edited?: boolean
 }
 
 /** Appended when the user aborts a streaming run. */
@@ -218,7 +222,12 @@ export interface AnnotationsItem {
 }
 
 /** `answered`: the interrupt asked a question and got an answer — not an approval, not a decline. */
-export type ConfirmationDecision = 'pending' | 'confirmed' | 'declined' | 'answered'
+/**
+ * `skipped`: the user sent a message past the card without answering it. A resume answers only the
+ * latest run's interrupts (ADR 0005), so nothing can answer it any more, and the call did not run
+ * (ADR 0217).
+ */
+export type ConfirmationDecision = 'pending' | 'confirmed' | 'declined' | 'answered' | 'skipped'
 
 export interface ConfirmationItem {
     kind: 'confirmation'
@@ -232,6 +241,14 @@ export interface ConfirmationItem {
     /** `metadata.details` as the server sent it, for a host's own card; the default card ignores it. */
     details?: Record<string, unknown>
     decision: ConfirmationDecision
+    /**
+     * Answered here, but not sent yet: the run raised other cards still pending, and the answers go
+     * out together in one resume once none is (ADR 0217). Cleared when the last of them is answered
+     * and the answers go out.
+     */
+    queued?: boolean
+    /** Approved with the user's edits to the arguments (ADR 0217); `args` still holds the proposed ones. */
+    edited?: boolean
 }
 
 export interface EscalationItem {
@@ -615,7 +632,14 @@ export function reduceEntry(
             // notice would keep claiming the in-flight message "wasn't sent" until
             // RUN_STARTED clears it (ADR 0056).
             return appendItem(
-                { ...conv, followups: [], waitingReason: null, turnNotSaved: null, error: null, errorCode: null },
+                {
+                    ...withPendingSkipped(conv),
+                    followups: [],
+                    waitingReason: null,
+                    turnNotSaved: null,
+                    error: null,
+                    errorCode: null,
+                },
                 {
                     kind: 'user',
                     key: `user:${entry.id}`,
@@ -632,7 +656,13 @@ export function reduceEntry(
             )
 
         case 'CONFIRMATION_RESPONSE':
-            return decideConfirmation(conv, entry.confirmationId, entry.confirmed ? 'confirmed' : 'declined')
+            return decideConfirmation(
+                // The answer that is not held sends the held ones with it (ADR 0217).
+                entry.queued ? conv : withQueuedAnswersSent(conv),
+                entry.confirmationId,
+                entry.confirmed ? 'confirmed' : 'declined',
+                { queued: entry.queued === true, edited: entry.edited === true }
+            )
 
         case 'RUN_CANCELLED':
             return { ...finalizeStreaming(conv), status: 'idle', waitingReason: null }
@@ -976,12 +1006,13 @@ function retireItem(conv: Conversation, index: number, key: string): Conversatio
 function decideConfirmation(
     conv: Conversation,
     confirmationId: string,
-    decision: Exclude<ConfirmationDecision, 'pending'>
+    decision: Exclude<ConfirmationDecision, 'pending'>,
+    { queued = false, edited = false }: { queued?: boolean; edited?: boolean } = {}
 ): Conversation {
     const next = patchItem<ConfirmationItem>(
         conv,
         confirmationKey(confirmationId),
-        (item) => ({ ...item, decision })
+        (item) => ({ ...item, decision, ...(queued ? { queued } : {}), ...(edited ? { edited } : {}) })
     )
     return {
         ...next,
@@ -1227,7 +1258,8 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
                               decision.interrupt_id,
                               // An answered question approves nothing, so `approved` is false — and
                               // it is not a decline (ADR 0205).
-                              decision.answered === true ? 'answered' : decision.approved ? 'confirmed' : 'declined'
+                              decision.answered === true ? 'answered' : decision.approved ? 'confirmed' : 'declined',
+                              { edited: decision.edited === true && decision.approved }
                           )
                         : next,
                 conv
@@ -1439,6 +1471,29 @@ export function messagesOfConversation(conv: Conversation): AguiMessage[] {
         }
     }
     return messages
+}
+
+/** The held answers go out with the one that completes the batch (ADR 0217): no card waits any more. */
+function withQueuedAnswersSent(conv: Conversation): Conversation {
+    if (!conv.items.some((item) => item.kind === 'confirmation' && item.queued)) return conv
+    return {
+        ...conv,
+        items: conv.items.map((item) =>
+            item.kind === 'confirmation' && item.queued ? { ...item, queued: false } : item
+        ),
+    }
+}
+
+/** A message sent past the pending cards leaves them unanswerable: they are skipped (ADR 0217). */
+function withPendingSkipped(conv: Conversation): Conversation {
+    if (!hasPendingConfirmation(conv)) return conv
+    return {
+        ...conv,
+        items: conv.items.map((item) =>
+            item.kind === 'confirmation' && item.decision === 'pending' ? { ...item, decision: 'skipped' } : item
+        ),
+        status: conv.status === 'awaiting-confirmation' ? 'idle' : conv.status,
+    }
 }
 
 /** Pending confirmations (the ones the user still has to answer). */

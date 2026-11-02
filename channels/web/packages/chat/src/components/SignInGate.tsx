@@ -308,12 +308,12 @@ function Deactivated({
     }
 
     return (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-ink/40 p-4">
+        <div className="agui-scrim absolute inset-0 z-30 flex items-center justify-center bg-ink/40 p-4">
             <div
                 role="alertdialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="w-full max-w-sm rounded-lg border border-line bg-paper p-6 text-center shadow-lg"
+                className="agui-pop w-full max-w-sm rounded-lg border border-line bg-paper p-6 text-center shadow-lg"
             >
                 <h2
                     id={titleId}

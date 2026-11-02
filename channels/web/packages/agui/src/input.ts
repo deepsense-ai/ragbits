@@ -19,7 +19,8 @@ export interface RunAgentInput {
 /**
  * A per-interrupt response in the resume array — how the client answers a
  * RUN_FINISHED interrupt outcome (tool confirmation, escalation, …).
- * For tool confirmations the payload is `{ approved: boolean }`.
+ * For tool confirmations the payload is `{ approved: boolean }`, plus `editedArgs` on an approval
+ * that changes the call's arguments (ADR 0217).
  */
 export interface ResumeEntry {
     interruptId: string

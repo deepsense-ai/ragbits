@@ -1,7 +1,7 @@
 """[ADR 0212, ADR 0215, #426] The combined answer form: questions a turn stopped on, answered together in one
 Slack modal, validated against the schemas kept server-side and resumed once.
 
-Pinned, end to end through a place's real turn (rb2-auth, the Slack store, the runtime): the asker
+Pinned, end to end through a location's real turn (rb2-auth, the Slack store, the runtime): the asker
 alone is offered *Answer in a form*; opening it puts only an opaque token in ``private_metadata``;
 a submission is answered in its acknowledgement — required fields and the schema checked, errors
 keyed by ``block_id`` — and only a valid one by the asker, of the very view opened, claims the row and
@@ -25,7 +25,7 @@ from rb2.slack.interactions import DECLINE_ANSWER, OPEN_FORM
 from rb2.slack.store import Pending, ThreadStore
 
 from tests.test_slack_channel import SECRET, TEAM, _signed, channel_app  # noqa: F401
-from tests.test_slack_places import _channel, _enable, _handle, _msg, world  # noqa: F401
+from tests.test_slack_locations import _channel, _enable, _handle, _msg, world  # noqa: F401
 
 TRIP = {
     "type": "object",
@@ -130,7 +130,7 @@ async def test_a_form_is_offered_opened_validated_and_resumed_once(world):
     ((entry,),) = [resumed["resume"]]
     assert entry.interrupt_id == "int-1" and entry.status == "resolved"
     assert entry.payload == {"depart": "2026-11-12", "budget": 1188.5, "room": "double", "bags": True}
-    assert resumed["principal"].is_place
+    assert resumed["principal"].is_service_account
 
     # The same submission again, or after it was answered: nothing.
     again = await _submit(world, _submission(world, "V1", token, _values(depart="2026-11-12", budget="1", room="0")))
@@ -248,7 +248,7 @@ def test_the_route_answers_a_submission_in_its_acknowledgement(channel_app):
         thread_ts="1.0",
         slack_user="U1",
         tenant_id="corp",
-        user_id="acct_place",
+        user_id="acct_location",
         conversation_id="conv-1",
         user_text="plan",
         data={"interrupts": ["int-1"], "form": True, "schemas": [TRIP], "questions": ["Trip"], "view_id": "V9"},
@@ -273,7 +273,7 @@ def test_the_route_answers_a_submission_in_its_acknowledgement(channel_app):
     assert submit(_values(budget="10"))["errors"]["q0f0"] == "This one is required."
     assert submit(_values(depart="2026-11-12", budget="10", room="0"), team="T-other") == {}
     assert submit(_values(depart="2026-11-12", budget="10", room="0")) == {"response_action": "clear"}
-    # The resume runs after the acknowledgement; this app has no place for C1, so it never starts —
+    # The resume runs after the acknowledgement; this app has no location for C1, so it never starts —
     # and the form stands open again for the asker, rather than being spent on nothing.
     import time
 

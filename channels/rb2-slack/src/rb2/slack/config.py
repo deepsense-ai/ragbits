@@ -15,6 +15,9 @@ address comes from request headers.
 
 from __future__ import annotations
 
+import inspect
+import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -26,6 +29,24 @@ from .tokens import TokenProvider, as_provider
 MAX_LONG_ANSWER_CHARS = 12_000
 MIN_LONG_ANSWER_CHARS = 1_000
 DEFAULT_LONG_ANSWER_CHARS = MAX_LONG_ANSWER_CHARS
+
+
+#: A service account's name: short, and what an operator would type.
+SERVICE_ACCOUNT_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+@dataclass(frozen=True)
+class NewLocation:
+    """What a ``default_service_account`` factory knows about the location it chooses for. ``channel_type``
+    is Slack's (``channel``, ``group``, ``mpim``) and ``name`` its name, when known."""
+
+    team_id: str
+    channel_id: str
+    channel_type: str | None = None
+    name: str | None = None
+
+
+DefaultServiceAccount = str | Callable[[NewLocation], str | Awaitable[str]]
 
 
 @dataclass(frozen=True)
@@ -41,7 +62,7 @@ class SlackSettings:
 
     Every configured value is required and refused at construction when empty — a webhook that can
     verify a signature and then fail to answer (or the reverse) is a half-finished deployment, and
-    the boot is the place to say so.
+    the boot is the location to say so.
     """
 
     signing_secret: str
@@ -57,21 +78,27 @@ class SlackSettings:
     offer_delete: bool = True
     #: How long a button that stands for state (Confirm / Cancel, Remember / No thanks) stays valid.
     pending_ttl_s: float = 900.0
-    #: The one tenant this workspace's shared places are bound to (ADR 0197) — the organisation the
+    #: The one tenant this workspace's shared locations are bound to (ADR 0197) — the organisation the
     #: workspace *is*, in the tenant vocabulary the project's sign-in uses (a Workspace domain, an
-    #: OIDC issuer's membership). Every enabled channel or group DM gets its own account in it; none
-    #: gets a tenant of its own. ``None`` keeps the channel to 1:1 DMs: no place can be enabled.
+    #: OIDC issuer's membership). Every service account of the workspace's locations lives in it; none
+    #: gets a tenant of its own. ``None`` keeps the channel to 1:1 DMs: no location can be enabled.
     tenant: str | None = None
-    #: The project role a newly enabled place starts with (ADR 0197) — a name from this project's
-    #: own role vocabulary, mapped to scopes by the project like anyone's, never a builtin with
-    #: privileges of its own. ``None`` starts a place with no role; an administrator assigns one.
-    place_role: str | None = None
-    #: Whether the first message addressed to the bot in a public or private channel that is no place
-    #: yet creates it, with ``place_role`` alone, and is answered as it (ADR 0207). Off by default;
-    #: needs ``tenant`` and ``place_role``. Never a group DM, never a place that already has a row
-    #: (enabled, disabled or removed), and switching it off changes no place it made.
+    #: The project role a newly created service account starts with (ADR 0220) — a name from this
+    #: project's own role vocabulary, mapped to scopes by the project like anyone's, never a builtin
+    #: with privileges of its own. ``None`` starts it with no role; an administrator assigns one.
+    service_account_role: str | None = None
+    #: The service account a location is assigned to when nobody names one (ADR 0220): an operator
+    #: enabling it without a choice, and every location the automatic policy creates. A name, or a
+    #: factory answering one for each :class:`NewLocation`, sync or async. Locations on one account
+    #: share its memory, conversations and connections, so a factory answering per channel keeps them
+    #: apart.
+    default_service_account: DefaultServiceAccount = "slack"
+    #: Whether the first message addressed to the bot in a public or private channel that is no location
+    #: yet creates it, with ``service_account_role`` alone, and is answered as it (ADR 0207). Off by default;
+    #: needs ``tenant`` and ``service_account_role``. Never a group DM, never a location that already has a row
+    #: (enabled, disabled or removed), and switching it off changes no location it made.
     auto_enable_channels: bool = False
-    #: Whether a place's answer offers its asker *Ask privately, as you* — the question taken to their
+    #: Whether a location's answer offers its asker *Ask privately, as you* — the question taken to their
     #: own DM, run as them, with an exact text they may share back (ADR 0214). Off by default.
     private_follow_ups: bool = False
     required_scope: str | None = field(default=None, compare=False)
@@ -110,7 +137,11 @@ class SlackSettings:
             )
         if not isinstance(self.pending_ttl_s, (int, float)) or self.pending_ttl_s < 0:
             raise ValueError(f"pending_ttl_s must be a non-negative number of seconds, got {self.pending_ttl_s!r}")
-        for name in ("tenant", "place_role"):
+        if not callable(self.default_service_account) and not SERVICE_ACCOUNT_NAME.fullmatch(
+            str(self.default_service_account)
+        ):
+            raise ValueError(f"default_service_account= is not a service account name: {SERVICE_ACCOUNT_NAME.pattern}")
+        for name in ("tenant", "service_account_role"):
             value = getattr(self, name)
             if value is not None and (not _present(value) or value != value.strip()):
                 raise ValueError(f"{name}= must be a non-blank name without surrounding spaces, or None")
@@ -118,10 +149,10 @@ class SlackSettings:
             raise ValueError("private_follow_ups= must be True or False")
         if not isinstance(self.auto_enable_channels, bool):
             raise ValueError("auto_enable_channels= must be True or False")
-        if self.auto_enable_channels and (self.tenant is None or self.place_role is None):
+        if self.auto_enable_channels and (self.tenant is None or self.service_account_role is None):
             raise ValueError(
-                "auto_enable_channels=True needs tenant= (the organisation a new place belongs to) and "
-                "place_role= (the one role it starts with) — pass both to slack(...)"
+                "auto_enable_channels=True needs tenant= (the organisation a new location belongs to) and "
+                "service_account_role= (the one role its service account starts with) — pass both to slack(...)"
             )
         object.__setattr__(self, "tokens", as_provider(self.bot_token))
 
@@ -160,3 +191,16 @@ def validate_public_url(value: str | None) -> str | None:
 def connections_callback_url(public_url: str | None = None) -> str:
     """The redirect URI the Slack app must allow: the connections extension's shared callback."""
     return (public_url or base_url()).rstrip("/") + "/api/connections/callback"
+
+
+async def default_service_account_for(settings: SlackSettings, location: NewLocation) -> str:
+    """The account a location goes to when nobody names one. ``ValueError`` when a factory answers
+    something that is not a service account name; a caller refuses the location then, and whatever the
+    factory itself raises, so a misbehaving factory enables nothing."""
+    chosen = settings.default_service_account
+    if callable(chosen):
+        answered = chosen(location)
+        chosen = await answered if inspect.isawaitable(answered) else answered
+    if not isinstance(chosen, str) or not SERVICE_ACCOUNT_NAME.fullmatch(chosen):
+        raise ValueError(f"default_service_account answered {chosen!r}, which is not a service account name")
+    return chosen

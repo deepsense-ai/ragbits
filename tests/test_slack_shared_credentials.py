@@ -1,15 +1,15 @@
 """[ADR 0211] Named shared credentials: a connection may declare several shared credentials — a
-production key and a sandbox one — of which an operator binds one per place.
+production key and a sandbox one — of which an operator binds one per location.
 
-Driven through real place turns (the agent calls the connection's tool, rb2-connections resolves
-the place's credential). Pinned: a place reaches exactly the credential it chose, another place the
+Driven through real location turns (the agent calls the connection's tool, rb2-connections resolves
+the location's credential). Pinned: a location reaches exactly the credential it chose, another location the
 one it chose, and a person's turn the connection's own; a bind must name one of the declared choices
 and a single-credential connection takes none (backward compatible); the listing carries labels and
 whether each is configured, never a value; switching the choice fences what was observed of the old
 one; a choice no longer declared resolves nothing; unbinding keeps every shared credential.
 """
 
-# ruff: noqa: F811 — `places` and `world` are imported as the fixtures these tests build on
+# ruff: noqa: F811 — `locations` and `world` are imported as the fixtures these tests build on
 
 from __future__ import annotations
 
@@ -17,8 +17,17 @@ import pytest
 from rb2.connections import SharedCredential, StaticApiKeyResolver, connections
 from rb2.core.channel import ChannelActionRefused
 
-from tests.test_slack_place_connections import _record_credentials, places  # noqa: F401
-from tests.test_slack_places import _act, _admin, _channel, _enable, _handle, _linked_person, _msg, world  # noqa: F401
+from tests.test_slack_location_connections import _record_credentials, locations  # noqa: F401
+from tests.test_slack_locations import (  # noqa: F401
+    _act,
+    _admin,
+    _channel,
+    _enable,
+    _handle,
+    _linked_person,
+    _msg,
+    world,
+)
 
 PROD, SANDBOX, PERSON = "RAGBITS_TEST_HB_PROD", "RAGBITS_TEST_HB_SANDBOX", "RAGBITS_TEST_HB_DEFAULT"
 
@@ -33,10 +42,10 @@ class HotelTools:
 
 
 @pytest.fixture
-def hotels(places, monkeypatch):
+def hotels(locations, monkeypatch):
     for name, value in ((PROD, "prod-key"), (SANDBOX, "sandbox-key"), (PERSON, "default-key")):
         monkeypatch.setenv(name, value)
-    conns = places["runtime"].extensions["connections"]
+    conns = locations["runtime"].extensions["connections"]
     conns.add(
         "weather-hotels",
         display_name="Hotelbeds",
@@ -47,7 +56,7 @@ def hotels(places, monkeypatch):
         },
     )
     conns.tools("weather-hotels")(HotelTools)
-    return places
+    return locations
 
 
 @pytest.fixture(autouse=True)
@@ -75,11 +84,11 @@ async def _held(state, channel: str, ts: str, *, kind: str = "channel") -> str |
     return state["agent"].turns[-1]["hotel"]
 
 
-async def _listed(state, place) -> dict:
-    return {entry["connection"]: entry for entry in await _admin(state).bindings(place)}
+async def _listed(state, location) -> dict:
+    return {entry["connection"]: entry for entry in await _admin(state).bindings(location)}
 
 
-async def test_each_place_reaches_the_credential_it_chose_and_a_person_the_default(hotels):
+async def test_each_location_reaches_the_credential_it_chose_and_a_person_the_default(hotels):
     state = hotels
     one, two = _channel(state, "ONE"), _channel(state, "TWO")
     await _enable(state, one)
@@ -110,9 +119,9 @@ async def test_the_listing_names_choices_by_label_and_never_a_value(hotels, monk
     state = hotels
     monkeypatch.delenv(SANDBOX)
     channel = _channel(state, "LST")
-    place = await _enable(state, channel)
+    location = await _enable(state, channel)
     await _act(state, "bind_connection", channel, connection="weather-hotels", credential="production")
-    hotel = (await _listed(state, place))["weather-hotels"]
+    hotel = (await _listed(state, location))["weather-hotels"]
     assert hotel["choice"] == "production" and hotel["state"] == "connected"
     assert hotel["choices"] == [
         {"id": "production", "label": "Hotelbeds · production key", "configured": True},
@@ -121,18 +130,18 @@ async def test_the_listing_names_choices_by_label_and_never_a_value(hotels, monk
     assert "prod-key" not in str(hotel) and "default-key" not in str(hotel)
     assert hotel["last_event"]["choice"] == "production"
     # The Slack connection is never offered, as a choice or a connection.
-    assert "slack" not in await _listed(state, place)
+    assert "slack" not in await _listed(state, location)
 
 
 async def test_switching_the_choice_fences_the_old_evidence_and_unbind_keeps_the_keys(hotels):
     state = hotels
     channel = _channel(state, "SW")
-    place = await _enable(state, channel)
+    location = await _enable(state, channel)
     await _act(state, "bind_connection", channel, connection="weather-hotels", credential="production")
     await _held(state, channel, "1.0")
-    assert (await _listed(state, place))["weather-hotels"]["last_call"]["outcome"] == "answered"
+    assert (await _listed(state, location))["weather-hotels"]["last_call"]["outcome"] == "answered"
     await _act(state, "bind_connection", channel, connection="weather-hotels", credential="sandbox")
-    switched = (await _listed(state, place))["weather-hotels"]
+    switched = (await _listed(state, location))["weather-hotels"]
     assert switched["choice"] == "sandbox" and switched["last_call"] is None
     assert await _held(state, channel, "2.0") == "sandbox-key"
 
@@ -147,7 +156,7 @@ async def test_switching_the_choice_fences_the_old_evidence_and_unbind_keeps_the
 async def test_a_choice_no_longer_declared_resolves_nothing(hotels):
     state = hotels
     channel = _channel(state, "GONE")
-    place = await _enable(state, channel)
+    location = await _enable(state, channel)
     await _act(state, "bind_connection", channel, connection="weather-hotels", credential="sandbox")
     spec = state["runtime"].extensions["connections"]._specs["weather-hotels"]
     from dataclasses import replace
@@ -156,7 +165,7 @@ async def test_a_choice_no_longer_declared_resolves_nothing(hotels):
         spec, shared_credentials={"production": spec.shared_credentials["production"]}
     )
     assert await _held(state, channel, "1.0") is None
-    assert (await _listed(state, place))["weather-hotels"]["state"] == "not_configured"
+    assert (await _listed(state, location))["weather-hotels"]["state"] == "not_configured"
 
 
 def test_named_credentials_are_shared_static_keys_with_labels():
@@ -225,13 +234,13 @@ async def test_a_listing_never_resolves_and_says_presence_unknown(hotels, monkey
         shared_credentials={"team": SharedCredential("Vault · team secret", vault)},
     )
     channel = _channel(state, "VLT")
-    place = await _enable(state, channel)
+    location = await _enable(state, channel)
     await _act(state, "bind_connection", channel, connection="weather-vault", credential="team")
     vault.listing = True
-    listed = (await _listed(state, place))["weather-vault"]
+    listed = (await _listed(state, location))["weather-vault"]
     assert vault.resolved == 0
     assert listed["available"] is None and listed["state"] == "unknown" and not listed["effective"]
     assert listed["choices"] == [{"id": "team", "label": "Vault · team secret", "configured": None}]
-    # A static key says passively; the default one is never asked for a place bound to a choice.
-    hotel = (await _listed(state, place))["weather-hotels"]
+    # A static key says passively; the default one is never asked for a location bound to a choice.
+    hotel = (await _listed(state, location))["weather-hotels"]
     assert [choice["configured"] for choice in hotel["choices"]] == [True, True]

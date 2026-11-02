@@ -1,20 +1,20 @@
-"""Connections a shared place holds (ADR 0202): what an operator binds to a place's own account, and
+"""Connections a service account holds (ADR 0202): what an operator binds to a service account, and
 what unbinding it takes away.
 
-A place (ADR 0197) is an account nobody signs in as, so it never runs a consent of its own. What it
+A service account (ADR 0197) is an account nobody signs in as, so it never runs a consent of its own. What it
 holds depends on whose credential a connection is (:func:`~rb2.connections.base.credential_scope`):
 
-- **per account** — the place gets a grant of its own, under its own key, by a consent an operator
+- **per account** — the service account gets a grant of its own, under its own key, by a consent an operator
   completes for it (:func:`bind`, which mints the state; the shared callback writes the grant). It is
-  isolated by construction: no other place's key, and no person's, reaches it. Unbinding revokes it —
+  isolated by construction: no other service account's key, and no person's, reaches it. Unbinding revokes it —
   the grant deleted, its generation bumped and its pending consents dropped in one transaction — so
   neither a consent begun earlier nor a refresh in flight can bring it back.
 - **shared** — a tenant-wide grant or a static project key serves every account of the tenant through
-  one key, so a place gets it only through a binding row of its own (``place_bindings``), written
+  one key, so a service account gets it only through a binding row of its own (``service_account_bindings``), written
   deliberately. Unbinding deletes that row and never the shared credential, which may serve others.
 - a resolver that gives no key for an account is never bindable.
 
-Disabling a place (:func:`suspend`) drops every consent pending for it and keeps what it holds, so
+Disabling a service account (:func:`suspend`) drops every consent pending for it and keeps what it holds, so
 enabling it again restores exactly that and nothing begun before it was disabled completes.
 
 The checks that admit a turn are not here: :mod:`rb2.connections.tools` applies the same rule on
@@ -31,18 +31,25 @@ from typing import Any
 
 from rb2.db import Database
 
-from .base import Connectable, ConnectionSpec, CredentialScope, PassivePresence, credential_scope, place_resolver
-from .store import ConnectionGrantStore, GrantRevoked, PlaceEvent
+from .base import (
+    Connectable,
+    ConnectionSpec,
+    CredentialScope,
+    PassivePresence,
+    credential_scope,
+    service_account_resolver,
+)
+from .store import ConnectionGrantStore, GrantRevoked, ServiceAccountEvent
 from .tools import authorized_for
 
 logger = logging.getLogger(__name__)
 
 
-class PlaceBindingRefused(ValueError):
+class ServiceAccountBindingRefused(ValueError):
     """An operator's binding the catalog will not make; ``str(exc)`` is the sentence to show them."""
 
 
-#: A place connection's lifecycle state (ADR 0210), one word each, in the order they are decided:
+#: A service account connection's lifecycle state (ADR 0210), one word each, in the order they are decided:
 #: the scope not held; bound but its shared credential not set up; bound, its credential's presence
 #: unknown (a resolver that cannot say without resolving); bound, and the credential could not
 #: be resolved or refreshed the last time a turn tried (still bound); bound and present (``connected``
@@ -61,11 +68,11 @@ STATES = (
 
 
 @dataclass(frozen=True)
-class PlaceConnection:
-    """One connection as a place holds it: whose credential it is, whether it is bound to the place,
-    whether the place holds the scope that gates it, and whether a credential is there to use — a
-    place's own grant, or for a shared credential, the tenant's grant or the static key. ``effective``
-    is all of those: what the place's next turn actually reaches. ``available`` is that a credential
+class ServiceAccountConnection:
+    """One connection as a service account holds it: whose credential it is, whether it is bound to the service account,
+    whether the service account holds the scope that gates it, and whether a credential is there to use — a
+    service account's own grant, or for a shared credential, the tenant's grant or the static key. ``effective``
+    is all of those: what the service account's next turn actually reaches. ``available`` is that a credential
     is *present*, never that the provider answers — nothing here knows that (``provider_health`` is
     always ``unknown``). What turns observed is evidence beside it, each only while its fence is
     current: ``last_credential`` (the credential resolved or not) and ``last_call`` (the last tool call
@@ -84,7 +91,7 @@ class PlaceConnection:
     connectable: bool = False
     pending_until: datetime | None = None
     #: The named shared credentials an operator picks from (ADR 0211) — ``{id, label, configured}``,
-    #: labels only — and the one this place's binding chose.
+    #: labels only — and the one this service account's binding chose.
     choices: tuple[Mapping[str, Any], ...] = ()
     choice: str | None = None
     last_event: Mapping[str, Any] | None = None
@@ -153,10 +160,10 @@ async def connections_of(
     account_id: str,
     scopes: Collection[str] | None,
     exclude: Collection[str] = (),
-) -> list[PlaceConnection]:
-    """Every declared connection a place could hold, as it holds it now — read only, never refreshed."""
+) -> list[ServiceAccountConnection]:
+    """Every declared connection a service account could hold, as it holds it now — read only, never refreshed."""
     store = ConnectionGrantStore(db, tenant_id=tenant_id)
-    listed: list[PlaceConnection] = []
+    listed: list[ServiceAccountConnection] = []
     for connection_id, spec in sorted(catalog.items()):
         if connection_id in exclude:
             continue
@@ -164,8 +171,8 @@ async def connections_of(
         try:
             key = spec.resolver.scope_key_for(user_id=account_id, tenant_id=tenant_id)
         except Exception:
-            # A resolver's bug must not take the whole listing down: this one is held by no place.
-            logger.exception("Connection %s: no grant key for place %s", connection_id, account_id)
+            # A resolver's bug must not take the whole listing down: this one is held by no service_account.
+            logger.exception("Connection %s: no grant key for service account %s", connection_id, account_id)
             scope, key = None, ""
         connectable = isinstance(spec.resolver, Connectable)
         pending = None
@@ -177,7 +184,7 @@ async def connections_of(
         elif scope == "shared":
             binding = await store.shared_binding(account_id, connection_id)
             bound = binding is not None
-            chosen = place_resolver(spec, binding) if bound else spec.resolver
+            chosen = service_account_resolver(spec, binding) if bound else spec.resolver
             # Presence is read passively — a stored grant, or a static key's configuration — and is
             # ``None`` (unknown) for any other resolver, which a listing never calls (ADR 0211).
             available = (
@@ -192,7 +199,7 @@ async def connections_of(
         else:
             bound = available = False
         listed.append(
-            PlaceConnection(
+            ServiceAccountConnection(
                 connection_id=connection_id,
                 display_name=spec.display_name,
                 credential=scope,
@@ -204,9 +211,11 @@ async def connections_of(
                 pending_until=pending,
                 choices=choices,
                 choice=choice,
-                last_event=await store.place_event(account_id, connection_id) if scope else None,
-                last_credential=await store.place_result(account_id, connection_id, "credential") if scope else None,
-                last_call=await store.place_result(account_id, connection_id, "call") if scope else None,
+                last_event=await store.service_account_event(account_id, connection_id) if scope else None,
+                last_credential=await store.service_account_result(account_id, connection_id, "credential")
+                if scope
+                else None,
+                last_call=await store.service_account_result(account_id, connection_id, "call") if scope else None,
             )
         )
     return listed
@@ -224,29 +233,31 @@ async def bind(
     admitted: Callable[[], Awaitable[bool]],
     credential: str | None = None,
 ) -> dict[str, Any]:
-    """Bind ``connection_id`` to a place: for a per-account credential, the provider's authorize URL
-    of a consent bound to the place's key (``{"authorize_url": ...}``); for a shared one, the binding
-    row (``{"bound": "shared"}``). Refused — :class:`PlaceBindingRefused` — for an unknown connection,
-    one the place does not hold the scope of, or one no place can hold.
+    """Bind ``connection_id`` to a service account: for a per-account credential, the provider's authorize URL
+    of a consent bound to the service account's key (``{"authorize_url": ...}``); for a shared one, the binding
+    row (``{"bound": "shared"}``). Refused — :class:`ServiceAccountBindingRefused` — for an unknown connection,
+    one the service account does not hold the scope of, or one no service account can hold.
 
-    ``admitted`` answers, fresh, whether the place is enabled. It is asked only *after* every
-    generation the binding is fenced on has been read: a disable sets the place's disabled bit before
-    it bumps the place's generation, so a disable in any gap is either seen by ``admitted`` or moves a
+    ``admitted`` answers, fresh, whether the service account is enabled. It is asked only *after* every
+    generation the binding is fenced on has been read: a disable sets the service account's disabled bit before
+    it bumps the service account's generation, so a disable in any gap is either seen by ``admitted`` or moves a
     generation the landing write is fenced on — never missed."""
     spec = catalog.get(connection_id)
     if spec is None:
-        raise PlaceBindingRefused(f"There is no connection {connection_id!r} on this server.")
+        raise ServiceAccountBindingRefused(f"There is no connection {connection_id!r} on this server.")
     if not authorized_for(spec, scopes):
-        raise PlaceBindingRefused(f"The place does not hold {spec.required_scope!r} — grant it with its access first.")
+        raise ServiceAccountBindingRefused(
+            f"The service account does not hold {spec.required_scope!r} — grant it with its access first."
+        )
     scope = credential_scope(spec.resolver)
     if spec.shared_credentials:
         if credential not in spec.shared_credentials:
             names = ", ".join(sorted(spec.shared_credentials))
-            raise PlaceBindingRefused(f"Choose which {spec.display_name} credential to bind: one of {names}.")
+            raise ServiceAccountBindingRefused(f"Choose which {spec.display_name} credential to bind: one of {names}.")
     elif credential is not None:
-        raise PlaceBindingRefused(f"{spec.display_name} has one credential; there is nothing to choose.")
+        raise ServiceAccountBindingRefused(f"{spec.display_name} has one credential; there is nothing to choose.")
     reader = ConnectionGrantStore(db, tenant_id=tenant_id)
-    # Every generation that could revoke this binding is read *before* anything is begun — the place's
+    # Every generation that could revoke this binding is read *before* anything is begun — the service account's
     # own (bumped when it is disabled) and the connection's (bumped by an unbind) — and the write that
     # lands it (the binding row, or the consent's state) is refused if any has moved since: a disable or
     # an unbind racing this bind wins, whichever side of the provider's authorize URL it lands on.
@@ -255,8 +266,9 @@ async def bind(
             spec, db, scope, reader, tenant_id, account_id, connection_id, by, admitted, credential
         )
     except GrantRevoked as revoked:
-        raise PlaceBindingRefused(
-            "The place was disabled or the connection unbound while this binding was being made — bind it again."
+        raise ServiceAccountBindingRefused(
+            "The service account was disabled or the connection unbound while this binding was being made — "
+            "bind it again."
         ) from revoked
 
 
@@ -272,30 +284,38 @@ async def _bound_with_fence(  # noqa: PLR0913 — one binding, field by field
     admitted: Callable[[], Awaitable[bool]],
     credential: str | None = None,
 ) -> dict[str, Any]:
-    fence = {reader.place_fence_key(account_id): await reader.place_generation(account_id)}
+    fence = {reader.service_account_fence_key(account_id): await reader.service_account_generation(account_id)}
     if scope == "shared":
         binding = reader.binding_fence_key(account_id, connection_id)
         fence[binding] = await reader.generation(*binding)
         if not await admitted():
-            raise PlaceBindingRefused("Enable the place before binding a connection to it.")
+            raise ServiceAccountBindingRefused("Enable the service account before binding a connection to it.")
         store = ConnectionGrantStore(db, tenant_id=tenant_id, fence=fence)
         await store.bind_shared(account_id, connection_id, by=by, **({"choice": credential} if credential else {}))
         logger.info(
-            "Connection %s: shared credential %s bound to place %s by %s", connection_id, credential, account_id, by
+            "Connection %s: shared credential %s bound to service account %s by %s",
+            connection_id,
+            credential,
+            account_id,
+            by,
         )
         return {"bound": "shared", "credential": credential} if credential else {"bound": "shared"}
     if scope is None or not isinstance(spec.resolver, Connectable):
-        raise PlaceBindingRefused(f"Connection {connection_id!r} cannot be held by a place.")
+        raise ServiceAccountBindingRefused(f"Connection {connection_id!r} cannot be held by a service account.")
     key = spec.resolver.scope_key_for(user_id=account_id, tenant_id=tenant_id)
     fence[(key, connection_id)] = await reader.generation(key, connection_id)
     if not await admitted():
-        raise PlaceBindingRefused("Enable the place before binding a connection to it.")
+        raise ServiceAccountBindingRefused("Enable the service account before binding a connection to it.")
     store = ConnectionGrantStore(db, tenant_id=tenant_id, fence=fence)
     authorize_url, state = await spec.resolver.begin_authorize(scope_key=key, connection_id=connection_id, store=store)
     await store.save_oauth_state(
-        state, scope_key=key, connection_id=connection_id, return_to=None, place=PlaceEvent(account_id, by)
+        state,
+        scope_key=key,
+        connection_id=connection_id,
+        return_to=None,
+        service_account=ServiceAccountEvent(account_id, by),
     )
-    logger.info("Connection %s: consent for place %s begun by %s", connection_id, account_id, by)
+    logger.info("Connection %s: consent for service account %s begun by %s", connection_id, account_id, by)
     return {"authorize_url": authorize_url}
 
 
@@ -308,17 +328,19 @@ async def unbind(
     connection_id: str,
     by: str | None = None,
 ) -> bool:
-    """Take ``connection_id`` from a place: its own grant revoked (with every pending consent), or its
+    """Take ``connection_id`` from a service account: its own grant revoked (with every pending consent), or its
     binding of a shared credential deleted — never the shared credential. Whether anything was held.
     Recorded as the operator's ``revoked`` / ``unbound`` when something was."""
     spec = catalog.get(connection_id)
     if spec is None:
-        raise PlaceBindingRefused(f"There is no connection {connection_id!r} on this server.")
+        raise ServiceAccountBindingRefused(f"There is no connection {connection_id!r} on this server.")
     store = ConnectionGrantStore(db, tenant_id=tenant_id)
     if credential_scope(spec.resolver) == "shared":
         return await store.unbind_shared(account_id, connection_id, by=by)
     key = spec.resolver.scope_key_for(user_id=account_id, tenant_id=tenant_id)
-    return bool(key) and await store.delete_grant(key, connection_id, place=PlaceEvent(account_id, by))
+    return bool(key) and await store.delete_grant(
+        key, connection_id, service_account=ServiceAccountEvent(account_id, by)
+    )
 
 
 async def cancel_consent(
@@ -330,26 +352,28 @@ async def cancel_consent(
     connection_id: str,
     by: str | None = None,
 ) -> bool:
-    """Drop every consent pending for a place's own grant of ``connection_id`` and bump its generation
+    """Drop every consent pending for a service account's own grant of ``connection_id`` and bump its generation
     in one transaction, so a callback for one of them — or a refresh in flight — lands nothing; a
     grant already there is kept. Whether one was pending."""
     spec = catalog.get(connection_id)
     if spec is None:
-        raise PlaceBindingRefused(f"There is no connection {connection_id!r} on this server.")
+        raise ServiceAccountBindingRefused(f"There is no connection {connection_id!r} on this server.")
     if credential_scope(spec.resolver) != "account":
-        raise PlaceBindingRefused("Only a place's own consent can be pending; a shared credential has none.")
+        raise ServiceAccountBindingRefused(
+            "Only a service account's own consent can be pending; a shared credential has none."
+        )
     key = spec.resolver.scope_key_for(user_id=account_id, tenant_id=tenant_id)
     if not key:
         return False
     store = ConnectionGrantStore(db, tenant_id=tenant_id)
-    return await store.cancel_pending(key, connection_id, place=PlaceEvent(account_id, by))
+    return await store.cancel_pending(key, connection_id, service_account=ServiceAccountEvent(account_id, by))
 
 
 async def suspend(catalog: Mapping[str, ConnectionSpec], db: Database, *, tenant_id: str, account_id: str) -> None:
-    """A place was disabled: every consent pending for it is dropped and every refresh in flight
+    """A service account was disabled: every consent pending for it is dropped and every refresh in flight
     fenced off; what it holds is kept, to come back when it is enabled again."""
     store = ConnectionGrantStore(db, tenant_id=tenant_id)
-    await store.suspend_place(account_id)
+    await store.suspend_service_account(account_id)
     for connection_id, spec in catalog.items():
         if credential_scope(spec.resolver) != "account":
             continue

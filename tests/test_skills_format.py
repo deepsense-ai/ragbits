@@ -37,6 +37,13 @@ def service(db, tmp_path: Path, request) -> SkillService:
     return SkillService(db, DatabaseFileStorage(db))
 
 
+async def test_a_skill_cannot_take_an_application_commands_name(db) -> None:
+    service = SkillService(db, DatabaseFileStorage(db), commands=frozenset({"compact"}))
+    with pytest.raises(SkillError, match="built-in command"):
+        await service.import_files("t", "u", "compact", {SKILL_FILE: b"---\ndescription: x\n---\n\nBody.\n"})
+    assert await service.list("t", "u") == []
+
+
 def test_the_fixture_directory_names_the_pinned_version() -> None:
     assert FIXTURES.is_dir(), f"no fixtures for {FORMAT_VERSION} — a format change needs a new fixture set"
     assert {p.name for p in FIXTURES.iterdir() if p.is_dir()} == {"full_manifest", "executable", "plain_markdown"}

@@ -1,4 +1,4 @@
-"""A shared place's access, as the console edits it (ADR 0198): roles, the scopes granted to it
+"""A shared location's access, as the console edits it (ADR 0198): roles, the scopes granted to it
 directly and the scopes denied to it directly are three stored things, listed apart from what they
 come to in effect, and an edit changes only what it names.
 
@@ -13,60 +13,60 @@ than storing half an edit.
 from __future__ import annotations
 
 import pytest
-from rb2.core.channel import ChannelActionRefused, ChannelPlace
+from rb2.core.channel import ChannelActionRefused, ChannelLocation
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
 from rb2.permissions.store import PermissionStore
-from rb2.slack.places import PLACE_PROVIDER, place_subject
+from rb2.slack.locations import LOCATION_PROVIDER, location_subject
 
-from tests import test_slack_places
-from tests.test_slack_places import ROOM_ROLE, _act, _admin, _channel, _enable
+from tests import test_slack_locations
+from tests.test_slack_locations import ROOM_ROLE, _account_name, _act, _admin, _channel, _enable
 
-#: The places suite's world — its runtime, permissions catalog, connections and Slack fake.
-world = test_slack_places.world
+#: The locations suite's world — its runtime, permissions catalog, connections and Slack fake.
+world = test_slack_locations.world
 
 GMAIL_SCOPE = "connections:gmail"
-REPORTS = "reports:read"  # what the default place role confers
+REPORTS = "reports:read"  # what the default location role confers
 
 
-async def _listed(world, channel: str) -> ChannelPlace:
-    (place,) = [p for p in await _admin(world).places() if p.id == channel]
-    return place
+async def _listed(world, channel: str) -> ChannelLocation:
+    (location,) = [p for p in await _admin(world).locations() if p.id == channel]
+    return location
 
 
 async def _held(world, channel: str) -> frozenset[str]:
-    account = await world["runtime"].place_account(PLACE_PROVIDER, place_subject(world["team"], channel))
+    account = await world["runtime"].location_account(LOCATION_PROVIDER, location_subject(world["team"], channel))
     principal = Principal(
-        user_id=account.user_id, tenant_key=account.tenant_key, roles=list(account.roles), kind="place"
+        user_id=account.user_id, tenant_key=account.tenant_key, roles=list(account.roles), kind="service_account"
     )
     return await world["runtime"].held_scopes(principal) or frozenset()
 
 
 async def _saved_as_read(world, channel: str) -> dict:
     """What the console's editor sends when the operator saves without changing anything."""
-    place = await _listed(world, channel)
+    location = await _listed(world, channel)
     return {
-        "roles": list(place.roles),
-        "direct_scopes": list(place.direct_scopes),
-        "denied_scopes": list(place.denied_scopes),
+        "roles": list(location.roles),
+        "direct_scopes": list(location.direct_scopes),
+        "denied_scopes": list(location.denied_scopes),
     }
 
 
-def _state(place: ChannelPlace) -> tuple:
-    return (tuple(place.roles), tuple(place.direct_scopes), tuple(place.denied_scopes), tuple(place.scopes))
+def _state(location: ChannelLocation) -> tuple:
+    return (tuple(location.roles), tuple(location.direct_scopes), tuple(location.denied_scopes), tuple(location.scopes))
 
 
 async def test_the_editor_reads_each_part_as_stored_apart_from_the_effective_scopes(world):
     channel = _channel(world, "R")
     await _enable(world, channel)
     await _act(world, "set_access", channel, direct_scopes=[GMAIL_SCOPE], denied_scopes=[REPORTS])
-    place = await _listed(world, channel)
-    assert tuple(place.roles) == (ROOM_ROLE,)
-    assert tuple(place.direct_scopes) == (GMAIL_SCOPE,)
-    assert tuple(place.denied_scopes) == (REPORTS,)
+    location = await _listed(world, channel)
+    assert tuple(location.roles) == (ROOM_ROLE,)
+    assert tuple(location.direct_scopes) == (GMAIL_SCOPE,)
+    assert tuple(location.denied_scopes) == (REPORTS,)
     # The role confers reports:read, the deny takes it away: in effect only the direct grant.
-    assert tuple(place.scopes) == (GMAIL_SCOPE,)
-    assert ROOM_ROLE in place.assignable_roles and "mailer" in place.assignable_roles
+    assert tuple(location.scopes) == (GMAIL_SCOPE,)
+    assert ROOM_ROLE in location.assignable_roles and "mailer" in location.assignable_roles
 
 
 async def test_saving_what_was_read_changes_nothing(world):
@@ -91,9 +91,9 @@ async def test_a_roles_only_edit_keeps_the_direct_grants_and_denies(world):
     await _enable(world, channel)
     await _act(world, "set_access", channel, direct_scopes=["connections:slack"], denied_scopes=[GMAIL_SCOPE])
     await _act(world, "set_access", channel, roles=[ROOM_ROLE, "mailer"])
-    place = await _listed(world, channel)
-    assert tuple(place.roles) == ("mailer", ROOM_ROLE)
-    assert (tuple(place.direct_scopes), tuple(place.denied_scopes)) == (("connections:slack",), (GMAIL_SCOPE,))
+    location = await _listed(world, channel)
+    assert tuple(location.roles) == ("mailer", ROOM_ROLE)
+    assert (tuple(location.direct_scopes), tuple(location.denied_scopes)) == (("connections:slack",), (GMAIL_SCOPE,))
     # "mailer" confers Gmail, and the deny recorded before still takes it away.
     assert GMAIL_SCOPE not in await _held(world, channel)
 
@@ -103,12 +103,12 @@ async def test_a_scopes_only_edit_keeps_the_roles_and_the_other_half(world):
     await _enable(world, channel)
     await _act(world, "set_access", channel, roles=[ROOM_ROLE, "mailer"], denied_scopes=["connections:slack"])
     await _act(world, "set_access", channel, direct_scopes=[REPORTS])
-    place = await _listed(world, channel)
-    assert tuple(place.roles) == ("mailer", ROOM_ROLE)
-    assert (tuple(place.direct_scopes), tuple(place.denied_scopes)) == ((REPORTS,), ("connections:slack",))
+    location = await _listed(world, channel)
+    assert tuple(location.roles) == ("mailer", ROOM_ROLE)
+    assert (tuple(location.direct_scopes), tuple(location.denied_scopes)) == ((REPORTS,), ("connections:slack",))
     await _act(world, "set_access", channel, denied_scopes=[GMAIL_SCOPE])
-    place = await _listed(world, channel)
-    assert (tuple(place.direct_scopes), tuple(place.denied_scopes)) == ((REPORTS,), (GMAIL_SCOPE,))
+    location = await _listed(world, channel)
+    assert (tuple(location.direct_scopes), tuple(location.denied_scopes)) == ((REPORTS,), (GMAIL_SCOPE,))
 
 
 async def test_an_empty_list_clears_on_purpose(world):
@@ -118,12 +118,12 @@ async def test_an_empty_list_clears_on_purpose(world):
         world, "set_access", channel, roles=["mailer"], direct_scopes=[REPORTS], denied_scopes=["connections:slack"]
     )
     await _act(world, "set_access", channel, direct_scopes=[])
-    place = await _listed(world, channel)
-    assert (tuple(place.direct_scopes), tuple(place.denied_scopes)) == ((), ("connections:slack",))
+    location = await _listed(world, channel)
+    assert (tuple(location.direct_scopes), tuple(location.denied_scopes)) == ((), ("connections:slack",))
     await _act(world, "set_access", channel, denied_scopes=[])
     await _act(world, "set_access", channel, roles=[])
-    place = await _listed(world, channel)
-    assert _state(place) == ((), (), (), ())
+    location = await _listed(world, channel)
+    assert _state(location) == ((), (), (), ())
     assert await _held(world, channel) == frozenset()
 
 
@@ -174,11 +174,12 @@ async def test_an_unknown_role_or_scope_is_refused_with_nothing_written(world):
         assert _state(await _listed(world, channel)) == before, arguments
 
 
-async def test_a_role_the_place_already_holds_is_kept_though_the_catalog_dropped_it(world):
+async def test_a_role_the_location_already_holds_is_kept_though_the_catalog_dropped_it(world):
     channel = _channel(world, "L")
     await _enable(world, channel)
-    subject = place_subject(world["team"], channel)
-    await world["runtime"].update_place(provider=PLACE_PROVIDER, subject=subject, roles=[ROOM_ROLE, "retired-role"])
+    await world["runtime"].update_service_account(
+        tenant_key=world["tenant"], name=_account_name(channel), roles=[ROOM_ROLE, "retired-role"]
+    )
     await _act(world, "set_access", channel, roles=["retired-role", "mailer"])
     assert tuple((await _listed(world, channel)).roles) == ("mailer", "retired-role")
     await _act(world, "set_access", channel, roles=["mailer"])
@@ -186,15 +187,15 @@ async def test_a_role_the_place_already_holds_is_kept_though_the_catalog_dropped
         await _act(world, "set_access", channel, roles=["retired-role"])  # dropped once, not offered again
 
 
-async def test_the_default_place_role_is_assignable_though_the_catalog_does_not_map_it(world):
+async def test_the_default_location_role_is_assignable_though_the_catalog_does_not_map_it(world):
     from dataclasses import replace
 
-    world["settings"] = replace(world["settings"], place_role="room-default")
+    world["settings"] = replace(world["settings"], service_account_role="room-default")
     channel = _channel(world, "F")
     await _enable(world, channel)
     await _act(world, "set_access", channel, roles=[])
-    place = await _listed(world, channel)
-    assert "room-default" in place.assignable_roles
+    location = await _listed(world, channel)
+    assert "room-default" in location.assignable_roles
     await _act(world, "set_access", channel, roles=["room-default"])
     assert tuple((await _listed(world, channel)).roles) == ("room-default",)
 
@@ -210,8 +211,8 @@ async def test_a_server_that_records_no_direct_scopes_says_so(world):
         linked_identities=list(runtime.linked_identities),
     )
     world["runtime"] = bare
-    place = await _listed(world, channel)
-    assert place.direct_scopes is None and place.denied_scopes is None and tuple(place.assignable_roles) == ()
+    location = await _listed(world, channel)
+    assert location.direct_scopes is None and location.denied_scopes is None and tuple(location.assignable_roles) == ()
     with pytest.raises(ChannelActionRefused, match="records direct scopes"):
         await _act(world, "set_access", channel, direct_scopes=[REPORTS])
     with pytest.raises(ChannelActionRefused, match="cannot list its roles"):

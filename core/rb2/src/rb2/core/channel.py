@@ -17,11 +17,11 @@ is configured with, the URLs another system must be told, the files it generates
 (a Slack app manifest) and what is wrong with it. A description never carries a credential —
 :meth:`ChannelFact.credential` says whether one is set, nothing more.
 
-A channel whose medium has shared places — a Slack channel, a group DM — may list them in its
+A channel whose medium has shared locations — a Slack channel, a group DM — may list them in its
 description and ``administer`` them (ADR 0198): the console relays an operator's
-:class:`ChannelAction` (enable a place, change its access, bind a connection to it), stamped with the
+:class:`ChannelAction` (enable a location, change its access, bind a connection to it), stamped with the
 operator the launcher authenticated, and the channel answers or refuses with a sentence
-(:class:`ChannelActionRefused`). Administration is the console's alone: nobody speaking *in* a place
+(:class:`ChannelActionRefused`). Administration is the console's alone: nobody speaking *in* a location
 can change what it may reach.
 """
 
@@ -63,7 +63,7 @@ class Channel:
     administer: Callable[[AgentRuntime, ChannelAction], Awaitable[Mapping[str, Any]]] | None = None
     #: What the console may read about one place, each behind its own launcher scope (ADR 0209) —
     #: never part of :class:`ChannelDescription`, which carries no transcript and no memory.
-    place_reads: PlaceReads | None = None
+    location_reads: LocationReads | None = None
 
 
 @dataclass(frozen=True)
@@ -112,19 +112,24 @@ class ChannelLink:
 
 
 @dataclass(frozen=True)
-class ChannelPlace:
-    """One shared place in a channel's medium, as the console lists it (ADR 0198) — a Slack channel
+class ChannelLocation:
+    """One shared location in a channel's medium, as the console lists it (ADR 0198) — a Slack channel
     or group DM. ``status`` is ``enabled``, ``disabled`` or ``requested`` (someone asked there and
     nobody enabled it); ``connections`` are the connection ids bound to it. Never a member list,
     never a credential.
 
-    What the place's own account may reach is told in four parts, because an editor needs each as
+    ``service_account`` names the account it executes as (ADR 0220), and ``service_account_disabled``
+    whether that account is stopped; ``service_accounts`` are the names an operator may assign it to,
+    and ``shared_with`` the labels of the other locations on the same account, which share its roles,
+    grants, connections, memory and conversations.
+
+    What the service account may reach is told in four parts, because an editor needs each as
     it is stored and none can be rebuilt from another: ``roles`` (its project roles), ``direct_scopes``
     and ``denied_scopes`` (what was granted or denied to it directly, beside the roles — ``None`` when
     nothing on the server records direct scopes) and ``scopes``, what all of that comes to in effect,
     for reading only. ``assignable_roles`` are the role names an editor may offer it.
 
-    ``bindings`` say, connection by connection, how the place holds each (ADR 0202): ``credential`` —
+    ``bindings`` say, connection by connection, how the location holds each (ADR 0202): ``credential`` —
     ``account`` (a grant of its own) or ``shared`` (a tenant-wide grant or a project key it was bound
     to) — and whether it is ``bound``, ``authorized`` (holds the connection's scope), ``available`` (a
     credential is there) and so ``effective`` (its next turn reaches it). ``connections`` are the bound
@@ -142,27 +147,31 @@ class ChannelPlace:
     denied_scopes: Sequence[str] | None = None
     assignable_roles: Sequence[str] = field(default_factory=tuple)
     bindings: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
-    #: Where each scope the place holds — or is denied — comes from (ADR 0209), for reading only:
-    #: ``{"scope", "sources": ["role slack-place", "direct grant", …], "denied", "effective"}``.
+    #: Where each scope the location holds — or is denied — comes from (ADR 0209), for reading only:
+    #: ``{"scope", "sources": ["role slack-location", "direct grant", …], "denied", "effective"}``.
     provenance: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
+    service_account: str | None = None
+    service_account_disabled: bool = False
+    service_accounts: Sequence[str] = field(default_factory=tuple)
+    shared_with: Sequence[str] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
 class ChannelAction:
     """An operator's request to change a channel's administration (ADR 0198): ``name`` is one of the
-    actions the channel's description lists, ``place`` the place it is about (when it is about one),
+    actions the channel's description lists, ``location`` the location it is about (when it is about one),
     ``arguments`` the rest, and ``by`` the operator's subject as the launcher stamped it — never
     something the browser said."""
 
     name: str
     by: str
-    place: str | None = None
+    location: str | None = None
     arguments: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
-class PlacePage:
-    """Which slice of a place's records the console asks for: ``offset``/``limit``, and a ``search``
+class LocationPage:
+    """Which slice of a location's records the console asks for: ``offset``/``limit``, and a ``search``
     the channel matches case-insensitively where it says it does."""
 
     offset: int = 0
@@ -171,17 +180,17 @@ class PlacePage:
 
 
 @dataclass(frozen=True)
-class PlaceReads:
+class LocationReads:
     """The console's reads about one place a channel administers (ADR 0209), kept apart from the
-    channel's description and its actions because each is its own authority: the place's
+    channel's description and its actions because each is its own authority: the location's
     conversations (the index only — a transcript is read through the console's conversation viewer),
-    its memory, and forgetting one memory entry. Each callable takes the runtime and the place id as
-    the console named it; the channel resolves the place's own tenant and account from its records,
+    its memory, and forgetting one memory entry. Each callable takes the runtime and the location id as
+    the console named it; the channel resolves the location's own tenant and account from its records,
     never from the request, and refuses with :class:`ChannelActionRefused`."""
 
-    conversations: Callable[[AgentRuntime, str, PlacePage], Awaitable[Mapping[str, Any]]] | None = None
-    memory: Callable[[AgentRuntime, str, PlacePage], Awaitable[Mapping[str, Any]]] | None = None
-    #: ``(runtime, place, memory_id, by)`` — ``by`` is the operator the launcher stamped.
+    conversations: Callable[[AgentRuntime, str, LocationPage], Awaitable[Mapping[str, Any]]] | None = None
+    memory: Callable[[AgentRuntime, str, LocationPage], Awaitable[Mapping[str, Any]]] | None = None
+    #: ``(runtime, location, memory_id, by)`` — ``by`` is the operator the launcher stamped.
     forget_memory: Callable[[AgentRuntime, str, str, str], Awaitable[Mapping[str, Any]]] | None = None
 
 
@@ -204,8 +213,8 @@ class ChannelDescription:
     files: Sequence[ChannelFile] = field(default_factory=tuple)
     links: Sequence[ChannelLink] = field(default_factory=tuple)
     problems: Sequence[str] = field(default_factory=tuple)
-    #: The shared places the channel administers (ADR 0198), and the action names it answers.
-    places: Sequence[ChannelPlace] = field(default_factory=tuple)
+    #: The shared locations the channel administers (ADR 0198), and the action names it answers.
+    locations: Sequence[ChannelLocation] = field(default_factory=tuple)
     actions: Sequence[str] = field(default_factory=tuple)
     #: What an action may choose from — ``{"connections": [...], "roles": [...]}`` — as ids.
     options: Mapping[str, Sequence[str]] = field(default_factory=dict)

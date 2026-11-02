@@ -35,7 +35,7 @@ export const ANNOTATIONS_MANAGE = 'admin:annotations:manage'
 // a different plane from anything in this file.
 export const PROJECT_SCOPES_READ = 'admin:permissions:read'
 export const PROJECT_SCOPES_MANAGE = 'admin:permissions:manage'
-// A project's user directory (rb2-auth): the roles an account holds — a shared place's included.
+// A project's user directory (rb2-auth): the roles an account holds — a shared location's included.
 export const PROJECT_USERS_MANAGE = 'admin:auth:users:manage'
 // A project's runtime feature flags (ADR 0166): the switch on the Plugins page.
 export const FEATURES_READ = 'admin:features:read'
@@ -246,11 +246,11 @@ export const SIMULATIONS_RUN = 'admin:simulations:run'
 export const TOOLS_READ = 'admin:tools:read'
 export const TOOLS_RUN = 'admin:tools:run'
 // Channels (ADR 0181): read lists the channels a project added, as each describes itself; manage
-// changes which shared places a channel answers in, as whom and with what (ADR 0198).
+// changes which shared locations a channel answers in, as whom and with what (ADR 0198).
 export const CHANNELS_READ = 'admin:channels:read'
 export const CHANNELS_MANAGE = 'admin:channels:manage'
-// A place's memory (ADR 0209): reading it and forgetting an entry are their own gates, never part of
-// managing the place.
+// A location's memory (ADR 0209): reading it and forgetting an entry are their own gates, never part of
+// managing the location.
 export const CHANNELS_MEMORY_READ = 'admin:channels:memory:read'
 export const CHANNELS_MEMORY_MANAGE = 'admin:channels:memory:manage'
 

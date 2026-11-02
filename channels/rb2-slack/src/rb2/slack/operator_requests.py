@@ -1,19 +1,19 @@
-"""*Ask an operator*: a person in a place nobody enabled asks for it, once, and is told when it is on
+"""*Ask an operator*: a person in a location nobody enabled asks for it, once, and is told when it is on
 (ADR 0213).
 
-The refusal in a never-enabled place carries the button. Its value is signed — the workspace and the
-place, nothing else — so a click is the clicker's own request, registered durably in
-``slack/operator_asks``: once per person per place (a second click says it is already asked), and the
-operators are told at most once per :data:`NOTIFY_EVERY` per place however many people ask.
+The refusal in a never-enabled location carries the button. Its value is signed — the workspace and the
+location, nothing else — so a click is the clicker's own request, registered durably in
+``slack/operator_asks``: once per person per location (a second click says it is already asked), and the
+operators are told at most once per :data:`NOTIFY_EVERY` per location however many people ask.
 
 Who is told is the application's choice, never a guess. The console always lists the request — the
-place's *Requested* row says how many asked and when — and two explicit deliveries may be configured
+location's *Requested* row says how many asked and when — and two explicit deliveries may be configured
 on ``slack(...)``: ``operator_channel`` (a Slack channel the operators read, posted to as the bot) and
 ``notify_operators`` (an application callable — e-mail, a pager, a ticket). Nothing DMs workspace
 members at large, and nothing reads who an "admin" is from Slack: a Slack channel manager is not a
 ragbits operator.
 
-When the place is enabled — by an operator, or by the automatic policy — everyone who asked gets one
+When the location is enabled — by an operator, or by the automatic policy — everyone who asked gets one
 DM saying so. Delivery is recorded per person, retried by the channel's sweep while it fails, and
 never repeated once sent.
 """
@@ -46,8 +46,8 @@ SEND_STALE = timedelta(minutes=10)
 ASKED = "Done — the ragbits operators who can enable this have been asked. I'll DM you when I'm on here."
 ALREADY_ASKED = "You've already asked — I'll DM you when I'm on here."
 ASK_NOT_MEMBER = "I couldn't confirm you're in this channel, so I didn't ask anyone. Try again in a moment."
-ASK_EXPIRED = "I couldn't tell which place that was for — mention me again and use the new button."
-NOW_ON = "I'm on in {place} now — mention me there and I'll answer, using {place}'s own access."
+ASK_EXPIRED = "I couldn't tell which location that was for — mention me again and use the new button."
+NOW_ON = "I'm on in {location} now — mention me there and I'll answer, using {location}'s own access."
 ASK_LABEL = "Ask an operator"
 ASK_HELP = "Tells the ragbits operators who can enable this channel. You'll get a DM when it's on."
 
@@ -70,7 +70,7 @@ OperatorNotifier = Callable[[OperatorRequest], Awaitable[None]]
 
 
 def ask_value(secret: str, team_id: str, channel_id: str) -> str:
-    """The button's value: the place, signed — useless to anyone who edits it."""
+    """The button's value: the location, signed — useless to anyone who edits it."""
     target = f"{team_id}:{channel_id}"
     return f"{target}:{_mac(secret, target)}"
 
@@ -109,7 +109,7 @@ def ask_blocks(text: str, value: str) -> list[dict]:
 @dataclass(frozen=True)
 class Registered:
     """What one click did: ``new`` — this person had not asked before; ``notify`` — the operators are
-    due to be told now; ``asks`` — how many people have asked about this place."""
+    due to be told now; ``asks`` — how many people have asked about this location."""
 
     new: bool
     notify: bool
@@ -117,7 +117,7 @@ class Registered:
 
 
 class OperatorAsks:
-    """The durable record behind the button — one row per place, in the channel's own namespace."""
+    """The durable record behind the button — one row per location, in the channel's own namespace."""
 
     def __init__(self, store: ThreadStore) -> None:
         self.db = store.db
@@ -145,7 +145,7 @@ class OperatorAsks:
         return await self.db.awrite(body, SLACK.module_id, replicate=False)
 
     async def summary(self, team_id: str) -> dict[str, dict[str, Any]]:
-        """Per place: how many asked and when last — what the console's Requested rows say."""
+        """Per location: how many asked and when last — what the console's Requested rows say."""
         rows = await self.db.aread(lambda view: list(view.prefix(OPERATOR_ASKS, team_id)))
         out = {}
         for key, row in rows:
@@ -173,7 +173,7 @@ class OperatorAsks:
         await self.db.awrite(body, SLACK.module_id, replicate=False)
 
     async def enabled(self, team_id: str, channel_id: str) -> None:
-        """The place is on: every asker still waiting is due their DM."""
+        """The location is on: every asker still waiting is due their DM."""
         key = (team_id, channel_id)
         now = now_utc()
 
@@ -209,7 +209,7 @@ class OperatorAsks:
 
     async def mark(self, team_id: str, channel_id: str, slack_user: str, outcome: str, attempt: str) -> bool:
         """Record one attempt's outcome — ``sent``, ``failed`` (due again) or ``skipped`` (the person
-        left the place: never sent) — only while ``attempt`` still holds the claim: a sender whose claim
+        left the location: never sent) — only while ``attempt`` still holds the claim: a sender whose claim
         went stale and was taken over cannot overwrite the one that took it."""
         return await self._mark(team_id, channel_id, slack_user, outcome, attempt)
 
@@ -254,18 +254,18 @@ def _claimable(entry: dict, now: datetime) -> bool:
 
 async def deliver_completion_dms(runtime: Any, store: ThreadStore, client: Any, team_id: str) -> int:
     """Send every due completion DM; how many were sent. Each is claimed for one attempt, and sent only
-    while the place is enabled *now* (a place disabled or removed since says nothing — the DM stays due
+    while the location is enabled *now* (a location disabled or removed since says nothing — the DM stays due
     for when it is on again) and the person is still in it, by Slack's own answer (one who left is
     never told the name of a private channel). Delivery is **at least once**: a sender that dies
     between Slack's answer and recording it leaves the claim to go stale and be taken over, which can
     send that one DM again; a failure is retried by the next sweep, given up after a week."""
-    from .home import memberships  # the Home tab's membership read: one rule for who is in a place
-    from .places import place_principal
+    from .home import memberships  # the Home tab's membership read: one rule for who is in a location
+    from .locations import location_principal
 
     asks = OperatorAsks(store)
     sent = 0
     for channel_id, user in await asks.due(team_id):
-        if not hasattr(await place_principal(runtime, store, team_id, channel_id), "user_id"):
+        if not hasattr(await location_principal(runtime, store, team_id, channel_id), "user_id"):
             continue  # not on now: left due
         attempt = await asks.claim(team_id, channel_id, user)
         if attempt is None:
@@ -282,7 +282,7 @@ async def deliver_completion_dms(runtime: Any, store: ThreadStore, client: Any, 
             dm = ((opened.get("channel") if hasattr(opened, "get") else None) or {}).get("id")
             if not dm:
                 raise RuntimeError("conversations.open named no channel")
-            await client.post_message(channel=dm, thread_ts=None, text=NOW_ON.format(place=f"<#{channel_id}>"))
+            await client.post_message(channel=dm, thread_ts=None, text=NOW_ON.format(location=f"<#{channel_id}>"))
         except Exception as exc:
             logger.info("Slack: the completion DM for %s about %s failed: %s", user, channel_id, exc)
             await asks.mark(team_id, channel_id, user, "failed", attempt)
@@ -294,7 +294,7 @@ async def deliver_completion_dms(runtime: Any, store: ThreadStore, client: Any, 
 
 __all__ = [
     "ASK_OPERATOR",
-    "place_enabled",
+    "location_enabled",
     "OperatorAsks",
     "OperatorNotifier",
     "OperatorRequest",
@@ -305,8 +305,8 @@ __all__ = [
 ]
 
 
-async def place_enabled(runtime: Any, store: ThreadStore, client: Any, team_id: str, channel_id: str) -> None:
-    """A place was enabled: everyone who asked is due their DM, and it is attempted now where a Slack
+async def location_enabled(runtime: Any, store: ThreadStore, client: Any, team_id: str, channel_id: str) -> None:
+    """A location was enabled: everyone who asked is due their DM, and it is attempted now where a Slack
     client is at hand — the channel's sweep retries what fails. Best-effort: enabling never fails on it."""
     try:
         await OperatorAsks(store).enabled(team_id, channel_id)

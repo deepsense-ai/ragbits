@@ -35,6 +35,7 @@ import {
     resolveAssetUrl,
     useAssetBaseUrl,
     useAssetHeaders,
+    type RespondToConfirmation,
 } from '../../registry'
 import { hostnameLabel, safeHref } from '../../url'
 import { useSmoothText } from '../../useSmoothText'
@@ -206,12 +207,14 @@ const TOOL_STATUS_GLYPH: Record<ToolStatus, IconName> = {
     failed: 'circle-failed',
     awaiting: 'circle-pending',
     declined: 'circle-failed',
+    skipped: 'circle-pending',
 }
 
 const TOOL_STATUS_NOTE: Partial<Record<ToolStatus, string>> = {
     failed: 'failed',
     awaiting: 'waiting for approval',
     declined: 'declined',
+    skipped: 'skipped',
 }
 
 /** "Google Drive", "Google Drive and Gmail", "Google Drive, Gmail and 2 more". */
@@ -812,7 +815,7 @@ export function AnnotationsBlock({ item }: { item: AnnotationsItem }) {
 export interface ConfirmationBlockProps {
     item: ConfirmationItem
     /** Omit to render read-only (e.g. in the event browser). */
-    onRespond?: (confirmationId: string, confirmed: boolean) => void
+    onRespond?: RespondToConfirmation
 }
 
 export function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps) {
@@ -852,15 +855,25 @@ export function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps) {
                     className="agui-confirmation-verdict"
                     data-decision={item.decision}
                 >
-                    {item.decision === 'confirmed'
-                        ? '✓ Approved — the agent continued with the tool.'
-                        : item.decision === 'answered'
-                          ? '✓ Answered — the agent continued with the answer given.'
-                          : '✕ Declined — the tool was not run.'}
+                    {confirmationVerdict(item)}
                 </p>
             )}
         </div>
     )
+}
+
+/** What became of an answered card, including one held for the run's other cards (ADR 0217). */
+function confirmationVerdict(item: ConfirmationItem): string {
+    if (item.queued)
+        return item.decision === 'confirmed'
+            ? '✓ Approved — sent once you answer the other cards.'
+            : '✕ Declined — sent once you answer the other cards.'
+    if (item.decision === 'answered') return '✓ Answered — the agent continued with the answer given.'
+    if (item.decision === 'declined') return '✕ Declined — the tool was not run.'
+    if (item.decision === 'skipped') return '– Skipped — you continued without answering, so the tool was not run.'
+    return item.edited
+        ? '✓ Approved with your edits — the agent continued with the tool.'
+        : '✓ Approved — the agent continued with the tool.'
 }
 
 export function EscalationBlock({ item }: { item: EscalationItem }) {

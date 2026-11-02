@@ -180,21 +180,18 @@
     padding-top: 0;
 }
 
-/* Selection mode (ConversationView `selection`): a checkbox in the user row's free left column,
-   over the run rail's column. Only a row that renders the checkbox carries `data-selecting`, so
-   a timeline without the seam keeps the two-column grid above. */
-.agui-row-user[data-selecting] {
-    grid-template-columns: var(--agui-node) minmax(0, 1fr) var(--agui-node);
-}
+/* Selection mode (ConversationView `selection`): a checkbox at the head of each turn, in the free
+   left end of the user row, over the run rail's column. It shares the body's cell (the bubble is
+   right-aligned and capped, so that end is empty) rather than adding a column: the bubble keeps its
+   width and entering the mode moves nothing. Only a row that renders the checkbox carries
+   `data-selecting`. */
 .agui-row-user[data-selecting] > .agui-select {
+    position: relative;
+    z-index: 1;
     grid-column: 1;
     grid-row: 1;
-}
-.agui-row-user[data-selecting] > .agui-row-body {
-    grid-column: 2;
-}
-.agui-row-user[data-selecting] > .agui-spine {
-    grid-column: 3;
+    justify-self: start;
+    width: var(--agui-node);
 }
 .agui-select {
     display: inline-flex;
@@ -237,6 +234,22 @@
     .agui-recede {
         transition: none;
     }
+}
+
+/* The whole turn is the target: a click anywhere in the question or the run that answers it toggles
+   it (ConversationView's handler), and a selectable turn's two rows carry `data-turn` to say so.
+   Hovering either half outlines both: the run follows its user row, `:has` lights the row from its
+   run. The outline, like the tint below, takes no room. */
+[data-turn] {
+    cursor: pointer;
+}
+.agui-row-user[data-turn]:hover .agui-user,
+.agui-row-user[data-turn]:has(+ .agui-run[data-turn]:hover) .agui-user,
+.agui-run[data-turn]:hover > .agui-run-steps,
+.agui-row-user[data-turn]:hover + .agui-run[data-turn] > .agui-run-steps {
+    border-radius: var(--agui-radius, 0.375rem);
+    outline: 1px solid color-mix(in srgb, var(--agui-accent) 40%, transparent);
+    outline-offset: 0.375rem;
 }
 
 /* A selected turn: the user's message and the run that answers it, tinted. The tint spreads past
@@ -3138,4 +3151,76 @@ summary.agui-tools-call-head {
 .agui-note-submit:focus-visible {
     outline: 2px solid var(--agui-accent);
     outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Overlays — one motion for the shell's surfaces and the widget's dialogs
+ * ------------------------------------------------------------------------- */
+
+/* The backdrop fades, a side sheet slides in from the right, a centred dialog pops: 200ms in on
+   an ease-out, 100ms out on an ease-in (`EXIT_MS`, Presence.tsx), the same curve and timing as the
+   HeroUI drawers a host may open beside these. */
+.agui-presence {
+    display: contents;
+}
+.agui-scrim {
+    animation: agui-scrim-in 200ms cubic-bezier(0.36, 0.66, 0.4, 1);
+}
+.agui-sheet {
+    animation: agui-sheet-in 200ms cubic-bezier(0.36, 0.66, 0.4, 1);
+}
+.agui-pop {
+    animation: agui-pop-in 200ms cubic-bezier(0.36, 0.66, 0.4, 1);
+}
+[data-agui-leaving] .agui-scrim {
+    animation: agui-scrim-out 100ms cubic-bezier(0.4, 0, 1, 1) forwards;
+    pointer-events: none;
+}
+[data-agui-leaving] .agui-sheet {
+    animation: agui-sheet-out 100ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+[data-agui-leaving] .agui-pop {
+    animation: agui-pop-out 100ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+@keyframes agui-scrim-in {
+    from {
+        opacity: 0;
+    }
+}
+@keyframes agui-scrim-out {
+    to {
+        opacity: 0;
+    }
+}
+@keyframes agui-sheet-in {
+    from {
+        transform: translateX(100%);
+    }
+}
+@keyframes agui-sheet-out {
+    to {
+        transform: translateX(100%);
+    }
+}
+@keyframes agui-pop-in {
+    from {
+        opacity: 0;
+        transform: scale(0.96);
+    }
+}
+@keyframes agui-pop-out {
+    to {
+        opacity: 0;
+        transform: scale(0.96);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-scrim,
+    .agui-sheet,
+    .agui-pop {
+        animation: none;
+    }
+    [data-agui-leaving] {
+        display: none;
+    }
 }

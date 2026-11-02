@@ -3,8 +3,8 @@ rb2-permissions, rb2-connections (a Gmail grant of the person's own) and the Sla
 
 Pinned: only a linked asker is offered, and only they can start it; the private turn is a new
 conversation the *person* owns, run as them with their own connection, started with their question
-alone; nothing of it reaches the place's thread, history, memory, logs or file deliveries; the DM
-offers the exact text, and only an explicit Share — rechecked against the person, the place's very
+alone; nothing of it reaches the location's thread, history, memory, logs or file deliveries; the DM
+offers the exact text, and only an explicit Share — rechecked against the person, the location's very
 account and the person's membership — posts exactly that, formatting and parsing off; Keep private,
 expiry, replay, a wrong clicker, a stopped or failed private run and a revoked link share nothing; a
 later turn in the private thread can still offer Share; a post Slack refuses is said so, and one
@@ -30,8 +30,8 @@ from rb2.slack.private import (
 )
 from slack_sdk.errors import SlackApiError
 
-from tests.test_slack_auto_places import AutoSlack
-from tests.test_slack_places import _act, _channel, _enable, _handle, _linked_person, _msg, world  # noqa: F401
+from tests.test_slack_auto_locations import AutoSlack
+from tests.test_slack_locations import _act, _channel, _enable, _handle, _linked_person, _msg, world  # noqa: F401
 
 SECRET = "Memmo Alfama confirmed 3 rooms — booking ref ZX81"
 
@@ -123,34 +123,36 @@ async def test_only_a_linked_asker_is_offered_and_only_they_can_start(private):
     assert state["slack"].responses[-1]["text"].startswith("Only <@") and len(state["agent"].turns) == turns
 
 
-async def test_the_private_turn_is_the_persons_own_and_nothing_reaches_the_place(private, caplog):
+async def test_the_private_turn_is_the_persons_own_and_nothing_reaches_the_location(private, caplog):
     state = private
     caplog.set_level(logging.DEBUG)
     user, person, channel = await _asked_in_place(state)
-    place_turn = state["agent"].turns[-1]
-    place_posts_before = [p for p in state["slack"].posts if p[0] == channel]
-    place_streams_before = [s for s in state["slack"].streams if s["channel"] == channel]
+    location_turn = state["agent"].turns[-1]
+    location_posts_before = [p for p in state["slack"].posts if p[0] == channel]
+    location_streams_before = [s for s in state["slack"].streams if s["channel"] == channel]
     _e, token = _offer(state)
     state["agent"].extra = [TextMessageContentEvent(message_id="x", delta=f" {SECRET}")]
     await _act_on(state, ASK_PRIVATELY, token, user)
 
     private_turn = state["agent"].turns[-1]
-    assert private_turn["principal"].user_id == person.user_id and not private_turn["principal"].is_place
+    assert private_turn["principal"].user_id == person.user_id and not private_turn["principal"].is_service_account
     assert private_turn["mail"] == "alice's mail"  # her own connection, in her own run
-    assert place_turn["mail"] is None and place_turn["principal"].is_place
-    assert private_turn["conversation_id"] != place_turn["conversation_id"]
-    assert private_turn["memory"] is None  # a new conversation: nothing of the place's memory
+    assert location_turn["mail"] is None and location_turn["principal"].is_service_account
+    assert private_turn["conversation_id"] != location_turn["conversation_id"]
+    assert private_turn["memory"] is None  # a new conversation: nothing of the location's memory
     # Started with her question alone.
     replay = await state["runtime"].read_conversation(person, private_turn["conversation_id"])
     assert len(replay["turns"]) == 1 and "hotel confirmation" in str(replay["turns"][0]["user"])
 
-    # The place's thread got nothing of it: no post, no stream, no file delivery, no history.
-    assert [p for p in state["slack"].posts if p[0] == channel] == place_posts_before
-    assert [s for s in state["slack"].streams if s["channel"] == channel] == place_streams_before
+    # The location's thread got nothing of it: no post, no stream, no file delivery, no history.
+    assert [p for p in state["slack"].posts if p[0] == channel] == location_posts_before
+    assert [s for s in state["slack"].streams if s["channel"] == channel] == location_streams_before
     assert any(s["channel"].startswith("D") and SECRET in "".join(s["chunks"]) for s in state["slack"].streams)
-    place_replay = await state["runtime"].read_conversation(place_turn["principal"], place_turn["conversation_id"])
-    assert SECRET not in str(place_replay)
-    assert await state["runtime"].read_conversation(place_turn["principal"], private_turn["conversation_id"]) is None
+    location_replay = await state["runtime"].read_conversation(
+        location_turn["principal"], location_turn["conversation_id"]
+    )
+    assert SECRET not in str(location_replay)
+    assert await state["runtime"].read_conversation(location_turn["principal"], private_turn["conversation_id"]) is None
     assert SECRET not in caplog.text and "alice's mail" not in caplog.text
 
 
@@ -183,10 +185,12 @@ async def test_sharing_posts_exactly_the_reviewed_text_with_parsing_off(private)
     assert "Not automatically added" in str(posted["blocks"][1])
     (share,) = await state["store"].shares(state["team"], channel)
     assert share["account_id"] == person.user_id and share["ts"] == "shared-1"
-    # The place's conversation and memory still never ran it.
-    place_turn = next(t for t in state["agent"].turns if t["principal"].is_place)
-    place_replay = await state["runtime"].read_conversation(place_turn["principal"], place_turn["conversation_id"])
-    assert SECRET not in str(place_replay)
+    # The location's conversation and memory still never ran it.
+    location_turn = next(t for t in state["agent"].turns if t["principal"].is_service_account)
+    location_replay = await state["runtime"].read_conversation(
+        location_turn["principal"], location_turn["conversation_id"]
+    )
+    assert SECRET not in str(location_replay)
     # Replay of the click: nothing twice.
     await _act_on(state, SHARE_PRIVATE, token, user)
     assert len(state["slack"].web.posted) == 1
@@ -277,7 +281,7 @@ async def test_an_unanswered_post_is_said_to_be_unconfirmed_and_a_refused_one_no
     user, _person, _channel_id = await _go_private(state)
     state["slack"].web.post_error = TimeoutError("read timeout")
     await _act_on(state, SHARE_PRIVATE, _share_button(state), user)
-    assert state["slack"].responses[-1]["text"] == SHARE_UNCONFIRMED.format(place=f"#room-{_channel_id.lower()}")
+    assert state["slack"].responses[-1]["text"] == SHARE_UNCONFIRMED.format(location=f"#room-{_channel_id.lower()}")
     assert "Nothing was posted" not in state["slack"].responses[-1]["text"]
 
     user2, _p, _c = await _go_private(state)
@@ -292,7 +296,7 @@ async def test_files_a_private_turn_produced_are_delivered_to_the_dm_as_the_pers
     delivered = []
 
     async def record(runtime, principal, client, target, files):
-        delivered.append((principal.user_id, principal.is_place, target.channel_id))
+        delivered.append((principal.user_id, principal.is_service_account, target.channel_id))
         return []
 
     monkeypatch.setattr(handler_module, "deliver_files", record)
@@ -381,15 +385,15 @@ async def test_a_stop_in_the_dm_is_the_requesters_and_a_stopped_run_offers_no_sh
     assert not any(_share_in(b) for b in state["slack"].blocks[blocks_before:])
 
 
-async def test_the_private_conversation_is_unreadable_to_the_place_and_to_anyone_else(private):
+async def test_the_private_conversation_is_unreadable_to_the_location_and_to_anyone_else(private):
     state = private
     user, person, _channel_id = await _go_private(state)
     private_turn = state["agent"].turns[-1]
-    place = next(t["principal"] for t in state["agent"].turns if t["principal"].is_place)
+    location = next(t["principal"] for t in state["agent"].turns if t["principal"].is_service_account)
     _bob, bob = await _linked_person(state, "bob")
     conversation = private_turn["conversation_id"]
     runtime = state["runtime"]
-    for other in (place, bob):
+    for other in (location, bob):
         assert await runtime.read_conversation(other, conversation) is None
         assert await runtime.conversation_activity(other, conversation) is None  # the polled "live" read
         assert await runtime.read_conversation_usage(other, conversation) is None
@@ -407,8 +411,8 @@ async def test_a_place_whose_account_was_replaced_takes_nothing(private, when):
         state["agent"].extra = [TextMessageContentEvent(message_id="x", delta=f" {SECRET}")]
         await _act_on(state, ASK_PRIVATELY, start, user)
         state["agent"].extra = []
-    # The place's account is removed and the channel enabled again: a new account for the same channel.
-    old = await state["runtime"].place_account("slack-place", f"{state['team']}:{channel}")
+    # The location's account is removed and the channel enabled again: a new account for the same channel.
+    old = await state["runtime"].location_account("slack-location", f"{state['team']}:{channel}")
     await state["auth"].delete_user(old.user_id)
     await _enable(state, channel)
     turns = len(state["agent"].turns)
@@ -436,5 +440,5 @@ async def test_an_interrupted_private_run_resumed_in_the_dm_still_offers_share(p
     await state["handler"].resume(
         state["runtime"], state["store"], state["slack"], state["settings"], payload, {"value": confirm}, approved=True
     )
-    assert state["agent"].turns[-1]["resume"] and not state["agent"].turns[-1]["principal"].is_place
+    assert state["agent"].turns[-1]["resume"] and not state["agent"].turns[-1]["principal"].is_service_account
     assert any(_share_in(b) for b in state["slack"].blocks[blocks_before:])

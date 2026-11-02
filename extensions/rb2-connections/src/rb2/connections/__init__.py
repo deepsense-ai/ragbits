@@ -67,7 +67,7 @@ if TYPE_CHECKING:
     from rb2.core.adapter import TurnContext
     from rb2.ext import TurnContext
 
-from . import places
+from . import service_accounts
 from .base import (
     BundleConnectable,
     Connectable,
@@ -102,7 +102,7 @@ from .tools import (
 
 logger = logging.getLogger(__name__)
 
-#: A named shared credential's id (ADR 0211): what a place binding records, never a secret.
+#: A named shared credential's id (ADR 0211): what a service account binding records, never a secret.
 _CHOICE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 
 
@@ -198,9 +198,9 @@ class ConnectionsExtension(Extension):
         would help: the user may use the connection (``restricted``) and its resolver runs a
         consent flow (``Connectable``). Pass ``False`` to keep the tools hidden until connected.
 
-        ``shared_credentials`` names several shared credentials a *place* may be bound to — a
+        ``shared_credentials`` names several shared credentials a *service_account* may be bound to — a
         production key and a sandbox one, ``{"production": SharedCredential("Hotelbeds · production
-        key", StaticApiKeyResolver(env_var=...)), ...}`` — of which an operator picks one per place
+        key", StaticApiKeyResolver(env_var=...)), ...}`` — of which an operator picks one per service_account
         (ADR 0211). Only for a shared ``resolver``, and each must be a shared, non-interactive
         resolver itself; ``resolver`` still serves every person's turn, unchanged.
 
@@ -322,9 +322,9 @@ class ConnectionsExtension(Extension):
     def connection_tool_classes(self) -> dict[str, type]:
         return dict(self._tool_classes)
 
-    # --- what a shared place holds (ADR 0202) — reached by a channel through the extension set ------
+    # --- what a service account holds (ADR 0202) — reached by a channel through the extension set ------
 
-    async def place_connections(
+    async def service_account_connections(
         self,
         db: Database,
         *,
@@ -333,13 +333,14 @@ class ConnectionsExtension(Extension):
         scopes: Collection[str] | None,
         exclude: Collection[str] = (),
     ) -> list[dict[str, Any]]:
-        """Every connection a place could hold, as it holds it now (:func:`places.connections_of`)."""
-        listed = await places.connections_of(
+        """Every connection a service account could hold, as it holds it now
+        (:func:`service_accounts.connections_of`)."""
+        listed = await service_accounts.connections_of(
             self._specs, db, tenant_id=tenant_id, account_id=account_id, scopes=scopes, exclude=exclude
         )
         return [entry.as_dict() for entry in listed]
 
-    async def bind_place(
+    async def bind_service_account(
         self,
         db: Database,
         *,
@@ -351,10 +352,10 @@ class ConnectionsExtension(Extension):
         admitted: Callable[[], Awaitable[bool]],
         credential: str | None = None,
     ) -> dict[str, Any]:
-        """Bind a connection to a place (:func:`places.bind`); refusals are ``ValueError``s.
-        ``admitted`` re-reads whether the place is enabled, after the binding's generations are read.
+        """Bind a connection to a service account (:func:`service_accounts.bind`); refusals are ``ValueError``s.
+        ``admitted`` re-reads whether the service account is enabled, after the binding's generations are read.
         ``credential`` picks one of the connection's named shared credentials (ADR 0211)."""
-        return await places.bind(
+        return await service_accounts.bind(
             self._specs,
             db,
             tenant_id=tenant_id,
@@ -366,25 +367,26 @@ class ConnectionsExtension(Extension):
             credential=credential,
         )
 
-    async def unbind_place(
+    async def unbind_service_account(
         self, db: Database, *, tenant_id: str, account_id: str, connection_id: str, by: str | None = None
     ) -> bool:
-        """Take a connection from a place (:func:`places.unbind`), recorded as ``by``'s."""
-        return await places.unbind(
+        """Take a connection from a service account (:func:`service_accounts.unbind`), recorded as ``by``'s."""
+        return await service_accounts.unbind(
             self._specs, db, tenant_id=tenant_id, account_id=account_id, connection_id=connection_id, by=by
         )
 
-    async def cancel_place_consent(
+    async def cancel_service_account_consent(
         self, db: Database, *, tenant_id: str, account_id: str, connection_id: str, by: str | None = None
     ) -> bool:
-        """Drop a place's pending consent for a connection, fenced (:func:`places.cancel_consent`)."""
-        return await places.cancel_consent(
+        """Drop a service account's pending consent for a connection, fenced
+        (:func:`service_accounts.cancel_consent`)."""
+        return await service_accounts.cancel_consent(
             self._specs, db, tenant_id=tenant_id, account_id=account_id, connection_id=connection_id, by=by
         )
 
-    async def suspend_place(self, db: Database, *, tenant_id: str, account_id: str) -> None:
-        """A place was disabled (:func:`places.suspend`)."""
-        await places.suspend(self._specs, db, tenant_id=tenant_id, account_id=account_id)
+    async def suspend_service_account(self, db: Database, *, tenant_id: str, account_id: str) -> None:
+        """A service account was disabled (:func:`service_accounts.suspend`)."""
+        await service_accounts.suspend(self._specs, db, tenant_id=tenant_id, account_id=account_id)
 
     def database(self) -> Database:
         """The app's :class:`rb2.db.Database`, available once the app lifespan has started —

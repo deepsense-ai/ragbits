@@ -1,13 +1,13 @@
-"""[ADR 0197, ADR 0198, ADR 0199] Shared Slack places, end to end: a channel or group DM an
+"""[ADR 0197, ADR 0198, ADR 0199] Shared Slack locations, end to end: a channel or group DM an
 administrator enabled runs as its own account — resolved by rb2-auth through the identity seam,
 holding roles mapped by rb2-permissions and connections bound in rb2-connections — and a 1:1 DM
 runs as the linked person.
 
-Pinned: an unlinked participant in an enabled place is answered, as the place, with the person
-recorded as the speaker; a place reaches neither another place's connection nor a participant's own;
+Pinned: an unlinked participant in an enabled location is answered, as the location, with the person
+recorded as the speaker; a location reaches neither another location's connection nor a participant's own;
 a linked DM reaches the person's own connection; every revocation (unbind, a role taken away, disable)
 lands on the next turn and the next click; confirmations are the asker's, once, and expire; a person's
-thread from before the channel was a place continues as a fresh place conversation and the old one
+thread from before the channel was a location continues as a fresh location conversation and the old one
 stays theirs; and administration refuses what would cross a line (a DM, the Slack connection, an
 unbound tenant). No FastAPI here: the channel is driven through its handler and its administration.
 """
@@ -26,24 +26,24 @@ from ag_ui.core import (
     TextMessageEndEvent,
     TextMessageStartEvent,
 )
-from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.auth.identity import LinkedIdentityDirectory, _project_access
 from rb2.auth.session_store import AuthSessionStore, ServiceAccountSignInRefused
 from rb2.connections import connections
-from rb2.core.limits import FixedWindowLimit
+from rb2.connections.store import ConnectionGrantStore
 from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.core.channel import ChannelAction, ChannelActionRefused
+from rb2.core.identity import LinkRefused, Rejected, Resolved
+from rb2.core.limits import FixedWindowLimit
+from rb2.core.principal import Principal, Speaker
 from rb2.core.registration import user_context_from
 from rb2.core.runtime import AgentRuntime
-from rb2.core.limits import FixedWindowLimit
-from rb2.auth.session_store import AuthSessionStore, PlaceSignInRefused
-from rb2.connections import connections
-from rb2.connections.store import ConnectionGrantStore
 from rb2.permissions import permissions
 from rb2.slack import InboundMessage, SlackSettings, ThreadStore
 from rb2.slack.account_link import slack_subject
-from rb2.slack.admin import PlaceAdministration
+from rb2.slack.admin import LocationAdministration
 from rb2.slack.handler import DISABLED, NOT_ENABLED, NOT_LINKED, STARTING_OVER, MessageHandler
 from rb2.slack.interactions import CONFIRM_TOOL, CONFIRMATION_EXPIRED, CONFIRMED
-from rb2.slack.places import PLACE_PROVIDER, place_subject
+from rb2.slack.locations import LOCATION_PROVIDER, location_subject
 
 from tests.test_slack_handler import RecordingSlack
 
@@ -53,8 +53,8 @@ ROOM_ROLE = "slack-room"
 
 class TokenResolver:
     """A connection whose credential is whatever token its grant holds — enough to see whose grant a
-    turn reached. Interactive, so it can be bound to a place — and says its key is one account's, as
-    a resolver must for a place to hold it (ADR 0202)."""
+    turn reached. Interactive, so it can be bound to a location — and says its key is one account's, as
+    a resolver must for a location to hold it (ADR 0202)."""
 
     credential_scope = "account"
 
@@ -173,7 +173,7 @@ def world(db_conn):
         agent="stub",
         required_scope="connections:slack",
         tenant=tenant,
-        place_role=ROOM_ROLE,
+        service_account_role=ROOM_ROLE,
         pending_ttl_s=600,
     )
     return {
@@ -217,19 +217,32 @@ async def _grant(world, principal: Principal, token: str) -> None:
     )
 
 
-def _admin(world) -> PlaceAdministration:
-    return PlaceAdministration(world["runtime"], world["store"], world["settings"], None)
+def _admin(world) -> LocationAdministration:
+    return LocationAdministration(world["runtime"], world["store"], world["settings"], None)
 
 
-async def _act(world, action: str, place: str | None, **arguments):
-    return await _admin(world).act(ChannelAction(name=action, by="ops@corp.example", place=place, arguments=arguments))
+async def _act(world, action: str, location: str | None, **arguments):
+    return await _admin(world).act(
+        ChannelAction(name=action, by="ops@corp.example", location=location, arguments=arguments)
+    )
 
 
 async def _enable(world, channel: str, *, channel_type: str = "channel") -> Principal:
-    await _act(world, "enable", channel, channel_type=channel_type, name=f"room-{channel.lower()}")
-    account = await world["runtime"].place_account(PLACE_PROVIDER, place_subject(world["team"], channel))
+    await _act(
+        world,
+        "enable",
+        channel,
+        channel_type=channel_type,
+        name=f"room-{channel.lower()}",
+        service_account=_account_name(channel),
+    )
+    account = await world["runtime"].location_account(LOCATION_PROVIDER, location_subject(world["team"], channel))
     assert account is not None
-    return Principal(user_id=account.user_id, tenant_key=account.tenant_key, kind="place")
+    return Principal(user_id=account.user_id, tenant_key=account.tenant_key, kind="service_account")
+
+
+def _account_name(channel: str) -> str:
+    return f"sa-{channel.lower()}"
 
 
 def _channel(world, label: str) -> str:
@@ -257,12 +270,12 @@ def _said(world) -> list[str]:
     return [text for _, _, text in world["slack"].posts]
 
 
-# --- who a place's turn runs as ---------------------------------------------------------------------
+# --- who a location's turn runs as ---------------------------------------------------------------------
 
 
-async def test_an_unlinked_participant_is_answered_in_an_enabled_place_as_the_place(world):
+async def test_an_unlinked_participant_is_answered_in_an_enabled_location_as_the_location(world):
     channel = _channel(world, "A")
-    place = await _enable(world, channel)
+    location = await _enable(world, channel)
     stranger = f"USTRANGER{world['tag']}"
 
     await _handle(world, _msg(world, stranger, "what's new?", channel=channel, ts="1.0"))
@@ -270,16 +283,19 @@ async def test_an_unlinked_participant_is_answered_in_an_enabled_place_as_the_pl
     assert _said(world) == [] and len(world["slack"].streams) == 1
     (turn,) = world["agent"].turns
     principal: Principal = turn["principal"]
-    assert principal.is_place and (principal.user_id, principal.tenant_key) == (place.user_id, world["tenant"])
+    assert principal.is_service_account and (principal.user_id, principal.tenant_key) == (
+        location.user_id,
+        world["tenant"],
+    )
     assert principal.email is None
     assert turn["speaker"] == Speaker("slack", slack_subject(world["team"], stranger))
-    assert turn["user"].principal_kind == "place"
+    assert turn["user"].principal_kind == "service_account"
     assert turn["user"].speaker == {"provider": "slack", "subject": slack_subject(world["team"], stranger)}
-    # The default place role, mapped by the project like anyone's — and nothing a person holds.
+    # The default location role, mapped by the project like anyone's — and nothing a person holds.
     assert turn["user"].roles == [ROOM_ROLE] and turn["user"].scopes == ["reports:read"]
 
     thread = await world["store"].get_thread(world["team"], channel, "1.0")
-    assert thread.owner_user_id == place.user_id
+    assert thread.owner_user_id == location.user_id
     replay = await world["runtime"].read_conversation(principal, thread.conversation_id)
     assert replay["turns"][0]["user"]["speaker"] == {
         "provider": "slack",
@@ -287,31 +303,31 @@ async def test_an_unlinked_participant_is_answered_in_an_enabled_place_as_the_pl
     }
 
 
-async def test_a_place_reaches_neither_a_participants_own_connection_nor_another_places(world):
+async def test_a_location_reaches_neither_a_participants_own_connection_nor_another_locations(world):
     alice, alice_p = await _linked_person(world, "alice")
     one, two = _channel(world, "A"), _channel(world, "B")
     await _enable(world, one)
-    place_two = await _enable(world, two)
-    # Place two holds Gmail and has a mailbox bound; place one holds the scope but no binding.
+    location_two = await _enable(world, two)
+    # Location two holds Gmail and has a mailbox bound; location one holds the scope but no binding.
     for channel in (one, two):
         await _act(world, "set_access", channel, roles=[ROOM_ROLE, "mailer"], direct_scopes=[])
-    await _grant(world, place_two, "place two's shared mailbox")
+    await _grant(world, location_two, "location two's shared mailbox")
 
     await _handle(world, _msg(world, alice, "read my mail", channel=one, ts="1.0"))
     await _handle(world, _msg(world, alice, "read the mail", channel=two, ts="2.0"))
     await _handle(world, _msg(world, alice, "read my mail", channel=f"D{world['tag']}", ts="3.0", kind="im"))
 
     in_one, in_two, in_dm = world["agent"].turns
-    assert in_one["mail"] is None and in_one["principal"].is_place  # never alice's, never place two's
-    # Not even a "connect it" placeholder: a place connects nothing itself — an operator binds (ADR 0198).
+    assert in_one["mail"] is None and in_one["principal"].is_service_account  # never alice's, never location two's
+    # Not even a "connect it" placeholder: a location connects nothing itself — an operator binds (ADR 0198).
     assert "gmail__whose_mail" not in in_one["tools"]
-    assert in_two["mail"] == "place two's shared mailbox"
+    assert in_two["mail"] == "location two's shared mailbox"
     # The linked 1:1 DM is alice's own: her connection, her roles.
     assert in_dm["mail"] == "alice's mail" and in_dm["principal"].user_id == alice_p.user_id
     assert in_dm["speaker"] is None and in_dm["user"].principal_kind == "person"
-    # Memory is keyed by the turn's principal: the place's corpus is the place's, never alice's.
+    # Memory is keyed by the turn's principal: the location's corpus is the location's, never alice's.
     assert {t["principal"].user_id for t in (in_one, in_two)}.isdisjoint({alice_p.user_id})
-    # And the place's conversation is not in alice's web history.
+    # And the location's conversation is not in alice's web history.
     thread = await world["store"].get_thread(world["team"], one, "1.0")
     assert await world["runtime"].read_conversation(alice_p, thread.conversation_id) is None
 
@@ -323,30 +339,32 @@ async def test_an_unlinked_person_in_a_dm_is_told_how_to_link(world, monkeypatch
     assert world["agent"].turns == []
 
 
-async def test_a_place_nobody_enabled_is_refused_and_offered_to_the_console(world):
+async def test_a_location_nobody_enabled_is_refused_and_offered_to_the_console(world):
     alice, _ = await _linked_person(world, "alice")
     channel = _channel(world, "X")
     await _handle(world, _msg(world, alice, "hello?", channel=channel, ts="1.0"))
-    assert _said(world) == [NOT_ENABLED.format(place="this channel")] and world["agent"].turns == []  # not personal
+    assert _said(world) == [NOT_ENABLED.format(location="this channel")] and world["agent"].turns == []  # not personal
 
-    (listed,) = [p for p in await _admin(world).places() if p.id == channel]
+    (listed,) = [p for p in await _admin(world).locations() if p.id == channel]
     assert listed.status == "requested"
     assert await _act(world, "dismiss", channel) == {"dismissed": True}
-    assert [p for p in await _admin(world).places() if p.id == channel] == []
+    assert [p for p in await _admin(world).locations() if p.id == channel] == []
 
 
-async def test_a_group_dm_is_a_place_asked_by_name_and_never_a_persons(world):
+async def test_a_group_dm_is_a_location_asked_by_name_and_never_a_persons(world):
     alice, alice_p = await _linked_person(world, "alice")
     group = f"G{world['tag']}"
     await _handle(world, _msg(world, alice, "chatting", channel=group, ts="1.0", kind="mpim", mention=False))
     assert _said(world) == []  # not addressed: a group DM is asked by name
     await _handle(world, _msg(world, alice, "hey bot", channel=group, ts="2.0", kind="mpim"))
-    assert _said(world) == [NOT_ENABLED.format(place="this group DM")]
+    assert _said(world) == [NOT_ENABLED.format(location="this group DM")]
 
     await _enable(world, group, channel_type="mpim")
     await _handle(world, _msg(world, alice, "hey bot", channel=group, ts="3.0", kind="mpim"))
     (turn,) = world["agent"].turns
-    assert turn["principal"].is_place and turn["principal"].user_id != alice_p.user_id and turn["mail"] is None
+    assert (
+        turn["principal"].is_service_account and turn["principal"].user_id != alice_p.user_id and turn["mail"] is None
+    )
 
 
 # --- revocation lands on the next turn ----------------------------------------------------------------
@@ -354,9 +372,9 @@ async def test_a_group_dm_is_a_place_asked_by_name_and_never_a_persons(world):
 
 async def test_unbinding_a_role_or_disabling_lands_on_the_next_turn(world):
     channel = _channel(world, "A")
-    place = await _enable(world, channel)
+    location = await _enable(world, channel)
     await _act(world, "set_access", channel, roles=["mailer"], direct_scopes=["reports:read"])
-    await _grant(world, place, "team mailbox")
+    await _grant(world, location, "team mailbox")
     speaker = f"UBOB{world['tag']}"
 
     await _handle(world, _msg(world, speaker, "one", channel=channel, ts="1.0"))
@@ -367,15 +385,15 @@ async def test_unbinding_a_role_or_disabling_lands_on_the_next_turn(world):
     await _handle(world, _msg(world, speaker, "two", channel=channel, ts="2.0"))
     assert world["agent"].turns[-1]["mail"] is None
 
-    await _grant(world, place, "team mailbox")
+    await _grant(world, location, "team mailbox")
     await _act(world, "set_access", channel, roles=[], direct_scopes=[])
     await _handle(world, _msg(world, speaker, "three", channel=channel, ts="3.0"))
     assert world["agent"].turns[-1]["mail"] is None and world["agent"].turns[-1]["user"].scopes == []
 
     await _act(world, "disable", channel)
     await _handle(world, _msg(world, speaker, "four", channel=channel, ts="4.0"))
-    assert _said(world)[-1] == DISABLED.format(place=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
-    listed = {p.id: p for p in await _admin(world).places()}
+    assert _said(world)[-1] == DISABLED.format(location=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
+    listed = {p.id: p for p in await _admin(world).locations()}
     assert listed[channel].status == "disabled"
 
     # Re-enabled as it was left: no reset to the default role.
@@ -384,9 +402,9 @@ async def test_unbinding_a_role_or_disabling_lands_on_the_next_turn(world):
     assert world["agent"].turns[-1]["user"].roles == []
 
 
-async def test_binding_a_connection_starts_a_consent_bound_to_the_places_grant(world):
+async def test_binding_a_connection_starts_a_consent_bound_to_the_locations_grant(world):
     channel = _channel(world, "A")
-    place = await _enable(world, channel)
+    location = await _enable(world, channel)
     with pytest.raises(ChannelActionRefused, match="does not hold"):
         await _act(world, "bind_connection", channel, connection=GMAIL)
     await _act(world, "set_access", channel, roles=["mailer"], direct_scopes=[])
@@ -395,14 +413,14 @@ async def test_binding_a_connection_starts_a_consent_bound_to_the_places_grant(w
     state = answer["authorize_url"].split("state=")[1]
     store = ConnectionGrantStore(world["runtime"].db, tenant_id=world["tenant"])
     consumed = await store.consume_oauth_state(state)
-    assert consumed.scope_key == TokenResolver().scope_key_for(user_id=place.user_id, tenant_id=world["tenant"])
+    assert consumed.scope_key == TokenResolver().scope_key_for(user_id=location.user_id, tenant_id=world["tenant"])
     assert consumed.connection_id == GMAIL
 
 
 # --- buttons ---------------------------------------------------------------------------------------
 
 
-async def test_a_places_confirmation_is_the_askers_once_and_dies_with_the_place(world):
+async def test_a_locations_confirmation_is_the_askers_once_and_dies_with_the_location(world):
     channel = _channel(world, "A")
     await _enable(world, channel)
     world["agent"].interrupt_next = True
@@ -418,23 +436,23 @@ async def test_a_places_confirmation_is_the_askers_once_and_dies_with_the_place(
             world["runtime"], world["store"], slack, world["settings"], payload, {"value": token}, approved=True
         )
 
-    await click(carol)  # another member of the place: not theirs, nothing spent
+    await click(carol)  # another member of the location: not theirs, nothing spent
     assert slack.responses[-1]["text"].startswith("Only <@") and len(world["agent"].turns) == 1
     await click(bob)
     assert slack.responses[-1]["text"] == CONFIRMED and world["agent"].turns[-1]["resume"]
-    assert world["agent"].turns[-1]["principal"].is_place
+    assert world["agent"].turns[-1]["principal"].is_service_account
     await click(bob)  # a second click
     assert slack.responses[-1]["text"] == CONFIRMATION_EXPIRED and len(world["agent"].turns) == 2
 
-    # A button posted before the place was disabled resumes nothing after it.
+    # A button posted before the location was disabled resumes nothing after it.
     await _handle(world, _msg(world, bob, "mail them again", channel=channel, ts="2.0"))
     token = slack.buttons()[CONFIRM_TOOL]
     await _act(world, "disable", channel)
     await click(bob)
-    assert _said(world)[-1] == DISABLED.format(place=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
+    assert _said(world)[-1] == DISABLED.format(location=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
 
 
-async def test_an_expired_place_confirmation_is_refused(world):
+async def test_an_expired_location_confirmation_is_refused(world):
     from dataclasses import replace
 
     world["settings"] = replace(world["settings"], pending_ttl_s=0)
@@ -459,10 +477,10 @@ async def test_an_expired_place_confirmation_is_refused(world):
 # --- the transition (ADR 0199) ----------------------------------------------------------------------
 
 
-async def test_a_persons_thread_from_before_the_place_starts_over_and_the_old_one_stays_theirs(world):
+async def test_a_persons_thread_from_before_the_location_starts_over_and_the_old_one_stays_theirs(world):
     alice, alice_p = await _linked_person(world, "alice")
     channel = _channel(world, "A")
-    # A thread alice started in this channel before it was a place: hers, with a turn of hers in it.
+    # A thread alice started in this channel before it was a location: hers, with a turn of hers in it.
     old, _ = await world["store"].get_or_create_thread(
         world["team"], channel, "1.0", tenant_id=alice_p.tenant_key, owner_user_id=alice_p.user_id
     )
@@ -485,23 +503,23 @@ async def test_a_persons_thread_from_before_the_place_starts_over_and_the_old_on
         pass
     assert world["agent"].turns[-1]["mail"] == "alice's mail"
 
-    place = await _enable(world, channel)
+    location = await _enable(world, channel)
     bob = f"UBOB{world['tag']}"
     await _handle(world, _msg(world, bob, "continuing", channel=channel, ts="2.0", thread_ts="1.0"))
 
     assert _said(world) == [STARTING_OVER]
     fresh = world["agent"].turns[-1]
-    assert fresh["principal"].user_id == place.user_id and fresh["conversation_id"] != old.conversation_id
+    assert fresh["principal"].user_id == location.user_id and fresh["conversation_id"] != old.conversation_id
     assert fresh["memory"] is None and fresh["mail"] is None  # nothing of alice's conversation came along
     thread = await world["store"].get_thread(world["team"], channel, "1.0")
-    assert (thread.conversation_id, thread.owner_user_id) == (fresh["conversation_id"], place.user_id)
-    # Alice's conversation is untouched, still hers, and not the place's to read.
+    assert (thread.conversation_id, thread.owner_user_id) == (fresh["conversation_id"], location.user_id)
+    # Alice's conversation is untouched, still hers, and not the location's to read.
     kept = await world["runtime"].read_conversation(alice_p, old.conversation_id)
     assert kept["owned"] and [t["user"]["content"] for t in kept["turns"]] == ["my private plans"]
     assert await world["runtime"].read_conversation(fresh["principal"], old.conversation_id) is None
 
     await _handle(world, _msg(world, bob, "and again", channel=channel, ts="3.0", thread_ts="1.0"))
-    assert _said(world) == [STARTING_OVER]  # said once; the thread is the place's now
+    assert _said(world) == [STARTING_OVER]  # said once; the thread is the location's now
     assert world["agent"].turns[-1]["conversation_id"] == fresh["conversation_id"]
 
 
@@ -528,53 +546,53 @@ async def test_administration_refuses_a_dm_the_slack_connection_and_an_unbound_t
         await _act(world, "enable", _channel(world, "B"), channel_type="channel")
 
 
-# --- the identity seam refuses every person path into a place ---------------------------------------
+# --- the identity seam refuses every person path into a location ---------------------------------------
 
 
-async def test_a_place_account_is_nobodys_sign_in_and_never_a_persons_link(world, db_conn):
+async def test_a_location_account_is_nobodys_sign_in_and_never_a_persons_link(world, db_conn):
     channel = _channel(world, "A")
-    place = await _enable(world, channel)
+    location = await _enable(world, channel)
     directory, store = world["directory"], world["auth"]
 
     with pytest.raises(LinkRefused):
         await directory.link(
-            user_id=place.user_id,
+            user_id=location.user_id,
             tenant_key=world["tenant"],
             provider="slack",
             subject=slack_subject(world["team"], "UANY"),
             email=None,
             email_verified=False,
         )
-    # A credential naming the place's id on the HTTP path (an assertion, an embed token).
-    refused = await _project_access(store, Principal(user_id=place.user_id, tenant_key=world["tenant"]))
+    # A credential naming the location's id on the HTTP path (an assertion, an embed token).
+    refused = await _project_access(store, Principal(user_id=location.user_id, tenant_key=world["tenant"]))
     assert isinstance(refused, Rejected) and refused.status_code == 403
-    with pytest.raises(PlaceSignInRefused):
+    with pytest.raises(ServiceAccountSignInRefused):
         await store.upsert_user(
             email=None,
             name="x",
-            provider=PLACE_PROVIDER,
-            subject=place_subject(world["team"], channel),
+            provider=LOCATION_PROVIDER,
+            subject=location_subject(world["team"], channel),
             email_verified=True,
         )
-    resolved = await directory.principal_for(PLACE_PROVIDER, place_subject(world["team"], channel))
-    assert isinstance(resolved, Resolved) and resolved.principal.is_place
+    resolved = await directory.principal_for(LOCATION_PROVIDER, location_subject(world["team"], channel))
+    assert isinstance(resolved, Resolved) and resolved.principal.is_service_account
     with pytest.raises(LinkRefused, match="different organisation"):
-        await directory.provision_place(
-            provider=PLACE_PROVIDER,
-            subject=place_subject(world["team"], channel),
+        await directory.provision_location(
+            provider=LOCATION_PROVIDER,
+            subject=location_subject(world["team"], channel),
             tenant_key="another-tenant",
-            name=None,
+            service_account="elsewhere",
             roles=[],
         )
 
 
-async def test_a_place_turn_without_a_speaker_is_refused_by_the_runtime(world):
+async def test_a_location_turn_without_a_speaker_is_refused_by_the_runtime(world):
     from ag_ui.core import RunAgentInput, UserMessage
 
-    place = Principal(user_id="acct-place", tenant_key=world["tenant"], kind="place")
+    location = Principal(user_id="acct-location", tenant_key=world["tenant"], kind="service_account")
     with pytest.raises(ValueError, match="speaker"):
         await world["runtime"].run_turn(
-            place,
+            location,
             RunAgentInput(
                 thread_id="t",
                 run_id="r",
@@ -591,7 +609,7 @@ async def test_a_place_turn_without_a_speaker_is_refused_by_the_runtime(world):
 # --- the native Stop, through the channel and the integrated handler ------------------------------
 
 
-async def test_a_native_stop_in_a_place_is_the_requesters_and_cancels_the_turn_handle(world):
+async def test_a_native_stop_in_a_location_is_the_requesters_and_cancels_the_turn_handle(world):
     import asyncio
 
     from rb2.slack import SlackChannel, StopOutcome
@@ -599,7 +617,7 @@ async def test_a_native_stop_in_a_place_is_the_requesters_and_cancels_the_turn_h
     from rb2.slack.renderer import STOPPED_NOTE
 
     channel_id = _channel(world, "A")
-    place = await _enable(world, channel_id)
+    location = await _enable(world, channel_id)
     started, torn_down = asyncio.Event(), asyncio.Event()
     seen: list = []
 
@@ -625,8 +643,8 @@ async def test_a_native_stop_in_a_place_is_the_requesters_and_cancels_the_turn_h
     running = asyncio.ensure_future(channel._handle(world["runtime"], msg))
     await asyncio.wait_for(started.wait(), 5)
     (active,) = channel.turns.running(msg.thread_key)
-    # Who asked and who it runs as are kept apart: the speaker stops it, the place executes it.
-    assert active.requester == msg.sender and active.principal.user_id == place.user_id and active.shared
+    # Who asked and who it runs as are kept apart: the speaker stops it, the location executes it.
+    assert active.requester == msg.sender and active.principal.user_id == location.user_id and active.shared
     assert channel.turns.request_stop(msg.thread_key, SlackUser(world["team"], carol)) is StopOutcome.NOT_ALLOWED
     assert not torn_down.is_set()
     assert channel.turns.request_stop(msg.thread_key, msg.sender) is StopOutcome.STOPPED
@@ -634,12 +652,12 @@ async def test_a_native_stop_in_a_place_is_the_requesters_and_cancels_the_turn_h
 
     assert torn_down.is_set()  # the SDK run itself was torn down, through the bound TurnHandle
     (stream,) = slack.streams
-    # Ended with the note; the place context line of a first reply follows it.
+    # Ended with the note; the location context line of a first reply follows it.
     assert stream["stopped"] and "".join(stream["chunks"]).split("\n\n_Using ")[0].endswith(STOPPED_NOTE)
     assert slack.ephemerals == []  # nothing is offered after a reply cut short
     thread = await world["store"].get_thread(world["team"], channel_id, "1.0")
     for _ in range(50):
-        replay = await world["runtime"].read_conversation(place, thread.conversation_id)
+        replay = await world["runtime"].read_conversation(location, thread.conversation_id)
         if replay and replay["turns"]:
             break
         await asyncio.sleep(0.05)
@@ -650,7 +668,7 @@ async def test_a_native_stop_in_a_place_is_the_requesters_and_cancels_the_turn_h
     assert recorded["user"]["speaker"]["subject"] == slack_subject(world["team"], bob)
 
 
-async def test_a_places_question_slack_cannot_collect_is_declined_by_the_asker_and_links_nothing(world):
+async def test_a_locations_question_slack_cannot_collect_is_declined_by_the_asker_and_links_nothing(world):
     from rb2.slack.interactions import DECLINE_ANSWER
 
     channel = _channel(world, "A")
@@ -662,7 +680,7 @@ async def test_a_places_question_slack_cannot_collect_is_declined_by_the_asker_a
     await _handle(world, _msg(world, bob, "mail the team", channel=channel, ts="1.0"))
     ((decline,),) = [b["elements"] for b in slack.ephemerals[-1]["blocks"] if b["type"] == "actions"]
     assert decline["action_id"] == DECLINE_ANSWER and slack.ephemerals[-1]["user"] == bob
-    assert "http" not in str(slack.ephemerals[-1]["blocks"])  # nobody signs in as a place: no web-app link
+    assert "http" not in str(slack.ephemerals[-1]["blocks"])  # nobody signs in as a location: no web-app link
 
     async def click(user: str) -> None:
         payload = {"user": {"id": user}, "response_url": "https://hooks.slack.com/actions/x"}
@@ -675,10 +693,10 @@ async def test_a_places_question_slack_cannot_collect_is_declined_by_the_asker_a
     await click(bob)
     resumed = world["agent"].turns[-1]
     assert [(e.interrupt_id, e.status) for e in resumed["resume"]] == [("int-1", "cancelled")]
-    assert resumed["principal"].is_place and resumed["speaker"] is not None
+    assert resumed["principal"].is_service_account and resumed["speaker"] is not None
 
 
-async def test_a_places_follow_up_is_asked_in_the_thread_and_runs_as_the_place(world):
+async def test_a_locations_follow_up_is_asked_in_the_thread_and_runs_as_the_location(world):
     from ag_ui.core import CustomEvent
 
     channel = _channel(world, "A")
@@ -693,4 +711,6 @@ async def test_a_places_follow_up_is_asked_in_the_thread_and_runs_as_the_place(w
     await world["handler"].follow_up(world["runtime"], world["store"], slack, world["settings"], payload, button)
     assert f"<@{bob}> asked: Who else?" in _said(world)
     asked = world["agent"].turns[-1]
-    assert asked["principal"].is_place and asked["conversation_id"] == world["agent"].turns[0]["conversation_id"]
+    assert (
+        asked["principal"].is_service_account and asked["conversation_id"] == world["agent"].turns[0]["conversation_id"]
+    )

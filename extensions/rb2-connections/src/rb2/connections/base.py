@@ -234,9 +234,9 @@ def connection_scope(connection_id: str) -> str:
 
 @dataclass(frozen=True)
 class SharedCredential:
-    """One named shared credential a place may be bound to (ADR 0211) — a project key an operator
+    """One named shared credential a service account may be bound to (ADR 0211) — a project key an operator
     chooses by its ``label`` ("Hotelbeds · sandbox"), never by its value. Its ``resolver`` is shared
-    and non-interactive: a static key the project configured, the same for every place that picks it."""
+    and non-interactive: a static key the project configured, the same for every service account that picks it."""
 
     label: str
     resolver: CredentialResolver
@@ -283,7 +283,7 @@ class ConnectionSpec:
     credential_only: bool = field(default=False)
     required_scope: str | None = field(default=None)
     prompt_to_connect: bool = field(default=True)
-    #: The named shared credentials a place chooses between (ADR 0211), by id; empty — the default —
+    #: The named shared credentials a service account chooses between (ADR 0211), by id; empty — the default —
     #: is one shared credential, ``resolver``, as before. A person's turn always uses ``resolver``.
     shared_credentials: Mapping[str, SharedCredential] = field(default_factory=dict)
 
@@ -313,23 +313,23 @@ class ConnectionCatalog(Protocol):
 
 # --- whose credential a connection holds (ADR 0202) ---------------------------------------------------
 
-#: ``account`` — every account (a person, a place) holds a grant of its own, under a key of its own;
+#: ``account`` — every account (a person, a service account) holds a grant of its own, under a key of its own;
 #: ``shared`` — one credential serves many accounts: a tenant-wide grant, a static project key;
 #: ``None`` — the resolver gives no key at all for an identified account, so nothing can be held.
 CredentialScope = Literal["account", "shared"]
 
 
 def credential_scope(resolver: CredentialResolver) -> CredentialScope | None:
-    """Whether a connection's credential is held per account or shared — what decides how a place can
-    be given it (ADR 0202). ``None`` — no place can hold it — unless that is known for certain.
+    """Whether a connection's credential is held per account or shared — what decides how a service account can
+    be given it (ADR 0202). ``None`` — no service account can hold it — unless that is known for certain.
 
     A resolver says so itself with a ``credential_scope`` attribute (``"account"``: its key for an
     account is that account's alone and the credential behind it is that grant; ``"shared"``: one
     credential serves many accounts). The shipped resolvers declare it — ``OAuth2Resolver`` from its
     ``scope_kind``, ``StaticApiKeyResolver`` shared, the Slack connection per account. A resolver that
-    declares nothing is held by no place: its behaviour cannot prove that a key is one account's — a
+    declares nothing is held by no service_account: its behaviour cannot prove that a key is one account's — a
     pool of service accounts keyed by a hash of the id looks per account to every probe — and
-    guessing wrong hands a place someone else's credential.
+    guessing wrong hands a service account someone else's credential.
     """
     try:
         declared = getattr(resolver, "credential_scope", None)
@@ -338,8 +338,8 @@ def credential_scope(resolver: CredentialResolver) -> CredentialScope | None:
     return declared if declared in ("account", "shared") else None
 
 
-def place_resolver(spec: ConnectionSpec, binding: Mapping[str, Any] | None) -> CredentialResolver | None:
-    """The resolver a place's turn uses for a shared connection it is bound to (ADR 0211): the named
+def service_account_resolver(spec: ConnectionSpec, binding: Mapping[str, Any] | None) -> CredentialResolver | None:
+    """The resolver a service account's turn uses for a shared connection it is bound to (ADR 0211): the named
     credential its binding chose where the connection declares several — ``None``, fail closed, for a
     binding that chose none or one no longer declared — and the connection's own resolver otherwise."""
     if binding is None:

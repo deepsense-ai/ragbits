@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from rb2.config import base_url, base_url_is_insecure, default_tenant, default_user, load_env
 
-from .principal import PLACE, Principal, Speaker
+from .principal import SERVICE_ACCOUNT, Principal, Speaker
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -67,10 +67,10 @@ __all__ = [
     "LinkRefused",
     "LinkedIdentities",
     "NoAuthProvider",
-    "PlaceAccount",
-    "PlaceAccounts",
-    "PlaceCreated",
-    "PlaceCreation",
+    "ServiceAccount",
+    "ServiceAccounts",
+    "LocationCreated",
+    "LocationCreation",
     "Principal",
     "Rejected",
     "Resolved",
@@ -213,99 +213,100 @@ class LinkedIdentities(Protocol):
 
 
 @dataclass(frozen=True)
-class PlaceAccount:
-    """A place's own account as the identity contributor keeps it (ADR 0197): an account that is not
-    a person. ``provider`` and ``subject`` are the identity the place is resolved by — a channel's
-    workspace-qualified name for it (``slack-place``, ``<team>:<channel>``) — ``tenant_key`` the one
-    trusted tenant it was bound to when it was provisioned, and ``roles`` / ``disabled`` the same
-    administrator-written fields a person's account carries. It has no address and no credential, so
-    nothing can sign in as it; it is reached only by :meth:`LinkedIdentities.principal_for`, which
-    answers a :data:`~rb2.core.principal.PLACE` principal for it."""
+class ServiceAccount:
+    """A named account that is not a person (ADR 0220), as the identity contributor keeps it. Every
+    location assigned to it executes as it, so its ``roles``, grants, connections, memory and
+    conversations are shared by all of them. ``name`` is unique within ``tenant_key``, the one trusted
+    tenant it was created in, and addresses it from here on; ``disabled`` stops all of its locations.
+    It has no address and no credential, so nothing can sign in as it; it is reached only by
+    :meth:`LinkedIdentities.principal_for` with a location's identity, which answers a
+    :data:`~rb2.core.principal.SERVICE_ACCOUNT` principal."""
 
     user_id: str
     tenant_key: str
-    provider: str
-    subject: str
-    name: str | None
+    name: str
     roles: tuple[str, ...] = ()
     disabled: bool = False
 
     @property
     def kind(self) -> str:
-        return PLACE
+        return SERVICE_ACCOUNT
 
 
 @runtime_checkable
-class PlaceAccounts(Protocol):
-    """The identity contributor's record of place accounts (ADR 0197) — the optional half of its
-    request-free resolver that a channel's administration writes through. Implemented by the same
-    object as :class:`LinkedIdentities`, because a place is resolved by the very read a linked person
-    is: an account and an identity row, in the tables that say who exists.
+class ServiceAccounts(Protocol):
+    """The identity contributor's record of service accounts and which locations are assigned to
+    them (ADR 0220) — the optional half of its request-free resolver that a channel's administration
+    writes through. Implemented by the same object as :class:`LinkedIdentities`, because a location is
+    resolved by the very read a linked person is: an identity row pointing at an account.
 
-    ``provision_place`` makes the place's account and links ``(provider, subject)`` to it, or returns
-    the account already there — re-enabled, with ``roles`` applied — so enabling twice is one account.
-    It refuses (:class:`LinkRefused`) a subject already proving a *person*, and an existing place
-    bound to a different tenant: a place is never moved between tenants, it is provisioned once.
-    ``update_place`` changes roles, the disabled bit or the display name of an existing place and
-    answers ``None`` for one never provisioned. ``place`` is the read the console lists with.
+    ``provision_location`` assigns the location ``(provider, subject)`` to the service account named
+    ``service_account``, creating that account with ``roles`` when the tenant has none of that name.
+    An account that exists keeps its roles and disabled bit, and a location already assigned elsewhere
+    moves. It refuses (:class:`LinkRefused`) a subject already proving a *person*, and a location
+    assigned in a different tenant: an account is never moved between tenants.
+    ``update_service_account`` changes an existing account's roles or disabled bit and answers ``None``
+    for an unknown name. ``location`` reads the account a location is assigned to, and
+    ``service_accounts`` lists a tenant's, for the console.
     """
 
-    async def provision_place(
-        self, *, provider: str, subject: str, tenant_key: str, name: str | None, roles: Sequence[str]
-    ) -> PlaceAccount: ...
+    async def provision_location(
+        self, *, provider: str, subject: str, tenant_key: str, service_account: str, roles: Sequence[str]
+    ) -> ServiceAccount: ...
 
-    async def update_place(
+    async def update_service_account(
         self,
         *,
-        provider: str,
-        subject: str,
+        tenant_key: str,
+        name: str,
         roles: Sequence[str] | None = None,
         disabled: bool | None = None,
-        name: str | None = None,
-    ) -> PlaceAccount | None: ...
+    ) -> ServiceAccount | None: ...
 
-    async def place(self, provider: str, subject: str) -> PlaceAccount | None: ...
+    async def location(self, provider: str, subject: str) -> ServiceAccount | None: ...
+
+    async def service_accounts(self, tenant_key: str) -> Sequence[ServiceAccount]: ...
 
 
 @dataclass(frozen=True)
-class PlaceCreated:
-    """What :meth:`PlaceCreation.create_place_if_absent` answers: the place account ``(provider,
-    subject)`` names now, and whether it is *this* creation's — made by this call, or by an earlier
-    call that presented the same ``creation_key`` (a retry after a partial failure). ``created`` false
-    is an account that was already there for another reason — enabled, disabled or provisioned by an
-    administrator — which a caller must leave exactly as it is."""
+class LocationCreated:
+    """What :meth:`LocationCreation.create_location_if_absent` answers: the service account ``(provider,
+    subject)`` is assigned to now, and whether that assignment is *this* creation's — made by this
+    call, or by an earlier call that presented the same ``creation_key`` (a retry after a partial
+    failure). ``created`` false is an assignment that was already there for another reason, which a
+    caller must leave exactly as it is."""
 
-    account: PlaceAccount
+    account: ServiceAccount
     created: bool
 
 
 @runtime_checkable
-class PlaceCreation(Protocol):
-    """The optional, create-only half of an identity contributor's place record (ADR 0207): make the
-    place's account when none exists, and never change one that does.
+class LocationCreation(Protocol):
+    """The optional, create-only half of an identity contributor's location record (ADR 0207, ADR
+    0218): assign a location when it has no assignment, and never change one it has.
 
-    Kept apart from :class:`PlaceAccounts` on purpose. ``provision_place`` is an administrator's
-    write — it re-enables a place and applies the roles it is given — and a contributor that keeps
-    places but not this capability keeps every manual operation; only an automatic policy that must
-    not touch an existing place needs it, and fails closed without it.
+    Kept apart from :class:`ServiceAccounts` on purpose. ``provision_location`` is an administrator's
+    write — it moves a location — and a contributor without this capability keeps every manual
+    operation; only an automatic policy that must not touch an existing assignment needs it, and fails
+    closed without it.
 
-    ``create_place_if_absent`` runs in one transaction: no identity row for ``(provider, subject)``
-    → a new place account in ``tenant_key`` with ``roles``, enabled, stamped with ``creation_key``,
-    ``created=True``; an existing place account carrying the same ``creation_key`` → it as it is,
-    ``created=True``; any other existing place account (disabled, re-roled, provisioned by hand) →
-    it as it is, ``created=False``. Refuses (:class:`LinkRefused`) a subject proving a person, or a
-    place bound to another tenant."""
+    ``create_location_if_absent`` runs in one transaction: no identity row for ``(provider, subject)``
+    → the location is assigned to ``service_account``, created with ``roles`` if the tenant has none of
+    that name, stamped with ``creation_key``, ``created=True``; a location carrying the same
+    ``creation_key`` → as it is, ``created=True``; any other assignment → as it is, ``created=False``.
+    Refuses (:class:`LinkRefused`) a subject proving a person, or a location assigned in another
+    tenant."""
 
-    async def create_place_if_absent(
+    async def create_location_if_absent(
         self,
         *,
         provider: str,
         subject: str,
         tenant_key: str,
-        name: str | None,
+        service_account: str,
         roles: Sequence[str],
         creation_key: str,
-    ) -> PlaceCreated: ...
+    ) -> LocationCreated: ...
 
 
 async def resolve_linked_identity(

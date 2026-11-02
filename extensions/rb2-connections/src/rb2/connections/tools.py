@@ -37,7 +37,7 @@ from rb2.core.tools import (
 )
 from rb2.core.turn_events import emit_event
 
-from .base import Connectable, ConnectionCatalog, ConnectionSpec, credential_scope, place_resolver
+from .base import Connectable, ConnectionCatalog, ConnectionSpec, credential_scope, service_account_resolver
 from .store import ConnectionGrantStore
 
 if TYPE_CHECKING:
@@ -134,8 +134,8 @@ def _promptable(spec: ConnectionSpec, user_context: UserContext) -> bool:
     """Whether asking this user to connect ``spec`` could help: they are identified (a grant needs
     a key), the app did not opt out, and the resolver runs a consent flow. A static key that is
     missing is the operator's to fix, and a Connect card would offer the user nothing. Nor can a
-    place connect anything — nobody signs in as it; its connections are bound by an operator
-    (ADR 0198) — so a place's turn simply has no tool for a connection it lacks."""
+    service_account connect anything — nobody signs in as it; its connections are bound by an operator
+    (ADR 0198) — so a service account's turn simply has no tool for a connection it lacks."""
     if not spec.prompt_to_connect or not isinstance(spec.resolver, Connectable):
         return False
     if getattr(user_context, "principal_kind", "person") != "person":
@@ -190,27 +190,32 @@ async def _credential_for(
     Propagates whatever a resolver raises; the two callers want different handling, and neither wants
     a bug swallowed here.
 
-    **A place's turn holds only what was bound to it** (ADR 0202). A per-account credential is the
-    place's own grant, under its own key, so another place's or a person's is never in reach. A
-    shared credential — a tenant-wide grant, a static key — would be in reach of every place of the
-    tenant through the same key, so a place gets it only where an operator bound it, deliberately, in
-    a row of the place's own (``place_bindings``); unbinding takes that row and never the credential.
-    A resolver that gives no key for an account serves no place.
+    **A service account's turn holds only what was bound to it** (ADR 0202). A per-account credential is the
+    service account's own grant, under its own key, so another service account's or a person's is never in reach. A
+    shared credential — a tenant-wide grant, a static key — would be in reach of every service account of the
+    tenant through the same key, so a service account gets it only where an operator bound it, deliberately, in
+    a row of the service account's own (``service_account_bindings``); unbinding takes that row and never
+    the credential.
+    A resolver that gives no key for an account serves no service_account.
     """
     resolver = spec.resolver
-    if getattr(user_context, "principal_kind", "person") == "place":
+    if getattr(user_context, "principal_kind", "person") == "service_account":
         scope = credential_scope(spec.resolver)
         if scope is None:
             return None
         if scope == "shared":
             binding = await store.shared_binding(user_context.user_id or "", connection_id)
             if not binding:
-                logger.info("Connection %s holds a shared credential no operator bound to this place", connection_id)
+                logger.info(
+                    "Connection %s holds a shared credential no operator bound to this service account", connection_id
+                )
                 return None
             # The named credential the binding chose (ADR 0211); a choice no longer declared is none.
-            chosen = place_resolver(spec, binding)
+            chosen = service_account_resolver(spec, binding)
             if chosen is None:
-                logger.warning("Connection %s: this place's chosen credential is no longer declared", connection_id)
+                logger.warning(
+                    "Connection %s: this service account's chosen credential is no longer declared", connection_id
+                )
                 return None
             resolver = chosen
     scope_key = resolver.scope_key_for(user_id=user_context.user_id or "", tenant_id=user_context.tenant_id)
@@ -282,28 +287,28 @@ async def connection_credential(
         return None
 
 
-async def _place_fence(
-    store: ConnectionGrantStore, place: str, spec: ConnectionSpec, connection_id: str
+async def _service_account_fence(
+    store: ConnectionGrantStore, service_account: str, spec: ConnectionSpec, connection_id: str
 ) -> list | None:
-    """The generations a place's observation of ``connection_id`` is fenced on (ADR 0210), read
-    before its credential is resolved: the place's own, the credential's, and for a shared one the
-    place's binding of it — ``None`` for a connection no place holds."""
+    """The generations a service account's observation of ``connection_id`` is fenced on (ADR 0210), read
+    before its credential is resolved: the service account's own, the credential's, and for a shared one the
+    service account's binding of it — ``None`` for a connection no service account holds."""
     scope = credential_scope(spec.resolver)
     if scope not in ("account", "shared"):
         return None
-    key = spec.resolver.scope_key_for(user_id=place, tenant_id=store.tenant_id)
+    key = spec.resolver.scope_key_for(user_id=service_account, tenant_id=store.tenant_id)
     if not key:
         return None
-    keys = [store.place_fence_key(place), (key, connection_id)]
+    keys = [store.service_account_fence_key(service_account), (key, connection_id)]
     if scope == "shared":
-        keys.append(store.binding_fence_key(place, connection_id))
+        keys.append(store.binding_fence_key(service_account, connection_id))
     grants = [(key, connection_id)] if isinstance(spec.resolver, Connectable) else []
     return await store.generations(keys, grants=grants)
 
 
 async def _observe(  # noqa: PLR0913 — one observation, field by field
     store: ConnectionGrantStore,
-    place: str,
+    service_account: str,
     connection_id: str,
     fence: list,
     *,
@@ -312,33 +317,45 @@ async def _observe(  # noqa: PLR0913 — one observation, field by field
     error: str | None,
 ) -> None:
     try:
-        await store.observe_place_result(place, connection_id, kind=kind, outcome=outcome, error=error, fence=fence)
+        await store.observe_service_account_result(
+            service_account, connection_id, kind=kind, outcome=outcome, error=error, fence=fence
+        )
     except Exception:
-        logger.warning("Connection %s: recording what a place's turn observed failed", connection_id, exc_info=True)
+        logger.warning(
+            "Connection %s: recording what a service account's turn observed failed", connection_id, exc_info=True
+        )
 
 
 async def _observe_credential(  # noqa: PLR0913 — one observation, field by field
-    store: ConnectionGrantStore, place: str, spec: ConnectionSpec, connection_id: str, fence: list, *, resolved: bool
+    store: ConnectionGrantStore,
+    service_account: str,
+    spec: ConnectionSpec,
+    connection_id: str,
+    fence: list,
+    *,
+    resolved: bool,
 ) -> None:
-    """Whether a place's *bound* connection's credential resolved this turn — an unbound one is no
+    """Whether a service account's *bound* connection's credential resolved this turn — an unbound one is no
     observation of a credential at all, and records nothing."""
     try:
         scope = credential_scope(spec.resolver)
         if scope == "shared":
-            bound = await store.shared_binding(place, connection_id) is not None
+            bound = await store.shared_binding(service_account, connection_id) is not None
         else:
-            key = spec.resolver.scope_key_for(user_id=place, tenant_id=store.tenant_id)
+            key = spec.resolver.scope_key_for(user_id=service_account, tenant_id=store.tenant_id)
             bound = isinstance(spec.resolver, Connectable) and await store.get_grant(key, connection_id) is not None
     except Exception:
-        logger.warning("Connection %s: could not tell whether a place holds it", connection_id, exc_info=True)
+        logger.warning("Connection %s: could not tell whether a service account holds it", connection_id, exc_info=True)
         return
     if bound:
         outcome = "resolved" if resolved else "unresolved"
-        await _observe(store, place, connection_id, fence, kind="credential", outcome=outcome, error=None)
+        await _observe(store, service_account, connection_id, fence, kind="credential", outcome=outcome, error=None)
 
 
-def _observed(spec: ToolSpec, store: ConnectionGrantStore, place: str, connection_id: str, fence: list) -> ToolSpec:
-    """``spec`` with its calls observed for a place (ADR 0210): an answer records ``answered``, a raise
+def _observed(
+    spec: ToolSpec, store: ConnectionGrantStore, service_account: str, connection_id: str, fence: list
+) -> ToolSpec:
+    """``spec`` with its calls observed for a service account (ADR 0210): an answer records ``answered``, a raise
     its exception's type — never its message, which may carry what the provider said. Neither is the
     provider's health. Both forms are rebuilt from one observed method, so the guarded one still turns
     a failure into a tool result."""
@@ -349,9 +366,11 @@ def _observed(spec: ToolSpec, store: ConnectionGrantStore, place: str, connectio
         try:
             result = await raw(*args, **kwargs)
         except Exception as exc:
-            await _observe(store, place, connection_id, fence, kind="call", outcome="raised", error=type(exc).__name__)
+            await _observe(
+                store, service_account, connection_id, fence, kind="call", outcome="raised", error=type(exc).__name__
+            )
             raise
-        await _observe(store, place, connection_id, fence, kind="call", outcome="answered", error=None)
+        await _observe(store, service_account, connection_id, fence, kind="call", outcome="answered", error=None)
         return result
 
     return dataclasses.replace(spec, handler=guarded(observed, tool_name=spec.name), raw_handler=observed)
@@ -405,9 +424,11 @@ async def resolve_connected_tools(
     # Refresh-only: a refresh may rotate a token, never write back one revoked while it ran (ADR 0202).
     store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id, refresh_only=True)
     prompted: set[str] = set()  # this turn's announced connections: one card per connection
-    # A place's turn records what it observed through each connection (ADR 0210): the console's only
+    # A service account's turn records what it observed through each connection (ADR 0210): the console's only
     # evidence of a provider's health, never asked for by a listing.
-    place = user_context.user_id if getattr(user_context, "principal_kind", "person") == "place" else None
+    service_account = (
+        user_context.user_id if getattr(user_context, "principal_kind", "person") == "service_account" else None
+    )
     for connection_id, cls in classes.items():
         spec = declared.get(connection_id)
         if spec is not None and not authorized_for(spec, user_context.scopes if user_context else None):
@@ -430,12 +451,16 @@ async def resolve_connected_tools(
         # `_credential_for` included, since it is that resolver's protocol methods. A bug in one
         # connection's resolver must not take down the tools of every *other* connection.
         try:
-            fence = await _place_fence(store, place, spec, connection_id) if place else None
+            fence = (
+                await _service_account_fence(store, service_account, spec, connection_id) if service_account else None
+            )
             credential = await _credential_for(
                 spec, connection_id=connection_id, user_context=user_context, store=store
             )
-            if place and fence is not None:
-                await _observe_credential(store, place, spec, connection_id, fence, resolved=credential is not None)
+            if service_account and fence is not None:
+                await _observe_credential(
+                    store, service_account, spec, connection_id, fence, resolved=credential is not None
+                )
             if credential is None:
                 # Not connected: the helper already logged why.
                 if placeholders and _promptable(spec, user_context):
@@ -449,8 +474,8 @@ async def resolve_connected_tools(
                 continue
             instance = cls(credential)
             specs = [bind(tool, instance) for tool in describe_tools(cls, connection_id)]
-            if place and fence is not None:
-                specs = [_observed(spec_, store, place, connection_id, fence) for spec_ in specs]
+            if service_account and fence is not None:
+                specs = [_observed(spec_, store, service_account, connection_id, fence) for spec_ in specs]
         except Exception:
             logger.exception("Skipping connection %s — building its tools failed", connection_id)
             continue

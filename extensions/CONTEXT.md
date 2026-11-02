@@ -132,26 +132,26 @@ _Avoid_: provider, strategy, client
 Whose credential a connection holds, as its resolver declares it (`credential_scope`, ADR 0202):
 *account* — every account a grant of its own under a key of its own (a per-user OAuth grant) — or
 *shared* — one credential for many accounts (a tenant-wide grant, a static project key). A resolver
-that declares neither is held by no place.
+that declares neither is held by no location.
 _Avoid_: scope (bare — that is a gate's name), scope kind (OAuth2Resolver's own field), grant type
 
-**Place binding**:
-A shared place's deliberate use of a shared credential — a row of the place's own an operator wrote,
+**Location binding**:
+A shared location's deliberate use of a shared credential — a row of the location's own an operator wrote,
 deleted by an unbind without touching the credential (ADR 0202). A per-account credential needs
-none: the place's own grant is its binding.
+none: the location's own grant is its binding.
 _Avoid_: shared grant, delegation, copy of a grant
 
 **Authorization generation**:
-A counter per grant (and per place, and per place binding) that every revocation — a Disconnect, an
-unbind, a disabled place — bumps in the same transaction; a consent's state, a binding, a callback's
+A counter per grant (and per location, and per location binding) that every revocation — a Disconnect, an
+unbind, a disabled location — bumps in the same transaction; a consent's state, a binding, a callback's
 grant and a refresh each land only on the generation they read first (ADR 0202).
 _Avoid_: version (bare), epoch (the table's name), nonce
 
 **Named shared credential**:
-One of several shared credentials a connection declares for places — a production key, a sandbox —
-chosen by label per place and resolved for that place alone (`SharedCredential`, ADR 0211). A person's
+One of several shared credentials a connection declares for locations — a production key, a sandbox —
+chosen by label per location and resolved for that location alone (`SharedCredential`, ADR 0211). A person's
 turn never uses one; it uses the connection's own resolver.
-_Avoid_: credential profile, account (a place's own grant is per account), environment
+_Avoid_: credential profile, account (a location's own grant is per account), environment
 
 **Passive presence**:
 Whether a credential is configured, told without resolving it — a stored grant, or a static key's
@@ -162,12 +162,12 @@ _Avoid_: health check, ping, available (bare)
 **Grant revision**:
 Which credential a grant row is: kept by a refresh, new on any other write — a consent replacing a
 live grant, with or without a revocation first (ADR 0210). A refresh lands only on the revision it
-read, and a place's observation is read only while the revision it saw still holds.
+read, and a location's observation is read only while the revision it saw still holds.
 _Avoid_: version (bare), generation (that is the revocation counter)
 
-**Connection lifecycle** (a place's):
-The one state a place's connection is listed in — missing permission, not configured, unavailable,
-connected, pending, revoked, unbound — with the operator's last decision and what the place's own
+**Connection lifecycle** (a location's):
+The one state a location's connection is listed in — missing permission, not configured, unavailable,
+connected, pending, revoked, unbound — with the operator's last decision and what the location's own
 turns last observed beside it, fenced to the credential they observed (ADR 0210). *Connected* is a
 credential present; the provider's health is unknown, and a tool call's outcome is not it.
 _Avoid_: health (bare), status, available (that is presence)

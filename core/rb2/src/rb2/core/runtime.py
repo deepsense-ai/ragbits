@@ -96,11 +96,11 @@ from .identity import (
     IdentityOutcome,
     LinkedIdentities,
     LinkRefused,
+    LocationCreated,
+    LocationCreation,
     NoAuthProvider,
-    PlaceAccount,
-    PlaceAccounts,
-    PlaceCreated,
-    PlaceCreation,
+    ServiceAccount,
+    ServiceAccounts,
     UserDirectory,
     resolve_linked_identity,
 )
@@ -875,78 +875,84 @@ class AgentRuntime:
         """Forget every ``provider`` subject that proves ``user_id``; returns how many were forgotten."""
         return await self._linker().unlink(user_id=user_id, provider=provider)
 
-    # --- places: accounts that are not people (ADR 0197) ------------------------------------------
+    # --- service accounts and the locations assigned to them (ADR 0220) ---------------------------
 
-    async def provision_place(
-        self, *, provider: str, subject: str, tenant_key: str, name: str | None, roles: Sequence[str]
-    ) -> PlaceAccount:
-        """Make (or re-enable) the account a place executes as — the identity contributor's write, for
-        a channel's administration. :class:`~rb2.core.identity.LinkRefused` when nothing here keeps
-        place accounts, or the contributor will not provision this one."""
-        return await self._places().provision_place(
-            provider=provider, subject=subject, tenant_key=tenant_key, name=name, roles=list(roles)
-        )
-
-    async def update_place(
-        self,
-        *,
-        provider: str,
-        subject: str,
-        roles: Sequence[str] | None = None,
-        disabled: bool | None = None,
-        name: str | None = None,
-    ) -> PlaceAccount | None:
-        """Change a provisioned place's roles, disabled bit or name; ``None`` for an unknown place."""
-        return await self._places().update_place(
+    async def provision_location(
+        self, *, provider: str, subject: str, tenant_key: str, service_account: str, roles: Sequence[str]
+    ) -> ServiceAccount:
+        """Assign a location to the named service account, creating the account with ``roles`` if the
+        tenant has none of that name — the identity contributor's write, for a channel's
+        administration. :class:`~rb2.core.identity.LinkRefused` when nothing here keeps service
+        accounts, or the contributor will not assign this location."""
+        return await self._service_accounts().provision_location(
             provider=provider,
             subject=subject,
-            roles=list(roles) if roles is not None else None,
-            disabled=disabled,
-            name=name,
+            tenant_key=tenant_key,
+            service_account=service_account,
+            roles=list(roles),
+        )
+
+    async def update_service_account(
+        self,
+        *,
+        tenant_key: str,
+        name: str,
+        roles: Sequence[str] | None = None,
+        disabled: bool | None = None,
+    ) -> ServiceAccount | None:
+        """Change a service account's roles or disabled bit; ``None`` for an unknown name."""
+        return await self._service_accounts().update_service_account(
+            tenant_key=tenant_key, name=name, roles=list(roles) if roles is not None else None, disabled=disabled
         )
 
     @property
-    def creates_places(self) -> bool:
-        """Whether the identity contributor offers create-only place provisioning (ADR 0207) — what
-        an automatic place policy needs; manual administration never does."""
+    def creates_locations(self) -> bool:
+        """Whether the identity contributor offers create-only location assignment (ADR 0207) — what
+        an automatic location policy needs; manual administration never does."""
         chain = self.linked_identities
-        return bool(chain) and isinstance(chain[0], PlaceCreation)
+        return bool(chain) and isinstance(chain[0], LocationCreation)
 
-    async def create_place_if_absent(
+    async def create_location_if_absent(
         self,
         *,
         provider: str,
         subject: str,
         tenant_key: str,
-        name: str | None,
+        service_account: str,
         roles: Sequence[str],
         creation_key: str,
-    ) -> PlaceCreated:
-        """Make a place's account only when none exists, never changing one that does
-        (:class:`~rb2.core.identity.PlaceCreation`, ADR 0207). :class:`LinkRefused` when the
+    ) -> LocationCreated:
+        """Assign a location only when it has no assignment, never changing one it has
+        (:class:`~rb2.core.identity.LocationCreation`, ADR 0207). :class:`LinkRefused` when the
         contributor does not offer it — the automatic policy then refuses, and manual enabling,
-        which goes through :meth:`provision_place`, is untouched."""
+        which goes through :meth:`provision_location`, is untouched."""
         chain = self.linked_identities
-        if not chain or not isinstance(chain[0], PlaceCreation):
+        if not chain or not isinstance(chain[0], LocationCreation):
             raise LinkRefused(
-                "The identity extension on this server cannot create a place without changing an existing one, "
-                "so places are enabled by an operator only."
+                "The identity extension on this server cannot assign a location without changing an existing "
+                "one, so locations are enabled by an operator only."
             )
-        return await chain[0].create_place_if_absent(
+        return await chain[0].create_location_if_absent(
             provider=provider,
             subject=subject,
             tenant_key=tenant_key,
-            name=name,
+            service_account=service_account,
             roles=list(roles),
             creation_key=creation_key,
         )
 
-    async def place_account(self, provider: str, subject: str) -> PlaceAccount | None:
-        """The place account ``(provider, subject)`` names, or ``None`` — never provisioned, or no
-        contributor here keeps places."""
+    async def location_account(self, provider: str, subject: str) -> ServiceAccount | None:
+        """The service account ``(provider, subject)`` is assigned to, or ``None`` — never assigned, or
+        no contributor here keeps service accounts."""
         chain = self.linked_identities
-        registry = chain[0] if chain and isinstance(chain[0], PlaceAccounts) else None
-        return await registry.place(provider, subject) if registry is not None else None
+        registry = chain[0] if chain and isinstance(chain[0], ServiceAccounts) else None
+        return await registry.location(provider, subject) if registry is not None else None
+
+    async def service_accounts(self, tenant_key: str) -> Sequence[ServiceAccount]:
+        """Every service account of a tenant — nothing when no contributor here keeps them."""
+        chain = self.linked_identities
+        registry = chain[0] if chain and isinstance(chain[0], ServiceAccounts) else None
+        return await registry.service_accounts(tenant_key) if registry is not None else ()
 
     async def direct_scopes(self, principal: Principal) -> DirectScopes | None:
         """What ``principal`` holds directly — its grants and its denies, apart from what its roles
@@ -1003,13 +1009,14 @@ class AgentRuntime:
         source = self._scope_source
         return source if isinstance(source, ScopeAdministration) else None
 
-    def _places(self) -> PlaceAccounts:
+    def _service_accounts(self) -> ServiceAccounts:
         # The contributor alone — the first resolver, as for links. The hatch tells nobody apart, so it
-        # keeps no places; with no contributor that keeps them, enabling one is an honest refusal.
+        # keeps no service accounts; with no contributor that keeps them, enabling a location is an
+        # honest refusal.
         chain = self.linked_identities
-        if not chain or not isinstance(chain[0], PlaceAccounts):
+        if not chain or not isinstance(chain[0], ServiceAccounts):
             raise LinkRefused(
-                "No identity extension on this server keeps place accounts, so a shared place cannot be enabled."
+                "No identity extension on this server keeps service accounts, so a shared location cannot be enabled."
             )
         return chain[0]
 
@@ -1129,12 +1136,12 @@ class AgentRuntime:
         of its conversation to finish committing (ADR 0164) — a channel may tell its writer so.
 
         ``speaker`` is who spoke the turn when that is not the principal it runs as (ADR 0197): the
-        person behind a place's message. It is recorded on the turn's user message and handed to the
-        agent; nothing is authorized by it. A place principal's turn must name one — a turn nobody
-        spoke is not something a place does.
+        person behind a location's message. It is recorded on the turn's user message and handed to the
+        agent; nothing is authorized by it. A location principal's turn must name one — a turn nobody
+        spoke is not something a location does.
         """
-        if principal.is_place and speaker is None:
-            raise ValueError("a place's turn names the person who spoke it (speaker=...)")
+        if principal.is_service_account and speaker is None:
+            raise ValueError("a location's turn names the person who spoke it (speaker=...)")
         if adapter is not None:
             forwarded = run_input.forwarded_props
             if not isinstance(forwarded, dict) or forwarded.get("agent") != adapter.sdk:

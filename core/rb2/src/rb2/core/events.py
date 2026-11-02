@@ -104,9 +104,9 @@ def user_message_event(
     absent on every row predating write sharing, where "the owner" is the only possible answer — so
     the frontend treats a missing author as the owner rather than as unknown.
 
-    ``speaker`` is who spoke a place's turn (ADR 0197) — ``{provider, subject, name?}``, the
+    ``speaker`` is who spoke a location's turn (ADR 0197) — ``{provider, subject, name?}``, the
     channel's names for a person who need not be anybody's account. Distinct from ``author``, which
-    is always an account: a place's turns are all the place's, and the speaker says who said each.
+    is always an account: a location's turns are all the location's, and the speaker says who said each.
     """
     value: dict[str, Any] = {"message_id": message_id, "content": content}
     if speaker:
@@ -411,6 +411,9 @@ def _decision(entry: ResumeEntry) -> dict[str, Any]:
     approval = isinstance(entry.payload, dict) and "approved" in entry.payload
     if entry.status == "resolved" and entry.payload is not None and not approval:
         decision["answered"] = True
+    # An approval that changed the call's arguments says so; the arguments are not kept (ADR 0217).
+    if decision["approved"] and isinstance(entry.payload, dict) and isinstance(entry.payload.get("editedArgs"), dict):
+        decision["edited"] = True
     return decision
 
 

@@ -689,8 +689,8 @@ def test_the_audience_of_a_channel_type():
 async def test_a_footer_a_full_plain_stream_has_no_room_for_follows_as_its_own_message():
     long = "\n".join(f"Step {i}: " + "do the thing carefully " * 4 for i in range(200))
     slack = FakeSlack()
-    # A long place name keeps the footer past the room a full stream has left.
-    await render(slack, [NEEDED, *text(long)], long_answer_chars=12_000, place="#" + "offsite-planning-" * 6)
+    # A long location name keeps the footer past the room a full stream has left.
+    await render(slack, [NEEDED, *text(long)], long_answer_chars=12_000, location="#" + "offsite-planning-" * 6)
     assert len(slack.streamed()) <= 12_000
     (post,) = slack.named("post_message")
     assert "ragbits operator" in json.dumps(post["blocks"])

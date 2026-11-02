@@ -11,7 +11,7 @@ import {
   PROJECT_USERS_MANAGE,
   type Permissions,
 } from '../permissions'
-import type { ChannelPlace, ConsoleChannel, PlaceBinding } from './api'
+import type { ChannelLocation, ConsoleChannel, LocationBinding } from './api'
 import { ChannelsPage } from './ChannelsPage'
 
 const permissions = (...ids: string[]): Permissions => ({
@@ -28,7 +28,7 @@ const ALL = [
   CHANNELS_MEMORY_MANAGE,
 ]
 
-const binding = (connection: string, extra: Partial<PlaceBinding>): PlaceBinding => ({
+const binding = (connection: string, extra: Partial<LocationBinding>): LocationBinding => ({
   connection,
   name: connection[0].toUpperCase() + connection.slice(1),
   credential: 'shared',
@@ -41,21 +41,24 @@ const binding = (connection: string, extra: Partial<PlaceBinding>): PlaceBinding
   ...extra,
 })
 
-const TRAVEL: ChannelPlace = {
+const TRAVEL: ChannelLocation = {
   id: 'C0TRV',
   label: '#travel',
   kind: 'channel',
   status: 'enabled',
-  roles: ['slack-place', 'trip-planner'],
+  service_account: 'support',
+  service_accounts: ['support', 'sales'],
+  shared_with: ['#ops'],
+  roles: ['slack-location', 'trip-planner'],
   scopes: ['trips:search'],
   connections: ['amadeus'],
   facts: [
-    { label: 'Provider', value: 'slack-place', help: null, secret: false },
+    { label: 'Provider', value: 'slack-location', help: null, secret: false },
     { label: 'Subject', value: 'T0DEV:C0TRV', help: null, secret: false },
   ],
   direct_scopes: ['connections:weather'],
   denied_scopes: ['trips:book'],
-  assignable_roles: ['slack-place', 'trip-planner', 'trip-viewer'],
+  assignable_roles: ['slack-location', 'trip-planner', 'trip-viewer'],
   provenance: [
     { scope: 'trips:book', sources: ['role trip-planner'], denied: true, effective: false },
     { scope: 'trips:search', sources: ['role trip-planner'], denied: false, effective: true },
@@ -68,7 +71,7 @@ const TRAVEL: ChannelPlace = {
     binding('weather', { state: 'revoked', last_event: { event: 'unbound', by: 'M. H.', at: '2026-10-26T10:00:00Z' } }),
   ],
 }
-const OFFSITE: ChannelPlace = {
+const OFFSITE: ChannelLocation = {
   id: 'C0OFF',
   label: 'C0OFF',
   kind: 'channel',
@@ -81,9 +84,9 @@ const OFFSITE: ChannelPlace = {
     { label: 'Asked an operator', value: '2 person(s)', help: null, secret: false },
   ],
 }
-const MARKETING: ChannelPlace = { ...TRAVEL, id: 'C0MKT', label: '#marketing-trips', status: 'disabled', bindings: [] }
+const MARKETING: ChannelLocation = { ...TRAVEL, id: 'C0MKT', label: '#marketing-trips', status: 'disabled', bindings: [] }
 
-const slack = (places: ChannelPlace[]): ConsoleChannel => ({
+const slack = (locations: ChannelLocation[]): ConsoleChannel => ({
   id: 'slack',
   title: 'Slack',
   summary: null,
@@ -95,7 +98,7 @@ const slack = (places: ChannelPlace[]): ConsoleChannel => ({
   links: [],
   problems: [],
   actions: ['enable', 'disable', 'set_access', 'bind_connection', 'unbind_connection', 'cancel_consent', 'dismiss'],
-  places,
+  locations,
 })
 
 let calls: { url: string; init?: RequestInit }[]
@@ -105,7 +108,7 @@ beforeEach(() => {
   calls = []
   memory = {
     available: true,
-    place: 'C0TRV',
+    location: 'C0TRV',
     total: 1,
     offset: 0,
     limit: 25,
@@ -120,7 +123,7 @@ beforeEach(() => {
       if (url.includes('/conversations?'))
         return new Response(
           JSON.stringify({
-            place: 'C0TRV',
+            location: 'C0TRV',
             tenant_id: 'corp',
             total: 1,
             offset: 0,
@@ -145,44 +148,44 @@ const posted = () => calls.filter((call) => call.init?.method === 'POST').map((c
 
 async function openTravel(ids: string[] = ALL) {
   render(<ChannelsPage project="travel" permissions={permissions(...ids)} />)
-  fireEvent.click(within(await screen.findByTestId('place-C0TRV')).getByRole('button', { name: 'Open' }))
+  fireEvent.click(within(await screen.findByTestId('location-C0TRV')).getByRole('button', { name: 'Open' }))
 }
 
-it('filters places by status, with counts, and offers to review a request', async () => {
+it('filters locations by status, with counts, and offers to review a request', async () => {
   render(<ChannelsPage project="travel" permissions={permissions(...ALL)} />)
   expect(await screen.findByRole('tab', { name: 'All (3)' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('tab', { name: 'Requested (1)' }))
-  expect(screen.getByTestId('place-C0OFF')).toHaveTextContent('Review & enable')
-  expect(screen.getByTestId('place-C0OFF')).toHaveTextContent('2 person(s) asked an operator')
-  expect(screen.queryByTestId('place-C0TRV')).toBeNull()
+  expect(screen.getByTestId('location-C0OFF')).toHaveTextContent('Review & enable')
+  expect(screen.getByTestId('location-C0OFF')).toHaveTextContent('2 person(s) asked an operator')
+  expect(screen.queryByTestId('location-C0TRV')).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Disabled (1)' }))
-  expect(screen.getByTestId('place-C0MKT')).toBeInTheDocument()
+  expect(screen.getByTestId('location-C0MKT')).toBeInTheDocument()
 })
 
-it('enables a requested place only after its consequences are confirmed', async () => {
+it('enables a requested location only after its consequences are confirmed', async () => {
   render(<ChannelsPage project="travel" permissions={permissions(...ALL)} />)
-  fireEvent.click(within(await screen.findByTestId('place-C0OFF')).getByRole('button', { name: 'Review & enable' }))
+  fireEvent.click(within(await screen.findByTestId('location-C0OFF')).getByRole('button', { name: 'Review & enable' }))
   fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
   const dialog = screen.getByRole('dialog', { name: 'Enable C0OFF?' })
-  expect(dialog).toHaveTextContent("default place role")
+  expect(dialog).toHaveTextContent('default service account')
   expect(posted()).toEqual([])
   fireEvent.click(within(dialog).getByRole('button', { name: 'Enable' }))
   await vi.waitFor(() => expect(posted()).toHaveLength(1))
-  expect(posted()[0]).toEqual({ url: '/api/agents/travel/channels/slack/actions', body: { name: 'enable', place: 'C0OFF' } })
+  expect(posted()[0]).toEqual({ url: '/api/agents/travel/channels/slack/actions', body: { name: 'enable', location: 'C0OFF' } })
 })
 
 it('names the permission every disabled control needs', async () => {
   await openTravel([CHANNELS_READ])
   expect(screen.getByRole('button', { name: 'Disable' })).toBeDisabled()
-  expect(screen.getByText('Needs Manage channel places')).toBeInTheDocument()
-  expect(screen.getByText('Needs Manage project users')).toBeInTheDocument()
+  expect(screen.getByText('Needs Manage channel locations')).toBeInTheDocument()
+  expect(screen.getAllByText('Needs Manage project users')[0]).toBeInTheDocument()
   expect(screen.getAllByText('Needs Manage project scopes')).toHaveLength(2)
   fireEvent.click(screen.getByRole('tab', { name: 'Conversations' }))
   expect(screen.getByText(/Needs Read conversations/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('tab', { name: 'Memory' }))
-  expect(screen.getByText(/Needs Read place memory/)).toBeInTheDocument()
+  expect(screen.getByText(/Needs Read location memory/)).toBeInTheDocument()
   // Nothing was read that the operator may not see.
-  expect(calls.some((call) => call.url.includes('/places/'))).toBe(false)
+  expect(calls.some((call) => call.url.includes('/locations/'))).toBe(false)
 })
 
 it('saves roles, grants and denies each on its own, naming only that part', async () => {
@@ -190,7 +193,7 @@ it('saves roles, grants and denies each on its own, naming only that part', asyn
   fireEvent.click(screen.getByRole('checkbox', { name: 'trip-viewer' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save roles' }))
   await vi.waitFor(() => expect(posted()).toHaveLength(1))
-  expect(posted()[0].body).toEqual({ name: 'set_access', place: 'C0TRV', arguments: { roles: ['slack-place', 'trip-planner', 'trip-viewer'] } })
+  expect(posted()[0].body).toEqual({ name: 'set_access', location: 'C0TRV', arguments: { roles: ['slack-location', 'trip-planner', 'trip-viewer'] } })
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove connections:weather' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save direct grants' }))
@@ -202,6 +205,26 @@ it('saves roles, grants and denies each on its own, naming only that part', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Save denies' }))
   await vi.waitFor(() => expect(posted()).toHaveLength(3))
   expect(posted()[2].body.arguments).toEqual({ denied_scopes: ['connections:hotelbeds', 'trips:book'] })
+})
+
+it('assigns a location to a service account only after confirming, and says who shares it', async () => {
+  await openTravel()
+  const part = screen.getByRole('group', { name: 'Service account' })
+  expect(part).toHaveTextContent('#ops')
+  fireEvent.change(within(part).getByLabelText('Assigned to'), { target: { value: 'sales' } })
+  fireEvent.click(within(part).getByRole('button', { name: 'Assign' }))
+  expect(posted()).toEqual([])
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Assign' }))
+  await vi.waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0].body).toEqual({ name: 'assign', location: 'C0TRV', arguments: { service_account: 'sales' } })
+})
+
+it('stops a whole service account only after confirming', async () => {
+  await openTravel()
+  fireEvent.click(screen.getByRole('button', { name: 'Stop service account' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop' }))
+  await vi.waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0].body).toMatchObject({ name: 'disable_service_account', location: 'C0TRV' })
 })
 
 it('reads effective permissions with where each comes from, and says when that is unknown', async () => {
@@ -236,26 +259,26 @@ it('unbinds a shared credential and cancels a pending consent only after confirm
   expect(unbind).toHaveTextContent('The shared credential itself is not deleted.')
   fireEvent.click(within(unbind).getByRole('button', { name: 'Unbind' }))
   await vi.waitFor(() => expect(posted()).toHaveLength(1))
-  expect(posted()[0].body).toEqual({ name: 'unbind_connection', place: 'C0TRV', arguments: { connection: 'amadeus' } })
+  expect(posted()[0].body).toEqual({ name: 'unbind_connection', location: 'C0TRV', arguments: { connection: 'amadeus' } })
   await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
   fireEvent.click(within(screen.getByTestId('connection-gdrive')).getByRole('button', { name: 'Cancel authorization' }))
   const cancel = screen.getByRole('dialog', { name: 'Cancel the authorization of Gdrive?' })
   fireEvent.click(within(cancel).getByRole('button', { name: 'Cancel authorization' }))
   await vi.waitFor(() => expect(posted()).toHaveLength(2))
-  expect(posted()[1].body).toEqual({ name: 'cancel_consent', place: 'C0TRV', arguments: { connection: 'gdrive' } })
+  expect(posted()[1].body).toEqual({ name: 'cancel_consent', location: 'C0TRV', arguments: { connection: 'gdrive' } })
 })
 
-it('lists the place’s own conversations from the project and links each to the viewer', async () => {
+it('lists the location’s own conversations from the project and links each to the viewer', async () => {
   await openTravel()
   fireEvent.click(screen.getByRole('tab', { name: 'Conversations' }))
   const link = await screen.findByRole('link', { name: 'Lisbon offsite itinerary' })
   expect(link.getAttribute('href')).toBe('/admin/conversation?agent=travel&tenant=corp&id=conv-1')
-  expect(calls.some((call) => call.url === '/api/agents/travel/channels/slack/places/C0TRV/conversations?offset=0&limit=25')).toBe(true)
+  expect(calls.some((call) => call.url === '/api/agents/travel/channels/slack/locations/C0TRV/conversations?offset=0&limit=25')).toBe(true)
   expect(screen.getByText('Ben, Alice')).toBeInTheDocument()
 })
 
-it('browses and forgets the place’s memory behind their own permissions', async () => {
+it('browses and forgets the location’s memory behind their own permissions', async () => {
   await openTravel()
   fireEvent.click(screen.getByRole('tab', { name: 'Memory' }))
   expect(await screen.findByTestId('memory-m1')).toHaveTextContent('Team trips include a checked bag')
@@ -268,7 +291,7 @@ it('browses and forgets the place’s memory behind their own permissions', asyn
 
   await openTravel([CHANNELS_READ, CHANNELS_MEMORY_READ])
   fireEvent.click(screen.getByRole('tab', { name: 'Memory' }))
-  expect(await screen.findByTestId('memory-m1')).toHaveTextContent('Needs Forget place memory')
+  expect(await screen.findByTestId('memory-m1')).toHaveTextContent('Needs Forget location memory')
   expect(within(screen.getByTestId('memory-m1')).queryByRole('button', { name: 'Forget' })).toBeNull()
 })
 
@@ -280,7 +303,7 @@ it('says why memory is unavailable rather than showing nothing', async () => {
 })
 
 function servingTravel(onPost: (body: Record<string, unknown>) => Response | null = () => null) {
-  let current: ChannelPlace = { ...TRAVEL }
+  let current: ChannelLocation = { ...TRAVEL }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -308,21 +331,21 @@ it('keeps an unsaved deny while the roles are saved and reloaded', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save roles' }))
   expect(await screen.findByText('Roles saved. Grants and denies unchanged.')).toBeInTheDocument()
   expect(screen.getByRole('checkbox', { name: 'trip-viewer' })).toBeChecked()
-  // The deny draft survived the reload that re-rendered the place with its new roles.
+  // The deny draft survived the reload that re-rendered the location with its new roles.
   expect(within(screen.getByRole('group', { name: 'Denies' })).getByText('connections:hotelbeds')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Save denies' })).toBeEnabled()
 })
 
-it('asks before enabling a place by id, as it does from the detail', async () => {
+it('asks before enabling a location by id, as it does from the detail', async () => {
   servingTravel()
   render(<ChannelsPage project="travel" permissions={permissions(...ALL)} />)
   fireEvent.change(await screen.findByLabelText('Channel id'), { target: { value: 'C0NEW' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Enable a place' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Enable a location' }))
   expect(posted()).toEqual([])
   const dialog = screen.getByRole('dialog', { name: 'Enable C0NEW?' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Enable' }))
   await vi.waitFor(() => expect(posted()).toHaveLength(1))
-  expect(posted()[0].body).toEqual({ name: 'enable', place: 'C0NEW', arguments: { channel_type: 'channel' } })
+  expect(posted()[0].body).toEqual({ name: 'enable', location: 'C0NEW', arguments: { channel_type: 'channel' } })
 })
 
 it('keeps a refused forget in its dialog, to retry', async () => {
@@ -353,7 +376,7 @@ it('keeps the consent page’s link on screen in case the popup was blocked', as
   fireEvent.click(screen.getByRole('tab', { name: 'Connections' }))
   const weather = screen.getByTestId('connection-weather')
   expect(within(weather).getByRole('button', { name: 'Bind again' })).toBeEnabled()
-  const drive: ChannelPlace = TRAVEL
+  const drive: ChannelLocation = TRAVEL
   expect(drive.bindings?.some((b) => b.connection === 'gdrive')).toBe(true)
   cleanup()
 
@@ -374,16 +397,16 @@ it('keeps the consent page’s link on screen in case the popup was blocked', as
   expect(opened).toHaveBeenCalled()
 })
 
-it('opens a place in place of the channel’s setup, with focus on its heading', async () => {
+it('opens a location in place of the channel’s setup, with focus on its heading', async () => {
   const withSetup = { ...slack([TRAVEL]), files: [{ label: 'Slack app manifest', filename: 'm.json', content: '{}', media_type: 'application/json', help: null }] }
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ channels: [withSetup] }))))
   render(<ChannelsPage project="travel" permissions={permissions(...ALL)} />)
   await screen.findByText('Slack app manifest')
-  fireEvent.click(within(await screen.findByTestId('place-C0TRV')).getByRole('button', { name: 'Open' }))
+  fireEvent.click(within(await screen.findByTestId('location-C0TRV')).getByRole('button', { name: 'Open' }))
   expect(screen.queryByText('Slack app manifest')).toBeNull()
   expect(document.activeElement?.tagName).toBe('H2')
   expect(document.activeElement).toHaveTextContent('#travel')
-  fireEvent.click(screen.getByRole('button', { name: '← Places' }))
+  fireEvent.click(screen.getByRole('button', { name: '← Locations' }))
   expect(screen.getByText('Slack app manifest')).toBeInTheDocument()
 })
 
@@ -396,13 +419,13 @@ it('binds a named shared credential the operator picks, and switches it', async 
     ],
     state: 'unbound',
   })
-  const place = { ...TRAVEL, bindings: [hotel] }
+  const location = { ...TRAVEL, bindings: [hotel] }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init })
       if (init?.method === 'POST') return new Response(JSON.stringify({ result: { bound: 'shared' } }))
-      return new Response(JSON.stringify({ channels: [slack([place])] }))
+      return new Response(JSON.stringify({ channels: [slack([location])] }))
     }),
   )
   await openTravel()
@@ -414,7 +437,7 @@ it('binds a named shared credential the operator picks, and switches it', async 
   fireEvent.click(within(dialog).getByRole('radio', { name: /sandbox/ }))
   fireEvent.click(within(dialog).getByRole('button', { name: 'Bind credential' }))
   await vi.waitFor(() => expect(posted()).toHaveLength(1))
-  expect(posted()[0].body).toEqual({ name: 'bind_connection', place: 'C0TRV', arguments: { connection: 'hotelbeds', credential: 'sandbox' } })
+  expect(posted()[0].body).toEqual({ name: 'bind_connection', location: 'C0TRV', arguments: { connection: 'hotelbeds', credential: 'sandbox' } })
   cleanup()
 
   const bound = { ...TRAVEL, bindings: [{ ...hotel, bound: true, available: true, effective: true, state: 'connected' as const, choice: 'sandbox' }] }

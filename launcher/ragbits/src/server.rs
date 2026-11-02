@@ -695,25 +695,25 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/channels",
             get(admin::project_channels.layer(need(perm::CHANNELS_READ))),
         )
-        // An operator's change to which shared places a channel answers in (ADR 0198).
+        // An operator's change to which shared locations a channel answers in (ADR 0198).
         .route(
             "/api/agents/{name}/channels/{channel}/actions",
             post(admin::project_channel_action.layer(need(perm::CHANNELS_MANAGE)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
         )
-        // A shared place's conversation index and memory (ADR 0209): each its own gate, and each also
+        // A shared location's conversation index and memory (ADR 0209): each its own gate, and each also
         // needs `channels.read` (checked in the handler); a transcript stays behind the viewer's.
         .route(
-            "/api/agents/{name}/channels/{channel}/places/{place}/conversations",
-            get(admin::project_place_conversations.layer(need(perm::CONVERSATIONS_READ))),
+            "/api/agents/{name}/channels/{channel}/locations/{location}/conversations",
+            get(admin::project_location_conversations.layer(need(perm::CONVERSATIONS_READ))),
         )
         .route(
-            "/api/agents/{name}/channels/{channel}/places/{place}/memory",
-            get(admin::project_place_memory.layer(need(perm::CHANNELS_MEMORY_READ))),
+            "/api/agents/{name}/channels/{channel}/locations/{location}/memory",
+            get(admin::project_location_memory.layer(need(perm::CHANNELS_MEMORY_READ))),
         )
         .route(
-            "/api/agents/{name}/channels/{channel}/places/{place}/memory/forget",
-            post(admin::project_forget_place_memory.layer(need(perm::CHANNELS_MEMORY_MANAGE)))
+            "/api/agents/{name}/channels/{channel}/locations/{location}/memory/forget",
+            post(admin::project_forget_location_memory.layer(need(perm::CHANNELS_MEMORY_MANAGE)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
         )
         // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only

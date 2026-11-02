@@ -1252,8 +1252,8 @@ pub fn validate_socket_path(path: &Path) -> Result<()> {
 }
 
 /// `[provider.context_store]` named the registry the launcher stored uploaded build contexts in
-/// (ADR 0026). The launcher no longer builds or stores anything (ADR 0028): the
-/// developer's `ragbits submit` builds and pushes to the *provider's* registry. A file that still
+/// (ADR 0026). Images are built outside the launcher and pushed to the *provider's* registry
+/// (ADR 0028, ADR 0130). A file that still
 /// carries the section is refused rather than silently ignored, so the operator learns where the
 /// setting went.
 fn refuse_context_store(raw: &str) -> Result<()> {
@@ -1554,8 +1554,7 @@ pub fn sniff_framework(path: &Path) -> Option<String> {
         (["rb2-adapters-pydantic", "pydantic_ai"].as_slice(), "pydantic_ai"),
         (["rb2-adapters-claude", "claude_agent"].as_slice(), "claude_agent"),
         (["rb2-adapters-openai", "openai_agents"].as_slice(), "openai_agents"),
-        // ragbits v1 apps: the adapter shipped without an entry here, so `ragbits add` refused to
-        // register one ("cannot sniff the framework") even though serving it works fine.
+        // ragbits v1 apps: a project that leaves `framework` unset is recognised by this entry.
         (["rb2-adapters-ragbits", "ragbits"].as_slice(), "ragbits"),
     ] {
         if needles.iter().any(|n| pyproject.contains(n) || server.contains(n)) {
@@ -2278,8 +2277,8 @@ mod tests {
         assert!(err.contains("characters"), "unhelpful message: {err}");
     }
 
-    /// `ragbits add` refuses a project it cannot classify, so a missing entry here is the difference
-    /// between "register it" and "cannot sniff the framework — pass a framework".
+    /// A project that leaves `framework` unset takes the one sniffed here, so a missing entry
+    /// leaves a ragbits v1 app without a framework.
     #[test]
     fn a_ragbits_v1_app_is_recognised() {
         let dir = std::env::temp_dir().join(format!("ragbits-sniff-{}", std::process::id()));

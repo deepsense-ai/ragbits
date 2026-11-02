@@ -1,16 +1,16 @@
 """[ADR 0213] *Ask an operator* and the Home tab, end to end with real rb2-auth, rb2-permissions,
 rb2-connections and the Slack store, and a fake Slack that records every call (no workspace).
 
-Pinned: a never-enabled place's refusal carries a signed *Ask an operator*; a click registers its
+Pinned: a never-enabled location's refusal carries a signed *Ask an operator*; a click registers its
 person once, tells the operators — only through what the application configured — at most once per
 window, and a forged or another workspace's value registers nothing; the console lists who asked;
-enabling the place (by an operator, or the automatic policy) DMs each asker once, a failed DM is
+enabling the location (by an operator, or the automatic policy) DMs each asker once, a failed DM is
 retried by the sweep and two deliverers send it once. The Home tab says whether the viewer is linked,
-lists only enabled places Slack says they are in, names a place's reachable connections by display
+lists only enabled locations Slack says they are in, names a location's reachable connections by display
 name only, and lists none when Slack cannot say.
 """
 
-# ruff: noqa: F811 — `world` and `places` are imported as the fixtures these tests build on
+# ruff: noqa: F811 — `world` and `locations` are imported as the fixtures these tests build on
 
 from __future__ import annotations
 
@@ -33,9 +33,18 @@ from rb2.slack.operator_requests import (
 )
 from rb2.slack.store import OPERATOR_ASKS, SLACK
 
-from tests.test_slack_auto_places import AutoSlack
-from tests.test_slack_place_connections import _record_credentials, places  # noqa: F401
-from tests.test_slack_places import _act, _admin, _channel, _enable, _handle, _linked_person, _msg, world  # noqa: F401
+from tests.test_slack_auto_locations import AutoSlack
+from tests.test_slack_location_connections import _record_credentials, locations  # noqa: F401
+from tests.test_slack_locations import (  # noqa: F401
+    _act,
+    _admin,
+    _channel,
+    _enable,
+    _handle,
+    _linked_person,
+    _msg,
+    world,
+)
 
 
 class DMWeb:
@@ -133,7 +142,7 @@ async def test_asking_registers_once_and_tells_operators_once_per_window(asking)
     assert len(ops) == 1 and channel in ops[0] and len(state["notified"]) == 1
     assert state["notified"][0].channel_id == channel and state["notified"][0].asks == 1
 
-    (listed,) = [p for p in await _admin(state).places() if p.id == channel]
+    (listed,) = [p for p in await _admin(state).locations() if p.id == channel]
     facts = {fact.label: fact.value for fact in listed.facts}
     assert facts["Asked an operator"] == "2 person(s)"
 
@@ -184,12 +193,12 @@ async def test_a_swept_request_still_lists_who_asked(asking):
     await _handle(state, _msg(state, "UBEN", "hi", channel=channel, ts="1.0"))
     await _click(state, ask_value(state["settings"].signing_secret, state["team"], channel), "UBEN")
     await state["store"].drop_request(state["team"], channel)  # what thirty quiet days do
-    (listed,) = [p for p in await _admin(state).places() if p.id == channel]
+    (listed,) = [p for p in await _admin(state).locations() if p.id == channel]
     assert (
         listed.status == "requested" and {f.label: f.value for f in listed.facts}["Asked an operator"] == "1 person(s)"
     )
     await _act(state, "dismiss", channel)
-    assert [p for p in await _admin(state).places() if p.id == channel] == []
+    assert [p for p in await _admin(state).locations() if p.id == channel] == []
 
 
 async def test_enabling_dms_each_asker_once_and_retries_what_failed(asking):
@@ -200,11 +209,11 @@ async def test_enabling_dms_each_asker_once_and_retries_what_failed(asking):
         await _click(state, value, user)
     state["slack"].web.fail_open = 1  # the first DM attempt is rate limited
     from rb2.core.channel import ChannelAction
-    from rb2.slack.admin import PlaceAdministration
+    from rb2.slack.admin import LocationAdministration
 
-    administration = PlaceAdministration(state["runtime"], state["store"], state["settings"], state["slack"])
+    administration = LocationAdministration(state["runtime"], state["store"], state["settings"], state["slack"])
     await administration.act(
-        ChannelAction(name="enable", by="ops@corp.example", place=channel, arguments={"channel_type": "channel"})
+        ChannelAction(name="enable", by="ops@corp.example", location=channel, arguments={"channel_type": "channel"})
     )
     assert len(_dms(state)) == 1  # one sent, one failed and kept due
 
@@ -215,22 +224,22 @@ async def test_enabling_dms_each_asker_once_and_retries_what_failed(asking):
     )
     assert sum(sent) == 1 and sorted(c for c, _ in _dms(state)) == ["D-UBEN", "D-UCHEN"]
     assert all("I'm on in" in text for _, text in _dms(state))
-    await administration.act(ChannelAction(name="disable", by="ops", place=channel))
-    await administration.act(ChannelAction(name="enable", by="ops", place=channel))
+    await administration.act(ChannelAction(name="disable", by="ops", location=channel))
+    await administration.act(ChannelAction(name="enable", by="ops", location=channel))
     assert len(_dms(state)) == 2
 
 
-async def test_no_dm_says_a_place_is_on_when_it_is_not_or_to_someone_who_left(asking):
+async def test_no_dm_says_a_location_is_on_when_it_is_not_or_to_someone_who_left(asking):
     state = asking
     off, left = _channel(state, "OFF2"), _channel(state, "LEFT")
     for channel in (off, left):
         await _click(state, ask_value(state["settings"].signing_secret, state["team"], channel), "UBEN")
     await _enable(state, off)
     await _enable(state, left)
-    from rb2.slack.operator_requests import place_enabled
+    from rb2.slack.operator_requests import location_enabled
 
     for channel in (off, left):
-        await place_enabled(state["runtime"], state["store"], None, state["team"], channel)
+        await location_enabled(state["runtime"], state["store"], None, state["team"], channel)
     await _act(state, "disable", off)
     state["slack"].web.member_of["UBEN"] = [off]  # left the other one
     sent = await deliver_completion_dms(state["runtime"], state["store"], state["slack"], state["team"])
@@ -259,7 +268,7 @@ async def _home(state, user: str) -> str:
     return str(view)
 
 
-async def test_home_lists_only_enabled_places_the_viewer_is_in(asking):
+async def test_home_lists_only_enabled_locations_the_viewer_is_in(asking):
     state = asking
     mine, theirs, off = _channel(state, "MINE"), _channel(state, "THEIRS"), _channel(state, "OFF")
     for channel in (mine, theirs, off):
@@ -282,8 +291,8 @@ async def test_home_says_a_linked_viewer_runs_as_themselves(asking):
     assert "is connected to ragbits" in home and "your own" in home
 
 
-async def test_home_names_a_places_reachable_connections_by_display_name_only(places):
-    state = places
+async def test_home_names_a_locations_reachable_connections_by_display_name_only(locations):
+    state = locations
     slack = AutoSlack()
     slack.web = DMWeb()
     state["slack"] = slack

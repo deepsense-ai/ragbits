@@ -29,7 +29,7 @@ which fails the boot on a malformed shipped skill naming every problem at once.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -125,6 +125,7 @@ class SkillsExtension(Extension):
 
     skill_set: SkillSet = field(default_factory=SkillSet)
     files_for: FilesFactory = _default_files
+    commands: frozenset[str] = frozenset()
 
     def scopes(self) -> list[tuple[str, str]]:
         """Every scope a restricted shipped skill gates on, as ``(id, description)`` pairs.
@@ -142,7 +143,7 @@ class SkillsExtension(Extension):
 
     def service_for(self, db: Database) -> SkillService:
         """The one validation-and-update service (decision 4), over this app's database and files."""
-        return SkillService(db, self.files_for(db))
+        return SkillService(db, self.files_for(db), commands=self.commands)
 
     def _configure(self, app: Any) -> None:
         """Boot-time validation, run by ``RagbitsApp.fastapi()`` before a single request is served.
@@ -150,8 +151,12 @@ class SkillsExtension(Extension):
         A malformed shipped skill fails the start, listing **every** problem at once. A directory
         that was configured and holds nothing is a warning, not an error.
         """
-        if self.skill_set.errors:
-            raise ValueError("invalid skills:\n  - " + "\n  - ".join(self.skill_set.errors))
+        errors = [
+            *self.skill_set.errors,
+            *(f"{name}: a built-in command has this name" for name in self.skill_set.names if name in self.commands),
+        ]
+        if errors:
+            raise ValueError("invalid skills:\n  - " + "\n  - ".join(errors))
         if self.skill_set:
             restricted = [skill.name for skill in self.skill_set.restricted]
             logger.info(
@@ -183,12 +188,19 @@ def _feature_config() -> dict:
     }
 
 
-def skills(directory: str | Path | None = None, *, files: FileStorage | FilesFactory | None = None) -> SkillsExtension:
+def skills(
+    directory: str | Path | None = None,
+    *,
+    files: FileStorage | FilesFactory | None = None,
+    commands: Iterable[str] = (),
+) -> SkillsExtension:
     """The app's declaration: ``app.use(skills(Path(__file__).parent / "skills"))``.
 
     ``directory`` omitted falls back to ``RAGBITS_SKILLS_DIR``; ``files`` is the storage personal
     bundles' bytes go to — a :class:`FileStorage`, a ``db -> FileStorage`` factory, or ``None``
-    for the default (``RAGBITS_SKILLS_FILES_DIR``, else the database).
+    for the default (``RAGBITS_SKILLS_FILES_DIR``, else the database). ``commands`` are the slash
+    commands the application's server runs itself (``/compact``): no skill may take one's name,
+    and a skill that already has one is never invoked by it.
     """
     from .router import router
 
@@ -217,8 +229,9 @@ def skills(directory: str | Path | None = None, *, files: FileStorage | FilesFac
         on_tenant_erase=on_tenant_erase,
         skill_set=loaded,
         files_for=files_for,
+        commands=frozenset(commands),
     )
-    ext.capability = SkillsCapability(loaded, qualifier=EXTENSION_ID, files_for=ext.files_for)
+    ext.capability = SkillsCapability(loaded, qualifier=EXTENSION_ID, files_for=ext.files_for, commands=ext.commands)
     ext.configure = ext._configure
     return ext
 

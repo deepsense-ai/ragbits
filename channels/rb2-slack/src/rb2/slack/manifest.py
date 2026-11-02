@@ -29,7 +29,7 @@ from .config import connections_callback_url, validate_public_url
 #: private channels and group DMs without a second mention; the assistant status line; read files
 #: attached to a message and attach a long answer as one (ADR 0178); and tell what kind of
 #: conversation a message came from (``conversations.info`` needs the ``*:read`` scope of its type —
-#: an enabled place's name and type, the automatic policy's check that it is a channel, ADR 0207).
+#: an enabled location's name and type, the automatic policy's check that it is a channel, ADR 0207).
 BOT_SCOPES = (
     "app_mentions:read",
     "channels:history",

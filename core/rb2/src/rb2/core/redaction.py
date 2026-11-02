@@ -145,7 +145,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _SECRET_FIELD_RE = re.compile(rf"(?:{_ASSIGNMENT_KEY}|(?:Proxy-)?AUTHORIZATION)", re.IGNORECASE)
 
 #: Below this, a value named by a secret-ish key is not worth replacing — an empty password or a
-#: three-character placeholder is not the leak, and a placeholder in its place reads as one.
+#: three-character placeholder is not the leak, and a placeholder in its location reads as one.
 _MIN_FIELD_LENGTH = 6
 
 #: Guard rails on :func:`redact_value`'s walk. A tool may return an arbitrarily shaped object and a

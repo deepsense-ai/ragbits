@@ -5,9 +5,9 @@
  * (credentials only as set or not set), the URLs another system must be told, the files it
  * generates for that system (a Slack app manifest) with links to where they go, and its problems.
  *
- * A channel with shared places (ADR 0198) lists them too (`places.tsx`): the Slack channels and group
- * DMs the agent is enabled in — each running as its own account — and where someone asked and nobody
- * enabled it, with each place's access, connections, conversations and memory behind the permissions
+ * A channel with shared locations (ADR 0198) lists them too (`locations.tsx`): the Slack channels and group
+ * DMs the agent is enabled in — each running as a service account — and where someone asked and nobody
+ * enabled it, with each location's access, connections, conversations and memory behind the permissions
  * each needs.
  */
 import { useCallback, useEffect, useState } from 'react'
@@ -32,7 +32,7 @@ import {
   type ChannelFile,
   type ConsoleChannel,
 } from './api'
-import { PlaceDetail, PlacesPanel, type PlaceRights } from './places'
+import { LocationDetail, LocationsPanel, type LocationRights } from './locations'
 import './channels.css'
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -70,17 +70,17 @@ function ChannelDetail({
 }: {
   project: string
   channel: ConsoleChannel
-  rights: PlaceRights
+  rights: LocationRights
   act: (action: ChannelActionRequest) => Promise<Record<string, unknown> | null>
 }) {
   const state = channelState(channel)
-  const [openPlace, setOpenPlace] = useState('')
-  const place = (channel.places ?? []).find((candidate) => candidate.id === openPlace)
-  if (place)
-    // A place's detail takes the whole pane: the channel's setup stays one click away, not above it.
+  const [openLocation, setOpenLocation] = useState('')
+  const location = (channel.locations ?? []).find((candidate) => candidate.id === openLocation)
+  if (location)
+    // A location's detail takes the whole pane: the channel's setup stays one click away, not above it.
     return (
       <div className="channelDetail">
-        <PlaceDetail project={project} channelId={channel.id} place={place} rights={rights} act={act} back={() => setOpenPlace('')} />
+        <LocationDetail project={project} channelId={channel.id} location={location} rights={rights} act={act} back={() => setOpenLocation('')} />
       </div>
     )
   return (
@@ -163,7 +163,7 @@ function ChannelDetail({
           ))}
         </section>
       )}
-      {(channel.actions?.length ?? 0) > 0 && <PlacesPanel channel={channel} rights={rights} act={act} open={setOpenPlace} />}
+      {(channel.actions?.length ?? 0) > 0 && <LocationsPanel channel={channel} rights={rights} act={act} open={setOpenLocation} />}
       {channel.endpoints.length > 0 && (
         <section className="panel" aria-label="Endpoints">
           <div className="panelHead">
@@ -192,7 +192,7 @@ function ChannelDetail({
 
 export function ChannelsPage({ project, permissions }: { project: string; permissions?: Permissions }) {
   const read = allows(permissions, CHANNELS_READ, project)
-  const rights: PlaceRights = {
+  const rights: LocationRights = {
     manage: allows(permissions, CHANNELS_MANAGE, project),
     roles: allows(permissions, PROJECT_USERS_MANAGE, project),
     scopes: allows(permissions, PROJECT_SCOPES_MANAGE, project),

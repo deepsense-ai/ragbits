@@ -22,6 +22,7 @@
  * The component renders where `Ui` mounts: inside the widget root, which is positioned, so the
  * overlay is scoped to the widget and never the host page. Esc closes, focus is trapped while
  * open and returned to the opener on close — unless another surface took over, which keeps it.
+ * It slides in and out (a modal pops) through `Presence`, like every other overlay.
  */
 import {
     useCallback,
@@ -32,7 +33,7 @@ import {
     useSyncExternalStore,
     type ReactNode,
 } from 'react'
-import { Icon } from '@ragbits/agui-react'
+import { Icon, Presence, useLeaving } from '@ragbits/agui-react'
 
 export type SurfaceKind = 'panel' | 'drawer' | 'modal'
 
@@ -200,21 +201,22 @@ export function ShellSurface({
         return shell.claim(kind, id, () => closeRef.current())
     }, [shell, kind, id, open])
 
-    if (!open) return null
     return (
-        <Overlay
-            shell={shell}
-            id={id}
-            kind={kind}
-            onClose={onClose}
-            dismissable={dismissable}
-            title={title}
-            subtitle={subtitle}
-            footer={footer}
-            testId={testId}
-        >
-            {children}
-        </Overlay>
+        <Presence show={open}>
+            <Overlay
+                shell={shell}
+                id={id}
+                kind={kind}
+                onClose={onClose}
+                dismissable={dismissable}
+                title={title}
+                subtitle={subtitle}
+                footer={footer}
+                testId={testId}
+            >
+                {children}
+            </Overlay>
+        </Presence>
     )
 }
 
@@ -241,11 +243,14 @@ function Overlay({
     // and whether it was parked on the dialog meanwhile.
     const settled = useRef(false)
     const parked = useRef(false)
+    // Closed and only playing its exit: focus goes back now, not when the exit ends.
+    const leaving = useLeaving()
 
     // Focus moves in on open — to the content's first control, not the Close button in the
     // header — and back to the opener on close. A sheet a keyboard user cannot reach, or cannot
     // leave, is a sheet they cannot finish.
     useEffect(() => {
+        if (leaving) return
         const dialog = dialogRef.current
         return () => {
             // A remount (StrictMode) places focus afresh.
@@ -256,10 +261,10 @@ function Overlay({
             const active = document.activeElement
             if (!active || active === document.body || dialog?.contains(active)) opener?.focus?.()
         }
-    }, [opener])
+    }, [opener, leaving])
 
     useEffect(() => {
-        if (settled.current) return
+        if (leaving || settled.current) return
         const dialog = dialogRef.current
         if (!dialog) return
         const active = document.activeElement
@@ -315,7 +320,7 @@ function Overlay({
     return (
         <div
             ref={backdropRef}
-            className={`absolute inset-0 ${LAYER[kind]} flex bg-ink/30 ${
+            className={`agui-scrim absolute inset-0 ${LAYER[kind]} flex bg-ink/30 ${
                 centred ? 'items-center justify-center p-4' : 'justify-end'
             }`}
             onClick={(event) => {
@@ -332,8 +337,8 @@ function Overlay({
                 data-testid={testId}
                 className={
                     centred
-                        ? 'flex max-h-full w-full max-w-lg flex-col rounded-lg border border-line bg-paper shadow-lg'
-                        : `flex h-full w-full flex-col border-l border-line bg-paper shadow-2xl ${
+                        ? 'agui-pop flex max-h-full w-full max-w-lg flex-col rounded-lg border border-line bg-paper shadow-lg'
+                        : `agui-sheet flex h-full w-full flex-col border-l border-line bg-paper shadow-2xl ${
                               kind === 'panel' ? 'max-w-3xl' : 'max-w-xl'
                           }`
                 }

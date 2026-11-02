@@ -350,7 +350,7 @@ describe('skills plugin', () => {
         const view = render(<Ui ctx={ctx} />)
         await waitFor(() =>
             expect(ctx.setSlashCommands).toHaveBeenLastCalledWith([
-                { name: 'refund', description: 'When money is owed.', hint: '[order]' },
+                { name: 'refund', description: 'When money is owed.', hint: '[order]', skill: true },
             ])
         )
         view.unmount()

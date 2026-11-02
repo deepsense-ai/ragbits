@@ -89,8 +89,8 @@ class UserContext:
     #: Which channel admitted this turn — the channel's extension id, ``"web"`` for a turn over
     #: ``/agui`` (``TurnContext.channel_id``, ADR 0171). ``None`` only on a context built by hand.
     channel_id: str | None = None
-    #: ``"person"``, or ``"place"`` when the turn runs as a shared place's own account (ADR 0197):
-    #: ``user_id`` is then the place, everyone there reads the reply, and ``speaker`` says who wrote.
+    #: ``"person"``, or ``"service_account"`` when the turn runs as a location's service account (ADR 0220):
+    #: ``user_id`` is then that account, everyone there reads the reply, and ``speaker`` says who wrote.
     principal_kind: str = "person"
     #: Who spoke this turn when that is not ``user_id`` — ``{provider, subject, name?}`` (ADR 0197).
     #: For addressing the person; never grounds for an access decision.
@@ -153,7 +153,7 @@ def init_agent(
     ``extensions`` / ``rest`` declare the agent's **extension roster** (ADR 0038,
     :class:`~rb2.core.extension.ExtensionRoster`): the pinned ids run first, in that order, for
     every agent-space part — each ``TurnHooks`` phase and the capability merge, so the pin decides
-    which extension's tool wins a name collision — and ``rest`` places every unpinned installed
+    which extension's tool wins a name collision — and ``rest`` locations every unpinned installed
     extension ``"after"`` (default) or ``"before"`` them, or ``"skip"``s them for this agent's
     turns only (their routers, channel, surfaces, config and schema stay). A pin naming an id that
     is not installed fails the boot. Declaring nothing keeps every installed extension,

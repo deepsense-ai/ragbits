@@ -150,15 +150,15 @@ async def test_a_private_turn_uses_every_entry(ctx: Any, db_conn: Database, tena
     assert GROUP_TURN_BLOCK not in {block.kind for block in ctx.extras[EXTENSION_ID]["prepared"].blocks}
 
 
-async def test_a_places_own_turn_uses_its_whole_corpus_on_a_shared_channel(
+async def test_a_locations_own_turn_uses_its_whole_corpus_on_a_shared_channel(
     ctx: Any, db_conn: Database, tenant: str
 ) -> None:
-    """[ADR 0197] A place's corpus is the place's, so a channel the policy shares does not narrow it —
+    """[ADR 0197] A location's corpus is the location's, so a channel the policy shares does not narrow it —
     only a guest in another account's conversation would."""
     hooks = memory(cipher=FernetMemoryCipher(KEY), policy=TeamChannelPolicy()).hooks
     assert isinstance(hooks, MemoryHooks)
     entries = await _private_and_shared(hooks, db_conn, tenant)
-    ctx.principal.is_place = True  # the corpus `alice` stands in for a place's account here
+    ctx.principal.is_service_account = True  # the corpus `alice` stands in for a location's account here
     ctx.channel_id = "team"
 
     await hooks.before_turn(ctx, db_conn)

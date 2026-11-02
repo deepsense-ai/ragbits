@@ -45,11 +45,13 @@ import {
     ConversationView,
     FollowupChips,
     Icon,
+    Presence,
     UsageLine,
     useChatSelector,
     useMediaQuery,
     type AguiRenderers,
     type MessageActionItem,
+    type RespondToConfirmation,
 } from '@ragbits/agui-react'
 import { ShareModal } from './components/ShareModal'
 import { DocumentSourcePanel, type DocumentSourceRenderer } from './components/DocumentSourcePanel'
@@ -764,6 +766,7 @@ function Chat({
     const connection = useChatSelector(store, (s) => s.connection)
     const phase = useChatSelector(store, (s) => s.phase)
     const replyFinished = useChatSelector(store, (s) => s.replyFinished)
+    const answersQueued = useChatSelector(store, (s) => s.answersQueued)
     const waitingReason = useChatSelector(store, (s) => s.conversation.waitingReason)
 
     const streaming = connection === 'streaming'
@@ -774,7 +777,9 @@ function Chat({
     // What a send would interrupt: a run still producing its reply. Once its RUN_FINISHED has
     // folded the server commits the turn regardless, so the composer (and the chips) are live
     // again and a send closes the old stream first (`ChatStore.sendMessage`).
-    const sendBlocked = streaming && !replyFinished
+    // Also while some of the run's cards are answered and wait for the rest (ADR 0217): a send would
+    // drop those answers, so the rest are answered first.
+    const sendBlocked = (streaming && !replyFinished) || answersQueued
     const refreshTick = useConversationRefresh({
         client: historyClient,
         threadId,
@@ -1027,9 +1032,9 @@ function Chat({
 
     // Stable identity, or `memo(Row)` is defeated for EVERY row on every render — which would throw
     // away the whole reason ratings are indexed per-row rather than handed down as one map.
-    const respondToConfirmation = useCallback(
-        (id: string, confirmed: boolean) =>
-            store.respondToConfirmation(id, confirmed),
+    const respondToConfirmation = useCallback<RespondToConfirmation>(
+        (id, confirmed, editedArgs) =>
+            store.respondToConfirmation(id, confirmed, editedArgs),
         [store]
     )
 
@@ -1550,27 +1555,31 @@ function Chat({
                     />
                 ) : null
             )}
-            {sharing && (
-                <ShareModal
-                    client={historyClient}
-                    conversationId={sharing.id}
-                    conversationTitle={sharing.title}
-                    Title={pluginRenderers?.conversationTitle}
-                    orgLinks={(uiConfig.features.shares as { org_links?: boolean } | undefined)?.org_links !== false}
-                    allowReplyGrants={
-                        (uiConfig.features.shares as { allow_reply_grants?: boolean } | undefined)?.allow_reply_grants === true
-                    }
-                    onClose={() => setSharing(null)}
-                />
-            )}
+            <Presence show={sharing !== null}>
+                {sharing && (
+                    <ShareModal
+                        client={historyClient}
+                        conversationId={sharing.id}
+                        conversationTitle={sharing.title}
+                        Title={pluginRenderers?.conversationTitle}
+                        orgLinks={(uiConfig.features.shares as { org_links?: boolean } | undefined)?.org_links !== false}
+                        allowReplyGrants={
+                            (uiConfig.features.shares as { allow_reply_grants?: boolean } | undefined)?.allow_reply_grants === true
+                        }
+                        onClose={() => setSharing(null)}
+                    />
+                )}
+            </Presence>
         </ScopesProvider>
     )
 
+    // `overflow-clip`, not `-hidden`: a hidden box still scrolls when focus lands on something past
+    // its edge, as it does in an overlay sliding in from the right, and the whole app stayed shifted.
     return (
         <div
             data-agui-theme={themeBase ?? undefined}
             data-selecting={selection ? '' : undefined}
-            className={`relative flex overflow-hidden bg-paper font-sans text-[15px] text-ink antialiased ${
+            className={`relative flex overflow-clip bg-paper font-sans text-[15px] text-ink antialiased ${
                 variant === 'full' ? 'h-dvh' : 'h-full'
             } ${dark ? 'dark' : ''} ${className}`}
         >

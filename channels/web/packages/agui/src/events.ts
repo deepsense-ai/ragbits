@@ -422,9 +422,10 @@ export interface ResumeDecisionsPayload {
     /**
      * `answered` marks a resolved interrupt whose payload answered its question rather than approved a
      * tool — a choice from its `response_schema` (ADR 0205). Its `approved` is `false` only because
-     * it approves nothing; the fold reads it as answered, never as declined.
+     * it approves nothing; the fold reads it as answered, never as declined. `edited` marks an
+     * approval that changed the call's arguments (`editedArgs`, ADR 0217); the arguments are not kept.
      */
-    decisions?: { interrupt_id: string; approved: boolean; answered?: boolean }[]
+    decisions?: { interrupt_id: string; approved: boolean; answered?: boolean; edited?: boolean }[]
 }
 
 /**

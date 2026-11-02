@@ -1,6 +1,6 @@
 """Typed AG-UI events → one Slack reply in the thread (ADR 0178).
 
-The renderer is handed a turn's events and a place in Slack — the thread, and the person whose
+The renderer is handed a turn's events and a location in Slack — the thread, and the person whose
 message it answers — and leaves one reply there. It knows nothing of who the turn ran as: whether
 the reply is in a person's own DM or in a shared space is told to it (:class:`Audience`), and that
 decides only what the reply may *say* — never what the turn may reach.
@@ -104,11 +104,11 @@ CONNECT_PERSONAL_NO_URL = (
     "*{name}* isn't connected for you yet — connect it in the project's Connections panel, then ask me again."
 )
 CONNECT_SHARED = (
-    "*{name}* isn't set up for {place} yet, so I can't use it here. A ragbits operator can connect it. "
+    "*{name}* isn't set up for {location} yet, so I can't use it here. A ragbits operator can connect it. "
     "Personal accounts aren't used in channels."
 )
-#: The quiet line under a place's first reply in a thread: whose access the answer used (ADR 0201).
-PLACE_CONTEXT = "Using {place}'s access, not anyone's personal accounts."
+#: The quiet line under a location's first reply in a thread: whose access the answer used (ADR 0201).
+LOCATION_CONTEXT = "Using {location}'s access, not anyone's personal accounts."
 FILE_PERSONAL = "📎 *{name}*{kind} — open it from this conversation in <{url}|the project>."
 FILE_PERSONAL_NO_URL = "📎 *{name}*{kind} — kept with this conversation in the project."
 FILE_SHARED = "📎 *{name}*{kind} — kept with this conversation in the project, for the people it is shared with."
@@ -360,8 +360,8 @@ class SlackRenderer:
     ``chunks`` is how task cards reach Slack; left ``None`` the client is used when it is a
     :class:`ChunkStream` itself, and without one the reply streams plain Markdown. ``project_url``
     is where a person signs in — named only in a :attr:`Audience.PERSONAL` reply. ``notice`` is a
-    note the handler wants under the answer (the attachments that were skipped). ``place`` is how a
-    shared reply names its place; ``context`` is a line said under the answer first — the place's
+    note the handler wants under the answer (the attachments that were skipped). ``location`` is how a
+    shared reply names its location; ``context`` is a line said under the answer first — the location's
     context line on its first reply in a thread.
 
     After :meth:`render` the handler reads what the turn left for it: :attr:`answer_ts`,
@@ -380,7 +380,7 @@ class SlackRenderer:
         project_url: str | None = None,
         chunks: ChunkStream | None = None,
         status: StatusSink | None = None,
-        place: str | None = None,
+        location: str | None = None,
         context: str | None = None,
     ) -> None:
         self._client, self._target = client, target
@@ -403,9 +403,9 @@ class SlackRenderer:
         self._tasks: dict[str, _Task] = {}
         self._dirty: dict[str, None] = {}  # task ids with an update not yet sent, in order
         self._subagents: dict[str, _Subagents] = {}
-        #: How a shared reply names its place ("#travel", "this group DM") — never a person.
-        self._place = place or "this channel"
-        # mrkdwn lines under the answer, in order — the place's context line first, when given.
+        #: How a shared reply names its location ("#travel", "this group DM") — never a person.
+        self._location = location or "this channel"
+        # mrkdwn lines under the answer, in order — the location's context line first, when given.
         self._footer: list[str] = [f"_{escape_mrkdwn(context)}_"] if context else []
         self._stop_requested = False
         #: The streams Slack finalised at the Stop the channel accepted — nothing more is said to them.
@@ -582,7 +582,7 @@ class SlackRenderer:
         self.connections_needed.append(ConnectionNeeded(connection_id, name))
         shown = escape_mrkdwn(name)
         if self._audience is Audience.SHARED:
-            line = CONNECT_SHARED.format(name=shown, place=escape_mrkdwn(self._place))
+            line = CONNECT_SHARED.format(name=shown, location=escape_mrkdwn(self._location))
         elif self._project_url:
             line = CONNECT_PERSONAL.format(name=shown, url=self._project_url)
         else:

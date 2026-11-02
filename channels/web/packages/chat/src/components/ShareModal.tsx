@@ -18,7 +18,7 @@ import {
     type HistoryClient,
     type SharePermission,
 } from '@ragbits/agui'
-import { Icon, type ConversationTitleRenderer } from '@ragbits/agui-react'
+import { Icon, useLeaving, type ConversationTitleRenderer } from '@ragbits/agui-react'
 
 const FOCUSABLE =
     'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
@@ -136,14 +136,22 @@ export function ShareModal({
         void refresh()
     }, [refresh])
 
+    // The opener is read while rendering, before the email field takes focus; focus goes back to it
+    // the moment the dialog closes, not when its exit ends.
+    const [opener] = useState(() => document.activeElement as HTMLElement | null)
+    const leaving = useLeaving()
     useEffect(() => {
-        const opener = document.activeElement as HTMLElement | null
         emailRef.current?.focus()
-        return () => opener?.focus?.()
     }, [])
+    useEffect(() => {
+        if (leaving) return
+        return () => opener?.focus?.()
+    }, [opener, leaving])
 
     // Esc closes; Tab cycles inside the dialog instead of escaping to the page behind it.
     useEffect(() => {
+        // A dialog playing its exit is closed: its keys go to whatever is beneath it.
+        if (leaving) return
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 event.stopPropagation()
@@ -167,7 +175,7 @@ export function ShareModal({
         }
         document.addEventListener('keydown', onKeyDown, true)
         return () => document.removeEventListener('keydown', onKeyDown, true)
-    }, [onClose])
+    }, [onClose, leaving])
 
     // Clear a pending "Copied" reset if the modal unmounts first, so no setState lands after teardown.
     useEffect(() => () => {
@@ -300,7 +308,7 @@ export function ShareModal({
 
     return (
         <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
+            className="agui-scrim absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
             onClick={(event) => {
                 if (event.target === event.currentTarget) onClose()
             }}
@@ -310,7 +318,7 @@ export function ShareModal({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
+                className="agui-pop w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
             >
                 <div className="flex items-start justify-between gap-3">
                     <h2 id={titleId} className="min-w-0 truncate text-sm font-semibold">

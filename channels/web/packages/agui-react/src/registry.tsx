@@ -23,10 +23,20 @@ import { createContext, useContext, type ComponentType, type ReactNode } from 'r
 import type { CustomItem, DependentConversation, DocumentSourceItem, TimelineItem } from '@ragbits/agui'
 import type { DependentsCopy } from './components/dependentsCopy'
 
+/**
+ * Answer a confirmation card. `editedArgs` approves the call with those arguments instead of the
+ * ones it proposed (the AG-UI `editedArgs` payload); the server decides whether it accepts them.
+ */
+export type RespondToConfirmation = (
+    confirmationId: string,
+    confirmed: boolean,
+    editedArgs?: Record<string, unknown>
+) => void
+
 export interface BlockProps<Item extends TimelineItem = TimelineItem> {
     item: Item
     /** Present when the host wires confirmations; forwarded to every block. */
-    onRespondToConfirmation?: (confirmationId: string, confirmed: boolean) => void
+    onRespondToConfirmation?: RespondToConfirmation
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- heterogeneous registry */

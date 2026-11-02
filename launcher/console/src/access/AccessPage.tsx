@@ -1,7 +1,7 @@
 /**
  * Project user access: who can use this project, what they have used, what they may reach, and the
  * controls that change it. `AccessPanel` owns the people and `ScopesPanel` the project's role mappings
- * and direct assignments; `AccessPage` is the one page that holds both (ADR 0219), the second only for
+ * and direct assignments; `AccessPage` is the one page that holds both (ADR 0221), the second only for
  * someone who may read it.
  *
  * One request feeds everything, including the expanded per-user panel, so opening a row costs

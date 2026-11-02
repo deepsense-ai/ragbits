@@ -6,21 +6,21 @@ only its id and parts when it gives none. One launcher-only route, relayed by th
 the operator's ``channels.read``:
 
     GET  /api/console/channels   ``{"channels": [{id, title, summary, parts, described, facts,
-                                 endpoints, files, links, problems, places, actions, options}]}``
-    POST /api/console/channels/{id}/actions   ``{name, by, place?, arguments?}`` → ``{"result": …}``
+                                 endpoints, files, links, problems, locations, actions, options}]}``
+    POST /api/console/channels/{id}/actions   ``{name, by, location?, arguments?}`` → ``{"result": …}``
 
 The action route (ADR 0198) is relayed under ``channels.manage`` with the operator's subject stamped
 by the launcher; a channel that does not administer anything is a 404, an action it refuses is a 422
 carrying its sentence.
 
-Three place reads (ADR 0209), each its own launcher scope so no other console permission opens it:
+Three location reads (ADR 0209), each its own launcher scope so no other console permission opens it:
 
-    GET  /api/console/channels/{id}/places/{place}/conversations   ``channels-conversations``
-    GET  /api/console/channels/{id}/places/{place}/memory          ``channels-memory-read``
-    POST /api/console/channels/{id}/places/{place}/memory/forget   ``channels-memory-manage``
+    GET  /api/console/channels/{id}/locations/{location}/conversations   ``channels-conversations``
+    GET  /api/console/channels/{id}/locations/{location}/memory          ``channels-memory-read``
+    POST /api/console/channels/{id}/locations/{location}/memory/forget   ``channels-memory-manage``
          ``{memory_id, by}``
 
-The channel answers for the place's own tenant and account, read from its records — the route takes
+The channel answers for the location's own tenant and account, read from its records — the route takes
 neither.
 
 A channel whose ``describe`` raises is still listed, with the failure (credential-screened) as its
@@ -37,7 +37,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from rb2.core.channel import ChannelAction, ChannelActionRefused, ChannelDescription, PlacePage, PlaceReads
+from rb2.core.channel import ChannelAction, ChannelActionRefused, ChannelDescription, LocationPage, LocationReads
 from rb2.core.extension import Extension
 from rb2.core.redaction import redact_value
 from rb2.core.runtime import AgentRuntime
@@ -52,13 +52,13 @@ PREFIX = "/api/console/channels"
 SCOPE_CHANNELS_READ = "channels-read"
 #: Launcher token scope: changing a channel's administration (``channels.manage``, ADR 0198).
 SCOPE_CHANNELS_MANAGE = "channels-manage"
-#: Launcher token scopes of the place reads (ADR 0209): a place's conversation index, its memory, and
+#: Launcher token scopes of the location reads (ADR 0209): a location's conversation index, its memory, and
 #: forgetting one memory entry — three console permissions, three credentials.
 SCOPE_CHANNELS_CONVERSATIONS = "channels-conversations"
 SCOPE_CHANNELS_MEMORY_READ = "channels-memory-read"
 SCOPE_CHANNELS_MEMORY_MANAGE = "channels-memory-manage"
 #: The most rows one place read answers.
-PLACE_PAGE_MAX = 100
+LOCATION_PAGE_MAX = 100
 
 
 class ChannelActionBody(BaseModel):
@@ -68,12 +68,12 @@ class ChannelActionBody(BaseModel):
 
     name: str = Field(min_length=1, max_length=64)
     by: str = Field(min_length=1, max_length=320)
-    place: str | None = Field(default=None, max_length=64)
+    location: str | None = Field(default=None, max_length=64)
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class ForgetMemoryBody(BaseModel):
-    """Forget one memory entry of a place, as the launcher relays it — ``by`` is its stamp."""
+    """Forget one memory entry of a location, as the launcher relays it — ``by`` is its stamp."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -118,21 +118,21 @@ def channel_console_router() -> APIRouter:
         channel = extension.channel if extension is not None else None
         if channel is None or channel.administer is None:
             raise HTTPException(status_code=404, detail=f"channel {channel_id!r} administers nothing")
-        action = ChannelAction(name=body.name, by=body.by, place=body.place, arguments=body.arguments)
+        action = ChannelAction(name=body.name, by=body.by, location=body.location, arguments=body.arguments)
         try:
             result = await channel.administer(runtime, action)
         except ChannelActionRefused as refused:
             raise HTTPException(status_code=422, detail=str(refused)) from refused
-        logger.info("Channel %s: %s by %s (place=%s)", channel_id, body.name, body.by, body.place)
+        logger.info("Channel %s: %s by %s (location=%s)", channel_id, body.name, body.by, body.location)
         return JSONResponse({"result": dict(result)}, headers={"Cache-Control": "no-store"})
 
-    def place_reads(request: Request, channel_id: str) -> tuple[AgentRuntime, PlaceReads]:
+    def location_reads(request: Request, channel_id: str) -> tuple[AgentRuntime, LocationReads]:
         runtime: AgentRuntime = request.app.state.runtime
         extension = runtime.extensions.get(channel_id)
         channel = extension.channel if extension is not None else None
-        reads = channel.place_reads if channel is not None else None
+        reads = channel.location_reads if channel is not None else None
         if reads is None:
-            raise HTTPException(status_code=404, detail=f"channel {channel_id!r} has no places to read")
+            raise HTTPException(status_code=404, detail=f"channel {channel_id!r} has no locations to read")
         return runtime, reads
 
     async def answered(call: Any) -> JSONResponse:
@@ -143,52 +143,54 @@ def channel_console_router() -> APIRouter:
         return JSONResponse(dict(result), headers={"Cache-Control": "no-store"})
 
     @router.get(
-        "/{channel_id}/places/{place}/conversations",
+        "/{channel_id}/locations/{location}/conversations",
         dependencies=[Depends(launcher_only(SCOPE_CHANNELS_CONVERSATIONS))],
     )
-    async def place_conversations(
+    async def location_conversations(
         request: Request,
         channel_id: str,
-        place: str,
+        location: str,
         offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=25, ge=1, le=PLACE_PAGE_MAX),
+        limit: int = Query(default=25, ge=1, le=LOCATION_PAGE_MAX),
     ) -> JSONResponse:
-        """The place's own conversations, newest first — the index, never a transcript."""
-        runtime, reads = place_reads(request, channel_id)
+        """The location's own conversations, newest first — the index, never a transcript."""
+        runtime, reads = location_reads(request, channel_id)
         if reads.conversations is None:
-            raise HTTPException(status_code=404, detail="this channel lists no place conversations")
-        return await answered(reads.conversations(runtime, place, PlacePage(offset=offset, limit=limit)))
+            raise HTTPException(status_code=404, detail="this channel lists no location conversations")
+        return await answered(reads.conversations(runtime, location, LocationPage(offset=offset, limit=limit)))
 
     @router.get(
-        "/{channel_id}/places/{place}/memory", dependencies=[Depends(launcher_only(SCOPE_CHANNELS_MEMORY_READ))]
+        "/{channel_id}/locations/{location}/memory", dependencies=[Depends(launcher_only(SCOPE_CHANNELS_MEMORY_READ))]
     )
-    async def place_memory(
+    async def location_memory(
         request: Request,
         channel_id: str,
-        place: str,
+        location: str,
         offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=25, ge=1, le=PLACE_PAGE_MAX),
+        limit: int = Query(default=25, ge=1, le=LOCATION_PAGE_MAX),
         search: str = Query(default="", max_length=200),
     ) -> JSONResponse:
-        """What the place remembers — the place's own corpus, never a person's."""
-        runtime, reads = place_reads(request, channel_id)
+        """What the location remembers — the location's own corpus, never a person's."""
+        runtime, reads = location_reads(request, channel_id)
         if reads.memory is None:
-            raise HTTPException(status_code=404, detail="this channel shows no place memory")
-        return await answered(reads.memory(runtime, place, PlacePage(offset=offset, limit=limit, search=search)))
+            raise HTTPException(status_code=404, detail="this channel shows no location memory")
+        return await answered(reads.memory(runtime, location, LocationPage(offset=offset, limit=limit, search=search)))
 
     @router.post(
-        "/{channel_id}/places/{place}/memory/forget",
+        "/{channel_id}/locations/{location}/memory/forget",
         dependencies=[Depends(launcher_only(SCOPE_CHANNELS_MEMORY_MANAGE))],
     )
-    async def forget_place_memory(
-        request: Request, channel_id: str, place: str, body: ForgetMemoryBody
+    async def forget_location_memory(
+        request: Request, channel_id: str, location: str, body: ForgetMemoryBody
     ) -> JSONResponse:
-        """Forget one entry of the place's memory, stamped with the operator."""
-        runtime, reads = place_reads(request, channel_id)
+        """Forget one entry of the location's memory, stamped with the operator."""
+        runtime, reads = location_reads(request, channel_id)
         if reads.forget_memory is None:
-            raise HTTPException(status_code=404, detail="this channel forgets no place memory")
-        response = await answered(reads.forget_memory(runtime, place, body.memory_id, body.by))
-        logger.info("Channel %s: memory %s of place %s forgotten by %s", channel_id, body.memory_id, place, body.by)
+            raise HTTPException(status_code=404, detail="this channel forgets no location memory")
+        response = await answered(reads.forget_memory(runtime, location, body.memory_id, body.by))
+        logger.info(
+            "Channel %s: memory %s of location %s forgotten by %s", channel_id, body.memory_id, location, body.by
+        )
         return response
 
     return router

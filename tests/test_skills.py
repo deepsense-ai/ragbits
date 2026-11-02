@@ -391,6 +391,21 @@ async def test_a_slash_that_names_nothing_or_an_agent_only_skill_is_not_an_invoc
     assert "- hidden:" in turn.render("system")
 
 
+async def test_a_slash_naming_an_application_command_does_not_invoke_the_skill(tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "compact", skill_text("A skill saved before the name was reserved.", "Body."))
+    provider = SkillsCapability(
+        load_skills(root),
+        qualifier=EXTENSION_ID,
+        files_for=lambda db: None,  # type: ignore[arg-type,return-value]
+        commands=frozenset({"compact"}),
+    )
+
+    turn = await provider.for_turn(turn_context("/compact the budget"), None)
+    assert turn.block(INVOKED_BLOCK_KIND) is None
+    assert "- compact:" in turn.render("system")
+
+
 async def test_a_user_only_skill_is_off_the_menu_and_unreadable_by_the_model(tmp_path: Path) -> None:
     root = tmp_path / "skills"
     write_skill(
@@ -606,6 +621,12 @@ def test_a_configured_directory_with_no_skills_warns_rather_than_refuses(
     with caplog.at_level("WARNING", logger="serve"):
         skills(empty).configure(object())
     assert any("no skills found" in record.getMessage() for record in caplog.records)
+
+
+def test_a_shipped_skill_named_like_an_application_command_fails_the_start(tmp_path: Path) -> None:
+    root = two_skills(tmp_path / "skills")
+    with pytest.raises(ValueError, match="trip_briefing: a built-in command has this name"):
+        skills(root, commands=["trip_briefing"]).configure(object())
 
 
 def test_a_malformed_skill_is_logged_even_where_nothing_calls_configure(

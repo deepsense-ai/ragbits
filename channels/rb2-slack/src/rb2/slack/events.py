@@ -69,7 +69,7 @@ class ViewedContext:
     off the message's ``app_context`` (Slack sends it once the app subscribes to
     ``app_context_changed`` under ``agent_view``).
 
-    Only this workspace's entities are kept: the configured team is the trust boundary for the place
+    Only this workspace's entities are kept: the configured team is the trust boundary for the location
     a turn is about as much as for the person speaking. It is information for the agent — the
     channel never derives the execution principal, a channel identity or a resource grant from it.
     """
@@ -305,7 +305,7 @@ SessionEvent = SessionStopped | SessionTitleChanged | MessagesTabOpened | HomeTa
 def session_event(envelope: dict, *, team_id: str) -> SessionEvent | None:
     """The agent-session event in an ``event_callback`` envelope, or ``None`` — for anything else,
     another workspace (the envelope's ``team_id`` is the boundary, as for a message), a Home tab
-    opened rather than the Messages tab, or an event missing the place it is about.
+    opened rather than the Messages tab, or an event missing the location it is about.
 
     ``app_context_changed`` is not one: it names no person or thread, and the context it carries
     arrives again on the next message (``InboundMessage.viewing``), which is where a turn reads it.

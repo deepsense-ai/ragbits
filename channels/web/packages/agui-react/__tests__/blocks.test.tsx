@@ -173,4 +173,23 @@ describe('ConfirmationBlock says what became of the question', () => {
         const approved = render(<ConfirmationBlock item={card('confirmed')} />)
         expect(approved.container.querySelector('.agui-confirmation-verdict')?.textContent).toContain('Approved')
     })
+
+    it('says a queued answer is not sent yet, and stops saying so once it is', () => {
+        const queued = render(<ConfirmationBlock item={{ ...card('confirmed'), queued: true }} />)
+        expect(queued.container.querySelector('.agui-confirmation-verdict')?.textContent).toContain('other cards')
+        cleanup()
+        const sent = render(<ConfirmationBlock item={{ ...card('confirmed'), queued: false }} />)
+        expect(sent.container.querySelector('.agui-confirmation-verdict')?.textContent).not.toContain('other cards')
+    })
+
+    it('says a skipped card did not run, without offering to answer it', () => {
+        const { container } = render(<ConfirmationBlock item={card('skipped')} onRespond={() => {}} />)
+        expect(container.querySelector('.agui-confirmation-verdict')?.getAttribute('data-decision')).toBe('skipped')
+        expect(container.querySelectorAll('button')).toHaveLength(0)
+    })
+
+    it('says an approval was made with edits', () => {
+        const { container } = render(<ConfirmationBlock item={{ ...card('confirmed'), edited: true }} />)
+        expect(container.querySelector('.agui-confirmation-verdict')?.textContent).toContain('edits')
+    })
 })

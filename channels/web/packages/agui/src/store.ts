@@ -26,6 +26,7 @@ import {
     emptyConversation,
     foldLog,
     messagesOfConversation,
+    pendingConfirmations,
     reduceEntry,
 } from './reducer'
 import { planToolPlugin } from './plugins'
@@ -128,6 +129,11 @@ export interface ChatState {
     replyFinished: boolean
     /** The last refused message, or null when nothing is waiting to go back to the composer. */
     refusedDraft: RefusedDraft | null
+    /**
+     * Some of the latest run's cards are answered and wait for the rest, to go out in one resume
+     * (ADR 0217). A send would drop them, as a resume run carries no new message: it is blocked.
+     */
+    answersQueued: boolean
 }
 
 export interface ChatStoreConfig {
@@ -180,6 +186,8 @@ export class ChatStore {
      *  has accepted it (RUN_STARTED) — after that the turn happened, and a later error is not a
      *  refusal of this message. */
     private pendingSendId: string | null = null
+    /** Answers to the latest run's cards, waiting for the rest of them (ADR 0217). */
+    private queuedAnswers: ResumeEntry[] = []
     private refusedDraft: RefusedDraft | null = null
 
     /** The fold pipeline: application plugins first (they may shadow anything), then the core
@@ -321,6 +329,7 @@ export class ChatStore {
         // longer the thing keeping this safe.)
         this.pendingSendId = null
         this.refusedDraft = null
+        this.queuedAnswers = []
         this.log = [...entries]
         this.conversation = foldLog(this.log, undefined, this.plugins)
         this.publish()
@@ -332,6 +341,7 @@ export class ChatStore {
         this.conversation = emptyConversation()
         this.pendingSendId = null
         this.refusedDraft = null
+        this.queuedAnswers = []
         this.publish()
     }
 
@@ -342,6 +352,9 @@ export class ChatStore {
         const trimmed = text.trim()
         // An upload with no text is still a real turn; only block a fully empty send.
         if (trimmed === '' && !attachments?.length) return
+        // Answers waiting for the run's other cards would be lost: a resume carries no new message
+        // (ADR 0217). The rest of the cards are answered first.
+        if (this.queuedAnswers.length > 0) return
         if (this.connection === 'streaming') {
             // A run whose reply is still coming is never interrupted by a send; one whose reply is
             // complete is only streaming after-reply work, and the next turn supersedes it.
@@ -378,21 +391,53 @@ export class ChatStore {
         this.publish()
     }
 
-    /** Answer a pending tool confirmation; resumes the agent run the AG-UI
-     *  way — a resume entry addressing the interrupt on the next input. */
-    respondToConfirmation(confirmationId: string, confirmed: boolean): void {
+    /**
+     * Answer a pending tool confirmation; resumes the agent run the AG-UI way — a resume entry
+     * addressing the interrupt on the next input. When the run raised several cards, the answers
+     * wait until none of them is pending and go out in one resume (ADR 0217). `editedArgs`
+     * approves the call with those arguments instead of the ones it proposed (the AG-UI
+     * `editedArgs` payload); it is ignored on a decline.
+     */
+    respondToConfirmation(
+        confirmationId: string,
+        confirmed: boolean,
+        editedArgs?: Record<string, unknown>
+    ): void {
         if (this.connection === 'streaming') return
-        const forwardedProps = this.config.getForwardedProps?.({ resume: true }) ?? {}
+        const card = this.conversation.items.find(
+            (item) => item.kind === 'confirmation' && item.confirmationId === confirmationId
+        )
+        // A card answered once is not answered again.
+        if (card?.kind === 'confirmation' && card.decision !== 'pending') return
+        // Only the latest run's cards are pending: a message past a card skips it (ADR 0217).
+        const open = pendingConfirmations(this.conversation)
+        const inBatch = open.some((item) => item.confirmationId === confirmationId)
+        // A card the conversation does not show is answered on its own, never into a held batch.
+        if (!inBatch && this.queuedAnswers.length > 0) return
+        const edited = confirmed && editedArgs !== undefined
+        const answer: ResumeEntry = {
+            interruptId: confirmationId,
+            status: 'resolved',
+            payload: edited ? { approved: true, editedArgs } : { approved: confirmed },
+        }
+        const answers = inBatch
+            ? [...this.queuedAnswers.filter((entry) => entry.interruptId !== confirmationId), answer]
+            : [answer]
+        const waiting = inBatch && open.some((item) => item.confirmationId !== confirmationId)
+        // Before any change: a host callback that throws leaves the log and the queue as they were.
+        const forwardedProps = waiting ? {} : (this.config.getForwardedProps?.({ resume: true }) ?? {})
+        if (inBatch) this.queuedAnswers = waiting ? answers : []
         this.append([
-            { type: 'CONFIRMATION_RESPONSE', confirmationId, confirmed },
-        ])
-        this.startRun(forwardedProps, [
             {
-                interruptId: confirmationId,
-                status: 'resolved',
-                payload: { approved: confirmed },
+                type: 'CONFIRMATION_RESPONSE',
+                confirmationId,
+                confirmed,
+                ...(waiting ? { queued: true } : {}),
+                ...(edited ? { edited: true } : {}),
             },
         ])
+        if (waiting) return
+        this.startRun(forwardedProps, answers)
     }
 
     /** Abort the in-flight run, if any. */
@@ -527,6 +572,7 @@ export class ChatStore {
             phase: this.phase,
             replyFinished: this.replyFinished,
             refusedDraft: this.refusedDraft,
+            answersQueued: this.queuedAnswers.length > 0,
         }
     }
 }

@@ -29,8 +29,11 @@ class LimitReached(SkillError):
 
 
 class SkillService:
-    def __init__(self, db: Database, files: FileStorage) -> None:
+    """``commands`` are the slash commands the application's server runs itself: no skill may take one's name."""
+
+    def __init__(self, db: Database, files: FileStorage, *, commands: frozenset[str] = frozenset()) -> None:
         self.store = SkillStore(db, files)
+        self.commands = commands
 
     async def list(self, tenant_id: str, user_id: str) -> builtins.list[SkillRecord]:
         return await self.store.alist(tenant_id, user_id)
@@ -49,6 +52,8 @@ class SkillService:
         replace_existing: bool = True,
     ) -> SkillRecord:
         """Validate ``files`` as the bundle ``name`` and store it as the user's next revision of it."""
+        if name in self.commands:
+            raise SkillError(f"/{name} is a built-in command, so a skill cannot be called {name!r}; pick another name")
         bundle = parse_bundle(validate_name(name), files, source=f"import of {name}")
         return await self.save_bundle(tenant_id, user_id, bundle, source=source, replace_existing=replace_existing)
 

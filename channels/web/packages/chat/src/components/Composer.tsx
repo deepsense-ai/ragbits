@@ -122,7 +122,9 @@ export function matchSlashCommands(commands: readonly SlashCommand[], text: stri
     const byPrefix = commands.filter((_, index) => names[index].startsWith(typed))
     if (typed.length < 2) return byPrefix
     const within = commands.filter((command, index) => !byPrefix.includes(command) && names[index].includes(typed))
-    return [...byPrefix, ...within]
+    const matched = [...byPrefix, ...within]
+    // Commands above skills, as the menu lists them, with the divider between the two.
+    return [...matched.filter((command) => !command.skill), ...matched.filter((command) => command.skill)]
 }
 
 export function Composer({
@@ -394,7 +396,18 @@ export function Composer({
                         aria-label="Slash commands"
                         className="agui-slash-menu mb-1 max-h-56 overflow-y-auto rounded-agui border border-line bg-paper p-1 text-sm shadow-md"
                     >
-                        {suggestions.map((command, index) => (
+                        {suggestions.map((command, index) => [
+                            command.skill && index > 0 && !suggestions[index - 1].skill && (
+                                <li
+                                    key="skills"
+                                    role="presentation"
+                                    aria-hidden
+                                    className="flex items-center gap-2 px-2 pt-2 pb-1 text-xs text-ink-faint"
+                                >
+                                    Skills
+                                    <span className="h-px flex-1 bg-line" />
+                                </li>
+                            ),
                             <li
                                 key={command.name}
                                 role="option"
@@ -414,8 +427,8 @@ export function Composer({
                                     {command.hint && <span className="ml-1.5 text-ink-faint">{command.hint}</span>}
                                 </span>
                                 <span className="text-xs text-ink-muted">{command.description}</span>
-                            </li>
-                        ))}
+                            </li>,
+                        ])}
                     </ul>
                 )}
                 <textarea

@@ -17,7 +17,7 @@
  * centred on the first line of its block. Consecutive tool calls are one node
  * and the run's references one Sources node, so a busy turn stays short.
  */
-import { memo, useMemo, useRef, type ReactNode } from 'react'
+import { memo, useMemo, useRef, type MouseEvent, type ReactNode } from 'react'
 import type {
     ConfirmationDecision,
     CustomEvent,
@@ -34,7 +34,7 @@ import { categoryOfEvent } from '@ragbits/agui'
 import type { FeedbackApi } from '../../feedback'
 import type { MessageActionItem } from '../../messageActions'
 import type { TurnSelectionApi } from '../../selection'
-import { useAguiRenderers } from '../../registry'
+import { useAguiRenderers, type RespondToConfirmation } from '../../registry'
 import { EventCard } from '../events/EventCard'
 import { MessageActions } from './MessageActions'
 import { DocumentSourceBlock } from './DocumentSourceBlock'
@@ -63,7 +63,7 @@ import { emptyRun, runKeyAfter, segmentsOf, toolStatus, type Run, type Segment }
 export interface ConversationViewProps {
     items: readonly TimelineItem[]
     /** Wire up pending confirmations; omit for read-only renders. */
-    onRespondToConfirmation?: (confirmationId: string, confirmed: boolean) => void
+    onRespondToConfirmation?: RespondToConfirmation
     /** Wire up the thumbs on assistant messages; omit for read-only renders. */
     feedback?: FeedbackApi
     /** What the server currently holds, keyed by message id — lights the thumbs on replay. */
@@ -199,7 +199,7 @@ function ItemBody({
     onRespondToConfirmation,
 }: {
     item: TimelineItem
-    onRespondToConfirmation?: (id: string, confirmed: boolean) => void
+    onRespondToConfirmation?: RespondToConfirmation
 }) {
     const renderers = useAguiRenderers()
 
@@ -276,15 +276,18 @@ function Node({
     className,
     gutter,
     selected,
+    turn,
     children,
 }: {
     kind: string
     category: string | undefined
     live: boolean
     className?: string
-    /** The selection checkbox: its presence is what turns the row's third column on. */
+    /** The selection checkbox, at the head of the turn. */
     gutter?: ReactNode
     selected?: boolean
+    /** The selectable turn this row opens: a click anywhere in it toggles the turn. */
+    turn?: string
     children: ReactNode
 }) {
     return (
@@ -293,6 +296,7 @@ function Node({
             data-kind={kind}
             data-selecting={gutter ? 'true' : undefined}
             data-selected={gutter && selected ? 'true' : undefined}
+            data-turn={turn}
         >
             {gutter}
             <span aria-hidden className="agui-spine">
@@ -305,6 +309,23 @@ function Node({
 
 /** Longest stretch of the turn's own words an unnamed checkbox is labelled with. */
 const SELECT_LABEL_WORDS = 60
+
+/** A turn the reader may pick: one the server stores and the host can address. */
+function isSelectable(item: UserItem, selection: TurnSelectionApi): boolean {
+    return item.stored !== false && (selection.isSelectable?.(item.id) ?? true)
+}
+
+/** The controls a turn may hold (links, tool details, message actions, its own checkbox): a click
+ *  on one keeps its own meaning and picks nothing. */
+const TURN_CONTROLS =
+    'a[href], button, input, label, select, summary, textarea, [contenteditable], [role="button"], [role="link"], [role="checkbox"], [role="menuitem"], [role="tab"]'
+
+/** The selectable turn a click in the transcript landed in, outside any control in it. */
+function turnOfClick(event: MouseEvent): string | undefined {
+    const target = event.target
+    if (!(target instanceof Element) || target.closest(TURN_CONTROLS)) return undefined
+    return target.closest<HTMLElement>('[data-turn]')?.dataset.turn
+}
 
 /**
  * The checkbox in a user row's free left column. It lives here, not in `UserBlock`, so an app that
@@ -321,7 +342,7 @@ function TurnCheckbox({
     selection: TurnSelectionApi
     selected: boolean
 }) {
-    const selectable = item.stored !== false && (selection.isSelectable?.(item.id) ?? true)
+    const selectable = isSelectable(item, selection)
     const label =
         selection.describe?.(item.id) ??
         `Select turn: ${item.text.slice(0, SELECT_LABEL_WORDS)}`
@@ -363,7 +384,7 @@ const Row = memo(function Row({
     selected,
 }: {
     item: TimelineItem
-    onRespondToConfirmation?: (id: string, confirmed: boolean) => void
+    onRespondToConfirmation?: RespondToConfirmation
     feedback?: FeedbackApi
     rating?: MessageFeedback
     ratingPending?: boolean
@@ -375,6 +396,10 @@ const Row = memo(function Row({
 }) {
     const showActions =
         item.kind === 'text' && !item.streaming && (feedback !== undefined || actions !== undefined)
+    const turn =
+        item.kind === 'user' && selection !== undefined && isSelectable(item, selection)
+            ? item.id
+            : undefined
     return (
         <Node
             kind={item.kind}
@@ -387,6 +412,7 @@ const Row = memo(function Row({
                 ) : undefined
             }
             selected={selected}
+            turn={turn}
         >
             <ItemBody item={item} onRespondToConfirmation={onRespondToConfirmation} />
             {documents && (
@@ -453,7 +479,7 @@ const SourcesNode = memo(
 
 interface RowProps {
     documents: ReadonlyMap<string, readonly DocumentSourceItem[]>
-    onRespondToConfirmation?: (confirmationId: string, confirmed: boolean) => void
+    onRespondToConfirmation?: RespondToConfirmation
     feedback?: FeedbackApi
     ratings?: ReadonlyMap<string, MessageFeedback>
     pendingRatings?: ReadonlySet<string>
@@ -516,6 +542,7 @@ function RunView({
     run,
     pending,
     selected,
+    turn,
     waitingReason,
     rowProps,
 }: {
@@ -523,11 +550,13 @@ function RunView({
     pending?: TurnPhase
     /** The turn this run answers is selected. */
     selected?: boolean
+    /** The selectable turn this run answers: a click anywhere in it toggles the turn. */
+    turn?: string
     waitingReason?: string | null
     rowProps: RowProps
 }) {
     return (
-        <li className="agui-run" data-selected={selected ? 'true' : undefined}>
+        <li className="agui-run" data-selected={selected ? 'true' : undefined} data-turn={turn}>
             <ol className="agui-run-steps">
                 {run.steps.map((step) =>
                     step.kind === 'tools' ? (
@@ -590,6 +619,22 @@ export function ConversationView({
         selection: selecting,
         selected,
     }
+    // The whole turn is the target: a click anywhere in the question or the run that answers it
+    // toggles the turn as its checkbox would. A click that ends a drag over text is a copy, not a
+    // pick; and a Shift-press keeps the browser from extending a text selection, so Shift-click
+    // stays the range gesture it is on the checkbox.
+    const pickTurn = selecting
+        ? (event: MouseEvent) => {
+              const turn = turnOfClick(event)
+              if (turn === undefined || window.getSelection()?.isCollapsed === false) return
+              selecting.onToggle(turn, { range: event.shiftKey })
+          }
+        : undefined
+    const keepShiftForRange = selecting
+        ? (event: MouseEvent) => {
+              if (event.shiftKey && turnOfClick(event) !== undefined) event.preventDefault()
+          }
+        : undefined
     const busy = phase !== undefined && phase !== 'idle'
     // A turn waiting on its first event still gets its run, keyed as its events' run will be and
     // in the same list, so the run the events fill is this one rather than a new mount.
@@ -602,11 +647,15 @@ export function ConversationView({
     // A run belongs to the turn whose user item came last before it (a compaction between them
     // does not end the turn); a run before any user item answers no turn.
     let turnId: string | undefined
+    let turnSelectable = false
     return (
-        <ol className="agui-timeline">
+        <ol className="agui-timeline" onClick={pickTurn} onMouseDown={keepShiftForRange}>
             {shown.map((segment) => {
                 if (segment.kind === 'item') {
-                    if (segment.item.kind === 'user') turnId = segment.item.id
+                    if (segment.item.kind === 'user') {
+                        turnId = segment.item.id
+                        turnSelectable = selecting !== undefined && isSelectable(segment.item, selecting)
+                    }
                     return <ItemRow key={segment.item.key} item={segment.item} rowProps={rowProps} />
                 }
                 return (
@@ -617,6 +666,7 @@ export function ConversationView({
                         selected={
                             selecting !== undefined && turnId !== undefined && selected?.has(turnId)
                         }
+                        turn={turnSelectable ? turnId : undefined}
                         waitingReason={waitingReason}
                         rowProps={rowProps}
                     />

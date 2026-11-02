@@ -61,6 +61,9 @@ export interface SlashCommand {
     name: string
     description: string
     hint?: string
+    /** A skill rather than a command the application's server runs itself: listed below the
+     *  commands, and hidden by a command of the same name, which is the one the server runs. */
+    skill?: boolean
 }
 /** A conversation opened from history — a fresh object per open, so effects keyed on its
  *  identity re-fire when the same conversation is re-opened. `null` = a fresh chat. */
@@ -156,12 +159,12 @@ export interface ChatPluginUiContext {
      *  Single-slot by nature — the last plugin to set it wins. */
     setFeedback: (contribution: FeedbackContribution | undefined) => void
     /**
-     * Put the timeline into selection mode (a checkbox in the gutter of every turn) and own the
-     * selected set; `undefined` ends it. One slot, the last plugin to set it wins, and only the
-     * plugin that holds it can end it. The widget also ends it when the conversation or session
-     * changes, the user signs out, or the plugin leaves the active list, and refuses it in a
-     * read-only conversation (`readOnly`), whatever is contributed; each of those calls the
-     * contribution's `onEnd`, so the plugin can take its own bar down.
+     * Put the timeline into selection mode (a checkbox at the head of every turn, the whole turn
+     * clickable) and own the selected set; `undefined` ends it. One slot, the last plugin to set
+     * it wins, and only the plugin that holds it can end it. The widget also ends it when the
+     * conversation or session changes, the user signs out, or the plugin leaves the active list,
+     * and refuses it in a read-only conversation (`readOnly`), whatever is contributed; each of
+     * those calls the contribution's `onEnd`, so the plugin can take its own bar down.
      */
     setSelection: (contribution: SelectionContribution | undefined) => void
     /**
@@ -322,8 +325,10 @@ export function renderersOf(plugins: ChatPlugin[]): AguiRenderers | undefined {
 }
 
 /**
- * The composer's slash menu from every plugin's share (ADR 0158): in plugin order, a later plugin's
- * entry replacing an earlier one of the same name in place. Undefined when no plugin contributes.
+ * The composer's slash menu from every plugin's share (ADR 0158): commands first, then skills, each
+ * in plugin order, a later plugin's entry replacing an earlier one of the same name in place. A
+ * skill named like a command is left out: the server runs the command. Undefined when no plugin
+ * contributes.
  */
 export function mergeSlashCommands(
     order: readonly string[],
@@ -334,11 +339,12 @@ export function mergeSlashCommands(
         ...Object.keys(contributions).filter((name) => !order.includes(name)),
     ]
     if (contributors.length === 0) return undefined
-    const byName = new Map<string, SlashCommand>()
+    const commands = new Map<string, SlashCommand>()
+    const skills = new Map<string, SlashCommand>()
     for (const plugin of contributors) {
-        for (const command of contributions[plugin]) byName.set(command.name, command)
+        for (const command of contributions[plugin]) (command.skill ? skills : commands).set(command.name, command)
     }
-    return [...byName.values()]
+    return [...commands.values(), ...[...skills.values()].filter((skill) => !commands.has(skill.name))]
 }
 
 /** The namespaced copy of each contributed action, so merging again (another plugin contributed,

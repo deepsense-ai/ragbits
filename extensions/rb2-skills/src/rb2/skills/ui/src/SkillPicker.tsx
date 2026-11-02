@@ -29,6 +29,7 @@ export function slashCommandsOf(skills: readonly SkillSummary[]): SlashCommand[]
             name: skill.menu_name.includes('/') ? skill.menu_name : skill.name,
             description: skill.description,
             ...(skill.argument_hint ? { hint: skill.argument_hint } : {}),
+            skill: true,
         }))
 }
 

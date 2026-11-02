@@ -142,6 +142,61 @@ describe('with the selection seam active', () => {
         expect(selection.onToggle).toHaveBeenLastCalledWith('b', { range: true })
     })
 
+    it('toggles a turn on a click anywhere in its question or its answer, Shift for a range', () => {
+        const selection = api()
+        render(<ConversationView items={TWO_TURNS} selection={selection} />)
+        fireEvent.click(screen.getByText('question a'))
+        expect(selection.onToggle).toHaveBeenLastCalledWith('a', { range: false })
+        fireEvent.click(screen.getByText('answer 2'), { shiftKey: true })
+        expect(selection.onToggle).toHaveBeenLastCalledWith('b', { range: true })
+        expect(selection.onToggle).toHaveBeenCalledTimes(2)
+    })
+
+    it('leaves a click on a control inside a turn to the control', () => {
+        const Linked = ({ item }: BlockProps) => (
+            <p>
+                {item.kind === 'text' ? item.text : null} <a href="#source">source</a>{' '}
+                <button type="button">copy</button>
+            </p>
+        )
+        const selection = api()
+        render(
+            <AguiProvider renderers={{ blocks: { text: Linked } }}>
+                <ConversationView items={TWO_TURNS} selection={selection} />
+            </AguiProvider>
+        )
+        fireEvent.click(screen.getAllByText('source')[0])
+        fireEvent.click(screen.getAllByRole('button', { name: 'copy' })[0])
+        expect(selection.onToggle).not.toHaveBeenCalled()
+        fireEvent.click(screen.getAllByRole('checkbox')[0])
+        expect(selection.onToggle).toHaveBeenCalledTimes(1)
+    })
+
+    it('picks nothing when the click ends a drag over text', () => {
+        const selection = api()
+        render(<ConversationView items={TWO_TURNS} selection={selection} />)
+        const answer = screen.getByText('answer 1')
+        window.getSelection()?.selectAllChildren(answer)
+        fireEvent.click(answer)
+        window.getSelection()?.removeAllRanges()
+        expect(selection.onToggle).not.toHaveBeenCalled()
+    })
+
+    it('marks only selectable turns as click targets, and only while selecting', () => {
+        const turns = (container: HTMLElement) =>
+            Array.from(container.querySelectorAll<HTMLElement>('[data-turn]')).map(
+                (row) => `${row.className}:${row.dataset.turn}`
+            )
+        const selection = api({ isSelectable: (id) => id !== 'a' })
+        const { container } = render(<ConversationView items={TWO_TURNS} selection={selection} />)
+        expect(turns(container)).toEqual(['agui-row agui-row-user:b', 'agui-run:b'])
+        fireEvent.click(screen.getByText('answer 1'))
+        expect(selection.onToggle).not.toHaveBeenCalled()
+        cleanup()
+        const idle = render(<ConversationView items={TWO_TURNS} selection={api({ active: false })} />)
+        expect(turns(idle.container)).toEqual([])
+    })
+
     it('disables the checkbox of a turn the host cannot address', () => {
         const selection = api({ isSelectable: (id) => id !== 'a' })
         render(<ConversationView items={TWO_TURNS} selection={selection} />)

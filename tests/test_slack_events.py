@@ -165,7 +165,7 @@ def test_what_the_person_is_viewing_is_data_and_never_changes_where_the_turn_is(
     assert inbound_message(_envelope(_message(app_context=other)), team_id=TEAM, bot_user_id=BOT).viewing is None
 
 
-def test_a_group_dm_is_direct_but_not_one_to_one_and_every_place_is_workspace_qualified() -> None:
+def test_a_group_dm_is_direct_but_not_one_to_one_and_every_location_is_workspace_qualified() -> None:
     from rb2.slack.events import SlackUser, ThreadKey
 
     group = inbound_message(_envelope(_message(channel="G1", channel_type="mpim")), team_id=TEAM, bot_user_id=BOT)
@@ -196,7 +196,7 @@ def test_a_stop_names_its_thread_its_person_and_the_streams_slack_already_stoppe
     assert session_event(_envelope(_stop(streaming_message_ts=[])), team_id=TEAM).streaming_ts == ()
 
 
-def test_session_events_from_elsewhere_or_without_their_place_are_nothing() -> None:
+def test_session_events_from_elsewhere_or_without_their_location_are_nothing() -> None:
     from rb2.slack.events import session_event
 
     assert session_event(_envelope(_stop(), team="T-elsewhere"), team_id=TEAM) is None

@@ -1,4 +1,4 @@
-"""Storage of the Slack channel: which Slack thread is which conversation, which shared places an
+"""Storage of the Slack channel: which Slack thread is which conversation, which shared locations an
 administrator enabled, and which messages were already seen.
 
 Its tables live under the ``slack/`` namespace (ADR 0020). ``threads`` is the channel's one durable fact
@@ -12,11 +12,11 @@ about within three seconds, and one ``@mention`` in a channel arrives as *two* e
 (``app_mention`` and ``message``), so the key is the message — ``(team, channel, ts)`` — never the
 event id. Neither index nor guard replicates; both are rebuilt or irrelevant on another instance.
 
-``places`` is the channel's administration (ADR 0197, ADR 0198): one row per Slack channel or group
-DM an administrator enabled, naming the place account the identity contributor provisioned for it
-and the one tenant it was bound to. Whether the place is admitted *now* is not this row's answer —
-the identity seam's is (a disabled place resolves as ``Rejected``); the row says the place was
-deliberately enabled here and by whom. ``place_requests`` is where the bot was asked and could not
+``locations`` is the channel's administration (ADR 0197, ADR 0198): one row per Slack channel or group
+DM an administrator enabled, naming the service account the identity contributor assigned it to
+and the one tenant it was bound to. Whether the location is admitted *now* is not this row's answer —
+the identity seam's is (a disabled location resolves as ``Rejected``); the row says the location was
+deliberately enabled here and by whom. ``location_requests`` is where the bot was asked and could not
 answer — what the console offers an administrator to enable — kept per instance and swept.
 """
 
@@ -62,27 +62,27 @@ PENDING = SLACK.table("pending", key=("token",), replicate=False)
 BOT_TOKENS = SLACK.table("bot_tokens", key=("team_id",), replicate=False)
 
 # -> {account_id, tenant_id, channel_type, name, enabled_by, enabled_at, updated_by, updated_at}
-# One shared place an administrator enabled (ADR 0197). `account_id` is the place account the identity
-# seam resolves the place's identity to — checked against what it answers on every message, so a row
+# One shared location an administrator enabled (ADR 0220). `account_id` is the service account the identity
+# seam resolves the location's identity to — checked against what it answers on every message, so a row
 # and an account that disagree admit nobody. Replicates under its tenant, like the account it names.
-PLACES = SLACK.table("places", key=("team_id", "channel_id"))
-# -> {channel_type, first_seen, last_seen, asks} — where someone asked and no place was enabled.
-PLACE_REQUESTS = SLACK.table("place_requests", key=("team_id", "channel_id"), replicate=False)
+LOCATIONS = SLACK.table("locations", key=("team_id", "channel_id"))
+# -> {channel_type, first_seen, last_seen, asks} — where someone asked and no location was enabled.
+LOCATION_REQUESTS = SLACK.table("location_requests", key=("team_id", "channel_id"), replicate=False)
 # -> {key, tenant_id, channel_type, name, requested_by, claimed_at}
-# An automatic place creation in progress (ADR 0207): written before the place's account is created,
+# An automatic location creation in progress (ADR 0207): written before the location's assignment is created,
 # so a retry — the same message redelivered, a second message at once, another instance over the
 # shared store — presents the same creation key and adopts the account the first attempt made, and
-# nothing else. Deleted when the place row is written or the attempt is given up. Never replicates.
-PLACE_CLAIMS = SLACK.table("place_claims", key=("team_id", "channel_id"), replicate=False)
+# nothing else. Deleted when the location row is written or the attempt is given up. Never replicates.
+LOCATION_CLAIMS = SLACK.table("location_claims", key=("team_id", "channel_id"), replicate=False)
 # -> {askers: {slack_user: {asked_at, dm, …}}, channel_type, notified_at, enabled_at}
-# Who pressed *Ask an operator* in a place nobody enabled, and whether they have had their DM that it
+# Who pressed *Ask an operator* in a location nobody enabled, and whether they have had their DM that it
 # is on (ADR 0213) — once per person, the operators told at most every few hours. Not replicated: a
-# request is this workspace's channel bookkeeping, like the place requests beside it.
+# request is this workspace's channel bookkeeping, like the location requests beside it.
 OPERATOR_ASKS = SLACK.table("operator_asks", key=("team_id", "channel_id"), replicate=False)
 # -> {tenant_id, account_id, private_conversation_id, shared_at}
-# One text a person shared into a place's thread from their private conversation (ADR 0214): the
+# One text a person shared into a location's thread from their private conversation (ADR 0214): the
 # Slack message it became, whose it was and which of their conversations it came from — the record
-# that a place's thread carries a person's words without the place ever having run them.
+# that a location's thread carries a person's words without the location ever having run them.
 PRIVATE_SHARES = SLACK.table("private_shares", key=("team_id", "channel_id", "thread_ts", "ts"))
 
 # -> {requester_team, requester_user, started_at}
@@ -111,9 +111,9 @@ SCHEMA = Schema(
         EVENTS_SEEN,
         PENDING,
         BOT_TOKENS,
-        PLACES,
-        PLACE_REQUESTS,
-        PLACE_CLAIMS,
+        LOCATIONS,
+        LOCATION_REQUESTS,
+        LOCATION_CLAIMS,
         OPERATOR_ASKS,
         PRIVATE_SHARES,
         ACTIVE_RUNS,
@@ -123,7 +123,7 @@ SCHEMA = Schema(
 
 #: How long a seen-message row is kept. Slack retries within minutes; a day is generous.
 SEEN_TTL = timedelta(days=1)
-#: How long a place nobody enabled stays on the console's list after the last time someone asked there.
+#: How long a location nobody enabled stays on the console's list after the last time someone asked there.
 REQUEST_TTL = timedelta(days=30)
 
 
@@ -142,10 +142,10 @@ class Thread:
     tenant_id: str
     owner_user_id: str
     #: When the first answer of this conversation reached the thread — what decides whether a
-    #: place's reply still owes its context line (a first message refused as busy left none).
+    #: location's reply still owes its context line (a first message refused as busy left none).
     answered_at: datetime | None = None
-    #: For a person's private DM thread started from a place's thread (ADR 0214): where its answers
-    #: may be shared back — the place's channel, thread and account. Every turn of the thread offers it.
+    #: For a person's private DM thread started from a location's thread (ADR 0214): where its answers
+    #: may be shared back — the location's channel, thread and account. Every turn of the thread offers it.
     private_origin: dict | None = None
 
 
@@ -169,9 +169,10 @@ class Pending:
 
 
 @dataclass(frozen=True)
-class Place:
-    """One shared place an administrator enabled: where it is on Slack, the account it executes as,
-    and the tenant that account was bound to (ADR 0197)."""
+class Location:
+    """One shared location an administrator enabled: where it is on Slack, the service account it
+    executes as, that account's tenant, and whether this one location is switched off (ADR 0220). The
+    account may serve other locations, so ``disabled`` lives here and not on the account."""
 
     team_id: str
     channel_id: str
@@ -187,11 +188,12 @@ class Place:
     #: ADR 0207) — and, for the second, the Slack person whose message created it.
     enabled_via: str = "operator"
     requested_by: str | None = None
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
-class PlaceClaim:
-    """An automatic place creation in progress (ADR 0207): the key its account is created under."""
+class LocationClaim:
+    """An automatic location creation in progress (ADR 0207): the key its account is created under."""
 
     team_id: str
     channel_id: str
@@ -203,8 +205,8 @@ class PlaceClaim:
 
 
 @dataclass(frozen=True)
-class PlaceRequest:
-    """Somewhere the bot was asked and no place was enabled — the console's suggestion."""
+class LocationRequest:
+    """Somewhere the bot was asked and no location was enabled — the console's suggestion."""
 
     team_id: str
     channel_id: str
@@ -317,7 +319,7 @@ class ThreadStore:
         owner_user_id: str,
     ) -> Thread:
         """Point a Slack thread at a fresh conversation owned by ``owner_user_id`` — the transition of
-        a thread a person started in a place before the place had its own account (ADR 0199). The old
+        a thread a person started in a location before the location ran as this account (ADR 0199). The old
         conversation is left exactly as it was, with its owner, its memory and its index row gone from
         this thread only; compare-and-swap on ``previous`` so two messages arriving at once start over
         once, and the second reads the thread the first made."""
@@ -346,7 +348,7 @@ class ThreadStore:
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id, fresh))
 
     async def set_private_origin(self, thread: Thread, origin: dict) -> None:
-        """Remember, on a person's private DM thread, the place's thread it came from (ADR 0214)."""
+        """Remember, on a person's private DM thread, the location's thread it came from (ADR 0214)."""
         key = (thread.team_id, thread.channel_id, thread.thread_ts)
 
         def body(txn: WriteView) -> None:
@@ -371,18 +373,18 @@ class ThreadStore:
 
         await self.db.awrite(body, SLACK.module_id, replicate=Context(thread.tenant_id, thread.conversation_id))
 
-    # --- places (ADR 0197) -----------------------------------------------------------------------
+    # --- locations (ADR 0197) -----------------------------------------------------------------------
 
-    async def get_place(self, team_id: str, channel_id: str) -> Place | None:
+    async def get_location(self, team_id: str, channel_id: str) -> Location | None:
         key = (team_id, channel_id)
-        row = await self.db.aread(lambda view: view.get(PLACES, key))
-        return _place(key, row) if row is not None else None
+        row = await self.db.aread(lambda view: view.get(LOCATIONS, key))
+        return _location(key, row) if row is not None else None
 
-    async def list_places(self, team_id: str) -> list[Place]:
-        rows = await self.db.aread(lambda view: list(view.prefix(PLACES, team_id)))
-        return [_place(key, row) for key, row in rows]
+    async def list_locations(self, team_id: str) -> list[Location]:
+        rows = await self.db.aread(lambda view: list(view.prefix(LOCATIONS, team_id)))
+        return [_location(key, row) for key, row in rows]
 
-    async def put_place(  # noqa: PLR0913 — one place, field by field
+    async def put_location(  # noqa: PLR0913 — one place, field by field
         self,
         team_id: str,
         channel_id: str,
@@ -392,13 +394,13 @@ class ThreadStore:
         channel_type: str | None,
         name: str | None,
         by: str,
-    ) -> Place:
-        """Record that ``channel_id`` was enabled as a place executing as ``account_id``, and drop it
+    ) -> Location:
+        """Record that ``channel_id`` was enabled as a location executing as ``account_id``, and drop it
         from the requests. Keeps who first enabled it across a re-enable."""
         key = (team_id, channel_id)
 
-        def body(txn: WriteView) -> Place:
-            existing = txn.get(PLACES, key) or {}
+        def body(txn: WriteView) -> Location:
+            existing = txn.get(LOCATIONS, key) or {}
             now = now_utc()
             row = {
                 "account_id": account_id,
@@ -411,15 +413,16 @@ class ThreadStore:
                 "updated_at": now,
                 "enabled_via": existing.get("enabled_via") or "operator",
                 "requested_by": existing.get("requested_by"),
+                "disabled": False,
             }
-            txn.put(PLACES, key, row)
-            txn.delete(PLACE_REQUESTS, key)
-            txn.delete(PLACE_CLAIMS, key)
-            return _place(key, row)
+            txn.put(LOCATIONS, key, row)
+            txn.delete(LOCATION_REQUESTS, key)
+            txn.delete(LOCATION_CLAIMS, key)
+            return _location(key, row)
 
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id))
 
-    async def claim_place(
+    async def claim_location(
         self,
         team_id: str,
         channel_id: str,
@@ -428,17 +431,17 @@ class ThreadStore:
         channel_type: str | None,
         name: str | None,
         requested_by: str,
-    ) -> PlaceClaim | None:
-        """Begin an automatic place creation (ADR 0207), or rejoin the one in progress: ``None`` when
-        the place already has a row — enabled, disabled or left behind by an account removed since —
+    ) -> LocationClaim | None:
+        """Begin an automatic location creation (ADR 0207), or rejoin the one in progress: ``None`` when
+        the location already has a row — enabled, disabled or left behind by an account removed since —
         which the automatic policy never touches. One transaction, so two messages at once share one
         claim and one key."""
         key = (team_id, channel_id)
 
-        def body(txn: WriteView) -> PlaceClaim | None:
-            if txn.get(PLACES, key) is not None:
+        def body(txn: WriteView) -> LocationClaim | None:
+            if txn.get(LOCATIONS, key) is not None:
                 return None
-            row = txn.get(PLACE_CLAIMS, key)
+            row = txn.get(LOCATION_CLAIMS, key)
             if row is None:
                 row = {
                     "key": secrets.token_urlsafe(18),
@@ -448,23 +451,23 @@ class ThreadStore:
                     "requested_by": requested_by,
                     "claimed_at": now_utc(),
                 }
-                txn.put(PLACE_CLAIMS, key, row)
+                txn.put(LOCATION_CLAIMS, key, row)
             return _claim(key, row)
 
         return await self.db.awrite(body, SLACK.module_id, replicate=False)
 
-    async def complete_place(self, claim: PlaceClaim, *, account_id: str, by: str) -> Place | None:
-        """Write the automatically created place's row — only while ``claim`` is still the one in
+    async def complete_location(self, claim: LocationClaim, *, account_id: str, by: str) -> Location | None:
+        """Write the automatically created location's row — only while ``claim`` is still the one in
         progress and no row exists. A row written meanwhile (an operator enabled it, or another
         attempt finished first) is answered as it is, never overwritten; a claim given up since is
         ``None``."""
         key = (claim.team_id, claim.channel_id)
 
-        def body(txn: WriteView) -> Place | None:
-            existing = txn.get(PLACES, key)
+        def body(txn: WriteView) -> Location | None:
+            existing = txn.get(LOCATIONS, key)
             if existing is not None:
-                return _place(key, existing)
-            current = txn.get(PLACE_CLAIMS, key)
+                return _location(key, existing)
+            current = txn.get(LOCATION_CLAIMS, key)
             if current is None or current.get("key") != claim.key:
                 return None
             now = now_utc()
@@ -480,56 +483,57 @@ class ThreadStore:
                 "enabled_via": "auto",
                 "requested_by": claim.requested_by,
             }
-            txn.put(PLACES, key, row)
-            txn.delete(PLACE_CLAIMS, key)
-            txn.delete(PLACE_REQUESTS, key)
-            return _place(key, row)
+            txn.put(LOCATIONS, key, row)
+            txn.delete(LOCATION_CLAIMS, key)
+            txn.delete(LOCATION_REQUESTS, key)
+            return _location(key, row)
 
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(claim.tenant_id))
 
-    async def drop_claim(self, claim: PlaceClaim) -> None:
+    async def drop_claim(self, claim: LocationClaim) -> None:
         """Give up an automatic creation — only the one ``claim`` names."""
         key = (claim.team_id, claim.channel_id)
 
         def body(txn: WriteView) -> None:
-            current = txn.get(PLACE_CLAIMS, key)
+            current = txn.get(LOCATION_CLAIMS, key)
             if current is not None and current.get("key") == claim.key:
-                txn.delete(PLACE_CLAIMS, key)
+                txn.delete(LOCATION_CLAIMS, key)
 
         await self.db.awrite(body, SLACK.module_id, replicate=False)
 
-    async def touch_place(self, place: Place, *, by: str) -> None:
-        """Stamp who changed a place last — its access, its connections, its disabled bit."""
-        key = (place.team_id, place.channel_id)
+    async def touch_location(self, location: Location, *, by: str, **changes: Any) -> None:
+        """Stamp who changed a location last, with any of its row's ``changes`` — the account it is
+        assigned to, its disabled bit."""
+        key = (location.team_id, location.channel_id)
 
         def body(txn: WriteView) -> None:
-            row = txn.get(PLACES, key)
+            row = txn.get(LOCATIONS, key)
             if row is not None:
-                row.update(updated_by=by, updated_at=now_utc())
-                txn.put(PLACES, key, row)
+                row.update(changes, updated_by=by, updated_at=now_utc())
+                txn.put(LOCATIONS, key, row)
 
-        await self.db.awrite(body, SLACK.module_id, replicate=Context(place.tenant_id))
+        await self.db.awrite(body, SLACK.module_id, replicate=Context(location.tenant_id))
 
     async def note_request(self, team_id: str, channel_id: str, channel_type: str | None) -> None:
-        """Somebody asked in a place nobody enabled: count it for the console."""
+        """Somebody asked in a location nobody enabled: count it for the console."""
         key = (team_id, channel_id)
 
         def body(txn: WriteView) -> None:
-            if txn.get(PLACES, key) is not None:
+            if txn.get(LOCATIONS, key) is not None:
                 return
-            row = txn.get(PLACE_REQUESTS, key)
+            row = txn.get(LOCATION_REQUESTS, key)
             now = now_utc()
             if row is None:
                 row = {"channel_type": channel_type, "first_seen": now, "asks": 0}
             row.update(last_seen=now, asks=int(row.get("asks", 0)) + 1)
-            txn.put(PLACE_REQUESTS, key, row)
+            txn.put(LOCATION_REQUESTS, key, row)
 
         await self.db.awrite(body, SLACK.module_id, replicate=False)
 
-    async def list_requests(self, team_id: str) -> list[PlaceRequest]:
-        rows = await self.db.aread(lambda view: list(view.prefix(PLACE_REQUESTS, team_id)))
+    async def list_requests(self, team_id: str) -> list[LocationRequest]:
+        rows = await self.db.aread(lambda view: list(view.prefix(LOCATION_REQUESTS, team_id)))
         return [
-            PlaceRequest(
+            LocationRequest(
                 team_id=key[0],
                 channel_id=key[1],
                 channel_type=row.get("channel_type"),
@@ -604,7 +608,7 @@ class ThreadStore:
 
     async def drop_request(self, team_id: str, channel_id: str) -> bool:
         return await self.db.awrite(
-            lambda txn: txn.delete(PLACE_REQUESTS, (team_id, channel_id)), SLACK.module_id, replicate=False
+            lambda txn: txn.delete(LOCATION_REQUESTS, (team_id, channel_id)), SLACK.module_id, replicate=False
         )
 
     async def put_pending(self, pending: Pending, *, ttl: timedelta) -> str:
@@ -740,9 +744,9 @@ class ThreadStore:
         def body(txn: WriteView) -> int:
             swept = 0
             stale = now_utc() - REQUEST_TTL
-            doomed_requests = [key for key, row in txn.prefix(PLACE_REQUESTS) if row["last_seen"] < stale]
+            doomed_requests = [key for key, row in txn.prefix(LOCATION_REQUESTS) if row["last_seen"] < stale]
             for key in doomed_requests:
-                txn.delete(PLACE_REQUESTS, key)
+                txn.delete(LOCATION_REQUESTS, key)
             swept += len(doomed_requests)
             for table, stamp in ((STOP_REQUESTS, "requested_at"), (ACTIVE_RUNS, "started_at")):
                 stale = [key for key, row in txn.prefix(table) if row[stamp] < cutoff]
@@ -765,8 +769,8 @@ def _pending_of(row: dict) -> Pending:
     return Pending(**{name: value for name, value in row.items() if name not in ("expires_at", "held")})
 
 
-def _place(key: tuple, row: dict) -> Place:
-    return Place(
+def _location(key: tuple, row: dict) -> Location:
+    return Location(
         team_id=key[0],
         channel_id=key[1],
         account_id=row["account_id"],
@@ -779,11 +783,12 @@ def _place(key: tuple, row: dict) -> Place:
         updated_at=row.get("updated_at"),
         enabled_via=row.get("enabled_via") or "operator",
         requested_by=row.get("requested_by"),
+        disabled=bool(row.get("disabled")),
     )
 
 
-def _claim(key: tuple, row: dict) -> PlaceClaim:
-    return PlaceClaim(
+def _claim(key: tuple, row: dict) -> LocationClaim:
+    return LocationClaim(
         team_id=key[0],
         channel_id=key[1],
         key=row["key"],
@@ -816,7 +821,7 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
 
 
 def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
-    """The extension's ``on_tenant_erase`` hook: every thread mapping and enabled place of one
+    """The extension's ``on_tenant_erase`` hook: every thread mapping and enabled location of one
     tenant — the threads reached through
     the tenant-led index *before* that index is swept — ``threads`` itself is keyed by Slack's names
     and a tenant-prefix delete on it would miss every row."""
@@ -825,18 +830,18 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
         if view.delete(THREADS, (index["team_id"], index["channel_id"], index["thread_ts"])):
             counts[THREADS.name] += 1
     counts[THREADS_BY_CONVERSATION.name] = view.delete_prefix(THREADS_BY_CONVERSATION, tenant_id)
-    # A place belongs to the tenant it was bound to; its row carries the tenant in its value, like a
-    # thread's, so it is found by scanning — bounded by the places one workspace enabled.
-    doomed = [key for key, row in view.prefix(PLACES) if row.get("tenant_id") == tenant_id]
+    # A location belongs to the tenant it was bound to; its row carries the tenant in its value, like a
+    # thread's, so it is found by scanning — bounded by the locations one workspace enabled.
+    doomed = [key for key, row in view.prefix(LOCATIONS) if row.get("tenant_id") == tenant_id]
     for key in doomed:
-        view.delete(PLACES, key)
-    counts[PLACES.name] = len(doomed)
+        view.delete(LOCATIONS, key)
+    counts[LOCATIONS.name] = len(doomed)
     shares = [key for key, row in view.prefix(PRIVATE_SHARES) if row.get("tenant_id") == tenant_id]
     for key in shares:
         view.delete(PRIVATE_SHARES, key)
     counts[PRIVATE_SHARES.name] = len(shares)
-    claims = [key for key, row in view.prefix(PLACE_CLAIMS) if row.get("tenant_id") == tenant_id]
+    claims = [key for key, row in view.prefix(LOCATION_CLAIMS) if row.get("tenant_id") == tenant_id]
     for key in claims:
-        view.delete(PLACE_CLAIMS, key)
-    counts[PLACE_CLAIMS.name] = len(claims)
+        view.delete(LOCATION_CLAIMS, key)
+    counts[LOCATION_CLAIMS.name] = len(claims)
     return counts

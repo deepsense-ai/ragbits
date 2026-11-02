@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { HistoryApiError, type ConversationShares, type HistoryClient, type SharePermission } from '@ragbits/agui'
-import { Icon } from '@ragbits/agui-react'
+import { Icon, useLeaving } from '@ragbits/agui-react'
 import type { ShareApiConfig, SuggestedUser } from './api'
 import { Avatar, relativeDay } from './people'
 import { EMAIL_RE, RecipientPicker } from './RecipientPicker'
@@ -606,12 +606,17 @@ export function ShareDialog(props: ShareDialogProps) {
     const [copied, setCopied] = useState(false)
     const [copyFailed, setCopyFailed] = useState(false)
 
+    // Focus goes back to the opener the moment the dialog closes, not when its exit ends.
+    const [opener] = useState(() => document.activeElement as HTMLElement | null)
+    const leaving = useLeaving()
     useEffect(() => {
-        const opener = document.activeElement as HTMLElement | null
+        if (leaving) return
         return () => opener?.focus?.()
-    }, [])
+    }, [opener, leaving])
 
     useEffect(() => {
+        // A dialog playing its exit is closed: its keys go to whatever is beneath it.
+        if (leaving) return
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 event.stopPropagation()
@@ -633,7 +638,7 @@ export function ShareDialog(props: ShareDialogProps) {
         }
         document.addEventListener('keydown', onKeyDown, true)
         return () => document.removeEventListener('keydown', onKeyDown, true)
-    }, [onClose])
+    }, [onClose, leaving])
 
     useEffect(() => {
         if (!copied) return
@@ -656,7 +661,7 @@ export function ShareDialog(props: ShareDialogProps) {
         <div
             // Anchored near the top rather than centred: the dialog grows and shrinks as people are
             // added and removed, and a centred one would jump under the pointer each time.
-            className="absolute inset-0 z-20 flex items-start justify-center overflow-y-auto bg-ink/30 p-4 sm:pt-[12vh]"
+            className="agui-scrim absolute inset-0 z-20 flex items-start justify-center overflow-y-auto bg-ink/30 p-4 sm:pt-[12vh]"
             onClick={(event) => {
                 if (event.target === event.currentTarget) onClose()
             }}
@@ -666,7 +671,7 @@ export function ShareDialog(props: ShareDialogProps) {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="w-full max-w-[560px] rounded-lg border border-line bg-paper shadow-lg"
+                className="agui-pop w-full max-w-[560px] rounded-lg border border-line bg-paper shadow-lg"
             >
                 <div className="flex items-start gap-3 px-5 pt-5">
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">

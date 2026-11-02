@@ -303,7 +303,7 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
     Ok(())
 }
 
-/// `ragbits list --remote`: what the launcher's own console sees (`GET /api/agents`), with the
+/// `ragbits status --remote`: what the launcher's own console sees (`GET /api/agents`), with the
 /// state the provider reports — no health probes from here, the projects are not on this machine.
 pub async fn list_remote(client: RemoteClient) -> Result<()> {
     let answer = client.get("/api/agents").await?;

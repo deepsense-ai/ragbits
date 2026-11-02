@@ -186,7 +186,7 @@ else:
 load_env()
 # The role an enabled Slack channel starts with (ADR 0197): offered in the console and mapped to no
 # scope — not even `ui:preview` below — so a channel reaches nothing gated until an operator says so.
-SLACK_PLACE_ROLE = "slack-place"
+SLACK_SERVICE_ACCOUNT_ROLE = "slack-location"
 SLACK = {
     name: configured(os.environ.get(name))
     for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "SLACK_TEAM_ID", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET")
@@ -200,7 +200,7 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
             # Channels and group DMs run as their own account once enabled in the console, bound to
             # this tenant (ADR 0197); unset, only 1:1 DMs are answered.
             tenant=configured(os.environ.get("SLACK_TENANT")),
-            place_role=SLACK_PLACE_ROLE,
+            service_account_role=SLACK_SERVICE_ACCOUNT_ROLE,
         )
     )
     if conns is None:
@@ -254,7 +254,7 @@ rb2.permissions.register(
         ("ui:preview", "See the widget's preview controls (usage, export, scheduled tasks, model choice)"),
     ],
     roles={role: ["ui:preview"] for role in declared_roles()},
-    role_names=[*declared_roles(), SLACK_PLACE_ROLE],
+    role_names=[*declared_roles(), SLACK_SERVICE_ACCOUNT_ROLE],
 )
 
 

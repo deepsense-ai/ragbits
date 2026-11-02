@@ -79,8 +79,8 @@ app.add_channel(
 # app's manifest (ADR 0182). A partial set of the three is refused at boot, naming what is missing.
 # The role a Slack channel starts with when an operator enables it (ADR 0197): this project's own
 # vocabulary, offered in the console's role list and mapped to no scope at all — an enabled channel
-# reaches nothing gated until an operator maps scopes to `slack-place` (or gives the channel more).
-SLACK_PLACE_ROLE = "slack-place"
+# reaches nothing gated until an operator maps scopes to `slack-location` (or gives the channel more).
+SLACK_SERVICE_ACCOUNT_ROLE = "slack-location"
 
 
 SLACK = {
@@ -97,8 +97,8 @@ app.add_channel(
         # The tenant the workspace's channels are bound to once an operator enables them in the
         # console (ADR 0197); unset, the bot answers 1:1 DMs only.
         tenant=configured(os.environ.get("SLACK_TENANT")),
-        place_role=SLACK_PLACE_ROLE,
-        # Opt-in: a channel the bot is mentioned in becomes a place with `slack-place` alone on its
+        service_account_role=SLACK_SERVICE_ACCOUNT_ROLE,
+        # Opt-in: a channel the bot is mentioned in becomes a location with `slack-location` alone on its
         # first mention (ADR 0207). Needs SLACK_TENANT; off unless SLACK_AUTO_ENABLE_CHANNELS is
         # exactly true/1/yes/on.
         auto_enable_channels=env_flag("SLACK_AUTO_ENABLE_CHANNELS"),
@@ -118,7 +118,7 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     declare_slack_link(
         slack_conns, client_id=SLACK["SLACK_CLIENT_ID"] or "", client_secret=SLACK["SLACK_CLIENT_SECRET"] or ""
     )
-    rb2.permissions.register(app, scopes=[*slack_conns.scopes()], role_names=[SLACK_PLACE_ROLE])
+    rb2.permissions.register(app, scopes=[*slack_conns.scopes()], role_names=[SLACK_SERVICE_ACCOUNT_ROLE])
 
 
 def _print_invitation_link() -> None:

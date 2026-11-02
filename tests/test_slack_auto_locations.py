@@ -1,12 +1,12 @@
-"""[ADR 0207] Automatic places: with ``auto_enable_channels`` on, the first message addressed to the bot
-in a public or private channel that is no place yet creates it — once, with the default place role
+"""[ADR 0207] Automatic locations: with ``auto_enable_channels`` on, the first message addressed to the bot
+in a public or private channel that is no location yet creates it — once, with the default location role
 alone — and is answered as it in the same turn; nothing an operator decided is ever changed by it.
 
-Driven through the real rb2-auth directory (``create_place_if_absent`` beside the manual
-``provision_place``), the real Slack store and rb2-permissions, with a fake Slack whose
+Driven through the real rb2-auth directory (``create_location_if_absent`` beside the manual
+``provision_location``), the real Slack store and rb2-permissions, with a fake Slack whose
 ``conversations.info`` answers what each test needs. Pinned: one account under concurrent messages
-and a manual enable racing the policy; a disabled place, a place whose account an operator made and a
-place removed from the directory stay exactly as they are; the policy never runs for a group DM, a DM,
+and a manual enable racing the policy; a disabled location, a location whose account an operator made and a
+location removed from the directory stay exactly as they are; the policy never runs for a group DM, a DM,
 a Slack Connect channel, a conversation Slack does not describe, or another workspace; a missing read
 scope is said in the thread; a retry after a partial creation adopts the account it made and nothing
 else; a contributor without the create-only capability keeps every manual operation.
@@ -21,14 +21,14 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from rb2.core.identity import PlaceCreation
+from rb2.core.identity import LocationCreation
 from rb2.core.runtime import AgentRuntime
 from rb2.slack import SlackSettings, slack
 from rb2.slack.handler import DISABLED, MISSING_SLACK_SCOPE, NOT_ENABLED
-from rb2.slack.places import AUTO_ACTOR, PLACE_PROVIDER, place_subject
+from rb2.slack.locations import AUTO_ACTOR, LOCATION_PROVIDER, location_subject
 
 from tests.test_slack_handler import RecordingSlack
-from tests.test_slack_places import (  # noqa: F401 — the shared world fixture
+from tests.test_slack_locations import (  # noqa: F401 — the shared world fixture
     ROOM_ROLE,
     _act,
     _admin,
@@ -79,7 +79,7 @@ def auto(world):  # noqa: F811 — the imported fixture, extended
 
 
 async def _account(state, channel: str):
-    return await state["runtime"].place_account(PLACE_PROVIDER, place_subject(state["team"], channel))
+    return await state["runtime"].location_account(LOCATION_PROVIDER, location_subject(state["team"], channel))
 
 
 # --- the policy ---------------------------------------------------------------------------------------
@@ -89,25 +89,25 @@ async def test_off_by_default_nothing_is_created(world):  # noqa: F811
     channel = _channel(world, "OFF")
     world["slack"] = AutoSlack()
     await _handle(world, _msg(world, "UBOB", "hello", channel=channel, ts="1.0"))
-    assert _said(world) == [NOT_ENABLED.format(place="this channel")] and world["agent"].turns == []
+    assert _said(world) == [NOT_ENABLED.format(location="this channel")] and world["agent"].turns == []
     assert await _account(world, channel) is None and world["slack"].web.asked == []
 
 
-async def test_the_first_mention_creates_the_place_once_and_runs_the_same_turn(auto):
+async def test_the_first_mention_creates_the_location_once_and_runs_the_same_turn(auto):
     channel = _channel(auto, "NEW")
     await _handle(auto, _msg(auto, "UBOB", "plan the offsite", channel=channel, ts="1.0", kind=None))
 
     (turn,) = auto["agent"].turns
     account = await _account(auto, channel)
     assert account is not None and not account.disabled and account.roles == (ROOM_ROLE,)
-    assert turn["principal"].is_place and turn["principal"].user_id == account.user_id
+    assert turn["principal"].is_service_account and turn["principal"].user_id == account.user_id
     assert turn["user"].roles == [ROOM_ROLE] and turn["user"].scopes == ["reports:read"]
     assert turn["mail"] is None  # the default role only: no connection, nobody's credential
 
-    place = await auto["store"].get_place(auto["team"], channel)
-    assert (place.enabled_via, place.enabled_by, place.requested_by) == ("auto", AUTO_ACTOR, "UBOB")
-    assert place.name == channel.lower() and place.channel_type == "channel"
-    (listed,) = [p for p in await _admin(auto).places() if p.id == channel]
+    location = await auto["store"].get_location(auto["team"], channel)
+    assert (location.enabled_via, location.enabled_by, location.requested_by) == ("auto", AUTO_ACTOR, "UBOB")
+    assert location.name == channel.lower() and location.channel_type == "channel"
+    (listed,) = [p for p in await _admin(auto).locations() if p.id == channel]
     assert listed.status == "enabled" and listed.connections == ()
     assert not any(binding["bound"] for binding in listed.bindings)  # no automatic binding
     facts = {fact.label: fact for fact in listed.facts}
@@ -115,7 +115,7 @@ async def test_the_first_mention_creates_the_place_once_and_runs_the_same_turn(a
 
     await _handle(auto, _msg(auto, "UCAROL", "and the hotel?", channel=channel, ts="2.0"))
     assert len(auto["agent"].turns) == 2 and auto["agent"].turns[1]["principal"].user_id == account.user_id
-    assert auto["slack"].web.asked == [channel]  # a place with a row is never looked up again
+    assert auto["slack"].web.asked == [channel]  # a location with a row is never looked up again
 
 
 async def test_simultaneous_first_messages_create_one_account_and_both_run(auto):
@@ -126,7 +126,7 @@ async def test_simultaneous_first_messages_create_one_account_and_both_run(auto)
     account = await _account(auto, channel)
     assert {turn["principal"].user_id for turn in auto["agent"].turns} == {account.user_id}
     assert len(auto["agent"].turns) == 4
-    assert [p.channel_id for p in await auto["store"].list_places(auto["team"])].count(channel) == 1
+    assert [p.channel_id for p in await auto["store"].list_locations(auto["team"])].count(channel) == 1
 
 
 async def test_a_manual_enable_racing_the_policy_leaves_one_account(auto):
@@ -136,13 +136,37 @@ async def test_a_manual_enable_racing_the_policy_leaves_one_account(auto):
         _act(auto, "enable", channel, channel_type="channel", name="mix"),
     )
     account = await _account(auto, channel)
-    place = await auto["store"].get_place(auto["team"], channel)
-    assert place.account_id == account.user_id and not account.disabled
+    location = await auto["store"].get_location(auto["team"], channel)
+    assert location.account_id == account.user_id and not account.disabled
     await _handle(auto, _msg(auto, "UBOB", "again", channel=channel, ts="2.0"))
     assert auto["agent"].turns[-1]["principal"].user_id == account.user_id
 
 
-async def test_a_disabled_place_is_never_re_enabled_or_reset(auto):
+async def test_the_policy_asks_the_factory_for_each_new_location_and_keeps_them_apart(auto):
+    auto["settings"] = replace(
+        auto["settings"], default_service_account=lambda location: f"auto-{location.channel_id.lower()}"
+    )
+    one, two = _channel(auto, "FA"), _channel(auto, "FB")
+    await _handle(auto, _msg(auto, "UBOB", "hi", channel=one, ts="1.0"))
+    await _handle(auto, _msg(auto, "UBOB", "hi", channel=two, ts="2.0"))
+
+    first, second = auto["agent"].turns
+    assert first["principal"].user_id != second["principal"].user_id
+    assert (await _account(auto, one)).name == f"auto-{one.lower()}"
+
+
+async def test_a_factory_that_fails_leaves_the_channel_off_and_the_next_message_may_retry(auto):
+    channel = _channel(auto, "FBAD")
+    auto["settings"] = replace(auto["settings"], default_service_account=lambda location: 1 / 0)
+    await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
+    assert await auto["store"].get_location(auto["team"], channel) is None and auto["agent"].turns == []
+
+    auto["settings"] = replace(auto["settings"], default_service_account="slack")
+    await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="2.0"))
+    assert len(auto["agent"].turns) == 1
+
+
+async def test_a_disabled_location_is_never_re_enabled_or_reset(auto):
     channel = _channel(auto, "DIS")
     await _enable(auto, channel)
     await _act(auto, "set_access", channel, roles=["mailer"])
@@ -150,24 +174,26 @@ async def test_a_disabled_place_is_never_re_enabled_or_reset(auto):
 
     await asyncio.gather(*(_handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts=f"{i}.0")) for i in range(3)))
     account = await _account(auto, channel)
-    assert account.disabled and account.roles == ("mailer",) and auto["agent"].turns == []
+    location = await auto["store"].get_location(auto["team"], channel)
+    assert location.disabled and account.roles == ("mailer",) and auto["agent"].turns == []
     assert auto["slack"].web.asked == []  # the row ends the policy before Slack is even asked
 
 
-async def test_an_auto_created_place_keeps_what_an_operator_changed(auto):
+async def test_an_auto_created_location_keeps_what_an_operator_changed(auto):
     channel = _channel(auto, "KEEP")
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
     await _act(auto, "set_access", channel, roles=["mailer"], direct_scopes=["reports:read"])
     await _act(auto, "disable", channel)
     await _handle(auto, _msg(auto, "UBOB", "hi again", channel=channel, ts="2.0"))
     account = await _account(auto, channel)
-    assert account.disabled and account.roles == ("mailer",) and len(auto["agent"].turns) == 1
+    location = await auto["store"].get_location(auto["team"], channel)
+    assert location.disabled and account.roles == ("mailer",) and len(auto["agent"].turns) == 1
 
-    await _enable(auto, channel)  # the operator's re-enable restores what it held
+    await _act(auto, "enable", channel, channel_type="channel")  # the operator's re-enable restores what it held
     await _handle(auto, _msg(auto, "UBOB", "third", channel=channel, ts="3.0"))
     assert auto["agent"].turns[-1]["user"].roles == ["mailer"]
 
-    # Switching the policy off changes no place it made.
+    # Switching the policy off changes no location it made.
     auto["settings"] = replace(auto["settings"], auto_enable_channels=False)
     await _handle(auto, _msg(auto, "UBOB", "fourth", channel=channel, ts="4.0"))
     assert len(auto["agent"].turns) == 3
@@ -177,24 +203,22 @@ async def test_an_account_the_policy_did_not_make_is_left_alone(auto):
     channel = _channel(auto, "PRE")
     # An operator's account with no row here (a crash between provisioning and the row, or a tenant's
     # rows erased): roles of its own, and disabled. The policy must neither adopt nor change it.
-    await auto["runtime"].provision_place(
-        provider=PLACE_PROVIDER,
-        subject=place_subject(auto["team"], channel),
+    await auto["runtime"].provision_location(
+        provider=LOCATION_PROVIDER,
+        subject=location_subject(auto["team"], channel),
         tenant_key=auto["tenant"],
-        name="pre",
+        service_account="pre",
         roles=["mailer"],
     )
-    await auto["runtime"].update_place(
-        provider=PLACE_PROVIDER, subject=place_subject(auto["team"], channel), disabled=True
-    )
+    await auto["runtime"].update_service_account(tenant_key=auto["tenant"], name="pre", disabled=True)
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
     account = await _account(auto, channel)
     assert account.disabled and account.roles == ("mailer",) and auto["agent"].turns == []
-    assert await auto["store"].get_place(auto["team"], channel) is None
-    assert _said(auto) == [NOT_ENABLED.format(place="this channel")]
+    assert await auto["store"].get_location(auto["team"], channel) is None
+    assert _said(auto) == [NOT_ENABLED.format(location="this channel")]
 
 
-async def test_a_place_removed_from_the_directory_is_not_recreated(auto):
+async def test_a_location_removed_from_the_directory_is_not_recreated(auto):
     channel = _channel(auto, "GONE")
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
     account = await _account(auto, channel)
@@ -206,29 +230,29 @@ async def test_a_place_removed_from_the_directory_is_not_recreated(auto):
 async def test_a_retry_after_a_partial_creation_adopts_its_own_account(auto):
     channel = _channel(auto, "PART")
     store, runtime = auto["store"], auto["runtime"]
-    claim = await store.claim_place(
+    claim = await store.claim_location(
         auto["team"], channel, tenant_id=auto["tenant"], channel_type="channel", name="part", requested_by="UBOB"
     )
-    made = await runtime.create_place_if_absent(
-        provider=PLACE_PROVIDER,
-        subject=place_subject(auto["team"], channel),
+    made = await runtime.create_location_if_absent(
+        provider=LOCATION_PROVIDER,
+        subject=location_subject(auto["team"], channel),
         tenant_key=auto["tenant"],
-        name="part",
+        service_account="part",
         roles=[ROOM_ROLE],
         creation_key=claim.key,
     )
     assert made.created
     # ... and the process died before the row. The redelivered message finishes the job.
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
-    place = await store.get_place(auto["team"], channel)
-    assert place.account_id == made.account.user_id and len(auto["agent"].turns) == 1
+    location = await store.get_location(auto["team"], channel)
+    assert location.account_id == made.account.user_id and len(auto["agent"].turns) == 1
 
     # The same key against a different account, or a different key against this one, adopts nothing.
-    again = await runtime.create_place_if_absent(
-        provider=PLACE_PROVIDER,
-        subject=place_subject(auto["team"], channel),
+    again = await runtime.create_location_if_absent(
+        provider=LOCATION_PROVIDER,
+        subject=location_subject(auto["team"], channel),
         tenant_key=auto["tenant"],
-        name="other",
+        service_account="other",
         roles=["mailer"],
         creation_key="a-different-key",
     )
@@ -239,48 +263,47 @@ async def test_a_claim_left_under_another_tenant_is_given_up_never_adopted(auto)
     channel = _channel(auto, "MOVE")
     store, runtime = auto["store"], auto["runtime"]
     old_tenant = f"old-{auto['tenant']}"
-    claim = await store.claim_place(
+    claim = await store.claim_location(
         auto["team"], channel, tenant_id=old_tenant, channel_type="channel", name="move", requested_by="UBOB"
     )
-    await runtime.create_place_if_absent(
-        provider=PLACE_PROVIDER,
-        subject=place_subject(auto["team"], channel),
+    await runtime.create_location_if_absent(
+        provider=LOCATION_PROVIDER,
+        subject=location_subject(auto["team"], channel),
         tenant_key=old_tenant,
-        name="move",
+        service_account="move",
         roles=[ROOM_ROLE],
         creation_key=claim.key,
     )
-    # The deployment now trusts another tenant; the half-made place of the old one is not carried on.
+    # The deployment now trusts another tenant; the half-made location of the old one is not carried on.
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
-    assert await store.get_place(auto["team"], channel) is None and auto["agent"].turns == []
-    assert _said(auto) == [NOT_ENABLED.format(place="this channel")]
+    assert await store.get_location(auto["team"], channel) is None and auto["agent"].turns == []
+    assert _said(auto) == [NOT_ENABLED.format(location="this channel")]
     # Nor on the next message: the orphan stays in its tenant, unadopted, for an operator.
     await _handle(auto, _msg(auto, "UBOB", "again", channel=channel, ts="2.0"))
-    assert await store.get_place(auto["team"], channel) is None and auto["agent"].turns == []
+    assert await store.get_location(auto["team"], channel) is None and auto["agent"].turns == []
     assert (await _account(auto, channel)).tenant_key == old_tenant
 
 
 async def test_an_operator_change_between_creation_and_the_row_is_kept(auto, monkeypatch):
     """Paused after the account exists and before its row: an operator disables the account and
-    changes its roles (the project's Users page reaches a place's account too). The row is written,
-    the place resolves as disabled, and nothing the policy does re-enables or re-roles it."""
+    changes its roles (the project's Users page reaches a location's account too). The row is written,
+    the location resolves as disabled, and nothing the policy does re-enables or re-roles it."""
     channel = _channel(auto, "PAUSE")
     store, runtime = auto["store"], auto["runtime"]
-    real = store.complete_place
-    subject = place_subject(auto["team"], channel)
+    real = store.complete_location
 
     async def operator_first(claim, **kwargs):
         account = await _account(auto, channel)
         assert account is not None and not account.disabled  # created, not yet recorded
-        await runtime.update_place(provider=PLACE_PROVIDER, subject=subject, disabled=True, roles=["mailer"])
+        await runtime.update_service_account(tenant_key=auto["tenant"], name="slack", disabled=True, roles=["mailer"])
         return await real(claim, **kwargs)
 
-    monkeypatch.setattr(store, "complete_place", operator_first)
+    monkeypatch.setattr(store, "complete_location", operator_first)
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
     account = await _account(auto, channel)
     assert account.disabled and account.roles == ("mailer",) and auto["agent"].turns == []
-    assert _said(auto) == [DISABLED.format(place=f"#{channel.lower()}")]
-    monkeypatch.setattr(store, "complete_place", real)
+    assert _said(auto) == [DISABLED.format(location=f"#{channel.lower()}")]
+    monkeypatch.setattr(store, "complete_location", real)
     await _handle(auto, _msg(auto, "UBOB", "again", channel=channel, ts="2.0"))
     account = await _account(auto, channel)
     assert account.disabled and account.roles == ("mailer",) and auto["agent"].turns == []
@@ -289,17 +312,17 @@ async def test_an_operator_change_between_creation_and_the_row_is_kept(auto, mon
 async def test_a_manual_enable_between_creation_and_the_row_wins(auto, monkeypatch):
     channel = _channel(auto, "WIN")
     store = auto["store"]
-    real = store.complete_place
+    real = store.complete_location
 
     async def operator_first(claim, **kwargs):
         await _act(auto, "enable", channel, channel_type="channel", name="by-hand")
         await _act(auto, "set_access", channel, roles=["mailer"])
         return await real(claim, **kwargs)
 
-    monkeypatch.setattr(store, "complete_place", operator_first)
+    monkeypatch.setattr(store, "complete_location", operator_first)
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
-    place = await store.get_place(auto["team"], channel)
-    assert place.enabled_via == "operator" and place.name == "by-hand"
+    location = await store.get_location(auto["team"], channel)
+    assert location.enabled_via == "operator" and location.name == "by-hand"
     (turn,) = auto["agent"].turns
     assert turn["user"].roles == ["mailer"]  # the operator's roles, never reset to the default
 
@@ -307,15 +330,15 @@ async def test_a_manual_enable_between_creation_and_the_row_wins(auto, monkeypat
 async def test_an_inconsistent_creation_writes_no_row(auto, monkeypatch):
     channel = _channel(auto, "ODD")
     runtime = auto["runtime"]
-    real = runtime.create_place_if_absent
+    real = runtime.create_location_if_absent
 
     async def disabled_answer(**kwargs):
         made = await real(**kwargs)
         return replace(made, account=replace(made.account, disabled=True))
 
-    monkeypatch.setattr(runtime, "create_place_if_absent", disabled_answer)
+    monkeypatch.setattr(runtime, "create_location_if_absent", disabled_answer)
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
-    assert await auto["store"].get_place(auto["team"], channel) is None and auto["agent"].turns == []
+    assert await auto["store"].get_location(auto["team"], channel) is None and auto["agent"].turns == []
 
 
 @pytest.mark.parametrize(
@@ -332,8 +355,8 @@ async def test_only_a_plain_channel_or_private_channel_is_created(auto, flags):
     auto["slack"].web.answers[channel] = flags
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0", kind=None))
     assert await _account(auto, channel) is None and auto["agent"].turns == []
-    assert _said(auto) == [NOT_ENABLED.format(place="this channel")]
-    (listed,) = [p for p in await _admin(auto).places() if p.id == channel]
+    assert _said(auto) == [NOT_ENABLED.format(location="this channel")]
+    (listed,) = [p for p in await _admin(auto).locations() if p.id == channel]
     assert listed.status == "requested"
 
 
@@ -341,7 +364,7 @@ async def test_a_private_channel_is_created(auto):
     channel = _channel(auto, "PRIV")
     auto["slack"].web.answers[channel] = {"is_channel": False, "is_group": True, "is_private": True, "name": "exec"}
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0", kind="group"))
-    assert (await auto["store"].get_place(auto["team"], channel)).channel_type == "group"
+    assert (await auto["store"].get_location(auto["team"], channel)).channel_type == "group"
     assert len(auto["agent"].turns) == 1
 
 
@@ -359,7 +382,7 @@ async def test_a_missing_read_scope_is_said_and_noted(auto):
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0", kind=None))
     assert _said(auto) == [MISSING_SLACK_SCOPE.format(scope="channels:read")]
     assert "ragbits operator" in _said(auto)[0] and await _account(auto, channel) is None
-    (listed,) = [p for p in await _admin(auto).places() if p.id == channel]
+    (listed,) = [p for p in await _admin(auto).locations() if p.id == channel]
     assert listed.status == "requested"
 
 
@@ -367,7 +390,7 @@ async def test_a_failed_lookup_is_not_a_channel(auto):
     channel = _channel(auto, "ERR")
     auto["slack"].web.answers[channel] = _ApiError({"ok": False, "error": "channel_not_found"})
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
-    assert await _account(auto, channel) is None and _said(auto) == [NOT_ENABLED.format(place="this channel")]
+    assert await _account(auto, channel) is None and _said(auto) == [NOT_ENABLED.format(location="this channel")]
 
 
 # --- configuration ------------------------------------------------------------------------------------
@@ -376,11 +399,11 @@ async def test_a_failed_lookup_is_not_a_channel(auto):
 def test_the_policy_needs_a_tenant_and_a_default_role():
     base = {"signing_secret": "s", "bot_token": "xoxb", "team_id": "T1"}
     with pytest.raises(ValueError, match="tenant"):
-        SlackSettings(**base, place_role="slack-place", auto_enable_channels=True)
-    with pytest.raises(ValueError, match="place_role"):
+        SlackSettings(**base, service_account_role="slack-location", auto_enable_channels=True)
+    with pytest.raises(ValueError, match="service_account_role"):
         SlackSettings(**base, tenant="corp", auto_enable_channels=True)
     with pytest.raises(ValueError, match="True or False"):
-        SlackSettings(**base, tenant="corp", place_role="r", auto_enable_channels="yes")  # type: ignore[arg-type]
+        SlackSettings(**base, tenant="corp", service_account_role="r", auto_enable_channels="yes")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="credentials"):
         slack(auto_enable_channels=True)
     assert SlackSettings(**base).auto_enable_channels is False
@@ -418,8 +441,8 @@ def test_a_misspelt_flag_refuses_the_boot(monkeypatch, raw):
 
 
 class ManualOnly:
-    """An identity contributor that keeps places the PR-before way: the full ``PlaceAccounts`` surface
-    and resolution, and no ``create_place_if_absent`` — a third party's, written before ADR 0207."""
+    """An identity contributor that keeps locations the PR-before way: the full ``ServiceAccounts`` surface
+    and resolution, and no ``create_location_if_absent`` — a third party's, written before ADR 0207."""
 
     def __init__(self, inner) -> None:
         self._inner = inner
@@ -433,31 +456,34 @@ class ManualOnly:
     async def unlink(self, **kwargs):
         return await self._inner.unlink(**kwargs)
 
-    async def provision_place(self, **kwargs):
-        return await self._inner.provision_place(**kwargs)
+    async def provision_location(self, **kwargs):
+        return await self._inner.provision_location(**kwargs)
 
-    async def update_place(self, **kwargs):
-        return await self._inner.update_place(**kwargs)
+    async def update_service_account(self, **kwargs):
+        return await self._inner.update_service_account(**kwargs)
 
-    async def place(self, provider, subject):
-        return await self._inner.place(provider, subject)
+    async def location(self, provider, subject):
+        return await self._inner.location(provider, subject)
+
+    async def service_accounts(self, tenant_key):
+        return await self._inner.service_accounts(tenant_key)
 
 
-async def test_a_contributor_without_create_only_keeps_manual_places_and_refuses_the_policy(auto):
+async def test_a_contributor_without_create_only_keeps_manual_locations_and_refuses_the_policy(auto):
     runtime = auto["runtime"]
     manual = ManualOnly(runtime.linked_identities[0])
-    assert not isinstance(manual, PlaceCreation)
+    assert not isinstance(manual, LocationCreation)
     auto["runtime"] = AgentRuntime(
         db=runtime.db, adapters=runtime.adapters, extensions=runtime.extensions, linked_identities=[manual]
     )
-    assert not auto["runtime"].creates_places
+    assert not auto["runtime"].creates_locations
     fresh = _channel(auto, "NOPE")
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=fresh, ts="1.0"))
-    assert await _account(auto, fresh) is None and _said(auto) == [NOT_ENABLED.format(place="this channel")]
+    assert await _account(auto, fresh) is None and _said(auto) == [NOT_ENABLED.format(location="this channel")]
 
-    manual_place = _channel(auto, "MAN")
-    await _enable(auto, manual_place)  # provision_place, as before
-    await _act(auto, "disable", manual_place)
-    await _enable(auto, manual_place)
-    await _handle(auto, _msg(auto, "UBOB", "hi", channel=manual_place, ts="2.0"))
-    assert len(auto["agent"].turns) == 1 and auto["agent"].turns[0]["principal"].is_place
+    manual_location = _channel(auto, "MAN")
+    await _enable(auto, manual_location)  # provision_location, as before
+    await _act(auto, "disable", manual_location)
+    await _enable(auto, manual_location)
+    await _handle(auto, _msg(auto, "UBOB", "hi", channel=manual_location, ts="2.0"))
+    assert len(auto["agent"].turns) == 1 and auto["agent"].turns[0]["principal"].is_service_account

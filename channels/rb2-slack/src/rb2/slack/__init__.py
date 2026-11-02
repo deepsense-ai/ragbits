@@ -58,15 +58,15 @@ from rb2.core.channel import (
     ChannelFact,
     ChannelFile,
     ChannelLink,
-    PlacePage,
-    PlaceReads,
+    LocationPage,
+    LocationReads,
 )
 from rb2.core.config import max_request_bytes
 from rb2.core.extension import Extension
 from rb2.core.runtime import AgentRuntime
 from starlette.background import BackgroundTask
 
-from . import place_reads
+from . import location_reads
 from .account_link import (
     CONNECTION_ID,
     DEFAULT_USER_SCOPES,
@@ -79,7 +79,7 @@ from .account_link import (
     slack_subject,
 )
 from .admin import ACTIONS as ADMIN_ACTIONS
-from .admin import PlaceAdministration
+from .admin import LocationAdministration
 from .chunks import (
     MAX_SUGGESTED_PROMPTS,
     BlocksChunk,
@@ -100,7 +100,15 @@ from .client import (
     SlackClient,
     StreamNotOpen,
 )
-from .config import DEFAULT_LONG_ANSWER_CHARS, SlackSettings, connections_callback_url, project_url, validate_public_url
+from .config import (
+    DEFAULT_LONG_ANSWER_CHARS,
+    DefaultServiceAccount,
+    NewLocation,
+    SlackSettings,
+    connections_callback_url,
+    project_url,
+    validate_public_url,
+)
 from .events import (
     HomeTabOpened,
     InboundMessage,
@@ -254,16 +262,16 @@ class SlackChannel:
         # would read as a channel that stopped.
         start = self.start if self.settings is not None else None
         reads = (
-            PlaceReads(
-                conversations=self._place_conversations,
-                memory=self._place_memory,
-                forget_memory=self._forget_place_memory,
+            LocationReads(
+                conversations=self._location_conversations,
+                memory=self._location_memory,
+                forget_memory=self._forget_location_memory,
             )
             if self.settings is not None
             else None
         )
         return Channel(
-            mount=self.mount, start=start, describe=self.describe, administer=self.administer, place_reads=reads
+            mount=self.mount, start=start, describe=self.describe, administer=self.administer, location_reads=reads
         )
 
     def extension(self) -> Extension:
@@ -303,7 +311,7 @@ class SlackChannel:
         link declared on the connection catalog — the only way a person can link, so a server with
         none is worth a line. The link's connection scope becomes the gate every *person's* message —
         a 1:1 DM, a private follow-up — is held to (ADR 0143): one administrator grant opens both. A
-        place's message is the place's and needs no link (ADR 0197). A channel waiting for its Slack
+        location's message is the location's and needs no link (ADR 0197). A channel waiting for its Slack
         app mounts nothing."""
         if self.settings is None:
             logger.info("Slack channel added without its Slack app — serving nothing until it is configured")
@@ -492,7 +500,7 @@ class SlackChannel:
         if not links:
             problems.append(
                 "No account link is declared, so nobody can link a Slack account: direct messages are not "
-                "answered, while enabled channels still answer with their own place access — declare it with "
+                "answered, while enabled channels still answer with their own location access — declare it with "
                 "rb2.slack.declare_connection."
             )
         if not events_url(self.public_url).startswith("https://"):
@@ -531,11 +539,11 @@ class SlackChannel:
                 "OAuth redirect URL", connections_callback_url(self.public_url), "OAuth & Permissions → Redirect URLs."
             ),
         )
-        places: list = []
+        locations: list = []
         options: dict[str, list[str]] = {}
         if settings is not None and runtime.is_open:
-            administration = PlaceAdministration(runtime, ThreadStore(runtime.db), settings, None)
-            places = await administration.places()
+            administration = LocationAdministration(runtime, ThreadStore(runtime.db), settings, None)
+            locations = await administration.locations()
             options = {"connections": administration.connection_ids()}
             if settings.tenant is None:
                 problems.append(
@@ -543,31 +551,41 @@ class SlackChannel:
                 )
         facts.append(
             ChannelFact(
-                "Places bound to",
+                "Locations bound to",
                 settings.tenant if settings else None,
-                "The tenant every enabled channel's own account belongs to.",
+                "The tenant every enabled channel's service account belongs to.",
             )
         )
         facts.append(
             ChannelFact(
-                "Default place role", settings.place_role if settings else None, "What a new place starts with."
+                "Default service account",
+                _default_account_label(settings) if settings else None,
+                "Where a location goes when nobody names an account. Locations on one account share its memory, "
+                "conversations and connections.",
+            )
+        )
+        facts.append(
+            ChannelFact(
+                "New service account role",
+                settings.service_account_role if settings else None,
+                "What a newly created service account starts with.",
             )
         )
         auto = settings is not None and settings.auto_enable_channels
         facts.append(
             ChannelFact(
-                "Automatic places",
+                "Automatic locations",
                 (
-                    f"on — a public or private channel becomes a place on its first mention, with {settings.place_role}"
+                    f"on — a public or private channel joins {_default_account_label(settings)} on its first mention"
                     if auto and settings is not None
-                    else "off — an operator enables each place"
+                    else "off — an operator enables each location"
                 )
                 if settings is not None
                 else None,
-                "Group DMs are always enabled by an operator; switching this off changes no existing place.",
+                "Group DMs are always enabled by an operator; switching this off changes no existing location.",
             )
         )
-        deliveries = ["the console's Requested places"]
+        deliveries = ["the console's Requested locations"]
         if self.operator_channel:
             deliveries.append(f"the Slack channel {self.operator_channel}")
         if self.notify_operators is not None:
@@ -576,18 +594,18 @@ class SlackChannel:
             ChannelFact(
                 "Operator requests",
                 ", ".join(deliveries) if settings is not None else None,
-                "Where Ask an operator is delivered; whoever asked gets a DM once the place is enabled.",
+                "Where Ask an operator is delivered; whoever asked gets a DM once the location is enabled.",
             )
         )
-        if auto and runtime.is_open and not runtime.creates_places:
+        if auto and runtime.is_open and not runtime.creates_locations:
             problems.append(
-                "Automatic places are on, but the identity extension cannot create a place without changing an "
-                "existing one — no place is created automatically; enable them here."
+                "Automatic locations are on, but the identity extension cannot create a location without changing an "
+                "existing one — no location is created automatically; enable them here."
             )
         return ChannelDescription(
             title="Slack",
             summary="A project's agent in Slack: mentions, DMs and threads, each thread one conversation.",
-            places=tuple(places),
+            locations=tuple(locations),
             actions=ADMIN_ACTIONS if settings is not None else (),
             options=options,
             facts=tuple(facts),
@@ -617,24 +635,24 @@ class SlackChannel:
         )
 
     async def administer(self, runtime: AgentRuntime, action: ChannelAction) -> dict:
-        """An operator's change to which places the agent answers in, relayed by the console
+        """An operator's change to which locations the agent answers in, relayed by the console
         (ADR 0198, ``admin.py``). A channel with no Slack app has nothing to administer."""
         if self.settings is None:
             raise ChannelActionRefused("No Slack app is configured yet.")
         self._bind_tokens(runtime)
-        administration = PlaceAdministration(runtime, ThreadStore(runtime.db), self.settings, self._client_for())
+        administration = LocationAdministration(runtime, ThreadStore(runtime.db), self.settings, self._client_for())
         return dict(await administration.act(action))
 
-    # --- the console's place reads (ADR 0209) ----------------------------------------------------
+    # --- the console's location reads (ADR 0209) ----------------------------------------------------
 
-    async def _place_conversations(self, runtime: AgentRuntime, place: str, page: PlacePage) -> dict:
-        return await place_reads.conversations(runtime, self._live, place, page)
+    async def _location_conversations(self, runtime: AgentRuntime, location: str, page: LocationPage) -> dict:
+        return await location_reads.conversations(runtime, self._live, location, page)
 
-    async def _place_memory(self, runtime: AgentRuntime, place: str, page: PlacePage) -> dict:
-        return await place_reads.memory(runtime, self._live, place, page)
+    async def _location_memory(self, runtime: AgentRuntime, location: str, page: LocationPage) -> dict:
+        return await location_reads.memory(runtime, self._live, location, page)
 
-    async def _forget_place_memory(self, runtime: AgentRuntime, place: str, memory_id: str, by: str) -> dict:
-        return await place_reads.forget_memory(runtime, self._live, place, memory_id, by)
+    async def _forget_location_memory(self, runtime: AgentRuntime, location: str, memory_id: str, by: str) -> dict:
+        return await location_reads.forget_memory(runtime, self._live, location, memory_id, by)
 
     async def drain(self, *, grace_s: float = DRAIN_GRACE_S) -> None:
         """Wait for in-flight handlers up to ``grace_s``, then cancel what is left."""
@@ -776,7 +794,7 @@ class SlackChannel:
     async def _ask_privately(self, runtime: AgentRuntime, client: SlackClient, payload: dict, action: dict) -> None:
         """The asker took their question private (ADR 0214): checked and set up by the handler, then run
         as the DM thread's own active turn — the person's Stop there stops it; nothing of it touches the
-        place's thread."""
+        location's thread."""
         handler = self._message_handler()
         store = ThreadStore(runtime.db)
         prepared = await handler.prepare_private(runtime, store, client, self._live, payload, action)
@@ -800,7 +818,7 @@ class SlackChannel:
             await respond(client, response_url, ASK_EXPIRED, replace_original=False)
             return
         team, channel_id = target
-        # The click must come from the very place the button names, by someone Slack says is in it.
+        # The click must come from the very location the button names, by someone Slack says is in it.
         clicked = (payload.get("channel") or {}).get("id") or (payload.get("container") or {}).get("channel_id")
         if clicked != channel_id:
             await respond(client, response_url, ASK_EXPIRED, replace_original=False)
@@ -810,7 +828,7 @@ class SlackChannel:
             await respond(client, response_url, ASK_NOT_MEMBER, replace_original=False)
             return
         store = ThreadStore(runtime.db)
-        if await store.get_place(team, channel_id) is not None:
+        if await store.get_location(team, channel_id) is not None:
             await respond(
                 client,
                 response_url,
@@ -830,7 +848,7 @@ class SlackChannel:
             channel_type=channel_type,
             asks=registered.asks,
             asked_by=user,
-            console_hint="Console → Channels → Slack → Places → Requested",
+            console_hint="Console → Channels → Slack → Locations → Requested",
         )
         if self.operator_channel:
             try:
@@ -1005,24 +1023,24 @@ class SlackChannel:
         written by this channel, so it wins over what the payload says — read without claiming it (the
         handler still claims it, once, as the asker); the payload's own container only where there is
         no row to read. Whether the thread is shared comes from the same row."""
-        place: tuple[ThreadKey, SlackUser] | None = None
+        location: tuple[ThreadKey, SlackUser] | None = None
         shared: bool | None = None
         clicker_id = clicker(payload)
         if token and clicker_id:
             offered = await ThreadStore(runtime.db).peek_pending(token)
             if offered is not None and offered.team_id == self._live.team_id:
-                place = (
+                location = (
                     ThreadKey(offered.team_id, offered.channel_id, offered.thread_ts),
                     SlackUser(self._live.team_id, clicker_id),
                 )
                 shared = offered.channel_type != "im"
-        if place is None:
-            place = _clicked_thread(payload, self._live.team_id)
+        if location is None:
+            location = _clicked_thread(payload, self._live.team_id)
             shared = _channel_type(payload) != "im"
-        if place is None:
+        if location is None:
             await work
             return
-        thread, clicked_by = place
+        thread, clicked_by = location
         async with self._turns.track(thread, clicked_by, client) as turn:
             turn.shared = bool(shared)
             await self._run_watched(runtime, turn, client, work)
@@ -1091,6 +1109,11 @@ def _channel_type(payload: dict) -> str | None:
     return "im" if channel.startswith("D") else None
 
 
+def _default_account_label(settings: SlackSettings) -> str:
+    chosen = settings.default_service_account
+    return "an account the project chooses per location" if callable(chosen) else chosen
+
+
 def _token_shown(bot_token: str | TokenProvider) -> str:
     """What the console's credential fact is told of the bot token: a provider counts as set."""
     return bot_token if isinstance(bot_token, str) else "provider"
@@ -1121,7 +1144,8 @@ def slack(
     listeners: Sequence[SlackListener] = (),
     pending_ttl_s: float = 900.0,
     tenant: str | None = None,
-    place_role: str | None = None,
+    service_account_role: str | None = None,
+    default_service_account: DefaultServiceAccount = "slack",
     auto_enable_channels: bool = False,
     private_follow_ups: bool = False,
     operator_channel: str | None = None,
@@ -1153,21 +1177,26 @@ def slack(
     buttons (and the memory ones) stay valid for ``pending_ttl_s`` seconds.
     ``listeners`` are an application's own bots on the same Slack app (:class:`SlackListener`):
     each hears every event once, may claim one from the assistant, and handles its buttons' clicks.
-    ``tenant`` is the one tenant this workspace's shared places are bound to, and ``place_role`` the
-    project role a newly enabled place starts with (ADR 0197): a channel or group DM an administrator
-    enables in the console runs as its own account there, and nobody in it needs a linked account.
+    ``tenant`` is the one tenant this workspace's shared locations are bound to, and ``service_account_role``
+    the project role a newly created service account starts with (ADR 0220): a channel or group DM an
+    administrator enables in the console runs as the service account it is assigned to —
+    ``default_service_account`` unless the operator names another — and nobody in it needs a linked
+    account. Locations on one account share its memory, conversations and connections.
     Without ``tenant`` the bot answers 1:1 DMs only.
-    ``auto_enable_channels`` (off by default; needs ``tenant`` and ``place_role``) lets the first
-    message addressed to the bot in a public or private channel of the workspace that is no place yet
-    create it with ``place_role`` alone and answer as it — never a group DM, never a place an operator
-    enabled, disabled or that was removed, and switching it off changes no place it made (ADR 0207).
-    ``private_follow_ups`` (off by default) offers a place's asker, alone, to take their question to
-    their own DM and have it run as them — a new conversation they own, nothing of the place's in it —
+    ``auto_enable_channels`` (off by default; needs ``tenant`` and ``service_account_role``) lets the first
+    message addressed to the bot in a public or private channel of the workspace that is no location yet
+    assign it to ``default_service_account`` and answer as that — never a group DM, never a location an
+    operator enabled, disabled or that was removed, and switching it off changes no location it made
+    (ADR 0207). A fixed name makes every automatic location share one account's memory, private channels
+    included; pass a factory, ``lambda location: f"slack-{location.channel_id.lower()}"``, to keep them
+    apart. It takes a :class:`NewLocation`, may be async, and a failure enables nothing.
+    ``private_follow_ups`` (off by default) offers a location's asker, alone, to take their question to
+    their own DM and have it run as them — a new conversation they own, nothing of the location's in it —
     and then to share the exact text of the answer back, or keep it private (ADR 0214).
     ``operator_channel`` (a Slack channel id the bot may post in) and ``notify_operators`` (an async
     callable given an :class:`~rb2.slack.operator_requests.OperatorRequest`) are where *Ask an
-    operator* is delivered beside the console's list of requested places (ADR 0213) — nothing is sent
-    anywhere else, and whoever asked is DMed once the place is enabled.
+    operator* is delivered beside the console's list of requested locations (ADR 0213) — nothing is sent
+    anywhere else, and whoever asked is DMed once the location is enabled.
     ``messaging_experience`` is the Slack experience the generated manifest declares — ``"agent"``
     (``agent_view``, the default and the only one a new Slack app can use) or ``"assistant"`` for an
     existing app still on ``assistant_view``; Slack never lets an app move back.
@@ -1198,7 +1227,8 @@ def slack(
             offer_delete=offer_delete,
             pending_ttl_s=pending_ttl_s,
             tenant=tenant,
-            place_role=place_role,
+            service_account_role=service_account_role,
+            default_service_account=default_service_account,
             auto_enable_channels=auto_enable_channels,
             private_follow_ups=private_follow_ups,
         )
@@ -1273,6 +1303,7 @@ __all__ = [
     "SlackApiUnsupported",
     "SlackChannel",
     "SlackClient",
+    "NewLocation",
     "SlackSettings",
     "SlackUserTools",
     "Thread",

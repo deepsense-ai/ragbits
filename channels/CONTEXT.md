@@ -58,7 +58,7 @@ _Avoid_: the frontend, chat backend, HTTP channel, UI config (as the app's)
 **Slack channel**:
 The channel that carries a project's agent into one Slack workspace: a bot people DM or `@mention`,
 answering in the thread — refusals included — and vouching for nobody: who a message is for is the
-identity seam's answer — the linked person in a 1:1 DM, the enabled place anywhere else (ADR 0197). Off until the main file adds it —
+identity seam's answer — the linked person in a 1:1 DM, the enabled location anywhere else (ADR 0197). Off until the main file adds it —
 `add_channel(slack(signing_secret=..., bot_token=..., team_id=...))` — and configured only by what
 the main file passes (ADR 0175). Its turns are stamped `slack`, so a channel handler can serve them.
 Replies stream as Markdown or post as Block Kit; clicks on its buttons arrive at its interactivity
@@ -72,85 +72,85 @@ channel is not)
 The agent's tools over Slack — `slack__search_messages`, `slack__channel_messages`,
 `slack__read_message_link` and the rest — built per turn from the user token the person's Slack
 connection holds, so they reach exactly what that person can see in Slack and are absent for anyone
-who has not connected it (ADR 0177) — and for every place, which can never hold the Slack connection
+who has not connected it (ADR 0177) — and for every location, which can never hold the Slack connection
 (ADR 0198). Read-only; independent of the channel — they serve a turn from
 the web as much as one from Slack.
 _Avoid_: Slack bot tools (they never use the bot token), channel history (the channel reads nothing
 for the agent), Slack MCP
 
 **Slack thread**:
-One conversation, owned by whoever its turns run as — the person in a 1:1 DM, the place in a channel
+One conversation, owned by whoever its turns run as — the person in a 1:1 DM, the location in a channel
 or group DM (ADR 0197) — started by a DM's first message or an `@mention` and continued by replies
-inside it. A thread a person started in a channel before it was a place starts over as a fresh
-conversation of the place, the old one staying theirs (ADR 0199). A person outside the thread is not
+inside it. A thread a person started in a channel before it was a location starts over as a fresh
+conversation of the location, the old one staying theirs (ADR 0199). A person outside the thread is not
 addressed. Never the channel: a channel has many speakers and never ends.
 _Avoid_: session (that is the agent session), room, channel conversation
 
-**Shared place** (Slack):
-A Slack channel, private channel or group DM the agent answers in as the place it is — Identity's
-*place* — once an administrator enabled it in the console (ADR 0197, ADR 0198). A group DM is one,
+**Shared location** (Slack):
+A Slack channel, private channel or group DM the agent answers in as the location it is — Identity's
+*location* — once an administrator enabled it in the console (ADR 0197, ADR 0198). A group DM is one,
 however small, and is asked by name like a channel. Where someone asked and nothing was enabled is a
-*place request*, listed for the console and swept after thirty days.
+*location request*, listed for the console and swept after thirty days.
 _Avoid_: enabled channel (a Slack channel is only one kind), shared channel (Slack Connect's word),
 room
 
 **Operator ask**:
-*Ask an operator* on a never-enabled place's refusal: one person's durable request for the place,
+*Ask an operator* on a never-enabled location's refusal: one person's durable request for the location,
 recorded once, delivered to the console and to what the application configured
-(`operator_channel`, `notify_operators`), and answered with one DM once the place is on (ADR 0213).
+(`operator_channel`, `notify_operators`), and answered with one DM once the location is on (ADR 0213).
 Never a DM to workspace members at large, never a Slack admin's role.
 _Avoid_: access request (a person's own), escalation, ping
 
 **Private follow-up**:
-A place's asker taking their own question to their DM, where it runs as them — a new conversation they
-own, with nothing of the place's — and deciding whether an exact text of the answer is shared back
-(`private_follow_ups`, ADR 0214). The share is a bot message, never a turn of the place.
+A location's asker taking their own question to their DM, where it runs as them — a new conversation they
+own, with nothing of the location's — and deciding whether an exact text of the answer is shared back
+(`private_follow_ups`, ADR 0214). The share is a bot message, never a turn of the location.
 _Avoid_: private mode, DM handoff, personal turn (bare), escalation
 
 **Private share**:
-The exact text a person approved, posted from their private follow-up into the place's thread as a
+The exact text a person approved, posted from their private follow-up into the location's thread as a
 bot message with who shared it, parsing off, recorded in `slack/private_shares` (ADR 0214). Not
-automatically part of the place's conversation or memory.
+automatically part of the location's conversation or memory.
 _Avoid_: summary (the text is the answer itself), cross-post, forward
 
 **Home tab** (Slack):
 The app's Home view for one person, published fresh on every open: whether they are linked, and the
-enabled places Slack says they are in, each with the connections it reaches by name (ADR 0213).
+enabled locations Slack says they are in, each with the connections it reaches by name (ADR 0213).
 _Avoid_: dashboard, App Home (Slack's name for the whole surface, Messages tab included)
 
-**Place administration**:
-What an operator changes about a channel's places from the console — enable, disable, the place's
+**Location administration**:
+What an operator changes about a channel's locations from the console — enable, disable, the location's
 roles, direct grants and direct denies (each edited only when named, a deny kept), binding a
-connection (the place's own grant by a consent the operator completes, or a *place binding* of a
+connection (the location's own grant by a consent the operator completes, or a *location binding* of a
 shared credential) and unbinding it — through `Channel.administer`, under `admin:channels:manage`
 and, for roles and scopes, the project's users or scopes permission too, stamped with the operator
 (ADR 0198, ADR 0202, ADR 0204). Never from inside Slack.
 _Avoid_: channel settings, Slack admin, slash commands
 
-**Place reads**:
+**Location reads**:
 What the console reads about one place apart from its description — its conversation index and its
 memory — and the one write beside them, forgetting a memory entry; each behind its own console
-permission and token scope, each for the place's own account as the channel's records name it
-(`Channel.place_reads`, ADR 0209). Never a transcript: that is the conversation viewer's.
-_Avoid_: place inspection, channel data, place export
+permission and token scope, each for the location's service account as the channel's records name it, so all of that account's locations together
+(`Channel.location_reads`, ADR 0209). Never a transcript: that is the conversation viewer's.
+_Avoid_: location inspection, channel data, location export
 
-**Holds** (a place's):
-What a place's account reaches in effect — its roles' scopes plus its direct grants, minus its direct
+**Holds** (a location's):
+What a location's service account reaches in effect — its roles' scopes plus its direct grants, minus its direct
 denies — shown for reading beside the three parts an editor changes (ADR 0204); never rebuilt into
 those parts.
 _Avoid_: permissions (bare), access (bare), scopes (bare, for the parts)
 
-**Automatic place**:
-A public or private Slack channel that became a place on the first message addressed to the bot
+**Automatic location**:
+A public or private Slack channel that became a location on the first message addressed to the bot
 there, because the application turned the policy on (`slack(auto_enable_channels=True)`, ADR 0207):
-created once, with the place role alone, its row saying *enabled by the automatic policy* and who
-wrote the message. Never a group DM, never a place that already has a row; from then on it is a
-place like any other.
-_Avoid_: auto-joined channel (the bot joins nothing), self-enabled place, default place
+created once, on the default service account, its row saying *enabled by the automatic policy* and who
+wrote the message. Never a group DM, never a location that already has a row; from then on it is a
+location like any other.
+_Avoid_: auto-joined channel (the bot joins nothing), self-enabled location, default location
 
-**Place role**:
-The project role a newly enabled place starts with (`slack(place_role=...)`): a name from the
-project's own role vocabulary, mapped to scopes like any role — the examples map `slack-place` to none
+**Service account role**:
+The project role a new service account starts with (`slack(service_account_role=...)`): a name from the
+project's own role vocabulary, mapped to scopes like any role — the examples map `slack-location` to none
 — and never a builtin with privileges of its own (ADR 0197).
 _Avoid_: channel role, default permissions, bot role
 
@@ -214,12 +214,12 @@ _Avoid_: context (bare), selection, current channel
 
 **Audience** (Slack reply):
 Who can read a Slack reply, as the handler tells the renderer: *personal* — a person's own 1:1 DM,
-where the reply may name their connections and the project — or *shared*, a place, where it names
+where the reply may name their connections and the project — or *shared*, a location, where it names
 nobody's personal resources (ADR 0201). Decides what the reply says, never what the turn reaches.
 _Avoid_: visibility, privacy mode, channel type
 
-**Place context line**:
-The one line under a place's first answer in a Slack thread saying whose access it used — *Using
+**Location context line**:
+The one line under a location's first answer in a Slack thread saying whose access it used — *Using
 #travel's access, not anyone's personal accounts* — owed until an answer reached the thread
 (ADR 0208). The channel writes it, never the model.
 _Avoid_: disclaimer, banner, identity notice
@@ -253,7 +253,7 @@ channel handler serves turns)
 **Pending button**:
 A button the Slack channel posts that stands for state — Confirm / Cancel, Remember / No thanks —
 whose value is an opaque token for a row in `slack/pending`: offered to the asker alone, claimed
-once, expiring, and acted on only as the principal the turn ran as, resolved again — a place
+once, expiring, and acted on only as the principal the turn ran as, resolved again — a location
 disabled or a link revoked since resumes nothing (ADR 0178, ADR 0197). The delete button is not one: its value is signed and needs no state.
 _Avoid_: action token, callback id, pending action
 

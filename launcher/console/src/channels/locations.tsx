@@ -1,5 +1,5 @@
 /**
- * A channel's shared places (ADR 0198): the list an operator filters — requested, enabled, disabled —
+ * A channel's shared locations (ADR 0198): the list an operator filters — requested, enabled, disabled —
  * and one place's detail: who it is, whether it is on, and four tabs — Access, Connections,
  * Conversations, Memory.
  *
@@ -8,10 +8,10 @@
  * saves on its own, naming only that part (ADR 0204). Enable, disable, unbind, revoke, cancelling a
  * consent and forgetting a memory each say what follows before they are confirmed.
  *
- * What a place's connection is in is the project's answer (ADR 0210): a lifecycle state, the
- * operator's last decision, and what the place's own turns last observed — never a claim that the
+ * What a location's connection is in is the project's answer (ADR 0210): a lifecycle state, the
+ * operator's last decision, and what the location's own turns last observed — never a claim that the
  * provider is healthy, which nothing here knows. Conversations and memory are read for this one
- * place from the project, behind their own permissions (ADR 0209); nothing is loaded for everyone
+ * location from the project, behind their own permissions (ADR 0209); nothing is loaded for everyone
  * and filtered here.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -21,20 +21,20 @@ import { conversationHref } from '../conversation/conversationState'
 import {
   STATE_LABELS,
   connectionState,
-  forgetPlaceMemory,
-  placeConversations,
-  placeMemory,
+  forgetLocationMemory,
+  locationConversations,
+  locationMemory,
   type ChannelActionRequest,
-  type ChannelPlace,
+  type ChannelLocation,
   type ConnectionState,
   type ConsoleChannel,
-  type PlaceBinding,
-  type PlaceConversationPage,
-  type PlaceMemoryPage,
+  type LocationBinding,
+  type LocationConversationPage,
+  type LocationMemoryPage,
 } from './api'
 
 /** What the operator may do here; each `false` is said beside the control it disables. */
-export interface PlaceRights {
+export interface LocationRights {
   manage: boolean
   roles: boolean
   scopes: boolean
@@ -46,12 +46,12 @@ export interface PlaceRights {
 type Act = (action: ChannelActionRequest) => Promise<Record<string, unknown> | null>
 
 const NEEDS = {
-  manage: 'Needs Manage channel places',
+  manage: 'Needs Manage channel locations',
   roles: 'Needs Manage project users',
   scopes: 'Needs Manage project scopes',
   conversations: 'Needs Read conversations',
-  memoryRead: 'Needs Read place memory',
-  memoryManage: 'Needs Forget place memory',
+  memoryRead: 'Needs Read location memory',
+  memoryManage: 'Needs Forget location memory',
 }
 
 const PAGE = 25
@@ -65,8 +65,8 @@ function when(iso: string | null | undefined): string {
   return Number.isNaN(at.getTime()) ? iso : at.toLocaleString()
 }
 
-function fact(place: ChannelPlace, label: string): string | null {
-  return place.facts.find((entry) => entry.label === label)?.value ?? null
+function fact(location: ChannelLocation, label: string): string | null {
+  return location.facts.find((entry) => entry.label === label)?.value ?? null
 }
 
 // --- the confirmation every consequential action goes through ---------------------------------------
@@ -92,14 +92,14 @@ function ConfirmDialog({ confirmation, close }: { confirmation: Confirmation; cl
   const [failed, setFailed] = useState('')
   const [choice, setChoice] = useState(confirmation.choices?.find((option) => !option.disabled)?.id ?? '')
   return (
-    <div className="backdrop placeBackdrop" onClick={() => !busy && close()} onKeyDown={(event) => event.key === 'Escape' && !busy && close()}>
+    <div className="backdrop locationBackdrop" onClick={() => !busy && close()} onKeyDown={(event) => event.key === 'Escape' && !busy && close()}>
       <section
         ref={focus}
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={confirmation.title}
-        className="placeDialog"
+        className="locationDialog"
         onClick={(event) => event.stopPropagation()}
       >
         <h2>{confirmation.title}</h2>
@@ -110,7 +110,7 @@ function ConfirmDialog({ confirmation, close }: { confirmation: Confirmation; cl
           ))}
         </ul>
         {confirmation.choices && (
-          <fieldset className="placeChoices" aria-label="Credential">
+          <fieldset className="locationChoices" aria-label="Credential">
             {confirmation.choices.map((option) => (
               <label key={option.id}>
                 <input
@@ -132,7 +132,7 @@ function ConfirmDialog({ confirmation, close }: { confirmation: Confirmation; cl
             {failed}
           </p>
         )}
-        <div className="placeDialogActions">
+        <div className="locationDialogActions">
           <button type="button" className="btn" disabled={busy} onClick={close}>
             Cancel
           </button>
@@ -165,53 +165,54 @@ function ConfirmDialog({ confirmation, close }: { confirmation: Confirmation; cl
 
 // --- the list ---------------------------------------------------------------------------------------
 
-/** The places list; opening one is the caller's — the place's detail takes the channel's whole pane. */
-export function PlacesPanel({
+/** The locations list; opening one is the caller's — the location's detail takes the channel's whole pane. */
+export function LocationsPanel({
   channel,
   rights,
   act,
   open,
 }: {
   channel: ConsoleChannel
-  rights: PlaceRights
+  rights: LocationRights
   act: Act
-  open: (placeId: string) => void
+  open: (locationId: string) => void
 }) {
-  const places = channel.places ?? []
+  const locations = channel.locations ?? []
   const [filter, setFilter] = useState<Filter>('all')
-  const [placeId, setPlaceId] = useState('')
+  const [locationId, setLocationId] = useState('')
   const [kind, setKind] = useState('channel')
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const setOpen = open
-  const count = (f: Filter) => places.filter((place) => f === 'all' || place.status === f).length
-  const shown = places.filter((place) => filter === 'all' || place.status === filter)
+  const count = (f: Filter) => locations.filter((location) => f === 'all' || location.status === f).length
+  const shown = locations.filter((location) => filter === 'all' || location.status === filter)
   return (
-    <section className="panel" aria-label="Places">
+    <section className="panel" aria-label="Locations">
       <div className="panelHead">
         <div>
-          <h2>Places</h2>
+          <h2>Locations</h2>
           <p>
-            Channels, private channels and group DMs where people mentioned the agent. Each one is a place: a ragbits
-            account of its own, not a person. A place works once it is enabled — by an operator here, or, where the
-            project turned automatic places on, by its first mention. Slack channel managers cannot enable one; it is a
+            Channels, private channels and group DMs where people mentioned the agent. Each one is a location, and runs as a
+            service account: a ragbits account that is not a person. Locations on one service account share its access,
+            connections, memory and conversations. A location works once it is enabled — by an operator here, or, where the
+            project turned automatic locations on, by its first mention. Slack channel managers cannot enable one; it is a
             ragbits permission.
           </p>
         </div>
       </div>
-      <div className="placeFilters" role="tablist" aria-label="Filter places">
+      <div className="locationFilters" role="tablist" aria-label="Filter locations">
         {FILTERS.map((f) => (
-          <button key={f} type="button" role="tab" aria-selected={filter === f} className="placeFilter" onClick={() => setFilter(f)}>
+          <button key={f} type="button" role="tab" aria-selected={filter === f} className="locationFilter" onClick={() => setFilter(f)}>
             {FILTER_LABELS[f]} ({count(f)})
           </button>
         ))}
       </div>
       {shown.length === 0 ? (
-        <div className="empty">{places.length === 0 ? 'No place is enabled, and nobody has asked in one yet.' : 'No place matches.'}</div>
+        <div className="empty">{locations.length === 0 ? 'No location is enabled, and nobody has asked in one yet.' : 'No location matches.'}</div>
       ) : (
-        <table className="placeTable">
+        <table className="locationTable">
           <thead>
             <tr>
-              <th>Place</th>
+              <th>Location</th>
               <th>Type</th>
               <th>Status</th>
               <th>Roles</th>
@@ -221,27 +222,27 @@ export function PlacesPanel({
             </tr>
           </thead>
           <tbody>
-            {shown.map((place) => {
-              const connected = (place.bindings ?? []).filter((binding) => connectionState(binding) === 'connected').length
+            {shown.map((location) => {
+              const connected = (location.bindings ?? []).filter((binding) => connectionState(binding) === 'connected').length
               return (
-                <tr key={place.id} data-testid={`place-${place.id}`}>
+                <tr key={location.id} data-testid={`location-${location.id}`}>
                   <td>
-                    <b>{place.label}</b>
-                    <small className="mono">{place.id}</small>
+                    <b>{location.label}</b>
+                    <small className="mono">{location.id}</small>
                   </td>
-                  <td>{place.kind}</td>
+                  <td>{location.kind}</td>
                   <td>
-                    <span className={`pill placeStatus ${place.status}`}>{place.status}</span>
+                    <span className={`pill locationStatus ${location.status}`}>{location.status}</span>
                   </td>
-                  <td>{place.roles.join(', ') || '—'}</td>
+                  <td>{location.roles.join(', ') || '—'}</td>
                   <td>{connected ? `${connected} connected` : 'None'}</td>
                   <td>
-                    {when(fact(place, 'Last asked'))}
-                    {fact(place, 'Asked an operator') && <small>{fact(place, 'Asked an operator')} asked an operator</small>}
+                    {when(fact(location, 'Last asked'))}
+                    {fact(location, 'Asked an operator') && <small>{fact(location, 'Asked an operator')} asked an operator</small>}
                   </td>
                   <td>
-                    <button type="button" className={place.status === 'requested' ? 'btn primary' : 'btn'} onClick={() => setOpen(place.id)}>
-                      {place.status === 'requested' ? 'Review & enable' : 'Open'}
+                    <button type="button" className={location.status === 'requested' ? 'btn primary' : 'btn'} onClick={() => setOpen(location.id)}>
+                      {location.status === 'requested' ? 'Review & enable' : 'Open'}
                     </button>
                   </td>
                 </tr>
@@ -252,43 +253,43 @@ export function PlacesPanel({
       )}
       {rights.manage ? (
         <form
-          className="placeForms"
+          className="locationForms"
           onSubmit={(event) => {
             event.preventDefault()
-            const id = placeId.trim()
+            const id = locationId.trim()
             if (!id) return
-            const label = { channel: 'channel', group: 'private channel', mpim: 'group DM' }[kind] ?? 'place'
+            const label = { channel: 'channel', group: 'private channel', mpim: 'group DM' }[kind] ?? 'location'
             setConfirmation({
               title: `Enable ${id}?`,
               intro: `Anyone in this ${label} can use the agent, without a personal ragbits account.`,
               points: [
-                "It starts with the project's default place role and nothing else.",
-                "It runs as the place: people's personal connections are never used here.",
-                'An existing place is re-enabled with the access it had.',
+                "It joins the project's default service account, sharing that account's access, memory and conversations.",
+                "It runs as the service account: people's personal connections are never used here.",
+                'An existing location is re-enabled on the service account it had.',
               ],
               ok: 'Enable',
               run: async () => {
-                const done = await acted(act({ name: 'enable', place: id, arguments: { channel_type: kind } }))
-                if (done) setPlaceId('')
+                const done = await acted(act({ name: 'enable', location: id, arguments: { channel_type: kind } }))
+                if (done) setLocationId('')
                 return done
               },
             })
           }}
         >
           <label>
-            Channel id <input value={placeId} onChange={(event) => setPlaceId(event.target.value)} placeholder="C0123456789" />
+            Channel id <input value={locationId} onChange={(event) => setLocationId(event.target.value)} placeholder="C0123456789" />
           </label>
-          <select aria-label="Place kind" value={kind} onChange={(event) => setKind(event.target.value)}>
+          <select aria-label="Location kind" value={kind} onChange={(event) => setKind(event.target.value)}>
             <option value="channel">Channel</option>
             <option value="group">Private channel</option>
             <option value="mpim">Group DM</option>
           </select>
           <button type="submit" className="btn primary">
-            Enable a place
+            Enable a location
           </button>
         </form>
       ) : (
-        <small className="placeNeeds">Enabling a place by id: {NEEDS.manage}.</small>
+        <small className="locationNeeds">Enabling a location by id: {NEEDS.manage}.</small>
       )}
       {confirmation && (
         <ConfirmDialog
@@ -311,113 +312,117 @@ const TABS: [Tab, string][] = [
   ['memory', 'Memory'],
 ]
 
-export function PlaceDetail({
+export function LocationDetail({
   project,
   channelId,
-  place,
+  location,
   rights,
   act,
   back,
 }: {
   project: string
   channelId: string
-  place: ChannelPlace
-  rights: PlaceRights
+  location: ChannelLocation
+  rights: LocationRights
   act: Act
   back: () => void
 }) {
   const [tab, setTab] = useState<Tab>('access')
-  // Opening a place brings its heading into view and focus: it replaced what was there.
+  // Opening a location brings its heading into view and focus: it replaced what was there.
   const heading = useRef<HTMLHeadingElement | null>(null)
   useEffect(() => {
     heading.current?.focus()
     heading.current?.scrollIntoView?.({ block: 'start' })
-  }, [place.id])
+  }, [location.id])
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
-  const kind = place.kind.toLowerCase()
-  const requested = place.status === 'requested'
+  const kind = location.kind.toLowerCase()
+  const requested = location.status === 'requested'
   const enable = () =>
     setConfirmation(
-      place.status === 'disabled'
+      location.status === 'disabled'
         ? {
-            title: `Re-enable ${place.label}?`,
-            intro: 'Its previous access comes back unchanged.',
-            points: [`Roles: ${place.roles.join(', ') || 'none'}.`, 'Connections keep their current state.'],
+            title: `Re-enable ${location.label}?`,
+            intro: `It goes back on ${location.service_account ?? 'its service account'}, unchanged.`,
+            points: [`Roles: ${location.roles.join(', ') || 'none'}.`, 'Connections keep their current state.'],
             ok: 'Re-enable',
-            run: () => acted(act({ name: 'enable', place: place.id })),
+            run: () => acted(act({ name: 'enable', location: location.id })),
           }
         : {
-            title: `Enable ${place.label}?`,
+            title: `Enable ${location.label}?`,
             intro: `Anyone in this ${kind} can use the agent, without a personal ragbits account.`,
             points: [
-              "It starts with the project's default place role and nothing else.",
-              "It runs as the place: people's personal connections are never used here.",
-              'Add roles, grants or connections afterwards.',
+              "It joins the project's default service account, sharing that account's access, memory and conversations.",
+              "It runs as the service account: people's personal connections are never used here.",
+              'Assign it to another service account afterwards to keep it apart.',
             ],
             ok: 'Enable',
-            run: () => acted(act({ name: 'enable', place: place.id })),
+            run: () => acted(act({ name: 'enable', location: location.id })),
           },
     )
   const disable = () =>
     setConfirmation({
-      title: `Disable ${place.label}?`,
+      title: `Disable ${location.label}?`,
       intro: `Use this to pause the agent in this ${kind}.`,
       points: [
         'New mentions and thread replies are refused with an explanation, and buttons posted before resume nothing.',
-        'Consents begun for it are cancelled.',
-        'Roles, grants, denies, connections and conversations are kept, and come back when it is re-enabled.',
+        'Only this location stops: its service account goes on serving its other locations.',
+        'Roles, grants, denies, connections and conversations stay with the service account.',
       ],
       ok: 'Disable',
       danger: true,
-      run: () => acted(act({ name: 'disable', place: place.id })),
+      run: () => acted(act({ name: 'disable', location: location.id })),
     })
   return (
-    <section className="panel placeDetail" aria-label={`Place ${place.label}`}>
-      <button type="button" className="btn placeBack" onClick={back}>
-        ← Places
+    <section className="panel locationDetail" aria-label={`Location ${location.label}`}>
+      <button type="button" className="btn locationBack" onClick={back}>
+        ← Locations
       </button>
       <div className="panelHead">
         <div>
           <h2 ref={heading} tabIndex={-1}>
-            {place.label} <span className={`pill placeStatus ${place.status}`}>{place.status}</span>
+            {location.label} <span className={`pill locationStatus ${location.status}`}>{location.status}</span>
           </h2>
           <p>
-            Place account for a Slack {kind}. <b>Not a person:</b> no email, no sign-in, nobody logs in as it. Anyone in the{' '}
-            {kind} talks to the agent as this place.
+            A Slack {kind} running as {location.service_account ? <b>{location.service_account}</b> : 'a service account'}.{' '}
+            <b>Not a person:</b> no email, no sign-in, nobody logs in as it. Anyone in the {kind} talks to the agent as that
+            service account.
           </p>
         </div>
-        <div className="placeActions">
-          {place.status === 'enabled' ? (
+        <div className="locationActions">
+          {location.status === 'enabled' ? (
             <button type="button" className="btn" disabled={!rights.manage} onClick={disable}>
               Disable
             </button>
           ) : (
             <button type="button" className="btn primary" disabled={!rights.manage} onClick={enable}>
-              {place.status === 'disabled' ? 'Re-enable' : 'Enable'}
+              {location.status === 'disabled' ? 'Re-enable' : 'Enable'}
             </button>
           )}
           {requested && (
-            <button type="button" className="btn" disabled={!rights.manage} onClick={() => void act({ name: 'dismiss', place: place.id })}>
+            <button type="button" className="btn" disabled={!rights.manage} onClick={() => void act({ name: 'dismiss', location: location.id })}>
               Dismiss
             </button>
           )}
-          {!rights.manage && <small className="placeNeeds">{NEEDS.manage}</small>}
+          {!rights.manage && <small className="locationNeeds">{NEEDS.manage}</small>}
         </div>
       </div>
-      {place.status === 'disabled' && (
-        <p className="placeNote">
-          Disabled. People who mention the agent in {place.label} are told it is turned off here. Roles, grants, denies and
-          connections are kept and come back when you re-enable it.
+      {location.status === 'disabled' && (
+        <p className="locationNote">
+          {location.service_account_disabled
+            ? `Disabled: the service account ${location.service_account} is stopped, for all of its locations.`
+            : 'Disabled.'}{' '}
+          People who mention the agent in {location.label} are told it is turned off here. What the service account holds is
+          kept and comes back when you re-enable it.
         </p>
       )}
       {requested && (
-        <p className="placeNote">
-          Requested by a mention in {place.label}. The agent refuses there until it is enabled. Enabling assigns the project's
-          default place role.
+        <p className="locationNote">
+          Requested by a mention in {location.label}. The agent refuses there until it is enabled. Enabling assigns it to the
+          project's default service account.
         </p>
       )}
       <dl className="channelFacts">
-        {place.facts
+        {location.facts
           .filter((entry) => entry.value !== null)
           .map((entry) => (
             <div key={entry.label}>
@@ -431,20 +436,20 @@ export function PlaceDetail({
       </dl>
       {!requested && (
         <>
-          <div className="placeTabs" role="tablist" aria-label="Place">
+          <div className="locationTabs" role="tablist" aria-label="Location">
             {TABS.map(([id, label]) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} className="placeFilter" onClick={() => setTab(id)}>
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className="locationFilter" onClick={() => setTab(id)}>
                 {label}
               </button>
             ))}
           </div>
-          {tab === 'access' && <AccessTab place={place} rights={rights} act={act} />}
+          {tab === 'access' && <AccessTab location={location} rights={rights} act={act} />}
           {tab === 'connections' && (
-            <ConnectionsTab place={place} rights={rights} act={act} confirm={setConfirmation} toAccess={() => setTab('access')} />
+            <ConnectionsTab location={location} rights={rights} act={act} confirm={setConfirmation} toAccess={() => setTab('access')} />
           )}
-          {tab === 'conversations' && <ConversationsTab project={project} channelId={channelId} place={place} rights={rights} />}
+          {tab === 'conversations' && <ConversationsTab project={project} channelId={channelId} location={location} rights={rights} />}
           {tab === 'memory' && (
-            <MemoryTab project={project} channelId={channelId} place={place} rights={rights} confirm={setConfirmation} />
+            <MemoryTab project={project} channelId={channelId} location={location} rights={rights} confirm={setConfirmation} />
           )}
         </>
       )}
@@ -471,7 +476,7 @@ function ScopeList({
   allowed,
   note,
   act,
-  placeId,
+  locationId,
   saved,
   onSaved,
 }: {
@@ -481,7 +486,7 @@ function ScopeList({
   allowed: boolean
   note?: string
   act: Act
-  placeId: string
+  locationId: string
   saved: string
   onSaved: (message: string) => void
 }) {
@@ -490,13 +495,13 @@ function ScopeList({
   const dirty = !same(draft, stored)
   const other = field === 'direct_scopes' ? 'Roles and denies unchanged.' : 'Roles and grants unchanged.'
   return (
-    <fieldset className="placeAccessPart" aria-label={title}>
+    <fieldset className="locationAccessPart" aria-label={title}>
       <legend>{title}</legend>
       {note && <small>{note}</small>}
-      <div className="placeChips">
+      <div className="locationChips">
         {draft.length === 0 && <small>None</small>}
         {draft.map((scope) => (
-          <span className="placeChip" key={scope}>
+          <span className="locationChip" key={scope}>
             {scope}
             {allowed && (
               <button type="button" aria-label={`Remove ${scope}`} onClick={() => setDraft(draft.filter((held) => held !== scope))}>
@@ -507,7 +512,7 @@ function ScopeList({
         ))}
       </div>
       {allowed ? (
-        <div className="placeForms">
+        <div className="locationForms">
           <input aria-label={`Add to ${title}`} value={adding} onChange={(event) => setAdding(event.target.value)} placeholder="scope:name" />
           <button
             type="button"
@@ -526,7 +531,7 @@ function ScopeList({
             disabled={!dirty}
             onClick={async () => {
               onSaved('')
-              const result = await act({ name: 'set_access', place: placeId, arguments: { [field]: draft } })
+              const result = await act({ name: 'set_access', location: locationId, arguments: { [field]: draft } })
               if (result) onSaved(`${title} saved. ${other}`)
             }}
           >
@@ -534,7 +539,7 @@ function ScopeList({
           </button>
         </div>
       ) : (
-        <small className="placeNeeds">{NEEDS.scopes}</small>
+        <small className="locationNeeds">{NEEDS.scopes}</small>
       )}
       <small>{dirty ? 'Unsaved. Saving this leaves the other sections untouched.' : saved}</small>
     </fieldset>
@@ -542,25 +547,25 @@ function ScopeList({
 }
 
 function RolesEditor({
-  place,
+  location,
   rights,
   act,
   saved,
   onSaved,
 }: {
-  place: ChannelPlace
-  rights: PlaceRights
+  location: ChannelLocation
+  rights: LocationRights
   act: Act
   saved: string
   onSaved: (message: string) => void
 }) {
-  const offered = [...new Set([...(place.assignable_roles ?? []), ...place.roles])].sort()
-  const [roles, setRoles] = useState(place.roles)
-  const dirty = !same(roles, place.roles)
+  const offered = [...new Set([...(location.assignable_roles ?? []), ...location.roles])].sort()
+  const [roles, setRoles] = useState(location.roles)
+  const dirty = !same(roles, location.roles)
   return (
-    <fieldset className="placeAccessPart" aria-label="Roles">
+    <fieldset className="locationAccessPart" aria-label="Roles">
       <legend>Roles</legend>
-      <div className="placeRoles">
+      <div className="locationRoles">
         {offered.length === 0 && <small>This project lists no roles to choose from.</small>}
         {offered.map((role) => (
           <label key={role}>
@@ -583,66 +588,145 @@ function RolesEditor({
           disabled={!dirty}
           onClick={async () => {
             onSaved('')
-            const result = await act({ name: 'set_access', place: place.id, arguments: { roles } })
+            const result = await act({ name: 'set_access', location: location.id, arguments: { roles } })
             if (result) onSaved('Roles saved. Grants and denies unchanged.')
           }}
         >
           Save roles
         </button>
       ) : (
-        <small className="placeNeeds">{NEEDS.roles}</small>
+        <small className="locationNeeds">{NEEDS.roles}</small>
       )}
       <small>{dirty ? 'Unsaved. Saving this leaves the other sections untouched.' : saved}</small>
     </fieldset>
   )
 }
 
-function AccessTab({ place, rights, act }: { place: ChannelPlace; rights: PlaceRights; act: Act }) {
+function ServiceAccountEditor({ location, rights, act }: { location: ChannelLocation; rights: LocationRights; act: Act }) {
+  const current = location.service_account ?? ''
+  const [name, setName] = useState(current)
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const others = location.shared_with ?? []
+  const stopped = Boolean(location.service_account_disabled)
+  return (
+    <fieldset className="locationAccessPart" aria-label="Service account">
+      <legend>Service account</legend>
+      <small>
+        {others.length > 0
+          ? `Shared with ${others.join(', ')}: changes here apply there too, and they share its memory and conversations.`
+          : 'No other location uses this account.'}
+      </small>
+      <label>
+        Assigned to{' '}
+        <input
+          list="locationServiceAccounts"
+          value={name}
+          disabled={!rights.roles}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </label>
+      <datalist id="locationServiceAccounts">
+        {(location.service_accounts ?? []).map((account) => (
+          <option key={account} value={account} />
+        ))}
+      </datalist>
+      {rights.roles ? (
+        <button
+          type="button"
+          className="btn primary"
+          disabled={!name.trim() || name.trim() === current}
+          onClick={() =>
+            setConfirmation({
+              title: `Assign ${location.label} to ${name.trim()}?`,
+              intro: 'Everyone there gets what that account holds, including its memory and conversations.',
+              points: [
+                'An account that does not exist yet is created with the default role.',
+                `Threads here start over as new conversations; what ${current} holds stays with it.`,
+              ],
+              ok: 'Assign',
+              run: () => acted(act({ name: 'assign', location: location.id, arguments: { service_account: name.trim() } })),
+            })
+          }
+        >
+          Assign
+        </button>
+      ) : (
+        <small className="locationNeeds">{NEEDS.roles}</small>
+      )}
+      <button
+        type="button"
+        className="btn"
+        disabled={!rights.manage}
+        onClick={() =>
+          setConfirmation({
+            title: `${stopped ? 'Restart' : 'Stop'} ${current}?`,
+            intro: stopped ? 'All of its locations answer again.' : 'Every location on this account stops answering.',
+            points: stopped
+              ? ['What it holds comes back unchanged.']
+              : ['Consents begun for it are cancelled.', 'What it holds is kept.'],
+            ok: stopped ? 'Restart' : 'Stop',
+            danger: !stopped,
+            run: () =>
+              acted(act({ name: stopped ? 'enable_service_account' : 'disable_service_account', location: location.id })),
+          })
+        }
+      >
+        {stopped ? 'Restart service account' : 'Stop service account'}
+      </button>
+      {confirmation && <ConfirmDialog confirmation={confirmation} close={() => setConfirmation(null)} />}
+    </fieldset>
+  )
+}
+
+function AccessTab({ location, rights, act }: { location: ChannelLocation; rights: LocationRights; act: Act }) {
   // What each part last saved, kept here: the part itself reopens on the stored value after its save.
   const [saved, setSaved] = useState<Record<string, string>>({})
   const note = (part: string) => (message: string) => setSaved((current) => ({ ...current, [part]: message }))
-  if (place.direct_scopes === undefined)
-    return <p className="placeNote">This project is older than the access editor — change this place's access after upgrading it.</p>
+  if (location.direct_scopes === undefined)
+    return <p className="locationNote">This project is older than the access editor — change this location's access after upgrading it.</p>
   // Each part reopens on what is stored when — and only when — its own stored value changes, so saving
   // one never discards an unsaved edit of another.
   return (
-    <div className="placeAccess">
+    <div className="locationAccess">
+      {location.service_account && (
+        <ServiceAccountEditor key={location.service_account} location={location} rights={rights} act={act} />
+      )}
       <RolesEditor
-        key={JSON.stringify([place.roles, place.assignable_roles])}
-        place={place}
+        key={JSON.stringify([location.roles, location.assignable_roles])}
+        location={location}
         rights={rights}
         act={act}
         saved={saved.roles ?? ''}
         onSaved={note('roles')}
       />
-      {place.direct_scopes === null ? (
-        <p className="placeNote">This project records no direct scopes — give the place a role instead.</p>
+      {location.direct_scopes === null ? (
+        <p className="locationNote">This project records no direct scopes — give the location a role instead.</p>
       ) : (
         <>
-          <ScopeList key={JSON.stringify(place.direct_scopes)} title="Direct grants" field="direct_scopes" stored={place.direct_scopes} allowed={rights.scopes} act={act} placeId={place.id} saved={saved.grants ?? ''} onSaved={note('grants')} />
+          <ScopeList key={JSON.stringify(location.direct_scopes)} title="Direct grants" field="direct_scopes" stored={location.direct_scopes} allowed={rights.scopes} act={act} locationId={location.id} saved={saved.grants ?? ''} onSaved={note('grants')} />
           <ScopeList
-            key={JSON.stringify(place.denied_scopes)}
+            key={JSON.stringify(location.denied_scopes)}
             title="Denies"
             field="denied_scopes"
-            stored={place.denied_scopes ?? []}
+            stored={location.denied_scopes ?? []}
             allowed={rights.scopes}
             note="A deny overrides any role or grant."
             act={act}
-            placeId={place.id}
+            locationId={location.id}
             saved={saved.denies ?? ''}
             onSaved={note('denies')}
           />
         </>
       )}
-      <section className="placeAccessPart" aria-label="Effective permissions">
+      <section className="locationAccessPart" aria-label="Effective permissions">
         <h3>Effective permissions</h3>
         <small>Read-only · from the saved roles and grants, minus denies, as the project's scope source says.</small>
-        {(place.provenance ?? []).length === 0 && place.scopes.length === 0 ? (
-          <p className="placeNote">No gated permissions. The agent can chat here but cannot use gated tools or connections.</p>
+        {(location.provenance ?? []).length === 0 && location.scopes.length === 0 ? (
+          <p className="locationNote">No gated permissions. The agent can chat here but cannot use gated tools or connections.</p>
         ) : (
-          <table className="placeTable" data-testid="effective">
+          <table className="locationTable" data-testid="effective">
             <tbody>
-              {(place.provenance ?? place.scopes.map((scope) => ({ scope, sources: null, denied: false, effective: true }))).map((row) => (
+              {(location.provenance ?? location.scopes.map((scope) => ({ scope, sources: null, denied: false, effective: true }))).map((row) => (
                 <tr key={row.scope}>
                   <td className="mono">{row.scope}</td>
                   <td>
@@ -652,7 +736,7 @@ function AccessTab({ place, rights, act }: { place: ChannelPlace; rights: PlaceR
                         ? `Denied · overrides ${row.sources.join(', ') || 'nothing granted'}`
                         : row.sources.join(', ')}
                   </td>
-                  <td className={row.effective ? 'placeAllowed' : 'placeDenied'}>{row.effective ? 'Allowed' : 'Denied'}</td>
+                  <td className={row.effective ? 'locationAllowed' : 'locationDenied'}>{row.effective ? 'Allowed' : 'Denied'}</td>
                 </tr>
               ))}
             </tbody>
@@ -665,13 +749,13 @@ function AccessTab({ place, rights, act }: { place: ChannelPlace; rights: PlaceR
 
 // --- Connections ----------------------------------------------------------------------------------------
 
-const SHARED = (binding: PlaceBinding) => binding.credential === 'shared'
+const SHARED = (binding: LocationBinding) => binding.credential === 'shared'
 
-function explain(binding: PlaceBinding, state: ConnectionState, place: ChannelPlace): string {
+function explain(binding: LocationBinding, state: ConnectionState, location: ChannelLocation): string {
   const scope = binding.required_scope ?? 'its permission'
   switch (state) {
     case 'missing_permission':
-      return `${place.label} does not hold ${scope}${(place.denied_scopes ?? []).includes(scope) ? ' (it is explicitly denied)' : ''}. Add it through a role or a direct grant first.`
+      return `${location.label} does not hold ${scope}${(location.denied_scopes ?? []).includes(scope) ? ' (it is explicitly denied)' : ''}. Add it through a role or a direct grant first.`
     case 'not_configured':
       return "Bound, but the project's shared credential for it is not set up, so the agent cannot use it."
     case 'unknown':
@@ -680,26 +764,26 @@ function explain(binding: PlaceBinding, state: ConnectionState, place: ChannelPl
       return `Bound, but its credential could not be resolved or refreshed on the last turn that tried (${when(binding.last_credential?.at)}). The binding is intact.`
     case 'connected':
       return SHARED(binding)
-        ? `Bound to ${binding.choices?.find((option) => option.id === binding.choice)?.label ?? "the project's shared credential"}, which other places may use too. Whether the provider answers is not checked.`
-        : `Authorized for ${place.label} only. Whether the provider answers is not checked.`
+        ? `Bound to ${binding.choices?.find((option) => option.id === binding.choice)?.label ?? "the project's shared credential"}, which other locations may use too. Whether the provider answers is not checked.`
+        : `Authorized for ${location.label} only. Whether the provider answers is not checked.`
     case 'pending':
       return `Waiting for an operator to finish consent with the provider (until ${when(binding.pending_until)}). Nothing is usable until it completes.`
     case 'revoked':
       return `${binding.last_event?.event === 'unbound' ? 'Unbound' : 'Revoked'} ${when(binding.last_event?.at)}${binding.last_event?.by ? ` by ${binding.last_event.by}` : ''}. Pending consent and refresh work were cancelled, so nothing can restore it silently.`
     default:
-      return `The permission is in place, but no credential is ${SHARED(binding) ? 'bound to' : 'authorized for'} this place, so the agent cannot use it.`
+      return `The permission is in place, but no credential is ${SHARED(binding) ? 'bound to' : 'authorized for'} this location, so the agent cannot use it.`
   }
 }
 
 function ConnectionsTab({
-  place,
+  location,
   rights,
   act,
   confirm,
   toAccess,
 }: {
-  place: ChannelPlace
-  rights: PlaceRights
+  location: ChannelLocation
+  rights: LocationRights
   act: Act
   confirm: (confirmation: Confirmation) => void
   toAccess: () => void
@@ -707,24 +791,24 @@ function ConnectionsTab({
   const [checking, setChecking] = useState('')
   // The consent page's link stays on screen: a popup opened after the request returns may be blocked.
   const [consent, setConsent] = useState<{ connection: string; url: string } | null>(null)
-  const bindings = place.bindings ?? []
-  const bindAccount = async (binding: PlaceBinding) => {
-    const result = await act({ name: 'bind_connection', place: place.id, arguments: { connection: binding.connection } })
+  const bindings = location.bindings ?? []
+  const bindAccount = async (binding: LocationBinding) => {
+    const result = await act({ name: 'bind_connection', location: location.id, arguments: { connection: binding.connection } })
     const url = result?.authorize_url
     if (typeof url !== 'string') return
     setConsent({ connection: binding.connection, url })
     window.open(url, '_blank', 'noopener')
   }
-  const bindShared = (binding: PlaceBinding) => {
+  const bindShared = (binding: LocationBinding) => {
     const choices = binding.choices ?? []
     confirm({
-      title: `${binding.bound ? 'Switch' : 'Bind'} ${binding.name} ${binding.bound ? 'for' : 'to'} ${place.label}`,
+      title: `${binding.bound ? 'Switch' : 'Bind'} ${binding.name} ${binding.bound ? 'for' : 'to'} ${location.label}`,
       intro: choices.length
-        ? 'Choose a shared credential. Binding gives this place, and only this place, use of it here. Only shared credentials are listed; personal connections, including people\'s Slack connections, can never be bound to a place.'
-        : `Binds the project's shared ${binding.name} credential to this place, and only this place. Personal connections, including people's Slack connections, can never be bound to a place.`,
+        ? 'Choose a shared credential. Binding gives this location, and only this location, use of it here. Only shared credentials are listed; personal connections, including people\'s Slack connections, can never be bound to a location.'
+        : `Binds the project's shared ${binding.name} credential to this location, and only this location. Personal connections, including people's Slack connections, can never be bound to a location.`,
       points: [
-        `Everyone in ${place.label} can use it through the agent, linked or not.`,
-        binding.bound ? 'What was observed of the credential bound before is not carried over.' : 'Other places are unaffected until they get their own binding.',
+        `Everyone in ${location.label} can use it through the agent, linked or not.`,
+        binding.bound ? 'What was observed of the credential bound before is not carried over.' : 'Other locations are unaffected until they get their own binding.',
       ],
       ok: binding.bound ? 'Switch credential' : 'Bind credential',
       choices: choices.length
@@ -746,71 +830,71 @@ function ConnectionsTab({
         acted(
           act({
             name: 'bind_connection',
-            place: place.id,
+            location: location.id,
             arguments: credential ? { connection: binding.connection, credential } : { connection: binding.connection },
           }),
         ),
     })
   }
-  const unbind = (binding: PlaceBinding) =>
+  const unbind = (binding: LocationBinding) =>
     confirm(
       SHARED(binding)
         ? {
-            title: `Unbind ${binding.name} from ${place.label}?`,
+            title: `Unbind ${binding.name} from ${location.label}?`,
             intro: 'The shared credential itself is not deleted.',
-            points: [`${place.label} loses ${binding.name} from its next turn.`, 'Other places bound to this credential keep working.', 'Refresh work for this binding is fenced off.'],
+            points: [`${location.label} loses ${binding.name} from its next turn.`, 'Other locations bound to this credential keep working.', 'Refresh work for this binding is fenced off.'],
             ok: 'Unbind',
             danger: true,
-            run: () => acted(act({ name: 'unbind_connection', place: place.id, arguments: { connection: binding.connection } })),
+            run: () => acted(act({ name: 'unbind_connection', location: location.id, arguments: { connection: binding.connection } })),
           }
         : {
-            title: `Revoke ${binding.name} for ${place.label}?`,
-            intro: 'This removes the authorization made specifically for this place.',
+            title: `Revoke ${binding.name} for ${location.label}?`,
+            intro: 'This removes the authorization made specifically for this location.',
             points: [
-              `${place.label} loses ${binding.name} from its next turn.`,
+              `${location.label} loses ${binding.name} from its next turn.`,
               'Pending consent and token refreshes are invalidated, so an old operation cannot restore access.',
               'To use it again, an operator authorizes it again.',
             ],
             ok: 'Revoke',
             danger: true,
-            run: () => acted(act({ name: 'unbind_connection', place: place.id, arguments: { connection: binding.connection } })),
+            run: () => acted(act({ name: 'unbind_connection', location: location.id, arguments: { connection: binding.connection } })),
           },
     )
-  const cancel = (binding: PlaceBinding) =>
+  const cancel = (binding: LocationBinding) =>
     confirm({
       title: `Cancel the authorization of ${binding.name}?`,
       intro: 'The consent link already opened stops working.',
       points: ['Its callback, if it arrives later, keeps nothing.', 'Authorize again whenever you are ready.'],
       ok: 'Cancel authorization',
       danger: true,
-      run: () => acted(act({ name: 'cancel_consent', place: place.id, arguments: { connection: binding.connection } })),
+      run: () => acted(act({ name: 'cancel_consent', location: location.id, arguments: { connection: binding.connection } })),
     })
   return (
-    <div className="placeConnections">
-      <p className="placeNote">
-        Each connection needs two things: the permission (from Access) and a credential bound to this place. Personal
-        connections never show up here, and a person's Slack connection can never become a place's.
+    <div className="locationConnections">
+      <p className="locationNote">
+        Each connection needs two things: the permission (from Access) and a credential bound to this location. Personal
+        connections never show up here, and a person's Slack connection can never become a location's.
       </p>
-      {bindings.length === 0 && <div className="empty">This project declares no connection a place can hold.</div>}
+      {bindings.length === 0 && <div className="empty">This project declares no connection a location can hold.</div>}
       {bindings.map((binding) => {
         const state = connectionState(binding)
-        const enabled = place.status === 'enabled'
+        const enabled = location.status === 'enabled'
         const button = (label: string, run: () => void, primary = false) => (
           <button type="button" className={primary ? 'btn primary' : 'btn'} disabled={!rights.manage || !enabled} onClick={run}>
             {label}
           </button>
         )
         return (
-          <div className="placeConnection" key={binding.connection} data-testid={`connection-${binding.connection}`}>
+          <div className="locationConnection" key={binding.connection} data-testid={`connection-${binding.connection}`}>
             <div>
-              <b>{binding.name}</b> <span className={`pill placeState ${state}`}>{STATE_LABELS[state]}</span>
+              <b>{binding.name}</b> <span className={`pill locationState ${state}`}>{STATE_LABELS[state]}</span>
               <small>
-                {SHARED(binding) ? 'Shared credential, explicit binding' : 'Per-place authorization'}
+                {SHARED(binding) ? 'Shared credential, explicit binding' : 'Per-location authorization'}
                 {binding.required_scope && <> · needs {binding.required_scope}</>}
               </small>
-              <small>{explain(binding, state, place)}</small>
+              <small>{explain(binding, state, location)}</small>
             </div>
-            <div className="placeActions">
+            <div className="locationActions">
               {state === 'missing_permission' && (
                 <button type="button" className="btn" onClick={toAccess}>
                   Go to Access
@@ -819,7 +903,7 @@ function ConnectionsTab({
               {(state === 'unbound' || state === 'revoked') &&
                 (SHARED(binding)
                   ? button(state === 'revoked' ? 'Bind again' : 'Bind credential', () => bindShared(binding), true)
-                  : button(state === 'revoked' ? 'Authorize again' : `Authorize for ${place.label}`, () => void bindAccount(binding), true))}
+                  : button(state === 'revoked' ? 'Authorize again' : `Authorize for ${location.label}`, () => void bindAccount(binding), true))}
               {state === 'pending' && button('Cancel authorization', () => cancel(binding))}
               {(state === 'connected' || state === 'unavailable' || state === 'not_configured' || state === 'unknown') &&
                 SHARED(binding) &&
@@ -830,19 +914,19 @@ function ConnectionsTab({
               <button type="button" className="btn" onClick={() => setChecking(checking === binding.connection ? '' : binding.connection)}>
                 Access check
               </button>
-              {!rights.manage && <small className="placeNeeds">{NEEDS.manage}</small>}
-              {rights.manage && !enabled && <small className="placeNeeds">Enable the place first</small>}
+              {!rights.manage && <small className="locationNeeds">{NEEDS.manage}</small>}
+              {rights.manage && !enabled && <small className="locationNeeds">Enable the location first</small>}
             </div>
             {consent?.connection === binding.connection && (
-              <p className="placeNote placeConsent">
-                Finish the consent with the account this place should use:{' '}
+              <p className="locationNote locationConsent">
+                Finish the consent with the account this location should use:{' '}
                 <a href={consent.url} target="_blank" rel="noreferrer noopener">
                   open the provider's consent page
                 </a>
                 . It expires in a few minutes; cancel it here if it should not complete.
               </p>
             )}
-            {checking === binding.connection && <AccessCheck place={place} binding={binding} state={state} />}
+            {checking === binding.connection && <AccessCheck location={location} binding={binding} state={state} />}
           </div>
         )
       })}
@@ -852,10 +936,10 @@ function ConnectionsTab({
 
 type Mark = 'ok' | 'bad' | 'skip' | 'wait'
 
-function AccessCheck({ place, binding, state }: { place: ChannelPlace; binding: PlaceBinding; state: ConnectionState }) {
-  const enabled = place.status === 'enabled'
+function AccessCheck({ location, binding, state }: { location: ChannelLocation; binding: LocationBinding; state: ConnectionState }) {
+  const enabled = location.status === 'enabled'
   const scope = binding.required_scope
-  const row = scope ? (place.provenance ?? []).find((entry) => entry.scope === scope) : undefined
+  const row = scope ? (location.provenance ?? []).find((entry) => entry.scope === scope) : undefined
   const permitted = binding.authorized
   const credential: [Mark, string] = !permitted
     ? ['skip', 'Skipped until the permission is fixed.']
@@ -873,7 +957,7 @@ function AccessCheck({ place, binding, state }: { place: ChannelPlace; binding: 
   const observed = binding.last_credential
   const call = binding.last_call
   const checks: { title: string; detail: string; mark: Mark }[] = [
-    { title: 'Place is enabled', detail: enabled ? `${place.label} accepts mentions.` : `${place.label} is ${place.status}. Nothing runs here.`, mark: enabled ? 'ok' : 'bad' },
+    { title: 'Location is enabled', detail: enabled ? `${location.label} accepts mentions.` : `${location.label} is ${location.status}. Nothing runs here.`, mark: enabled ? 'ok' : 'bad' },
     {
       title: scope ? `Has ${scope}` : 'Needs no permission',
       detail: !scope
@@ -885,7 +969,7 @@ function AccessCheck({ place, binding, state }: { place: ChannelPlace; binding: 
             : 'Not granted by any role or direct grant.',
       mark: permitted ? 'ok' : 'bad',
     },
-    { title: 'Credential for this place', detail: credential[1], mark: credential[0] },
+    { title: 'Credential for this location', detail: credential[1], mark: credential[0] },
     {
       title: 'Last turn that used it',
       detail: observed
@@ -902,24 +986,24 @@ function AccessCheck({ place, binding, state }: { place: ChannelPlace; binding: 
       'Not usable: the permission is missing.',
       row?.denied ? 'An operator with Manage project scopes, to remove the deny.' : 'An operator with Manage project users (role) or Manage project scopes (grant).',
     ],
-    unbound: ['Not usable: no credential.', 'An operator with Manage channel places.'],
-    pending: ['Not usable yet: consent is not finished.', 'The operator who started the authorization, or anyone with Manage channel places to cancel it.'],
-    connected: [enabled ? 'Usable here, as far as ragbits can tell.' : 'Usable once the place is enabled.', 'An operator with Manage channel places can unbind or revoke.'],
+    unbound: ['Not usable: no credential.', 'An operator with Manage channel locations.'],
+    pending: ['Not usable yet: consent is not finished.', 'The operator who started the authorization, or anyone with Manage channel locations to cancel it.'],
+    connected: [enabled ? 'Usable here, as far as ragbits can tell.' : 'Usable once the location is enabled.', 'An operator with Manage channel locations can unbind or revoke.'],
     unknown: ['Unknown: bound, but whether its credential is set up is not known here.', 'Whoever configures the project\'s connections can tell; the last turn that used it is shown above.'],
-    unavailable: ['Not usable right now: the credential did not resolve.', 'An operator with Manage channel places can authorize it again; check the provider too.'],
+    unavailable: ['Not usable right now: the credential did not resolve.', 'An operator with Manage channel locations can authorize it again; check the provider too.'],
     not_configured: ['Not usable: the shared credential is not set up.', "Whoever configures the project's connections."],
-    revoked: ['Not usable: revoked.', 'An operator with Manage channel places can bind it again.'],
+    revoked: ['Not usable: revoked.', 'An operator with Manage channel locations can bind it again.'],
   }
   const [verdict, who] = verdicts[state]
   const marks: Record<Mark, string> = { ok: 'OK', bad: '!', skip: '–', wait: '…' }
   return (
-    <section className="placeCheck" aria-label={`Access check for ${binding.name}`}>
+    <section className="locationCheck" aria-label={`Access check for ${binding.name}`}>
       <h3>
-        Can the agent use {binding.name} in {place.label}?
+        Can the agent use {binding.name} in {location.label}?
       </h3>
       <ol>
         {checks.map((check) => (
-          <li key={check.title} className={`placeCheckStep ${check.mark}`}>
+          <li key={check.title} className={`locationCheckStep ${check.mark}`}>
             <span aria-hidden="true">{marks[check.mark]}</span>
             <div>
               <b>{check.title}</b>
@@ -940,33 +1024,33 @@ function AccessCheck({ place, binding, state }: { place: ChannelPlace; binding: 
 
 // --- Conversations -----------------------------------------------------------------------------------
 
-function ConversationsTab({ project, channelId, place, rights }: { project: string; channelId: string; place: ChannelPlace; rights: PlaceRights }) {
-  const [page, setPage] = useState<PlaceConversationPage | null>(null)
+function ConversationsTab({ project, channelId, location, rights }: { project: string; channelId: string; location: ChannelLocation; rights: LocationRights }) {
+  const [page, setPage] = useState<LocationConversationPage | null>(null)
   const [offset, setOffset] = useState(0)
   const [error, setError] = useState('')
   useEffect(() => {
     if (!rights.conversations) return
     let live = true
     setError('')
-    placeConversations(project, channelId, place.id, { offset, limit: PAGE })
+    locationConversations(project, channelId, location.id, { offset, limit: PAGE })
       .then((answer) => live && setPage(answer))
       .catch((cause) => live && setError(cause instanceof Error ? cause.message : String(cause)))
     return () => {
       live = false
     }
-  }, [project, channelId, place.id, offset, rights.conversations])
-  if (!rights.conversations) return <p className="placeNeeds">{NEEDS.conversations} to list this place's conversations.</p>
+  }, [project, channelId, location.id, offset, rights.conversations])
+  if (!rights.conversations) return <p className="locationNeeds">{NEEDS.conversations} to list this location's conversations.</p>
   return (
     <div>
-      <p className="placeNote">
-        Threads in {place.label} belong to the place, not to whoever started them, and do not appear in participants' personal
+      <p className="locationNote">
+        Threads in {location.label} belong to the location, not to whoever started them, and do not appear in participants' personal
         web history. Open one to read it, read-only.
       </p>
       {error && <p role="alert" className="error">{error}</p>}
       {page === null && !error && <div className="empty">Loading…</div>}
-      {page !== null && page.conversations.length === 0 && <div className="empty">No conversation in this place yet.</div>}
+      {page !== null && page.conversations.length === 0 && <div className="empty">No conversation in this location yet.</div>}
       {page !== null && page.conversations.length > 0 && (
-        <table className="placeTable">
+        <table className="locationTable">
           <thead>
             <tr>
               <th>Thread</th>
@@ -997,7 +1081,7 @@ function ConversationsTab({ project, channelId, place, rights }: { project: stri
         </table>
       )}
       {page !== null && page.total > PAGE && (
-        <div className="placeForms">
+        <div className="locationForms">
           <button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
             Newer
           </button>
@@ -1018,17 +1102,17 @@ function ConversationsTab({ project, channelId, place, rights }: { project: stri
 function MemoryTab({
   project,
   channelId,
-  place,
+  location,
   rights,
   confirm,
 }: {
   project: string
   channelId: string
-  place: ChannelPlace
-  rights: PlaceRights
+  location: ChannelLocation
+  rights: LocationRights
   confirm: (confirmation: Confirmation) => void
 }) {
-  const [page, setPage] = useState<PlaceMemoryPage | null>(null)
+  const [page, setPage] = useState<LocationMemoryPage | null>(null)
   const [offset, setOffset] = useState(0)
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
@@ -1037,25 +1121,25 @@ function MemoryTab({
   const load = useCallback(async () => {
     setError('')
     try {
-      setPage(await placeMemory(project, channelId, place.id, { offset, limit: PAGE, search: query }))
+      setPage(await locationMemory(project, channelId, location.id, { offset, limit: PAGE, search: query }))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [project, channelId, place.id, offset, query])
+  }, [project, channelId, location.id, offset, query])
   useEffect(() => {
     if (rights.memoryRead) void load()
   }, [load, rights.memoryRead])
-  if (!rights.memoryRead) return <p className="placeNeeds">{NEEDS.memoryRead} to browse what this place remembers.</p>
+  if (!rights.memoryRead) return <p className="locationNeeds">{NEEDS.memoryRead} to browse what this location remembers.</p>
   const forget = (id: string, content: string) =>
     confirm({
       title: 'Forget this memory?',
       intro: `“${content}”`,
-      points: [`The agent no longer recalls it in ${place.label}.`, 'This cannot be undone; nothing anyone said in a thread is changed.'],
+      points: [`The agent no longer recalls it in ${location.label}.`, 'This cannot be undone; nothing anyone said in a thread is changed.'],
       ok: 'Forget',
       danger: true,
       // A refusal throws: the dialog keeps it, and stays to retry. Only a forget that happened reloads.
       run: async () => {
-        await forgetPlaceMemory(project, channelId, place.id, id)
+        await forgetLocationMemory(project, channelId, location.id, id)
         setNotice('Forgotten.')
         await load()
         return true
@@ -1063,11 +1147,11 @@ function MemoryTab({
     })
   return (
     <div>
-      <p className="placeNote">
-        What {place.label} remembers, from its own conversations. Personal memory is never shown or imported here.
+      <p className="locationNote">
+        What {location.label} remembers, from its own conversations. Personal memory is never shown or imported here.
       </p>
       <form
-        className="placeForms"
+        className="locationForms"
         onSubmit={(event) => {
           event.preventDefault()
           setOffset(0)
@@ -1080,14 +1164,14 @@ function MemoryTab({
         </button>
       </form>
       {error && <p role="alert" className="error">{error}</p>}
-      {notice && <p className="placeNote">{notice}</p>}
+      {notice && <p className="locationNote">{notice}</p>}
       {page === null && !error && <div className="empty">Loading…</div>}
       {page !== null && !page.available && <div className="empty">{page.reason}</div>}
       {page !== null && page.available && page.entries.length === 0 && (
-        <div className="empty">{query ? 'No memory matches.' : 'This place remembers nothing yet.'}</div>
+        <div className="empty">{query ? 'No memory matches.' : 'This location remembers nothing yet.'}</div>
       )}
       {page !== null && page.available && page.entries.length > 0 && (
-        <ul className="placeMemory">
+        <ul className="locationMemory">
           {page.entries.map((entry) => (
             <li key={entry.id} data-testid={`memory-${entry.id}`}>
               <div>
@@ -1102,14 +1186,14 @@ function MemoryTab({
                   Forget
                 </button>
               ) : (
-                <small className="placeNeeds">{NEEDS.memoryManage}</small>
+                <small className="locationNeeds">{NEEDS.memoryManage}</small>
               )}
             </li>
           ))}
         </ul>
       )}
       {page !== null && page.available && page.total > PAGE && (
-        <div className="placeForms">
+        <div className="locationForms">
           <button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
             Newer
           </button>

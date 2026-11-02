@@ -5,8 +5,8 @@ What is pinned: who a message is for is the identity seam's answer and every ref
 thread*; the account link's connection scope gates every message (ADR 0143); a DM thread is one
 conversation owned by whoever started it and nobody else continues it; the reply streams and falls back
 to one message; a busy thread and a turn the runtime refuses are both told to the person; and the
-thread mapping is the turn's identity in the history the web UI reads. Shared places — channels and
-group DMs, which run as their own account (ADR 0197) — are ``test_slack_places.py``.
+thread mapping is the turn's identity in the history the web UI reads. Shared locations — channels and
+group DMs, which run as their own account (ADR 0197) — are ``test_slack_locations.py``.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ from rb2.slack.interactions import (
     delete_value,
     read_delete_value,
 )
-from rb2.slack.places import PLACE_PROVIDER, place_subject
+from rb2.slack.locations import LOCATION_PROVIDER, location_subject
 
 TEAM = "T-handler"
 GATE = "connections:slack"
@@ -234,8 +234,8 @@ class RecordingSlack:
 
 
 class FakeLinked:
-    """The identity contributor's request-free resolver, as the channel sees it — a place's account
-    is one more link, under the place provider."""
+    """The identity contributor's request-free resolver, as the channel sees it — a location's account
+    is one more link, under the location provider."""
 
     def __init__(self) -> None:
         self.links: dict[tuple[str, str], Principal] = {}
@@ -311,11 +311,11 @@ def _person(world, name: str, *, roles=("slack",), tenant: str | None = None) ->
     return slack_user, principal
 
 
-async def _enable_place(world, channel: str) -> Principal:
-    """An enabled place: its row in the channel's store and its account behind the seam."""
-    principal = Principal(user_id=f"acct-place-{channel}", tenant_key=world["tenant"], kind="place")
-    world["linked"].links[(PLACE_PROVIDER, place_subject(TEAM, channel))] = principal
-    await world["store"].put_place(
+async def _enable_location(world, channel: str) -> Principal:
+    """An enabled location: its row in the channel's store and its account behind the seam."""
+    principal = Principal(user_id=f"acct-location-{channel}", tenant_key=world["tenant"], kind="service_account")
+    world["linked"].links[(LOCATION_PROVIDER, location_subject(TEAM, channel))] = principal
+    await world["store"].put_location(
         TEAM,
         channel,
         account_id=principal.user_id,
@@ -733,7 +733,7 @@ async def test_the_file_count_cap_is_the_applications(db_conn, world):
 async def test_an_answer_in_a_shared_channel_offers_the_asker_a_delete_button(world):
     user, _ = _person(world, "alice")
     channel = f"C{world['tag'].upper()}"
-    await _enable_place(world, channel)
+    await _enable_location(world, channel)
     await _handle(world, _msg(world, user, "hi", ts="1.0", channel=channel, channel_type="channel", mention=True))
     (control,) = world["slack"].ephemerals
     assert (control["channel"], control["user"], control["thread_ts"]) == (channel, user, "1.0")

@@ -11,7 +11,7 @@ from rb2.slack.delivery import MAX_FILES, Undelivered, deliver_files, safe_filen
 from rb2.slack.renderer import ARTIFACT_EVENT, IMAGE_EVENT, ProducedFile, ReplyTarget
 
 TARGET = ReplyTarget(team_id="T1", channel_id="C1", thread_ts="1.0", user_id="U1")
-OWNER = SimpleNamespace(tenant_key="t", user_id="place-1")
+OWNER = SimpleNamespace(tenant_key="t", user_id="location-1")
 SOMEONE_ELSE = SimpleNamespace(tenant_key="t", user_id="person-2")
 SHA = "a" * 64
 

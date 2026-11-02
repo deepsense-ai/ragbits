@@ -1,10 +1,10 @@
 """[ADR 0208] What a Slack reply says about whose access it uses, and what a refusal says about what
 happened and who can fix it — written by the channel, never by the model.
 
-Pinned: a place's first answer in a thread carries the context line naming the place — owed until an
+Pinned: a location's first answer in a thread carries the context line naming the location — owed until an
 answer actually reached the thread (a first attempt refused or failed does not spend it), said once,
 said again after a start-over; never in a person's DM. Refusals tell never-enabled, disabled and
-removed places apart, name the place only by a Slack-safe name, point at a ragbits operator, and never
+removed locations apart, name the location only by a Slack-safe name, point at a ragbits operator, and never
 name a person's connections; a control someone else clicks names whose request it is.
 """
 
@@ -13,9 +13,9 @@ from __future__ import annotations
 from ag_ui.core import RunErrorEvent
 from rb2.slack.handler import DEACTIVATED, DISABLED, NOT_ENABLED, NOT_GRANTED, NOT_LINKED, REMOVED
 from rb2.slack.interactions import CONFIRM_TOOL, NOT_THE_ASKER_NAMED
-from rb2.slack.renderer import PLACE_CONTEXT
+from rb2.slack.renderer import LOCATION_CONTEXT
 
-from tests.test_slack_places import (  # noqa: F401 — the shared world fixture
+from tests.test_slack_locations import (  # noqa: F401 — the shared world fixture
     _act,
     _channel,
     _enable,
@@ -32,10 +32,10 @@ def _stream_text(state, index: int = -1) -> str:
 
 
 def _context(name: str) -> str:
-    return f"_{PLACE_CONTEXT.format(place=name)}_"
+    return f"_{LOCATION_CONTEXT.format(location=name)}_"
 
 
-async def test_a_places_first_answer_says_whose_access_it_used_once(world):  # noqa: F811
+async def test_a_locations_first_answer_says_whose_access_it_used_once(world):  # noqa: F811
     channel = _channel(world, "CTX")
     await _enable(world, channel)
     await _handle(world, _msg(world, "UBOB", "first", channel=channel, ts="1.0"))
@@ -49,10 +49,10 @@ async def test_a_places_first_answer_says_whose_access_it_used_once(world):  # n
 
 async def test_the_context_line_is_owed_until_an_answer_reached_the_thread(world):  # noqa: F811
     channel = _channel(world, "OWE")
-    place = await _enable(world, channel)
+    location = await _enable(world, channel)
     # A first message whose thread row was written and whose turn never answered (busy, failed).
     await world["store"].get_or_create_thread(
-        world["team"], channel, "1.0", tenant_id=place.tenant_key, owner_user_id=place.user_id
+        world["team"], channel, "1.0", tenant_id=location.tenant_key, owner_user_id=location.user_id
     )
     await _handle(world, _msg(world, "UBOB", "again", channel=channel, ts="1.1", thread_ts="1.0"))
     assert "not anyone's personal accounts" in _stream_text(world)
@@ -77,9 +77,9 @@ async def test_refusals_tell_what_happened_apart_and_point_at_a_ragbits_operator
     await _handle(world, _msg(world, "UBOB", "hi", channel=gone, ts="3.0"))
     said = _said(world)
     assert said == [
-        NOT_ENABLED.format(place="this channel"),
-        DISABLED.format(place=f"#room-{off.lower()}"),
-        REMOVED.format(place=f"#room-{gone.lower()}"),
+        NOT_ENABLED.format(location="this channel"),
+        DISABLED.format(location=f"#room-{off.lower()}"),
+        REMOVED.format(location=f"#room-{gone.lower()}"),
     ]
     assert len(set(said)) == 3 and all("ragbits operator" in text for text in said)
     assert all("admin" not in text.lower() for text in said[1:])  # never a Slack admin
@@ -91,7 +91,7 @@ async def test_an_unsafe_stored_name_is_never_put_into_mrkdwn(world):  # noqa: F
     await _act(world, "enable", channel, channel_type="channel", name="<!channel> *pwn*")
     await _act(world, "disable", channel)
     await _handle(world, _msg(world, "UBOB", "hi", channel=channel, ts="1.0"))
-    assert _said(world) == [DISABLED.format(place="this channel")]
+    assert _said(world) == [DISABLED.format(location="this channel")]
 
 
 def test_person_refusals_name_the_fix_and_no_connection():

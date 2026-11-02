@@ -93,13 +93,13 @@ pub enum Scope {
     ToolsRun,
     /// The channels a project added, as each describes itself (`/api/console/channels`, ADR 0181).
     ChannelsRead,
-    /// An operator's change to a channel's administration — enable a shared place, set its access,
+    /// An operator's change to a channel's administration — enable a shared location, set its access,
     /// bind a connection to it (`/api/console/channels/{id}/actions`, ADR 0198).
     ChannelsManage,
-    /// A shared place's conversation index (`/api/console/channels/{id}/places/{place}/conversations`,
+    /// A shared location's conversation index (`/api/console/channels/{id}/locations/{location}/conversations`,
     /// ADR 0209) — never a transcript, which the host's conversation scope serves.
     ChannelsConversations,
-    /// A shared place's memory, and forgetting one entry of it (`.../memory`, `.../memory/forget`,
+    /// A shared location's memory, and forgetting one entry of it (`.../memory`, `.../memory/forget`,
     /// ADR 0209) — two scopes, because reading content and deleting it are two console permissions.
     ChannelsMemoryRead,
     ChannelsMemoryManage,

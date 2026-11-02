@@ -126,7 +126,7 @@ pub async fn cli_auth(State(state): State<AppState>) -> Response {
 /// `GET /api/registry`: the project map exactly as the launcher holds it.
 ///
 /// The CLI's read path. While a launcher runs it is the *only* read path, because the registry admits
-/// one process at a time (ADR 0014) — so `ragbits list` and the home menu ask here instead of
+/// one process at a time (ADR 0014) — so `ragbits status` and the home menu ask here instead of
 /// opening the file. Deliberately raw records, unlike `list_agents`, which enriches them with health
 /// and activity for the console — with one exception: `env` is stripped, because it legitimately
 /// holds credentials and this route answers every console role, a viewer included. (The reason it
@@ -178,8 +178,8 @@ fn registry_view(
 /// What the active execution provider is and what it accepts: `get_info`, `get_capabilities` and
 /// `get_registration_schema` of `contract/execution-provider/v1.md`, in one response because a
 /// registration form needs all three to render itself for this deployment. `registry` is the
-/// provider's own, relayed verbatim from `get_info` when it reports one: where `ragbits submit`
-/// pushes the image it built before registering it (ADR 0028).
+/// provider's own, relayed verbatim from `get_info` when it reports one: where a project's image
+/// is pushed for the provider to pull (ADR 0028).
 pub async fn provider(State(state): State<AppState>) -> Json<serde_json::Value> {
     let info = state.provider.info();
     let mut view = serde_json::json!({
@@ -5036,14 +5036,14 @@ pub async fn project_channels(State(state): State<AppState>, Path(name): Path<St
     .await
 }
 
-/// What the console sends for one channel action (ADR 0198): the action, the place it is about and
+/// What the console sends for one channel action (ADR 0198): the action, the location it is about and
 /// its arguments. No `by` — the operator is the session's answer, stamped by [`channel_action_body`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelActionBody {
     name: String,
     #[serde(default)]
-    place: Option<String>,
+    location: Option<String>,
     #[serde(default)]
     arguments: serde_json::Map<String, serde_json::Value>,
 }
@@ -5052,7 +5052,7 @@ pub struct ChannelActionBody {
 fn channel_action_body(principal: &AdminPrincipal, body: ChannelActionBody) -> serde_json::Value {
     serde_json::json!({
         "name": body.name,
-        "place": body.place,
+        "location": body.location,
         "arguments": body.arguments,
         "by": principal.subject,
     })
@@ -5060,15 +5060,17 @@ fn channel_action_body(principal: &AdminPrincipal, body: ChannelActionBody) -> s
 
 /// What a channel action needs beyond `channels.manage`, read off the fields it would change.
 ///
-/// A shared place's own account holds roles and scopes like anyone's, so changing them is the same
-/// authority the project's Users page (`roles`) and Scopes page (`direct_scopes`, `denied_scopes`)
-/// need — `channels.manage` alone operates a channel's reach (enable, disable, connections) but
-/// never mints access. Keyed on the argument names, not on the action's, so no channel can grant
-/// either under another name; the retired `scopes` field counts as a scope change too.
+/// A service account holds roles and scopes like anyone's, so changing them is the same authority
+/// the project's Users page (`roles`) and Scopes page (`direct_scopes`, `denied_scopes`) need —
+/// `channels.manage` alone operates a channel's reach (enable, disable, connections) but never mints
+/// access. Naming a `service_account` counts as a roles change: assigning a location to an account
+/// gives everyone there what that account holds (ADR 0220). Keyed on the argument names, not on the
+/// action's, so no channel can grant either under another name; the retired `scopes` field counts as
+/// a scope change too.
 fn channel_action_needs(body: &ChannelActionBody) -> Vec<&'static str> {
     let changes = |field: &str| body.arguments.contains_key(field);
     let mut needs = Vec::new();
-    if changes("roles") {
+    if changes("roles") || changes("service_account") {
         needs.push(admin_permissions::PROJECT_USERS_MANAGE);
     }
     if changes("direct_scopes") || changes("denied_scopes") || changes("scopes") {
@@ -5077,9 +5079,9 @@ fn channel_action_needs(body: &ChannelActionBody) -> Vec<&'static str> {
     needs
 }
 
-/// One operator action on a channel's administration, relayed (ADR 0198) — enable a shared place,
+/// One operator action on a channel's administration, relayed (ADR 0198) — enable a shared location,
 /// change what it holds, bind a connection to it. The channel answers or refuses with a sentence.
-/// Changing a place's roles or scopes also needs the project's users or scopes permission
+/// Changing a location's roles or scopes also needs the project's users or scopes permission
 /// ([`channel_action_needs`]).
 pub async fn project_channel_action(
     State(state): State<AppState>,
@@ -5116,10 +5118,10 @@ pub async fn project_channel_action(
     .await
 }
 
-/// Which page of a place's records the console asks for (ADR 0209).
+/// Which page of a location's records the console asks for (ADR 0209).
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub struct PlacePageQuery {
+pub struct LocationPageQuery {
     #[serde(default)]
     offset: usize,
     #[serde(default)]
@@ -5129,11 +5131,11 @@ pub struct PlacePageQuery {
 }
 
 /// The most rows one place read asks for, the project's own cap.
-const PLACE_PAGE_MAX: usize = 100;
+const LOCATION_PAGE_MAX: usize = 100;
 
 /// The relayed query: only the paging this route takes, clamped, the search percent-encoded.
-fn place_page_query(query: &PlacePageQuery, with_search: bool) -> String {
-    let limit = query.limit.unwrap_or(25).clamp(1, PLACE_PAGE_MAX);
+fn location_page_query(query: &LocationPageQuery, with_search: bool) -> String {
+    let limit = query.limit.unwrap_or(25).clamp(1, LOCATION_PAGE_MAX);
     let mut pairs = format!("offset={}&limit={limit}", query.offset);
     if with_search {
         if let Some(search) = query.search.as_deref().filter(|search| !search.is_empty()) {
@@ -5157,9 +5159,9 @@ fn percent_encode_query(value: &str) -> String {
         .collect()
 }
 
-/// A place read needs, beyond its route's own gate, `channels.read` on the same project: the place
+/// A location read needs, beyond its route's own gate, `channels.read` on the same project: the location
 /// is reached through the channel's administration, which that permission opens (ADR 0209).
-fn place_read_refused(principal: &AdminPrincipal, project: &str) -> Option<Response> {
+fn location_read_refused(principal: &AdminPrincipal, project: &str) -> Option<Response> {
     (!principal.permissions.allows(admin_permissions::CHANNELS_READ, Some(project))).then(|| {
         (
             StatusCode::FORBIDDEN,
@@ -5174,26 +5176,26 @@ fn place_read_refused(principal: &AdminPrincipal, project: &str) -> Option<Respo
     })
 }
 
-/// A path segment the place reads relay: a channel or place id, never anything to steer the path.
-fn is_place_segment(value: &str) -> bool {
+/// A path segment the location reads relay: a channel or location id, never anything to steer the path.
+fn is_location_segment(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-/// A shared place's conversation index (ADR 0209), gated on `conversations.read` (the route's
+/// A shared location's conversation index (ADR 0209), gated on `conversations.read` (the route's
 /// layer) and `channels.read` here. The rows link to the conversation viewer, which serves the
 /// transcript under its own gate.
-pub async fn project_place_conversations(
+pub async fn project_location_conversations(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
-    Path((name, channel, place)): Path<(String, String, String)>,
-    Query(query): Query<PlacePageQuery>,
+    Path((name, channel, location)): Path<(String, String, String)>,
+    Query(query): Query<LocationPageQuery>,
 ) -> Response {
-    if !is_place_segment(&channel) || !is_place_segment(&place) {
+    if !is_location_segment(&channel) || !is_location_segment(&location) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    if let Some(refused) = place_read_refused(&principal, &name) {
+    if let Some(refused) = location_read_refused(&principal, &name) {
         return refused;
     }
     relay_to_project(
@@ -5201,8 +5203,8 @@ pub async fn project_place_conversations(
         RelayTarget { project: &name, instance: None },
         Method::GET,
         &format!(
-            "/api/console/channels/{channel}/places/{place}/conversations?{}",
-            place_page_query(&query, false)
+            "/api/console/channels/{channel}/locations/{location}/conversations?{}",
+            location_page_query(&query, false)
         ),
         None,
         Scope::ChannelsConversations,
@@ -5211,17 +5213,17 @@ pub async fn project_place_conversations(
     .await
 }
 
-/// What a shared place remembers (ADR 0209), gated on `channels.memory.read` and `channels.read`.
-pub async fn project_place_memory(
+/// What a shared location remembers (ADR 0209), gated on `channels.memory.read` and `channels.read`.
+pub async fn project_location_memory(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
-    Path((name, channel, place)): Path<(String, String, String)>,
-    Query(query): Query<PlacePageQuery>,
+    Path((name, channel, location)): Path<(String, String, String)>,
+    Query(query): Query<LocationPageQuery>,
 ) -> Response {
-    if !is_place_segment(&channel) || !is_place_segment(&place) {
+    if !is_location_segment(&channel) || !is_location_segment(&location) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    if let Some(refused) = place_read_refused(&principal, &name) {
+    if let Some(refused) = location_read_refused(&principal, &name) {
         return refused;
     }
     relay_to_project(
@@ -5229,8 +5231,8 @@ pub async fn project_place_memory(
         RelayTarget { project: &name, instance: None },
         Method::GET,
         &format!(
-            "/api/console/channels/{channel}/places/{place}/memory?{}",
-            place_page_query(&query, true)
+            "/api/console/channels/{channel}/locations/{location}/memory?{}",
+            location_page_query(&query, true)
         ),
         None,
         Scope::ChannelsMemoryRead,
@@ -5242,32 +5244,32 @@ pub async fn project_place_memory(
 /// Which memory entry to forget; the operator is the session's answer, stamped on the relay.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ForgetPlaceMemoryBody {
+pub struct ForgetLocationMemoryBody {
     memory_id: String,
 }
 
-/// Forget one entry of a shared place's memory (ADR 0209), gated on `channels.memory.manage` and
+/// Forget one entry of a shared location's memory (ADR 0209), gated on `channels.memory.manage` and
 /// `channels.read`, stamped with the operator.
-pub async fn project_forget_place_memory(
+pub async fn project_forget_location_memory(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
-    Path((name, channel, place)): Path<(String, String, String)>,
-    Json(body): Json<ForgetPlaceMemoryBody>,
+    Path((name, channel, location)): Path<(String, String, String)>,
+    Json(body): Json<ForgetLocationMemoryBody>,
 ) -> Response {
-    if !is_place_segment(&channel)
-        || !is_place_segment(&place)
-        || !is_place_segment(&body.memory_id)
+    if !is_location_segment(&channel)
+        || !is_location_segment(&location)
+        || !is_location_segment(&body.memory_id)
     {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    if let Some(refused) = place_read_refused(&principal, &name) {
+    if let Some(refused) = location_read_refused(&principal, &name) {
         return refused;
     }
     relay_to_project(
         &state,
         RelayTarget { project: &name, instance: None },
         Method::POST,
-        &format!("/api/console/channels/{channel}/places/{place}/memory/forget"),
+        &format!("/api/console/channels/{channel}/locations/{location}/memory/forget"),
         Some(serde_json::json!({"memory_id": body.memory_id, "by": principal.subject})),
         Scope::ChannelsMemoryManage,
         TOOLS_TIMEOUT,
@@ -5276,10 +5278,10 @@ pub async fn project_forget_place_memory(
 }
 
 #[cfg(test)]
-mod place_read_tests {
+mod location_read_tests {
     use super::{
-        is_place_segment, place_page_query, place_read_refused, ForgetPlaceMemoryBody,
-        PlacePageQuery,
+        is_location_segment, location_page_query, location_read_refused, ForgetLocationMemoryBody,
+        LocationPageQuery,
     };
     use crate::admin_auth::AdminPrincipal;
     use crate::admin_permissions::{CHANNELS_MANAGE, CHANNELS_MEMORY_MANAGE, CHANNELS_READ};
@@ -5302,14 +5304,14 @@ mod place_read_tests {
     }
 
     #[test]
-    fn a_place_read_also_needs_channels_read_on_that_project() {
-        assert!(place_read_refused(&holding(&[CHANNELS_MEMORY_MANAGE]), "travel").is_some());
-        assert!(place_read_refused(&holding(&[CHANNELS_READ]), "travel").is_none());
-        assert!(place_read_refused(&holding(&[CHANNELS_READ]), "other").is_some());
+    fn a_location_read_also_needs_channels_read_on_that_project() {
+        assert!(location_read_refused(&holding(&[CHANNELS_MEMORY_MANAGE]), "travel").is_some());
+        assert!(location_read_refused(&holding(&[CHANNELS_READ]), "travel").is_none());
+        assert!(location_read_refused(&holding(&[CHANNELS_READ]), "other").is_some());
     }
 
     #[test]
-    fn managing_a_place_does_not_open_its_memory() {
+    fn managing_a_location_does_not_open_its_memory() {
         let manager = holding(&[CHANNELS_READ, CHANNELS_MANAGE]);
         assert!(!manager
             .permissions
@@ -5321,23 +5323,22 @@ mod place_read_tests {
 
     #[test]
     fn only_paging_is_relayed_and_segments_cannot_steer_the_path() {
-        let query: PlacePageQuery = serde_json::from_value(
+        let query: LocationPageQuery = serde_json::from_value(
             serde_json::json!({"offset": 5, "limit": 900, "search": "a b&c"}),
         )
         .unwrap();
-        assert_eq!(place_page_query(&query, true), "offset=5&limit=100&search=a%20b%26c");
-        assert_eq!(place_page_query(&query, false), "offset=5&limit=100");
-        assert!(
-            serde_json::from_value::<PlacePageQuery>(serde_json::json!({"tenant": "x"})).is_err()
-        );
-        assert!(serde_json::from_value::<ForgetPlaceMemoryBody>(
+        assert_eq!(location_page_query(&query, true), "offset=5&limit=100&search=a%20b%26c");
+        assert_eq!(location_page_query(&query, false), "offset=5&limit=100");
+        assert!(serde_json::from_value::<LocationPageQuery>(serde_json::json!({"tenant": "x"}))
+            .is_err());
+        assert!(serde_json::from_value::<ForgetLocationMemoryBody>(
             serde_json::json!({"memory_id": "m1", "by": "mallory"})
         )
         .is_err());
         for bad in ["", "../x", "C1/../..", "a?b", "C1%2F"] {
-            assert!(!is_place_segment(bad), "{bad}");
+            assert!(!is_location_segment(bad), "{bad}");
         }
-        assert!(is_place_segment("C0NEWCHAN") && is_place_segment("mem_01-a"));
+        assert!(is_location_segment("C0NEWCHAN") && is_location_segment("mem_01-a"));
     }
 }
 
@@ -5353,9 +5354,23 @@ mod channel_action_tests {
     }
 
     #[test]
-    fn changing_a_places_roles_or_scopes_needs_the_users_or_scopes_permission() {
+    fn naming_a_service_account_needs_the_users_permission() {
         let needs = |value| channel_action_needs(&body(value));
-        assert!(needs(serde_json::json!({"name": "enable", "place": "C1"})).is_empty());
+        for action in ["enable", "assign"] {
+            assert_eq!(
+                needs(serde_json::json!({
+                    "name": action, "location": "C1", "arguments": {"service_account": "admins"}
+                })),
+                vec![PROJECT_USERS_MANAGE]
+            );
+        }
+        assert!(needs(serde_json::json!({"name": "enable", "location": "C1"})).is_empty());
+    }
+
+    #[test]
+    fn changing_a_locations_roles_or_scopes_needs_the_users_or_scopes_permission() {
+        let needs = |value| channel_action_needs(&body(value));
+        assert!(needs(serde_json::json!({"name": "enable", "location": "C1"})).is_empty());
         assert!(needs(
             serde_json::json!({"name": "bind_connection", "arguments": {"connection": "gmail"}})
         )
@@ -5406,13 +5421,14 @@ mod channel_action_tests {
             role: "manager".into(),
             permissions: crate::admin_roles::Permissions::all(),
         };
-        let spoofed = serde_json::json!({"name": "enable", "place": "C1", "by": "mallory"});
+        let spoofed = serde_json::json!({"name": "enable", "location": "C1", "by": "mallory"});
         assert!(serde_json::from_value::<ChannelActionBody>(spoofed).is_err());
         let body: ChannelActionBody =
-            serde_json::from_value(serde_json::json!({"name": "enable", "place": "C1"})).unwrap();
+            serde_json::from_value(serde_json::json!({"name": "enable", "location": "C1"}))
+                .unwrap();
         let relayed = channel_action_body(&principal, body);
         assert_eq!(relayed["by"], "ada@example.com");
-        assert_eq!(relayed["place"], "C1");
+        assert_eq!(relayed["location"], "C1");
     }
 }
 

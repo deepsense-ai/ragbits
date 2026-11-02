@@ -97,8 +97,8 @@ def test_only_a_launcher_call_for_channels_read_is_served(tmp_path: Path, launch
 
 async def administer_bot(runtime: AgentRuntime, action: ChannelAction) -> dict:
     if action.name == "refuse":
-        raise ChannelActionRefused("A direct message is one person's, never a shared place.")
-    return {"name": action.name, "by": action.by, "place": action.place, "arguments": dict(action.arguments)}
+        raise ChannelActionRefused("A direct message is one person's, never a shared location.")
+    return {"name": action.name, "by": action.by, "location": action.location, "arguments": dict(action.arguments)}
 
 
 def test_an_action_reaches_the_channel_stamped_with_the_operator_and_only_under_manage(
@@ -106,7 +106,7 @@ def test_an_action_reaches_the_channel_stamped_with_the_operator_and_only_under_
 ) -> None:
     bot = Extension(id="bot", channel=Channel(start=idle, describe=describe_bot, administer=administer_bot))
     hook = Extension(id="hook", channel=Channel(mount=lambda runtime, app: None))
-    body = {"name": "enable", "by": "ada@example.com", "place": "C1", "arguments": {"channel_type": "channel"}}
+    body = {"name": "enable", "by": "ada@example.com", "location": "C1", "arguments": {"channel_type": "channel"}}
     with serve(tmp_path, bot, hook) as client:
         answer = client.post(f"{CHANNELS}/bot/actions", json=body, headers=launcher.headers("channels-manage"))
         assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"

@@ -129,6 +129,7 @@ export type ToolStatus =
     | 'failed'
     | 'awaiting'
     | 'declined'
+    | 'skipped'
 
 /** A call held by a confirmation card waits on the user, whatever phase the protocol left it in. */
 export function toolStatus(
@@ -137,6 +138,7 @@ export function toolStatus(
 ): ToolStatus {
     if (decision === 'pending') return 'awaiting'
     if (decision === 'declined') return 'declined'
+    if (decision === 'skipped') return 'skipped'
     if (tool.failed) return 'failed'
     return tool.phase === 'complete' ? 'done' : 'running'
 }

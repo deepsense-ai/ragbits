@@ -11,8 +11,8 @@ from rb2.db import Database
 CONTRACTS = {
     "auth": StorageContract("tenant/user identities and login sessions", False, False),
     "bugreports": StorageContract("tenant/user reports, optionally conversation-associated", True, False),
-    # A tenant erase reaches its place bindings and their lifecycle evidence (ADR 0210).
-    "connections": StorageContract("tenant/user connection grants and place connection evidence", False, True),
+    # A tenant erase reaches its location bindings and their lifecycle evidence (ADR 0210).
+    "connections": StorageContract("tenant/user connection grants and location connection evidence", False, True),
     "feedback": StorageContract("conversation ratings; erased content is scrubbed", True, False),
     "files": StorageContract("conversation file metadata and owner-addressed bytes", True, True),
     "memory": StorageContract("tenant/user corpus with conversation provenance", True, True),
