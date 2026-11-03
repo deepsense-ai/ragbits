@@ -17,7 +17,12 @@ about Google, Slack, or any other provider — that lives in each connection's r
   authorize time) as the authorization check, never a client-supplied value — the state row is also
   how this route learns which connection (and thus which resolver) a given callback belongs to,
   since the provider's redirect carries neither. Renders a tiny page that posts the result to the
-  opener and closes.
+  opener and closes — or, when the app names a result page (ADR 0224), keeps the outcome under a
+  one-time id and redirects there.
+* ``GET  /api/connections/connecting`` — the popup's first page: the app's result page in its
+  connecting state, else a plain placeholder. No principal; it shows nothing of anyone's.
+* ``GET  /api/connections/results/{id}`` — one callback's outcome for the app's result page. No
+  principal, like the callback: the random, short-lived id is the authorization.
 * ``DELETE /api/connections/{id}`` — forget a grant (requires a principal).
 
 Connections require base auth to be configured; they are **not** supported under
@@ -40,9 +45,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from rb2.config import allowed_origins, validate_return_to
+from rb2.config import allowed_origins, base_url, validate_return_to
 from rb2.core.scopes import held_scopes
 from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
@@ -65,8 +70,9 @@ def _reject_anonymous(request: Request) -> None:
     landing from the OAuth2 provider: it carries no cookie and no bearer token, and identifies its
     user from the signed ``state`` instead. A gate that resolved a principal here would 401 that
     redirect before it could store the grant the user just consented to — which is why this is not
-    ``Depends(get_principal)``. Every other route in this router resolves a principal of its own,
-    and no principal can be anonymous unless the hatch is installed, so the two agree.
+    ``Depends(get_principal)``. The popup's own pages (``/connecting``, ``/results/{id}``) carry no
+    credential either. Every other route in this router resolves a principal of its own, and no
+    principal can be anonymous unless the hatch is installed, so the two agree.
     """
     if no_auth_installed(request.app):
         raise HTTPException(
@@ -154,9 +160,60 @@ class ConnectionAuthorizeResponse(BaseModel):
     state: str
 
 
+class PopupResultResponse(BaseModel):
+    """A callback's outcome as the app's result page reads it (ADR 0224)."""
+
+    ok: bool
+    connection_id: str | None
+    reason: str | None
+    #: The opener's origin to post ``ragbits:connection-result`` to; ``None`` when none is known.
+    origin: str | None
+    #: The page the consent started from, checked at authorize time — where a page with no opener
+    #: sends the person back (ADR 0225). ``None`` when none is known.
+    return_to: str | None = None
+
+
+_CONNECTING_PAGE = (
+    "<!doctype html><meta charset='utf-8'><title>Connecting…</title>"
+    "<body style='font:14px system-ui;display:grid;place-items:center;height:90vh'>Connecting…</body>"
+)
+
+
 # ------------------------------------------------------------------
 # Routes
 # ------------------------------------------------------------------
+
+
+@router.get("/connecting")
+async def connecting_page(request: Request) -> Response:
+    """The consent popup's first page, shown while the panel fetches the authorize URL: the app's
+    result page in its connecting state when it has one (ADR 0224), else a plain placeholder."""
+    if page := _result_page(request):
+        return RedirectResponse(f"{page}?state=connecting", status_code=303)
+    return HTMLResponse(content=_CONNECTING_PAGE)
+
+
+@router.get("/results/{result_id}", response_model=PopupResultResponse)
+async def read_popup_result(request: Request, response: Response, result_id: str) -> PopupResultResponse:
+    """A callback's outcome for the app's result page, once (ADR 0224). No principal, like the
+    callback it follows: the random, short-lived id is the authorization. Readable until it expires,
+    so a reload or a second read by the page shows the same outcome. Never cached: the reason can
+    name an email address."""
+    result = await ConnectionGrantStore(request.app.state.db).read_popup_result(result_id)
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="This connection result has expired.",
+            headers={"Cache-Control": "no-store"},
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return PopupResultResponse(
+        ok=result.ok,
+        connection_id=result.connection_id,
+        reason=result.reason,
+        origin=result.origin,
+        return_to=result.return_to,
+    )
 
 
 @router.get("", response_model=ConnectionsListResponse)
@@ -361,9 +418,10 @@ async def connection_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-) -> HTMLResponse:
+) -> Response:
     """The shared OAuth2 redirect target for every ``Connectable`` connection. Renders a page that
-    posts the result to the opener window and closes. Authorization comes from the single-use
+    posts the result to the opener window and closes, or sends the popup to the app's result page
+    (ADR 0224). Authorization comes from the single-use
     ``state`` row, never a client-supplied value.
 
     The role is checked at ``authorize`` and not re-checked here. This route is a browser redirect
@@ -375,12 +433,17 @@ async def connection_callback(
     """
     if not state:
         # No state to verify who this callback is for — don't touch any grant.
-        return _popup_result_response(
-            connection_id=None, ok=False, origin=None, reason="This connection link is missing its security token."
+        return await _popup_result(
+            request,
+            connection_id=None,
+            ok=False,
+            origin=None,
+            reason="This connection link is missing its security token.",
         )
 
     connection_id: str | None = None
     origin: str | None = None
+    return_to: str | None = None
     scope_key: str | None = None
     consumed: PendingAuthorization | None = None
     try:
@@ -391,7 +454,8 @@ async def connection_callback(
         if consumed is None:
             # Single-use and short-lived: already consumed, or the consent screen took longer than
             # the state's TTL. Both are retryable, and saying so is the whole point of the message.
-            return _popup_result_response(
+            return await _popup_result(
+                request,
                 connection_id=None,
                 ok=False,
                 origin=None,
@@ -401,6 +465,7 @@ async def connection_callback(
             )
         scope_key, connection_id = consumed.scope_key, consumed.connection_id
         origin = _safe_post_origin(consumed.return_to)
+        return_to = consumed.return_to
         # Fenced on the generation the state was minted at (ADR 0202): a Disconnect, or an operator
         # unbinding a place, since then means this consent is not kept, whatever the provider says.
         store = ConnectionGrantStore(request.app.state.db, tenant_id=consumed.tenant_id, fence=consumed.fence())
@@ -412,10 +477,12 @@ async def connection_callback(
             # scope nobody can be told apart by is the failure this whole guard exists to prevent,
             # and refusing it here costs two lines.
             logger.error("Connection callback carried an empty scope_key (connection=%s) — refused", connection_id)
-            return _popup_result_response(
+            return await _popup_result(
+                request,
                 connection_id=connection_id,
                 ok=False,
                 origin=origin,
+                return_to=return_to,
                 reason="This connection could not be linked to your account. Please sign in and try again.",
             )
 
@@ -425,10 +492,12 @@ async def connection_callback(
         spec = _catalog(request).get(connection_id)
         if spec is None or not isinstance(spec.resolver, Connectable):
             # Connection was undeclared/reconfigured between authorize and callback.
-            return _popup_result_response(
+            return await _popup_result(
+                request,
                 connection_id=connection_id,
                 ok=False,
                 origin=origin,
+                return_to=return_to,
                 reason="This connection is no longer available on the server.",
             )
 
@@ -437,14 +506,18 @@ async def connection_callback(
         )
     except GrantRevoked as revoked:
         logger.info("Connection %s: a consent overtaken by a revocation was not kept", connection_id)
-        return _popup_result_response(connection_id=connection_id, ok=False, origin=origin, reason=str(revoked))
+        return await _popup_result(
+            request, connection_id=connection_id, ok=False, origin=origin, return_to=return_to, reason=str(revoked)
+        )
     except GrantRefused as refused:
         # The provider answered, and the answer is still not something to store — a consent screen
         # the user narrowed, most often. The resolver wrote this message for the user, so it is
         # rendered verbatim rather than folded into the generic "declined or rejected" below: the
         # whole point is telling them *which* permission is missing so the retry works.
         logger.info("Connection %s refused a grant: %s", connection_id, refused)
-        return _popup_result_response(connection_id=connection_id, ok=False, origin=origin, reason=str(refused))
+        return await _popup_result(
+            request, connection_id=connection_id, ok=False, origin=origin, return_to=return_to, reason=str(refused)
+        )
     except Exception:
         # Any unexpected failure (a transient DB error, a malformed provider response) still renders a
         # graceful page instead of a raw framework error — every anticipated failure above already
@@ -454,15 +527,19 @@ async def connection_callback(
         # the leader's id, and a failure mid-way may already have stored some members' grants, so
         # the refetch it triggers is what shows them.
         merged = consumed is not None and len(consumed.connection_ids) > 1
-        return _popup_result_response(
+        return await _popup_result(
+            request,
             connection_id=CONNECT_ALL_ID if merged else connection_id,
             ok=False,
             origin=origin,
+            return_to=return_to,
             reason="Something went wrong on the server.",
         )
 
     reason = None if ok else "The connection was declined, or the provider rejected it. You can try again."
-    return _popup_result_response(connection_id=connection_id, ok=ok, origin=origin, reason=reason)
+    return await _popup_result(
+        request, connection_id=connection_id, ok=ok, origin=origin, return_to=return_to, reason=reason
+    )
 
 
 async def _merged_callback(
@@ -473,7 +550,7 @@ async def _merged_callback(
     error: str | None,
     origin: str | None,
     store: ConnectionGrantStore,
-) -> HTMLResponse:
+) -> Response:
     """The callback half of ``authorize-all``: one code, a grant per covered member.
 
     Members that vanished from the catalog between authorize and callback are dropped from the
@@ -481,6 +558,7 @@ async def _merged_callback(
     to one member. Success is *any* member connecting; the ones that did not are named, because a
     partial consent is the user's own choice and the panel will show them a Connect button each.
     """
+    return_to = consumed.return_to
     catalog = _catalog(request)
     members: dict[str, BundleConnectable] = {}
     for connection_id in consumed.connection_ids:
@@ -488,10 +566,12 @@ async def _merged_callback(
         if spec is not None and isinstance(spec.resolver, BundleConnectable):
             members[connection_id] = spec.resolver
     if not members:
-        return _popup_result_response(
+        return await _popup_result(
+            request,
             connection_id=CONNECT_ALL_ID,
             ok=False,
             origin=origin,
+            return_to=return_to,
             reason="These connections are no longer available on the server.",
         )
     leader = next(iter(members.values()))
@@ -501,11 +581,15 @@ async def _merged_callback(
     left_out = [catalog[connection_id].display_name for connection_id, ok in granted.items() if not ok]
     if not any(granted.values()):
         reason = "The connections were declined, or the provider rejected them. You can try again."
-        return _popup_result_response(connection_id=CONNECT_ALL_ID, ok=False, origin=origin, reason=reason)
+        return await _popup_result(
+            request, connection_id=CONNECT_ALL_ID, ok=False, origin=origin, return_to=return_to, reason=reason
+        )
     reason = None
     if left_out:
         reason = f"Not connected, because their permissions were not granted: {', '.join(left_out)}."
-    return _popup_result_response(connection_id=CONNECT_ALL_ID, ok=True, origin=origin, reason=reason)
+    return await _popup_result(
+        request, connection_id=CONNECT_ALL_ID, ok=True, origin=origin, return_to=return_to, reason=reason
+    )
 
 
 @router.delete("/{connection_id}")
@@ -581,8 +665,49 @@ def _script_literal(value: Any) -> str:
     return json.dumps(value).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
+def _result_page(request: Request) -> str | None:
+    """The app's result page as an absolute URL on ``BASE_URL``, else ``None``.
+
+    Absolute on purpose: a provider may call back on another origin (a channel's public ingress,
+    under a path prefix), where the app's pages, its assets and the person's session are not
+    served. ``BASE_URL`` is where they are, and where the opener lives.
+    """
+    page = getattr(request.app.state, "connections_result_page", None)
+    return f"{base_url().rstrip('/')}{page}" if page else None
+
+
+async def _popup_result(
+    request: Request,
+    *,
+    connection_id: str | None,
+    ok: bool,
+    origin: str | None,
+    reason: str | None = None,
+    return_to: str | None = None,
+) -> Response:
+    """End the popup's round trip: on the app's result page when it has one (ADR 0224), the
+    outcome kept under a one-time id so no reason text reaches a URL; else on the plain page."""
+    if page := _result_page(request):
+        try:
+            result_id = await ConnectionGrantStore(request.app.state.db).save_popup_result(
+                ok=ok, connection_id=connection_id, reason=reason, origin=origin, return_to=return_to
+            )
+        except Exception:
+            # The outcome stands whether or not it could be kept for the page — a grant may already
+            # be stored — so the plain page says it rather than a 500 saying nothing.
+            logger.exception("Connection %s: could not keep the popup result; showing the plain page", connection_id)
+        else:
+            return RedirectResponse(f"{page}?result={result_id}", status_code=303)
+    return _popup_result_response(connection_id=connection_id, ok=ok, origin=origin, reason=reason, return_to=return_to)
+
+
 def _popup_result_response(
-    *, connection_id: str | None, ok: bool, origin: str | None, reason: str | None = None
+    *,
+    connection_id: str | None,
+    ok: bool,
+    origin: str | None,
+    reason: str | None = None,
+    return_to: str | None = None,
 ) -> HTMLResponse:
     """Render the popup's result page. Posts a typed result to the opener only when a safe target
     origin is known (never ``"*"``).
@@ -595,6 +720,10 @@ def _popup_result_response(
     A success *with* a ``reason`` — a merged consent the user narrowed, so some connections were
     left out — also stays open: the note is the only place the user learns which ones, and a
     window that closed on it would have said nothing.
+
+    With no opener — a consent run in the tab itself (ADR 0225) — there is no window to close: a
+    clean success goes straight back to ``return_to``, and any other outcome offers a link back.
+    ``return_to`` was checked against the allowed origins when the consent began.
     """
     if origin is not None:
         message = _script_literal(
@@ -603,11 +732,20 @@ def _popup_result_response(
         post = f"window.opener && window.opener.postMessage({message}, {_script_literal(origin)});"
     else:
         post = ""
-    close = "window.close();" if ok and reason is None else ""
+    clean = ok and reason is None
+    close = "window.close();" if clean else ""
     text = reason or ("You can close this window." if ok else "Connection failed.")
     body = f"<p>{html_escape(text)}</p>"
+    if return_to:
+        body += f"<p id='back' hidden><a href='{html_escape(return_to)}'>Back to where you were</a></p>"
+        back = _script_literal(return_to)
+        home = f"location.replace({back});" if clean else "document.getElementById('back').hidden=false;"
+        # Runs after the body: the link it reveals has to exist.
+        leave = f"<script>if(!window.opener){{{home}}}</script>"
+    else:
+        leave = ""
     html = (
         "<!doctype html><html><head><meta charset='utf-8'><title>Connecting…</title></head>"
-        f"<body><script>{post}{close}</script>{body}</body></html>"
+        f"<body><script>{post}{close}</script>{body}{leave}</body></html>"
     )
     return HTMLResponse(content=html)

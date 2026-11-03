@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { ConnectionsClient, type ChatStore, type CustomItem } from '@ragbits/agui'
-import { useChatSelector, useConnections } from '@ragbits/agui-react'
+import { forgetConsent, returnedFromConsent, useChatSelector, useConnections, WaitingActions } from '@ragbits/agui-react'
 import { useCanOpen, useChatPluginContext, type ChatPluginUiContext, type ShellSurfaces } from '@ragbits/chat'
 
 /** The CUSTOM event a placeholder tool emits — `CONNECTION_REQUIRED_EVENT` in `ragbits_connections.tools`. */
@@ -57,12 +57,19 @@ export function ConnectionRequiredCard({ item, ctx: suppliedCtx }: ConnectionReq
         () => (ctx && ctx.variant === 'full' ? new ConnectionsClient({ baseUrl: ctx.apiUrl, headers: ctx.authHeaders }) : null),
         [ctx?.variant, ctx?.apiUrl, ctx?.authHeaders]
     )
-    const { connections, loaded, error, pending, connect } = useConnections(client, { enabled: request !== null })
+    const { connections, loaded, error, pending, popupOpen, showWindow, cancel, connect } = useConnections(client, {
+        enabled: request !== null,
+    })
     const row = request ? connections.find((connection) => connection.id === request.connectionId) : undefined
     // Continue is for a connection made while this card was up — the user's answer to it. One that
     // was already connected when the card first read the listing is history, not a question.
-    const [askedHere, setAskedHere] = useState(false)
+    // A same-tab consent (ADR 0225) reloads the page, so a card it returns to reads the connection
+    // as already connected; the mark it left says the connection is the answer to this card.
+    const [askedHere, setAskedHere] = useState(() => (request ? returnedFromConsent(request.connectionId) : false))
     const [continued, setContinued] = useState(false)
+    useEffect(() => {
+        if (request) forgetConsent(request.connectionId)
+    }, [request])
     useEffect(() => {
         if (row && !row.connected) setAskedHere(true)
     }, [row])
@@ -70,6 +77,7 @@ export function ConnectionRequiredCard({ item, ctx: suppliedCtx }: ConnectionReq
     if (!request) return null
     const name = request.displayName
     const connected = row?.connected === true
+    const waiting = popupOpen && pending === request.connectionId
 
     return (
         <div
@@ -84,9 +92,12 @@ export function ConnectionRequiredCard({ item, ctx: suppliedCtx }: ConnectionReq
                 <span className="min-w-0 flex-1">
                     {connected
                         ? `${name} is connected.`
-                        : `Connect ${name} to let the assistant use it.`}
+                        : waiting
+                          ? `Waiting for ${name}…`
+                          : `Connect ${name} to let the assistant use it.`}
                 </span>
-                {!connected && row?.authorized && row.connectable && client && (
+                {waiting && <WaitingActions onShow={showWindow} onCancel={cancel} />}
+                {!connected && !waiting && row?.authorized && row.connectable && client && (
                     <button
                         type="button"
                         className="agui-button"

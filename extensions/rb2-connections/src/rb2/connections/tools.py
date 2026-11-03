@@ -106,7 +106,7 @@ def _placeholder(tool: ToolDescriptor, cls: type, spec: ConnectionSpec, prompted
     reply = (
         f"{spec.display_name} is not connected for this user, so {tool.name} did not run. The user "
         f"has been asked to connect {spec.display_name}: tell them to use the Connect button (or "
-        "Connections in the sidebar) and to let you know when they are done, then call the tool again."
+        "the Connections settings) and to let you know when they are done, then call the tool again."
     )
 
     async def ask_to_connect(*_args: Any, **_kwargs: Any) -> str:

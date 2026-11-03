@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -60,6 +61,12 @@ GRANTS = CONNECTIONS_MODULE.table("grants", key=("scope_key", "connection_id"))
 # `_STATE_TTL_MINUTES` and swept by `cleanup_expired`. A single-use nonce,
 # consumed by the instance that minted it — so it never replicates.
 OAUTH_STATES = CONNECTIONS_MODULE.table("oauth_states", key=("state",), replicate=False)
+# -> {ok, connection_id, reason, origin, return_to, expires_at}
+# A callback's outcome, waiting for the app's result page to read it (ADR 0224). The reason can
+# name an email address, so it travels under a random id rather than in the popup's URL. Readable
+# until it expires after `_RESULT_TTL_MINUTES`, then swept with the states. Holds no tenant: it
+# is gone before an erase could matter. Read by the instance that wrote it.
+POPUP_RESULTS = CONNECTIONS_MODULE.table("popup_results", key=("result_id",), replicate=False)
 # -> {epoch, tenant_id, updated_at}
 # The authorization generation of one (scope_key, connection_id) (ADR 0202): bumped, in the same
 # transaction, by every revocation — a Disconnect, an operator unbinding a service account, a service account disabled.
@@ -130,7 +137,15 @@ def _upgrade(view: WriteView, from_version: int) -> None:
 
 SCHEMA = Schema(
     version=2,
-    tables=[GRANTS, OAUTH_STATES, EPOCHS, SERVICE_ACCOUNT_BINDINGS, SERVICE_ACCOUNT_EVENTS, SERVICE_ACCOUNT_RESULTS],
+    tables=[
+        GRANTS,
+        OAUTH_STATES,
+        POPUP_RESULTS,
+        EPOCHS,
+        SERVICE_ACCOUNT_BINDINGS,
+        SERVICE_ACCOUNT_EVENTS,
+        SERVICE_ACCOUNT_RESULTS,
+    ],
     upgrade=_upgrade,
 )
 
@@ -145,6 +160,7 @@ class GrantRevoked(Exception):
 
 
 _STATE_TTL_MINUTES = 10  # matches AuthSessionStore's login-state TTL
+_RESULT_TTL_MINUTES = 5  # the result page reads it the moment the popup lands there
 
 _PLAIN_PREFIX = "plain:"
 _ENC_PREFIX = "enc:"
@@ -275,6 +291,19 @@ class PendingAuthorization:
     def __post_init__(self) -> None:
         if not self.connection_ids:
             object.__setattr__(self, "connection_ids", (self.connection_id,))
+
+
+@dataclass(frozen=True)
+class PopupResult:
+    """One callback's outcome as the app's result page reads it (ADR 0224). ``origin`` is the
+    opener's, already checked against the allowed origins, or ``None`` when none is known."""
+
+    ok: bool
+    connection_id: str | None
+    reason: str | None
+    origin: str | None
+    #: The page the consent started from, checked at authorize time (ADR 0225).
+    return_to: str | None = None
 
 
 class ConnectionGrantStore:
@@ -617,9 +646,37 @@ class ConnectionGrantStore:
         transaction (the old ``DELETE .. RETURNING``)."""
         return await self.db.awrite(lambda txn: self._consume_oauth_state_in(txn, state), OAUTH_STATES.module_id)
 
+    async def save_popup_result(
+        self,
+        *,
+        ok: bool,
+        connection_id: str | None,
+        reason: str | None,
+        origin: str | None,
+        return_to: str | None = None,
+    ) -> str:
+        """Keep a callback's outcome for the app's result page and return the one-time id it is
+        read back under (ADR 0224)."""
+        result_id = secrets.token_urlsafe(32)
+        row = {
+            "ok": ok,
+            "connection_id": connection_id,
+            "reason": reason,
+            "origin": origin,
+            "return_to": return_to,
+            "expires_at": _now() + timedelta(minutes=_RESULT_TTL_MINUTES),
+        }
+        await self.db.awrite(lambda txn: txn.put(POPUP_RESULTS, (result_id,), row), POPUP_RESULTS.module_id)
+        return result_id
+
+    async def read_popup_result(self, result_id: str) -> PopupResult | None:
+        """The outcome kept under ``result_id`` until it expires, else ``None``. Not deleted on read:
+        the page may read it twice (a reload, a remount), and the sweep removes it."""
+        return await self.db.aread(lambda view: self._read_popup_result_in(view, result_id))
+
     async def cleanup_expired(self) -> None:
-        """Sweep expired CSRF states. Grants are intentionally never swept — ``expires_at`` means
-        "refresh before use," not "row is garbage"."""
+        """Sweep expired CSRF states and unread popup results. Grants are intentionally never swept
+        — ``expires_at`` means "refresh before use," not "row is garbage"."""
         await self.db.awrite(self._cleanup_expired_in, OAUTH_STATES.module_id)
 
     # --- transaction bodies (run on a worker thread inside one transaction) --------------------
@@ -766,9 +823,23 @@ class ConnectionGrantStore:
     @staticmethod
     def _cleanup_expired_in(txn: WriteView) -> None:
         now = _now()
-        for key, row in txn.prefix(OAUTH_STATES):
-            if row["expires_at"] <= now:
-                txn.delete(OAUTH_STATES, key)
+        for table in (OAUTH_STATES, POPUP_RESULTS):
+            for key, row in list(txn.prefix(table)):
+                if row["expires_at"] <= now:
+                    txn.delete(table, key)
+
+    @staticmethod
+    def _read_popup_result_in(view: ReadView, result_id: str) -> PopupResult | None:
+        row = view.get(POPUP_RESULTS, (result_id,))
+        if row is None or row["expires_at"] <= _now():
+            return None
+        return PopupResult(
+            ok=row["ok"],
+            connection_id=row["connection_id"],
+            reason=row["reason"],
+            origin=row["origin"],
+            return_to=row.get("return_to"),
+        )
 
     @staticmethod
     def _row_to_grant(scope_key: str, connection_id: str, row: dict) -> ConnectionGrant:

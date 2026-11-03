@@ -8,9 +8,9 @@
  * Both were broken in ways no unit test would have caught by asserting on rendered output alone, so
  * these drive the real handler against a fake popup.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConnectionsPanel } from '@ragbits/agui-react'
+import { ConnectionsPanel, forgetConsent, returnedFromConsent } from '@ragbits/agui-react'
 import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui'
 
 afterEach(cleanup)
@@ -29,8 +29,8 @@ function fakePopup() {
     return {
         closed: false,
         close: vi.fn(),
+        focus: vi.fn(),
         location: { href: '' },
-        document: { write: vi.fn() },
     }
 }
 
@@ -45,6 +45,7 @@ function fakeClient(authorize: Promise<string>, connectAll: string[] = []) {
     return {
         client: {
             origin: API_ORIGIN,
+            connectingUrl: `${API_ORIGIN}/api/connections/connecting`,
             listing: list,
             authorizeUrl: vi.fn().mockReturnValue(authorize),
             authorizeAllUrl: vi.fn().mockReturnValue(authorize),
@@ -71,6 +72,8 @@ async function clickConnect(client: ConnectionsClient) {
 }
 
 describe('ConnectionsPanel connect flow', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
     it('opens the popup during the click, before awaiting the authorize URL', async () => {
         const popup = fakePopup()
         const open = vi.fn().mockReturnValue(popup)
@@ -83,7 +86,9 @@ describe('ConnectionsPanel connect flow', () => {
         // The authorize round-trip has NOT resolved yet — if window.open waited on it, Safari would
         // have consumed the click's user activation and blocked the popup outright.
         expect(open).toHaveBeenCalledOnce()
-        expect(open.mock.calls[0][0]).toBe('') // opened blank, navigated once the URL lands
+        // Opened on the server's connecting page (the app's own, when it has one — ADR 0224),
+        // navigated once the URL lands.
+        expect(open.mock.calls[0][0]).toBe(`${API_ORIGIN}/api/connections/connecting`)
         expect(popup.location.href).toBe('')
 
         authorize.resolve('https://accounts.google.com/o/oauth2/v2/auth?x=1')
@@ -111,14 +116,81 @@ describe('ConnectionsPanel connect flow', () => {
         vi.unstubAllGlobals()
     })
 
-    it('reports a blocked popup instead of hanging on "connecting…"', async () => {
+    it('runs a blocked consent in this tab (ADR 0225)', async () => {
         vi.stubGlobal('open', vi.fn().mockReturnValue(null))
+        const assign = vi.fn()
+        vi.stubGlobal('location', { href: 'http://localhost:5173/chat', assign })
         const { client } = fakeClient(Promise.resolve('https://example.test/auth'))
 
         await clickConnect(client)
 
-        expect(await screen.findByText(/Popup blocked/)).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
+        await waitFor(() => expect(assign).toHaveBeenCalledWith('https://example.test/auth'))
+        expect(client.authorizeUrl).toHaveBeenCalledWith('google-calendar', 'http://localhost:5173/chat')
+        vi.unstubAllGlobals()
+    })
+
+    it('marks a same-tab consent so the page it returns to knows', async () => {
+        vi.stubGlobal('open', vi.fn().mockReturnValue(null))
+        const assign = vi.fn()
+        vi.stubGlobal('location', { href: 'http://localhost:5173/chat', assign })
+        const { client } = fakeClient(Promise.resolve('https://example.test/auth'))
+
+        await clickConnect(client)
+
+        await waitFor(() => expect(assign).toHaveBeenCalled())
+        expect(returnedFromConsent('google-calendar')).toBe(true)
+        forgetConsent('google-calendar')
+    })
+
+    it('frees the Connect buttons when the page comes back from the back/forward cache', async () => {
+        vi.stubGlobal('open', vi.fn().mockReturnValue(null))
+        vi.stubGlobal('location', { href: 'http://localhost:5173/chat', assign: vi.fn() })
+        const { client } = fakeClient(deferred<string>().promise)
+        await clickConnect(client)
+        await waitFor(() => expect(screen.getByRole('button', { name: 'connecting…' })).toBeDisabled())
+
+        const restored = new Event('pageshow')
+        Object.defineProperty(restored, 'persisted', { value: true })
+        act(() => {
+            window.dispatchEvent(restored)
+        })
+
+        expect(await screen.findByRole('button', { name: 'Connect' })).toBeEnabled()
+    })
+
+    it('skips the popup on a narrow screen', async () => {
+        const open = vi.fn()
+        vi.stubGlobal('open', open)
+        vi.stubGlobal('matchMedia', (query: string) => ({
+            matches: query.includes('max-width'),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        }))
+        const assign = vi.fn()
+        vi.stubGlobal('location', { href: 'http://localhost:5173/chat', assign })
+        const { client } = fakeClient(Promise.resolve('https://example.test/auth'))
+
+        await clickConnect(client)
+
+        await waitFor(() => expect(assign).toHaveBeenCalledWith('https://example.test/auth'))
+        expect(open).not.toHaveBeenCalled()
+        vi.unstubAllGlobals()
+    })
+
+    it('brings an open consent window back, or stops waiting for it', async () => {
+        const popup = fakePopup()
+        vi.stubGlobal('open', vi.fn().mockReturnValue(popup))
+        const { client } = fakeClient(deferred<string>().promise)
+
+        await clickConnect(client)
+        fireEvent.click(await screen.findByRole('button', { name: 'Show window' }))
+        expect(popup.focus).toHaveBeenCalledOnce()
+
+        const reads = vi.mocked(client.listing).mock.calls.length
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+        expect(popup.close).toHaveBeenCalledOnce()
+        expect(await screen.findByRole('button', { name: 'Connect' })).toBeEnabled()
+        expect(vi.mocked(client.listing).mock.calls.length).toBeGreaterThan(reads)
         vi.unstubAllGlobals()
     })
 })

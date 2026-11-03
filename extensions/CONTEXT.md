@@ -204,6 +204,13 @@ renders from it: *Connect X*, then *Continue* once it is connected. One per conn
 `prompt_to_connect=False` on the connection turns both off.
 _Avoid_: connect popup (the popup is the consent window), connection error
 
+**Result page**:
+The app's own page the consent popup is sent to, named by `connections(result_page=...)`: it shows
+the connecting step and then the outcome, which it reads once under a one-time id
+([ADR 0224](../docs/adr/0224-an-app-may-render-the-connection-popup-on-its-own-page.md)). Without
+one, the connections router renders a plain page.
+_Avoid_: callback page (the callback is the provider's redirect target), error page
+
 **Restricted**:
 Declared by `restricted=True` on a connection, or `metadata: {restricted: true}` in a skill's
 `SKILL.md`: the thing is offered only to a caller holding the scope it derives from its own id

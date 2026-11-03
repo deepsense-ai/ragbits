@@ -178,6 +178,16 @@ describe('the connect card', () => {
         expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
     })
 
+    it('offers to continue on the page a same-tab consent returned to (ADR 0225)', async () => {
+        window.sessionStorage.setItem('ragbits.connections.same-tab.google-calendar', '1')
+        vi.stubGlobal('fetch', vi.fn(async () => json({ connections: [{ ...STATUS[0], connected: true }] })))
+        const { ctx } = context()
+        render(<ConnectionRequiredCard item={item(REQUEST)} ctx={ctx} />)
+
+        expect(await screen.findByRole('button', { name: 'Continue' })).toBeInTheDocument()
+        expect(window.sessionStorage.getItem('ragbits.connections.same-tab.google-calendar')).toBeNull()
+    })
+
     it('offers no Connect to a user the connection is not granted to', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => json({ connections: [{ ...STATUS[0], authorized: false }] })))
         const { ctx } = context()

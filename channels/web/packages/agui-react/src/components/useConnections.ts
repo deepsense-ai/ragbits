@@ -6,9 +6,11 @@
  * copies of a popup dance whose every line exists because a browser broke the simpler version.
  *
  * Connect opens a popup during the click (before fetching the authorize URL — see `connect`), then
- * navigates it to the server's authorize URL. The server's callback page posts a
- * `ragbits:connection-result` message back — from the *API* origin, which is what we check it
- * against — and closes; we also poll `popup.closed` as a fallback for the "user just closed it"
+ * navigates it to the server's authorize URL. A blocked popup, or a narrow screen, runs the consent in
+ * this tab instead, and the provider sends the person back here (ADR 0225). The server's callback page — or the app's result page
+ * it hands the outcome to (ADR 0224) — posts a `ragbits:connection-result` message back — from the
+ * *API* origin, which is what we check it against — and closes on success; we also poll
+ * `popup.closed` as a fallback for the "user just closed it"
  * case, and refetch on window focus.
  *
  * Every mounted instance hears every other's outcome: a connect or disconnect finishing in one
@@ -21,11 +23,45 @@ import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui'
 
 const RESULT_MESSAGE = 'ragbits:connection-result'
 const POPUP_FEATURES = 'width=480,height=640,menubar=no,toolbar=no'
-// Shown for the round-trip between opening the popup and having an authorize URL to send it to —
-// the alternative is a blank white window the user is left staring at.
-const CONNECTING_PAGE =
-    '<!doctype html><meta charset="utf-8"><title>Connecting…</title>' +
-    '<body style="font:14px system-ui;display:grid;place-items:center;height:90vh">Connecting…</body>'
+// A phone opens a "popup" as a tab the person must find their way back from; the consent runs in
+// this tab there instead (ADR 0225).
+const NARROW_SCREEN = '(max-width: 640px)'
+
+function prefersSameTab(): boolean {
+    return window.matchMedia?.(NARROW_SCREEN).matches ?? false
+}
+
+const RETURN_MARK = 'ragbits.connections.same-tab.'
+
+/**
+ * Whether this page is the one a same-tab consent for `id` returned to (ADR 0225): the reload loses
+ * the state that said a connect card asked for it, so the consent leaves a mark in this tab's
+ * session storage on its way out. Reading it changes nothing; `forgetConsent` clears it.
+ */
+export function returnedFromConsent(id: string): boolean {
+    try {
+        return window.sessionStorage.getItem(RETURN_MARK + id) !== null
+    } catch {
+        return false
+    }
+}
+
+/** Clear the mark `returnedFromConsent` reads, once the page has taken it in. */
+export function forgetConsent(id: string): void {
+    try {
+        window.sessionStorage.removeItem(RETURN_MARK + id)
+    } catch {
+        // No storage, no mark.
+    }
+}
+
+function markConsent(id: string): void {
+    try {
+        window.sessionStorage.setItem(RETURN_MARK + id, '1')
+    } catch {
+        // No storage: the card shows the connection as connected, without Continue.
+    }
+}
 
 /** Every mounted instance's refetch, so one instance's outcome refreshes the others. */
 const instances = new Set<() => void>()
@@ -52,8 +88,14 @@ export interface ConnectionsState {
     /** The listing has been read at least once. */
     loaded: boolean
     error: string | null
-    /** The connection id (or `CONNECT_ALL_ID`) whose popup is open, else null. */
+    /** The connection id (or `CONNECT_ALL_ID`) whose consent is under way, else null. */
     pending: string | null
+    /** A consent popup is open (not a consent running in this tab): `showWindow` and `cancel` apply. */
+    popupOpen: boolean
+    /** Bring the open consent popup to the front, if one is open. */
+    showWindow: () => void
+    /** Close the open consent popup and stop waiting for it. */
+    cancel: () => void
     /** Run the consent flow for `id` — call it from the click handler, so the popup may open. */
     connect: (id: string) => Promise<void>
     disconnect: (id: string) => Promise<void>
@@ -70,7 +112,9 @@ export function useConnections(
     const [loaded, setLoaded] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [pending, setPending] = useState<string | null>(null)
+    const [popupOpen, setPopupOpen] = useState(false)
     const cleanupRef = useRef<(() => void) | null>(null)
+    const popupRef = useRef<Window | null>(null)
     // The latest read wins: an older response landing after a newer one must not undo it.
     const generation = useRef(0)
     const live = client !== null && enabled
@@ -125,28 +169,69 @@ export function useConnections(
     // Tear down any in-flight popup listeners/interval if the caller unmounts mid-connect.
     useEffect(() => () => cleanupRef.current?.(), [])
 
+    // Back from the provider's consent screen can restore this page from the back/forward cache with
+    // a same-tab consent still marked pending, every Connect button disabled. Nothing is pending then.
+    useEffect(() => {
+        const restored = (event: PageTransitionEvent) => {
+            if (!event.persisted) return
+            setPending(null)
+            setPopupOpen(false)
+            refetch()
+        }
+        window.addEventListener('pageshow', restored)
+        return () => window.removeEventListener('pageshow', restored)
+    }, [refetch])
+
     const connect = useCallback(
         async (id: string) => {
-            if (!client || pending) return // one popup at a time; also guards a double-click
+            if (!client || pending) return // one consent at a time; also guards a double-click
+
+            const authorizeUrl = () =>
+                id === CONNECT_ALL_ID
+                    ? client.authorizeAllUrl(window.location.href)
+                    : client.authorizeUrl(id, window.location.href)
+            const refused = (err: unknown) => {
+                setError(err instanceof Error ? err.message : String(err))
+                // The row this button was drawn from may simply be out of date: the listing is read
+                // once, and a role revoked (or an account disabled) since then leaves a Connect
+                // button on screen that the server now refuses. Refetching turns the stale row into
+                // the "Not available" the list already knows how to render, so a second click
+                // cannot repeat the first one's failure.
+                refetch({ keepError: true })
+            }
 
             // Open the popup *before* the first `await`. An async function body runs synchronously
             // up to that point, so this still counts as inside the click's user activation —
             // fetching the authorize URL first would consume the activation, and browsers (Safari
             // especially) then block the popup outright, whatever the user's popup settings say.
-            // It opens blank and gets navigated once the URL arrives.
-            const popup = window.open('', `connect-${id}`, POPUP_FEATURES)
+            // It opens on the server's connecting page — the app's own when it has one (ADR 0224),
+            // rather than a blank window — and is navigated once the URL arrives.
+            const popup = prefersSameTab() ? null : window.open(client.connectingUrl, `connect-${id}`, POPUP_FEATURES)
             if (!popup) {
-                setError('Popup blocked — please allow popups for this site and try again.')
+                // Blocked, or a narrow screen: the consent runs in this tab and the provider sends
+                // the person back to this page (ADR 0225). Navigating needs no user activation.
+                setPending(id)
+                try {
+                    const url = await authorizeUrl()
+                    markConsent(id)
+                    window.location.assign(url)
+                } catch (err: unknown) {
+                    setPending(null)
+                    refused(err)
+                }
                 return
             }
-            popup.document.write(CONNECTING_PAGE)
+            popupRef.current = popup
             setPending(id)
+            setPopupOpen(true)
 
             const finish = () => {
                 window.removeEventListener('message', onMessage)
                 window.clearInterval(interval)
                 cleanupRef.current = null
+                popupRef.current = null
                 setPending(null)
+                setPopupOpen(false)
             }
             const settled = () => {
                 finish()
@@ -162,7 +247,7 @@ export function useConnections(
                 if (data?.type !== RESULT_MESSAGE || data.connectionId !== id) return
                 settled()
             }
-            // about:blank/closed-by-user popups don't reliably post before closing — poll too. This
+            // Popups the person closes don't reliably post before closing — poll too. This
             // also covers the user closing the placeholder while the authorize URL is still loading.
             const interval = window.setInterval(() => {
                 if (popup.closed) settled()
@@ -171,29 +256,31 @@ export function useConnections(
             window.addEventListener('message', onMessage)
             cleanupRef.current = finish
 
-            let authorizeUrl: string
+            let url: string
             try {
-                authorizeUrl =
-                    id === CONNECT_ALL_ID
-                        ? await client.authorizeAllUrl(window.location.href)
-                        : await client.authorizeUrl(id, window.location.href)
+                url = await authorizeUrl()
             } catch (err: unknown) {
+                const cancelled = popup.closed
                 popup.close()
                 finish()
-                setError(err instanceof Error ? err.message : String(err))
-                // The row this button was drawn from may simply be out of date: the listing is read
-                // once, and a role revoked (or an account disabled) since then leaves a Connect
-                // button on screen that the server now refuses. Refetching turns the stale row into
-                // the "Not available" the list already knows how to render, so a second click
-                // cannot repeat the first one's failure.
-                refetch({ keepError: true })
+                if (!cancelled) refused(err) // a consent the person already gave up on needs no error
                 return
             }
             if (popup.closed) return // closed while we were fetching; the poll cleans up
-            popup.location.href = authorizeUrl
+            popup.location.href = url
         },
         [client, pending, refetch]
     )
+
+    const showWindow = useCallback(() => popupRef.current?.focus(), [])
+
+    const cancel = useCallback(() => {
+        popupRef.current?.close()
+        if (!cleanupRef.current) return
+        cleanupRef.current()
+        // As closing the popup by hand would: what it did before being closed shows in the list.
+        notifyConnectionsChanged()
+    }, [])
 
     const disconnect = useCallback(
         async (id: string) => {
@@ -208,5 +295,17 @@ export function useConnections(
         [client]
     )
 
-    return { connections, connectAll, loaded, error, pending, connect, disconnect, refetch }
+    return {
+        connections,
+        connectAll,
+        loaded,
+        error,
+        pending,
+        popupOpen,
+        showWindow,
+        cancel,
+        connect,
+        disconnect,
+        refetch,
+    }
 }

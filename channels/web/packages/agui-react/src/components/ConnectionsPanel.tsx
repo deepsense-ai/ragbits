@@ -74,10 +74,8 @@ export interface ConnectionsPanelProps {
 }
 
 export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPendingChange }: ConnectionsPanelProps) {
-    const { connections, connectAll, error, pending, connect, disconnect } = useConnections(client, {
-        refreshKey,
-        onPendingChange,
-    })
+    const { connections, connectAll, error, pending, popupOpen, showWindow, cancel, connect, disconnect } =
+        useConnections(client, { refreshKey, onPendingChange })
     // Sharing the bar with the conversation list means competing for its height; folding the
     // section away is how a user gives that height back. Deliberately not persisted — the rail
     // itself is already an explicit open/close, and a second remembered state confuses which one
@@ -119,6 +117,12 @@ export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPen
                         <p className="agui-connections-empty">
                             No connections available.
                         </p>
+                    )}
+                    {popupOpen && pending === CONNECT_ALL_ID && (
+                        <div className="agui-connections-waiting" role="status">
+                            <span>Waiting for the consent window…</span>
+                            <WaitingActions onShow={showWindow} onCancel={cancel} />
+                        </div>
                     )}
                     {connectAll.length > 0 && (
                         /* One consent screen for everything still to connect. Only offered when the
@@ -168,6 +172,11 @@ export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPen
                                             Not available
                                         </span>
                                     )}
+                                    {popupOpen && pending === connection.id && (
+                                        <span className="agui-connections-item-desc" role="status">
+                                            Waiting for {connection.displayName}…
+                                        </span>
+                                    )}
                                 </div>
                                 {!connection.authorized ? (
                                     /* An administrator has not granted this user the connection's
@@ -195,6 +204,10 @@ export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPen
                                     >
                                         Connect
                                     </button>
+                                ) : popupOpen && pending === connection.id ? (
+                                    /* The consent window is open somewhere — often behind this one.
+                                       Bring it back, or give up on it (ADR 0225). */
+                                    <WaitingActions onShow={showWindow} onCancel={cancel} />
                                 ) : connection.connectable ? (
                                     <button
                                         type="button"
@@ -238,5 +251,19 @@ export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPen
             )}
             <HoverTip tip={tip} />
         </nav>
+    )
+}
+
+/** Bring an open consent popup back, or stop waiting for it (ADR 0225). */
+export function WaitingActions({ onShow, onCancel }: { onShow: () => void; onCancel: () => void }) {
+    return (
+        <span className="agui-connections-waiting-actions">
+            <button type="button" className="agui-connections-action" onClick={onShow}>
+                Show window
+            </button>
+            <button type="button" className="agui-connections-action" onClick={onCancel}>
+                Cancel
+            </button>
+        </span>
     )
 }

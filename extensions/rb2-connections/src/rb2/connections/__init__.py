@@ -149,6 +149,9 @@ class ConnectionsExtension(Extension):
     #: :func:`resolve_connected_tools` reads through :meth:`database` on the turn path, where no
     #: request object is in scope.
     _db: Any = None
+    #: The app's own page for the consent popup (ADR 0224): the callback sends the popup there with
+    #: a one-time result id, and the connecting step opens it first. ``None`` keeps the plain page.
+    result_page: str | None = None
 
     # --- the app-author surface (was RagbitsApp.add_connection / connection_tools) -------------
 
@@ -403,6 +406,7 @@ class ConnectionsExtension(Extension):
     def _configure(self, app: Any) -> None:
         """Boot-time validation (was ``RagbitsApp.fastapi()``): a broken tool class or resolver
         fails the server start, naming every problem at once, instead of surfacing mid-turn."""
+        _check_result_page(self.result_page)
         unknown = set(self._tool_classes) - set(self._specs)
         if unknown:
             raise ValueError(
@@ -459,6 +463,7 @@ class ConnectionsExtension(Extension):
         # builder reads back off this object; the sweep keeps abandoned authorize flows from
         # accumulating expired CSRF state rows.
         app.state.connections = dict(self._specs)
+        app.state.connections_result_page = self.result_page
         self._db = app.state.db
 
         async def sweep() -> None:
@@ -470,7 +475,7 @@ class ConnectionsExtension(Extension):
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    logger.exception("connection-state cleanup failed")
+                    logger.exception("connections cleanup (expired states and popup results) failed")
                 await asyncio.sleep(_CLEANUP_INTERVAL_S)
 
         task = asyncio.create_task(sweep())
@@ -484,13 +489,20 @@ class ConnectionsExtension(Extension):
                 pass
 
 
-def connections() -> ConnectionsExtension:
-    """The connections extension with an empty catalog — declare on it, then ``app.use(...)`` it."""
+def connections(*, result_page: str | None = None) -> ConnectionsExtension:
+    """The connections extension with an empty catalog — declare on it, then ``app.use(...)`` it.
+
+    ``result_page`` is a path on this server, such as ``"/connections/result"``, where the app
+    renders the consent popup itself (ADR 0224). It must be a plain path: the popup is sent there
+    after a provider redirect, so anything that could point elsewhere is refused at declaration.
+    """
+    _check_result_page(result_page)
     ext = ConnectionsExtension(
         id=EXTENSION_ID,
         schema=SCHEMA,
         on_tenant_erase=erase_tenant,
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
+        result_page=result_page,
     )
     from .router import router
 
@@ -500,6 +512,13 @@ def connections() -> ConnectionsExtension:
     ext.configure = ext._configure
     ext.lifespan = ext._lifespan
     return ext
+
+
+def _check_result_page(path: str | None) -> None:
+    """A result page is a plain path on this server: one leading ``/`` (so no scheme and no host),
+    nothing after it, and no backslash a browser might read as a slash."""
+    if path is not None and (not path.startswith("/") or path.startswith("//") or any(c in path for c in "?#\\")):
+        raise ValueError(f"result_page must be a plain path on this server, such as '/connections/result': {path!r}")
 
 
 def extension() -> Extension:

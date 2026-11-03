@@ -2865,6 +2865,23 @@ summary.agui-tools-call-head {
 .agui-connections-action[data-connected] {
     color: var(--agui-ink-faint);
 }
+/* A consent popup is open (ADR 0225): bring it back, or stop waiting. */
+.agui-connections-waiting-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.25rem;
+    margin-left: auto;
+}
+.agui-connections-waiting-actions .agui-connections-action {
+    margin-left: 0;
+}
+.agui-connections-waiting {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 12px;
+    color: var(--agui-ink-muted);
+}
 /* Not this user's to connect. It keeps the size and position of a real Connect button so the
    column still reads as one, and says the rest in colour and in its tooltip. Placed after the
    generic `:hover` rule above, which it ties with on specificity and must win: without this the

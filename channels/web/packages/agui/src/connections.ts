@@ -11,6 +11,8 @@
  *   GET    /api/connections/authorize-all   → one authorize URL covering every connection above
  *   DELETE /api/connections/{id}            → forget a grant
  *
+ * The popup itself opens on `/api/connections/connecting` (see `connectingUrl`).
+ *
  * The connection *catalog* (names/descriptions) also rides `/api/config`, so the
  * UI can decide whether to show the panel before any authenticated call; this
  * client provides the per-user connected/disconnected status and the actions.
@@ -129,6 +131,14 @@ export class ConnectionsClient {
      */
     get origin(): string {
         return new URL(this.baseUrl || '/', window.location.href).origin
+    }
+
+    /**
+     * The consent popup's first page, opened before the authorize URL is known: the app's own
+     * result page in its connecting state when the server has one (ADR 0224), else a plain page.
+     */
+    get connectingUrl(): string {
+        return `${this.baseUrl}/api/connections/connecting`
     }
 
     /** Every declared connection with this user's connected/disconnected status. */
