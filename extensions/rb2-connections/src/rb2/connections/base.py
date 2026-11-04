@@ -108,7 +108,8 @@ class Connectable(Protocol):
         """Return ``(authorize_url, csrf_state)``. ``store`` is handed in so a resolver can look at
         any existing grant (e.g. to decide whether to force a fresh consent screen); persisting the
         CSRF state row itself (state/scope_key/connection_id/return_to) is the router's job — this
-        method never sees ``return_to``, it has no bearing on the provider's URL."""
+        method never sees ``return_to``, it has no bearing on the provider's URL. ``csrf_state`` must
+        match :data:`~rb2.connections.store.STATE_SHAPE` (``secrets.token_urlsafe(32)`` does)."""
         ...
 
     async def handle_callback(

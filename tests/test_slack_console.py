@@ -160,7 +160,11 @@ def test_a_tunnel_changes_slack_urls_without_changing_local_sign_in(db_conn, lau
     declare_connection(conns, client_id="client", client_secret="secret")
     credentials = {"signing_secret": "sig", "bot_token": "xoxb", "team_id": "T1"} if configured else {}
     channel = slack(
-        public_url=tunnel + "/", tenant="test-tenant", client_factory=lambda _: FakeSlackClient(), **credentials
+        public_url=tunnel + "/",
+        callback_on_public_url=True,
+        tenant="test-tenant",
+        client_factory=lambda _: FakeSlackClient(),
+        **credentials,
     )
     with serve(db_conn, connections=conns, slack=channel) as client:
         entry = described(client, launcher)
@@ -178,6 +182,20 @@ def test_a_tunnel_changes_slack_urls_without_changing_local_sign_in(db_conn, lau
         assert entry["problems"] == []
     assert base_url() == "http://localhost:8000"
     assert base_url_is_local()
+
+
+def test_a_public_webhook_route_leaves_the_account_link_callback_on_base_url(db_conn, launcher, monkeypatch):
+    monkeypatch.setenv("BASE_URL", "https://hostapp.intra.example")
+    public = "https://slack-hooks.example.com"
+    conns = connections()
+    declare_connection(conns, client_id="client", client_secret="secret")
+    channel = slack(public_url=public, tenant="test-tenant", client_factory=lambda _: FakeSlackClient())
+    with serve(db_conn, connections=conns, slack=channel) as client:
+        entry = described(client, launcher)
+    manifest = manifest_of(entry)
+    assert manifest["settings"]["event_subscriptions"]["request_url"] == public + "/slack/events"
+    assert manifest["oauth_config"]["redirect_urls"] == ["https://hostapp.intra.example/api/connections/callback"]
+    assert not any("HTTPS" in problem for problem in entry["problems"])
 
 
 @pytest.mark.parametrize(

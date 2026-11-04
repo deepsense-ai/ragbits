@@ -105,6 +105,8 @@ from .client import (
 )
 from .config import (
     DEFAULT_LONG_ANSWER_CHARS,
+    DEFAULT_MAX_BODY_BYTES,
+    DEFAULT_MAX_CONCURRENT_WORK,
     DefaultServiceAccount,
     NewLocation,
     SlackSettings,
@@ -249,6 +251,8 @@ class SlackChannel:
     stop_policy: StopPolicy = requester_only
     #: Public Slack delivery base; browser sign-in keeps the application URL (ADR 0206).
     public_url: str | None = None
+    #: Whether the account-link callback is on ``public_url`` too (``SlackSettings.callback_on_public_url``).
+    callback_on_public_url: bool = False
     #: Where *Ask an operator* is delivered beside the console (ADR 0213): a Slack channel the
     #: operators read, and/or an application's own notifier. Neither is guessed.
     operator_channel: str | None = None
@@ -259,13 +263,17 @@ class SlackChannel:
     _default_handler: MessageHandler | None = field(default=None, init=False, repr=False)
     _bot_user_id: str | None = field(default=None, init=False, repr=False)
     _inflight: set[asyncio.Task] = field(default_factory=set, init=False, repr=False)
+    _work_slots: asyncio.Semaphore | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.public_url = validate_public_url(
             self.public_url if self.public_url is not None else (self.settings.public_url if self.settings else None)
         )
         if self.settings is not None:
-            self.settings = replace(self.settings, public_url=self.public_url)
+            self.callback_on_public_url = self.callback_on_public_url or self.settings.callback_on_public_url
+            self.settings = replace(
+                self.settings, public_url=self.public_url, callback_on_public_url=self.callback_on_public_url
+            )
         self.listeners = tuple(self.listeners)
         self._actions = action_table(self.listeners)
         self.suggested_prompts = tuple(self.suggested_prompts)
@@ -356,7 +364,7 @@ class SlackChannel:
 
         @router.post("/slack/events")
         async def events(request: Request) -> Response:
-            body = await _read_body(request)
+            body = await _read_body(request, self._live.max_body_bytes)
             if not verify_signature(
                 self._live.signing_secret,
                 body,
@@ -412,7 +420,7 @@ class SlackChannel:
 
         @router.post("/slack/interactions")
         async def interactions(request: Request) -> Response:
-            body = await _read_body(request)
+            body = await _read_body(request, self._live.max_body_bytes)
             if not verify_signature(
                 self._live.signing_secret,
                 body,
@@ -420,6 +428,12 @@ class SlackChannel:
                 request.headers.get("x-slack-signature"),
             ):
                 raise HTTPException(status_code=401, detail="invalid Slack signature")
+            # Slack never redelivers an interaction, so a signature seen before is a replay of a
+            # captured request inside its five-minute window — acknowledged, and nothing run again.
+            signature = request.headers.get("x-slack-signature", "")
+            if not await ThreadStore(runtime.db).first_event(self._live.team_id, f"interaction:{signature}"):
+                logger.warning("Slack: a replayed interaction was ignored")
+                return Response(status_code=200)
             payload = parse_payload(body)
             if payload is None:
                 raise HTTPException(status_code=400, detail="malformed interaction payload")
@@ -499,6 +513,7 @@ class SlackChannel:
             app_manifest(
                 name=self.app_name,
                 public_url=self.public_url,
+                callback_on_public_url=self.callback_on_public_url,
                 user_scopes=user_scopes,
                 token_rotation=rotating,
                 bot_events=bot_events,
@@ -525,6 +540,12 @@ class SlackChannel:
         if not events_url(self.public_url).startswith("https://"):
             problems.append(
                 f"Slack calls HTTPS URLs only, and BASE_URL gives {events_url(self.public_url)} — run behind a tunnel."
+            )
+        callback = connections_callback_url(self.public_url if self.callback_on_public_url else None)
+        if links and not callback.startswith("https://"):
+            problems.append(
+                f"Slack redirects to HTTPS only, and the account-link callback is {callback} — serve BASE_URL "
+                "over HTTPS, or for a tunnel in development pass callback_on_public_url=True."
             )
         gate = next((spec.required_scope for spec in links), None)
         facts = [
@@ -555,7 +576,9 @@ class SlackChannel:
                 "Interactivity Request URL", interactions_url(self.public_url), "Interactivity → Request URL."
             ),
             ChannelEndpoint(
-                "OAuth redirect URL", connections_callback_url(self.public_url), "OAuth & Permissions → Redirect URLs."
+                "OAuth redirect URL",
+                connections_callback_url(self.public_url if self.callback_on_public_url else None),
+                "OAuth & Permissions → Redirect URLs.",
             ),
         )
         locations: list = []
@@ -689,10 +712,26 @@ class SlackChannel:
     def _spawn(self, coro: Awaitable[None]) -> asyncio.Task:
         # Strong refs: asyncio only weakly references scheduled tasks (the same reason the runtime
         # keeps `_inflight_runs`), and `drain` needs the set to know what to wait for.
-        task = asyncio.ensure_future(coro)
+        if self._work_slots is None:
+            self._work_slots = asyncio.Semaphore(self._live.max_concurrent_work)
+        task = asyncio.ensure_future(self._in_slot(self._work_slots, coro))
         self._inflight.add(task)
         task.add_done_callback(self._inflight.discard)
         return task
+
+    @staticmethod
+    async def _in_slot(slots: asyncio.Semaphore, coro: Awaitable[None]) -> None:
+        try:
+            await slots.acquire()
+        except asyncio.CancelledError:
+            # Cancelled (a drain) before its turn came: the work never starts, and says so to nobody.
+            if asyncio.iscoroutine(coro):
+                coro.close()
+            raise
+        try:
+            await coro
+        finally:
+            slots.release()
 
     def _message_handler(self) -> MessageHandler:
         if self._default_handler is None:
@@ -944,7 +983,8 @@ class SlackChannel:
         if envelope.get("type") != "event_callback" or envelope.get("team_id") != self._live.team_id:
             return False
         event_id = envelope.get("event_id")
-        if not event_id or await ThreadStore(runtime.db).first_event(self._live.team_id, str(event_id)):
+        # No id, no retry guard: Slack gives every event one, so an event without it is not Slack's.
+        if event_id and await ThreadStore(runtime.db).first_event(self._live.team_id, str(event_id)):
             self._bind_tokens(runtime)
             web = self._client_for().web
             for listener in self.listeners:
@@ -1202,16 +1242,20 @@ def _token_shown(bot_token: str | TokenProvider) -> str:
     return bot_token if isinstance(bot_token, str) else "provider"
 
 
-async def _read_body(request: Request) -> bytes:
-    """The raw body, capped: the signature is over the exact bytes, so nothing may parse first."""
-    limit = max_request_bytes()
+async def _read_body(request: Request, limit: int) -> bytes:
+    """The raw body, capped while it is read: the signature is over the exact bytes, so nothing may
+    parse first — and an unsigned caller must not make the server buffer more than ``limit``, with
+    or without a ``Content-Length`` (a chunked body is counted as it arrives)."""
+    limit = min(limit, max_request_bytes())
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > limit:
         raise HTTPException(status_code=413, detail="request body too large")
-    body = await request.body()
-    if len(body) > limit:
-        raise HTTPException(status_code=413, detail="request body too large")
-    return body
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise HTTPException(status_code=413, detail="request body too large")
+    return bytes(body)
 
 
 def slack(
@@ -1222,10 +1266,13 @@ def slack(
     agent: str | None = None,
     app_name: str = DEFAULT_APP_NAME,
     public_url: str | None = None,
+    callback_on_public_url: bool = False,
     long_answer_chars: int = DEFAULT_LONG_ANSWER_CHARS,
     offer_delete: bool = True,
     listeners: Sequence[SlackListener] = (),
     pending_ttl_s: float = 900.0,
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+    max_concurrent_work: int = DEFAULT_MAX_CONCURRENT_WORK,
     tenant: str | None = None,
     service_account_role: str | None = None,
     default_service_account: DefaultServiceAccount = "slack",
@@ -1254,14 +1301,19 @@ def slack(
     :class:`RotatingBotToken` when the app has token rotation on (ADR 0178).
     ``agent`` pins Slack conversations to one registered agent (the server's default otherwise);
     ``app_name`` names the app in the manifest.
-    ``public_url`` optionally names an HTTPS base for Slack webhooks and the account-link callback
-    (for example a tunnel). Browser links and sign-in still use ``BASE_URL`` (ADR 0206).
+    ``public_url`` optionally names an HTTPS base for Slack's webhooks (for example a public route
+    or a tunnel). Browser links, sign-in and the account-link callback stay on ``BASE_URL`` (ADR 0206),
+    so only the two webhooks need be reachable from the internet; ``callback_on_public_url`` moves the
+    callback there too, for a tunnel in development where ``BASE_URL`` is plain HTTP.
     ``long_answer_chars`` is where an answer stops being one message: past it the thread gets a lead
     and the whole answer as a ``.md`` file (scope ``files:write``; 1,000–12,000, default 12,000).
     ``offer_delete`` follows an answer in a shared channel with a button, for the asker alone, that
     deletes it (Interactivity on, ``POST /slack/interactions``).
     A turn that stops for a tool confirmation is followed by Confirm / Cancel for the asker; those
     buttons (and the memory ones) stay valid for ``pending_ttl_s`` seconds.
+    ``max_body_bytes`` caps what the webhooks read before checking Slack's signature (4 MiB by default,
+    far above any Slack payload; never above ``RAGBITS_MAX_REQUEST_BYTES``). ``max_concurrent_work`` caps
+    the turns, clicks and listener calls running at once (64 by default); more wait, none is dropped.
     ``listeners`` are an application's own bots on the same Slack app (:class:`SlackListener`):
     each hears every event once, may claim one from the assistant, and handles its buttons' clicks.
     ``tenant`` is the one tenant this workspace's shared locations are bound to, and ``service_account_role``
@@ -1324,6 +1376,8 @@ def slack(
             long_answer_chars=long_answer_chars,
             offer_delete=offer_delete,
             pending_ttl_s=pending_ttl_s,
+            max_body_bytes=max_body_bytes,
+            max_concurrent_work=max_concurrent_work,
             tenant=tenant,
             service_account_role=service_account_role,
             default_service_account=default_service_account,
@@ -1341,6 +1395,7 @@ def slack(
         listeners=listeners,
         app_name=app_name,
         public_url=public_url,
+        callback_on_public_url=callback_on_public_url,
         experience=messaging_experience,
         suggested_prompts=prompts,
         suggested_prompts_title=suggested_prompts_title,

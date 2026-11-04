@@ -229,11 +229,12 @@ pub async fn proxy_to_agent(State(state): State<AppState>, request: Request) -> 
             // produced, blob downloads never land in launcher memory.
             Response::from_parts(parts, Body::new(body))
         }
-        Err(err) => (
-            StatusCode::BAD_GATEWAY,
-            format!("agent {agent:?} unreachable on {}: {err}\n", instance.upstream),
-        )
-            .into_response(),
+        Err(err) => {
+            // The upstream's address and the error stay in the log: the caller may be anyone the
+            // public ingress lets through, and neither is theirs to know.
+            tracing::warn!(agent, upstream = %instance.upstream, "agent unreachable: {err}");
+            (StatusCode::BAD_GATEWAY, format!("agent {agent:?} unreachable\n")).into_response()
+        }
     }
 }
 

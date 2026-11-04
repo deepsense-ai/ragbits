@@ -71,6 +71,7 @@ def link_app(db_conn, link_env, request):
                 bot_token="xoxb-test",
                 team_id=TEAM,
                 public_url=getattr(request, "param", None),
+                callback_on_public_url=bool(getattr(request, "param", None)),
                 client_factory=lambda token: FakeSlackClient(),
             ),
         },
@@ -172,6 +173,48 @@ def _consent(
 
 def _runtime_outcome(app, subject: str):
     return asyncio.run(app.state.runtime.principal_for_identity("slack", subject))
+
+
+def test_a_grant_that_cannot_be_stored_leaves_no_link_and_gives_the_token_back(link_app, account, monkeypatch):
+    client, app, _ = link_app
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(ConnectionGrantStore, "upsert_grant", fail)
+    callback = _consent(client, account["headers"], slack=_slack(email=account["email"]))
+
+    assert "window.close()" not in callback.text
+    assert callback.revoked
+    assert not isinstance(_runtime_outcome(app, f"{TEAM}:U-alice"), Resolved)
+
+
+def test_a_reconnect_whose_grant_cannot_be_stored_keeps_the_link_it_had(link_app, account, monkeypatch):
+    client, app, _ = link_app
+    _consent(client, account["headers"], slack=_slack(email=account["email"]))
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(ConnectionGrantStore, "upsert_grant", fail)
+    callback = _consent(client, account["headers"], slack=_slack(email=account["email"]))
+
+    assert callback.revoked
+    assert isinstance(_runtime_outcome(app, f"{TEAM}:U-alice"), Resolved)
+
+
+def test_the_token_is_given_back_even_when_the_link_cannot_be_undone(link_app, account, monkeypatch):
+    client, app, _ = link_app
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(ConnectionGrantStore, "upsert_grant", fail)
+    monkeypatch.setattr(app.state.runtime, "unlink_identity", fail)
+    callback = _consent(client, account["headers"], slack=_slack(email=account["email"]))
+
+    assert "window.close()" not in callback.text
+    assert callback.revoked
 
 
 def test_connecting_links_the_slack_user_to_the_signed_in_account_and_disconnecting_forgets_it(

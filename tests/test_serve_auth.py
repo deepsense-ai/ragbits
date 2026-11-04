@@ -240,6 +240,12 @@ def test_validate_return_to_rejects_backslash_bypass():
     assert validate_return_to("/\\evil.example") is None
 
 
+@pytest.mark.parametrize("target", ["/\t/evil.example", "/\n/evil.example", "/\r\n/evil.example", "/a b", "/\x00x"])
+def test_validate_return_to_rejects_whitespace_and_control_characters(target):
+    # browsers strip tab and newline from a URL, so `/\t/evil.example` would navigate off-site
+    assert validate_return_to(target) is None
+
+
 def test_validate_return_to_allows_allowlisted_origin(monkeypatch):
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "http://localhost:5173,https://app.example")
     assert validate_return_to("https://app.example/chat") == "https://app.example/chat"

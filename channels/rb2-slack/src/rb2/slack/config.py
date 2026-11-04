@@ -50,6 +50,12 @@ class NewLocation:
 DefaultServiceAccount = str | Callable[[NewLocation], str | Awaitable[str]]
 
 
+#: The default cap on a Slack webhook's body (:attr:`SlackSettings.max_body_bytes`).
+DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024
+#: The default cap on the channel's work running at once (:attr:`SlackSettings.max_concurrent_work`).
+DEFAULT_MAX_CONCURRENT_WORK = 64
+
+
 @dataclass(frozen=True)
 class SlackSettings:
     """The channel's configuration: what verifies an inbound request, what answers it, and which
@@ -79,6 +85,14 @@ class SlackSettings:
     offer_delete: bool = True
     #: How long a button that stands for state (Confirm / Cancel, Remember / No thanks) stays valid.
     pending_ttl_s: float = 900.0
+    #: The largest request body the webhooks read before checking Slack's signature. Slack's own
+    #: payloads are kilobytes (a modal or a message with 50 blocks stays well under 1 MiB); the cap
+    #: keeps an unsigned caller from making the server buffer the application-wide request limit.
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
+    #: How much of the channel's work — turns, clicks, listeners — runs at once; more waits its turn.
+    #: Every webhook is acknowledged at once and its work runs after, so this is what keeps a burst
+    #: of signed requests from starting unbounded work together.
+    max_concurrent_work: int = DEFAULT_MAX_CONCURRENT_WORK
     #: The one tenant this workspace's shared locations are bound to (ADR 0197) — the organisation the
     #: workspace *is*, in the tenant vocabulary the project's sign-in uses (a Workspace domain, an
     #: OIDC issuer's membership). Every service account of the workspace's locations lives in it; none
@@ -115,8 +129,16 @@ class SlackSettings:
     uploads: bool = field(default=False, compare=False)
     #: What every Slack call takes its token from — ``bot_token``, as a provider.
     tokens: TokenProvider = field(init=False, compare=False, repr=False)
-    #: Optional public route to this server's Slack webhooks and connection callback.
+    #: Optional public route to this server's Slack webhooks (ADR 0206).
     public_url: str | None = None
+    #: Whether the account-link callback is on ``public_url`` too. Off by default: the callback is a
+    #: browser redirect, so it stays on ``BASE_URL`` and nothing but the two webhooks need be public.
+    #: On for a tunnel in development, where ``BASE_URL`` is plain HTTP and Slack redirects to HTTPS only.
+    callback_on_public_url: bool = False
+
+    def callback_url(self) -> str:
+        """The account-link callback Slack's consent screen returns the browser to."""
+        return connections_callback_url(self.public_url if self.callback_on_public_url else None)
 
     @property
     def creates_locations(self) -> bool:
@@ -139,6 +161,10 @@ class SlackSettings:
             )
         if self.agent is not None and not _present(self.agent):
             raise ValueError("agent= must name a registered agent, or be None for the server's default")
+        if self.max_body_bytes < 1:
+            raise ValueError("max_body_bytes must be a positive number of bytes")
+        if self.max_concurrent_work < 1:
+            raise ValueError("max_concurrent_work must be at least 1")
         if (
             not isinstance(self.long_answer_chars, int)
             or isinstance(self.long_answer_chars, bool)

@@ -5,11 +5,13 @@ Handling itself is the handler module's and is proven separately; here a recorde
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import threading
 import time
+import uuid
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
@@ -203,6 +205,19 @@ def test_a_malformed_or_oversized_body_is_the_callers_error_not_a_500(channel_ap
     assert recorder.messages == []
 
 
+@pytest.mark.parametrize("route", ["/slack/events", "/slack/interactions"])
+def test_an_unsigned_body_over_the_channels_cap_is_refused_even_without_a_length(channel_app, route):
+    client, recorder = channel_app
+
+    def chunks():
+        for _ in range(8):
+            yield b"x" * (1024 * 1024)
+
+    response = client.post(route, content=chunks(), headers={"Content-Type": "application/json"})
+    assert response.status_code == 413
+    assert recorder.messages == []
+
+
 def test_the_channel_is_an_extension_with_its_schema_its_erase_hooks_and_its_part():
     """What ``app.add_channel(slack(...))`` installs (ADR 0168): no entry point creates it, so its
     tables and the erase hooks that keep a thread from outliving its conversation travel with it."""
@@ -237,7 +252,8 @@ def test_whether_attachments_are_read_is_the_applications_upload_policy():
 
 
 def _interaction(payload: dict, *, secret: str = SECRET) -> tuple[bytes, dict[str, str]]:
-    raw = urlencode({"payload": json.dumps(payload)}).encode()
+    # Slack gives every interaction its own trigger_id, so two clicks are never the same request.
+    raw = urlencode({"payload": json.dumps({"trigger_id": uuid.uuid4().hex, **payload})}).encode()
     body, headers = _signed(raw, secret=secret)
     headers["Content-Type"] = "application/x-www-form-urlencoded"
     return body, headers
@@ -277,6 +293,21 @@ def test_a_click_from_another_workspace_is_silence(channel_app):
     assert client.fake.deleted == [("C2", "6.0")]
 
 
+def test_a_replayed_click_is_acknowledged_and_not_run_again(channel_app):
+    client, _ = channel_app
+    first, second = ("C-replay", f"{time.time()}"), ("C-replay", f"{time.time() + 1}")
+    body, headers = _interaction(_click(value=delete_value(SECRET, *first, "U1")))
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    # Flushed by a real click: handlers run in order, so a second run of the replay would already show.
+    body, headers = _interaction(_click(value=delete_value(SECRET, *second, "U1")))
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    deadline = time.time() + 5
+    while len(client.fake.deleted) < 2 and time.time() < deadline:
+        time.sleep(0.01)
+    assert client.fake.deleted == [first, second]
+
+
 # --- listeners on the same app (ADR 0178) -----------------------------------------------------------
 
 
@@ -293,7 +324,7 @@ class Standup(Listener):
         return "standup" in (event.get("text") or "")
 
     async def handle(self, envelope, slack) -> None:
-        self.heard.append((envelope["event_id"], slack))
+        self.heard.append((envelope.get("event_id"), slack))
         self.done.set()
 
     async def approve(self, payload, action, slack) -> None:
@@ -354,6 +385,17 @@ def test_a_listener_hears_every_event_once_and_may_claim_one_from_the_assistant(
     assert {web for _, web in listener.heard} == {"the-web-client"}
 
 
+def test_an_event_without_an_id_is_heard_by_no_listener(with_listener):
+    client, _, listener = with_listener
+    anonymous = {"type": "event_callback", "team_id": TEAM, "event": {"type": "reaction_added", "user": "U1"}}
+    named = {**anonymous, "event_id": f"Ev-n-{time.time()}"}
+    for event in (anonymous, named):
+        body, headers = _signed(event)
+        assert client.post("/slack/events", content=body, headers=headers).status_code == 200
+    assert listener.done.wait(timeout=5)
+    assert [event_id for event_id, _ in listener.heard] == [named["event_id"]]
+
+
 def test_a_listeners_button_is_dispatched_to_it(with_listener):
     client, _, listener = with_listener
     payload = {
@@ -390,3 +432,24 @@ def test_a_confirm_click_reaches_the_resume_and_an_unknown_token_is_expired(chan
     assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
     assert client.fake.acted.wait(timeout=5)
     assert client.fake.responses == [CONFIRMATION_EXPIRED]
+
+
+async def test_work_beyond_the_cap_waits_and_is_closed_unstarted_when_cancelled():
+    slots, started = asyncio.Semaphore(1), []
+
+    async def work(name: str) -> None:
+        started.append(name)
+        await asyncio.sleep(10)
+
+    first = asyncio.ensure_future(SlackChannel._in_slot(slots, work("first")))
+    queued_work = work("queued")
+    queued = asyncio.ensure_future(SlackChannel._in_slot(slots, queued_work))
+    await asyncio.sleep(0)
+    assert started == ["first"]
+
+    queued.cancel()
+    first.cancel()
+    await asyncio.gather(first, queued, return_exceptions=True)
+    assert started == ["first"]
+    assert queued_work.cr_frame is None  # closed, never awaited
+    assert not slots.locked()

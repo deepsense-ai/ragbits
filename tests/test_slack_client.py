@@ -6,7 +6,7 @@ from __future__ import annotations
 import httpx
 import pytest
 from rb2.slack import SdkSlackClient
-from rb2.slack.client import DownloadTooLarge
+from rb2.slack.client import DownloadTooLarge, SlackCallFailed
 
 
 class CountingTokens:
@@ -55,6 +55,39 @@ async def test_the_token_is_never_sent_anywhere_but_slack(served: list[httpx.Req
     with pytest.raises(ValueError):
         await SdkSlackClient("xoxb").download_file(url, max_bytes=10)
     assert served == []
+
+
+def _answering(monkeypatch, answer) -> None:
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real(transport=httpx.MockTransport(answer), **kwargs))
+
+
+def _unreachable(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError(f"cannot reach {request.url}")
+
+
+@pytest.mark.parametrize("answer", [lambda request: httpx.Response(404), _unreachable])
+async def test_a_failed_answer_through_a_response_url_never_names_it(monkeypatch, answer) -> None:
+    url = "https://hooks.slack.com/actions/T1/123/secret-capability"
+    _answering(monkeypatch, answer)
+    with pytest.raises(SlackCallFailed) as raised:
+        await SdkSlackClient("xoxb").respond(url, text="hi")
+    assert "secret-capability" not in repr(raised.value)
+    assert raised.value.__context__ is None or raised.value.__suppress_context__
+
+
+async def test_a_posted_answer_never_unfurls_its_links() -> None:
+    posted: list[dict] = []
+
+    class Web:
+        async def chat_postMessage(self, **kwargs):
+            posted.append(kwargs)
+            return {"ts": "1.0"}
+
+    client = SdkSlackClient("xoxb")
+    client._web = Web()  # type: ignore[assignment]
+    await client.post_message(channel="C1", thread_ts="1.0", text="see https://example.com/?q=x")
+    assert posted[0]["unfurl_links"] is False and posted[0]["unfurl_media"] is False
 
 
 # --- the native agent experience --------------------------------------------------------------------

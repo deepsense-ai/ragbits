@@ -240,6 +240,11 @@ def validate_return_to(return_to: str | None) -> str | None:
     """
     if not return_to:
         return None
+    if any(char.isspace() or not char.isprintable() for char in return_to):
+        # A browser drops tabs and newlines from a URL, so `/\t/evil.example` would be followed as
+        # `//evil.example`: a target with any of them is never one this server handed out.
+        logger.warning("Dropped a return_to with whitespace or control characters in it")
+        return None
     if return_to.startswith("/") and not return_to.startswith(("//", "/\\")):
         return return_to
     parsed = urlparse(return_to)

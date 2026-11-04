@@ -85,6 +85,7 @@ def app_manifest(
     *,
     name: str,
     public_url: str | None = None,
+    callback_on_public_url: bool = False,
     user_scopes: Sequence[str],
     token_rotation: bool = False,
     bot_events: Sequence[str] = (),
@@ -129,7 +130,7 @@ def app_manifest(
             **view,
         },
         "oauth_config": {
-            "redirect_urls": [connections_callback_url(public_url)],
+            "redirect_urls": [connections_callback_url(public_url if callback_on_public_url else None)],
             "scopes": {"bot": list(dict.fromkeys([*BOT_SCOPES, *bot_scopes])), "user": list(user_scopes)},
         },
         "settings": {

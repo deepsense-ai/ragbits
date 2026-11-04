@@ -52,7 +52,7 @@ from rb2.core.scopes import held_scopes
 from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
 from .base import BundleConnectable, Connectable, ConnectionSpec, Disconnectable, GrantRefused
-from .store import ConnectionGrantStore, GrantRevoked, PendingAuthorization
+from .store import STATE_SHAPE, ConnectionGrantStore, GrantRevoked, PendingAuthorization
 from .tools import authorized_for
 
 logger = logging.getLogger(__name__)
@@ -198,7 +198,10 @@ async def read_popup_result(request: Request, response: Response, result_id: str
     """A callback's outcome for the app's result page, once (ADR 0224). No principal, like the
     callback it follows: the random, short-lived id is the authorization. Readable until it expires,
     so a reload or a second read by the page shows the same outcome. Never cached: the reason can
-    name an email address."""
+    name an email address. :data:`UNVERIFIED_RESULT` is never stored: it reads as an expired link."""
+    response.headers.update(_CALLBACK_HEADERS)
+    if result_id == UNVERIFIED_RESULT:
+        return PopupResultResponse(ok=False, connection_id=None, reason=_EXPIRED_LINK, origin=None, return_to=None)
     result = await ConnectionGrantStore(request.app.state.db).read_popup_result(result_id)
     if result is None:
         raise HTTPException(
@@ -206,7 +209,6 @@ async def read_popup_result(request: Request, response: Response, result_id: str
             detail="This connection result has expired.",
             headers={"Cache-Control": "no-store"},
         )
-    response.headers["Cache-Control"] = "no-store"
     return PopupResultResponse(
         ok=result.ok,
         connection_id=result.connection_id,
@@ -412,6 +414,11 @@ async def authorize_all_connections(
     return ConnectionAuthorizeResponse(authorize_url=authorize_url, state=state)
 
 
+#: On every answer of the callback, whose URL carries the provider's code: kept by no cache, and
+#: named to no page the answer leads to.
+_CALLBACK_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+
 @router.get("/callback")
 async def connection_callback(
     request: Request,
@@ -419,6 +426,13 @@ async def connection_callback(
     state: str | None = None,
     error: str | None = None,
 ) -> Response:
+    """The OAuth2 callback route; :func:`_callback` answers it, never cached nor named as a referrer."""
+    response = await _callback(request, code=code, state=state, error=error)
+    response.headers.update(_CALLBACK_HEADERS)
+    return response
+
+
+async def _callback(request: Request, *, code: str | None, state: str | None, error: str | None) -> Response:
     """The shared OAuth2 redirect target for every ``Connectable`` connection. Renders a page that
     posts the result to the opener window and closes, or sends the popup to the app's result page
     (ADR 0224). Authorization comes from the single-use
@@ -431,15 +445,10 @@ async def connection_callback(
     :func:`~rb2.connections.tools.authorized_for` refuses to build tools from and that the panel
     reports as unauthorized. The grant is inert, not live.
     """
-    if not state:
-        # No state to verify who this callback is for — don't touch any grant.
-        return await _popup_result(
-            request,
-            connection_id=None,
-            ok=False,
-            origin=None,
-            reason="This connection link is missing its security token.",
-        )
+    if not state or not STATE_SHAPE.fullmatch(state):
+        # No state (or none this server could have minted) to verify who this callback is for —
+        # don't touch any grant, nor the database at all.
+        return _unverified_result(request, "This connection link is missing its security token.")
 
     connection_id: str | None = None
     origin: str | None = None
@@ -454,15 +463,8 @@ async def connection_callback(
         if consumed is None:
             # Single-use and short-lived: already consumed, or the consent screen took longer than
             # the state's TTL. Both are retryable, and saying so is the whole point of the message.
-            return await _popup_result(
-                request,
-                connection_id=None,
-                ok=False,
-                origin=None,
-                reason=(
-                    "This connection link has expired or was already used. Close this window and click Connect again."
-                ),
-            )
+            # Nothing is kept for it: an unverified request writes no row.
+            return _unverified_result(request, _EXPIRED_LINK)
         scope_key, connection_id = consumed.scope_key, consumed.connection_id
         origin = _safe_post_origin(consumed.return_to)
         return_to = consumed.return_to
@@ -663,6 +665,20 @@ def _script_literal(value: Any) -> str:
     string, and a syntax error once inlined as source.
     """
     return json.dumps(value).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+#: The result id the app's result page is sent to when the callback verified nothing: never a stored
+#: one, so the page says the link expired, and an unverified request costs no write.
+UNVERIFIED_RESULT = "unverified"
+_EXPIRED_LINK = "This connection link has expired or was already used. Close this window and click Connect again."
+
+
+def _unverified_result(request: Request, reason: str) -> Response:
+    """End a callback that carried no usable ``state``, writing nothing: on the app's result page, which
+    finds no such result, or on the plain page saying ``reason``."""
+    if page := _result_page(request):
+        return RedirectResponse(f"{page}?result={UNVERIFIED_RESULT}", status_code=303)
+    return _popup_result_response(connection_id=None, ok=False, origin=None, reason=reason)
 
 
 def _result_page(request: Request) -> str | None:

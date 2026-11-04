@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -159,6 +160,9 @@ class GrantRevoked(Exception):
     while it ran. Nothing is written. Raised to the writer; the callback route shows it to the person."""
 
 
+#: The shape every CSRF ``state`` must have (what ``secrets.token_urlsafe`` mints): checked when one is
+#: saved, so a resolver minting another fails at authorize, and the callback looks up nothing else.
+STATE_SHAPE = re.compile(r"[A-Za-z0-9_-]{16,128}")
 _STATE_TTL_MINUTES = 10  # matches AuthSessionStore's login-state TTL
 _RESULT_TTL_MINUTES = 5  # the result page reads it the moment the popup lands there
 
@@ -608,6 +612,8 @@ class ConnectionGrantStore:
         ``connection_ids`` names every connection a merged consent covers; it must be led by
         ``connection_id``, so the row's two fields can never disagree about what the round trip is for.
         """
+        if not STATE_SHAPE.fullmatch(state):
+            raise ValueError(f"an OAuth state must match {STATE_SHAPE.pattern}")
         ids = list(connection_ids) if connection_ids else [connection_id]
         if ids[0] != connection_id:
             raise ValueError("connection_ids must start with connection_id")

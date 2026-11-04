@@ -297,7 +297,11 @@ class SdkSlackClient:
     async def post_message(
         self, *, channel: str, thread_ts: str, text: str, blocks: list[dict[str, Any]] | None = None
     ) -> str | None:
-        response = await self._web.chat_postMessage(channel=channel, thread_ts=thread_ts, text=text, blocks=blocks)
+        # Never unfurled: an answer can carry a link the model was led to write, and an unfurl is Slack
+        # fetching it — query string and all — without anyone clicking.
+        response = await self._web.chat_postMessage(
+            channel=channel, thread_ts=thread_ts, text=text, blocks=blocks, unfurl_links=False, unfurl_media=False
+        )
         ts = response.get("ts")
         return str(ts) if ts else None
 
@@ -328,9 +332,15 @@ class SdkSlackClient:
             payload["thread_ts"] = thread_ts
         if blocks and not delete_original:
             payload["blocks"] = blocks
-        async with httpx.AsyncClient(timeout=_DOWNLOAD_TIMEOUT_S) as http:
-            response = await http.post(response_url, json=payload)
-            response.raise_for_status()
+        # A response_url is a capability to post in the conversation, so what this raises never
+        # names it: neither httpx's status error nor a transport error reaches a log with it.
+        try:
+            async with httpx.AsyncClient(timeout=_DOWNLOAD_TIMEOUT_S) as http:
+                response = await http.post(response_url, json=payload)
+        except httpx.HTTPError as exc:
+            raise SlackCallFailed(f"response_url unreachable ({type(exc).__name__})") from None
+        if response.is_error:
+            raise SlackCallFailed(f"response_url answered {response.status_code}")
 
     async def download_file(self, url: str, *, max_bytes: int) -> Download:
         if not _is_slack_file_url(url):

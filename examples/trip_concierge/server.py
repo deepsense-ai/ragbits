@@ -94,6 +94,8 @@ app.add_channel(
         team_id=SLACK["SLACK_TEAM_ID"],
         app_name="Trip Concierge",
         public_url=configured(os.environ.get("SLACK_PUBLIC_URL")),
+        # A tunnel in development: Slack redirects to HTTPS only, and BASE_URL is localhost.
+        callback_on_public_url=bool(configured(os.environ.get("SLACK_PUBLIC_URL"))),
         # The tenant the workspace's channels are bound to once an operator enables them in the
         # console (ADR 0197); unset, the bot answers 1:1 DMs only.
         tenant=configured(os.environ.get("SLACK_TENANT")),

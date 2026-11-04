@@ -46,10 +46,10 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 import httpx
-from rb2.core.identity import LinkRefused
+from rb2.core.identity import Absent, LinkRefused
 from rb2.ext.channel import AgentRuntime
 
-from .config import SlackSettings, connections_callback_url
+from .config import SlackSettings
 from .store import EXTENSION_ID
 from .user_tools import SlackUserTools
 from .web_api import SlackCallError, SlackWebApi
@@ -240,7 +240,7 @@ class SlackAccountLink:
             # User scopes only: the bot's scopes were granted when the app was installed, and asking
             # for them again here would make every person who connects reinstall the bot.
             "user_scope": ",".join(self._scopes),
-            "redirect_uri": connections_callback_url(settings.public_url),
+            "redirect_uri": settings.callback_url(),
             "state": state,
             # Pins the consent screen to the configured workspace; a person signed in to several
             # is not asked to pick, and the wrong one is refused at callback regardless.
@@ -267,7 +267,7 @@ class SlackAccountLink:
                 client_secret=self._client_secret,
                 code=code,
                 grant_type="authorization_code",
-                redirect_uri=connections_callback_url(settings.public_url),
+                redirect_uri=settings.callback_url(),
             )
         except SlackCallError as exc:
             logger.warning("Slack code exchange failed for %s: %s", scope_key, exc.code)
@@ -291,11 +291,14 @@ class SlackAccountLink:
                     + "). Ask an administrator to add them to the Slack app's user scopes, then connect again."
                 )
             email, verified = await self._address(access_token, slack_user)
+            subject = slack_subject(team, slack_user)
+            # A reconnect keeps the link it already had, whatever happens to this grant below.
+            newly_linked = isinstance(await runtime.principal_for_identity(PROVIDER, subject), Absent)
             await runtime.link_identity(
                 user_id=user_id,
                 tenant_key=tenant_id,
                 provider=PROVIDER,
-                subject=slack_subject(team, slack_user),
+                subject=subject,
                 email=email,
                 email_verified=verified,
             )
@@ -308,20 +311,33 @@ class SlackAccountLink:
             # live credential nobody holds.
             await self._revoke_quietly(access_token)
             raise
-        async with self._lock_for(scope_key):
-            await store.upsert_grant(
-                scope_key=scope_key,
-                connection_id=connection_id,
-                credential_data={
-                    "team_id": team,
-                    "slack_user_id": slack_user,
-                    "access_token": access_token,
-                    "refresh_token": token["refresh_token"],
-                    "scopes": token["scopes"],
-                    "linked_at": datetime.now(timezone.utc).isoformat(),
-                },
-                expires_at=_expires_at(token["expires_in"]),
-            )
+        try:
+            async with self._lock_for(scope_key):
+                await store.upsert_grant(
+                    scope_key=scope_key,
+                    connection_id=connection_id,
+                    credential_data={
+                        "team_id": team,
+                        "slack_user_id": slack_user,
+                        "access_token": access_token,
+                        "refresh_token": token["refresh_token"],
+                        "scopes": token["scopes"],
+                        "linked_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    expires_at=_expires_at(token["expires_in"]),
+                )
+        except BaseException:
+            # The token goes back first — the undo below writes to the same database that may have
+            # just failed. A link this consent made is then undone: without its grant it would
+            # recognise the person in Slack while nothing could act for them.
+            await self._revoke_quietly(access_token)
+            if newly_linked:
+                try:
+                    await runtime.unlink_identity(user_id=user_id, provider=PROVIDER)
+                except Exception:
+                    logger.exception("Slack: undoing the link of %s after its grant was not stored failed", scope_key)
+            raise
+
         logger.info("Slack account %s connected for %s", slack_subject(team, slack_user), scope_key)
         return True
 

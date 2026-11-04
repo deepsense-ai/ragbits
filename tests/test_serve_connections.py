@@ -272,8 +272,8 @@ async def test_cleanup_loop_sweeps_immediately_not_an_hour_from_now(db_conn, con
     from rb2.connections import connections as connections_ext
 
     store = ConnectionGrantStore(db_conn)
-    await store.save_oauth_state("stale-on-boot", scope_key=conn_user, connection_id="c", return_to=None)
-    _backdate_oauth_state(db_conn, "stale-on-boot")
+    await store.save_oauth_state("stale-on-boot-0123456789", scope_key=conn_user, connection_id="c", return_to=None)
+    _backdate_oauth_state(db_conn, "stale-on-boot-0123456789")
 
     ext = connections_ext()
     state = types.SimpleNamespace(db=db_conn)
@@ -285,12 +285,20 @@ async def test_cleanup_loop_sweeps_immediately_not_an_hour_from_now(db_conn, con
         for _ in range(50):  # the first sweep is immediate; give it a moment to land
             await asyncio.sleep(0.05)
             with db_conn.read() as view:
-                swept = view.get(OAUTH_STATES, ("stale-on-boot",)) is None
+                swept = view.get(OAUTH_STATES, ("stale-on-boot-0123456789",)) is None
             if swept:
                 break
         assert swept, "the cleanup loop did not sweep on startup — it is still sleeping first"
     finally:
         await lifespan.__aexit__(None, None, None)
+
+
+@pytest.mark.parametrize("state", ["short", "a.jwt.with-dots-0123456789", "x" * 129])
+async def test_a_state_the_callback_would_never_look_up_is_refused_when_saved(db_conn, conn_user, state):
+    with pytest.raises(ValueError):
+        await ConnectionGrantStore(db_conn).save_oauth_state(
+            state, scope_key=conn_user, connection_id="c", return_to=None
+        )
 
 
 async def test_sweep_prunes_expired_oauth_states_but_never_grants(db_conn, conn_user):
@@ -304,9 +312,9 @@ async def test_sweep_prunes_expired_oauth_states_but_never_grants(db_conn, conn_
     from rb2.connections import sweep_expired_states
 
     store = ConnectionGrantStore(db_conn)
-    await store.save_oauth_state("stale-state", scope_key=conn_user, connection_id="c", return_to=None)
-    await store.save_oauth_state("live-state", scope_key=conn_user, connection_id="c", return_to=None)
-    _backdate_oauth_state(db_conn, "stale-state")
+    await store.save_oauth_state("stale-state-0123456789", scope_key=conn_user, connection_id="c", return_to=None)
+    await store.save_oauth_state("live-state-0123456789", scope_key=conn_user, connection_id="c", return_to=None)
+    _backdate_oauth_state(db_conn, "stale-state-0123456789")
     await store.upsert_grant(
         scope_key=conn_user,
         connection_id="google-calendar",
@@ -318,7 +326,7 @@ async def test_sweep_prunes_expired_oauth_states_but_never_grants(db_conn, conn_
 
     with db_conn.read() as view:
         remaining = {key[0] for key, row in view.prefix(OAUTH_STATES) if row["scope_key"] == conn_user}
-    assert remaining == {"live-state"}  # the expired one is gone, the live one untouched
+    assert remaining == {"live-state-0123456789"}  # the expired one is gone, the live one untouched
 
     grant = await store.get_grant(conn_user, "google-calendar")
     assert grant is not None
@@ -1009,7 +1017,7 @@ def test_callback_invalid_state_explains_itself_without_writing_a_grant(conn_cli
     """A state that was never minted, already used, or has aged past its 10-minute TTL (a slow consent
     screen is enough) must not vanish silently: the popup stays open and says it can be retried, rather
     than closing itself and leaving the panel to report "not connected" with no explanation."""
-    callback = conn_client.get("/api/connections/callback?code=x&state=never-minted")
+    callback = conn_client.get("/api/connections/callback?code=x&state=never-minted-state-0123456789abcdef")
     assert callback.status_code == 200
     assert "window.close()" not in callback.text  # a failure does NOT auto-close
     assert "expired or was already used" in callback.text

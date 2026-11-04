@@ -15,6 +15,7 @@ And through the signed interactions route: the acknowledgement carries the error
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import replace
 from datetime import timedelta
 from urllib.parse import urlencode
@@ -229,7 +230,8 @@ def test_several_questions_are_one_form_and_unsupported_shapes_are_none():
 
 
 def _submitted(payload: dict) -> tuple[bytes, dict[str, str]]:
-    raw = urlencode({"payload": json.dumps(payload)}).encode()
+    # Slack gives every interaction its own trigger_id, so two clicks are never the same request.
+    raw = urlencode({"payload": json.dumps({"trigger_id": uuid.uuid4().hex, **payload})}).encode()
     body, headers = _signed(raw)
     headers["Content-Type"] = "application/x-www-form-urlencoded"
     return body, headers
