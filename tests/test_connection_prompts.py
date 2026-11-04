@@ -24,6 +24,7 @@ from ag_ui.core import (
 from fastapi.testclient import TestClient
 from launcher_credential import signed_user_headers
 from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
+from rb2.core.context import reset_turn_context, set_turn_context
 from rb2.core.registration import UserContext
 from rb2.core.turn_events import TurnEvents, emit_event, reset_turn_events, set_turn_events
 from rb2.serve.app import build_fastapi_app
@@ -35,6 +36,7 @@ from rb2.connections import (
     ConnectionGrantStore,
     OAuth2Resolver,
     StaticApiKeyResolver,
+    announce_connection_required,
     placeholder_tools,
     resolve_connected_tools,
 )
@@ -156,6 +158,37 @@ async def test_calling_a_placeholder_announces_the_connection_once_and_tells_the
 async def test_a_placeholder_outside_a_turn_still_answers():
     (_, post) = placeholder_tools(_Tools, _spec())
     assert "Team Chat" in await post.handler(channel="general", text="hi")
+
+
+def test_announcing_a_missing_connection_shows_one_card_per_connection(outbox):
+    prompted: set[str] = set()
+
+    first = announce_connection_required("chat", "Team Chat", "chat__post", prompted=prompted)
+    again = announce_connection_required("chat", "Team Chat", "chat__list", prompted=prompted)
+
+    assert first and again
+    assert [event.value["connection_id"] for event in outbox.items] == ["chat"]
+    assert prompted == {"chat"}
+
+
+def test_announcing_outside_a_turn_asks_nobody():
+    prompted: set[str] = set()
+    assert announce_connection_required("chat", "Team Chat", "chat__post", prompted=prompted) is None
+    assert prompted == set()
+
+
+@pytest.mark.parametrize(("channel", "card"), [("web", True), ("slack", False), (None, False)])
+def test_the_reply_follows_whether_the_turn_shows_a_connect_card(outbox, channel, card):
+    token = set_turn_context(UserContext(tenant_id="t", conversation_id="c", channel_id=channel))
+    try:
+        read_off_the_turn = announce_connection_required("chat", "Team Chat", "chat__post")
+    finally:
+        reset_turn_context(token)
+    with_card = announce_connection_required("chat", "Team Chat", "chat__post", connect_card=True)
+    without = announce_connection_required("chat", "Team Chat", "chat__post", connect_card=False)
+
+    assert with_card != without
+    assert read_off_the_turn == (with_card if card else without)
 
 
 # --- emit_event ------------------------------------------------------------------------------------

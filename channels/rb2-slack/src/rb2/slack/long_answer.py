@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from .i18n import tr
+
 #: The uploaded file's name starts with this, so a person can tell the bot's files apart.
 FILENAME_PREFIX = "full-answer"
 DOCUMENT_TITLE = "Full answer"
@@ -36,7 +38,7 @@ class LongAnswer:
 
     @property
     def note(self) -> str:
-        return POINTER_NOTE.format(filename=self.filename)
+        return tr(POINTER_NOTE).format(filename=self.filename)
 
 
 def filename_now() -> str:
@@ -50,7 +52,7 @@ def split(text: str, *, limit: int) -> LongAnswer | None:
     if len(body) <= limit:
         return None
     filename = filename_now()
-    budget = max(_MIN_LEAD_CHARS, limit - len(POINTER_NOTE.format(filename=filename)) - _LEAD_SLACK)
+    budget = max(_MIN_LEAD_CHARS, limit - len(tr(POINTER_NOTE).format(filename=filename)) - _LEAD_SLACK)
     return LongAnswer(lead=lead_of(body, budget), document=body, filename=filename)
 
 
@@ -81,12 +83,14 @@ def closed(markdown: str) -> str:
 
 
 def truncate(text: str, limit: int) -> str:
-    """``text`` cut to fit ``limit`` with :data:`TRUNCATED_NOTE` — the fallback when the file
+    """``text`` cut to fit ``limit`` with :data:`tr(TRUNCATED_NOTE)` — the fallback when the file
     could not be uploaded."""
     body = text.strip()
     if len(body) <= limit:
         return body
-    return lead_of(body, max(_MIN_LEAD_CHARS, limit - len(TRUNCATED_NOTE) - _LEAD_SLACK)) + "\n\n" + TRUNCATED_NOTE
+    return (
+        lead_of(body, max(_MIN_LEAD_CHARS, limit - len(tr(TRUNCATED_NOTE)) - _LEAD_SLACK)) + "\n\n" + tr(TRUNCATED_NOTE)
+    )
 
 
 __all__ = [

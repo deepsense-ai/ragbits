@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from ag_ui.core import RunErrorEvent
 from rb2.slack.handler import DEACTIVATED, DISABLED, NOT_ENABLED, NOT_GRANTED, NOT_LINKED, REMOVED
+from rb2.slack.i18n import tr
 from rb2.slack.interactions import CONFIRM_TOOL, NOT_THE_ASKER_NAMED
 from rb2.slack.renderer import LOCATION_CONTEXT
 
@@ -77,12 +78,12 @@ async def test_refusals_tell_what_happened_apart_and_point_at_a_ragbits_operator
     await _handle(world, _msg(world, "UBOB", "hi", channel=gone, ts="3.0"))
     said = _said(world)
     assert said == [
-        NOT_ENABLED.format(location="this channel"),
-        DISABLED.format(location=f"#room-{off.lower()}"),
-        REMOVED.format(location=f"#room-{gone.lower()}"),
+        tr(NOT_ENABLED).format(location="this channel"),
+        tr(DISABLED).format(location=f"#room-{off.lower()}"),
+        tr(REMOVED).format(location=f"#room-{gone.lower()}"),
     ]
-    assert len(set(said)) == 3 and all("ragbits operator" in text for text in said)
-    assert all("admin" not in text.lower() for text in said[1:])  # never a Slack admin
+    assert len(set(said)) == 3 and all("administrator" in text for text in said)
+    assert all("slack admin" not in text.lower() for text in said)  # never a Slack admin
     assert world["agent"].turns == []
 
 
@@ -91,15 +92,15 @@ async def test_an_unsafe_stored_name_is_never_put_into_mrkdwn(world):  # noqa: F
     await _act(world, "enable", channel, channel_type="channel", name="<!channel> *pwn*")
     await _act(world, "disable", channel)
     await _handle(world, _msg(world, "UBOB", "hi", channel=channel, ts="1.0"))
-    assert _said(world) == [DISABLED.format(location="this channel")]
+    assert _said(world) == [tr(DISABLED).format(location="this channel")]
 
 
 def test_person_refusals_name_the_fix_and_no_connection():
-    linked = NOT_LINKED.format(project_url="https://ragbits.example.com/")
-    granted = NOT_GRANTED.format(scope="connections:slack")
+    linked = tr(NOT_LINKED).format(project_url="https://ragbits.example.com/")
+    granted = tr(NOT_GRANTED).format(scope="connections:slack")
     assert "connect Slack" in linked and "In channels where I'm enabled" in linked
-    assert "connections:slack" in granted and "ragbits operator" in granted
-    assert "ragbits operator" in DEACTIVATED and "IT team" not in DEACTIVATED
+    assert "connections:slack" in granted and "administrator" in granted
+    assert "administrator" in tr(DEACTIVATED) and "IT team" not in tr(DEACTIVATED)
 
 
 async def test_someone_elses_control_names_whose_request_it_is(world):  # noqa: F811

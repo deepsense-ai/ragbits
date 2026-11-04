@@ -22,10 +22,11 @@ person's own DM, and a tool's arguments or result never — the web UI is where 
 
 **What follows the answer**, in the same message: a connection the turn needed and does not have
 (``connections.required``, ADR 0176) — in a person's DM, where to connect it; in a shared space,
-that the channel's administrator has to add it, since nobody's personal connection is borrowed
-there — a file the turn produced (``files.generated``, ``ragbits.artifact``), named but never linked
-(its URL is the server's authenticated download, not a link for a Slack audience), and the runtime's
-word that the previous reply was not saved. Those notes go as Block Kit under the answer — a
+that the channel's administrator has to add it, since nobody's personal connection is borrowed there
+unless the asker allows it afterwards (ADR 0227) — a file the turn produced (``files.generated``,
+``ragbits.artifact``), named but never linked (its URL is the server's authenticated download, not a
+link for a Slack audience), and the runtime's word that the previous reply was not saved.
+Those notes go as Block Kit under the answer — a
 ``blocks`` chunk when chunked, Markdown appended to a plain stream, blocks after a posted answer.
 
 **Never rendered**: reasoning and thinking, tool arguments and results, state and message
@@ -64,6 +65,7 @@ from .blocks import (
     section_block,
     with_footer,
 )
+from .chunks import PlanUpdate, TaskDisplayMode
 from .client import (
     AgentClient,
     SlackApiUnsupported,
@@ -74,6 +76,7 @@ from .client import (
     stream_open_error,
 )
 from .config import DEFAULT_LONG_ANSWER_CHARS
+from .i18n import tr
 from .long_answer import (
     DOCUMENT_TITLE,
     POINTER_NOTE,
@@ -84,6 +87,7 @@ from .long_answer import (
     split,
     truncate,
 )
+from .private import PERSONAL_ACCESS_EVENT
 
 logger = logging.getLogger("serve")
 
@@ -95,7 +99,11 @@ NOT_FOUND = "You don't have access to this conversation."
 BUSY = "Someone is replying in this thread right now — try again in a moment."
 INTERRUPTED_NOTE = "_(interrupted — the server is restarting)_"
 STOPPED_NOTE = "_(stopped)_"
+#: How a reply names a location, or a connection, it was given no name for.
+THIS_CHANNEL = "this channel"
+A_CONNECTION = "A connection"
 WAITING = "Waiting for confirmation"
+WAITING_FOR_YOU = "Waiting for your confirmation."
 CONNECT_PERSONAL = (
     "*{name}* isn't connected for you yet — connect it in the Connections panel at <{url}|the project>, "
     "then ask me again."
@@ -104,11 +112,18 @@ CONNECT_PERSONAL_NO_URL = (
     "*{name}* isn't connected for you yet — connect it in the project's Connections panel, then ask me again."
 )
 CONNECT_SHARED = (
-    "*{name}* isn't set up for {location} yet, so I can't use it here. A ragbits operator can connect it. "
+    "*{name}* isn't set up for {location} yet, so I can't use it here. An administrator can connect it. "
     "Personal accounts aren't used in channels."
 )
+#: The same where the asker may let the agent use their own access instead (ADR 0227).
+CONNECT_SHARED_OFFERED = "*{name}* isn't set up for {location}, so I didn't use it here."
 #: The quiet line under a location's first reply in a thread: whose access the answer used (ADR 0201).
 LOCATION_CONTEXT = "Using {location}'s access, not anyone's personal accounts."
+#: How much of one ``access.personal_required`` reason the asker's offer quotes.
+_MAX_NEED_CHARS = 300
+#: The plan block's title while the turn works (``task_display_mode="plan"``).
+PLAN_WORKING = "Working on it"
+
 FILE_PERSONAL = "📎 *{name}*{kind} — open it from this conversation in <{url}|the project>."
 FILE_PERSONAL_NO_URL = "📎 *{name}*{kind} — kept with this conversation in the project."
 FILE_SHARED = "📎 *{name}*{kind} — kept with this conversation in the project, for the people it is shared with."
@@ -117,8 +132,9 @@ IMAGE = "an image"
 #: Slack's ``chat.postMessage`` ``text`` is capped at 4 000 characters; a long fallback is several.
 _POST_CHUNK = 3_900
 _ELLIPSIS = "…"
-#: An over-long stream stops this far short of the limit, leaving room for its closing note.
-_STREAM_TAIL_ROOM = 200
+#: An over-long stream stops this far short of the limit, leaving room for what its close carries:
+#: the closing fence and note, the notes under the answer, and the steps' final state.
+_STREAM_TAIL_ROOM = 1_000
 _MIN_STREAM_LEAD = 500
 #: A stream's Markdown — every call's together — is capped at 12 000 characters by Slack.
 _STREAM_MARKDOWN_MAX = 12_000
@@ -215,10 +231,12 @@ class ChunkStream(Protocol):
 
 class WebChunkStream:
     """:class:`ChunkStream` over a ``slack_sdk`` ``AsyncWebClient`` — ``SlackClient.web``, which asks
-    the token provider on every call. Tasks render as a timeline (Slack's default display mode)."""
+    the token provider on every call. Tasks render as ``task_display_mode`` says: a timeline (Slack's
+    default) or one plan block."""
 
-    def __init__(self, web: Any) -> None:
+    def __init__(self, web: Any, task_display_mode: TaskDisplayMode = "timeline") -> None:
         self._web = web
+        self._task_display_mode = task_display_mode
 
     async def start_chunk_stream(
         self,
@@ -236,7 +254,7 @@ class WebChunkStream:
                 recipient_team_id=recipient_team_id,
                 recipient_user_id=recipient_user_id,
                 chunks=chunks,
-                task_display_mode="timeline",
+                task_display_mode=self._task_display_mode,
             )
         except SlackApiError as exc:
             raise stream_open_error(exc) from exc
@@ -262,8 +280,9 @@ class NativeChunkStream:
     it, its ten minutes up) is :class:`~rb2.slack.client.StreamNotOpen`, and the rest is
     :class:`~rb2.slack.client.SlackCallFailed`."""
 
-    def __init__(self, client: AgentClient) -> None:
+    def __init__(self, client: AgentClient, task_display_mode: TaskDisplayMode = "timeline") -> None:
         self._client = client
+        self._task_display_mode = task_display_mode
 
     async def start_chunk_stream(
         self,
@@ -280,6 +299,7 @@ class NativeChunkStream:
             recipient_team_id=recipient_team_id,
             recipient_user_id=recipient_user_id,
             chunks=chunks,
+            task_display_mode=self._task_display_mode,
         )
 
     async def append_chunks(self, *, channel: str, ts: str, chunks: list[dict[str, Any]]) -> None:
@@ -334,11 +354,21 @@ class _Mode(Enum):
 @dataclass
 class _Task:
     id: str
-    title: str
+    #: The step's name, as the tool or its label gives it.
+    name: str
     status: str = "in_progress"
     details: str | None = None
     output: str | None = None
     failed: bool = False
+    #: How many calls of one tool this card stands for (ADR 0228): repeated calls are one card.
+    count: int = 1
+    #: How many of them are still running: the card is complete once none is.
+    running: int = 1
+
+    @property
+    def title(self) -> str:
+        """The card's title — the step's name, and how many times it ran when more than once."""
+        return _clip(self.name, _MAX_TASK_TITLE - 4) + (f" ×{self.count}" if self.count > 1 else "")
 
     def chunk(self) -> dict[str, Any]:
         chunk: dict[str, Any] = {"type": "task_update", "id": self.id, "title": self.title, "status": self.status}
@@ -382,8 +412,16 @@ class SlackRenderer:
         status: StatusSink | None = None,
         location: str | None = None,
         context: str | None = None,
+        task_display_mode: TaskDisplayMode = "timeline",
+        personal_access: bool = False,
     ) -> None:
         self._client, self._target = client, target
+        # The asker may be offered their own access after this reply (ADR 0227), so it doesn't say that
+        # personal accounts are never used here.
+        self._personal_access = personal_access
+        # In a plan the tasks share one block, titled while the turn works and when it is done.
+        self._plan = task_display_mode == "plan"
+        self._plan_titled = False
         self._status_sink = status
         self._audience = audience
         self._interval = append_interval_s
@@ -401,10 +439,13 @@ class SlackRenderer:
         self._message_id: str | None = None
         self._last_flush = 0.0
         self._tasks: dict[str, _Task] = {}
+        #: The card a tool's first call opened, and the later calls of it that card stands for.
+        self._by_tool: dict[str, str] = {}
+        self._aliases: dict[str, str] = {}
         self._dirty: dict[str, None] = {}  # task ids with an update not yet sent, in order
         self._subagents: dict[str, _Subagents] = {}
         #: How a shared reply names its location ("#travel", "this group DM") — never a person.
-        self._location = location or "this channel"
+        self._location = location or tr(THIS_CHANNEL)
         # mrkdwn lines under the answer, in order — the location's context line first, when given.
         self._footer: list[str] = [f"_{escape_mrkdwn(context)}_"] if context else []
         self._stop_requested = False
@@ -431,6 +472,8 @@ class SlackRenderer:
         self.memories_withheld: list[str] = []
         #: The connections the turn asked for and its identity lacks, once each.
         self.connections_needed: list[ConnectionNeeded] = []
+        #: What the turn said it needed the asker's own access for (``access.personal_required``), in order.
+        self.personal_access_needed: list[str] = []
         #: The files the turn produced, as the reply names them.
         self.files: list[ProducedFile] = []
         #: What the agent suggests asking next (``ragbits.followup_messages``) — offered to the asker
@@ -478,13 +521,13 @@ class SlackRenderer:
             # The channel is shutting down mid-reply: say so where the person is looking, best-effort.
             self.failed = True
             self._close_tasks("error")
-            await self._finish(suffix=_paragraph(self._text) + INTERRUPTED_NOTE)
+            await self._finish(suffix=_paragraph(self._text) + tr(INTERRUPTED_NOTE))
             raise
         except Exception:
             logger.exception("Slack: rendering the reply failed (conversation=%s)", handle.conversation_id)
             self.failed = True
             self._close_tasks("error")
-            await self._finish(suffix=_paragraph(self._text) + INTERNAL)
+            await self._finish(suffix=_paragraph(self._text) + tr(INTERNAL))
         finally:
             handle.cancel()
             await self._status("")
@@ -513,9 +556,10 @@ class SlackRenderer:
             if getattr(outcome, "type", None) == "interrupt":
                 self.interrupts = list(outcome.interrupts)
                 for interrupt in self.interrupts:
-                    task = self._tasks.get(str(getattr(interrupt, "tool_call_id", None) or ""))
+                    call = str(getattr(interrupt, "tool_call_id", None) or "")
+                    task = self._tasks.get(self._aliases.get(call, call))
                     if task is not None:
-                        task.status, task.output = "complete", WAITING
+                        task.status, task.output = "complete", tr(WAITING)
                         self._dirty[task.id] = None
         elif kind == EventType.CUSTOM:
             await self._custom(event)
@@ -543,6 +587,10 @@ class SlackRenderer:
             self.memories_withheld.append(str(value["reason"]))
         elif name == CONNECTION_REQUIRED_EVENT:
             self._connection_needed(value)
+        elif name == PERSONAL_ACCESS_EVENT:
+            reason = " ".join(str(value.get("reason") or "").split())[:_MAX_NEED_CHARS]
+            if reason not in self.personal_access_needed:
+                self.personal_access_needed.append(reason)
         elif name == FILE_GENERATED_EVENT and value.get("name"):
             self._produced(ProducedFile(str(value["name"]), _str(value.get("mime_type")), _str(value.get("file_id"))))
         elif name == ARTIFACT_EVENT and value.get("name"):
@@ -557,7 +605,9 @@ class SlackRenderer:
             )
         elif name == IMAGE_EVENT:
             self._produced(
-                ProducedFile(IMAGE, "image/*", _str(value.get("id")), IMAGE_EVENT, blob_id=_blob_of(value.get("url")))
+                ProducedFile(
+                    tr(IMAGE), "image/*", _str(value.get("id")), IMAGE_EVENT, blob_id=_blob_of(value.get("url"))
+                )
             )
         elif name == TOOL_DISPLAY_EVENT and value.get("toolCallId"):
             await self._update_task(
@@ -576,38 +626,53 @@ class SlackRenderer:
 
     def _connection_needed(self, value: dict) -> None:
         connection_id = str(value.get("connection_id") or "")
-        name = str(value.get("display_name") or connection_id or "A connection")
+        name = str(value.get("display_name") or connection_id or tr(A_CONNECTION))
         if not connection_id or any(c.connection_id == connection_id for c in self.connections_needed):
             return
         self.connections_needed.append(ConnectionNeeded(connection_id, name))
         shown = escape_mrkdwn(name)
         if self._audience is Audience.SHARED:
-            line = CONNECT_SHARED.format(name=shown, location=escape_mrkdwn(self._location))
+            template = tr(CONNECT_SHARED_OFFERED) if self._personal_access else tr(CONNECT_SHARED)
+            line = template.format(name=shown, location=escape_mrkdwn(self._location))
         elif self._project_url:
-            line = CONNECT_PERSONAL.format(name=shown, url=self._project_url)
+            line = tr(CONNECT_PERSONAL).format(name=shown, url=self._project_url)
         else:
-            line = CONNECT_PERSONAL_NO_URL.format(name=shown)
+            line = tr(CONNECT_PERSONAL_NO_URL).format(name=shown)
         self._footer.append("🔌 " + line)
 
     def _produced(self, file: ProducedFile) -> None:
         self.files.append(file)
-        name = escape_mrkdwn(file.name) if file.source != IMAGE_EVENT else IMAGE
+        name = escape_mrkdwn(file.name) if file.source != IMAGE_EVENT else tr(IMAGE)
         kind = f" ({escape_mrkdwn(file.mime_type)})" if file.mime_type and file.source != IMAGE_EVENT else ""
         if self._audience is Audience.SHARED:
-            line = FILE_SHARED.format(name=name, kind=kind)
+            line = tr(FILE_SHARED).format(name=name, kind=kind)
         elif self._project_url:
-            line = FILE_PERSONAL.format(name=name, kind=kind, url=self._project_url)
+            line = tr(FILE_PERSONAL).format(name=name, kind=kind, url=self._project_url)
         else:
-            line = FILE_PERSONAL_NO_URL.format(name=name, kind=kind)
+            line = tr(FILE_PERSONAL_NO_URL).format(name=name, kind=kind)
         self._footer.append(line)
 
     # --- progress -----------------------------------------------------------------------------------
 
     async def _tool_started(self, tool_call_id: str, name: str) -> None:
         await self._status(f"is using {name}…")
-        if self._mode is not _Mode.CHUNKS or tool_call_id in self._tasks or len(self._tasks) >= _MAX_TASKS:
+        if self._mode is not _Mode.CHUNKS or tool_call_id in self._tasks or tool_call_id in self._aliases:
             return
-        self._tasks[tool_call_id] = _Task(id=tool_call_id, title=_clip(name, _MAX_TASK_TITLE))
+        same = self._by_tool.get(name)
+        if same is not None:
+            # The same tool again: one card, counted (Slack would show the same line over and over).
+            task = self._tasks[same]
+            task.count += 1
+            task.running += 1
+            task.status = "in_progress"
+            self._aliases[tool_call_id] = same
+            self._dirty[same] = None
+            await self._maybe_flush()
+            return
+        if len(self._tasks) >= _MAX_TASKS:
+            return
+        self._tasks[tool_call_id] = _Task(id=tool_call_id, name=name)
+        self._by_tool[name] = tool_call_id
         self._dirty[tool_call_id] = None
         await self._maybe_flush()
 
@@ -620,17 +685,20 @@ class SlackRenderer:
         detail: str | None = None,
         failed: bool = False,
     ) -> None:
+        task_id = self._aliases.get(task_id, task_id)
         task = self._tasks.get(task_id)
         if task is None:
             return
         if label:
-            task.title = _clip(label, _MAX_TASK_TITLE)
+            task.name = label
         if detail and self._audience is Audience.PERSONAL:
             task.details = _clip(detail, _MAX_TASK_TEXT)
         if failed:
             task.failed, task.status = True, "error"
         elif done and task.status == "in_progress":
-            task.status = "complete"
+            task.running = max(task.running - 1, 0)
+            if not task.running:
+                task.status = "complete"
         self._dirty[task_id] = None
         await self._maybe_flush()
 
@@ -657,9 +725,7 @@ class SlackRenderer:
                     await self._status(f"is working on {row.get('label') or 'a subtask'}…")
                 if self._mode is not _Mode.CHUNKS or len(self._tasks) >= _MAX_TASKS:
                     continue
-                task = self._tasks[task_id] = _Task(
-                    id=task_id, title=_clip(str(row.get("label") or "Subtask"), _MAX_TASK_TITLE)
-                )
+                task = self._tasks[task_id] = _Task(id=task_id, name=str(row.get("label") or "Subtask"))
                 self._dirty[task_id] = None
             summary = _str(row.get("summary"))
             output = _clip(summary, _MAX_TASK_TEXT) if summary and self._audience is Audience.PERSONAL else None
@@ -682,6 +748,9 @@ class SlackRenderer:
     def _take_tasks(self) -> list[dict[str, Any]]:
         chunks = [self._tasks[task_id].chunk() for task_id in self._dirty if task_id in self._tasks]
         self._dirty.clear()
+        if chunks and self._plan and not self._plan_titled:
+            self._plan_titled = True
+            chunks.insert(0, PlanUpdate(tr(PLAN_WORKING)).payload())
         return chunks
 
     # --- the stream ---------------------------------------------------------------------------------
@@ -791,32 +860,41 @@ class SlackRenderer:
                 self._mode = _Mode.POST
                 return
             logger.exception("Slack: the streamed reply broke off — finishing with one message")
-            await self._abandon_stream()
+            await self._abandon_stream(tasks)
 
-    async def _abandon_stream(self) -> None:
+    async def _abandon_stream(self, tasks: list[dict[str, Any]] | None = None) -> None:
         """Slack will not take the rest of this stream. Close what is open — otherwise the message
-        sits in its streaming state above the plain fallback forever — then let ``_finish`` post the
-        remainder as messages. Best-effort: the stream may be the very thing that just failed."""
+        sits in its streaming state above the plain fallback forever — with the steps' last state,
+        so a plan does not stay "working", then let ``_finish`` post the remainder as messages.
+        Best-effort: the stream may be the very thing that just failed."""
         mode, self._mode = self._mode, _Mode.POST
         if self._stream_ts is None:
             return
         try:
             if mode is _Mode.CHUNKS and self._chunks is not None:
-                await self._chunks.stop_chunk_stream(channel=self._target.channel_id, ts=self._stream_ts, chunks=[])
+                await self._chunks.stop_chunk_stream(
+                    channel=self._target.channel_id, ts=self._stream_ts, chunks=list(tasks or [])
+                )
             else:
                 await self._client.stop_stream(channel=self._target.channel_id, ts=self._stream_ts, text="")
         except Exception as exc:
             logger.debug("Slack: could not close the broken stream in %s: %s", self._target.channel_id, exc)
 
     async def _finish_stopped(self) -> None:
-        """How a reply ends at an accepted Stop: a stream Slack already ended is left as it is — the
-        person sees it stopped — and an open one is closed with what is left and a note. Nothing at
-        all was said: nothing is posted to say so."""
+        """How a reply ends at an accepted Stop: an open stream is closed with what is left and a
+        note. A stream Slack already ended takes nothing more, and Slack shows it as finished, so
+        the note follows it as a message of its own. Nothing at all was said: nothing is posted."""
         if self._stream_ts is not None and (self._stream_closed or self._stream_ts in self._finalized):
+            try:
+                await self._client.post_message(
+                    channel=self._target.channel_id, thread_ts=self._target.thread_ts, text=tr(STOPPED_NOTE)
+                )
+            except Exception:
+                logger.warning("Slack: could not say the reply in %s was stopped", self._target.channel_id)
             return
         if self._stream_ts is None and not self._text.strip():
             return
-        await self._finish(suffix=_paragraph(self._text) + STOPPED_NOTE)
+        await self._finish(suffix=_paragraph(self._text) + tr(STOPPED_NOTE))
 
     async def _finish(self, *, suffix: str = "") -> None:
         self._text += suffix
@@ -835,7 +913,7 @@ class SlackRenderer:
         remaining = _continued(self._sent, self._text[len(self._sent) :]) if self._stream_ts is not None else self._text
         if not remaining.strip():
             if self._stream_ts is None and not self.interrupts:  # an interrupt is answered by its question
-                await self._post_answer(NO_REPLY + self._notice)
+                await self._post_answer(tr(NO_REPLY) + self._notice)
             elif self._footer:
                 await self._post_answer("", footer_only=True)
             return
@@ -843,12 +921,18 @@ class SlackRenderer:
 
     async def _finish_stream(self) -> None:
         tasks = self._take_tasks() if self._mode is _Mode.CHUNKS else []
+        if self._plan_titled and self._mode is _Mode.CHUNKS:
+            tasks.append(PlanUpdate(plan_done(sum(task.count for task in self._tasks.values()))).payload())
         if self._frozen or len(self._text) > self._limit:
             body = await self._overflow_tail()
         elif not self._text.strip() and not self.interrupts:
             # Only task cards went out (a turn that called tools and said nothing): the reply still
             # says it ended, as a posted one would.
-            body = NO_REPLY + self._notice
+            body = tr(NO_REPLY) + self._notice
+        elif not self._text.strip():
+            # Stopped for a confirmation without a word: the reply says what it waits for, so it is
+            # never an empty bubble above the card.
+            body = tr(WAITING_FOR_YOU) + self._notice
         else:
             body = self._text[len(self._sent) :] + self._notice
         if self._mode is _Mode.CHUNKS:
@@ -886,7 +970,7 @@ class SlackRenderer:
     async def _overflow_note_now(self) -> str:
         """Upload the whole over-long answer once; the note that says where it is, or that it was cut."""
         uploaded = await self._upload(self._text.strip(), filename := filename_now())
-        self._overflow_note = POINTER_NOTE.format(filename=filename) if uploaded else TRUNCATED_NOTE
+        self._overflow_note = tr(POINTER_NOTE).format(filename=filename) if uploaded else tr(TRUNCATED_NOTE)
         return self._overflow_note
 
     # --- the footer ---------------------------------------------------------------------------------
@@ -916,7 +1000,7 @@ class SlackRenderer:
             )
         blocks, cut = MarkdownConverter.to_blocks_checked(body) if body else ([], False)
         if cut and long is None and await self._upload(body.strip(), filename := filename_now()):
-            blocks[-1] = section_block(POINTER_NOTE.format(filename=filename))
+            blocks[-1] = section_block(tr(POINTER_NOTE).format(filename=filename))
         blocks = with_footer(blocks, self._footer_blocks())
         fallback = MarkdownConverter.to_mrkdwn(body) or self._footer_markdown()
         if len(fallback) > _POST_CHUNK:
@@ -955,7 +1039,7 @@ class SlackRenderer:
                 thread_ts=self._target.thread_ts,
                 content=document,
                 filename=filename,
-                title=DOCUMENT_TITLE,
+                title=tr(DOCUMENT_TITLE),
             )
         except Exception:
             logger.warning(
@@ -987,10 +1071,10 @@ def error_text(event: RunErrorEvent) -> str:
     vocabulary and get a sentence; every other message is the runtime's own wording — the same text
     the web UI shows for the same failure (the runtime redacts credentials before it reaches here)."""
     if event.code == "not_found":
-        return NOT_FOUND
+        return tr(NOT_FOUND)
     if event.code == "conversation_busy":
-        return BUSY
-    return event.message or INTERNAL
+        return tr(BUSY)
+    return event.message or tr(INTERNAL)
 
 
 _SUBAGENT_STATUS = {"in_progress": "in_progress", "completed": "complete", "failed": "error"}
@@ -1015,6 +1099,11 @@ def _chunks(text: str, tasks: list[dict[str, Any]], footer: list[dict[str, Any]]
     if footer:
         chunks.append({"type": "blocks", "blocks": footer[:50]})
     return chunks
+
+
+def plan_done(steps: int) -> str:
+    """The plan block's title once the turn is done."""
+    return tr("Used {steps} step" if steps == 1 else "Used {steps} steps").format(steps=steps)
 
 
 def _continued(sent: str, remaining: str) -> str:

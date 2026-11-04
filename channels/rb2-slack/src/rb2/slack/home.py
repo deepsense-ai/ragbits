@@ -25,7 +25,9 @@ from rb2.core.runtime import AgentRuntime
 from .account_link import PROVIDER, slack_subject
 from .blocks import escape_mrkdwn
 from .config import SlackSettings, project_url
+from .i18n import branded
 from .locations import location_principal
+from .private import ASK_EVERY_TIME
 from .store import ThreadStore
 
 logger = logging.getLogger("serve")
@@ -67,7 +69,7 @@ async def home_view(
 ) -> dict:
     """The Home tab for ``user_id``, as of now."""
     blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": "Where I can help you"}}]
-    blocks.extend(await _you(runtime, settings, user_id))
+    blocks.extend(await _you(runtime, store, settings, user_id))
     blocks.append({"type": "divider"})
     blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "*Channels where I'm on*"}})
     blocks.extend(await _locations(runtime, store, settings, client, user_id))
@@ -77,8 +79,13 @@ async def home_view(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": "In a channel I use that channel's own access, never anyone's personal accounts. "
-                    "A ragbits operator decides what each channel may reach.",
+                    "text": (
+                        "In a channel I use that channel's own access. When an answer needs yours, I ask you "
+                        "alone first, and show you the answer before anything is posted. "
+                        if settings.private_follow_ups
+                        else "In a channel I use that channel's own access, never anyone's personal accounts. "
+                    )
+                    + "An administrator decides what each channel may reach.",
                 }
             ],
         }
@@ -86,7 +93,7 @@ async def home_view(
     return {"type": "home", "blocks": blocks}
 
 
-async def _you(runtime: AgentRuntime, settings: SlackSettings, user_id: str) -> list[dict]:
+async def _you(runtime: AgentRuntime, store: ThreadStore, settings: SlackSettings, user_id: str) -> list[dict]:
     url = project_url()
     outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(settings.team_id, user_id))
     match outcome:
@@ -96,25 +103,28 @@ async def _you(runtime: AgentRuntime, settings: SlackSettings, user_id: str) -> 
                 held = await runtime.held_scopes(principal)
                 allowed = held is not None and settings.required_scope in held
             text = (
-                "*You* — your Slack account is connected to ragbits. In our direct messages I use your own "
-                "ragbits access: your connections, history and memory."
+                "*You* — your Slack account is connected to {app}. In our direct messages I use your own "
+                "{app} access: your connections, history and memory."
                 if allowed
-                else "*You* — your Slack account is connected to ragbits, but your ragbits account doesn't have Slack "
-                f"access yet ({settings.required_scope}). A ragbits operator can add it."
+                else "*You* — your Slack account is connected to {app}, but your {app} account doesn't have Slack "
+                f"access yet ({settings.required_scope}). An administrator can add it."
             )
-            return [_section(text), _link("Open ragbits", url)]
+            blocks = [_section(text), _link("Open {app}", url)]
+            if allowed and settings.private_follow_ups:
+                blocks.extend(await _personal_access(store, principal))
+            return blocks
         case Rejected(status_code=403):
-            return [_section("*You* — your ragbits access has been deactivated. A ragbits operator can restore it.")]
+            return [_section("*You* — your {app} access has been deactivated. An administrator can restore it.")]
         case Absent() | Resolved():
             return [
                 _section(
-                    "*You* — your Slack account isn't connected to ragbits yet, so I can't help in a direct message. "
+                    "*You* — your Slack account isn't connected to {app} yet, so I can't help in a direct message. "
                     "In channels where I'm on, you can use me without connecting."
                 ),
-                _link("Sign in to ragbits", url),
+                _link("Sign in to {app}", url),
             ]
         case _:
-            return [_section("*You* — I can't check your ragbits account right now. Open this tab again in a moment.")]
+            return [_section("*You* — I can't check your {app} account right now. Open this tab again in a moment.")]
 
 
 async def _locations(
@@ -135,10 +145,10 @@ async def _locations(
             continue  # disabled, removed or unresolvable: not a location they can use now
         reach = await _reach(runtime, principal)
         label = f"<#{location.channel_id}>"
-        names = ", ".join(escape_mrkdwn(_clip(name, _NAME)) for name in reach[:_NAMES]) or "chat only, no connections"
+        names = ", ".join(escape_mrkdwn(_clip(name, _NAME)) for name in reach[:_NAMES]) or "no connected services"
         if len(reach) > _NAMES:
             names += f" and {len(reach) - _NAMES} more"
-        rows.append(_section(f"{label} — {names}"))
+        rows.append(_row(f"{label} — {names}"))
         if len(rows) >= MAX_LOCATIONS:
             break
     return rows or [_context("I'm not on in any channel you're in.")]
@@ -166,21 +176,54 @@ async def _reach(runtime: AgentRuntime, principal: Any) -> list[str]:
     return sorted(str(entry["name"]) for entry in listed if entry.get("effective"))
 
 
+async def _personal_access(store: ThreadStore, principal: Any) -> list[dict]:
+    """The person's choice about their own access in channels (ADR 0227), and the way back to being asked."""
+    if not await store.always_allows(principal.tenant_key, principal.user_id):
+        return [
+            _context(
+                "*Your access in channels* — I ask you each time an answer needs it. Choose *Always allow with "
+                "review* on one of those prompts to stop being asked."
+            )
+        ]
+    button = {
+        "type": "button",
+        "text": {"type": "plain_text", "text": "Ask me every time"},
+        "action_id": ASK_EVERY_TIME,
+    }
+    return [
+        _section(
+            "*Your access in channels* — always allowed, with review: when an answer in a channel needs your own "
+            "access, I answer as you and show only you the answer before anything is posted."
+        ),
+        {"type": "actions", "elements": [button]},
+    ]
+
+
 def _clip(text: str, limit: int) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _section(text: str) -> dict:
+    """The tab's own wording, under the application's name; what it lists goes in :func:`_row`."""
+    return _row(branded(text))
+
+
+def _row(text: str) -> dict:
     return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
 
 
 def _context(text: str) -> dict:
-    return {"type": "context", "elements": [{"type": "mrkdwn", "text": text}]}
+    return {"type": "context", "elements": [{"type": "mrkdwn", "text": branded(text)}]}
 
 
 def _link(label: str, url: str) -> dict:
-    button = {"type": "button", "text": {"type": "plain_text", "text": label}, "url": url, "action_id": HOME_LINK}
+    button = {
+        "type": "button",
+        "text": {"type": "plain_text", "text": branded(label)},
+        "url": url,
+        "action_id": HOME_LINK,
+    }
     return {"type": "actions", "elements": [button]}
 
 

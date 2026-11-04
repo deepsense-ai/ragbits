@@ -200,8 +200,10 @@ _Avoid_: stub tool, fake tool, disabled tool
 
 **Connection prompt**:
 The `connections.required` event a placeholder tool emits, and the connect card the web channel
-renders from it: *Connect X*, then *Continue* once it is connected. One per connection per turn;
-`prompt_to_connect=False` on the connection turns both off.
+renders from it: *Connect X*, then *Continue* once it is connected (or, with `autoContinue`, the
+reply continues by itself after a connect from the card). One per connection per turn; a placeholder
+or an app's own tool emits it through `announce_connection_required`; `prompt_to_connect=False` on
+the connection turns the placeholder's off.
 _Avoid_: connect popup (the popup is the consent window), connection error
 
 **Result page**:

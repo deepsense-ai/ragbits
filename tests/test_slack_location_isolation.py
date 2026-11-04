@@ -81,8 +81,9 @@ async def _remember(world, user: str, token: str) -> None:
 
 def _memory_button(world) -> tuple[str, str]:
     """``(offered to, token)`` of the last memory proposal posted."""
-    control = world["slack"].ephemerals[-1]
-    return control["user"], world["slack"].buttons()[REMEMBER]
+    control = next(e for e in reversed(world["slack"].ephemerals) if REMEMBER in str(e["blocks"]))
+    actions = [b for b in control["blocks"] if b["type"] == "actions"]
+    return control["user"], next(el["value"] for b in actions for el in b["elements"] if el["action_id"] == REMEMBER)
 
 
 async def _stored(world, principal) -> list[str]:

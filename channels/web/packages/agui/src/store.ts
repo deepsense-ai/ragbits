@@ -347,18 +347,24 @@ export class ChatStore {
 
     // ----- turns ----------------------------------------------------------------
 
-    /** Send a user message (optionally with uploaded files) and stream the run into the log. */
-    sendMessage(text: string, attachments?: UserAttachment[]): void {
+    /**
+     * Send a user message (optionally with uploaded files) and stream the run into the log.
+     *
+     * Returns whether the message was taken: an empty one is not, nor one sent while a reply is still
+     * coming or while answered cards wait for the rest (`answersQueued`). A caller that sends on the
+     * person's behalf tries again when the state changes.
+     */
+    sendMessage(text: string, attachments?: UserAttachment[]): boolean {
         const trimmed = text.trim()
         // An upload with no text is still a real turn; only block a fully empty send.
-        if (trimmed === '' && !attachments?.length) return
+        if (trimmed === '' && !attachments?.length) return false
         // Answers waiting for the run's other cards would be lost: a resume carries no new message
         // (ADR 0217). The rest of the cards are answered first.
-        if (this.queuedAnswers.length > 0) return
+        if (this.queuedAnswers.length > 0) return false
         if (this.connection === 'streaming') {
             // A run whose reply is still coming is never interrupted by a send; one whose reply is
             // complete is only streaming after-reply work, and the next turn supersedes it.
-            if (!this.replyFinished) return
+            if (!this.replyFinished) return false
             this.closeFinishedRun()
         }
         const forwardedProps = this.config.getForwardedProps?.({ resume: false }) ?? {}
@@ -382,6 +388,7 @@ export class ChatStore {
         // dependency rather than documenting it.
         this.pendingSendId = id
         this.startRun(forwardedProps)
+        return true
     }
 
     /** The composer has the refused draft; the notice can stop offering it and say where it went. */

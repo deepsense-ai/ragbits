@@ -105,7 +105,7 @@ it('refuses a new message while answers wait for the other cards', async () => {
     const { store, fetcher } = await storeWithCards(['a', 'b'])
     store.respondToConfirmation('a', true)
 
-    store.sendMessage('Never mind')
+    expect(store.sendMessage('Never mind')).toBe(false)
 
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(store.getState().answersQueued).toBe(true)

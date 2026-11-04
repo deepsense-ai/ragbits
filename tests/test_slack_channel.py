@@ -48,7 +48,9 @@ class FakeSlackClient:
         self.deleted.append((channel, ts))
         self.acted.set()
 
-    async def respond(self, response_url, *, text, replace_original=True) -> None:
+    async def respond(
+        self, response_url, *, text, replace_original=True, delete_original=False, thread_ts=None, blocks=None
+    ) -> None:
         self.responses.append(text)
         self.acted.set()
 
@@ -219,6 +221,11 @@ def test_a_missing_setting_is_refused_at_the_call_and_named(missing, monkeypatch
     settings = {"signing_secret": "s", "bot_token": "xoxb", "team_id": TEAM, missing: ""}
     with pytest.raises(ValueError, match=missing):
         slack(**settings)
+
+
+def test_an_unknown_task_display_mode_is_refused():
+    with pytest.raises(ValueError, match="task_display_mode"):
+        slack(signing_secret="s", bot_token="xoxb", team_id=TEAM, task_display_mode="cards")  # type: ignore[arg-type]
 
 
 def test_whether_attachments_are_read_is_the_applications_upload_policy():

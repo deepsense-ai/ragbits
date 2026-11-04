@@ -31,6 +31,7 @@ from typing import Any
 
 from rb2.db import WriteView
 
+from .i18n import tr
 from .store import OPERATOR_ASKS, SLACK, ThreadStore, now_utc
 
 logger = logging.getLogger("serve")
@@ -43,13 +44,13 @@ DM_GIVE_UP = timedelta(days=7)
 #: A DM claimed this long ago and never marked (its sender died) is due again.
 SEND_STALE = timedelta(minutes=10)
 
-ASKED = "Done — the ragbits operators who can enable this have been asked. I'll DM you when I'm on here."
+ASKED = "Done — the administrators who can enable this have been asked. I'll DM you when I'm on here."
 ALREADY_ASKED = "You've already asked — I'll DM you when I'm on here."
 ASK_NOT_MEMBER = "I couldn't confirm you're in this channel, so I didn't ask anyone. Try again in a moment."
 ASK_EXPIRED = "I couldn't tell which location that was for — mention me again and use the new button."
 NOW_ON = "I'm on in {location} now — mention me there and I'll answer, using {location}'s own access."
 ASK_LABEL = "Ask an operator"
-ASK_HELP = "Tells the ragbits operators who can enable this channel. You'll get a DM when it's on."
+ASK_HELP = "Tells the administrators who can enable this channel. You'll get a DM when it's on."
 
 
 @dataclass(frozen=True)
@@ -96,13 +97,13 @@ def ask_blocks(text: str, value: str) -> list[dict]:
             "elements": [
                 {
                     "type": "button",
-                    "text": {"type": "plain_text", "text": ASK_LABEL},
+                    "text": {"type": "plain_text", "text": tr(ASK_LABEL)},
                     "action_id": ASK_OPERATOR,
                     "value": value,
                 }
             ],
         },
-        {"type": "context", "elements": [{"type": "mrkdwn", "text": ASK_HELP}]},
+        {"type": "context", "elements": [{"type": "mrkdwn", "text": tr(ASK_HELP)}]},
     ]
 
 
@@ -282,7 +283,7 @@ async def deliver_completion_dms(runtime: Any, store: ThreadStore, client: Any, 
             dm = ((opened.get("channel") if hasattr(opened, "get") else None) or {}).get("id")
             if not dm:
                 raise RuntimeError("conversations.open named no channel")
-            await client.post_message(channel=dm, thread_ts=None, text=NOW_ON.format(location=f"<#{channel_id}>"))
+            await client.post_message(channel=dm, thread_ts=None, text=tr(NOW_ON).format(location=f"<#{channel_id}>"))
         except Exception as exc:
             logger.info("Slack: the completion DM for %s about %s failed: %s", user, channel_id, exc)
             await asks.mark(team_id, channel_id, user, "failed", attempt)

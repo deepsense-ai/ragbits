@@ -17,13 +17,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 #: A task's state. ``pending`` tasks are not shown in the ``timeline`` display mode.
 TaskStatus = Literal["pending", "in_progress", "complete", "error"]
 #: How task updates render: ``timeline`` interleaves one card per task with the text; ``plan``
 #: gathers them in one plan block whose title :class:`PlanUpdate` sets.
 TaskDisplayMode = Literal["timeline", "plan"]
+TASK_DISPLAY_MODES: tuple[TaskDisplayMode, ...] = get_args(TaskDisplayMode)
 
 MAX_TASKS_PER_STREAM = 50
 MAX_SOURCES_PER_TASK = 50

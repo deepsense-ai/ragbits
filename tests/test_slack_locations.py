@@ -42,6 +42,7 @@ from rb2.slack import InboundMessage, SlackSettings, ThreadStore
 from rb2.slack.account_link import slack_subject
 from rb2.slack.admin import LocationAdministration
 from rb2.slack.handler import DISABLED, NOT_ENABLED, NOT_LINKED, STARTING_OVER, MessageHandler
+from rb2.slack.i18n import APP_NAME, tr
 from rb2.slack.interactions import CONFIRM_TOOL, CONFIRMATION_EXPIRED, CONFIRMED
 from rb2.slack.locations import LOCATION_PROVIDER, location_subject
 
@@ -335,7 +336,7 @@ async def test_a_location_reaches_neither_a_participants_own_connection_nor_anot
 async def test_an_unlinked_person_in_a_dm_is_told_how_to_link(world, monkeypatch):
     monkeypatch.setenv("BASE_URL", "https://ragbits.example.com/travel")
     await _handle(world, _msg(world, "UNOBODY", "hi", channel=f"D{world['tag']}", ts="1.0", kind="im"))
-    assert _said(world) == [NOT_LINKED.format(project_url="https://ragbits.example.com/travel/")]
+    assert _said(world) == [tr(NOT_LINKED).format(project_url="https://ragbits.example.com/travel/")]
     assert world["agent"].turns == []
 
 
@@ -343,7 +344,9 @@ async def test_a_location_nobody_enabled_is_refused_and_offered_to_the_console(w
     alice, _ = await _linked_person(world, "alice")
     channel = _channel(world, "X")
     await _handle(world, _msg(world, alice, "hello?", channel=channel, ts="1.0"))
-    assert _said(world) == [NOT_ENABLED.format(location="this channel")] and world["agent"].turns == []  # not personal
+    assert (
+        _said(world) == [tr(NOT_ENABLED).format(location="this channel")] and world["agent"].turns == []
+    )  # not personal
 
     (listed,) = [p for p in await _admin(world).locations() if p.id == channel]
     assert listed.status == "requested"
@@ -357,7 +360,7 @@ async def test_a_group_dm_is_a_location_asked_by_name_and_never_a_persons(world)
     await _handle(world, _msg(world, alice, "chatting", channel=group, ts="1.0", kind="mpim", mention=False))
     assert _said(world) == []  # not addressed: a group DM is asked by name
     await _handle(world, _msg(world, alice, "hey bot", channel=group, ts="2.0", kind="mpim"))
-    assert _said(world) == [NOT_ENABLED.format(location="this group DM")]
+    assert _said(world) == [tr(NOT_ENABLED).format(location="this group DM")]
 
     await _enable(world, group, channel_type="mpim")
     await _handle(world, _msg(world, alice, "hey bot", channel=group, ts="3.0", kind="mpim"))
@@ -392,7 +395,9 @@ async def test_unbinding_a_role_or_disabling_lands_on_the_next_turn(world):
 
     await _act(world, "disable", channel)
     await _handle(world, _msg(world, speaker, "four", channel=channel, ts="4.0"))
-    assert _said(world)[-1] == DISABLED.format(location=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
+    assert (
+        _said(world)[-1] == tr(DISABLED).format(location=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
+    )
     listed = {p.id: p for p in await _admin(world).locations()}
     assert listed[channel].status == "disabled"
 
@@ -449,7 +454,9 @@ async def test_a_locations_confirmation_is_the_askers_once_and_dies_with_the_loc
     token = slack.buttons()[CONFIRM_TOOL]
     await _act(world, "disable", channel)
     await click(bob)
-    assert _said(world)[-1] == DISABLED.format(location=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
+    assert (
+        _said(world)[-1] == tr(DISABLED).format(location=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
+    )
 
 
 async def test_an_expired_location_confirmation_is_refused(world):
@@ -706,7 +713,9 @@ async def test_a_locations_follow_up_is_asked_in_the_thread_and_runs_as_the_loca
     slack = world["slack"]
     await _handle(world, _msg(world, bob, "mail the team", channel=channel, ts="1.0"))
     world["agent"].extra = []
-    ((button,),) = [b["elements"] for b in slack.ephemerals[-1]["blocks"] if b["type"] == "actions"]
+    # One control under the answer: the suggested question, then Delete answer (ADR 0228).
+    (button,), (delete,) = [b["elements"] for b in slack.ephemerals[-1]["blocks"] if b["type"] == "actions"]
+    assert delete["style"] == "danger"
     payload = {"user": {"id": bob}, "response_url": "https://hooks.slack.com/actions/x"}
     await world["handler"].follow_up(world["runtime"], world["store"], slack, world["settings"], payload, button)
     assert f"<@{bob}> asked: Who else?" in _said(world)
@@ -714,3 +723,16 @@ async def test_a_locations_follow_up_is_asked_in_the_thread_and_runs_as_the_loca
     assert (
         asked["principal"].is_service_account and asked["conversation_id"] == world["agent"].turns[0]["conversation_id"]
     )
+
+
+async def test_a_disabled_location_is_refused_under_the_applications_name(world):
+    channel = _channel(world, "N")
+    await _enable(world, channel)
+    await _act(world, "disable", channel)
+    token = APP_NAME.set("Acme Assistant")
+    try:
+        await _handle(world, _msg(world, f"UBOB{world['tag']}", "hi", channel=channel, ts="1.0"))
+        expected = tr(DISABLED).format(location=f"#room-{channel.lower()}")
+    finally:
+        APP_NAME.reset(token)
+    assert _said(world)[-1] == expected and world["agent"].turns == []

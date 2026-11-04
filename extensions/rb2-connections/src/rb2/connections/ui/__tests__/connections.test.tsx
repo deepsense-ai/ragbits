@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore, type CustomItem } from '@ragbits/agui'
+import { notifyConnectionsChanged } from '@ragbits/agui-react'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
 import plugin, { ConnectionRequiredCard, continueMessage, parseConnectionRequest } from '../src/index'
 
@@ -149,7 +150,7 @@ describe('the connect card', () => {
         )
         const popup = popupStub()
         const { ctx } = context()
-        const send = vi.spyOn(ctx.store, 'sendMessage').mockImplementation(() => {})
+        const send = vi.spyOn(ctx.store, 'sendMessage').mockReturnValue(true)
         render(<ConnectionRequiredCard item={item(REQUEST)} ctx={ctx} />)
 
         const card = screen.getByTestId('connection-required-card')
@@ -223,6 +224,128 @@ describe('the connect card', () => {
         connected = true
         popup.closed = true
         await waitFor(() => expect(entry).toHaveTextContent(/^Connections$/), { timeout: 2000 })
+    })
+
+    /** The listing answers with the connection connected or not, as `connected()` says at the time. */
+    function serve(connected: () => boolean) {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) =>
+                url.includes('/authorize')
+                    ? json({ authorize_url: 'https://accounts.example/auth' })
+                    : json({ connections: [{ ...STATUS[0], connected: connected() }] })
+            )
+        )
+    }
+
+    it('continues by itself, once, when connected from the card with autoContinue', async () => {
+        let connected = false
+        serve(() => connected)
+        const popup = popupStub()
+        const { ctx } = context()
+        // The store refuses the first try (a reply still in flight) and takes the next.
+        const send = vi.spyOn(ctx.store, 'sendMessage').mockReturnValueOnce(false).mockReturnValue(true)
+        render(<ConnectionRequiredCard item={item(REQUEST)} ctx={ctx} autoContinue />)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+        await waitFor(() => expect(popup.location.href).toBe('https://accounts.example/auth'))
+        connected = true
+        popup.closed = true
+        await waitFor(() => expect(send).toHaveBeenCalled(), { timeout: 2000 })
+        act(() => ctx.store.ingest({ type: 'CUSTOM', name: 'x', value: null }))
+
+        await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+        expect(send).toHaveBeenLastCalledWith(continueMessage('Google Calendar'))
+        act(() => ctx.store.ingest({ type: 'CUSTOM', name: 'y', value: null }))
+        expect(send).toHaveBeenCalledTimes(2)
+        expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    })
+
+    it('offers Continue and sends nothing unasked for a connection made elsewhere', async () => {
+        let connected = false
+        serve(() => connected)
+        const { ctx } = context()
+        const send = vi.spyOn(ctx.store, 'sendMessage').mockReturnValue(true)
+        render(<ConnectionRequiredCard item={item(REQUEST)} ctx={ctx} autoContinue />)
+
+        await screen.findByRole('button', { name: 'Connect' })
+        connected = true
+        act(() => notifyConnectionsChanged())
+
+        const proceed = await screen.findByRole('button', { name: 'Continue' })
+        expect(send).not.toHaveBeenCalled()
+        fireEvent.click(proceed)
+        expect(send).toHaveBeenCalledOnce()
+    })
+
+    it('sends nothing unasked after a consent from the card that did not connect', async () => {
+        let connected = false
+        serve(() => connected)
+        const popup = popupStub()
+        const { ctx } = context()
+        const send = vi.spyOn(ctx.store, 'sendMessage').mockReturnValue(true)
+        render(<ConnectionRequiredCard item={item(REQUEST)} ctx={ctx} autoContinue />)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+        await waitFor(() => expect(popup.location.href).not.toBe(''))
+        popup.closed = true
+        await screen.findByRole('button', { name: 'Connect' }, { timeout: 2000 })
+        await act(async () => notifyConnectionsChanged())
+
+        connected = true
+        await act(async () => notifyConnectionsChanged())
+
+        await screen.findByRole('button', { name: 'Continue' })
+        expect(send).not.toHaveBeenCalled()
+    })
+
+    it('settles once the continued reply has finished', async () => {
+        let connected = false
+        serve(() => connected)
+        let state = { connection: 'idle', replyFinished: false, answersQueued: false }
+        const listeners = new Set<() => void>()
+        const update = (next: Partial<typeof state>) => {
+            state = { ...state, ...next }
+            listeners.forEach((listener) => listener())
+        }
+        const store = {
+            getState: () => state,
+            subscribe: (listener: () => void) => {
+                listeners.add(listener)
+                return () => listeners.delete(listener)
+            },
+            sendMessage: vi.fn(() => {
+                update({ connection: 'streaming' })
+                return true
+            }),
+        }
+        const { ctx } = context({ store: store as unknown as ChatPluginUiContext['store'] })
+        render(<ConnectionRequiredCard item={item(REQUEST)} ctx={ctx} />)
+
+        await screen.findByRole('button', { name: 'Connect' })
+        connected = true
+        await act(async () => notifyConnectionsChanged())
+        fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+
+        const card = screen.getByTestId('connection-required-card')
+        expect(store.sendMessage).toHaveBeenCalledOnce()
+        expect(card).toHaveAttribute('data-state', 'continuing')
+        act(() => update({ replyFinished: true }))
+        expect(card).toHaveAttribute('data-state', 'continued')
+        expect(screen.queryByRole('button')).toBeNull()
+    })
+
+    it('shows why the connections could not be read', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => {
+                throw new Error('listing unavailable')
+            })
+        )
+        const { ctx } = context()
+        render(<ConnectionRequiredCard item={item(REQUEST)} ctx={ctx} />)
+
+        expect(await screen.findByText(/listing unavailable/)).toBeInTheDocument()
     })
 
     it('ignores a payload it cannot act on', () => {

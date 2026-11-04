@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from .i18n import tr
 from .interactions import DECLINE_ANSWER, OPEN_FORM
 
 #: The modal's ``callback_id``: what routes a ``view_submission`` here.
@@ -47,7 +48,7 @@ _OPTION_TEXT = 75
 _LABEL = 2000
 _TITLE = "Answer"
 
-FORM_PROMPT = "Only you can see this. I need a few answers at once — answer them together in a form, or decline."
+FORM_PROMPT = "I need a few answers at once — answer them together in a form, or decline."
 FORM_EXPIRED = "This form expired or was already answered — ask me again."
 FORM_ANSWERED = "Answered in the form — going on…"
 
@@ -212,8 +213,8 @@ def form_view(token: str, questions: list[str], fields: list[Field]) -> dict:
         "private_metadata": token,
         "notify_on_close": False,
         "title": {"type": "plain_text", "text": _TITLE},
-        "submit": {"type": "plain_text", "text": "Submit"},
-        "close": {"type": "plain_text", "text": "Cancel"},
+        "submit": {"type": "plain_text", "text": tr("Submit")},
+        "close": {"type": "plain_text", "text": tr("Cancel")},
         "blocks": blocks,
     }
 
@@ -257,8 +258,8 @@ def _input(field: Field) -> dict:
             "type": "radio_buttons",
             "action_id": FIELD_ACTION,
             "options": [
-                {"text": {"type": "plain_text", "text": "Yes"}, "value": "true"},
-                {"text": {"type": "plain_text", "text": "No"}, "value": "false"},
+                {"text": {"type": "plain_text", "text": tr("Yes")}, "value": "true"},
+                {"text": {"type": "plain_text", "text": tr("No")}, "value": "false"},
             ],
         }
     block = {
@@ -415,20 +416,20 @@ def _picked(values: list[str], option: Any) -> str:
 def answer_form_control(token: str) -> list[dict]:
     """The asker's *Answer in a form* and Decline, both naming the one token."""
     return [
-        {"type": "section", "text": {"type": "mrkdwn", "text": FORM_PROMPT}},
+        {"type": "section", "text": {"type": "mrkdwn", "text": tr(FORM_PROMPT)}},
         {
             "type": "actions",
             "elements": [
                 {
                     "type": "button",
-                    "text": {"type": "plain_text", "text": "Answer in a form"},
+                    "text": {"type": "plain_text", "text": tr("Answer in a form")},
                     "style": "primary",
                     "action_id": OPEN_FORM,
                     "value": token,
                 },
                 {
                     "type": "button",
-                    "text": {"type": "plain_text", "text": "Decline"},
+                    "text": {"type": "plain_text", "text": tr("Decline")},
                     "action_id": DECLINE_ANSWER,
                     "value": token,
                 },

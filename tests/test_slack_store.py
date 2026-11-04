@@ -78,6 +78,7 @@ async def test_erase_reaches_the_thread_through_its_index(db_conn):
         "locations": 0,
         "location_claims": 0,
         "private_shares": 0,
+        "personal_access": 0,
     }
     assert await store.get_thread(team, channel, "2.0") is None
 
@@ -125,3 +126,17 @@ async def test_concurrent_deliveries_of_one_message_yield_exactly_one_first_sigh
     team, channel, _ = _ids()
     outcomes = await asyncio.gather(*(store.first_sight(team, channel, "7.0") for _ in range(8)))
     assert outcomes.count(True) == 1 and outcomes.count(False) == 7
+
+
+async def test_always_allow_is_per_person_and_dropped_on_ask_every_time_and_tenant_erase(db_conn):
+    store = ThreadStore(db_conn)
+    _team, _channel, tenant = _ids()
+    assert not await store.always_allows(tenant, "alice")
+    await store.set_always_allow(tenant, "alice", allow=True)
+    assert await store.always_allows(tenant, "alice") and not await store.always_allows(tenant, "bob")
+    await store.set_always_allow(tenant, "alice", allow=False)
+    assert not await store.always_allows(tenant, "alice")
+    await store.set_always_allow(tenant, "alice", allow=True)
+    with db_conn.write_sync(SLACK.module_id, replicate=False) as txn:
+        assert erase_tenant(txn, tenant)["personal_access"] == 1
+    assert not await store.always_allows(tenant, "alice")

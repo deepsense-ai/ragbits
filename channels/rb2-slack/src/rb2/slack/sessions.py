@@ -42,7 +42,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from .client import AgentClient, SessionStatus, SlackApiUnsupported, SlackClient
 from .events import SlackUser, ThreadKey
@@ -486,24 +486,30 @@ async def run_cancellable(turn: ActiveTurn, work: Awaitable[None]) -> None:
 
 
 _SLACK_MARKUP = re.compile(r"<([@#!])([^>|]*)(?:\|([^>]*))?>|<([^>|]+)(?:\|([^>]*))?>")
+#: A link's scheme and an emoji shortcode: neither reads well in a title (Slack shows ``:`` as ``_``).
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+_EMOJI = re.compile(r":[a-z0-9_+-]+:")
 
 
-def session_title(text: str, *, limit: int = TITLE_CHARS) -> str | None:
+def session_title(text: str, *, limit: int = TITLE_CHARS, names: dict[str, str] | None = None) -> str | None:
     """A session title from the message that started the thread: Slack's markup reduced to what a
-    person reads (a link's label, a channel's name, no user mentions), whitespace collapsed, and cut
-    at a word near ``limit``. ``None`` when nothing readable is left."""
+    person reads (a link's label or its address without the scheme, a channel's or person's name; a
+    mention without one, and emoji codes, dropped),
+    whitespace collapsed, and cut at a word near ``limit``. ``names`` labels the channel and user ids
+    Slack sent without one. ``None`` when nothing readable is left."""
 
     def readable(match: re.Match) -> str:
         sigil, _target, label, url, url_label = match.groups()
+        label = label or (names or {}).get(_target or "")
         if sigil == "@":
             return f"@{label}" if label else ""
         if sigil == "!":
             return label or ""
         if sigil == "#":
-            return f"#{label}" if label else ""
-        return url_label or url or ""
+            return label or ""
+        return url_label or _SCHEME.sub("", url or "")
 
-    plain = " ".join(_SLACK_MARKUP.sub(readable, text).split())
+    plain = " ".join(_EMOJI.sub("", _SLACK_MARKUP.sub(readable, text)).split())
     if not plain:
         return None
     if len(plain) <= limit:
@@ -511,3 +517,31 @@ def session_title(text: str, *, limit: int = TITLE_CHARS) -> str | None:
     cut = plain[: limit - 1]
     space = cut.rfind(" ")
     return (cut[:space] if space > limit // 2 else cut).rstrip() + "…"
+
+
+#: How many unnamed mentions a title looks up: a title is short, so more would only cost Slack calls.
+_MAX_TITLE_NAMES = 5
+#: A channel or user mention Slack sent without its name.
+_UNLABELLED = re.compile(r"<([#@])([CGUW][A-Z0-9]+)\|?>")
+
+
+async def mention_names(client: Any, text: str, *, skip: str | None = None) -> dict[str, str]:
+    """The names of the channels and people ``text`` mentions without one (Slack sends ``<#C123|>``),
+    for :func:`session_title` — asked at once, best-effort: what Slack does not answer stays unnamed,
+    and so does ``skip`` (the bot's own id: a title never starts with its mention)."""
+
+    async def name_of(sigil: str, target: str) -> str | None:
+        try:
+            if sigil == "#":
+                answer = await client.web.conversations_info(channel=target)
+                return (answer.get("channel") or {}).get("name")
+            answer = await client.web.users_info(user=target)
+            user = answer.get("user") or {}
+            return (user.get("profile") or {}).get("display_name") or user.get("real_name") or user.get("name")
+        except Exception:
+            return None
+
+    found = {(sigil, target) for sigil, target in _UNLABELLED.findall(text or "") if target != skip}
+    wanted = sorted(found)[:_MAX_TITLE_NAMES]
+    answers = await asyncio.gather(*(name_of(sigil, target) for sigil, target in wanted))
+    return {target: str(name) for (_, target), name in zip(wanted, answers, strict=True) if name}

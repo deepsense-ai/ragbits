@@ -54,6 +54,7 @@ from rb2.slack.handler import (
     TOO_MANY,
     MessageHandler,
 )
+from rb2.slack.i18n import tr
 from rb2.slack.interactions import (
     CANCEL_TOOL,
     CONFIRM_TOOL,
@@ -157,8 +158,14 @@ class RecordingSlack:
         self.responses: list[dict] = []
 
     def buttons(self, index: int = -1) -> dict[str, str]:
-        """``{action_id: value}`` of the buttons in one ephemeral control."""
-        actions = [block for block in self.ephemerals[index]["blocks"] if block["type"] == "actions"]
+        """``{action_id: value}`` of the buttons in one control — an ephemeral one, or, in a person's
+        own DM where a confirmation is one posted message, the last posted message with buttons."""
+        controls = [e["blocks"] for e in self.ephemerals if any(b["type"] == "actions" for b in e["blocks"] or [])]
+        if not controls:
+            controls = [b for b in self.blocks if b and any(block["type"] == "actions" for block in b)]
+        if not controls:
+            return {}
+        actions = [block for block in controls[index] if block["type"] == "actions"]
         return {element["action_id"]: element["value"] for block in actions for element in block["elements"]}
 
     async def bot_user_id(self) -> str:
@@ -177,8 +184,13 @@ class RecordingSlack:
     async def delete_message(self, *, channel, ts) -> None:
         self.deleted.append((channel, ts))
 
-    async def respond(self, response_url, *, text, replace_original=True) -> None:
-        self.responses.append({"url": response_url, "text": text, "replace_original": replace_original})
+    async def respond(
+        self, response_url, *, text, replace_original=True, delete_original=False, thread_ts=None, blocks=None
+    ) -> None:
+        response = {"url": response_url, "text": text, "replace_original": replace_original}
+        if blocks is not None:
+            response["blocks"] = blocks
+        self.responses.append({**response, "deleted": True} if delete_original else response)
 
     async def download_file(self, url, *, max_bytes) -> Download:
         self.downloads.append(url)
@@ -366,7 +378,7 @@ async def test_a_person_nobody_linked_is_told_how_to_link_in_the_thread(world, m
     msg = _msg(world, "U-stranger", "hello?", ts="1.0")
     await _handle(world, msg)
     assert world["slack"].posts == [
-        (msg.channel_id, "1.0", NOT_LINKED.format(project_url="https://ragbits.example.com/travel/"))
+        (msg.channel_id, "1.0", tr(NOT_LINKED).format(project_url="https://ragbits.example.com/travel/"))
     ]
     assert world["slack"].streams == []
     assert await world["store"].get_thread(TEAM, msg.channel_id, "1.0") is None  # no conversation for a stranger
@@ -377,7 +389,7 @@ async def test_a_deactivated_person_is_told_so_and_gets_no_turn(world):
     world["linked"].disabled.add(slack_subject(TEAM, user))
     msg = _msg(world, user, "still there?", ts="1.0")
     await _handle(world, msg)
-    assert [text for _, _, text in world["slack"].posts] == [DEACTIVATED]
+    assert [text for _, _, text in world["slack"].posts] == [tr(DEACTIVATED)]
     assert world["slack"].streams == []
 
 
@@ -385,7 +397,7 @@ async def test_without_the_scope_an_administrator_grants_there_is_no_turn(world)
     user, _ = _person(world, "ungranted", roles=())
     msg = _msg(world, user, "hello", ts="1.0")
     await _handle(world, msg)
-    assert [text for _, _, text in world["slack"].posts] == [NOT_GRANTED.format(scope="connections:slack")]
+    assert [text for _, _, text in world["slack"].posts] == [tr(NOT_GRANTED).format(scope="connections:slack")]
     assert await world["store"].get_thread(TEAM, msg.channel_id, "1.0") is None
 
 
@@ -397,7 +409,7 @@ async def test_with_no_scope_source_the_gate_holds_everyone_out(db_conn, world):
     )
     user, _ = _person(world, "alice")
     await _handle(world, _msg(world, user, "hello", ts="1.0"))
-    assert [text for _, _, text in world["slack"].posts] == [NOT_GRANTED.format(scope="connections:slack")]
+    assert [text for _, _, text in world["slack"].posts] == [tr(NOT_GRANTED).format(scope="connections:slack")]
 
 
 async def test_the_turn_cap_is_the_web_channels_too(world):
@@ -832,8 +844,7 @@ async def test_a_turn_that_stops_for_a_tool_asks_the_asker_and_resumes_on_confir
     assert slack.streamed_text() == "I'd like to book the flight."
     (summary,) = [text for _, _, text in slack.posts]
     assert "book_flight" in summary and "Book LOT 123 to Gdańsk" in summary
-    (control,) = slack.ephemerals
-    assert control["user"] == user
+    assert slack.ephemerals == []  # in a DM the card and its buttons are one message
     buttons = slack.buttons()
     assert buttons[CONFIRM_TOOL] == buttons[CANCEL_TOOL]
 
@@ -895,6 +906,7 @@ async def test_a_turn_and_its_resume_are_told_where_in_slack_they_happened(world
         "user_id": user,
         "thread_ts": msg.thread_ts,
         "ts": "1.0",
+        "language": "en",
     }
     assert resumed == {**asked, "ts": None}
 

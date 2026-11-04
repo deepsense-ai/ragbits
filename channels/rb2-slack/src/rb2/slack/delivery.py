@@ -27,6 +27,7 @@ from enum import Enum
 from typing import Any, Protocol
 
 from .client import FileUploader, SlackClient
+from .i18n import tr
 from .renderer import FILE_GENERATED_EVENT, ProducedFile, ReplyTarget
 
 logger = logging.getLogger("serve")
@@ -88,7 +89,7 @@ class Delivery:
             return None
         from .blocks import escape_mrkdwn
 
-        return NOT_ATTACHED.format(name=escape_mrkdwn(self.file.name), why=self.reason.value)
+        return tr(NOT_ATTACHED).format(name=escape_mrkdwn(self.file.name), why=self.reason.value)
 
 
 class _Downloads(Protocol):

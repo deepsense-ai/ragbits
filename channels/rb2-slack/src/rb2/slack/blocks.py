@@ -32,6 +32,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .i18n import tr
+
 _TRIPLE_START = "%%BOLDITALIC_START%%"
 _TRIPLE_END = "%%BOLDITALIC_END%%"
 
@@ -179,7 +181,7 @@ class MarkdownConverter:
         Returns:
             The blocks that fit, and whether anything was dropped.
         """
-        note = {"type": "section", "text": {"type": "mrkdwn", "text": BLOCK_TRUNCATION_NOTE}}
+        note = {"type": "section", "text": {"type": "mrkdwn", "text": tr(BLOCK_TRUNCATION_NOTE)}}
         kept: list[dict[str, Any]] = []
         total = 0
         markdown_total = 0

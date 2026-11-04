@@ -43,11 +43,13 @@ from rb2.slack.long_answer import TRUNCATED_NOTE
 from rb2.slack.renderer import (
     INTERRUPTED_NOTE,
     NO_REPLY,
+    PLAN_WORKING,
     STOPPED_NOTE,
     Audience,
     ReplyTarget,
     SlackRenderer,
     WebChunkStream,
+    plan_done,
 )
 from slack_sdk.errors import SlackApiError
 
@@ -268,6 +270,48 @@ async def test_a_tool_call_is_a_task_card_beside_the_text_without_its_arguments_
     assert slack.named("start_stream") == []  # one mode per stream
 
 
+async def test_a_plan_titles_the_steps_while_working_and_counts_them_when_done():
+    slack = ChunkSlack()
+    await render(
+        slack,
+        [*tool("t1"), *tool("t2", name="search"), *text("Found it.")],
+        task_display_mode="plan",
+    )
+    titles = [c["title"] for c in slack.all_chunks() if c["type"] == "plan_update"]
+    assert titles == [PLAN_WORKING, plan_done(2)]
+    assert slack.chunk_text() == "Found it."
+
+
+async def test_repeated_calls_of_one_tool_are_one_counted_step():
+    slack = ChunkSlack()
+    await render(
+        slack,
+        [*tool("t1"), *tool("t2"), *tool("t3"), *tool("t4", name="search"), *text("Done.")],
+        task_display_mode="plan",
+    )
+    ids = {c["id"] for c in slack.all_chunks() if c["type"] == "task_update"}
+    assert ids == {"t1", "t4"}
+    assert slack.tasks("t1")[-1]["title"] == "lookup ×3" and slack.tasks("t1")[-1]["status"] == "complete"
+    titles = [c["title"] for c in slack.all_chunks() if c["type"] == "plan_update"]
+    assert titles[-1] == plan_done(4)
+
+
+async def test_a_counted_step_is_complete_only_once_every_call_has_finished():
+    slack = ChunkSlack()
+    first, second = tool("t1"), tool("t2")
+    await render(slack, [first[0], second[0], *first[1:], *second[1:], *text("Done.")], task_display_mode="plan")
+    statuses = [t["status"] for t in slack.tasks("t1")]
+    assert statuses[-1] == "complete" and statuses[:-1] == ["in_progress"] * (len(statuses) - 1)
+
+
+async def test_a_timeline_and_a_plan_without_steps_carry_no_plan_title():
+    timeline, quiet = ChunkSlack(), ChunkSlack()
+    await render(timeline, [*tool(), *text("Done.")])
+    await render(quiet, text("Done."), task_display_mode="plan")
+    for slack in (timeline, quiet):
+        assert not [c for c in slack.all_chunks() if c["type"] == "plan_update"]
+
+
 async def test_a_task_update_goes_out_at_once_with_the_text_before_it():
     """A tool can run for minutes: its card must not wait for the next text delta."""
     slack = ChunkSlack()
@@ -374,6 +418,10 @@ async def test_web_chunk_stream_speaks_slacks_chunk_methods():
         await stream.start_chunk_stream(
             channel="refused", thread_ts="1", recipient_team_id="T", recipient_user_id="U", chunks=chunk
         )
+    await WebChunkStream(web, "plan").start_chunk_stream(
+        channel="C", thread_ts="1", recipient_team_id="T", recipient_user_id="U", chunks=chunk
+    )
+    assert web.calls[-1][1]["task_display_mode"] == "plan"
 
 
 # --- connections, files, notices -------------------------------------------------------------------
@@ -399,18 +447,18 @@ async def test_a_needed_connection_in_a_shared_space_asks_an_administrator_and_l
     slack = ChunkSlack()
     await render(slack, [NEEDED, *text("I need Google.")], audience=Audience.SHARED, project_url=PROJECT)
     footer = slack.footer_text()
-    assert "ragbits operator" in footer and "Personal accounts aren't used in channels" in footer
+    assert "administrator" in footer and "Personal accounts aren't used in channels" in footer
     assert PROJECT not in slack.everything() and "http" not in footer
 
 
 async def test_a_plain_stream_carries_the_footer_as_markdown_and_a_post_as_blocks():
     plain = FakeSlack()
     await render(plain, [NEEDED, *text("Answer.")])
-    assert plain.streamed().startswith("Answer.\n\n🔌") and "ragbits operator" in plain.streamed()
+    assert plain.streamed().startswith("Answer.\n\n🔌") and "administrator" in plain.streamed()
     posted = FakeSlack(stream=False)
     await render(posted, [NEEDED, *text("Answer.")])
     (post,) = posted.named("post_message")
-    assert post["blocks"][-1]["type"] == "context" and "ragbits operator" in json.dumps(post["blocks"][-1])
+    assert post["blocks"][-1]["type"] == "context" and "administrator" in json.dumps(post["blocks"][-1])
 
 
 async def test_a_produced_file_is_named_and_never_linked():
@@ -558,7 +606,7 @@ async def test_a_stop_the_channel_refused_leaves_the_requesters_turn_running():
     assert "second" in slack.named("post_message")[0]["text"]
 
 
-async def test_an_accepted_stop_on_a_stream_slack_ended_says_nothing_more():
+async def test_an_accepted_stop_on_a_stream_slack_ended_follows_it_with_the_note():
     slack = ChunkSlack()
     renderer = SlackRenderer(slack, TARGET, append_interval_s=0.0)
     turn = FakeTurn([START, *text("Working")], hold=True)
@@ -568,7 +616,8 @@ async def test_an_accepted_stop_on_a_stream_slack_ended_says_nothing_more():
     renderer.stop(finalized=("chunks-1",))
     await asyncio.wait_for(task, timeout=5)
     assert renderer.stopped and turn.cancelled
-    assert slack.named("stop_chunks") == [] and slack.named("post_message") == []
+    assert slack.named("stop_chunks") == []
+    assert [post["text"] for post in slack.named("post_message")] == [STOPPED_NOTE]
 
 
 async def test_a_stop_before_anything_was_said_posts_nothing():
@@ -589,7 +638,7 @@ async def test_a_failed_close_does_not_drop_the_tail(error):
     await renderer.render(FakeTurn([START, NEEDED, *text("Head. ", "and the tail."), FINISH]))
     (post,) = slack.named("post_message")
     assert post["text"].startswith("and the tail.")
-    assert "ragbits operator" in json.dumps(post["blocks"], ensure_ascii=False)  # the footer came along
+    assert "administrator" in json.dumps(post["blocks"], ensure_ascii=False)  # the footer came along
     assert not renderer.stopped
 
 
@@ -611,6 +660,16 @@ async def test_a_long_answer_whose_stream_slack_closed_mid_lead_is_still_attache
     (upload,) = slack.named("upload_file")
     assert upload["content"].endswith("Step 119: " + "do the thing carefully " * 3 + "do the thing carefully")
     assert upload["filename"] in slack.named("post_message")[0]["text"]
+
+
+async def test_a_close_slack_finds_too_long_still_ends_the_plan():
+    slack = ChunkSlack()
+    slack.fail_on["stop_chunks"] = SlackCallFailed("msg_too_long")
+    await render(slack, [*tool("t1"), *text("The answer.")], task_display_mode="plan")
+    _refused, retried = slack.named("stop_chunks")
+    assert [c["title"] for c in retried["chunks"] if c["type"] == "plan_update"] == [plan_done(1)]
+    assert {c["type"] for c in retried["chunks"]} <= {"plan_update", "task_update"}
+    assert "The answer." in slack.chunk_text()
 
 
 async def test_a_rate_limited_open_is_a_posted_answer_not_a_fallback_to_markdown():
@@ -690,10 +749,10 @@ async def test_a_footer_a_full_plain_stream_has_no_room_for_follows_as_its_own_m
     long = "\n".join(f"Step {i}: " + "do the thing carefully " * 4 for i in range(200))
     slack = FakeSlack()
     # A long location name keeps the footer past the room a full stream has left.
-    await render(slack, [NEEDED, *text(long)], long_answer_chars=12_000, location="#" + "offsite-planning-" * 6)
+    await render(slack, [NEEDED, *text(long)], long_answer_chars=12_000, location="#" + "offsite-planning-" * 70)
     assert len(slack.streamed()) <= 12_000
     (post,) = slack.named("post_message")
-    assert "ragbits operator" in json.dumps(post["blocks"])
+    assert "administrator" in json.dumps(post["blocks"])
 
 
 async def test_an_artifacts_blob_is_read_off_its_own_url_shape_only():

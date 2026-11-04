@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from rb2.slack.client import SlackApiUnsupported, SlackCallFailed
+from rb2.slack.client import SlackApiUnsupported, SlackCallFailed, session_title_text
 from rb2.slack.events import SlackUser, ThreadKey
 from rb2.slack.sessions import (
     THINKING,
@@ -365,7 +365,7 @@ async def test_the_works_own_failure_reaches_the_caller() -> None:
 
 def test_a_session_title_is_what_a_person_reads() -> None:
     assert session_title("<@UBOT> plan <https://x.example|the offsite> for <#C1|general> <!here>") == (
-        "plan the offsite for #general"
+        "plan the offsite for general"
     )
     assert session_title("  \n ") is None
     long = session_title("word " * 40)
@@ -387,3 +387,44 @@ async def test_a_renderer_hears_of_the_stop_however_late_it_asks() -> None:
         assert turns.request_stop(THREAD, ASKER) is StopOutcome.STOPPED
         turn.on_stop(lambda: heard.append("late"))
     assert heard == ["early", "late"] and handle.cancelled == 1
+
+
+def test_a_title_keeps_a_links_address_and_drops_emoji_codes() -> None:
+    assert session_title("see <https://docs.example.com/x> :rocket: now") == "see docs.example.com/x now"
+
+
+def test_a_title_names_a_channel_slack_sent_without_its_name():
+    from rb2.slack.sessions import session_title
+
+    text = "What did I ask in <#C0CE6NB0LRL|> today?"
+    assert session_title(text) == "What did I ask in today?"
+    assert session_title(text, names={"C0CE6NB0LRL": "test-channel"}) == "What did I ask in test-channel today?"
+
+
+async def test_mention_names_asks_slack_for_the_unnamed_ones_only():
+    from types import SimpleNamespace
+
+    from rb2.slack.sessions import mention_names
+
+    asked = []
+
+    async def conversations_info(*, channel):
+        asked.append(channel)
+        return {"channel": {"name": "test-channel"}}
+
+    client = SimpleNamespace(web=SimpleNamespace(conversations_info=conversations_info))
+    text = "<@UBOT1234567> in <#C0CE6NB0LRL|> and <#C1111111111|named>"
+    assert await mention_names(client, text, skip="UBOT1234567") == {"C0CE6NB0LRL": "test-channel"}
+    assert asked == ["C0CE6NB0LRL"]
+
+
+@pytest.mark.parametrize(
+    ("title", "shown"),
+    [
+        ("What did I ask in #test-channel today?", "What did I ask in test-channel today?"),
+        ('Wyślij wiadomość: "test: ok"', 'Wyślij wiadomość – "test – ok"'),
+        ("Standup at 10:30", "Standup at 10.30"),
+    ],
+)
+def test_a_session_title_avoids_the_characters_slack_shows_as_underscores(title, shown):
+    assert session_title_text(title) == shown

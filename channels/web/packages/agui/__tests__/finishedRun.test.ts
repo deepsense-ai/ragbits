@@ -61,7 +61,7 @@ describe('sending while the finished turn is still streaming', () => {
         store.subscribe(() => seen.push(store.getState().connection))
         // After-reply work still in the buffer when the send lands is kept, not dropped.
         store.ingest({ type: 'CUSTOM', name: 'ragbits.followup_messages', value: { messages: ['more?'] } })
-        store.sendMessage('second')
+        expect(store.sendMessage('second')).toBe(true)
 
         expect(signals[0].aborted).toBe(true)
         expect(seen).toContain('idle')
@@ -100,7 +100,7 @@ describe('sending while the finished turn is still streaming', () => {
         await vi.waitFor(() => expect(signals).toHaveLength(1))
         feed(store, ...events)
         const before = store.getState().log.length
-        store.sendMessage('second')
+        expect(store.sendMessage('second')).toBe(false)
         expect(signals[0].aborted).toBe(false)
         expect(store.getState().log).toHaveLength(before)
     })

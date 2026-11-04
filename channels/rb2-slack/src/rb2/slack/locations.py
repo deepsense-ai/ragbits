@@ -133,8 +133,9 @@ AUTO_ACTOR = "slack:auto-enable"
 AUTOMATIC_ORIGIN_SOURCE = "slack-location-auto-create"
 MANUAL_ORIGIN_SOURCE = "slack-location-console"
 #: The Slack conversation types the automatic policy creates locations for: a public or a private
-#: channel. A group DM is enabled by an operator only; a 1:1 DM is never a location.
+#: channel, and — with ``auto_enable_group_dms`` — a group DM. A 1:1 DM is never a location.
 AUTO_CHANNEL_TYPES = frozenset({"channel", "group"})
+AUTO_GROUP_DM_TYPES = frozenset({"mpim"})
 #: The scopes ``conversations.info`` needs, by what it is asked about.
 INFO_SCOPES = ("channels:read", "groups:read", "mpim:read", "im:read")
 
@@ -201,17 +202,21 @@ async def auto_enable(
     re-enables, re-roles or resets a location: an operator's decision is a row, and a row ends the policy.
 
     The order is what keeps every retry right. Slack is asked what the conversation is (only a public
-    or a private channel of this workspace, never a group DM, a DM or a Slack Connect channel); the
+    or a private channel of this workspace, or a group DM where that is on — never a DM or a Slack Connect
+    channel); the
     channel's store records a claim with a creation key (two messages at once share it); the identity
     contributor assigns the location to the default service account only if it has no assignment
     (``create_location_if_absent`` — never ``provision_location``, which moves one); the row is written
     only if the claim still stands and no row was written meanwhile; and the principal is then resolved
     exactly as for a location an operator
     enabled, so a row and an account that disagree admit nobody."""
-    if not settings.auto_enable_channels or settings.tenant is None or settings.service_account_role is None:
+    if not settings.creates_locations or settings.tenant is None or settings.service_account_role is None:
         return NEVER_ENABLED
-    if msg.team_id != settings.team_id or msg.is_one_to_one or msg.is_group_dm:
+    if msg.team_id != settings.team_id or msg.is_one_to_one:
         return NEVER_ENABLED
+    if not (settings.auto_enable_group_dms if msg.is_group_dm else settings.auto_enable_channels):
+        return NEVER_ENABLED
+    kinds = AUTO_GROUP_DM_TYPES if msg.is_group_dm else AUTO_CHANNEL_TYPES
     if not runtime.creates_locations:
         logger.warning(
             "Slack: automatic locations are on, but the identity extension cannot create locations only once"
@@ -221,7 +226,7 @@ async def auto_enable(
     if found.missing_scope is not None:
         logger.warning("Slack: conversations.info for %s needs %s", msg.channel_id, found.missing_scope)
         return LocationRefused("missing_slack_scope", detail=found.missing_scope)
-    if found.error is not None or found.channel_type not in AUTO_CHANNEL_TYPES or found.external:
+    if found.error is not None or found.channel_type not in kinds or found.external:
         logger.info(
             "Slack: %s is not created automatically (type=%s external=%s error=%s)",
             msg.channel_id,

@@ -26,6 +26,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from rb2.core.context import current_context
 from rb2.core.tools import (
     ToolDescriptor,
     ToolSpec,
@@ -36,6 +37,7 @@ from rb2.core.tools import (
     validation_errors,
 )
 from rb2.core.turn_events import emit_event
+from rb2.web.surface import WEB_CHANNEL_ID
 
 from .base import Connectable, ConnectionCatalog, ConnectionSpec, credential_scope, service_account_resolver
 from .store import ConnectionGrantStore
@@ -52,6 +54,7 @@ __all__ = [
     "ToolDescriptor",
     "ToolSpec",
     "UnsupportedAnnotation",
+    "announce_connection_required",
     "connection_credential",
     "describe_tools",
     "placeholder_tools",
@@ -92,8 +95,8 @@ def placeholder_tools(cls: type, spec: ConnectionSpec, *, prompted: set[str] | N
     ``inspect.signature`` reports the real parameters without ``self``, which is what :func:`bind`
     hands those edges for a connected tool. Nothing of ``cls`` runs, and no credential is involved.
 
-    Calling one emits :data:`CONNECTION_REQUIRED_EVENT` into the running turn and answers the model
-    with a short text saying the user must connect first. ``prompted`` is the turn's record of the
+    Calling one asks the user to connect (:func:`announce_connection_required`) and answers the
+    model with what that returns. ``prompted`` is the turn's record of the
     connections already announced, so a model calling three tools of one connection shows one card;
     leave it ``None`` and every call announces.
     """
@@ -101,22 +104,66 @@ def placeholder_tools(cls: type, spec: ConnectionSpec, *, prompted: set[str] | N
     return [_placeholder(tool, cls, spec, announced) for tool in describe_tools(cls, spec.id)]
 
 
-def _placeholder(tool: ToolDescriptor, cls: type, spec: ConnectionSpec, prompted: set[str]) -> ToolSpec:
-    shape = types.MethodType(getattr(cls, tool.method_name), _NO_INSTANCE)
-    reply = (
-        f"{spec.display_name} is not connected for this user, so {tool.name} did not run. The user "
-        f"has been asked to connect {spec.display_name}: tell them to use the Connect button (or "
-        "the Connections settings) and to let you know when they are done, then call the tool again."
+def announce_connection_required(
+    connection_id: str,
+    display_name: str,
+    tool_name: str,
+    *,
+    prompted: set[str] | None = None,
+    connect_card: bool | None = None,
+) -> str | None:
+    """Ask the person to connect ``connection_id``, which ``tool_name`` needed (ADR 0176, ADR 0229).
+
+    Puts :data:`CONNECTION_REQUIRED_EVENT` in the running turn, once per connection: ``prompted`` is
+    the turn's record of the connections already announced, updated here (``None``: every call
+    announces). A placeholder tool calls this; so may an app whose own tool finds the connection
+    missing.
+
+    Args:
+        connection_id: The connection's id in the catalog.
+        display_name: Its name as the person knows it.
+        tool_name: The call that needed it.
+        prompted: The connections this turn already announced.
+        connect_card: Whether the turn's surface shows the event as a card with a Connect button.
+            ``None`` reads it off the turn: the web channel's does; another channel (Slack) says in
+            its own words what to do, or nothing.
+
+    Returns:
+        What the call answers the model: the person is being asked, so it says so in a sentence at
+        most and waits for them. ``None`` outside a served turn, where there is nobody to show the
+        event to; the caller then says where to connect itself.
+    """
+    if prompted is None or connection_id not in prompted:
+        value = {"connection_id": connection_id, "display_name": display_name, "tool_name": tool_name}
+        if not emit_event(CONNECTION_REQUIRED_EVENT, value):
+            return None
+        if prompted is not None:
+            prompted.add(connection_id)
+    if connect_card is None:
+        context = current_context()
+        connect_card = context is not None and context.channel_id == WEB_CHANNEL_ID
+    shown = (
+        f"The user is shown a Connect button for {display_name} with your reply: do not tell them how to "
+        f"connect it. Say in one short sentence at most what needs {display_name}, or nothing."
+        if connect_card
+        else f"Tell the user in one short sentence that this needs {display_name}, without explaining how to "
+        "connect it: the conversation shows that itself where it can."
+    )
+    return (
+        f"{display_name} is not connected for this user, so {tool_name} did not run. {shown} Do not call "
+        f"{tool_name} again or work around it until the user says {display_name} is connected; then call it again."
     )
 
+
+def _placeholder(tool: ToolDescriptor, cls: type, spec: ConnectionSpec, prompted: set[str]) -> ToolSpec:
+    shape = types.MethodType(getattr(cls, tool.method_name), _NO_INSTANCE)
+
     async def ask_to_connect(*_args: Any, **_kwargs: Any) -> str:
-        if spec.id not in prompted:
-            prompted.add(spec.id)
-            emit_event(
-                CONNECTION_REQUIRED_EVENT,
-                {"connection_id": spec.id, "display_name": spec.display_name, "tool_name": tool.name},
-            )
-        return reply
+        reply = announce_connection_required(spec.id, spec.display_name, tool.name, prompted=prompted)
+        return reply or (
+            f"{spec.display_name} is not connected for this user, so {tool.name} did not run. Tell them to "
+            f"connect {spec.display_name} in the Connections settings, then call the tool again."
+        )
 
     functools.update_wrapper(ask_to_connect, shape)
     return ToolSpec(

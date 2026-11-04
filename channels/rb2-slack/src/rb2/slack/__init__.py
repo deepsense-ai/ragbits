@@ -63,6 +63,8 @@ from rb2.core.channel import (
 )
 from rb2.core.config import max_request_bytes
 from rb2.core.extension import Extension
+from rb2.core.identity import Resolved
+from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
 from starlette.background import BackgroundTask
 
@@ -88,6 +90,7 @@ from .chunks import (
     PlanUpdate,
     Source,
     SuggestedPrompt,
+    TaskDisplayMode,
     TaskUpdate,
 )
 from .client import (
@@ -124,17 +127,20 @@ from .events import (
     verify_signature,
 )
 from .forms import FORM_CALLBACK
-from .handler import MessageHandler
+from .handler import PRIVATE_KEY, MessageHandler, UnseenClient
 from .home import HOME_LINK, home_view, memberships
+from .i18n import APP_NAME, DETECT_LANGUAGE, TRANSLATIONS, LanguageOf, Translations, language_of_block, tr, use_language
 from .interactions import (
     ANSWER_CHOICE,
     CANCEL_TOOL,
     CONFIRM_TOOL,
+    CURRENT_CLICK,
     DECLINE_ANSWER,
     DELETE_ANSWER,
     FORGET,
     OPEN_FORM,
     REMEMBER,
+    Click,
     choice_token,
     clicker,
     delete_answer,
@@ -169,7 +175,15 @@ from .operator_requests import (
     deliver_completion_dms,
     read_ask_value,
 )
-from .private import ASK_PRIVATELY, KEEP_PRIVATE, NOT_PRIVATELY, SHARE_PRIVATE
+from .private import (
+    ALWAYS_PRIVATELY,
+    ASK_EVERY_TIME,
+    ASK_PRIVATELY,
+    KEEP_PRIVATE,
+    NOT_PRIVATELY,
+    PERSONAL_ACCESS_EVENT,
+    SHARE_PRIVATE,
+)
 from .sessions import (
     STOP_NOT_YOURS,
     STOPPED_NOTE,
@@ -179,6 +193,7 @@ from .sessions import (
     StopOutcome,
     StopPolicy,
     current_turn,
+    mention_names,
     participants_in_shared_spaces,
     requester_only,
     run_cancellable,
@@ -221,6 +236,10 @@ class SlackChannel:
     listeners: Sequence[SlackListener] = ()
     #: The Slack app's name in the generated manifest.
     app_name: str = DEFAULT_APP_NAME
+    #: Tells the language of a message, so the channel speaks the one the agent answers in.
+    language_of: LanguageOf | None = None
+    #: What the channel says, by language and English text (``i18n.py``).
+    translations: Translations = field(default_factory=dict)
     #: The Slack messaging experience the manifest declares (``agent_view`` unless asked otherwise).
     experience: MessagingExperience = "agent"
     #: Offered at the top of the Messages tab when a person opens it, and in the manifest.
@@ -571,18 +590,18 @@ class SlackChannel:
                 "What a newly created service account starts with.",
             )
         )
-        auto = settings is not None and settings.auto_enable_channels
+        auto = settings is not None and settings.creates_locations
         facts.append(
             ChannelFact(
                 "Automatic locations",
                 (
-                    f"on — a public or private channel joins {_default_account_label(settings)} on its first mention"
+                    f"on — {_automatic_kinds(settings)} joins {_default_account_label(settings)} on its first mention"
                     if auto and settings is not None
                     else "off — an operator enables each location"
                 )
                 if settings is not None
                 else None,
-                "Group DMs are always enabled by an operator; switching this off changes no existing location.",
+                "Switching this off changes no existing location.",
             )
         )
         deliveries = ["the console's Requested locations"]
@@ -678,16 +697,28 @@ class SlackChannel:
     def _message_handler(self) -> MessageHandler:
         if self._default_handler is None:
             self._default_handler = MessageHandler()  # one per channel: it holds the turn cap
+        self._default_handler.start_private = self._start_remembered
         return self._default_handler
+
+    def _speak(self) -> None:
+        """What the channel says names the application, in the language its detector tells (ADR 0228)."""
+        APP_NAME.set(self.app_name)
+        DETECT_LANGUAGE.set(self.language_of)
+        TRANSLATIONS.set(self.translations)
 
     async def _handle(self, runtime: AgentRuntime, msg: InboundMessage) -> None:
         """One message, handled as an active turn of its thread: a Stop pressed while it runs
         cancels it (``sessions.py``), and its session never outlives it in ``processing``."""
+        self._speak()
         handler = self.handler or self._message_handler()
         try:
             self._bind_tokens(runtime)
             client = self._client_for()
-            title = session_title(msg.text) if msg.starts_thread else None
+            title = (
+                session_title(msg.text, names=await mention_names(client, msg.text, skip=self._bot_user_id))
+                if msg.starts_thread
+                else None
+            )
             async with self._turns.track(msg.thread_key, msg.sender, client, title=title) as turn:
                 turn.shared = not msg.is_one_to_one
                 await self._run_watched(
@@ -758,7 +789,7 @@ class SlackChannel:
                     channel=thread.channel_id,
                     user=event.by.user_id,
                     thread_ts=thread.thread_ts,
-                    text=STOP_NOT_YOURS.format(user=running[0].requester.user_id),
+                    text=tr(STOP_NOT_YOURS).format(user=running[0].requester.user_id),
                 )
         except asyncio.CancelledError:
             raise
@@ -781,32 +812,69 @@ class SlackChannel:
 
     async def _publish_home(self, runtime: AgentRuntime, event: HomeTabOpened) -> None:
         """The Home tab for whoever opened it, built from what is true now (``home.py``, ADR 0213)."""
+        await self._publish_home_for(runtime, event.user.user_id)
+
+    async def _publish_home_for(self, runtime: AgentRuntime, user_id: str) -> None:
+        self._speak()
         self._bind_tokens(runtime)
         client = self._client_for()
         try:
-            view = await home_view(runtime, ThreadStore(runtime.db), self._live, client, event.user.user_id)
-            await client.web.views_publish(user_id=event.user.user_id, view=view)
+            view = await home_view(runtime, ThreadStore(runtime.db), self._live, client, user_id)
+            await client.web.views_publish(user_id=user_id, view=view)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.info("Slack: publishing the Home tab for %s failed: %s", event.user.user_id, exc)
+            logger.info("Slack: publishing the Home tab for %s failed: %s", user_id, exc)
 
-    async def _ask_privately(self, runtime: AgentRuntime, client: SlackClient, payload: dict, action: dict) -> None:
-        """The asker took their question private (ADR 0214): checked and set up by the handler, then run
-        as the DM thread's own active turn — the person's Stop there stops it; nothing of it touches the
-        location's thread."""
+    async def _ask_every_time(self, runtime: AgentRuntime, client: SlackClient, payload: dict) -> None:
+        """*Ask me every time* in the Home tab (ADR 0227): the clicker's standing choice is dropped — the
+        clicker's own, resolved from their Slack identity, never one the payload names."""
+        user = clicker(payload)
+        if not user or self._live is None:
+            return
+        outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(self._live.team_id, user))
+        if isinstance(outcome, Resolved) and not outcome.principal.is_service_account:
+            principal = outcome.principal
+            await ThreadStore(runtime.db).set_always_allow(principal.tenant_key, principal.user_id, allow=False)
+        await self._publish_home_for(runtime, user)
+
+    def _start_remembered(self, runtime: AgentRuntime, client: SlackClient, token: str, msg: InboundMessage) -> None:
+        """Start the private turn of an asker who chose *Always allow with review* (ADR 0227), once the
+        location's turn is done — as its own tracked turn, exactly as their click would have."""
+
+        async def start() -> None:
+            handler = self._message_handler()
+            store = ThreadStore(runtime.db)
+            prepared = await handler.claim_remembered(runtime, store, client, self._live, token, msg)
+            if prepared is not None:
+                await self._run_private(runtime, client, prepared)
+
+        self._spawn(start())
+
+    async def _ask_privately(
+        self, runtime: AgentRuntime, client: SlackClient, payload: dict, action: dict, *, remember: bool = False
+    ) -> None:
+        """The asker allowed their own access (ADR 0214, ADR 0227): checked and set up by the handler, then
+        run as them, its answer shown to them alone. *Always allow with review* also records their choice."""
         handler = self._message_handler()
         store = ThreadStore(runtime.db)
-        prepared = await handler.prepare_private(runtime, store, client, self._live, payload, action)
-        if prepared is None:
-            return
-        pending, dm_msg, principal = prepared
-        work = handler.run_private(runtime, store, client, self._live, pending, dm_msg, principal)
-        async with self._turns.track(
-            dm_msg.thread_key, dm_msg.sender, client, title=session_title(dm_msg.text)
-        ) as turn:
+        prepared = await handler.prepare_private(runtime, store, client, self._live, payload, action, remember=remember)
+        if prepared is not None:
+            await self._run_private(runtime, client, prepared)
+
+    async def _run_private(
+        self, runtime: AgentRuntime, client: SlackClient, prepared: tuple[Pending, InboundMessage, Principal]
+    ) -> None:
+        # Its own active turn — the person's, beside the location's thread — so the application sees an
+        # admitted turn as for any message; its session is never shown, nothing of it is posted (ADR 0227).
+        pending, private_msg, principal = prepared
+        unseen = UnseenClient(client)
+        work = self._message_handler().run_private(
+            runtime, ThreadStore(runtime.db), client, self._live, pending, private_msg, principal
+        )
+        async with self._turns.track(private_msg.thread_key, private_msg.sender, unseen) as turn:
             turn.shared = False
-            await self._run_watched(runtime, turn, client, work)
+            await self._run_watched(runtime, turn, unseen, work)
 
     async def _ask_operator(self, runtime: AgentRuntime, client: SlackClient, payload: dict, action: dict) -> None:
         """Someone pressed *Ask an operator* (ADR 0213): registered once, the operators told at most
@@ -815,17 +883,17 @@ class SlackChannel:
         target = read_ask_value(self._live.signing_secret, str(action.get("value") or ""))
         user = clicker(payload)
         if target is None or target[0] != self._live.team_id or not user:
-            await respond(client, response_url, ASK_EXPIRED, replace_original=False)
+            await respond(client, response_url, tr(ASK_EXPIRED), replace_original=False)
             return
         team, channel_id = target
         # The click must come from the very location the button names, by someone Slack says is in it.
         clicked = (payload.get("channel") or {}).get("id") or (payload.get("container") or {}).get("channel_id")
         if clicked != channel_id:
-            await respond(client, response_url, ASK_EXPIRED, replace_original=False)
+            await respond(client, response_url, tr(ASK_EXPIRED), replace_original=False)
             return
         member_of = await memberships(client, user)
         if member_of is None or channel_id not in member_of:
-            await respond(client, response_url, ASK_NOT_MEMBER, replace_original=False)
+            await respond(client, response_url, tr(ASK_NOT_MEMBER), replace_original=False)
             return
         store = ThreadStore(runtime.db)
         if await store.get_location(team, channel_id) is not None:
@@ -839,7 +907,7 @@ class SlackChannel:
         requests = {r.channel_id: r for r in await store.list_requests(team)}
         channel_type = requests[channel_id].channel_type if channel_id in requests else None
         registered = await OperatorAsks(store).register(team, channel_id, channel_type, user)
-        await respond(client, response_url, ASKED if registered.new else ALREADY_ASKED, replace_original=False)
+        await respond(client, response_url, tr(ASKED) if registered.new else tr(ALREADY_ASKED), replace_original=False)
         if not registered.notify:
             return
         request = OperatorRequest(
@@ -900,6 +968,9 @@ class SlackChannel:
 
     async def _act(self, runtime: AgentRuntime, payload: dict, action: dict) -> None:
         """One clicked action, dispatched by its ``action_id``."""
+        self._speak()
+        use_language(language_of_block(action.get("block_id")))  # answered in the language it was offered in
+        CURRENT_CLICK.set(Click.of(payload))  # answers to it stay in its thread
         action_id = str(action.get("action_id") or "")
         self._bind_tokens(runtime)
         client = self._client_for()
@@ -929,8 +1000,10 @@ class SlackChannel:
                 )
                 token = str(action.get("value") or "") if action_id == DECLINE_ANSWER else choice_token(action)
                 await self._tracked(runtime, payload, client, answer, token=token)
-            elif action_id == ASK_PRIVATELY:
-                await self._ask_privately(runtime, client, payload, action)
+            elif action_id in (ASK_PRIVATELY, ALWAYS_PRIVATELY):
+                await self._ask_privately(runtime, client, payload, action, remember=action_id == ALWAYS_PRIVATELY)
+            elif action_id == ASK_EVERY_TIME:
+                await self._ask_every_time(runtime, client, payload)
             elif action_id == NOT_PRIVATELY:
                 await self._message_handler().decline_private(ThreadStore(runtime.db), client, payload, action)
             elif action_id in (SHARE_PRIVATE, KEEP_PRIVATE):
@@ -997,7 +1070,7 @@ class SlackChannel:
                             channel=turn.thread.channel_id,
                             user=by.user_id,
                             thread_ts=turn.thread.thread_ts,
-                            text=STOP_NOT_YOURS.format(user=turn.requester.user_id),
+                            text=tr(STOP_NOT_YOURS).format(user=turn.requester.user_id),
                         )
                     except Exception:
                         logger.warning("Slack: could not answer a relayed stop", exc_info=True)
@@ -1041,6 +1114,9 @@ class SlackChannel:
             await work
             return
         thread, clicked_by = location
+        if PRIVATE_KEY in thread.thread_ts:
+            # A private turn's decision (ADR 0228): its own active turn, never shown anywhere.
+            client, shared = UnseenClient(client), False
         async with self._turns.track(thread, clicked_by, client) as turn:
             turn.shared = bool(shared)
             await self._run_watched(runtime, turn, client, work)
@@ -1109,6 +1185,13 @@ def _channel_type(payload: dict) -> str | None:
     return "im" if channel.startswith("D") else None
 
 
+def _automatic_kinds(settings: SlackSettings) -> str:
+    kinds = (["a public or private channel"] if settings.auto_enable_channels else []) + (
+        ["a group DM"] if settings.auto_enable_group_dms else []
+    )
+    return " or ".join(kinds)
+
+
 def _default_account_label(settings: SlackSettings) -> str:
     chosen = settings.default_service_account
     return "an account the project chooses per location" if callable(chosen) else chosen
@@ -1147,13 +1230,17 @@ def slack(
     service_account_role: str | None = None,
     default_service_account: DefaultServiceAccount = "slack",
     auto_enable_channels: bool = False,
+    auto_enable_group_dms: bool = False,
     private_follow_ups: bool = False,
+    task_display_mode: TaskDisplayMode = "timeline",
     operator_channel: str | None = None,
     notify_operators: OperatorNotifier | None = None,
     messaging_experience: MessagingExperience = "agent",
     suggested_prompts: Sequence[SuggestedPrompt | tuple[str, str]] = (),
     suggested_prompts_title: str | None = None,
     stop_policy: StopPolicy = requester_only,
+    language_of: LanguageOf | None = None,
+    translations: Translations | None = None,
     client_factory: Callable[[TokenProvider], SlackClient] = SdkSlackClient,
     handler: Handler | None = None,
 ) -> Extension:
@@ -1190,9 +1277,16 @@ def slack(
     (ADR 0207). A fixed name makes every automatic location share one account's memory, private channels
     included; pass a factory, ``lambda location: f"slack-{location.channel_id.lower()}"``, to keep them
     apart. It takes a :class:`NewLocation`, may be async, and a failure enables nothing.
-    ``private_follow_ups`` (off by default) offers a location's asker, alone, to take their question to
-    their own DM and have it run as them — a new conversation they own, nothing of the location's in it —
-    and then to share the exact text of the answer back, or keep it private (ADR 0214).
+    ``auto_enable_group_dms`` (off by default; needs the same two) does the same for a group DM the bot was
+    added to: its first message addressed to the bot makes it a location on ``default_service_account``.
+    ``private_follow_ups`` (off by default): when a location's answer needed the asker's own access — its
+    turn emitted ``access.personal_required`` (:data:`PERSONAL_ACCESS_EVENT`) or needed a connection the
+    location lacks — the asker alone is offered to have their question run as them — a new conversation
+    they own, nothing of the location's in it — to see the answer alone in the thread, and to share exactly
+    that answer, or keep it private (ADR 0214, ADR 0227).
+    ``task_display_mode`` is how a reply shows the agent's steps: ``"timeline"`` (Slack's default, a card
+    per step between the text) or ``"plan"`` (every step in one plan block, titled while it works and
+    with the number of steps once done).
     ``operator_channel`` (a Slack channel id the bot may post in) and ``notify_operators`` (an async
     callable given an :class:`~rb2.slack.operator_requests.OperatorRequest`) are where *Ask an
     operator* is delivered beside the console's list of requested locations (ADR 0213) — nothing is sent
@@ -1205,6 +1299,10 @@ def slack(
     ``stop_policy`` decides who may stop a running reply with Slack's Stop button — by default only
     the person whose message started it (``participants_in_shared_spaces`` widens it to everyone of
     the workspace in a channel or group DM).
+    ``language_of`` tells the language of a message (a code such as ``"pl"``) and ``translations`` maps
+    a language to what the channel says instead of its English texts (``i18n.messages()`` lists them);
+    pass the agent's own detector so the channel's replies and buttons match its answer. Without them
+    the channel speaks English.
     ``client_factory`` and ``handler`` are seams for tests.
 
     To let people link their Slack account — without which nobody is answered — declare the account
@@ -1230,10 +1328,12 @@ def slack(
             service_account_role=service_account_role,
             default_service_account=default_service_account,
             auto_enable_channels=auto_enable_channels,
+            auto_enable_group_dms=auto_enable_group_dms,
             private_follow_ups=private_follow_ups,
+            task_display_mode=task_display_mode,
         )
-    elif auto_enable_channels:
-        raise ValueError("auto_enable_channels=True needs the Slack app's credentials as well")
+    elif auto_enable_channels or auto_enable_group_dms:
+        raise ValueError("automatic locations need the Slack app's credentials as well")
     channel = SlackChannel(
         settings,
         client_factory=client_factory,
@@ -1245,6 +1345,8 @@ def slack(
         suggested_prompts=prompts,
         suggested_prompts_title=suggested_prompts_title,
         stop_policy=stop_policy,
+        language_of=language_of,
+        translations=translations or {},
         operator_channel=operator_channel,
         notify_operators=notify_operators,
     )
@@ -1262,6 +1364,7 @@ __all__ = [
     "MarkdownText",
     "MessagesTabOpened",
     "MessagingExperience",
+    "PERSONAL_ACCESS_EVENT",
     "PlanUpdate",
     "SessionEvent",
     "SessionStatus",

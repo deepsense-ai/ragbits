@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from rb2.config import base_url
 
+from .chunks import TASK_DISPLAY_MODES, TaskDisplayMode
 from .tokens import TokenProvider, as_provider
 
 #: Slack takes at most 12,000 characters of Markdown in one streamed chunk or ``markdown`` block.
@@ -98,9 +99,16 @@ class SlackSettings:
     #: needs ``tenant`` and ``service_account_role``. Never a group DM, never a location that already has a row
     #: (enabled, disabled or removed), and switching it off changes no location it made.
     auto_enable_channels: bool = False
-    #: Whether a location's answer offers its asker *Ask privately, as you* — the question taken to their
-    #: own DM, run as them, with an exact text they may share back (ADR 0214). Off by default.
+    #: The same for a group DM the bot was added to: its first message addressed to the bot creates it as
+    #: a location on ``default_service_account``. Off by default, and independent of ``auto_enable_channels``.
+    auto_enable_group_dms: bool = False
+    #: Whether a location's answer that needed the asker's own access offers them *Allow with review* —
+    #: the question run as them, its answer shown to them alone in the thread to share or keep (ADR 0214,
+    #: ADR 0227). Off by default.
     private_follow_ups: bool = False
+    #: How a reply shows the agent's steps (``chat.startStream``): ``timeline``, a card per step between
+    #: the text (Slack's default), or ``plan``, every step in one plan block above the answer.
+    task_display_mode: TaskDisplayMode = "timeline"
     required_scope: str | None = field(default=None, compare=False)
     #: Whether files a person attaches are read into the turn — not configured here either: it is
     #: the application's upload policy (``RagbitsApp.set_uploads``), read when the app is built.
@@ -109,6 +117,11 @@ class SlackSettings:
     tokens: TokenProvider = field(init=False, compare=False, repr=False)
     #: Optional public route to this server's Slack webhooks and connection callback.
     public_url: str | None = None
+
+    @property
+    def creates_locations(self) -> bool:
+        """Whether a first message may create its location (ADR 0207) — in a channel, a group DM, or both."""
+        return self.auto_enable_channels or self.auto_enable_group_dms
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "public_url", validate_public_url(self.public_url))
@@ -145,15 +158,18 @@ class SlackSettings:
             value = getattr(self, name)
             if value is not None and (not _present(value) or value != value.strip()):
                 raise ValueError(f"{name}= must be a non-blank name without surrounding spaces, or None")
+        if self.task_display_mode not in TASK_DISPLAY_MODES:
+            raise ValueError(f"task_display_mode= must be one of {TASK_DISPLAY_MODES}")
         if not isinstance(self.private_follow_ups, bool):
             raise ValueError("private_follow_ups= must be True or False")
-        if not isinstance(self.auto_enable_channels, bool):
-            raise ValueError("auto_enable_channels= must be True or False")
-        if self.auto_enable_channels and (self.tenant is None or self.service_account_role is None):
-            raise ValueError(
-                "auto_enable_channels=True needs tenant= (the organisation a new location belongs to) and "
-                "service_account_role= (the one role its service account starts with) — pass both to slack(...)"
-            )
+        for name in ("auto_enable_channels", "auto_enable_group_dms"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name}= must be True or False")
+            if getattr(self, name) and (self.tenant is None or self.service_account_role is None):
+                raise ValueError(
+                    f"{name}=True needs tenant= (the organisation a new location belongs to) and "
+                    "service_account_role= (the one role its service account starts with) — pass both to slack(...)"
+                )
         object.__setattr__(self, "tokens", as_provider(self.bot_token))
 
 

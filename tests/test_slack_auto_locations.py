@@ -25,6 +25,7 @@ from rb2.core.identity import LocationCreation
 from rb2.core.runtime import AgentRuntime
 from rb2.slack import SlackSettings, slack
 from rb2.slack.handler import DISABLED, MISSING_SLACK_SCOPE, NOT_ENABLED
+from rb2.slack.i18n import tr
 from rb2.slack.locations import AUTO_ACTOR, LOCATION_PROVIDER, location_subject
 
 from tests.test_slack_handler import RecordingSlack
@@ -89,7 +90,7 @@ async def test_off_by_default_nothing_is_created(world):  # noqa: F811
     channel = _channel(world, "OFF")
     world["slack"] = AutoSlack()
     await _handle(world, _msg(world, "UBOB", "hello", channel=channel, ts="1.0"))
-    assert _said(world) == [NOT_ENABLED.format(location="this channel")] and world["agent"].turns == []
+    assert _said(world) == [tr(NOT_ENABLED).format(location="this channel")] and world["agent"].turns == []
     assert await _account(world, channel) is None and world["slack"].web.asked == []
 
 
@@ -215,7 +216,7 @@ async def test_an_account_the_policy_did_not_make_is_left_alone(auto):
     account = await _account(auto, channel)
     assert account.disabled and account.roles == ("mailer",) and auto["agent"].turns == []
     assert await auto["store"].get_location(auto["team"], channel) is None
-    assert _said(auto) == [NOT_ENABLED.format(location="this channel")]
+    assert _said(auto) == [tr(NOT_ENABLED).format(location="this channel")]
 
 
 async def test_a_location_removed_from_the_directory_is_not_recreated(auto):
@@ -277,7 +278,7 @@ async def test_a_claim_left_under_another_tenant_is_given_up_never_adopted(auto)
     # The deployment now trusts another tenant; the half-made location of the old one is not carried on.
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
     assert await store.get_location(auto["team"], channel) is None and auto["agent"].turns == []
-    assert _said(auto) == [NOT_ENABLED.format(location="this channel")]
+    assert _said(auto) == [tr(NOT_ENABLED).format(location="this channel")]
     # Nor on the next message: the orphan stays in its tenant, unadopted, for an operator.
     await _handle(auto, _msg(auto, "UBOB", "again", channel=channel, ts="2.0"))
     assert await store.get_location(auto["team"], channel) is None and auto["agent"].turns == []
@@ -302,7 +303,7 @@ async def test_an_operator_change_between_creation_and_the_row_is_kept(auto, mon
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
     account = await _account(auto, channel)
     assert account.disabled and account.roles == ("mailer",) and auto["agent"].turns == []
-    assert _said(auto) == [DISABLED.format(location=f"#{channel.lower()}")]
+    assert _said(auto) == [tr(DISABLED).format(location=f"#{channel.lower()}")]
     monkeypatch.setattr(store, "complete_location", real)
     await _handle(auto, _msg(auto, "UBOB", "again", channel=channel, ts="2.0"))
     account = await _account(auto, channel)
@@ -355,7 +356,7 @@ async def test_only_a_plain_channel_or_private_channel_is_created(auto, flags):
     auto["slack"].web.answers[channel] = flags
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0", kind=None))
     assert await _account(auto, channel) is None and auto["agent"].turns == []
-    assert _said(auto) == [NOT_ENABLED.format(location="this channel")]
+    assert _said(auto) == [tr(NOT_ENABLED).format(location="this channel")]
     (listed,) = [p for p in await _admin(auto).locations() if p.id == channel]
     assert listed.status == "requested"
 
@@ -376,12 +377,33 @@ async def test_a_group_dm_and_another_workspace_are_never_asked_about(auto):
     assert auto["slack"].web.asked == [] and auto["agent"].turns == []
 
 
+@pytest.fixture
+def group_dms(world):  # noqa: F811 — the imported fixture, extended
+    world["settings"] = replace(world["settings"], auto_enable_group_dms=True)
+    world["slack"] = AutoSlack()
+    return world
+
+
+async def test_a_group_dm_is_created_on_its_first_mention_when_group_dms_are_on(group_dms):
+    group = f"G{group_dms['tag']}"
+    group_dms["slack"].web.answers[group] = {"is_mpim": True, "is_private": True, "name": "mpdm-a--b"}
+    await _handle(group_dms, _msg(group_dms, "UBOB", "hi", channel=group, ts="1.0", kind="mpim"))
+    assert (await group_dms["store"].get_location(group_dms["team"], group)).channel_type == "mpim"
+    assert len(group_dms["agent"].turns) == 1
+
+
+async def test_group_dms_alone_never_create_a_channel(group_dms):
+    channel = _channel(group_dms, "CHAN")
+    await _handle(group_dms, _msg(group_dms, "UBOB", "hi", channel=channel, ts="1.0"))
+    assert group_dms["slack"].web.asked == [] and group_dms["agent"].turns == []
+
+
 async def test_a_missing_read_scope_is_said_and_noted(auto):
     channel = _channel(auto, "SCOPE")
     auto["slack"].web.answers[channel] = _ApiError({"ok": False, "error": "missing_scope", "needed": "channels:read"})
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0", kind=None))
-    assert _said(auto) == [MISSING_SLACK_SCOPE.format(scope="channels:read")]
-    assert "ragbits operator" in _said(auto)[0] and await _account(auto, channel) is None
+    assert _said(auto) == [tr(MISSING_SLACK_SCOPE).format(scope="channels:read")]
+    assert "administrator" in _said(auto)[0] and await _account(auto, channel) is None
     (listed,) = [p for p in await _admin(auto).locations() if p.id == channel]
     assert listed.status == "requested"
 
@@ -390,7 +412,7 @@ async def test_a_failed_lookup_is_not_a_channel(auto):
     channel = _channel(auto, "ERR")
     auto["slack"].web.answers[channel] = _ApiError({"ok": False, "error": "channel_not_found"})
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=channel, ts="1.0"))
-    assert await _account(auto, channel) is None and _said(auto) == [NOT_ENABLED.format(location="this channel")]
+    assert await _account(auto, channel) is None and _said(auto) == [tr(NOT_ENABLED).format(location="this channel")]
 
 
 # --- configuration ------------------------------------------------------------------------------------
@@ -404,8 +426,12 @@ def test_the_policy_needs_a_tenant_and_a_default_role():
         SlackSettings(**base, tenant="corp", auto_enable_channels=True)
     with pytest.raises(ValueError, match="True or False"):
         SlackSettings(**base, tenant="corp", service_account_role="r", auto_enable_channels="yes")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="tenant"):
+        SlackSettings(**base, service_account_role="slack-location", auto_enable_group_dms=True)
     with pytest.raises(ValueError, match="credentials"):
         slack(auto_enable_channels=True)
+    with pytest.raises(ValueError, match="credentials"):
+        slack(auto_enable_group_dms=True)
     assert SlackSettings(**base).auto_enable_channels is False
 
 
@@ -479,7 +505,7 @@ async def test_a_contributor_without_create_only_keeps_manual_locations_and_refu
     assert not auto["runtime"].creates_locations
     fresh = _channel(auto, "NOPE")
     await _handle(auto, _msg(auto, "UBOB", "hi", channel=fresh, ts="1.0"))
-    assert await _account(auto, fresh) is None and _said(auto) == [NOT_ENABLED.format(location="this channel")]
+    assert await _account(auto, fresh) is None and _said(auto) == [tr(NOT_ENABLED).format(location="this channel")]
 
     manual_location = _channel(auto, "MAN")
     await _enable(auto, manual_location)  # provision_location, as before

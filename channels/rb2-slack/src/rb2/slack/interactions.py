@@ -17,15 +17,20 @@ it — buttons and all — with the outcome.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import hmac
 import json
 import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs
 
-from .blocks import context_block, escape_mrkdwn, section_block
+from .blocks import MarkdownConverter, context_block, defuse_broadcasts, escape_mrkdwn, section_block
 from .client import SlackClient
+from .i18n import in_language, tr
 
 logger = logging.getLogger("serve")
 
@@ -72,28 +77,26 @@ MEMORY = "memory"
 CHOICE = "choice"
 FOLLOW_UPS = "follow_ups"
 
-DELETE_PROMPT = "Only you can see this. Delete my answer above if it shouldn't stay in the channel."
 DELETED = "Deleted."
 ALREADY_GONE = "That answer is already gone."
 NOT_THE_ASKER = "Only the person who asked can do that."
 NOT_THE_ASKER_NAMED = "Only <@{user}> can do that — it's their request. You can start your own by mentioning me."
 UNRECOGNISED = "I couldn't tell which answer that was."
 CONFIRMATION_NEEDED = "This needs your confirmation before I go on:"
-CONFIRM_PROMPT = "Only you can see this. Confirm so I can run it, or cancel."
 CONFIRMATION_EXPIRED = "This confirmation expired or was already answered — ask me again."
 CONFIRMED = "Confirmed — running it now…"
 DECLINED = "Cancelled — I won't do that."
-CHOICE_PROMPT = "Only you can see this. Pick an answer so I can go on."
-DECLINE_PROMPT = "Only you can see this. Slack can't collect this answer — you can decline it so I can go on."
+CHOICE_PROMPT = "Pick an answer so I can go on."
+DECLINE_PROMPT = "Slack can't collect this answer — you can decline it so I can go on."
 ANSWERED = "Answered: {answer} — going on…"
 CHOICE_EXPIRED = "This question expired or was already answered — ask me again."
-FOLLOW_UP_PROMPT = "Only you can see this. Ask next:"
+FOLLOW_UP_PROMPT = "Ask next:"
 FOLLOW_UP_EXPIRED = "Those suggestions expired or one was already picked — ask me directly."
 ASKED = "<@{user}> asked: {text}"
-MEMORY_WITHHELD = "Only you can see this. Nothing from this was kept in memory:"
+MEMORY_WITHHELD = "Nothing from this was kept in memory:"
 ANSWER_ELSEWHERE = "This needs an answer Slack can't collect here."
 ANSWER_ELSEWHERE_LINKED = "This needs an answer Slack can't collect — answer it in <{url}|the project's web app>."
-MEMORY_PROMPT = "Only you can see this. Want me to remember this about you for next time?"
+MEMORY_PROMPT = "Want me to remember this about you for next time?"
 MEMORY_SAVED = "Saved to your memory:"
 MEMORY_DISMISSED = "Okay, I won't remember that."
 MEMORY_EXPIRED = "This suggestion expired or was already answered — nothing was saved."
@@ -148,21 +151,23 @@ def delete_control(value: str) -> list[dict[str, Any]]:
     """The ephemeral control offered to the asker under an answer in a shared channel: a danger
     button behind Slack's own confirmation dialog."""
     return [
-        {"type": "section", "text": {"type": "mrkdwn", "text": DELETE_PROMPT}},
         {
             "type": "actions",
             "elements": [
                 {
                     "type": "button",
-                    "text": {"type": "plain_text", "text": "Delete answer"},
+                    "text": {"type": "plain_text", "text": tr("Delete answer")},
                     "style": "danger",
                     "action_id": DELETE_ANSWER,
                     "value": value,
                     "confirm": {
-                        "title": {"type": "plain_text", "text": "Delete this answer?"},
-                        "text": {"type": "mrkdwn", "text": "This removes the answer from the channel for everyone."},
-                        "confirm": {"type": "plain_text", "text": "Delete"},
-                        "deny": {"type": "plain_text", "text": "Keep"},
+                        "title": {"type": "plain_text", "text": tr("Delete this answer?")},
+                        "text": {
+                            "type": "mrkdwn",
+                            "text": tr("This removes the answer from the channel for everyone."),
+                        },
+                        "confirm": {"type": "plain_text", "text": tr("Delete")},
+                        "deny": {"type": "plain_text", "text": tr("Keep")},
                     },
                 }
             ],
@@ -177,33 +182,37 @@ async def delete_answer(client: SlackClient, secret: str, payload: dict[str, Any
     target = read_delete_value(secret, str(action.get("value") or ""))
     if target is None:
         logger.warning("Slack: a delete click carried a value the channel did not sign")
-        await _respond(client, response_url, UNRECOGNISED)
+        await _respond(client, response_url, tr(UNRECOGNISED))
         return
     channel, ts, asker = target
     if clicker(payload) != asker:
-        await _respond(client, response_url, NOT_THE_ASKER, replace_original=False)
+        await _respond(client, response_url, tr(NOT_THE_ASKER), replace_original=False)
         return
     try:
         await client.delete_message(channel=channel, ts=ts)
     except Exception as exc:
         logger.info("Slack: deleting answer %s in %s did nothing: %s", ts, channel, exc)
-        await _respond(client, response_url, ALREADY_GONE)
+        await _respond(client, response_url, tr(ALREADY_GONE))
         return
-    await _respond(client, response_url, DELETED)
+    await _respond(client, response_url, tr(DELETED))
 
 
 # --- tool confirmation ------------------------------------------------------------------------------
 
 
 def confirmation_summary(interrupts: list[Any]) -> str:
-    """What the turn stopped for, posted in the thread: one line per interrupt — the tool and what
-    the agent says it will do (``Interrupt.metadata`` as the ragbits adapter fills it, ADR 0005)."""
+    """What the turn stopped for, as plain text (a notification's fallback): one line per interrupt —
+    its card's title (:func:`card_of`), else the tool and what the agent says it will do."""
     lines = []
     for interrupt in interrupts:
+        card = card_of(interrupt)
+        if card is not None:
+            lines.append(f"• {card_title(card['title'], slack_ids(card))}")
+            continue
         tool, message = _interrupt_parts(interrupt)
         message = escape_mrkdwn(message)
         lines.append(f"• *{escape_mrkdwn(tool)}* — {message}" if tool else f"• {message}")
-    return CONFIRMATION_NEEDED + "\n" + "\n".join(lines)
+    return tr(CONFIRMATION_NEEDED) + "\n" + "\n".join(lines)
 
 
 #: The ``Interrupt.reason`` of a tool call waiting for approval (the ragbits adapter's, ADR 0005) —
@@ -214,23 +223,104 @@ TOOL_CALL_REASON = "tool_call"
 _MAX_INTERRUPT_SECTIONS = 40
 _MAX_OPTIONS = 100
 _MAX_OPTION_TEXT = 75
+#: How many changes or people a card lists before saying how many more.
+_MAX_CARD_LINES = 12
+#: A Slack channel or user id, as a card names one in ``slack_ids``.
+_SLACK_ID = re.compile(r"[CGUW][A-Z0-9]{8,}")
+
+
+def card_of(interrupt: Any) -> dict[str, Any] | None:
+    """The confirmation card an application put on an interrupt (ADR 0228): ``metadata["details"]``
+    with at least a ``title`` — what happens, to what — and optionally ``where``, ``actor``,
+    ``message`` (the text a message call sends), ``entry`` (what the call creates or removes:
+    ``title``, ``lines``, ``people``), ``changes``, ``diff`` (``label``, ``before``, ``after``),
+    ``more``, ``notice``, ``slack_ids`` (the channel and user ids its texts name, shown by name),
+    ``confirm_label``, ``decline_label`` and ``destructive``. ``None`` without one."""
+    metadata = getattr(interrupt, "metadata", None) or {}
+    details = metadata.get("details") if isinstance(metadata, dict) else None
+    if isinstance(details, dict) and isinstance(details.get("title"), str) and details["title"].strip():
+        return details
+    return None
+
+
+def slack_ids(card: dict[str, Any] | None) -> list[str]:
+    """The Slack ids a card says its texts name — never guessed from the text itself."""
+    ids = (card or {}).get("slack_ids") or []
+    return [str(i) for i in ids if isinstance(i, str) and _SLACK_ID.fullmatch(i)] if isinstance(ids, list) else []
+
+
+def _named(text: str, ids: Sequence[str]) -> str:
+    """``text`` (already escaped) with each of ``ids`` shown as the channel or person it is."""
+    for slack_id in ids:
+        mention = f"<#{slack_id}>" if slack_id[0] in "CG" else f"<@{slack_id}>"
+        text = re.sub(rf"(?<![<#@\w]){slack_id}(?![\w>])", mention, text)
+    return text
+
+
+def card_title(title: str, ids: Sequence[str] = ()) -> str:
+    """A card's title as mrkdwn: escaped, the Slack ids the card named shown by name."""
+    return _named(escape_mrkdwn(title), ids)
+
+
+def card_blocks(interrupt: Any) -> list[dict[str, Any]]:
+    """One interrupt as the person reads it: its card — what, where, as whom, the message or entry
+    it concerns, what changes, what else it sets off — or, without one, the tool and its line."""
+    card = card_of(interrupt)
+    if card is None:
+        tool, message = _interrupt_parts(interrupt)
+        message = escape_mrkdwn(message)
+        return [section_block(f"*{escape_mrkdwn(tool)}* — {message}" if tool else message)]
+    ids = slack_ids(card)
+    blocks = [section_block(f"*{card_title(card['title'], ids)}*")]
+    meta = [_named(escape_mrkdwn(str(card["where"])), ids)] if card.get("where") else []
+    if card.get("actor"):
+        meta.append(tr("as {actor}").format(actor=escape_mrkdwn(str(card["actor"]))))
+    if meta:
+        blocks.append(context_block(" · ".join(meta)))
+    message = str(card.get("message") or "").strip()
+    if message:
+        quoted = MarkdownConverter.to_mrkdwn(defuse_broadcasts(message))
+        blocks.append(section_block("\n".join("> " + line for line in quoted.splitlines())))
+    entry = card.get("entry")
+    if isinstance(entry, dict) and entry.get("title"):
+        lines = [f"*{escape_mrkdwn(str(entry['title']))}*"]
+        lines += [escape_mrkdwn(str(line)) for line in entry.get("lines") or [] if line]
+        people = [escape_mrkdwn(str(person)) for person in entry.get("people") or []]
+        if people:
+            extra = len(people) - _MAX_CARD_LINES
+            lines.append(", ".join(people[:_MAX_CARD_LINES]) + (f" +{extra}" if extra > 0 else ""))
+        blocks.append(section_block("\n".join(lines)))
+    lines = [f"• {escape_mrkdwn(str(change))}" for change in card.get("changes") or [] if change]
+    for change in card.get("diff") or []:
+        if isinstance(change, dict) and change.get("label"):
+            before, after = (
+                escape_mrkdwn(str(change.get("before") or "—")),
+                escape_mrkdwn(str(change.get("after") or "—")),
+            )
+            lines.append(f"• *{escape_mrkdwn(str(change['label']))}*: ~{before}~ → {after}")
+    listed_more = card.get("more")
+    more = (listed_more if isinstance(listed_more, int) else 0) + max(0, len(lines) - _MAX_CARD_LINES)
+    if lines:
+        blocks.append(section_block("\n".join(lines[:_MAX_CARD_LINES]) + (f"\n+{more}" if more > 0 else "")))
+    if card.get("notice"):
+        blocks.append(context_block(escape_mrkdwn(str(card["notice"]))))
+    return blocks
 
 
 def confirmation_blocks(interrupts: list[Any], *, project_url: str | None = None) -> list[dict[str, Any]]:
-    """:func:`confirmation_summary` as Block Kit, for the thread: one section per interrupt — the
-    tool and what the agent says it will do, escaped, never its arguments (``metadata.arguments``
-    is the tool's input, which the thread does not need to see).
+    """What the turn stopped for, as Block Kit: each interrupt's card (:func:`card_blocks`), never its
+    arguments, under a heading only when there is more than one or one has no card.
 
     An interrupt that is neither an approval nor a choice Slack can offer (:func:`choice_control`)
     is said to need answering elsewhere — with a link only when ``project_url`` is given, which the
     renderer does only in a person's own DM."""
-    blocks = [section_block(CONFIRMATION_NEEDED)]
+    blocks: list[dict[str, Any]] = []
+    if len(interrupts) > 1 or any(card_of(i) is None for i in interrupts):
+        blocks.append(section_block(tr(CONFIRMATION_NEEDED)))
     for interrupt in interrupts[:_MAX_INTERRUPT_SECTIONS]:
-        tool, message = _interrupt_parts(interrupt)
-        message = escape_mrkdwn(message)
-        blocks.append(section_block(f"*{escape_mrkdwn(tool)}* — {message}" if tool else message))
+        blocks.extend(card_blocks(interrupt))
     if any(not is_approval(i) and choices_of(i) is None for i in interrupts):
-        note = ANSWER_ELSEWHERE_LINKED.format(url=project_url) if project_url else ANSWER_ELSEWHERE
+        note = tr(ANSWER_ELSEWHERE_LINKED).format(url=project_url) if project_url else tr(ANSWER_ELSEWHERE)
         blocks.append(context_block(note))
     return blocks
 
@@ -249,29 +339,21 @@ def _interrupt_parts(interrupt: Any) -> tuple[str | None, str]:
     return (str(tool) if tool else None), str(message)
 
 
-def confirmation_control(token: str) -> list[dict[str, Any]]:
-    """The asker's Confirm / Cancel pair; both values are the one opaque token."""
-    return [
-        {"type": "section", "text": {"type": "mrkdwn", "text": CONFIRM_PROMPT}},
-        {
-            "type": "actions",
-            "elements": [
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Confirm"},
-                    "style": "primary",
-                    "action_id": CONFIRM_TOOL,
-                    "value": token,
-                },
-                {
-                    "type": "button",
-                    "text": {"type": "plain_text", "text": "Cancel"},
-                    "action_id": CANCEL_TOOL,
-                    "value": token,
-                },
-            ],
-        },
-    ]
+def confirmation_control(token: str, interrupts: Sequence[Any] = ()) -> list[dict[str, Any]]:
+    """The asker's Confirm / Cancel pair — labelled as a single interrupt's card says ("Send message",
+    "Don't send"), a danger button for one that cannot be undone; both values are the one token."""
+    card = card_of(interrupts[0]) if len(interrupts) == 1 else None
+    confirm = str((card or {}).get("confirm_label") or "") or tr("Confirm")
+    decline = str((card or {}).get("decline_label") or "") or tr("Cancel")
+    button = {
+        "type": "button",
+        "text": {"type": "plain_text", "text": confirm[:75]},
+        "style": "danger" if (card or {}).get("destructive") else "primary",
+        "action_id": CONFIRM_TOOL,
+        "value": token,
+    }
+    cancel = {"type": "button", "text": {"type": "plain_text", "text": decline[:75]}, "action_id": CANCEL_TOOL}
+    return [{"type": "actions", "elements": [button, {**cancel, "value": token}]}]
 
 
 # --- a choice an interrupt asks for --------------------------------------------------------------
@@ -330,14 +412,14 @@ def choice_control(token: str, interrupt: Any) -> list[dict[str, Any]] | None:
         for index, value in enumerate(values)
     ]
     return [
-        section_block(f"{CHOICE_PROMPT}\n{escape_mrkdwn(message)}"),
+        section_block(f"{tr(CHOICE_PROMPT)}\n{escape_mrkdwn(message)}"),
         {
             "type": "actions",
             "elements": [
                 {
                     "type": "static_select",
                     "action_id": ANSWER_CHOICE,
-                    "placeholder": {"type": "plain_text", "text": "Choose…"},
+                    "placeholder": {"type": "plain_text", "text": tr("Choose…")},
                     "options": options,
                 },
                 _decline_button(token),
@@ -352,7 +434,7 @@ def decline_control(token: str, *, project_url: str | None = None) -> list[dict[
     answer and goes on), or — in a person's own DM, with ``project_url`` — answer it in the web app."""
     elsewhere = f" Or answer it in <{project_url}|the project's web app>." if project_url else ""
     return [
-        section_block(DECLINE_PROMPT + elsewhere),
+        section_block(tr(DECLINE_PROMPT) + elsewhere),
         {"type": "actions", "elements": [_decline_button(token)]},
     ]
 
@@ -360,7 +442,7 @@ def decline_control(token: str, *, project_url: str | None = None) -> list[dict[
 def _decline_button(token: str) -> dict[str, Any]:
     return {
         "type": "button",
-        "text": {"type": "plain_text", "text": "Decline"},
+        "text": {"type": "plain_text", "text": tr("Decline")},
         "action_id": DECLINE_ANSWER,
         "value": token,
     }
@@ -431,7 +513,7 @@ def followup_control(token: str, questions: list[str]) -> list[dict[str, Any]]:
         }
         for index, question in enumerate(questions[:MAX_FOLLOW_UPS])
     ]
-    return [section_block(FOLLOW_UP_PROMPT), {"type": "actions", "elements": buttons}]
+    return [section_block(tr(FOLLOW_UP_PROMPT)), {"type": "actions", "elements": buttons}]
 
 
 def is_follow_up(action_id: str) -> bool:
@@ -463,20 +545,20 @@ def memory_control(token: str, contents: list[str]) -> list[dict[str, Any]]:
     """The asker's Remember this / No thanks under what the turn proposed to remember. Ephemeral is
     the point: what would be kept about someone is nobody else's business."""
     return [
-        {"type": "section", "text": {"type": "mrkdwn", "text": memory_summary(MEMORY_PROMPT, contents)}},
+        {"type": "section", "text": {"type": "mrkdwn", "text": memory_summary(tr(MEMORY_PROMPT), contents)}},
         {
             "type": "actions",
             "elements": [
                 {
                     "type": "button",
-                    "text": {"type": "plain_text", "text": "Remember this"},
+                    "text": {"type": "plain_text", "text": tr("Remember this")},
                     "style": "primary",
                     "action_id": REMEMBER,
                     "value": token,
                 },
                 {
                     "type": "button",
-                    "text": {"type": "plain_text", "text": "No thanks"},
+                    "text": {"type": "plain_text", "text": tr("No thanks")},
                     "action_id": FORGET,
                     "value": token,
                 },
@@ -485,16 +567,74 @@ def memory_control(token: str, contents: list[str]) -> list[dict[str, Any]]:
     ]
 
 
-async def respond(client: SlackClient, response_url: str, text: str, *, replace_original: bool = True) -> None:
+async def respond(
+    client: SlackClient,
+    response_url: str,
+    text: str,
+    *,
+    replace_original: bool = True,
+    blocks: list[dict[str, Any]] | None = None,
+) -> None:
     """Answer a click through its ``response_url`` — best-effort, never raising."""
-    await _respond(client, response_url, text, replace_original=replace_original)
+    await _respond(client, response_url, text, replace_original=replace_original, blocks=blocks)
 
 
-async def _respond(client: SlackClient, response_url: str, text: str, *, replace_original: bool = True) -> None:
+async def dismiss(client: SlackClient, response_url: str, *, keep: str = "") -> None:
+    """Remove the message a click came from — its own outcome says the rest. Best-effort. With ``keep``
+    (a :func:`delete_value`), the answer's *Delete answer* button it also carried stays (ADR 0228)."""
     if not response_url:
         return
+    if keep:
+        await _respond(client, response_url, tr("Delete answer"), blocks=delete_control(keep))
+        return
     try:
-        await client.respond(response_url, text=text, replace_original=replace_original)
+        await client.respond(response_url, text="", delete_original=True)
+    except Exception:
+        logger.warning("Slack: removing an answered control failed", exc_info=True)
+
+
+@dataclass(frozen=True)
+class Click:
+    """Where a click came from: the conversation, the person and the thread — what an answer to the
+    click needs to stay where it belongs."""
+
+    channel: str
+    user: str
+    thread_ts: str | None
+
+    @classmethod
+    def of(cls, payload: dict[str, Any]) -> Click | None:
+        container = payload.get("container") or {}
+        channel = container.get("channel_id") or (payload.get("channel") or {}).get("id")
+        user = clicker(payload)
+        thread = container.get("thread_ts") or (payload.get("message") or {}).get("thread_ts")
+        if not channel or not user:
+            return None
+        return cls(str(channel), user, str(thread) if thread else None)
+
+
+#: The click being answered (set by the channel per click). An answer through a ``response_url`` names
+#: the clicked message's thread: without it Slack shows an ephemeral it replaces, or adds, in the
+#: channel as well as in the thread (ADR 0228).
+CURRENT_CLICK: contextvars.ContextVar[Click | None] = contextvars.ContextVar("ragbits_slack_click", default=None)
+
+
+async def _respond(
+    client: SlackClient,
+    response_url: str,
+    text: str,
+    *,
+    replace_original: bool = True,
+    blocks: list[dict[str, Any]] | None = None,
+) -> None:
+    if not response_url:
+        return
+    click = CURRENT_CLICK.get()
+    thread_ts = click.thread_ts if click is not None else None
+    try:
+        await client.respond(
+            response_url, text=text, replace_original=replace_original, thread_ts=thread_ts, blocks=in_language(blocks)
+        )
     except Exception:
         logger.warning("Slack: answering an interaction failed", exc_info=True)
 
@@ -523,12 +663,15 @@ __all__ = [
     "choice_token",
     "choices_of",
     "clicker",
+    "card_blocks",
+    "card_of",
     "confirmation_blocks",
     "confirmation_control",
     "confirmation_summary",
     "is_approval",
     "read_choice",
     "delete_answer",
+    "card_title",
     "delete_control",
     "delete_value",
     "memory_control",

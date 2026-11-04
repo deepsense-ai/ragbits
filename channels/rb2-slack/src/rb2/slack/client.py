@@ -166,10 +166,20 @@ class SlackClient(Protocol):
         """Delete one of the bot's own messages (``chat.delete``)."""
         ...
 
-    async def respond(self, response_url: str, *, text: str, replace_original: bool = True) -> None:
+    async def respond(
+        self,
+        response_url: str,
+        *,
+        text: str,
+        replace_original: bool = True,
+        delete_original: bool = False,
+        thread_ts: str | None = None,
+        blocks: list[dict] | None = None,
+    ) -> None:
         """Answer an interaction through its ``response_url`` — the only way to change an
         ephemeral message, which ``chat.update`` cannot reach. ``replace_original`` swaps the
-        message (its buttons with it) for ``text``."""
+        message (its buttons with it) for ``text``; ``delete_original`` removes it instead. ``thread_ts``
+        keeps the answer in the clicked message's thread; ``blocks`` replace it with blocks, ``text`` the fallback."""
         ...
 
     async def download_file(self, url: str, *, max_bytes: int) -> Download:
@@ -299,11 +309,27 @@ class SdkSlackClient:
     async def delete_message(self, *, channel: str, ts: str) -> None:
         await self._web.chat_delete(channel=channel, ts=ts)
 
-    async def respond(self, response_url: str, *, text: str, replace_original: bool = True) -> None:
+    async def respond(
+        self,
+        response_url: str,
+        *,
+        text: str,
+        replace_original: bool = True,
+        delete_original: bool = False,
+        thread_ts: str | None = None,
+        blocks: list[dict] | None = None,
+    ) -> None:
         if not _is_response_url(response_url):
             raise ValueError("not a Slack response URL")
+        payload: dict[str, Any] = (
+            {"delete_original": True} if delete_original else {"text": text, "replace_original": replace_original}
+        )
+        if thread_ts and not delete_original:
+            payload["thread_ts"] = thread_ts
+        if blocks and not delete_original:
+            payload["blocks"] = blocks
         async with httpx.AsyncClient(timeout=_DOWNLOAD_TIMEOUT_S) as http:
-            response = await http.post(response_url, json={"text": text, "replace_original": replace_original})
+            response = await http.post(response_url, json=payload)
             response.raise_for_status()
 
     async def download_file(self, url: str, *, max_bytes: int) -> Download:
@@ -378,7 +404,7 @@ class SdkSlackClient:
     ) -> str | None:
         payload: dict[str, Any] = {"channel_id": channel, "thread_ts": thread_ts, "status": status}
         if title:
-            payload["title"] = title[:_MAX_TITLE]
+            payload["title"] = session_title_text(title)
         if initiator_user_id:
             payload["initiator_user_id"] = initiator_user_id
         response = await self._native("agents.sessions.setStatus", payload)
@@ -387,7 +413,8 @@ class SdkSlackClient:
 
     async def rename_session(self, *, channel: str, thread_ts: str, title: str) -> None:
         await self._native(
-            "agents.sessions.rename", {"channel_id": channel, "thread_ts": thread_ts, "title": title[:_MAX_TITLE]}
+            "agents.sessions.rename",
+            {"channel_id": channel, "thread_ts": thread_ts, "title": session_title_text(title)},
         )
 
     async def set_suggested_prompts(
@@ -487,6 +514,14 @@ class SdkSlackClient:
 _DOWNLOAD_TIMEOUT_S = 30.0
 #: A session's title, in Slack's limit.
 _MAX_TITLE = 200
+
+
+def session_title_text(title: str) -> str:
+    """A session title as Slack will show it. Slack turns a title's ``#`` and ``:`` into ``_`` (and only
+    those), so they are written the way a person would read them: ``C# tips`` reads ``C tips``,
+    ``a: b`` reads ``a – b`` and ``10:30`` reads ``10.30``."""
+    text = title.replace("#", "").replace(": ", " – ").replace(":", ".")
+    return " ".join(text.split())[:_MAX_TITLE]
 
 
 def stream_open_error(exc: SlackApiError) -> Exception:

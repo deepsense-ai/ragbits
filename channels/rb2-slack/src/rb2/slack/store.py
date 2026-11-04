@@ -84,6 +84,11 @@ OPERATOR_ASKS = SLACK.table("operator_asks", key=("team_id", "channel_id"), repl
 # Slack message it became, whose it was and which of their conversations it came from — the record
 # that a location's thread carries a person's words without the location ever having run them.
 PRIVATE_SHARES = SLACK.table("private_shares", key=("team_id", "channel_id", "thread_ts", "ts"))
+# -> {set_at}
+# A person's standing *Always allow with review* (ADR 0227): a location's turn that needs their own access
+# starts their private turn without asking first — its answer is still held for their review. Keyed by
+# the person's ragbits identity, replicated under their tenant; *Ask me every time* deletes it.
+PERSONAL_ACCESS = SLACK.table("personal_access", key=("tenant_id", "user_id"))
 
 # -> {requester_team, requester_user, started_at}
 # One turn running in a thread on some process, registered by that process under a fresh run token for
@@ -649,6 +654,21 @@ class ThreadStore:
             replicate=Context(tenant_id),
         )
 
+    async def always_allows(self, tenant_id: str, user_id: str) -> bool:
+        """Whether this person chose *Always allow with review* (ADR 0227)."""
+        return await self.db.aread(lambda view: view.get(PERSONAL_ACCESS, (tenant_id, user_id))) is not None
+
+    async def set_always_allow(self, tenant_id: str, user_id: str, *, allow: bool) -> None:
+        """Record, or drop, this person's *Always allow with review*."""
+
+        def body(txn: WriteView) -> None:
+            if allow:
+                txn.put(PERSONAL_ACCESS, (tenant_id, user_id), {"set_at": now_utc()})
+            else:
+                txn.delete(PERSONAL_ACCESS, (tenant_id, user_id))
+
+        await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id))
+
     async def shares(self, team_id: str, channel_id: str) -> list[dict]:
         rows = await self.db.aread(lambda view: list(view.prefix(PRIVATE_SHARES, team_id, channel_id)))
         return [{"thread_ts": key[2], "ts": key[3], **row} for key, row in rows]
@@ -840,6 +860,7 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     for key in shares:
         view.delete(PRIVATE_SHARES, key)
     counts[PRIVATE_SHARES.name] = len(shares)
+    counts[PERSONAL_ACCESS.name] = view.delete_prefix(PERSONAL_ACCESS, tenant_id)
     claims = [key for key, row in view.prefix(LOCATION_CLAIMS) if row.get("tenant_id") == tenant_id]
     for key in claims:
         view.delete(LOCATION_CLAIMS, key)
