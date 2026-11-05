@@ -19,7 +19,8 @@ import { useEffect, useState } from 'react'
 // bursts while keeping the visible text at most ~this far behind a fast stream.
 const CATCH_UP_MS = 220
 
-function prefersReducedMotion(): boolean {
+/** Whether the reader asked for reduced motion; false where there is no `matchMedia` (jsdom). */
+export function prefersReducedMotion(): boolean {
     // `matchMedia` is absent in some non-browser environments (jsdom) — default to animating there.
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
         return false

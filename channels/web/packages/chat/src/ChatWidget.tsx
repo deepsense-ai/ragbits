@@ -14,8 +14,8 @@ import { ChatPluginContext, usePluginContextFor } from './pluginContext'
  *     the sizing; the widget owns everything inside.
  *
  * The rail is ONE column: the conversation list fills it and plugin sections
- * (the connections panel) pin beneath, so a single header toggle governs the
- * whole thing. Plugins portal a plain element into `slots.sidebar`; the rail
+ * (the connections panel) pin beneath, so one toggle in the rail's brand block
+ * collapses the whole thing to an icon strip. Plugins portal a plain element into `slots.sidebar`; the rail
  * owns the column, its border and its scrolling.
  *
  * Both variants scroll their own container (never `window`) and theme their
@@ -29,6 +29,7 @@ import { ChatPluginContext, usePluginContextFor } from './pluginContext'
  * feature config. The widget owns only the conversation itself.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
     type ChatStore,
     type DocumentSourceItem,
@@ -46,6 +47,7 @@ import {
     FollowupChips,
     Icon,
     Presence,
+    prefersReducedMotion,
     UsageLine,
     useChatSelector,
     useMediaQuery,
@@ -85,6 +87,7 @@ import { featureEnabled } from './extension/features'
 import { HistoryPanel } from './components/HistoryPanel'
 import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
+import { AccountRow } from './components/AccountRow'
 import { useConversationController } from './useConversationController'
 import { useConversationRefresh } from './useConversationRefresh'
 import { RAIL_MAX_PX, RAIL_MIN_PX, useRailWidth } from './useRailWidth'
@@ -363,7 +366,16 @@ function ChatWidgetSession({
     const themes = uiConfig.themes.length ? uiConfig.themes : FALLBACK_THEMES
     const cycleTheme = () => {
         const index = themes.indexOf(theme)
-        applyTheme(themes[(index + 1) % themes.length], true)
+        const next = themes[(index + 1) % themes.length]
+        // The full app cross-fades into the new theme where the browser can (View Transitions)
+        // rather than every surface snapping at once. Only the full app: a transition snapshots the
+        // whole document, so an embedded widget would fade its host's page too.
+        const startViewTransition = (
+            document as Document & { startViewTransition?: (update: () => void) => unknown }
+        ).startViewTransition
+        if (variant === 'full' && startViewTransition && !prefersReducedMotion())
+            startViewTransition.call(document, () => flushSync(() => applyTheme(next, true)))
+        else applyTheme(next, true)
     }
 
     // The server decides the UI shell: welcome copy, starters, themes, enabled plugins.
@@ -799,13 +811,15 @@ function Chat({
     // full variant on a narrow window used to match neither, and had no way to reach its
     // conversations at all.
     const historyAsPanel = compact || !wideEnoughForRail
-    // The rail is mounted (not merely visible) under exactly these conditions; the header's
-    // brand, compose button and overflow menu all key off the same fact.
-    const railOpen = showHistory && !historyAsPanel
-    // The header's centre slot exists only where the full header has room for it: never in the
-    // compact (embedded) header, and not on a phone-width full app.
+    // Wherever it fits, the rail is mounted: expanded it holds the conversations, collapsed it is
+    // an icon strip (ADR 0230). The header's brand, compose button and overflow menu all key off
+    // whether it is mounted; only the conversation list and the labels key off whether it is open.
+    const railMounted = !historyAsPanel
+    const railExpanded = railMounted && showHistory
+    // The header's centre slot exists only where the full header has room for it and no rail
+    // carries the search instead: never in the compact (embedded) header, nor on a phone-width app.
     const wideEnoughForHeaderCenter = useMediaQuery(HEADER_CENTER_MIN_WIDTH)
-    const headerCenterMounted = showHeader && !compact && wideEnoughForHeaderCenter
+    const headerCenterMounted = showHeader && !compact && !railMounted && wideEnoughForHeaderCenter
     const {
         width: railWidth,
         resizing: railResizing,
@@ -838,6 +852,7 @@ function Chat({
     // once it mounts — a portal into a null target renders nothing.
     const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null)
     const [headerCenterSlot, setHeaderCenterSlot] = useState<HTMLElement | null>(null)
+    const [navigationSlot, setNavigationSlot] = useState<HTMLElement | null>(null)
     const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null)
     const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null)
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
@@ -1012,6 +1027,7 @@ function Chat({
             slots: {
                 headerActions: headerSlot,
                 headerCenter: headerCenterSlot,
+                navigation: navigationSlot,
                 sidebar: sidebarSlot,
                 menu: menuSlot,
                 composerAbove: composerSlot,
@@ -1043,6 +1059,7 @@ function Chat({
             openedConversation,
             headerSlot,
             headerCenterSlot,
+            navigationSlot,
             sidebarSlot,
             menuSlot,
             composerSlot,
@@ -1102,6 +1119,16 @@ function Chat({
             return
         }
     }, [apiUrl, endSelection, handleSessionChange, shell])
+    // Who the account row names; reported by the sign-in gate, so only the auth-gated full variant has one.
+    const [username, setUsername] = useState<string | null>(null)
+    const accountRow = (
+        <AccountRow
+            username={authGate ? username : null}
+            theme={theme}
+            onCycleTheme={onCycleTheme}
+            onSignOut={authGate ? handleSignOut : undefined}
+        />
+    )
 
     // The widget scrolls its own container so it can live inside any box.
     const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -1314,54 +1341,91 @@ function Chat({
                 newConversation={onNewConversation}
             />
             {/* One bar, not two columns: conversations fill it and the workspace entries pin
-                to its foot, so a single toggle governs the whole thing.
+                to its foot, so a single toggle governs the whole thing. Collapsed, it is an icon
+                strip — brand, new conversation, search, the workspace entries, the account —
+                with the conversation list and the labels gone (ADR 0230).
                 Visibility is CSS, not a `hidden` utility — `.agui-rail` sets `display` from
                 unlayered CSS, which outranks Tailwind's layered utilities. */}
-            {railOpen && (
+            {railMounted && (
                 <aside
                     ref={railInertRef}
                     className="agui-rail agui-recede"
                     aria-label="Sidebar"
-                    style={{ width: railWidth }}
+                    data-collapsed={railExpanded ? undefined : ''}
+                    style={railExpanded ? { width: railWidth } : undefined}
                 >
                     {/* The brand lives here while the rail is up (the header names the
-                        conversation instead), with the one primary action under it. */}
+                        conversation instead), with the rail's own collapse control beside it.
+                        Collapsed, the mark itself is the control that opens the rail again. */}
                     <div className="agui-rail-brand">
-                        {logoUrl && <img src={logoUrl} alt="" className="agui-rail-logo" />}
-                        <div className="agui-rail-brand-text">
-                            <span className="agui-rail-title">{title}</span>
-                            {subtitle && <span className="agui-rail-subtitle">{subtitle}</span>}
-                        </div>
+                        {railExpanded ? (
+                            <>
+                                {logoUrl && <img src={logoUrl} alt="" className="agui-rail-logo" />}
+                                <div className="agui-rail-brand-text">
+                                    <span className="agui-rail-title">{title}</span>
+                                    {subtitle && <span className="agui-rail-subtitle">{subtitle}</span>}
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={onToggleHistory}
+                                    aria-expanded
+                                    aria-label="Collapse sidebar"
+                                    title="Collapse sidebar"
+                                    className="agui-button agui-rail-toggle"
+                                    data-variant="light"
+                                    data-icon-only
+                                >
+                                    <Icon name="panel-left" />
+                                </button>
+                            </>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={onToggleHistory}
+                                aria-expanded={false}
+                                aria-label="Expand sidebar"
+                                title="Expand sidebar"
+                                className="agui-rail-expand"
+                            >
+                                {logoUrl && <img src={logoUrl} alt="" className="agui-rail-logo" />}
+                                <Icon name="panel-left" />
+                            </button>
+                        )}
                     </div>
                     <button
                         type="button"
                         onClick={onNewConversation}
                         aria-label="New chat"
+                        title="New conversation"
                         className="agui-button agui-rail-new"
                         data-variant="solid"
                     >
                         <Icon name="plus" />
-                        New conversation
+                        <span className="agui-rail-label">New conversation</span>
                     </button>
+                    {/* A navigation control under the primary action (the search trigger). */}
+                    <div ref={setNavigationSlot} data-chat-slot="navigation" className="agui-rail-nav" />
                     <div className="agui-rail-main">
-                        <ConversationSidebar
-                            client={historyClient}
-                            activeId={threadId}
-                            refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}:${listNonce}`}
-                            busyIds={liveConversationIds}
-                            onSelect={onOpenConversation}
-                            // The rail carries the one "New conversation" button above the list;
-                            // the sidebar's own "+ New" would be a second, whatever the theme.
-                            onDeleted={handleDeleted}
-                            onRenamed={noopOnRenamed}
-                            onShare={onShare}
-                            describeDependents={pluginRenderers?.describeDependents}
-                            Title={pluginRenderers?.conversationTitle}
-                        />
+                        {railExpanded && (
+                            <ConversationSidebar
+                                client={historyClient}
+                                activeId={threadId}
+                                refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}:${listNonce}`}
+                                busyIds={liveConversationIds}
+                                onSelect={onOpenConversation}
+                                // The rail carries the one "New conversation" button above the list;
+                                // the sidebar's own "+ New" would be a second, whatever the theme.
+                                onDeleted={handleDeleted}
+                                onRenamed={noopOnRenamed}
+                                onShare={onShare}
+                                describeDependents={pluginRenderers?.describeDependents}
+                                Title={pluginRenderers?.conversationTitle}
+                            />
+                        )}
                     </div>
                     {/* The workspace list (ADR 0142): the plugins' entries first, then the
-                        widget's own. The header's overflow menu mirrors it while the rail is
-                        down. */}
+                        widget's own. The header's overflow menu mirrors it where there is no
+                        rail. */}
                     <div className="agui-rail-foot">
                         <div className="agui-rail-workspace">
                             <p className="agui-eyebrow agui-rail-foot-title">Workspace</p>
@@ -1369,20 +1433,23 @@ function Chat({
                             <WorkspacePlaceholders />
                         </div>
                     </div>
+                    {accountRow}
                     {/* The seam itself is the control: drag it, or focus it and use the arrow
                         keys / Home / End. Double-click restores the default width. */}
-                    <div
-                        className="agui-rail-handle"
-                        role="separator"
-                        aria-orientation="vertical"
-                        aria-label="Resize sidebar"
-                        aria-valuenow={railWidth}
-                        aria-valuemin={RAIL_MIN_PX}
-                        aria-valuemax={RAIL_MAX_PX}
-                        tabIndex={0}
-                        data-resizing={railResizing || undefined}
-                        {...railHandleProps}
-                    />
+                    {railExpanded && (
+                        <div
+                            className="agui-rail-handle"
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label="Resize sidebar"
+                            aria-valuenow={railWidth}
+                            aria-valuemin={RAIL_MIN_PX}
+                            aria-valuemax={RAIL_MAX_PX}
+                            tabIndex={0}
+                            data-resizing={railResizing || undefined}
+                            {...railHandleProps}
+                        />
+                    )}
                 </aside>
             )}
 
@@ -1393,7 +1460,7 @@ function Chat({
                         title={headerTitle}
                         subtitle={headerSubtitle}
                         compact={compact}
-                        brandInRail={railOpen}
+                        brandInRail={railMounted}
                         conversationTitle={headerConversationTitle}
                         viewOnly={readOnly}
                         threadId={threadId}
@@ -1402,7 +1469,7 @@ function Chat({
                         // The rail carries "New conversation" while it is up; the header's
                         // compose button is for every other layout.
                         onNewConversation={
-                            railOpen
+                            railMounted
                                 ? undefined
                                 : () => {
                                       onNewConversation()
@@ -1413,18 +1480,14 @@ function Chat({
                                   }
                         }
                         historyOpen={showHistory}
-                        // Always offered now: wide, it opens the rail beside the conversation;
-                        // narrow, the panel in place of it. It used to be withheld wherever the rail
-                        // did not fit, which left a narrow full-variant window with no route to its
-                        // conversations at all.
-                        onToggleHistory={onToggleHistory}
-                        theme={theme}
-                        onCycleTheme={onCycleTheme}
+                        // Where there is no rail: the panel in place of the conversation. With a
+                        // rail, its own brand block carries the toggle (ADR 0230).
+                        onToggleHistory={railMounted ? undefined : onToggleHistory}
                         onClose={onClose}
-                        onSignOut={authGate ? handleSignOut : undefined}
                         actionsSlotRef={setHeaderSlot}
                         centerSlotRef={headerCenterMounted ? setHeaderCenterSlot : undefined}
-                        menuSlotRef={railOpen ? undefined : setMenuSlot}
+                        menuSlotRef={railMounted ? undefined : setMenuSlot}
+                        menuFoot={accountRow}
                     />
                 )}
 
@@ -1645,6 +1708,7 @@ function Chat({
                         authProviders={uiConfig.authProviders}
                         onSessionChange={handleSessionChange}
                         onIdentity={onIdentity}
+                        onUsername={setUsername}
                     >
                         {content}
                     </SignInGate>

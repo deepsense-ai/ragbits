@@ -4,8 +4,8 @@
  * Before this, the widget rendered its history `<aside>` and then a slot next to it into which a
  * plugin portalled a second `<aside>` — with both open the app showed two 16rem bordered columns
  * side by side. What's guarded here is that there is exactly one, that the conversation list and
- * the plugin section land in their respective halves of it, and that the whole thing lives or dies
- * by the single header toggle.
+ * the plugin section land in their respective halves of it, and that one toggle at the rail's head
+ * collapses the whole thing to an icon strip (ADR 0230).
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createPortal } from 'react-dom'
@@ -54,7 +54,19 @@ function stubFetch() {
 }
 
 /** jsdom ships no `matchMedia`; the widget reads it to decide whether the rail fits. */
-function stubViewport(wide: boolean) {
+function stubViewport(wide: boolean | 'medium') {
+    // `medium`: wide enough for the header's centre slot (640px), too narrow for the rail (1024px).
+    if (wide === 'medium') {
+        vi.stubGlobal(
+            'matchMedia',
+            vi.fn((query: string) => ({
+                matches: !query.includes('1024px'),
+                addEventListener: () => {},
+                removeEventListener: () => {},
+            }))
+        )
+        return
+    }
     vi.stubGlobal(
         'matchMedia',
         vi.fn(() => ({
@@ -122,16 +134,31 @@ describe('sidebar rail', () => {
         )
     })
 
-    it('takes the plugin section with it when the bar is closed', async () => {
-        renderWidget()
-        await screen.findByText('a plugin section')
+    it('collapses to an icon strip that keeps the workspace and drops the conversations', async () => {
+        const { container } = renderWidget()
+        await screen.findByText('Tokyo trip')
 
-        // One toggle governs the whole bar; the plugin no longer has a second one of its own.
-        screen.getByRole('button', { name: 'Toggle sidebar' }).click()
-
-        await waitFor(() =>
-            expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
+        // The toggle lives at the rail's head now, not in the header.
+        expect(container.querySelector('.agui-header')).not.toContainElement(
+            screen.getByRole('button', { name: 'Collapse sidebar' })
         )
+        fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+
+        await waitFor(() => expect(screen.queryByText('Tokyo trip')).not.toBeInTheDocument())
+        expect(container.querySelector('.agui-rail')).toHaveAttribute('data-collapsed')
+        expect(screen.getByText('a plugin section')).toBeInTheDocument()
+        expect(localStorage.getItem(SIDEBAR_PREF_KEY)).toBe('0')
+
+        fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+        expect(await screen.findByText('Tokyo trip')).toBeInTheDocument()
+        expect(container.querySelector('.agui-rail')).not.toHaveAttribute('data-collapsed')
+    })
+
+    it('starts collapsed when no preference is stored', async () => {
+        localStorage.clear()
+        const { container } = renderWidget()
+        await screen.findByText('a plugin section')
+        expect(container.querySelector('.agui-rail')).toHaveAttribute('data-collapsed')
         expect(screen.queryByText('Tokyo trip')).not.toBeInTheDocument()
     })
 
@@ -196,13 +223,23 @@ describe('sidebar rail', () => {
         expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
     })
     describe('the three homes (ADR 0142)', () => {
-        it('keeps the session chrome — theme, sign-out — in the header, never in the rail foot', async () => {
+        it("keeps the session chrome in the account row at the rail's foot, out of the header (ADR 0230)", async () => {
             const { container } = renderWidget()
             await screen.findByText('a plugin section')
 
             const theme = screen.getByRole('button', { name: /cycle theme/i })
-            expect(container.querySelector('.agui-header')).toContainElement(theme)
+            expect(container.querySelector('.agui-rail .agui-account')).toContainElement(theme)
+            expect(container.querySelector('.agui-header')).not.toContainElement(theme)
+            // A row of its own, not an entry among the workspace list's.
             expect(container.querySelector('.agui-rail-foot')).not.toContainElement(theme)
+        })
+
+        it('moves the account row into the overflow menu where there is no rail', async () => {
+            stubViewport(false)
+            const { container } = renderWidget()
+            await screen.findByTestId('placeholder-scheduled-tasks')
+            const theme = screen.getByRole('button', { name: /cycle theme/i })
+            expect(container.querySelector('.agui-menu-panel')).toContainElement(theme)
         })
 
         it("lists the widget's own workspace entries after the plugins' in the rail foot", async () => {
@@ -232,14 +269,24 @@ describe('sidebar rail', () => {
         const centrePlugin: ChatPlugin = {
             name: 'centre-probe',
             Ui: ({ ctx }) =>
-                ctx.slots.headerCenter
-                    ? createPortal(<button type="button">centre trigger</button>, ctx.slots.headerCenter)
+                (ctx.slots.navigation ?? ctx.slots.headerCenter)
+                    ? createPortal(<button type="button">centre trigger</button>, (ctx.slots.navigation ?? ctx.slots.headerCenter)!)
                     : ctx.slots.sidebar ?? ctx.slots.menu
                       ? createPortal(<p>workspace fallback</p>, (ctx.slots.sidebar ?? ctx.slots.menu)!)
                       : null,
         }
 
+        it("gives way to the rail's navigation slot where the rail is up", async () => {
+            const { container } = render(
+                <ChatWidget url={AGUI_URL} token="embed-token" variant="full" plugins={[centrePlugin]} />
+            )
+            const trigger = await screen.findByText('centre trigger')
+            expect(container.querySelector('.agui-rail [data-chat-slot="navigation"]')).toContainElement(trigger)
+            expect(container.querySelector('[data-chat-slot="header-center"]')).toBeNull()
+        })
+
         it('sits between the title and the action cluster of the full header', async () => {
+            stubViewport('medium')
             const { container } = render(
                 <ChatWidget url={AGUI_URL} token="embed-token" variant="full" plugins={[centrePlugin]} />
             )

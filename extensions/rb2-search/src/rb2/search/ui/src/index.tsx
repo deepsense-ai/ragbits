@@ -82,14 +82,15 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
     }, [open, history, listConversations, store, ctx.onAuthError])
 
     if (!config) return null
-    // The trigger lives in the header's centre while the widget mounts that slot (the full
-    // variant, ≥640px). Where it does not — the embedded header, a phone — the entry falls back
-    // to the workspace list, so search is reachable at every width without two ways in at once.
-    const headerCenter = ctx.slots.headerCenter
+    // The trigger lives at the rail's head while the rail is up (ADR 0230), else in the header's
+    // centre (the full variant, ≥640px). Where neither is — the embedded header, a phone — the
+    // entry falls back to the workspace list, so search is reachable at every width without two
+    // ways in at once.
+    const trigger = ctx.slots.navigation ?? ctx.slots.headerCenter
     return (
         <>
-            {headerCenter ? (
-                createPortal(<SearchTrigger onOpen={() => setOpen(true)} />, headerCenter)
+            {trigger ? (
+                createPortal(<SearchTrigger onOpen={() => setOpen(true)} />, trigger)
             ) : (
                 <WorkspacePortal ctx={ctx}>
                     <WorkspaceItem
@@ -140,10 +141,10 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
             className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-line bg-surface px-3 text-left text-sm text-ink-muted transition-colors hover:border-ink-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
             <Icon name="search" />
-            <span className="min-w-0 flex-1 truncate">Search</span>
+            <span className="agui-rail-label min-w-0 flex-1 truncate">Search</span>
             <kbd
                 aria-hidden
-                className="hidden shrink-0 rounded border border-line px-1.5 font-mono text-[10px] leading-4 text-ink-faint md:inline"
+                className="agui-rail-label hidden shrink-0 rounded border border-line px-1.5 font-mono text-[10px] leading-4 text-ink-faint md:inline"
             >
                 {shortcutLabel()}
             </kbd>

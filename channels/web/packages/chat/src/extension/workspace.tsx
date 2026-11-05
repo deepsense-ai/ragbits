@@ -62,13 +62,22 @@ export function WorkspaceItem({ icon, label, badge, disabled, href, testId, onPr
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
+                title={label}
                 data-testid={testId}
             >
                 {content}
             </a>
         )
     return (
-        <button type="button" className="agui-workspace-item" data-testid={testId} disabled={disabled} onClick={onPress}>
+        <button
+            type="button"
+            className="agui-workspace-item"
+            // The rail's icon strip shows the icon alone; the label stays one hover away.
+            title={label}
+            data-testid={testId}
+            disabled={disabled}
+            onClick={onPress}
+        >
             {content}
         </button>
     )

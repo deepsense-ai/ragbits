@@ -5,13 +5,9 @@ import { HeaderPlaceholders, WorkspacePlaceholders } from './Placeholders'
 import { useDismissableDetails } from './useDismissableDetails'
 import { useInert } from './useInert'
 
-const STATUS: Record<
-    ConversationStatus | 'streaming',
-    { label: string; dot: string }
-> = {
-    idle: { label: 'Ready', dot: 'bg-success' },
-    running: { label: 'Streaming', dot: 'animate-tick bg-accent' },
-    streaming: { label: 'Streaming', dot: 'animate-tick bg-accent' },
+/** The states worth a word in the header. Ready and streaming say nothing the transcript does not
+ *  already show, so the header stays quiet for them. */
+const STATUS: Partial<Record<ConversationStatus, { label: string; dot: string }>> = {
     'awaiting-confirmation': {
         label: 'Waiting for you',
         dot: 'bg-cat-tool',
@@ -32,13 +28,11 @@ export function Header({
     onNewConversation,
     historyOpen,
     onToggleHistory,
-    theme,
-    onCycleTheme,
     onClose,
-    onSignOut,
     actionsSlotRef,
     centerSlotRef,
     menuSlotRef,
+    menuFoot,
     recede,
 }: {
     title?: string
@@ -54,16 +48,13 @@ export function Header({
     threadId: string | null
     status: ConversationStatus
     streaming: boolean
-    /** Withheld while the rail is open — its "New conversation" button is the one control then. */
+    /** Withheld while the rail is mounted — its "New conversation" button is the one control then. */
     onNewConversation?: () => void
     historyOpen?: boolean
+    /** Withheld while the rail is mounted: the rail carries its own collapse control then. */
     onToggleHistory?: () => void
-    theme?: string
-    onCycleTheme?: () => void
     /** Renders an ✕ button — for hosts that can dismiss the widget (popup). */
     onClose?: () => void
-    /** Renders a "Sign out" button — only passed when the full variant is auth-gated. */
-    onSignOut?: () => void
     /** Target for plugin-contributed header actions (ChatPluginUiContext.slots.headerActions):
      *  active plugins portal their buttons here, inline between the status and the core toggles. */
     actionsSlotRef?: (el: HTMLElement | null) => void
@@ -75,11 +66,14 @@ export function Header({
      *  button opens a popover the workspace plugins land in — the stand-in for the sidebar rail
      *  where the rail does not fit. Withheld (undefined) while the rail is up. */
     menuSlotRef?: (el: HTMLElement | null) => void
+    /** The session's own controls (the account row: who is signed in, theme, sign-out), closing
+     *  the overflow menu — the rail foot's stand-in, so they are reachable without a rail. */
+    menuFoot?: ReactNode
     /** Selecting turns: the header recedes and stops taking input (see `.agui-recede`). */
     recede?: boolean
 }) {
     const inertRef = useInert<HTMLElement>(recede === true)
-    const state = STATUS[streaming ? 'streaming' : status]
+    const state = streaming ? undefined : STATUS[status]
     return (
         <header
             ref={inertRef}
@@ -128,16 +122,18 @@ export function Header({
                 )}
                 {/* Two clusters: the read-only state of the conversation, then the controls.
                     Plugin conversation actions (share, report, files) sit inline between them, so
-                    the row reads as one toolbar; the widget's own session chrome — theme, sign-out —
-                    closes the row (ADR 0142). */}
+                    the row reads as one toolbar. The session's own controls — theme, sign-out — live in
+                    the account row (the rail foot, or this row's overflow menu). */}
                 <div className="agui-header-actions-cluster flex flex-1 basis-0 shrink-0 items-center justify-end gap-1">
-                    <span className="agui-status mr-1 flex items-center gap-1.5 text-xs text-ink-muted">
-                        <span
-                            aria-hidden
-                            className={`size-1.5 rounded-full ${state.dot}`}
-                        />
-                        {state.label}
-                    </span>
+                    {state && (
+                        <span className="agui-status mr-1 flex items-center gap-1.5 text-xs text-ink-muted">
+                            <span
+                                aria-hidden
+                                className={`size-1.5 rounded-full ${state.dot}`}
+                            />
+                            {state.label}
+                        </span>
+                    )}
                     <div
                         ref={actionsSlotRef}
                         className="agui-header-actions flex items-center gap-1"
@@ -162,23 +158,7 @@ export function Header({
                             <Icon name="panel-left" />
                         </button>
                     )}
-                    {onCycleTheme && (
-                        <button
-                            type="button"
-                            onClick={onCycleTheme}
-                            aria-label={`Cycle theme (current: ${theme})`}
-                            // The cycle runs through however many themes the server offers, so the
-                            // glyph names the control rather than the next state — a sun/moon pair
-                            // would promise a binary toggle this isn't.
-                            title={`Theme: ${theme}`}
-                            className="agui-button"
-                            data-variant="light"
-                            data-icon-only
-                        >
-                            <Icon name="contrast" />
-                        </button>
-                    )}
-                    {menuSlotRef && <OverflowMenu slotRef={menuSlotRef} />}
+                    {menuSlotRef && <OverflowMenu slotRef={menuSlotRef} foot={menuFoot} />}
                     {onNewConversation && (
                         <button
                             type="button"
@@ -190,19 +170,6 @@ export function Header({
                             data-icon-only
                         >
                             <Icon name="compose" />
-                        </button>
-                    )}
-                    {onSignOut && (
-                        <button
-                            type="button"
-                            onClick={onSignOut}
-                            aria-label="Sign out"
-                            title="Sign out"
-                            className="agui-button"
-                            data-variant="light"
-                            data-icon-only
-                        >
-                            <Icon name="log-out" />
                         </button>
                     )}
                     {onClose && (
@@ -231,7 +198,13 @@ export function Header({
  * fetches) across open/close — only visibility changes. The panel is the rail foot's stand-in,
  * so it holds the same list: the plugins' workspace slot, then the widget's own entries.
  */
-function OverflowMenu({ slotRef }: { slotRef: (el: HTMLElement | null) => void }) {
+function OverflowMenu({
+    slotRef,
+    foot,
+}: {
+    slotRef: (el: HTMLElement | null) => void
+    foot?: ReactNode
+}) {
     const ref = useRef<HTMLDetailsElement>(null)
     useDismissableDetails(ref)
     return (
@@ -248,6 +221,7 @@ function OverflowMenu({ slotRef }: { slotRef: (el: HTMLElement | null) => void }
             <div className="agui-menu-panel absolute right-0 z-30 mt-2 flex max-h-[70dvh] w-64 flex-col items-stretch gap-0.5 overflow-y-auto rounded-agui-lg border border-line bg-paper p-1.5 shadow-lg">
                 <div ref={slotRef} className="agui-menu-slot" />
                 <WorkspacePlaceholders />
+                {foot}
             </div>
         </details>
     )

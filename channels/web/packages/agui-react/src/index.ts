@@ -1,4 +1,5 @@
 export * from './hooks'
+export { prefersReducedMotion } from './useSmoothText'
 export * from './category'
 export * from './feedback'
 export * from './messageActions'

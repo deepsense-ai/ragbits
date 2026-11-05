@@ -99,6 +99,25 @@ describe('UserBlock text', () => {
     })
 })
 
+describe('UserBlock sets a leading slash command apart', () => {
+    const say = (text: string) => render(<UserBlock item={{ kind: 'user', key: 'k', id: 'm1', text }} />)
+
+    it.each([
+        ['/plan a launch', '/plan'],
+        ['/schedule', '/schedule'],
+        ['/skill:weekly-report for team A', '/skill:weekly-report'],
+    ])('shows %s with %s as a chip', (text, command) => {
+        const { container } = say(text)
+        expect(container.querySelector('.agui-user-command')).toHaveTextContent(command)
+        expect(container.querySelector('.agui-user-text')).toHaveTextContent(text)
+    })
+
+    it.each(['see /plan later', '/ alone', '/usr/bin is a path', 'plain words'])('leaves %s as prose', (text) => {
+        const { container } = say(text)
+        expect(container.querySelector('.agui-user-command')).toBeNull()
+    })
+})
+
 describe('ReasoningBlock renders its summary as markdown', () => {
     const summary = '**Checking divisibility**\n\n- try `2`\n- try 3'
 

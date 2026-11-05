@@ -59,6 +59,32 @@ function Eyebrow({ text, category }: { text: string; category: string }) {
 
 // ---------------------------------------------------------------------------
 
+/** A message that opens with a slash command (`/plan …`, a skill): the command, and the rest. The
+ *  composer only offers commands at the start of a message, so only a leading token counts. */
+const LEADING_SLASH_COMMAND = /^(\/[A-Za-z][\w:-]*)(?=\s|$)/
+
+export function leadingSlashCommand(text: string): { command: string; rest: string } | null {
+    const match = LEADING_SLASH_COMMAND.exec(text)
+    return match ? { command: match[1], rest: text.slice(match[1].length) } : null
+}
+
+/** A slash command as the user typed it, set apart from the words around it. */
+export function SlashCommandChip({ command }: { command: string }) {
+    return <span className="agui-user-command">{command}</span>
+}
+
+/** A user message's words, with a leading slash command shown as a chip. */
+export function UserText({ text }: { text: string }) {
+    const parts = leadingSlashCommand(text)
+    if (!parts) return <>{text}</>
+    return (
+        <>
+            <SlashCommandChip command={parts.command} />
+            {parts.rest}
+        </>
+    )
+}
+
 /** `children`, when given, is how the text reads — a host renderer's markup over `item.text`
  *  (HostApp shows its redaction placeholders as chips); the bubble around it stays this one. */
 export function UserBlock({ item, children }: { item: UserItem; children?: ReactNode }) {
@@ -75,7 +101,7 @@ export function UserBlock({ item, children }: { item: UserItem; children?: React
                     <span aria-hidden className="agui-user-marker">
                         ❯
                     </span>
-                    {children ?? item.text}
+                    {children ?? <UserText text={item.text} />}
                 </p>
             )}
             {item.attachments && item.attachments.length > 0 && (

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { PointerEvent, ReactNode } from 'react'
 import { SCENARIOS } from '@ragbits/agui/fixtures'
 import { Icon } from '@ragbits/agui-react'
 
@@ -64,6 +64,8 @@ export function EmptyState({
                 whole sentence at reading size. Follow-up suggestions stay chips (FollowupChips)
                 because they sit in the footer's one line. */}
             <div
+                // Where the pointer is over a card, for the theme's edge light (`--agui-pointer-x/y`).
+                onPointerMove={followPointer}
                 className={`agui-starters grid gap-3 ${
                     compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
                 }`}
@@ -82,4 +84,14 @@ export function EmptyState({
             </div>
         </div>
     )
+}
+
+/** Hands the card under a mouse pointer its position, as custom properties a theme may light it by. */
+function followPointer(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'mouse') return
+    const card = (event.target as Element).closest<HTMLElement>('.agui-starter')
+    if (!card) return
+    const box = card.getBoundingClientRect()
+    card.style.setProperty('--agui-pointer-x', `${event.clientX - box.left}px`)
+    card.style.setProperty('--agui-pointer-y', `${event.clientY - box.top}px`)
 }

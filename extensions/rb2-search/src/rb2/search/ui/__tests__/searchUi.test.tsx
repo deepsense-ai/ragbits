@@ -51,6 +51,15 @@ describe('search plugin placement', () => {
         expect(screen.getByTestId('conversation-search')).toBeInTheDocument()
     })
 
+    it("prefers the rail's navigation slot over the header centre", () => {
+        const navigation = document.createElement('div')
+        const headerCenter = document.createElement('div')
+        document.body.append(navigation, headerCenter)
+        render(<Ui ctx={ctxWith({ navigation, headerCenter })} />)
+        expect(navigation).toContainElement(screen.getByTestId('search-trigger'))
+        expect(headerCenter).toBeEmptyDOMElement()
+    })
+
     it('falls back to a workspace entry in the rail, then the menu, without a centre slot', () => {
         const menu = document.createElement('div')
         document.body.append(menu)

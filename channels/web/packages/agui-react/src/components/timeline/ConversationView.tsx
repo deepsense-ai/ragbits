@@ -132,7 +132,7 @@ function PendingRow({ phase, waitingReason }: { phase: TurnPhase; waitingReason?
                         <span />
                         <span />
                     </span>
-                    {label}
+                    <span className="agui-pending-label">{label}</span>
                 </p>
             </div>
         </li>
@@ -654,7 +654,14 @@ export function ConversationView({
     let turnId: string | undefined
     let turnSelectable = false
     return (
-        <ol className="agui-timeline" onClick={pickTurn} onMouseDown={keepShiftForRange}>
+        // `data-busy` marks a turn in flight: the message that started it is the last user row, which
+        // the stylesheet lets rise into place — a transcript opened at rest does not move.
+        <ol
+            className="agui-timeline"
+            data-busy={busy || undefined}
+            onClick={pickTurn}
+            onMouseDown={keepShiftForRange}
+        >
             {shown.map((segment) => {
                 if (segment.kind === 'item') {
                     if (segment.item.kind === 'user') {

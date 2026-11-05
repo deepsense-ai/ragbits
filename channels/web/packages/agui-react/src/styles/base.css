@@ -59,6 +59,19 @@
        tune together (a theme that wants sharp corners drops all three). */
     --agui-radius-lg: 8px;
 
+    /* Motion: the easings and durations every widget transition draws from, so a theme tunes the
+       feel in one place. `out` settles, `spring` overshoots a touch (a pop, a press). */
+    --agui-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --agui-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+    --agui-duration-fast: 160ms;
+    --agui-duration-base: 240ms;
+    --agui-duration-slow: 420ms;
+
+    /* A rail row's height (New conversation, the navigation control), and the rail's width
+       collapsed to its icon strip. */
+    --agui-control-height: 2.25rem;
+    --agui-rail-collapsed-width: 3.75rem;
+
     /* The fill behind a user turn in a theme that draws it as a bubble (both shipped themes
        do). Public, so a host retints it — and a host that retints it must do so in BOTH halves:
        a light-only override outlives the `.dark` switch and leaves white ink on a pale fill. */
@@ -171,6 +184,24 @@
     grid-row: 1;
 }
 /* The turn hugs its avatar: right-aligned and capped, whether or not the theme draws a bubble. */
+/* A slash command opening a user message (`/plan`, a skill): a chip in the accent, so the turn
+   reads as a command rather than prose. Built from the accent tokens, so each theme's light and
+   dark halves give it their own pair — a soft tint with the accent's ink, outlined so it holds on
+   the bubble's fill either way. */
+.agui-user-command {
+    display: inline-block;
+    margin-right: 0.125rem;
+    padding: 0 0.375rem;
+    border: 1px solid color-mix(in srgb, var(--agui-accent) 30%, transparent);
+    border-radius: var(--agui-radius);
+    background: var(--agui-accent-soft);
+    color: var(--agui-accent);
+    font-family: var(--agui-font-mono);
+    font-size: 0.9em;
+    font-weight: 500;
+    line-height: 1.5;
+    vertical-align: baseline;
+}
 .agui-row-user .agui-user {
     margin-left: auto;
     width: fit-content;
@@ -580,8 +611,7 @@
     .agui-tick-live,
     .agui-spine-icon-live,
     .agui-chips,
-    .agui-pending-dots > span,
-    .agui-tool[data-live] .agui-tool-name {
+    .agui-pending-dots > span {
         animation: none !important;
     }
 }
@@ -1029,10 +1059,6 @@
     font-size: 14px;
     font-weight: 500;
     color: var(--agui-ink-muted);
-}
-.agui-tool[data-live] .agui-tool-name,
-.agui-tool[data-live] .agui-tool-label {
-    animation: agui-tick 1.6s ease-in-out infinite;
 }
 .agui-tool-phase {
     font-size: 0.75rem;
@@ -1852,7 +1878,8 @@ summary.agui-tools-call-head {
 }
 .agui-context-compact {
     border: 1px solid var(--agui-line);
-    border-radius: 9999px;
+    /* The corners of every other button in the widget, not a pill. */
+    border-radius: var(--agui-radius);
     background: var(--agui-surface);
     padding: 0 0.5rem;
     font: inherit;
@@ -2007,6 +2034,245 @@ summary.agui-tools-call-head {
 /* The overflow menu is the rail foot's stand-in, so its rows keep the same inset. */
 .agui-menu-panel {
     --agui-rail-inset: 0.5rem;
+}
+
+/* ---------------------------------------------------------------------------
+ * The rail's head and foot (ADR 0230): its collapse control, the navigation slot under
+ * "New conversation", and the account row that closes the column (or the overflow menu).
+ * ------------------------------------------------------------------------- */
+
+.agui-rail-toggle {
+    margin-left: auto;
+    flex-shrink: 0;
+}
+.agui-rail-nav {
+    display: flex;
+    flex-direction: column;
+    margin: 0 var(--agui-rail-gutter) 0.5rem;
+}
+.agui-rail-nav:empty {
+    display: none;
+}
+/* What lands here lines up with New conversation above it: the same height and corners. */
+.agui-rail-nav > * {
+    height: var(--agui-control-height);
+    border-radius: var(--agui-radius);
+}
+/* Collapsed, the mark is the control that opens the rail: the logo, turning into the panel
+   glyph while pointed at or focused (the glyph alone where there is no logo). */
+.agui-rail-expand {
+    display: inline-grid;
+    place-items: center;
+    width: var(--agui-control-height);
+    height: var(--agui-control-height);
+    margin: 0 auto;
+    padding: 0;
+    border: none;
+    border-radius: var(--agui-radius-lg);
+    background: none;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-rail-expand > * {
+    grid-area: 1 / 1;
+}
+.agui-rail-expand > .agui-icon {
+    font-size: 18px;
+}
+.agui-rail-expand:has(.agui-rail-logo) > .agui-icon,
+.agui-rail-expand:hover > .agui-rail-logo,
+.agui-rail-expand:focus-visible > .agui-rail-logo {
+    opacity: 0;
+}
+.agui-rail-expand:hover > .agui-icon,
+.agui-rail-expand:focus-visible > .agui-icon {
+    opacity: 1;
+}
+.agui-rail-expand:hover {
+    background: var(--agui-surface);
+    color: var(--agui-ink);
+}
+.agui-rail-expand:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}
+
+/* The account row: who is signed in, then the session's own controls (theme, sign-out). */
+.agui-account {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.25rem;
+    border-top: 1px solid var(--agui-line);
+    padding: 0.625rem var(--agui-rail-gutter, 0.5rem);
+}
+.agui-account-avatar {
+    display: inline-grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+    margin-right: 0.375rem;
+    /* Square-cornered like the rail's buttons and the product mark, not a pill. */
+    border-radius: var(--agui-radius-lg);
+    background: var(--agui-accent-soft);
+    color: var(--agui-accent);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+.agui-account-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--agui-ink-muted);
+}
+/* No name to show: the controls sit at the row's end, as they did in the header. */
+.agui-account:not(:has(.agui-account-name)) {
+    justify-content: flex-end;
+}
+.agui-menu-panel .agui-account {
+    margin-top: 0.375rem;
+    padding: 0.5rem 0.25rem 0.125rem var(--agui-rail-inset);
+}
+.agui-menu-panel .agui-account:first-child {
+    margin-top: 0;
+    border-top: none;
+}
+
+/* Collapsed: an icon strip. The conversation list is not mounted; labels, headings and the
+   brand's words go, and every row centres its icon. The gutter stays, so the full-width rows
+   (New conversation, Search) shrink with the column instead of jumping to a square. */
+.agui-rail[data-collapsed] {
+    width: var(--agui-rail-collapsed-width);
+}
+.agui-rail[data-collapsed] .agui-rail-brand {
+    padding-inline: 0;
+}
+.agui-rail[data-collapsed] .agui-rail-foot-title {
+    display: none;
+}
+/* A control's label leaves the strip visually but stays its accessible name: a label taken out of
+   the page would hand the name to whatever is still shown, such as an entry's count. */
+.agui-rail[data-collapsed] :is(
+        .agui-rail-label,
+        .agui-account-name,
+        .agui-workspace-item > span:not(.agui-workspace-badge)
+    ) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+/* A count stays visible in the strip: a small badge over the icon's corner. */
+.agui-rail[data-collapsed] .agui-workspace-item {
+    position: relative;
+}
+.agui-rail[data-collapsed] .agui-workspace-badge {
+    position: absolute;
+    top: 0.125rem;
+    right: 0.125rem;
+    min-width: 1rem;
+    height: 1rem;
+    padding: 0 0.25rem;
+    border-radius: 9999px;
+    background: var(--agui-accent);
+    color: var(--agui-accent-contrast);
+    font-size: 10px;
+    line-height: 1rem;
+    text-align: center;
+}
+.agui-rail[data-collapsed] .agui-rail-nav > * {
+    justify-content: center;
+    padding: 0;
+}
+.agui-rail[data-collapsed] .agui-rail-main {
+    padding: 0;
+}
+.agui-rail[data-collapsed] .agui-rail-foot {
+    border-top: none;
+    max-height: none;
+}
+.agui-rail[data-collapsed] .agui-workspace-item,
+.agui-rail[data-collapsed] .agui-rail-slot > .agui-button {
+    justify-content: center;
+    padding: 0;
+}
+/* A plain button's label is a bare text node, which only a zero font size can hide. */
+.agui-rail[data-collapsed] .agui-rail-slot > .agui-button {
+    font-size: 0;
+}
+.agui-rail[data-collapsed] .agui-account {
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-inline: 0;
+}
+.agui-rail[data-collapsed] .agui-account-avatar {
+    margin: 0 0 0.25rem;
+}
+
+/* The motion between the two. The column slides to its new width (pushing the conversation, as
+   it does when dragged — but not while it is being dragged), nothing in it wraps on the way, and
+   what expanding brings back — labels, the list, the brand's words — fades in once there is room
+   for it. Collapsing drops them at once, so nothing is seen squeezed. */
+.agui-rail {
+    transition: width var(--agui-duration-base) var(--agui-ease-out);
+}
+.agui-rail:has(.agui-rail-handle[data-resizing]) {
+    transition: none;
+}
+.agui-rail-brand,
+.agui-rail-new,
+.agui-rail-nav > *,
+.agui-workspace-item,
+.agui-account {
+    white-space: nowrap;
+}
+.agui-rail-new,
+.agui-rail-nav > * {
+    overflow: hidden;
+}
+/* The head of the column never gives way to a long conversation list: clipping makes a flex item
+   shrinkable (its automatic minimum size drops to zero), which flattened New conversation. */
+.agui-rail-brand,
+.agui-rail-new,
+.agui-rail-nav {
+    flex-shrink: 0;
+}
+.agui-rail:not([data-collapsed]) :is(
+        .agui-rail-brand-text,
+        .agui-rail-toggle,
+        .agui-rail-label,
+        .agui-rail-foot-title,
+        .agui-account-name,
+        .agui-workspace-item > span,
+        .agui-rail-main > *
+    ) {
+    animation: agui-rail-reveal var(--agui-duration-base) 90ms var(--agui-ease-out) backwards;
+}
+@keyframes agui-rail-reveal {
+    from {
+        opacity: 0;
+        transform: translateX(-4px);
+    }
+}
+/* The collapsed mark's two faces cross-fade rather than swap. */
+.agui-rail-expand > * {
+    transition: opacity var(--agui-duration-fast) var(--agui-ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-rail,
+    .agui-rail-expand > * {
+        transition: none;
+    }
+    .agui-rail:not([data-collapsed]) * {
+        animation: none;
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -3267,5 +3533,162 @@ summary.agui-tools-call-head {
     }
     [data-agui-leaving] {
         display: none;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Motion: the moments a reader sees most get a short, quiet movement — a reply arriving, a
+ * message sent, the agent thinking, a menu opening. Opacity, transform and one short-lived blur
+ * only; all of it off under prefers-reduced-motion.
+ * ------------------------------------------------------------------------- */
+
+/* Thinking: a soft band passes across what the agent is doing, in place of the blink. It is a mask
+   over the label, not a recoloured fill, so the text, emoji and icons keep their own colours. */
+.agui-pending-label,
+.agui-tool[data-live] .agui-tool-name,
+.agui-tool[data-live] .agui-tool-label,
+.agui-tools[data-live] .agui-tools-title {
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 38%, rgb(0 0 0 / 0.35) 50%, #000 62%, #000 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 38%, rgb(0 0 0 / 0.35) 50%, #000 62%, #000 100%);
+    -webkit-mask-size: 250% 100%;
+    mask-size: 250% 100%;
+    animation: agui-sweep 2.2s linear infinite;
+}
+@keyframes agui-sweep {
+    from {
+        -webkit-mask-position: 100% 0;
+        mask-position: 100% 0;
+    }
+    to {
+        -webkit-mask-position: 0 0;
+        mask-position: 0 0;
+    }
+}
+
+/* A reply arriving: the latest run's answer fades in from a soft blur when it first appears. The
+   answer's box, not its paragraphs: streamed markdown re-renders its blocks as it grows, and an
+   animation on them restarts every frame and keeps the text hidden until the stream ends. Scoped to
+   the latest run rather than to the turn being live, so an answer landing as the run finishes is
+   not cut short; opening a conversation fades its latest answer in once. */
+.agui-timeline > .agui-run:last-child .agui-text {
+    animation: agui-chunk-in var(--agui-duration-slow) var(--agui-ease-out) backwards;
+}
+@keyframes agui-chunk-in {
+    from {
+        opacity: 0;
+        filter: blur(3px);
+    }
+}
+
+/* A message sent: it rises from the composer into the thread with a slight settle, and what the
+   agent says first follows a beat later. Only the turn in flight moves (`data-busy`). */
+.agui-timeline[data-busy] > .agui-row-user:nth-last-child(2) .agui-user,
+.agui-timeline[data-busy] > .agui-row-user:last-child .agui-user {
+    transform-origin: 90% 100%;
+    animation: agui-rise-from-composer var(--agui-duration-slow) var(--agui-ease-spring) backwards;
+}
+.agui-timeline[data-busy] .agui-pending {
+    animation: agui-rise var(--agui-duration-slow) var(--agui-ease-out) 280ms backwards;
+}
+@keyframes agui-rise-from-composer {
+    from {
+        opacity: 0;
+        transform: translateY(42px) scale(0.96);
+    }
+}
+.agui-composer button[type='submit']:not(:disabled):active {
+    transform: scale(0.9);
+}
+.agui-composer button[type='submit'] {
+    transition: transform var(--agui-duration-fast) var(--agui-ease-out);
+}
+
+/* Menus open from where they were asked for rather than appearing whole. */
+.agui-menu[open] > .agui-menu-panel {
+    transform-origin: top right;
+    animation: agui-pop-in var(--agui-duration-fast) var(--agui-ease-out);
+}
+
+/* A tool call's details ease open. */
+.agui-tool[open] > :not(summary) {
+    animation: agui-rise var(--agui-duration-base) var(--agui-ease-out);
+}
+
+/* A theme change cross-fades the page (the widget starts a View Transition where it can). */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation-duration: 260ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .agui-pending-label,
+    .agui-tool[data-live] .agui-tool-name,
+    .agui-tool[data-live] .agui-tool-label,
+    .agui-tools[data-live] .agui-tools-title,
+    .agui-timeline > .agui-run:last-child .agui-text,
+    .agui-timeline[data-busy] .agui-user,
+    .agui-timeline[data-busy] .agui-pending,
+    .agui-menu[open] > .agui-menu-panel,
+    .agui-tool[open] > :not(summary) {
+        animation: none;
+    }
+    .agui-composer button[type='submit'] {
+        transition: none;
+    }
+}
+
+/* More of the same, on what arrives while a turn is live — a transcript opened at rest stays still. */
+
+/* What the agent adds to the run in flight (a tool group, a card, its sources) settles into place. */
+.agui-timeline[data-busy] > .agui-run:last-child > .agui-run-steps > li {
+    animation: agui-rise var(--agui-duration-base) var(--agui-ease-out) backwards;
+}
+/* A plan task the run just finished ticks in. */
+.agui-timeline[data-busy] .agui-plan-glyph[data-status='completed'] {
+    animation: agui-pop-in var(--agui-duration-base) var(--agui-ease-spring) backwards;
+}
+
+/* Conversation actions (share, export, usage) arrive with the conversation rather than snapping in. */
+.agui-header-actions > * {
+    animation: agui-scrim-in var(--agui-duration-base) var(--agui-ease-out) backwards;
+}
+/* The scroll-to-latest button pops up where it is needed. */
+.agui-button[data-floating] {
+    animation: agui-pop-in var(--agui-duration-fast) var(--agui-ease-out) backwards;
+}
+/* The conversation list: a new conversation fades into it, and the highlight moves softly. */
+.agui-sidebar-item {
+    transition:
+        background-color var(--agui-duration-fast) var(--agui-ease-out),
+        color var(--agui-duration-fast) var(--agui-ease-out);
+    animation: agui-scrim-in var(--agui-duration-base) var(--agui-ease-out) backwards;
+}
+/* A workspace count (new scheduled-task results) pops in when there is something new. */
+.agui-workspace-badge {
+    animation: agui-pop-in var(--agui-duration-base) var(--agui-ease-spring) backwards;
+}
+/* A thumbs-up or -down gives under the finger. */
+.agui-action .agui-icon,
+.agui-action svg {
+    transition: transform var(--agui-duration-fast) var(--agui-ease-spring);
+}
+.agui-action:not(:disabled):active .agui-icon,
+.agui-action:not(:disabled):active svg {
+    transform: scale(0.82);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .agui-timeline[data-busy] > .agui-run:last-child > .agui-run-steps > li,
+    .agui-timeline[data-busy] .agui-plan-glyph[data-status='completed'],
+    .agui-header-actions > *,
+    .agui-button[data-floating],
+    .agui-workspace-badge,
+    .agui-sidebar-item {
+        animation: none;
+    }
+    .agui-sidebar-item,
+    .agui-action .agui-icon,
+    .agui-action svg {
+        transition: none;
     }
 }

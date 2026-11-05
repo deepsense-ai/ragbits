@@ -16,11 +16,13 @@ interface AuthorizeResponse {
 interface CheckResult {
     status: Status
     userId?: string
+    username?: string
     definitive: boolean
 }
 
 interface UserResponse {
     user_id?: string
+    username?: string
     must_change_password?: boolean
 }
 
@@ -124,6 +126,7 @@ export function SignInGate({
     children,
     onSessionChange,
     onIdentity,
+    onUsername,
 }: {
     apiUrl: string
     /** Defaults to the Google flow: a server that reports sign-in is on but names no types is one
@@ -139,6 +142,8 @@ export function SignInGate({
      *  out, deactivated, a password to change, or a server that names no user). Called after
      *  `onSessionChange`, never on a network failure. */
     onIdentity?: (userId: string | null) => void
+    /** Who to name in the account row: the signed-in username, or null. Same timing as `onIdentity`. */
+    onUsername?: (username: string | null) => void
 }) {
     const [status, setStatus] = useState<Status>('checking')
     const [sessionKey, setSessionKey] = useState(0)
@@ -147,6 +152,8 @@ export function SignInGate({
     latestSessionChange.current = onSessionChange
     const latestIdentity = useRef(onIdentity)
     latestIdentity.current = onIdentity
+    const latestUsername = useRef(onUsername)
+    latestUsername.current = onUsername
     const mounted = useRef(true)
     useEffect(() => {
         mounted.current = true
@@ -160,7 +167,10 @@ export function SignInGate({
             setSessionKey(key => key + 1)
         }
         previous.current = { initialized: true, active, userId: result.userId }
-        if (result.definitive) latestIdentity.current?.(active ? result.userId ?? null : null)
+        if (result.definitive) {
+            latestIdentity.current?.(active ? result.userId ?? null : null)
+            latestUsername.current?.(active ? result.username ?? null : null)
+        }
         setStatus(result.status)
     }, [])
 
@@ -178,6 +188,7 @@ export function SignInGate({
             return {
                 status: user.must_change_password === true ? 'must-change-password' : 'signed-in',
                 userId: typeof user.user_id === 'string' ? user.user_id : undefined,
+                username: typeof user.username === 'string' ? user.username : undefined,
                 definitive: true,
             }
         } catch {

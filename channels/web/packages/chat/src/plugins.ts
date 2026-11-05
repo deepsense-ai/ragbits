@@ -121,26 +121,35 @@ export interface ChatPluginUiContext {
      * replaced. A feature's view opens over the conversation through `ShellSurface`.
      *
      * Each is null while the slot isn't mounted, and a portal into null renders nothing. That is
-     * the ordinary state for `sidebar`: the rail only exists in the full variant, at ≥1024px, and
-     * while the user has it open — so mounting into it is also what scopes a plugin's fetches to
-     * "the user can actually see this".
+     * the ordinary state for `sidebar`: the rail only exists in the full variant, at ≥1024px — so
+     * mounting into it is also what scopes a plugin's fetches to "the user can actually see this".
+     * While the rail is collapsed to its icon strip the slot stays mounted and its entries show
+     * their icons only (ADR 0230), so an entry should keep its icon meaningful on its own.
      */
     slots: {
         headerActions: HTMLElement | null
         /**
          * The centre of the widget header, between the brand/title and the action cluster —
          * for ONE compact, top-of-screen control such as the search plugin's trigger. Mounted
-         * only in the full variant's header at ≥640px (never in the compact embedded header),
-         * so a plugin renders into it when non-null and otherwise falls back to a workspace
-         * entry (`sidebar ?? menu`) to stay reachable at every width. Keep what you render
+         * only in the full variant's header at ≥640px while no rail is (never in the compact
+         * embedded header): where the rail is up, `navigation` takes this role. A plugin renders
+         * into `navigation ?? headerCenter` and otherwise falls back to a workspace entry
+         * (`sidebar ?? menu`) to stay reachable at every width. Keep what you render
          * short and single-line: the slot is capped at 28rem and centred, and the header's
          * own actions sit right of it.
          */
         headerCenter: HTMLElement | null
+        /**
+         * The rail's head, under "New conversation" — for ONE navigation control such as the
+         * search trigger (ADR 0230). Mounted with the rail (full variant, ≥1024px), expanded or
+         * collapsed; collapsed it is an icon strip, so what is portalled here should read as its
+         * icon when `.agui-rail[data-collapsed]` hides `.agui-rail-label`.
+         */
+        navigation?: HTMLElement | null
         sidebar: HTMLElement | null
         /**
          * The header's overflow menu — mounted only while the sidebar rail is NOT (narrow
-         * viewports, the embedded variant, or the rail toggled shut), so a plugin that places a
+         * viewports, the embedded variant), so a plugin that places a
          * workspace entry renders it into `sidebar ?? menu` and is reachable at every width.
          */
         menu: HTMLElement | null

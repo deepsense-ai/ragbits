@@ -73,6 +73,9 @@
     /* The user-message bubble fill (see the overrides below). Public token: a host retints it
        in both halves or not at all. */
     --agui-user-bubble: #f3f3f7;
+    /* The composer's lift, shared by its resting and focused states. */
+    --agui-composer-shadow: 0 1px 2px rgba(23, 23, 30, 0.04), 0 8px 24px rgba(23, 23, 30, 0.05);
+    --agui-focus-halo: 0 0 0 4px color-mix(in srgb, var(--agui-accent) 10%, transparent);
 }
 
 .dark[data-agui-theme='deepsense'][data-agui-theme],
@@ -101,6 +104,8 @@
     --agui-cat-custom: #f472b6;
 
     --agui-user-bubble: #262633;
+    --agui-composer-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --agui-focus-halo: 0 0 0 4px color-mix(in srgb, var(--agui-accent) 14%, transparent);
 }
 
 /* --------------------------------------------------------------------------
@@ -191,6 +196,9 @@
     width: 16.5rem;
     background: var(--agui-surface-sunken);
 }
+[data-agui-theme='deepsense'] .agui-rail[data-collapsed] {
+    width: var(--agui-rail-collapsed-width);
+}
 .dark[data-agui-theme='deepsense'] .agui-rail,
 .dark [data-agui-theme='deepsense'] .agui-rail {
     background: var(--agui-surface);
@@ -198,11 +206,18 @@
 [data-agui-theme='deepsense'] .agui-rail-main {
     padding: 0.5rem 0.75rem 1rem;
 }
+[data-agui-theme='deepsense'] .agui-rail[data-collapsed] .agui-rail-main {
+    padding: 0;
+}
 /* Nine-odd workspace rows must fit without a scrollbar at a laptop height; the conversation
    list above is the one that scrolls. */
 [data-agui-theme='deepsense'] .agui-rail-foot {
     max-height: 60%;
     padding: 0.75rem 0.75rem 1rem;
+}
+[data-agui-theme='deepsense'] .agui-rail[data-collapsed] .agui-rail-foot {
+    max-height: none;
+    padding-block: 0.5rem;
 }
 [data-agui-theme='deepsense'] .agui-rail-new {
     height: 2.25rem;
@@ -242,19 +257,124 @@
 /* The composer is the one raised surface: white card, soft shadow, accent square to send. */
 [data-agui-theme='deepsense'] .agui-composer {
     background: var(--agui-surface);
-    box-shadow:
-        0 1px 2px rgba(23, 23, 30, 0.04),
-        0 8px 24px rgba(23, 23, 30, 0.05);
+    box-shadow: var(--agui-composer-shadow);
 }
 .dark[data-agui-theme='deepsense'] .agui-composer,
 .dark [data-agui-theme='deepsense'] .agui-composer {
     background: var(--agui-surface-sunken);
-    box-shadow:
-        0 1px 2px rgba(0, 0, 0, 0.3),
-        0 8px 24px rgba(0, 0, 0, 0.35);
 }
 [data-agui-theme='deepsense'] .agui-composer-attach {
     color: var(--agui-ink-muted);
+}
+
+/* Focus: a light runs once around the composer, then settles into a quiet accent ring. A masked
+   pseudo-element draws it over the 1px border, so the card's own fill and shadow stay as they are. */
+@property --agui-ring {
+    syntax: '<angle>';
+    inherits: false;
+    initial-value: 0deg;
+}
+[data-agui-theme='deepsense'] .agui-composer {
+    position: relative;
+}
+[data-agui-theme='deepsense'] .agui-composer::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    padding: 1px;
+    border-radius: inherit;
+    background: conic-gradient(
+        from var(--agui-ring),
+        color-mix(in srgb, var(--agui-accent) 90%, transparent),
+        color-mix(in srgb, var(--agui-cat-reasoning) 70%, transparent) 18%,
+        color-mix(in srgb, var(--agui-accent) 25%, var(--agui-line)) 40%,
+        color-mix(in srgb, var(--agui-accent) 25%, var(--agui-line)) 75%,
+        color-mix(in srgb, var(--agui-accent) 90%, transparent)
+    );
+    -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--agui-duration-base) var(--agui-ease-out);
+}
+[data-agui-theme='deepsense'] .agui-composer:focus-within::before {
+    opacity: 1;
+    animation: agui-ring-turn 1.6s var(--agui-ease-out) both;
+}
+[data-agui-theme='deepsense'] .agui-composer:focus-within {
+    box-shadow: var(--agui-focus-halo), var(--agui-composer-shadow);
+}
+@keyframes agui-ring-turn {
+    from {
+        --agui-ring: -90deg;
+    }
+    to {
+        --agui-ring: 270deg;
+    }
+}
+
+/* Starter cards under a mouse: a soft light and an edge glow follow the pointer
+   (`--agui-pointer-x/y`, set by the empty state). Touch keeps the plain hover. */
+@media (hover: hover) {
+    [data-agui-theme='deepsense'] .agui-starter {
+        position: relative;
+        isolation: isolate;
+    }
+    [data-agui-theme='deepsense'] .agui-starter::before,
+    [data-agui-theme='deepsense'] .agui-starter::after {
+        content: '';
+        position: absolute;
+        border-radius: inherit;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--agui-duration-base) var(--agui-ease-out);
+    }
+    [data-agui-theme='deepsense'] .agui-starter::before {
+        inset: -1px;
+        padding: 1px;
+        background: radial-gradient(
+            140px circle at var(--agui-pointer-x, 50%) var(--agui-pointer-y, 50%),
+            color-mix(in srgb, var(--agui-accent) 65%, transparent),
+            transparent 70%
+        );
+        -webkit-mask:
+            linear-gradient(#000 0 0) content-box,
+            linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask-composite: exclude;
+    }
+    [data-agui-theme='deepsense'] .agui-starter::after {
+        inset: 0;
+        z-index: -1;
+        background: radial-gradient(
+            160px circle at var(--agui-pointer-x, 50%) var(--agui-pointer-y, 50%),
+            color-mix(in srgb, var(--agui-accent) 8%, transparent),
+            transparent 70%
+        );
+    }
+    [data-agui-theme='deepsense'] .agui-starter:hover {
+        border-color: var(--agui-line);
+        background: var(--agui-surface);
+    }
+    [data-agui-theme='deepsense'] .agui-starter:hover::before,
+    [data-agui-theme='deepsense'] .agui-starter:hover::after {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-agui-theme='deepsense'] .agui-composer::before,
+    [data-agui-theme='deepsense'] .agui-starter::before,
+    [data-agui-theme='deepsense'] .agui-starter::after {
+        transition: none;
+    }
+    [data-agui-theme='deepsense'] .agui-composer:focus-within::before {
+        animation: none;
+        --agui-ring: 270deg;
+    }
 }
 
 /* Phone widths: the header keeps the glyphs and drops the words — five labelled actions do not

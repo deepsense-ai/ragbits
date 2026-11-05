@@ -48,10 +48,12 @@ const nameLine = () => screen.getByText(/ragbits|travel|Trip concierge/i).textCo
 
 beforeEach(() => {
     vi.stubGlobal('localStorage', storage)
+    // Narrower than the rail: with a rail up the brand moves into it (ADR 0230), and the header
+    // names the conversation instead.
     vi.stubGlobal(
         'matchMedia',
-        vi.fn(() => ({
-            matches: true,
+        vi.fn((query: string) => ({
+            matches: !query.includes('1024px'),
             addEventListener: () => {},
             removeEventListener: () => {},
         }))
