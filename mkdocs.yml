@@ -186,7 +186,6 @@ nav:
           - "Use the CLI against a remote launcher": how-to/launcher/use_the_cli_against_a_remote_launcher.md
           - "Lock an operator out": how-to/launcher/lock_an_operator_out.md
           - "Run projects on an execution provider": how-to/launcher/run_projects_on_an_execution_provider.md
-          - "Manage deployments with ragbits-hub": how-to/launcher/manage_deployments_with_rb2.hub.md
       - "Extensions":
           - "Write a serve extension": how-to/extensions/write_a_serve_extension.md
           - "Activate and configure an extension": how-to/extensions/activate_and_configure_an_extension.md

@@ -2345,21 +2345,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ragbits-hub"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "directories",
- "redb",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
 name = "rusqlite"
 version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -54,10 +54,6 @@ members = [
     "launcher/provider-kubernetes",
     "channels/rb2-slack",  # the Slack channel; not `channels/*` — `channels/web` is the TypeScript workspace
 ]
-# ragbits-hub is a Rust crate that happens to live under extensions/; it is not a Python member.
-# `extensions/ragbits-hub` is a Rust crate (a launcher registry), not a Python distribution; the
-# glob above would otherwise refuse the workspace for want of a pyproject.
-exclude = ["extensions/ragbits-hub"]
 
 [tool.uv.sources]
 rb2 = { workspace = true }

@@ -21,8 +21,7 @@ Three layers:
 ## Deployment isolation
 
 One Rust launcher deployment owns **one project** (which can contain multiple agent definitions).
-Additional projects run in separate deployments. The optional [ragbits-hub](extensions/ragbits-hub/README.md)
-CLI registers server addresses and manages those deployments centrally; it is not required to run them.
+Additional projects run in separate deployments.
 
 The default launcher home is `.ragbits/` in the nearest project directory, discovered from an existing
 `ragbits.toml`, `.ragbits/`, `pyproject.toml`, `server.py`, `Cargo.toml`, or Git root. Commands from
