@@ -22,7 +22,7 @@ re-exported below — this package supplies them, it does not define what they a
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, ClassVar, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
@@ -143,6 +143,11 @@ class SessionStore(ABC):
         tenant_key: str | None = None,
         email_verified: bool | None = None,
         subject: str | None = None,
+        # ADR 0237: the issuer the identity is pinned to, and what this provider's group mapping
+        # derived at this sign-in (``None`` for a provider without one).
+        issuer: str | None = None,
+        group_roles: tuple[str, ...] | None = None,
+        group_roles_max_age: timedelta | None = None,
     ) -> ResolvedAccountLike: ...
 
     @abstractmethod

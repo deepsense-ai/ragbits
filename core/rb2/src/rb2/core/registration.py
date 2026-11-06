@@ -389,6 +389,10 @@ def user_settings(run_input: RunAgentInput) -> dict:
 #: than a loose string.
 SETTINGS_EXTRA_KEY = "settings"
 
+#: The connection catalog feature key, shared by its storage and channel consumers without
+#: making the channel-neutral grant store import the web channel.
+CONNECTIONS_FEATURE_KEY = "connections"
+
 
 def settings_for(ctx: TurnContext) -> dict:
     """This turn's user settings: what the user saved, overlaid with anything the client sent.

@@ -35,7 +35,7 @@ ready chat frontend. The ragbits launcher supervises it and reverse-proxies to i
 - UI config is the web channel's, and the web channel is only there because `server.py` adds it:
   `app.add_channel(WebChannel().set_title(...).set_welcome(...))` (`from rb2.web import
   WebChannel`), then `app.channel("web")` to reach it again — `set_title`, `set_welcome`,
-  `set_conversation_starters([...])`, `set_themes([...])`, `set_frontend(dist)`. Nothing comes
+  `set_logo(url)`, `set_conversation_starters([...])`, `set_themes([...])`, `set_frontend(dist)`. Nothing comes
   from the environment by itself: keep passing `os.environ.get("RAGBITS_FRONTEND_DIST")` as
   `server.py` does, or the chat UI disappears. `POST /agui` is served with or without a channel.
   Uploads and the console link are the app's: `app.set_uploads(True, ...)`, and

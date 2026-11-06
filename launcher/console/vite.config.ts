@@ -15,6 +15,9 @@ const channelPackage = (name: string) =>
 const launcher = process.env.VITE_LAUNCHER_URL ?? 'http://127.0.0.1:8000'
 
 export const aguiAliases = {
+    '@ragbits-ext/pets/style.css': fileURLToPath(new URL('../../extensions/rb2-pets/src/rb2/pets/ui/src/style.css', import.meta.url)),
+    '@ragbits-ext/pets': fileURLToPath(new URL('../../extensions/rb2-pets/src/rb2/pets/ui/src/index.tsx', import.meta.url)),
+    '@ragbits/chat': channelPackage('chat'),
     '@ragbits/agui-react': channelPackage('agui-react'),
     '@ragbits/agui': channelPackage('agui'),
 }

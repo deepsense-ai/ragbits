@@ -260,3 +260,6 @@ export const CHANNELS_MEMORY_MANAGE = 'admin:channels:memory:manage'
 
 export const VECTOR_STORE_READ = 'admin:vector_store:read'
 export const VECTOR_STORE_MANAGE = 'admin:vector_store:manage'
+
+export const PETS_READ = "admin:pets:read"
+export const PETS_MANAGE = "admin:pets:manage"

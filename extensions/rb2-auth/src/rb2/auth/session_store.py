@@ -16,7 +16,7 @@ to own. Write bodies are factored as ``_x_in(txn, ...)`` helpers so they compose
 from __future__ import annotations
 
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from rb2.core.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
@@ -28,6 +28,7 @@ from .tables import (
     AUTH,
     CREDENTIALS,
     IDENTITIES,
+    LINK_GRANTS,
     OAUTH_STATES,
     SESSIONS,
     SESSIONS_BY_EXPIRY,
@@ -72,14 +73,13 @@ class ResolvedAccount(NamedTuple):
 
 
 class AddressSuperseded(Exception):
-    """This sign-in's identity and its asserted address name two different accounts.
+    """This sign-in asserts an address that another account left behind.
 
-    The issuer's opaque subject is already linked to one account, and the address it now asserts
-    belongs to another. Both are true statements about a person and they cannot both be acted on:
-    merging the two would move history nobody asked to move, re-binding the identity would hand
-    one person's account to whoever the issuer gave the address to next, and opening a third
-    account is the fork ADR 0071 exists to stop. So this sign-in resolves nothing until an
-    administrator decides, and neither account is touched.
+    The address still points at the account that moved away from it, so it is not free; and it no
+    longer resolves, because a recycled address reaching its previous holder's account is a takeover.
+    A first sign-in under it therefore resolves nothing until an administrator decides, and nothing is
+    touched. (ADR 0071 also raised this for a linked identity asserting another account's address;
+    since ADR 0237 the identity wins there and the address simply stays its holder's.)
 
     Provisioning raises it for the neighbouring case: an operator naming an address that another
     account left behind. Same decision, same answer — an administrator releases the address
@@ -106,6 +106,35 @@ class ServiceAccountSignInRefused(UnverifiedIdentity):
     same — there is no account here this sign-in may reach."""
 
 
+class AccountLinkRequired(Exception):
+    """A first sign-in through this identity asserts an address another account already uses (ADR 0237).
+
+    Under ADR 0069 it would have joined that account. It no longer does: two identities asserting one
+    address are two statements by two issuers, and only the person — signed in the way they were
+    before — or an operator may say they are one account. Nothing is written. The person signs in
+    with the identity they already have and links this one, or an operator links it or grants the
+    link (:meth:`AuthSessionStore.grant_link`).
+    """
+
+
+class IdentityIssuerMismatch(UnverifiedIdentity):
+    """A linked ``(provider, subject)`` arrived under an issuer other than the one it is pinned to.
+
+    A sign-in provider's name scopes its subjects, and an issuer's ``sub`` is unique only within that
+    issuer — so a provider re-pointed at a different issuer could otherwise reach whichever accounts
+    its subjects collide with. Refused like an unverifiable sign-in: there is no account this one may
+    reach until an administrator decides the move was meant.
+    """
+
+
+class IdentityLinkRefused(Exception):
+    """An explicit link or grant this store will not record; the message says why, for an operator."""
+
+
+class LinkTargetMissing(IdentityLinkRefused):
+    """The account an explicit link or grant names does not exist."""
+
+
 #: ``users.kind`` — absent on a person's row, which reads as a person.
 PERSON_KIND = "person"
 SERVICE_ACCOUNT_KIND = "service_account"
@@ -126,6 +155,35 @@ def account_origin(row: dict | None) -> str | None:
         return None
     origin = (row or {}).get("origin")
     return origin if origin in ACCOUNT_ORIGINS else ORIGIN_UNKNOWN
+
+
+def derived_roles(row: dict | None, now: datetime | None = None) -> list[str]:
+    """The roles sign-in providers' group mappings derived for this account and that have not lapsed
+    (ADR 0237), sorted. Empty for a row with none."""
+    entries = (row or {}).get("group_roles") or {}
+    if not entries:
+        return []
+    moment = now or now_utc()
+    live: set[str] = set()
+    for entry in entries.values():
+        expires = entry.get("expires_at")
+        if expires is not None and expires > moment:
+            live.update(entry.get("roles", ()))
+    return sorted(live)
+
+
+def effective_roles(row: dict | None, now: datetime | None = None) -> list[str]:
+    """What admitting a caller reads: the operator-assigned roles, plus any live derived ones.
+
+    A row with no derived roles answers its ``roles`` exactly as stored, so nothing about an account
+    that never signed in through a mapped provider changes. An operator's record in
+    ``permissions/account_access`` still replaces the whole answer downstream (ADR 0222).
+    """
+    assigned = list((row or {}).get("roles", []))
+    derived = derived_roles(row, now)
+    if not derived:
+        return assigned
+    return sorted(set(assigned) | set(derived))
 
 
 def new_account_id() -> str:
@@ -167,11 +225,74 @@ def _directory_row(user_id: str, row: dict, *, email_verified: bool | None) -> d
         "disabled": bool(row.get("disabled")),
         "pending": bool(row.get("pending")),
         "email_verified": email_verified,
+        # What a sign-in provider's group mapping derived and has not lapsed (ADR 0237), apart from
+        # the operator-assigned `roles` above — so the console can say where a role came from.
+        "group_roles": derived_roles(row),
         # A service account (ADR 0220) is listed with the people, marked, so an operator can see
         # and change its roles where they change anyone's — and can tell it is nobody's sign-in.
         "kind": account_kind(row),
         "origin": account_origin(row),
         "origin_source": row.get("origin_source"),
+    }
+
+
+#: The longest an operator's link grant may wait to be spent (ADR 0237). A grant is a standing
+#: permission for whoever next proves an address through a provider; a bound keeps one forgotten in a
+#: drawer from becoming a way in a year later.
+MAX_LINK_GRANT_AGE = timedelta(days=30)
+
+#: A provider name for a location's identity ends with this (``slack-location``): the one spelling rule
+#: that keeps a person's link and a location's assignment from ever writing the same identity row.
+LOCATION_PROVIDER_SUFFIX = "-location"
+#: The identity a service account's unique name is held under, ``<tenant>:<name>``. Nothing resolves a
+#: principal through it: it does not end in the suffix above.
+SERVICE_ACCOUNT_PROVIDER = "service-account"
+
+
+def canonical_issuer(issuer: str | None) -> str | None:
+    """One spelling per issuer, for pinning an identity to it (ADR 0237).
+
+    Verification compares ``iss`` exactly against the spellings a provider accepts, and some accept
+    more than one of their own name — Google mints ``https://accounts.google.com`` and the bare
+    ``accounts.google.com``. The pin must not tell those apart, or a person whose next token carries
+    the other spelling is refused as if the provider had moved. A scheme-less issuer is read as
+    ``https://`` and a trailing slash dropped; nothing else is folded, so two issuers stay two.
+    """
+    if not issuer or not issuer.strip():
+        return None
+    value = issuer.strip().rstrip("/")
+    return value if "://" in value else f"https://{value}"
+
+
+def _check_linkable_identity(provider: str, subject: str) -> None:
+    if not provider or not subject or any(ch.isspace() or ord(ch) < 0x20 for ch in provider + subject):
+        raise IdentityLinkRefused("An identity is a provider name and that provider's subject.")
+    if provider.endswith(LOCATION_PROVIDER_SUFFIX) or provider == SERVICE_ACCOUNT_PROVIDER:
+        raise IdentityLinkRefused("A location or service-account identity is assigned, never linked to a person.")
+
+
+def _identity_view(provider: str, subject: str, row: dict) -> dict:
+    """An ``identities`` row as an operator reads it — a stated shape, for the reason
+    :func:`_directory_row` gives."""
+    return {
+        "provider": provider,
+        "subject": subject,
+        "issuer": row.get("issuer"),
+        "email": row.get("email"),
+        "method": row.get("method"),
+        "linked_by": row.get("linked_by"),
+        "linked_at": row.get("linked_at"),
+    }
+
+
+def _grant_view(provider: str, address: str, row: dict) -> dict:
+    return {
+        "provider": provider,
+        "address": address,
+        "user_id": row.get("user_id"),
+        "created_by": row.get("created_by"),
+        "created_at": row.get("created_at"),
+        "expires_at": row.get("expires_at"),
     }
 
 
@@ -256,6 +377,9 @@ class AuthSessionStore(SessionStore):
         tenant_key: str | None = None,
         email_verified: bool | None = None,
         subject: str | None = None,
+        issuer: str | None = None,
+        group_roles: tuple[str, ...] | None = None,
+        group_roles_max_age: timedelta | None = None,
     ) -> ResolvedAccount:
         """Resolve this sign-in to one account and refresh it.
 
@@ -268,7 +392,18 @@ class AuthSessionStore(SessionStore):
         """
         return await self.db.awrite(
             lambda txn: self._upsert_user_in(
-                txn, email, name, picture, hd, provider, tenant_key, email_verified, subject
+                txn,
+                email,
+                name,
+                picture,
+                hd,
+                provider,
+                tenant_key,
+                email_verified,
+                subject,
+                issuer=issuer,
+                group_roles=group_roles,
+                group_roles_max_age=group_roles_max_age,
             ),
             AUTH.module_id,
         )
@@ -351,7 +486,8 @@ class AuthSessionStore(SessionStore):
         row = await self.db.aread(lambda view: view.get(USERS, (user_id,)))
         if row is None:
             return ([], False, PERSON_KIND)
-        return (list(row.get("roles", [])), bool(row.get("disabled")), account_kind(row))
+        # The assigned roles plus whatever a group mapping derived and has not lapsed (ADR 0237).
+        return (effective_roles(row), bool(row.get("disabled")), account_kind(row))
 
     async def list_users(self, *, limit: int = DIRECTORY_LIMIT) -> tuple[list[dict], bool]:
         """Project-local user directory for the launcher's admin console, and whether it was capped.
@@ -403,6 +539,199 @@ class AuthSessionStore(SessionStore):
         sign-in under it opens a new account, while the previous holder keeps everything.
         """
         return await self.db.awrite(lambda txn: self._release_address_in(txn, address), AUTH.module_id)
+
+    # --- linked identities: the explicit operations (ADR 0237) ----------------------------------
+
+    async def identities_of(self, user_id: str) -> list[dict]:
+        """Every identity that proves ``user_id``, as an operator reads them: provider, subject and
+        the record of how each was linked. Empty for an account with none (or none at all)."""
+        return await self.db.aread(lambda view: self._identities_of_in(view, user_id))
+
+    async def link_identity(
+        self,
+        user_id: str,
+        *,
+        provider: str,
+        subject: str,
+        issuer: str | None = None,
+        email: str | None = None,
+        method: str = "admin",
+        linked_by: str | None = None,
+    ) -> dict:
+        """Record that ``(provider, subject)`` proves ``user_id`` — the deliberate link (ADR 0237).
+
+        For a caller that has already authorized it: an operator, or a flow in which the person proved
+        both halves in one authenticated act. No address is compared and none is recorded: the link
+        *is* the decision, which is the point of having one. A subject already proving this account is
+        answered as it is; one proving a different account is refused and never moved
+        (:class:`IdentityLinkRefused`). Answers the identity as :meth:`identities_of` lists it.
+        """
+        return await self.db.awrite(
+            lambda txn: self._link_identity_explicit_in(
+                txn, user_id, provider, subject, issuer=issuer, email=email, method=method, linked_by=linked_by
+            ),
+            AUTH.module_id,
+        )
+
+    async def rekey_identity(self, *, provider: str, previous_subject: str, subject: str, issuer: str | None) -> None:
+        """Move an identity between two subjects the launcher verified in one issuer's token.
+
+        Keep the account and its application key. End sessions carrying the old subject so unlinking
+        the new identity cannot leave an earlier session alive. A repeat sign-in is a no-op.
+        """
+        _check_linkable_identity(provider, previous_subject)
+        _check_linkable_identity(provider, subject)
+        if previous_subject == subject:
+            return
+
+        def write(txn: WriteView) -> None:
+            old = txn.get(IDENTITIES, (provider, previous_subject))
+            if old is None:
+                return
+            verified_issuer = canonical_issuer(issuer)
+            if not verified_issuer or canonical_issuer(old.get("issuer")) not in (None, verified_issuer):
+                raise IdentityLinkRefused("This identity belongs to a different issuer.")
+            current = txn.get(IDENTITIES, (provider, subject))
+            if current is not None:
+                if current["user_id"] != old["user_id"]:
+                    raise IdentityLinkRefused("The new subject already proves a different account.")
+                if canonical_issuer(current.get("issuer")) not in (None, verified_issuer):
+                    raise IdentityLinkRefused("This identity belongs to a different issuer.")
+            self._unlink_identity_in(txn, old["user_id"], provider, previous_subject)
+            txn.put(IDENTITIES, (provider, subject), {**(current or old), "issuer": verified_issuer})
+
+        await self.db.awrite(write, AUTH.module_id)
+
+    async def bind_application_account(self, user_id: str, account_id: str) -> None:
+        """Remember the application's stable key so console controls address the same account."""
+
+        def write(txn: WriteView) -> None:
+            row = txn.get(USERS, (user_id,))
+            if row is None:
+                raise IdentityLinkRefused("This account no longer exists.")
+            if row.get("application_account_id", account_id) != account_id:
+                raise IdentityLinkRefused("This sign-in would change the application account.")
+            if any(
+                key != (user_id,) and other.get("application_account_id") == account_id
+                for key, other in txn.prefix(USERS)
+            ):
+                raise IdentityLinkRefused("This application account already belongs to another user.")
+            txn.put(USERS, (user_id,), {**row, "application_account_id": account_id})
+
+        await self.db.awrite(write, AUTH.module_id)
+
+    async def resolve_account_key(self, key: str) -> str:
+        """Resolve an auth id or a recorded application key without ever comparing addresses."""
+
+        def read(view: ReadView) -> str:
+            matches = {
+                user_id
+                for (user_id,), row in view.prefix(USERS)
+                if user_id == key or row.get("application_account_id") == key
+            }
+            if not matches:
+                raise LinkTargetMissing("Unknown account; sign in once to record its application key.")
+            if len(matches) != 1:
+                raise IdentityLinkRefused("This account key is ambiguous.")
+            return matches.pop()
+
+        return await self.db.aread(read)
+
+    async def link_from_session(
+        self,
+        session_id: str,
+        *,
+        provider: str,
+        subject: str,
+        issuer: str | None,
+        email: str,
+    ) -> dict:
+        """Link only while the session and its account still exist, in the same transaction."""
+
+        def write(txn: WriteView) -> dict:
+            session = self._get_session_in(txn, session_id)
+            if session is None:
+                raise IdentityLinkRefused("Sign in again before linking an account.")
+            user_id = session.user.user_id
+            account = txn.get(USERS, (user_id,))
+            if account is None or account.get("disabled"):
+                raise IdentityLinkRefused("This account is no longer admitted.")
+            credential = txn.get(CREDENTIALS, (user_id,))
+            if session.provider == "password" and credential and credential.get("must_change_password"):
+                raise IdentityLinkRefused("Change your password before linking an account.")
+            return self._link_identity_explicit_in(
+                txn,
+                user_id,
+                provider,
+                subject,
+                issuer=issuer,
+                email=email,
+                method="self",
+                linked_by=user_id,
+            )
+
+        return await self.db.awrite(write, AUTH.module_id)
+
+    async def unlink_identity(self, user_id: str, *, provider: str, subject: str) -> bool:
+        """Forget that ``(provider, subject)`` proves ``user_id``, and end the sessions it opened.
+
+        The revocation of one way in: the account, its history, its other identities and its roles
+        stay. Sessions minted by a sign-in through this identity go in the same transaction — an
+        unlinked identity that kept its live session would still be in. ``False`` when this subject
+        does not prove this account. Unlinking an account's last identity is allowed: it is an
+        operator's way of saying nobody signs in as this account until it is linked again.
+        """
+        return await self.db.awrite(
+            lambda txn: self._unlink_identity_in(txn, user_id, provider, subject), AUTH.module_id
+        )
+
+    async def grant_link(
+        self,
+        user_id: str,
+        *,
+        provider: str,
+        address: str,
+        expires_in: timedelta = timedelta(days=7),
+        created_by: str | None = None,
+    ) -> dict:
+        """Let the next verified sign-in through ``provider`` asserting ``address`` link to ``user_id``.
+
+        The operator's authorized operation for the case linking by address used to cover: a person
+        whose first sign-in through a provider would otherwise be refused (:class:`AccountLinkRequired`)
+        or open a second account — a move between issuers, a second issuer for one organisation. Spent
+        by the sign-in it admits; expires unspent. A newer grant for the same provider and address
+        replaces the older one. It never moves an identity already linked elsewhere: a linked identity
+        resolves before any grant is read.
+        """
+        return await self.db.awrite(
+            lambda txn: self._grant_link_in(txn, user_id, provider, address, expires_in, created_by),
+            AUTH.module_id,
+        )
+
+    async def withdraw_link_grant(self, *, provider: str, address: str) -> bool:
+        """Withdraw an unspent link grant; ``False`` when there is none."""
+        normalized = normalize_email(address) if address else ""
+
+        def write(txn: WriteView) -> bool:
+            if not normalized or txn.get(LINK_GRANTS, (provider, normalized)) is None:
+                return False
+            txn.delete(LINK_GRANTS, (provider, normalized))
+            return True
+
+        return await self.db.awrite(write, AUTH.module_id)
+
+    async def link_grants_of(self, user_id: str) -> list[dict]:
+        """The unspent, unexpired link grants naming ``user_id``."""
+
+        def read(view: ReadView) -> list[dict]:
+            now = now_utc()
+            return [
+                _grant_view(provider, address, row)
+                for (provider, address), row in view.prefix(LINK_GRANTS)
+                if row.get("user_id") == user_id and row["expires_at"] > now
+            ]
+
+        return await self.db.aread(read)
 
     async def delete_user(self, user_id: str) -> dict | None:
         """Remove an account from this project's directory; answer the row that was removed.
@@ -623,7 +952,7 @@ class AuthSessionStore(SessionStore):
         return ConsumedState(True, row.get("return_to"), row.get("code_verifier"), row.get("nonce"))
 
     @staticmethod
-    def _upsert_user_in(
+    def _upsert_user_in(  # noqa: PLR0912, PLR0913, PLR0915 — one resolution, stated in one place
         txn: WriteView,
         email: str | None,
         name: str,
@@ -633,94 +962,119 @@ class AuthSessionStore(SessionStore):
         tenant_key: str | None,
         email_verified: bool | None,
         subject: str | None = None,
+        *,
+        issuer: str | None = None,
+        group_roles: tuple[str, ...] | None = None,
+        group_roles_max_age: timedelta | None = None,
     ) -> ResolvedAccount:
-        """Resolve this sign-in to *one* account, linking what is new, and refresh the profile.
+        """Resolve this sign-in to *one* account, linking only what an operator authorized, and
+        refresh the profile.
 
-        **Both lookups always run** (ADR 0071), because the interesting case is the one where they
-        disagree:
+        **The linked identity is the only thing that reaches an existing account** (ADR 0237). An
+        address is an attribute of an account, recorded so people can be found and shares resolved —
+        never a key that joins a second identity to someone's account:
 
-        =================  =================  ==========================================
-        ``(provider,sub)`` asserted address   outcome
-        =================  =================  ==========================================
-        account A          no row             account A, and the address is recorded
-                                              against A — this is an issuer-side rename
-        account A          account A          account A
-        account A          account B          :class:`AddressSuperseded` — refuse, touch
-                                              nothing; only an administrator can say
-        no row             account A          account A, and the identity links to it
-        no row             no row             a new account
-        =================  =================  ==========================================
+        =================  =======================================  =================================
+        ``(provider,sub)`` asserted (verified) address              outcome
+        =================  =======================================  =================================
+        account A          anything                                 account A; the address is recorded
+                                                                    against A when nobody else holds it
+        no row             a live link grant names an account       that account; the grant is spent
+        no row             held by an operator's pending account    that account (the grant row claim)
+        no row             held by any other account                :class:`AccountLinkRequired`
+        no row             superseded (its holder moved away)       :class:`AddressSuperseded`
+        no row             nobody holds it                          a new account
+        =================  =======================================  =================================
 
-        The old shape resolved identity-first and stopped, which is why a rename forked a person:
-        the address they moved to was never written down anywhere, so the next provider asserting
-        it found nothing and opened a second account with a second tenant.
+        The middle rows are the *authorized operations*: an operator either pre-created the account
+        for that address (``create_pending_user``) or granted this provider's sign-in under that
+        address a link to a named account (``grant_link``). Everything else that would once have
+        joined by address — "password on Monday, Google on Tuesday", two issuers asserting one
+        address — is refused with a reason the person can act on, and nothing is written. Linking a
+        second identity is a deliberate act: :meth:`link_identity`, a grant, or a channel's account
+        link (ADR 0186).
 
-        **Only a provider-asserted-verified address participates.** An unverified assertion cannot
-        resolve by address, cannot record an address, and cannot supersede one — it rides its
-        linked identity to its account and changes nothing else. That is the whole of the fix for
-        the takeover: an unverified sign-in previously reached the field that locks an address, in
-        both directions, so it could lock a good account or unlock a recycled one.
+        A linked identity asserting an address another account holds is no longer refused (ADR 0071's
+        disagreement row): the address could only ever have *chosen* between accounts, and it no
+        longer chooses. The identity wins, the address stays its holder's, and neither account moves.
 
-        A **superseded** address does not resolve at step 2 either. It is kept so the address is
-        not free and an administrator can see where it pointed, but reaching an account by an
-        address its holder has left is exactly how a recycled address becomes a takeover. The
-        person who left it still arrives through their linked identity, which is step 1.
+        **The issuer is pinned.** An identity row records the ``iss`` it was first seen under; a
+        sign-in naming the same ``(provider, subject)`` under a different issuer is refused
+        (:class:`IdentityIssuerMismatch`) rather than handed the account its subject collides with. A
+        row from before the field adopts the issuer of its next sign-in.
 
-        ``tenant_key`` is written only when the account is created. Every later provider inherits
-        it, so no sign-in can move someone across an isolation boundary (ADR 0045).
+        **Only a provider-asserted-verified address participates**, as before (ADR 0071): an
+        unverified sign-in rides its linked identity and records nothing, and cannot open an account.
+        A **superseded** address resolves to nobody. ``tenant_key`` is written only when the account
+        is created (ADR 0045).
 
-        **What that does not settle: which tenant the account is created in.** The stamp is
-        whatever the *first* provider's rule computed — Google answers the Workspace domain, a
-        generic OIDC issuer answers its own provider name, a locally-provisioned password account
-        answers its own address. So in a deployment serving more than one of them, colleagues at
-        one company land in different tenants according to which issuer each of them happened to
-        reach first, permanently. Making the tenant derive from the *organisation* rather than from
-        the provider that got there first is a decision this module cannot take on its own; it is
-        recorded as open in ``docs/concepts/where-next.md``.
+        ``group_roles`` is what this provider's group mapping derived at this sign-in, with
+        ``group_roles_max_age`` how long it holds without a refresh; ``None`` for a provider without a
+        mapping, which leaves whatever an earlier sign-in derived alone. An empty tuple clears this
+        provider's derived roles. Operator-assigned ``roles`` are never written here.
         """
         now = now_utc()
         asserted = normalize_email(email) if email else None
         verified = bool(email_verified)
+        issuer = canonical_issuer(issuer)
 
-        linked = AuthSessionStore._resolve_identity_in(txn, provider, subject) if provider and subject else None
-        # Only a verified assertion is allowed to name an account by address. An unverified one is
-        # a string the signer chose, and this is the lookup that would hand it someone else's row.
-        by_address = AuthSessionStore._account_for_address_in(txn, asserted) if asserted and verified else None
-
-        if linked is not None and by_address is not None and linked != by_address:
-            raise AddressSuperseded(
-                f"this sign-in is linked to account {linked} but asserts an address held by "
-                f"{by_address}; an administrator has to decide which is right"
+        identity_row = txn.get(IDENTITIES, (provider, subject)) if provider and subject else None
+        linked = identity_row["user_id"] if identity_row is not None else None
+        pinned = canonical_issuer(identity_row.get("issuer")) if identity_row is not None else None
+        if identity_row is not None and issuer and pinned not in (None, issuer):
+            raise IdentityIssuerMismatch(
+                f"{provider} subject is pinned to another issuer; an administrator has to decide whether "
+                f"this provider was meant to move"
             )
 
-        # A sign-in that reaches no account by either route must be able to open one, and opening
-        # one by address means the address must be proven. The caller has already refused such a
-        # sign-in (`link_or_create_user`); this re-checks rather than trusting that it did, because
-        # the cost of being wrong is landing on — or beside — somebody else's account.
-        if provider and linked is None and not verified:
-            # Masked in the message, not just at the log site: this string is rendered into the
-            # agent's log *and* handed back as `error_message`, and that log is the one the console
-            # serves to every authenticated role. The signer already knows their own address.
-            raise UnverifiedIdentity(
-                f"{provider} did not verify {mask_email(email)}, so this sign-in cannot reach an account"
-            )
-
-        user_id = linked or by_address or new_account_id()
-
-        # The address exists but did not resolve, and belongs to somebody else: its holder moved
-        # away and left it behind. Refusing is the only safe answer — creating here would mint an
-        # account the address cannot be attached to (so its next sign-in would mint another), and
-        # attaching would hand a recycled address the previous holder's account. An administrator
-        # releases it first.
-        held = txn.get(ADDRESSES, (asserted,)) if asserted and verified else None
-        if held is not None and held["user_id"] != user_id:
-            # Masked for the same reason `UnverifiedIdentity` is: this is raised on the *sign-in*
-            # path, where `OAuth2AuthenticationBackend` renders it into the agent's log — the file
-            # the console serves to every authenticated role.
-            raise AddressSuperseded(
-                f"{mask_email(asserted)} belongs to an account that has moved away from it; an "
-                f"administrator has to release the address before anyone else can use it"
-            )
+        # How a new identity row came to be, for the record on it. `None` when nothing is linked here.
+        method: str | None = None
+        if linked is not None:
+            user_id = linked
+        else:
+            if provider and not verified:
+                # Masked in the message, not just at the log site: this string is rendered into the
+                # agent's log *and* handed back as `error_message`, and that log is the one the console
+                # serves to every authenticated role. The signer already knows their own address.
+                raise UnverifiedIdentity(
+                    f"{provider} did not verify {mask_email(email)}, so this sign-in cannot reach an account"
+                )
+            held = txn.get(ADDRESSES, (asserted,)) if asserted else None
+            grant = txn.get(LINK_GRANTS, (provider, asserted)) if provider and asserted and verified else None
+            if grant is not None and grant["expires_at"] <= now:
+                txn.delete(LINK_GRANTS, (provider, asserted))
+                grant = None
+            if grant is not None and txn.get(USERS, (grant["user_id"],)) is not None:
+                # An operator named this provider, this address and this account. Spent by the sign-in
+                # it admits, whoever holds the address: the grant is the decision, the address only
+                # how the operator recognised the person.
+                user_id = grant["user_id"]
+                method = "grant"
+                txn.delete(LINK_GRANTS, (provider, asserted))
+            elif held is not None:
+                if held.get("superseded_at") is not None:
+                    # Its holder moved away and left it behind. Creating here would mint an account the
+                    # address cannot be attached to; attaching would hand a recycled address the previous
+                    # holder's account. An administrator releases it first.
+                    raise AddressSuperseded(
+                        f"{mask_email(asserted)} belongs to an account that has moved away from it; an "
+                        f"administrator has to release the address before anyone else can use it"
+                    )
+                holder = txn.get(USERS, (held["user_id"],))
+                if holder is not None and (holder.get("pending") or (provider is None and verified)):
+                    # An operator's pre-created account (`create_pending_user`), or the store's own
+                    # provisioning path naming an address it vouches for. Either way an operator decided.
+                    user_id = held["user_id"]
+                    method = "grant"
+                else:
+                    raise AccountLinkRequired(
+                        f"an account here already uses {mask_email(asserted)}; sign in the way you did "
+                        f"before and link {provider or 'this sign-in'} from there, or ask an administrator "
+                        f"to link it"
+                    )
+            else:
+                user_id = new_account_id()
+                method = "sign_in"
 
         existing = txn.get(USERS, (user_id,))
         if account_kind(existing) == SERVICE_ACCOUNT_KIND:
@@ -728,23 +1082,43 @@ class AuthSessionStore(SessionStore):
             # like a location provider, nobody signs in as a service account (ADR 0220).
             raise ServiceAccountSignInRefused("that identity belongs to a service account, which nobody signs in as")
 
-        # Who may write an address row, and why the two cases differ:
+        # Who may write an address row, and why the cases differ:
         #
-        # - A **verified** assertion writes it and may retire what it replaces. That is the issuer
-        #   renaming someone: a linked identity plus an address we have not seen before.
-        # - A **provider-less** call is not a sign-in at all — it is the store's own provisioning
-        #   path, which vouches for the address itself — so it records one, unverified, but never
-        #   retires anything.
-        # - An **unverified sign-in** writes nothing. Not even for an address nobody holds:
-        #   recording a signer-chosen string would let anyone squat `ceo@corp.example` against
-        #   their own account and turn the real owner's next sign-in into a refusal.
+        # - A **verified** assertion records it, when it is free or already this account's. What it
+        #   retires is decided per identity: only an address *this identity* asserted before, so one
+        #   provider renaming someone never supersedes the address another provider asserts.
+        # - A **provider-less** call is the store's own provisioning path, which vouches for the
+        #   address itself — it records one, unverified, but never retires anything.
+        # - An **unverified sign-in** writes nothing: recording a signer-chosen string would let
+        #   anyone squat `ceo@corp.example` against their own account.
+        # - An address **another account holds** is never taken, whatever the sign-in proved.
         if asserted and (verified or provider is None):
-            AuthSessionStore._claim_address_in(txn, asserted, user_id, now, verified=verified)
+            held_now = txn.get(ADDRESSES, (asserted,))
+            if held_now is None or held_now.get("user_id") == user_id:
+                if identity_row is None:
+                    retire: tuple[str, ...] | None = ()
+                elif "email" in identity_row:
+                    retire = tuple(a for a in (identity_row.get("email"),) if a and a != asserted)
+                else:
+                    # A row from before identities recorded their address: the account's other
+                    # primaries, which is what every rename retired then (ADR 0071).
+                    retire = None
+                AuthSessionStore._claim_address_in(txn, asserted, user_id, now, verified=verified, retire=retire)
 
         primary = AuthSessionStore._primary_address_in(txn, user_id) or (
             existing.get("email") if existing is not None else None
         )
         created_at = existing["created_at"] if existing is not None else now
+        derived = dict(existing.get("group_roles") or {}) if existing is not None else {}
+        if provider and group_roles_max_age is not None:
+            if group_roles:
+                derived[provider] = {
+                    "roles": sorted(set(group_roles)),
+                    "synced_at": now,
+                    "expires_at": now + group_roles_max_age,
+                }
+            else:
+                derived.pop(provider, None)
         row = {
             # The current primary address, denormalized for the directory listing and the share
             # lookup. `addresses` is authoritative; this follows it.
@@ -754,9 +1128,6 @@ class AuthSessionStore(SessionStore):
             "hd": hd,
             # Which provider signed them in *this time*; the full set lives in ``auth/identities``.
             "provider": provider,
-            # Stamped once — the first non-None wins. "Once" is measured against a real value, not
-            # a row's existence: a pre-created grant row carries ``tenant_key: None`` (nobody had
-            # signed in to derive one), and the adopting sign-in is its one chance to stamp it.
             # Stamped once — the first non-None wins, measured against a real value rather than
             # a row's existence: a pre-created grant carries ``tenant_key: None`` (nobody had
             # signed in to derive one) and the adopting sign-in is its one chance to stamp it.
@@ -774,9 +1145,33 @@ class AuthSessionStore(SessionStore):
             "roles": list(existing.get("roles", [])) if existing is not None else [],
             "disabled": bool(existing.get("disabled")) if existing is not None else False,
         }
+        if derived:
+            row["group_roles"] = derived
+        # The application's key is bound once by `bind_application_account` and must survive every
+        # sign-in: dropping it here would let the next bind adopt whatever key the sign-in derived,
+        # which is exactly the change ADR 0235 refuses.
+        if existing is not None and existing.get("application_account_id") is not None:
+            row["application_account_id"] = existing["application_account_id"]
         txn.put(USERS, (user_id,), row)
-        if provider and subject and linked is None:
-            AuthSessionStore._link_identity_in(txn, provider, subject, user_id)
+        if provider and subject:
+            if identity_row is None:
+                AuthSessionStore._link_identity_in(
+                    txn,
+                    provider,
+                    subject,
+                    user_id,
+                    issuer=issuer,
+                    email=asserted if verified else None,
+                    method=method,
+                )
+            else:
+                refreshed = dict(identity_row)
+                if issuer and not refreshed.get("issuer"):
+                    refreshed["issuer"] = issuer
+                if asserted and verified:
+                    refreshed["email"] = asserted
+                if refreshed != identity_row:
+                    txn.put(IDENTITIES, (provider, subject), refreshed)
         return ResolvedAccount(user_id, row["tenant_key"])
 
     @staticmethod
@@ -823,17 +1218,32 @@ class AuthSessionStore(SessionStore):
         return None
 
     @staticmethod
-    def _claim_address_in(txn: WriteView, address: str, user_id: str, now, *, verified: bool = True) -> None:
+    def _claim_address_in(
+        txn: WriteView,
+        address: str,
+        user_id: str,
+        now,
+        *,
+        verified: bool = True,
+        retire: tuple[str, ...] | None = None,
+    ) -> None:
         """Record that ``address`` names ``user_id``, and retire whatever it replaces.
 
         Idempotent for the common case — a returning signer asserting the address they already
-        hold rewrites the same row. The interesting case is the rename: the new address becomes
-        primary and the account's previous primary is stamped ``superseded_at``, still pointing
-        here, so it is neither free for a stranger nor a second account for this person.
+        hold rewrites the same row. The interesting case is the rename: the new address is recorded
+        and what it replaces is stamped ``superseded_at``, still pointing here, so it is neither free
+        for a stranger nor a second account for this person.
 
-        An address already held by *another* account is never taken. The caller has refused that
-        case as :class:`AddressSuperseded`; this is the second gate, because silently repointing an
-        address is a takeover with no error message.
+        ``retire`` names what it replaces. ``None`` is the account's other primaries — every rename's
+        answer while an account had one identity's address at a time, and still the answer for an
+        identity row from before identities recorded theirs. A tuple is exactly those addresses: since
+        ADR 0237 two identities of one account may assert two addresses, and one provider renaming its
+        user must not supersede what another provider asserts. The recorded address is primary when it
+        replaces the primary, or when the account has none.
+
+        An address already held by *another* account is never taken. The caller has not asked for
+        that; this is the second gate, because silently repointing an address is a takeover with no
+        error message.
         """
         held = txn.get(ADDRESSES, (address,))
         if held is not None and held.get("user_id") != user_id:
@@ -841,18 +1251,26 @@ class AuthSessionStore(SessionStore):
         # Only a verified assertion retires the address it replaces. An unverified one records an
         # address this account did not have; it never decides that an address it *did* have is
         # over, which is the decision the takeover turned on.
+        primary = retire is None
         if verified:
             for (other,), row in list(txn.prefix(ADDRESSES)):
-                if other != address and row.get("user_id") == user_id and row.get("is_primary"):
+                if other == address or row.get("user_id") != user_id:
+                    continue
+                if (retire is None and row.get("is_primary")) or (retire is not None and other in retire):
+                    primary = primary or bool(row.get("is_primary"))
                     row["is_primary"] = False
                     row["superseded_at"] = row.get("superseded_at") or now
                     txn.put(ADDRESSES, (other,), row)
+        if not primary:
+            primary = (held is not None and bool(held.get("is_primary"))) or (
+                AuthSessionStore._primary_address_in(txn, user_id) is None
+            )
         txn.put(
             ADDRESSES,
             (address,),
             {
                 "user_id": user_id,
-                "is_primary": True,
+                "is_primary": primary,
                 # Proven once is proven: a later lapse in the issuer's verification must not
                 # un-prove an address, and only this path is reached by a verified assertion.
                 "verified_at": (held or {}).get("verified_at") or (now if verified else None),
@@ -861,9 +1279,29 @@ class AuthSessionStore(SessionStore):
         )
 
     @staticmethod
-    def _link_identity_in(txn: WriteView, provider: str, subject: str, user_id: str) -> None:
-        """Record that ``(provider, subject)`` proves ``user_id``. Written once, on first sight."""
-        txn.put(IDENTITIES, (provider, subject), {"user_id": user_id, "linked_at": now_utc()})
+    def _link_identity_in(
+        txn: WriteView,
+        provider: str,
+        subject: str,
+        user_id: str,
+        *,
+        issuer: str | None = None,
+        email: str | None = None,
+        method: str | None = None,
+        linked_by: str | None = None,
+    ) -> None:
+        """Record that ``(provider, subject)`` proves ``user_id``. Written once; never moved.
+
+        The optional fields are the record ADR 0237 keeps of *how*: the issuer the subject is pinned
+        to, the address this identity asserted, the operation that linked it and who decided.
+        """
+        # `email` is written even when there is none: its *presence* is what tells a row written under
+        # ADR 0237 from one written before it, which a rename treats differently (`_upsert_user_in`).
+        row: dict[str, Any] = {"user_id": user_id, "linked_at": now_utc(), "email": email or None}
+        for key, value in (("issuer", canonical_issuer(issuer)), ("method", method), ("linked_by", linked_by)):
+            if value:
+                row[key] = value
+        txn.put(IDENTITIES, (provider, subject), row)
 
     @staticmethod
     def _create_pending_user_in(txn: WriteView, email: str, name: str, roles: list[str]) -> dict | None:
@@ -942,6 +1380,9 @@ class AuthSessionStore(SessionStore):
         addresses = [key for key, row in txn.prefix(ADDRESSES) if row.get("user_id") == user_id]
         identities = [key for key, row in txn.prefix(IDENTITIES) if row.get("user_id") == user_id]
         sessions = [key for key, row in txn.prefix(SESSIONS) if row.get("user_id") == user_id]
+        grants = [key for key, row in txn.prefix(LINK_GRANTS) if row.get("user_id") == user_id]
+        for key in grants:
+            txn.delete(LINK_GRANTS, key)
         for key in addresses:
             txn.delete(ADDRESSES, key)
         for key in identities:
@@ -954,6 +1395,97 @@ class AuthSessionStore(SessionStore):
         txn.delete(USERS, (user_id,))
         # `email_verified=False`: the addresses that could have proven it are gone with the account.
         return _directory_row(user_id, account, email_verified=False)
+
+    @staticmethod
+    def _identities_of_in(view: ReadView, user_id: str) -> list[dict]:
+        # A scan, like `_delete_user_in`'s: `identities` is keyed by provider and subject, and an index
+        # by account would be one more table to keep correct for an operator's occasional read.
+        return [
+            _identity_view(provider, subject, row)
+            for (provider, subject), row in view.prefix(IDENTITIES)
+            if row.get("user_id") == user_id
+        ]
+
+    @staticmethod
+    def _link_identity_explicit_in(
+        txn: WriteView,
+        user_id: str,
+        provider: str,
+        subject: str,
+        *,
+        issuer: str | None,
+        email: str | None,
+        method: str,
+        linked_by: str | None,
+    ) -> dict:
+        _check_linkable_identity(provider, subject)
+        row = txn.get(USERS, (user_id,))
+        if row is None:
+            raise LinkTargetMissing("There is no such account.")
+        if account_kind(row) == SERVICE_ACCOUNT_KIND:
+            raise IdentityLinkRefused("A service account is nobody's sign-in; its locations are assigned to it.")
+        existing = txn.get(IDENTITIES, (provider, subject))
+        if existing is not None:
+            if existing.get("user_id") != user_id:
+                # Never moved: the account it proves is someone's, and moving it would hand that person's
+                # way in to this account. An operator who means it unlinks it there first.
+                raise IdentityLinkRefused(f"That {provider} identity already proves a different account.")
+            pinned = canonical_issuer(existing.get("issuer"))
+            if pinned and (issuer is not None or method == "self") and canonical_issuer(issuer) != pinned:
+                raise IdentityLinkRefused("This identity belongs to a different issuer.")
+            return _identity_view(provider, subject, existing)
+        normalized = normalize_email(email) if email else None
+        AuthSessionStore._link_identity_in(
+            txn, provider, subject, user_id, issuer=issuer, email=normalized, method=method, linked_by=linked_by
+        )
+        return _identity_view(provider, subject, txn.get(IDENTITIES, (provider, subject)))
+
+    @staticmethod
+    def _unlink_identity_in(txn: WriteView, user_id: str, provider: str, subject: str) -> bool:
+        row = txn.get(IDENTITIES, (provider, subject))
+        if row is None or row.get("user_id") != user_id:
+            return False
+        txn.delete(IDENTITIES, (provider, subject))
+        # The sessions this identity opened: same account, same provider, and the subject the session
+        # snapshot recorded — or none recorded, which a sign-in path that never set one wrote, and which
+        # is ended rather than guessed about.
+        doomed = []
+        for (session_id,), session in txn.prefix(SESSIONS):
+            if session.get("user_id") != user_id or session.get("provider") != provider:
+                continue
+            recorded = (session.get("user_data") or {}).get("subject")
+            if recorded in (None, subject):
+                doomed.append(session_id)
+        for session_id in doomed:
+            AuthSessionStore._delete_session_in(txn, session_id)
+        return True
+
+    @staticmethod
+    def _grant_link_in(
+        txn: WriteView,
+        user_id: str,
+        provider: str,
+        address: str,
+        expires_in: timedelta,
+        created_by: str | None,
+    ) -> dict:
+        _check_linkable_identity(provider, "-")
+        normalized = normalize_email(address) if address else ""
+        if not normalized or "@" not in normalized:
+            raise IdentityLinkRefused("A link grant names the address the sign-in will assert.")
+        if not timedelta(0) < expires_in <= MAX_LINK_GRANT_AGE:
+            raise IdentityLinkRefused(f"A link grant expires within {MAX_LINK_GRANT_AGE.days} days.")
+        row = txn.get(USERS, (user_id,))
+        if row is None:
+            raise LinkTargetMissing("There is no such account.")
+        if account_kind(row) == SERVICE_ACCOUNT_KIND:
+            raise IdentityLinkRefused("A service account is nobody's sign-in; its locations are assigned to it.")
+        now = now_utc()
+        grant = {"user_id": user_id, "created_at": now, "expires_at": now + expires_in}
+        if created_by:
+            grant["created_by"] = created_by
+        txn.put(LINK_GRANTS, (provider, normalized), grant)
+        return _grant_view(provider, normalized, grant)
 
     @staticmethod
     def _release_address_in(txn: WriteView, address: str) -> str | None:
@@ -1087,6 +1619,10 @@ class AuthSessionStore(SessionStore):
         for key, row in txn.prefix(OAUTH_STATES):
             if row["expires_at"] <= now:
                 txn.delete(OAUTH_STATES, key)
+        # Unspent link grants past their expiry (ADR 0237): already refused at read, swept here.
+        for key, row in list(txn.prefix(LINK_GRANTS)):
+            if row["expires_at"] <= now:
+                txn.delete(LINK_GRANTS, key)
 
 
 def user_model_of(app: Any) -> type[User]:

@@ -192,7 +192,8 @@ export interface ChatWidgetProps {
      * server's `supports_upload`.
      */
     uploadLimits?: UploadLimits | null
-    /** Product mark for the sidebar rail's brand block (a square image URL). */
+    /** Product mark for the sidebar rail's brand block (a square image URL). Omitted, the
+     *  server's (`WebChannel.set_logo`, `/api/config` `ui.logo_url`) is shown. */
     logoUrl?: string
     getForwardedProps?: (run: { resume: boolean }) => Record<string, unknown>
     /**
@@ -589,7 +590,7 @@ function ChatWidgetSession({
             historyClient={historyClient}
             showProtocol={showProtocol}
             uploadLimits={uploadLimits}
-            logoUrl={logoUrl}
+            logoUrl={logoUrl ?? uiConfig.logoUrl ?? undefined}
             uiConfig={uiConfig}
             activePlugins={activePlugins}
             pluginRenderers={pluginRenderers}
@@ -1127,6 +1128,7 @@ function Chat({
             theme={theme}
             onCycleTheme={onCycleTheme}
             onSignOut={authGate ? handleSignOut : undefined}
+            accountLinksUrl={authGate ? uiConfig.accountLinksUrl : undefined}
         />
     )
 
@@ -1362,8 +1364,10 @@ function Chat({
                             <>
                                 {logoUrl && <img src={logoUrl} alt="" className="agui-rail-logo" />}
                                 <div className="agui-rail-brand-text">
-                                    <span className="agui-rail-title">{title}</span>
-                                    {subtitle && <span className="agui-rail-subtitle">{subtitle}</span>}
+                                    {/* The same name the header would show — the host's, else the server's
+                                        (`set_title`, or the name the launcher serves the agent under). */}
+                                    <span className="agui-rail-title">{headerTitle}</span>
+                                    {headerSubtitle && <span className="agui-rail-subtitle">{headerSubtitle}</span>}
                                 </div>
                                 <button
                                     type="button"

@@ -53,6 +53,12 @@ class UIConfig:
     #: which is what a reader needs when one origin serves five of them. Set it to override that
     #: with a display name of the app's choosing.
     title: str | None = None
+    #: The product mark the host app shows beside the title — any URL an ``<img>`` can load. A
+    #: relative one is resolved against the agent's own root (where ``/api/config`` is served), so
+    #: ``"brand/logo.svg"`` names a file the application serves itself (``app.mount_static``) and
+    #: works behind the launcher's ``/{agent}/`` prefix and in an embedded widget alike. ``None``
+    #: shows no mark.
+    logo_url: str | None = None
     welcome_title: str | None = None
     welcome_message: str | None = None
     conversation_starters: list[str] = field(default_factory=list)
@@ -66,6 +72,7 @@ class UIConfig:
             # Resolved here rather than at construction: the launcher sets `BASE_URL` in the
             # environment the app is *served* in, which an app built at import time cannot read.
             "title": self.title or display_name(served_as()),
+            "logo_url": self.logo_url,
             "welcome": {"title": self.welcome_title, "message": self.welcome_message},
             "conversation_starters": list(self.conversation_starters),
             "themes": {"available": list(self.themes), "default": self.default_theme},

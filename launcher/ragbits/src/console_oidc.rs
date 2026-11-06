@@ -79,6 +79,7 @@ pub struct Authorization {
 /// that is the job of the state cookie the router mirrors.
 struct Pending {
     application: bool,
+    link_session: Option<String>,
     provider: String,
     verifier: String,
     /// Minted at `start`, sent to the issuer in the clear, and compared against the ID token's own.
@@ -119,10 +120,24 @@ pub struct PendingLogins {
 }
 
 impl PendingLogins {
+    pub fn for_link(&self, state: &str, session: String) {
+        if let Some(pending) = self.inner.lock().expect("pending-login lock").get_mut(state) {
+            pending.link_session = Some(session);
+        }
+    }
+
     pub fn for_application(&self, state: &str) {
         if let Some(pending) = self.inner.lock().expect("pending-login lock").get_mut(state) {
             pending.application = true;
         }
+    }
+
+    pub fn is_link(&self, state: &str) -> bool {
+        self.inner
+            .lock()
+            .expect("pending-login lock")
+            .get(state)
+            .is_some_and(|held| held.link_session.is_some())
     }
 
     /// Whether a live state was begun by the application, without consuming it: a refused callback
@@ -314,6 +329,16 @@ pub struct ExternalIdentity {
     /// What the developer sign-in page said about this person (ADR 0167); `None` on every other
     /// path. Handed to the application's login hook, never stored in a launcher session.
     pub developer: Option<crate::developer_sign_in::DeveloperRecord>,
+    /// The verified token's `iss`, which the application pins the identity to (ADR 0237). `None`
+    /// on a path with no issuer (the password form, the developer sign-in).
+    pub issuer: Option<String>,
+    /// The verified claims the provider is configured to forward (`forward_claims`, ADR 0237);
+    /// handed to the application's login hook only.
+    pub forwarded_claims: serde_json::Map<String, serde_json::Value>,
+    /// The token's `sub` when a configured `subject_claim` named a different id. An identity stored
+    /// under it is re-keyed to `subject` at sign-in, so switching an existing provider to
+    /// `subject_claim` keeps the people who signed in before (ADR 0237). `None` everywhere else.
+    pub previous_subject: Option<String>,
 }
 
 /// Provider tokens accompany the verified identity only for the private application hook.
@@ -446,6 +471,7 @@ impl ConsoleProvider {
                 state,
                 Pending {
                     application: false,
+                    link_session: None,
                     provider: self.config.name.clone(),
                     verifier,
                     nonce,
@@ -570,7 +596,8 @@ impl ConsoleProvider {
 
         let email = claims
             .email
-            .map(|email| crate::admin_accounts::normalize_address(&email))
+            .as_deref()
+            .map(crate::admin_accounts::normalize_address)
             .unwrap_or_default();
         if email.is_empty() {
             return Err(CompleteError::Untrusted(anyhow!(
@@ -590,19 +617,65 @@ impl ConsoleProvider {
                 self.config.name
             )));
         }
+        let subject = subject_for(&self.config, &claims).map_err(CompleteError::Untrusted)?;
+        let previous_subject = Some(claims.subject.clone()).filter(|sub| *sub != subject);
+        let email_verified = email_is_verified(&self.config, &claims, &email);
+        let forwarded_claims = self
+            .config
+            .forward_claims
+            .iter()
+            .filter_map(|name| claims.claims.get(name).map(|value| (name.clone(), value.clone())))
+            .collect();
         Ok(ExternalIdentity {
             access_token: token.access_token,
             refresh_token: token.refresh_token,
             expires_in: token.expires_in,
-            subject: claims.subject,
-            // Anything but a clear yes is a no — but every spelling of yes issuers actually use
-            // counts (`rb2.auth.providers.claim_is_true` is the reference): bool `true`, the
-            // strings "true"/"1" (trimmed, any case — SAML bridges shout), and the number 1.
-            email_verified: claims.email_verified.as_ref().is_some_and(claim_is_true),
+            subject,
+            email_verified,
             email,
             developer: None,
+            previous_subject,
+            issuer: Some(claims.issuer).filter(|issuer| !issuer.is_empty()),
+            forwarded_claims,
         })
     }
+}
+
+/// The person's id at this issuer: `sub`, or the provider's `subject_claim` (ADR 0237). A configured
+/// claim that is absent or not a non-empty string refuses the sign-in rather than falling back to
+/// `sub` — two ids for one person under one provider would be two identities.
+fn subject_for(config: &ConsoleProviderConfig, claims: &VerifiedClaims) -> Result<String> {
+    let Some(name) = config.subject_claim.as_deref().filter(|name| !name.is_empty()) else {
+        return Ok(claims.subject.clone());
+    };
+    claims
+        .claims
+        .get(name)
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty() && !value.chars().any(char::is_control))
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("the {} id token carries no `{name}` claim", config.name))
+}
+
+/// Whether the address counts as verified: the token says so in any spelling issuers use, or its
+/// domain is one this provider's issuer controls (`verified_email_domains`, ADR 0237).
+fn email_is_verified(config: &ConsoleProviderConfig, claims: &VerifiedClaims, email: &str) -> bool {
+    // Entra B2B guests do not inherit the tenant's authority over an email domain.
+    // Apply this before forwarding a verification verdict to the application, too.
+    if claims.claims.get("acct").is_some_and(|value| {
+        value.as_i64() == Some(1) || value.as_str().is_some_and(|value| value.trim() == "1")
+    }) {
+        return false;
+    }
+    if claims.email_verified.as_ref().is_some_and(claim_is_true) {
+        return true;
+    }
+    let domain = email.rsplit_once('@').map(|(_, domain)| domain).unwrap_or("");
+    !domain.is_empty()
+        && config
+            .verified_email_domains
+            .iter()
+            .any(|allowed| allowed.trim().eq_ignore_ascii_case(domain))
 }
 
 /// Why a sign-in could not be finished. Two kinds, because the operator's next move differs and the
@@ -652,6 +725,7 @@ fn claim_is_true(value: &serde_json::Value) -> bool {
 /// `(String, String)` of two same-typed secrets is one refactor away from being handed over swapped.
 pub struct ResumedFlow {
     pub application: bool,
+    pub link_session: Option<String>,
     pub verifier: String,
     pub nonce: String,
 }
@@ -763,6 +837,7 @@ impl ConsoleProviders {
             provider,
             ResumedFlow {
                 application: pending.application,
+                link_session: pending.link_session,
                 verifier: pending.verifier,
                 nonce: pending.nonce,
             },
@@ -843,6 +918,9 @@ mod tests {
             clock_skew_secs: None,
             jwks_cache_secs: None,
             jwks_min_refetch_secs: None,
+            subject_claim: None,
+            verified_email_domains: Vec::new(),
+            forward_claims: Vec::new(),
         }
     }
 
@@ -953,6 +1031,7 @@ mod tests {
     fn pending_from(address: IpAddr) -> Pending {
         Pending {
             application: false,
+            link_session: None,
             provider: "google".into(),
             verifier: "v".into(),
             nonce: "n".into(),
@@ -1026,6 +1105,69 @@ mod tests {
 
     /// Every spelling of "verified" issuers actually send counts, and the
     /// dangerous direction — a falsey meaning in a truthy value — stays false.
+    fn verified(claims: serde_json::Value) -> VerifiedClaims {
+        let map = claims.as_object().cloned().unwrap_or_default();
+        VerifiedClaims {
+            subject: map.get("sub").and_then(|v| v.as_str()).unwrap_or_default().to_owned(),
+            email: map.get("email").and_then(|v| v.as_str()).map(str::to_owned),
+            email_verified: map.get("email_verified").cloned(),
+            issuer: map.get("iss").and_then(|v| v.as_str()).unwrap_or_default().to_owned(),
+            claims: map,
+        }
+    }
+
+    #[test]
+    fn the_subject_is_sub_unless_the_provider_names_another_claim() {
+        let claims = verified(serde_json::json!({"sub": "pairwise-1", "oid": "object-1"}));
+        assert_eq!(subject_for(&config("corp"), &claims).unwrap(), "pairwise-1");
+        let entra = ConsoleProviderConfig { subject_claim: Some("oid".into()), ..config("corp") };
+        assert_eq!(subject_for(&entra, &claims).unwrap(), "object-1");
+    }
+
+    #[test]
+    fn a_named_subject_claim_that_is_missing_refuses_rather_than_falling_back_to_sub() {
+        let entra = ConsoleProviderConfig { subject_claim: Some("oid".into()), ..config("corp") };
+        assert!(subject_for(&entra, &verified(serde_json::json!({"sub": "pairwise-1"}))).is_err());
+        assert!(subject_for(&entra, &verified(serde_json::json!({"sub": "s", "oid": 7}))).is_err());
+        assert!(subject_for(&entra, &verified(serde_json::json!({"sub": "s", "oid": ""}))).is_err());
+    }
+
+    #[test]
+    fn a_listed_domain_counts_as_verified_only_when_the_token_does_not_say_so() {
+        let corp = ConsoleProviderConfig {
+            verified_email_domains: vec!["corp.example".into()],
+            ..config("corp")
+        };
+        let silent = verified(serde_json::json!({"sub": "s"}));
+        assert!(email_is_verified(&corp, &silent, "ada@corp.example"));
+        assert!(email_is_verified(&corp, &silent, "ada@CORP.example"));
+        assert!(!email_is_verified(&corp, &silent, "ada@other.example"));
+        assert!(
+            !email_is_verified(&corp, &silent, "ada@sub.corp.example"),
+            "a domain, not a suffix"
+        );
+        assert!(!email_is_verified(&config("corp"), &silent, "ada@corp.example"));
+        let said = verified(serde_json::json!({"sub": "s", "email_verified": true}));
+        assert!(email_is_verified(&config("corp"), &said, "ada@other.example"));
+    }
+
+    #[test]
+    fn a_guest_address_is_not_verified_by_the_tenant_or_a_forwarded_verdict() {
+        let corp = ConsoleProviderConfig {
+            verified_email_domains: vec!["corp.example".into()],
+            ..config("corp")
+        };
+        for acct in [serde_json::json!(1), serde_json::json!("1"), serde_json::json!(" 1 ")] {
+            for email_verified in [false, true] {
+                let claims =
+                    verified(serde_json::json!({"acct": acct, "email_verified": email_verified}));
+                assert!(!email_is_verified(&corp, &claims, "ada@corp.example"));
+            }
+        }
+        let member = verified(serde_json::json!({"acct": 0}));
+        assert!(email_is_verified(&corp, &member, "ada@corp.example"));
+    }
+
     #[test]
     fn email_verified_coercion_matches_the_python_reference() {
         use serde_json::json;

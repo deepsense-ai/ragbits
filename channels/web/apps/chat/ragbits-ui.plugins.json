@@ -30,6 +30,10 @@
             "path": "../../../../extensions/rb2-permissions/src/rb2.permissions/ui"
         },
         {
+            "id": "pets",
+            "path": "../../../../extensions/rb2-pets/src/rb2.pets/ui"
+        },
+        {
             "id": "search",
             "path": "../../../../extensions/rb2-search/src/rb2.search/ui"
         },

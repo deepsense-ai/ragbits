@@ -23,6 +23,7 @@ mod deployment;
 mod developer_sign_in;
 mod host_reads;
 mod identity;
+mod identity_links;
 mod log_browser;
 mod metrics;
 mod project_config;

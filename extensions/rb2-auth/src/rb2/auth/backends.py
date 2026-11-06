@@ -26,8 +26,9 @@ from rb2.db import Database
 
 from .config import ADMIN_ROLE
 from .credentials import mask_email
+from .groups import GROUPS_KNOWN_KEY, GroupRoles
 from .providers import OAuth2Provider, claim_is_true, resolve_user
-from .session_store import AddressSuperseded, AuthSessionStore, UnverifiedIdentity
+from .session_store import AccountLinkRequired, AddressSuperseded, AuthSessionStore, UnverifiedIdentity
 from .types import AuthenticationResponse, Session, SignInRefused, User
 
 logger = logging.getLogger(__name__)
@@ -243,6 +244,44 @@ class OAuth2AuthenticationBackend:
             logger.exception("Token exchange error")
             return None
 
+    async def prepare_link(self, claims: dict[str, Any]) -> User:
+        """Validate the same provider policy as sign-in without creating an account or session."""
+        user, _ = await self._prepare_user(claims)
+        if not claim_is_true(user.metadata.get("verified_email")):
+            raise SignInRefused("This provider did not verify the new identity's address.", status_code=403)
+        return user
+
+    async def _prepare_user(self, claims: dict[str, Any]) -> tuple[User, GroupRoles | None]:
+        self.provider.admit(claims)
+        user: User = await resolve_user(self.provider.create_user_from_data(claims))
+
+        if self.groups_for is not None:
+            user = user.model_copy(update={"groups": await self.groups_for(user)})
+
+        # What this issuer's group mapping derives, decided before anything is written: a sign-in
+        # the mapping refuses must leave no trace (ADR 0237).
+        mapping = self.provider.group_roles
+        derived = None
+        if mapping is not None:
+            derived = mapping.derive(user.groups, known=user.metadata.get(GROUPS_KNOWN_KEY, True) is not False)
+            if not derived.known:
+                if mapping.on_unknown == "refuse":
+                    raise SignInRefused(
+                        "Your groups could not be read from the identity provider, so this sign-in cannot "
+                        "decide your access. Try again, or ask your administrator.",
+                        status_code=403,
+                    )
+                logger.warning(
+                    "A %s sign-in carried no complete group list; signing in with no group-derived roles",
+                    self.provider.name,
+                )
+
+        # Tenant key decided once, here — never re-derived per-request from forwarded claims.
+        tenant_key = self.provider.tenant_key_for(user)
+        user = user.model_copy(update={"metadata": {**user.metadata, "tenant_key": tenant_key}})
+
+        return user, derived
+
     async def authenticate_with_claims(self, claims: dict[str, Any]) -> AuthenticationResponse:
         """Resolve verified ID-token claims to an account and write the session they earn.
 
@@ -253,15 +292,8 @@ class OAuth2AuthenticationBackend:
         make verification optional in practice, which is the one thing the decision rules out.
         """
         try:
-            self.provider.admit(claims)
-            user: User = await resolve_user(self.provider.create_user_from_data(claims))
-
-            if self.groups_for is not None:
-                user = user.model_copy(update={"groups": await self.groups_for(user)})
-
-            # Tenant key decided once, here — never re-derived per-request from forwarded claims.
-            tenant_key = self.provider.tenant_key_for(user)
-            user = user.model_copy(update={"metadata": {**user.metadata, "tenant_key": tenant_key}})
+            user, derived = await self._prepare_user(claims)
+            mapping = self.provider.group_roles
 
             # The account this sign-in resolves to may not be the one the factory proposed: an
             # identity linked earlier wins over the address (ADR 0069). Take the id back and stamp
@@ -276,6 +308,11 @@ class OAuth2AuthenticationBackend:
                 tenant_key=user.metadata.get("tenant_key"),
                 email_verified=claim_is_true(user.metadata.get("verified_email")),
                 subject=user.subject,
+                # The issuer the verified token named, which pins the identity (ADR 0237). Absent on a
+                # claims set that carries none — the launcher's hook before it forwarded one.
+                issuer=str(claims["iss"]) if claims.get("iss") else None,
+                group_roles=(derived.roles or ()) if derived is not None else None,
+                group_roles_max_age=mapping.max_age if mapping is not None else None,
             )
             # Adopt both halves of the resolution into the snapshot the session will freeze:
             # the id (an identity linked earlier wins over the address) and the tenant (the
@@ -333,6 +370,12 @@ class OAuth2AuthenticationBackend:
             # next must not inherit the account (P1-4). An administrator has to decide.
             logger.warning("Refused a %s sign-in: %s", self.provider.name, exc)
             return AuthenticationResponse(success=False, error_message=str(exc))
+
+        except AccountLinkRequired as exc:
+            # Another account already uses this address and nothing authorized joining them (ADR
+            # 0237). The person signs in as before and links this identity, or an operator does.
+            logger.info("Refused a %s sign-in: %s", self.provider.name, exc)
+            return AuthenticationResponse(success=False, error_message=str(exc), status_code=409)
 
         except UnverifiedIdentity as exc:
             # Not an error in this server: the issuer authenticated someone and would not vouch for

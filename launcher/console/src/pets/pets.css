@@ -1,0 +1,53 @@
+.pets-page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px;
+}
+.pets-page > header {
+  margin-bottom: 24px;
+}
+.pets-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 24px;
+  margin: 24px 0;
+}
+.pets-gallery > article,
+.pets-access {
+  border: 1px solid var(--border, #8296a855);
+  border-radius: 14px;
+  padding: 24px;
+}
+.pets-gallery h2 {
+  margin-top: 0;
+}
+.pets-gallery p {
+  min-height: 3em;
+}
+.pets-page label {
+  display: inline-flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pets-page select,
+.pets-page input {
+  padding: 8px 12px;
+  border: 1px solid #8296a877;
+  border-radius: 6px;
+  background: var(--surface, white);
+  color: inherit;
+}
+.pets-access form {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pets-grants > div {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  border-bottom: 1px solid #8296a833;
+}

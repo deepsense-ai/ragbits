@@ -14,10 +14,11 @@ from typing import Any, Generic
 from rb2.db import Database
 
 from .backends import OAuth2AuthenticationBackend
+from .groups import GroupRoleMapping
 from .providers import OAuth2Provider
 from .registry import ProviderKind, RedirectOutcome, outcome_of
 from .session_store import AuthSessionStore
-from .types import TUser
+from .types import TUser, User
 
 
 class LauncherSignInProvider(Generic[TUser]):
@@ -51,6 +52,11 @@ class LauncherSignInProvider(Generic[TUser]):
     def kind(self) -> ProviderKind:
         return "launcher"
 
+    @property
+    def group_roles(self) -> GroupRoleMapping | None:
+        """The issuer's group-to-role mapping (ADR 0237), checked against the project's roles at boot."""
+        return self._provider.group_roles
+
     async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
         """Resolve the person the launcher verified to an account and write their session."""
         backend = OAuth2AuthenticationBackend(
@@ -62,3 +68,15 @@ class LauncherSignInProvider(Generic[TUser]):
             session_expiry_hours=self._session_expiry_hours,
         )
         return outcome_of(await backend.authenticate_with_claims(claims))
+
+    async def prepare_link(self, db: Database, claims: dict[str, Any]) -> User:
+        """Apply this provider's admission policy without starting a new session."""
+        backend = OAuth2AuthenticationBackend(
+            session_store=AuthSessionStore(db),
+            provider=self._provider,
+            client_id="",
+            client_secret="",
+            redirect_uri="",
+            session_expiry_hours=self._session_expiry_hours,
+        )
+        return await backend.prepare_link(claims)

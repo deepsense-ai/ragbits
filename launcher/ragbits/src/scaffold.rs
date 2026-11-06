@@ -13,6 +13,23 @@ pub const FRAMEWORKS: &[(&str, &str, &str)] = &[
     ("openai_agents", "OpenAI Agents SDK", "openai"),
 ];
 
+/// Where each framework's agent reads its model from: (framework id, environment variable,
+/// default). The template reads the variable and `.env.example` names it, so choosing a model is a
+/// `.env` edit — the one place a scaffolded project is told which model to run.
+pub const MODEL_SETTINGS: &[(&str, &str, &str)] = &[
+    ("pydantic_ai", "PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"),
+    ("claude_agent", "CLAUDE_AGENT_MODEL", "claude-haiku-4-5"),
+    ("openai_agents", "OPENAI_AGENTS_MODEL", "gpt-4o-mini"),
+];
+
+fn model_setting(framework: &str) -> Result<(&'static str, &'static str)> {
+    MODEL_SETTINGS
+        .iter()
+        .find(|(id, _, _)| *id == framework)
+        .map(|(_, env, default)| (*env, *default))
+        .with_context(|| format!("no model setting for framework {framework:?}"))
+}
+
 pub fn framework_display(framework: &str) -> &'static str {
     FRAMEWORKS
         .iter()
@@ -125,6 +142,7 @@ pub fn render(name: &str, framework: &str, target: &Path, ragbits_repo: &Path) -
     }
     fs::create_dir_all(target)?;
     let slug = adapter_slug(framework)?;
+    let (model_env, model_default) = model_setting(framework)?;
     let fn_name = name.replace('-', "_");
     for template in templates(framework)? {
         let rendered = template
@@ -133,7 +151,9 @@ pub fn render(name: &str, framework: &str, target: &Path, ragbits_repo: &Path) -
             .replace("{{fn_name}}", &fn_name)
             .replace("{{adapter_slug}}", slug)
             .replace("{{ragbits_repo}}", &ragbits_repo.display().to_string())
-            .replace("{{framework_display}}", framework_display(framework));
+            .replace("{{framework_display}}", framework_display(framework))
+            .replace("{{model_env}}", model_env)
+            .replace("{{model_default}}", model_default);
         let path = target.join(template.relative_path);
         fs::write(&path, rendered).with_context(|| format!("writing {}", path.display()))?;
     }
@@ -229,6 +249,45 @@ mod tests {
             // templated entry alongside them would render an unparseable file.
             let sources = pyproject.matches(&format!("rb2-adapters-{slug} = {{")).count();
             assert_eq!(sources, 1, "{framework} renders {sources} sources for its own adapter");
+        }
+    }
+
+    #[test]
+    fn the_model_is_one_named_setting_the_agent_actually_reads() {
+        // Choosing a model is a `.env` edit: `.env.example` names the variable, and the template
+        // has to read that same variable — a rename on one side would leave the documented
+        // setting doing nothing.
+        for framework in frameworks() {
+            let (env, default) = model_setting(framework).expect("every framework has one");
+            let files = rendered(framework);
+            let env_example = &files.iter().find(|(n, _)| n == ".env.example").expect(".env").1;
+            assert!(
+                env_example.contains(&format!("# {env}={default}")),
+                "{framework}: .env.example does not name {env}"
+            );
+            let reads = files
+                .iter()
+                .filter(|(n, _)| n.ends_with(".py"))
+                .any(|(_, c)| c.contains(&format!("os.environ.get(\"{env}\", \"{default}\")")));
+            assert!(reads, "{framework}: no template reads {env} with the documented default");
+        }
+    }
+
+    #[test]
+    fn a_template_imports_ragbits_only_through_its_public_api() {
+        // The Claude template imported a model helper from `rb2.history.config` after it moved
+        // to the demo module, so a scaffolded Claude project died on its first import. A
+        // template names the public surface — `rb2`, `rb2.web`, `rb2.core.config` — and
+        // configures the model itself; demo and storage internals are not its to reach into.
+        for framework in frameworks() {
+            for (name, content) in rendered(framework) {
+                for forbidden in ["rb2.demo", "rb2.history", "rb2.serve."] {
+                    assert!(
+                        !content.contains(forbidden),
+                        "{framework}/{name} imports {forbidden}, which is not public API"
+                    );
+                }
+            }
         }
     }
 

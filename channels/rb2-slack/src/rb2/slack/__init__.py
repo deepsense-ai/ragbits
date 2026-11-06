@@ -28,7 +28,8 @@ It owns what assumes Slack:
   session leaves ``processing``; a person opening the Messages tab is offered the suggested prompts;
 - the **account link** as a connection (``account_link.py``), by which a signed-in person proves
   which Slack user they are, so a message can be resolved to a principal through the identity seam
-  (``runtime.principal_for_identity``, ADR 0186) — the channel vouches for nothing.
+  (``runtime.principal_for_identity``, ADR 0186) — the channel vouches for nothing. An app that
+  wants the connection without the channel attaches the link with :func:`account_link`.
 
 A turn is started like any other: a ``RunAgentInput`` handed to ``runtime.run_turn`` — AG-UI is the
 language every channel speaks to the runtime, as ``/agui`` speaks it for HTTP clients — and stamped
@@ -70,11 +71,16 @@ from starlette.background import BackgroundTask
 
 from . import location_reads
 from .account_link import (
+    ACCOUNT_LINK_EXTENSION_ID,
     CONNECTION_ID,
     DEFAULT_USER_SCOPES,
     LINK_USER_SCOPES,
     PROVIDER,
+    AdoptOutcome,
+    LinkWorkspace,
     SlackAccountLink,
+    SlackWorkspace,
+    account_link,
     attach_runtime,
     declare_connection,
     declared_links,
@@ -1457,7 +1463,11 @@ __all__ = [
     "SlackListener",
     "MessageHandler",
     "SdkSlackClient",
+    "ACCOUNT_LINK_EXTENSION_ID",
+    "AdoptOutcome",
+    "LinkWorkspace",
     "SlackAccountLink",
+    "SlackWorkspace",
     "SlackApiUnsupported",
     "SlackChannel",
     "SlackClient",
@@ -1466,6 +1476,7 @@ __all__ = [
     "SlackUserTools",
     "Thread",
     "ThreadStore",
+    "account_link",
     "app_manifest",
     "connections_callback_url",
     "declare_connection",

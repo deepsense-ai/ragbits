@@ -1,3 +1,4 @@
+import { IdentityControls } from '../users/IdentityControls'
 /**
  * Access: one row per account, across the console and the project (ADR 0222, ADR 0223).
  *
@@ -600,6 +601,9 @@ function AccountDetail({ account, project, tenant, listing, roles, catalogue, pr
                     )}
                 </section>
             )}
+
+            {consoleRow && <IdentityControls key={`console:${consoleRow.subject}`} url={`/api/users/${encodeURIComponent(consoleRow.subject)}/identities`} mayEdit={mayManageConsole} />}
+            {account.user_id && !isService(account) && <IdentityControls key={`project:${account.user_id}`} url={`/api/agents/${encodeURIComponent(project)}/users/${encodeURIComponent(account.user_id)}/identity-links`} mayEdit={mayManageProject} project />}
 
             {usage && <section aria-label="Usage">
                 <p className="accessDetailLegend">USAGE</p>

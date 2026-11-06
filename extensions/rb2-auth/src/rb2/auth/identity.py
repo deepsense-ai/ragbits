@@ -54,10 +54,13 @@ from .credentials import normalize_email
 from .embed_tokens import verify_embed_token
 from .providers import claim_is_true
 from .session_store import (
+    LOCATION_PROVIDER_SUFFIX,
     SERVICE_ACCOUNT_KIND,
+    SERVICE_ACCOUNT_PROVIDER,
     AuthSessionStore,
     account_kind,
     account_origin,
+    effective_roles,
     new_account_id,
     session_store,
 )
@@ -258,14 +261,6 @@ async def _session_principal(request: Request, session_id: str) -> IdentityOutco
     )
 
 
-#: A provider name for a location's identity ends with this (``slack-location``): the one spelling rule
-#: that keeps a person's link and a location's assignment from ever writing the same identity row.
-LOCATION_PROVIDER_SUFFIX = "-location"
-#: The identity a service account's unique name is held under, ``<tenant>:<name>``. Nothing resolves a
-#: principal through it: it does not end in the suffix above.
-SERVICE_ACCOUNT_PROVIDER = "service-account"
-
-
 def _stamp(value: object) -> str | None:
     """A stored timestamp on the wire, whichever shape the row keeps it in."""
     return value.isoformat() if isinstance(value, datetime) else str(value) if value else None
@@ -347,7 +342,8 @@ class LinkedIdentityDirectory:
             groups=[],
             kind=kind,
         )
-        return principal, (list(row.get("roles", [])), bool(row.get("disabled")))
+        # The assigned roles plus any live group-derived ones, as every other admitting read (ADR 0237).
+        return principal, (effective_roles(row), bool(row.get("disabled")))
 
     # --- recording and forgetting a subject ------------------------------------------------------
 
@@ -420,7 +416,7 @@ class LinkedIdentityDirectory:
         if linked is not None and linked != user_id:
             raise LinkRefused(f"That {issuer} account is already linked to a different user of this project.")
         if linked is None:
-            AuthSessionStore._link_identity_in(txn, provider, subject, user_id)
+            AuthSessionStore._link_identity_in(txn, provider, subject, user_id, email=normalized, method="link")
 
     async def unlink(self, *, user_id: str, provider: str) -> int:
         return await self._db.awrite(lambda txn: self._unlink_in(txn, user_id, provider), AUTH.module_id)

@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Generic, Literal, TypeVar
 from urllib.parse import urlencode
 
+from .groups import GroupRoleMapping
 from .types import TUser, User
 
 #: The user type a swapped-in factory produces (:meth:`OAuth2Provider.with_user_factory`): typed by
@@ -105,6 +106,7 @@ class OAuth2Provider(Generic[TUser]):
         end_session_url: str | None = None,
         end_session_return_param: SignOutReturnParam = "post_logout_redirect_uri",
         admit: Callable[[dict[str, Any]], None] | None = None,
+        group_roles: GroupRoleMapping | None = None,
     ) -> None:
         # Refused here, at construction, rather than at the first sign-in: a provider that names an
         # issuer but no key set (or the reverse) is one no ID token could ever be verified against
@@ -128,6 +130,7 @@ class OAuth2Provider(Generic[TUser]):
         self._end_session_url = end_session_url
         self._end_session_return_param: SignOutReturnParam = end_session_return_param
         self._admit = admit
+        self._group_roles = group_roles
 
     @property
     def name(self) -> str:
@@ -218,6 +221,7 @@ class OAuth2Provider(Generic[TUser]):
             "end_session_url": self._end_session_url,
             "end_session_return_param": self._end_session_return_param,
             "admit": self._admit,
+            "group_roles": self._group_roles,
         }
         return OAuth2Provider(**{**current, **changes})
 
@@ -229,6 +233,12 @@ class OAuth2Provider(Generic[TUser]):
         (ADR 0051); only who turns claims into a user changes.
         """
         return self.replace(user_factory=user_factory)
+
+    @property
+    def group_roles(self) -> GroupRoleMapping | None:
+        """Which of this issuer's groups grant which project roles (ADR 0237), or ``None`` — in which
+        case a sign-in through it derives no roles and leaves what an earlier one derived alone."""
+        return self._group_roles
 
     def tenant_key_for(self, user: User) -> str:
         """The tenant this user belongs to, decided once at sign-in and never re-derived (ADR 0045).

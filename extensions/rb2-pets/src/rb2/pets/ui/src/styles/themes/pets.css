@@ -1,0 +1,76 @@
+/* --------------------------------------------------------------------------
+ * The pets' palette: every literal colour the pets use, defined here as tokens.
+ *
+ * Pixel art has its own colours (fur, metal, a potion's liquid); they are tokens like any
+ * theme's, so a host can retint them, and the rest of the pets' styles use only tokens.
+ * ------------------------------------------------------------------------ */
+
+/* The tour's rabbit (deepsense/tour) wears the same colours. */
+.ragbits-pet,
+.ragbits-tour-pet,
+.ragbits-pet-scene,
+.ragbits-pet-scene-nap,
+.ragbits-pet-scene-hat,
+.ragbits-pet-scene-herald {
+  --ragbits-pet-outline: #17171e;
+  --ragbits-pet-eye: #17171e;
+  --ragbits-pet-fur: #f7f4ff;
+  --ragbits-pet-shade: #ddd5f8;
+  --ragbits-pet-accent: var(--agui-accent, #6e40ff);
+  --ragbits-pet-metal: #a3abbd;
+  --ragbits-pet-metal-dark: #5b6475;
+  --ragbits-pet-glass: #bfe6ff;
+  --ragbits-pet-liquid: #3ddc97;
+  --ragbits-pet-gold: #ffc93c;
+  --ragbits-pet-white: #ffffff;
+  --ragbits-pet-tyre: #2d2d3a;
+  --ragbits-pet-bug: #e5233f;
+  --ragbits-pet-ocean: #278da8;
+  --ragbits-pet-confetti: #ff5a6a;
+  --ragbits-pet-liquid-1: #3ddc97;
+  --ragbits-pet-liquid-2: #b57bff;
+  --ragbits-pet-liquid-3: #ff8a2b;
+  --ragbits-pet-liquid-4: #4cc3ff;
+  --ragbits-pet-speed: #5d6275;
+}
+.dark .ragbits-pet,
+.dark .ragbits-tour-pet,
+.dark .ragbits-pet-scene,
+.dark .ragbits-pet-scene-nap,
+.dark .ragbits-pet-scene-hat,
+.dark .ragbits-pet-scene-herald {
+  --ragbits-pet-fur: #ece7ff;
+  --ragbits-pet-shade: #bfb3f0;
+}
+/* Collection and console previews share the pet palette without a chat widget. */
+.ragbits-pets-portrait,
+.ragbits-pets-stage {
+  --ragbits-pet-outline: #1b3443;
+  --ragbits-pet-fur: #f7f5ee;
+  --ragbits-pet-shade: #c2d6df;
+  --ragbits-pet-accent: #ef957c;
+  --ragbits-pet-eye: #142938;
+  --ragbits-pet-metal: #91a8b5;
+  --ragbits-pet-metal-dark: #456476;
+  --ragbits-pet-glass: #c0eced;
+  --ragbits-pet-liquid: #3ddc97;
+  --ragbits-pet-gold: #efbd4c;
+  --ragbits-pet-white: #fff;
+  --ragbits-pet-tyre: #20333e;
+  --ragbits-pet-bug: #e9664c;
+  --ragbits-pet-ocean: #278da8;
+  --ragbits-pet-confetti: #ff5a6a;
+  --ragbits-pet-liquid-1: #3ddc97;
+  --ragbits-pet-liquid-2: #b57bff;
+  --ragbits-pet-liquid-3: #ff8a2b;
+  --ragbits-pet-liquid-4: #4cc3ff;
+  --ragbits-pet-speed: #5d6275;
+}
+/* The collection's own chrome: card and button borders, and the preview stage. */
+.ragbits-pets-collection,
+.ragbits-pets-preview,
+.ragbits-pets-stage {
+  --ragbits-pets-card-border: #8296a866;
+  --ragbits-pets-button-border: #8296a877;
+  --ragbits-pets-stage-background: #e5f3f5;
+}

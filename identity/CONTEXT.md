@@ -114,14 +114,19 @@ _Avoid_: requester (the Slack channel's word for who may stop a turn), mentioner
 An email an account is reachable by, recorded in `auth/addresses` / `admin/addresses` (ADR 0071).
 An attribute of an account, never its key: an account may hold several, one of them primary, and an
 address its holder has moved away from is *superseded* — still theirs, resolving to nobody. An
-address never moves between accounts; handing one to a different person is a **release**.
+address never moves between accounts; handing one to a different person is a **release**. On the
+agent plane an address never joins a second identity to the account that holds it (ADR 0237): a
+first sign-in under an address in use is refused until someone links it.
 _Avoid_: email as id, account key, alias
 
 **Identity** (linked):
 One way a person can prove they are an account: a provider's opaque subject, mapped to the
-account in `auth/identities` / `admin/identities`. Linked on first verified sight or by an
-**account link**, authoritative ever after — it survives the address changing at the issuer, and
-the new address is recorded against the same account rather than opening a second one. Presented
+account in `auth/identities` / `admin/identities`, and pinned to the issuer it was first seen under
+(ADR 0237). On the agent plane it is linked only by a deliberate act — when its first sign-in opens
+a new account, claims an operator's pre-created account or spends a **link grant**, by an operator's
+link, a session-bound self-service link (ADR 0235), or by an **account link** — and is authoritative ever after: it survives the address changing
+at the issuer, and the new address is recorded against the same account (superseding only the
+address *this* identity asserted) rather than opening a second one. Presented
 by a sign-in, or by a channel that carries no sign-in of its own and names the subject that spoke;
 resolved to a principal either way, by the same rules.
 _Avoid_: login (bare), alias, federation
@@ -140,6 +145,19 @@ none — and "Sign in with Slack" names the `rb2-auth-slack` issuer, not the lin
 (bare — a link may be *offered* in the connections panel, and the Slack connection also carries a
 token, but the link itself records an identity, not a credential), federation
 
+**Link grant**:
+An operator's one-time permission for the next verified sign-in through a named sign-in provider
+asserting a named address to be linked to a named account (`auth/link_grants`, ADR 0237). Spent by
+the sign-in it admits, expiring within 30 days unspent, and never able to move an identity already
+linked elsewhere. The authorized replacement for joining by address.
+_Avoid_: invite, pending link, merge
+
+**Account link required**:
+The refusal a first sign-in gets when its identity is not linked and its verified address is already
+used by another account (`AccountLinkRequired`, ADR 0237) — nothing is written, and the person signs
+in as before and links, or an operator links or grants it. The login hook answers it with `409`.
+_Avoid_: duplicate account, merge conflict
+
 **Sign-in provider**:
 One named entry in the registry an application declares — the thing that owns a sign-in flow, its
 tenant rule and its sign-out, and whose name scopes the identities it issues. Two claiming one name
@@ -156,8 +174,8 @@ _Avoid_: auth plugin, provider package, connector
 
 **Local account**:
 An agent's end user whom this project itself holds a secret for, provisioned through the launcher
-and never self-registered. Its login is an email **address** — an attribute of its account, which
-is what makes it the same account a redirect provider later links to.
+and never self-registered. Its login is an email **address** — an attribute of its account. A
+redirect provider's identity joins it only by a deliberate link (ADR 0237), never by the address.
 _Avoid_: password user, native account, registration, username (the login is an address)
 
 **Credential**:
@@ -244,9 +262,11 @@ An agent-local label *this project's administrator* assigns to a user, carried o
 `Principal.roles` / `UserContext.roles` and written by nothing but the project's own access
 directory and the person's *account access*
 ([ADR 0073](../docs/adr/0073-a-role-is-administrator-assigned-and-separate-from-a-group.md),
-[ADR 0222](../docs/adr/0222-a-person-is-one-account-and-the-console-is-the-authority-for-what-it-may-do.md)).
+[ADR 0222](../docs/adr/0222-a-person-is-one-account-and-the-console-is-the-authority-for-what-it-may-do.md)),
+plus any *group-derived role* an operator's mapping declared
+([ADR 0237](../docs/adr/0237-an-account-is-reached-by-its-linked-identity-and-linking-is-a-deliberate-act.md)).
 Still agent vocabulary — ragbits ascribes no meaning to any particular role — but a name no identity
-provider can put there, which is what makes it safe to map to *scopes*. What a gate compares is the
+provider can put there on its own, which is what makes it safe to map to *scopes*. What a gate compares is the
 scope, never the role name. Analytics' *role* (a fact row's `main` / `additional` / `seen_only`) is a
 different word.
 _Avoid_: platform role, admin role, group, scope (a role maps to scopes, it is not one)
@@ -276,6 +296,14 @@ carried as `Principal.groups` / `UserContext.groups`, which also still contains 
 Whoever administers the IdP chooses these names, so a group is context and never, on its own,
 grounds for a decision: an authorization check reads the *scope* a *role* mapped to.
 _Avoid_: team, audience, role
+
+**Group-derived role**:
+A role a sign-in provider's operator-declared `GroupRoleMapping` derived from the groups (or app
+roles) its token named (ADR 0237): kept apart from the assigned roles in `auth/users.group_roles`,
+held as a union with them, replaced by the provider's next sign-in, lapsing after `max_age`, and
+replaced like every role by an operator's *account access* record. Groups the provider could not
+state are *unknown* — cleared or refused, never kept.
+_Avoid_: synced role, IdP role, group (that is the IdP's word)
 
 ### Sharing
 

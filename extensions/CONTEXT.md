@@ -516,3 +516,19 @@ _Avoid_: conversation search, memory (for the index)
 One identified vector with optional source text and metadata, replaced as a whole when the same
 ID is stored again within its index.
 _Avoid_: memory, conversation, embedding job
+
+### pets
+
+**Pet**:
+A selectable animated companion whose frames implement the shared animation catalog.
+_Avoid_: mascot (the character is a user's choice), avatar (the user's identity)
+
+**Pet collection**:
+A person's selected pet, visibility, earned achievements and administrator overrides,
+scoped to their tenant. Independent of conversation content.
+_Avoid_: inventory (that is the account inventory), role (pet access is cosmetic)
+
+**Pet unlock**:
+Access earned by a server-verified achievement or granted by an administrator.
+A revocation overrides an achievement until access is restored.
+_Avoid_: scope, permission (pet unlocks grant no application authority)

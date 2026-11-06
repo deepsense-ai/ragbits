@@ -37,6 +37,8 @@ with a welcome screen explaining how to add one.
 
 - `set_title(title)` — what the chat header calls this deployment. Unset, it is the name the
   launcher serves the agent under.
+- `set_logo(url)` — the product mark beside the title; relative URLs resolve against the agent's
+  root, so serve the file with `app.mount_static("/brand", "brand")` and pass `"brand/logo.svg"`.
 - `set_welcome(title=..., message=...)` — empty-state header.
 - `set_conversation_starters([...])` — clickable prompt chips.
 - `set_themes([...], default=...)` — the switcher's cycle order and the default.

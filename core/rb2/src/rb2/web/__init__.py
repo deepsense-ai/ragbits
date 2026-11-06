@@ -43,6 +43,7 @@ from rb2.config import base_url
 from rb2.core.artifacts import UploadLimits
 from rb2.core.channel import Channel, ChannelDescription, ChannelEndpoint, ChannelFact, ChannelLink
 from rb2.core.extension import Extension
+from rb2.core.registration import CONNECTIONS_FEATURE_KEY
 from rb2.core.runtime import AgentRuntime
 from rb2.serve.identity import sign_in_description
 from rb2.web.host_app import host_app_dir
@@ -50,12 +51,6 @@ from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_
 from rb2.web.ui import UIConfig
 
 logger = logging.getLogger("serve")
-
-#: The ``features`` key (and the mirrored top-level ``/api/config`` key) the shipped frontend reads
-#: the connection catalog from — the ``rb2-connections`` extension's id. Named here, where it is
-#: read, and imported by that extension as its ``EXTENSION_ID`` so the two halves cannot drift
-#: (the same pattern as ``rb2.core.registration.SETTINGS_EXTRA_KEY``).
-CONNECTIONS_FEATURE_KEY = "connections"
 
 _CONFIG_RESPONSE = {
     "customization": None,
@@ -187,6 +182,18 @@ class WebChannel:
         self._ui_config().title = title
         return self
 
+    def set_logo(self, url: str | None) -> WebChannel:
+        """The product mark the host app shows beside the title. Any URL an ``<img>`` can load:
+        absolute, a ``data:`` URI, or relative — resolved against this agent's root, so a file the
+        application serves itself (``app.mount_static("/brand", "brand")`` → ``"brand/logo.svg"``)
+        is found behind the launcher's prefix and from an embedded widget alike. ``None`` shows
+        none. Never read from the environment: an application that wants a per-deployment mark
+        passes what it reads, as it does for the dist."""
+        if url is not None and not url.strip():
+            raise ValueError("a logo URL must not be empty — pass None to show no logo")
+        self._ui_config().logo_url = url
+        return self
+
     def set_welcome(self, title: str | None = None, message: str | None = None) -> WebChannel:
         """The empty-state header the frontend shows before the first message."""
         ui = self._ui_config()
@@ -270,6 +277,11 @@ class WebChannel:
                     "The dist the main file names on the channel (set_frontend).",
                 ),
                 ChannelFact("Title", ui.title, "Unset, the header shows the name the launcher serves the agent under."),
+                ChannelFact(
+                    "Logo",
+                    "inline data: URI" if (ui.logo_url or "").startswith("data:") else ui.logo_url,
+                    "Resolved against the agent's root when relative (set_logo).",
+                ),
                 ChannelFact("Welcome", ui.welcome_title),
                 ChannelFact("Conversation starters", str(starters) if starters else None),
                 ChannelFact("Themes", ", ".join(ui.themes) + f" (default {ui.default_theme})"),

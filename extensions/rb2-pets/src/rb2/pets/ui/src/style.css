@@ -1,0 +1,1315 @@
+/* The palette every rule below reads; a consumer importing this stylesheet gets it too. */
+@import "./styles/themes/pets.css";
+
+/* --------------------------------------------------------------------------
+ * The Ragbits rabbit (ragbits/Pet.tsx)
+ *
+ * Sits in the bottom-right corner of the widget, hops in from off-screen and back out. The
+ * transform transition is the hop's travel time and must match `DEFAULT_PET_SCHEDULE.travel`.
+ * ------------------------------------------------------------------------ */
+
+.ragbits-pet {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 0.75rem;
+  /* Under the panels and drawers (z-index 10), so it never covers their footer buttons. */
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  filter: drop-shadow(0 6px 6px rgb(0 0 0 / 0.12));
+  transition:
+    transform 2.2s cubic-bezier(0.3, 0.7, 0.4, 1),
+    opacity 0.35s ease;
+}
+.dark .ragbits-pet {
+  filter: drop-shadow(0 6px 8px rgb(0 0 0 / 0.5));
+}
+.ragbits-pet:focus-visible {
+  outline: 2px solid var(--agui-accent);
+  outline-offset: 4px;
+}
+.ragbits-pet[data-phase="hidden"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(220%);
+}
+.ragbits-pet[data-phase="arriving"],
+.ragbits-pet[data-phase="staying"] {
+  opacity: 1;
+  transform: translateX(0);
+}
+.ragbits-pet[data-phase="leaving"] {
+  opacity: 1;
+  transform: translateX(220%);
+}
+
+.ragbits-pet-body {
+  display: block;
+  transform-origin: 50% 100%;
+}
+.ragbits-pet[data-phase="arriving"] .ragbits-pet-body,
+.ragbits-pet[data-phase="leaving"] .ragbits-pet-body {
+  animation: ragbits-pet-hop 0.44s ease-in-out infinite;
+}
+.ragbits-pet[data-phase="staying"] .ragbits-pet-body {
+  animation: ragbits-pet-breathe 3.2s ease-in-out infinite;
+}
+.ragbits-pet[data-phase="staying"][data-mood="happy"] .ragbits-pet-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) 2;
+}
+.ragbits-pet-heart {
+  position: absolute;
+  top: -1.25rem;
+  animation: ragbits-pet-heart 1.6s ease-out forwards;
+}
+
+@keyframes ragbits-pet-hop {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(0.96);
+  }
+  50% {
+    transform: translateY(-14px) scaleY(1.04);
+  }
+}
+@keyframes ragbits-pet-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.03);
+  }
+}
+@keyframes ragbits-pet-jump {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-18px);
+  }
+}
+@keyframes ragbits-pet-heart {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.6);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ragbits-pet-body,
+  .ragbits-pet-heart {
+    animation: none;
+  }
+  .ragbits-pet {
+    transition: opacity 0.35s ease;
+  }
+  .ragbits-pet[data-phase="leaving"] {
+    opacity: 0;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * The rabbit's moments (ragbits/rabbit)
+ *
+ * Each moment stands on a horizontal edge: the top of the card it reacts to (bottom: 100%), the
+ * drawer floor at the home-page rabbit's own offset. A moment's beats set `data-pose`; the rules below play each pose. The sprite is always 56 × 72.
+ * ------------------------------------------------------------------------ */
+
+/* The rabbit on a drawer floor keeps the last rows of the list clear of it. */
+[role="dialog"].ragbits-pet-scene-host:has(> .ragbits-pet-scene-floor)
+  > .overflow-y-auto {
+  padding-bottom: 96px;
+}
+[data-ragbits-pet-scene-replaced] {
+  display: none !important;
+}
+.ragbits-pet-scene-fresh {
+  background: var(--agui-accent-soft);
+  transition: background 0.4s ease;
+}
+
+.ragbits-pet-scene {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 5px rgb(0 0 0 / 0.14));
+}
+.ragbits-pet-scene-body {
+  display: block;
+  transform-origin: 50% 100%;
+}
+.ragbits-pet-scene-actor {
+  position: relative;
+  display: block;
+  width: 56px;
+  height: 72px;
+}
+.ragbits-pet-scene-floor {
+  right: 24px;
+  bottom: 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+.ragbits-pet-scene-heart {
+  position: absolute;
+  left: 14px;
+  bottom: 80px;
+  animation: ragbits-pet-heart 1.6s ease-out forwards;
+}
+
+/* Flying bits: dust, dirt, sparks, confetti. */
+.ragbits-pet-scene-burst {
+  position: absolute;
+  left: 28px;
+  bottom: 0;
+  width: 0;
+  height: 0;
+}
+.ragbits-pet-scene-burst i {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  animation: ragbits-pet-scene-fly 0.7s cubic-bezier(0.2, 0.7, 0.4, 1) both;
+}
+.ragbits-pet-scene-burst.is-dust i {
+  width: 6px;
+  height: 6px;
+  background: var(--ragbits-pet-metal);
+}
+.ragbits-pet-scene-burst.is-spark i {
+  background: var(--ragbits-pet-gold);
+  animation-duration: 0.45s;
+}
+.ragbits-pet-scene-burst.is-confetti i {
+  width: 6px;
+  height: 6px;
+  background: var(--ragbits-pet-accent);
+  animation-duration: 1.3s;
+}
+.ragbits-pet-scene-burst.is-confetti i:nth-child(4n + 1) {
+  background: var(--ragbits-pet-gold);
+}
+.ragbits-pet-scene-burst.is-confetti i:nth-child(4n + 2) {
+  background: var(--ragbits-pet-confetti);
+}
+.ragbits-pet-scene-burst.is-confetti i:nth-child(4n + 3) {
+  background: var(--ragbits-pet-liquid);
+}
+
+/* 1 · A run error: hops along the card's top edge, trips, lies dazed, gets up, leaves. */
+.ragbits-pet-scene-fall {
+  left: 112px;
+  bottom: 100%;
+}
+
+/* 1b · A connection that did not go through: lies dazed, gets up, shakes it off, flops again. */
+.ragbits-pet-scene-fall.ragbits-pet-scene-dazed {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  width: 136px;
+  height: 84px;
+  margin: 0 auto;
+}
+.ragbits-pet-scene-dazed .ragbits-pet-scene-actor {
+  position: absolute;
+  left: 8px;
+  bottom: 0;
+}
+.ragbits-pet-scene-dazed[data-pose="flop"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-flop 0.6s cubic-bezier(0.5, 0, 0.9, 0.6) forwards;
+}
+@keyframes ragbits-pet-scene-flop {
+  from {
+    transform: translateX(40px);
+  }
+  30% {
+    transform: translate(40px, -10px) rotate(24deg);
+  }
+  to {
+    transform: translate(40px, 8px) rotate(90deg);
+  }
+}
+.ragbits-pet-scene-fall[data-pose="in"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-hop-in 1.2s linear both;
+}
+.ragbits-pet-scene-fall:is([data-pose="in"], [data-pose="out"])
+  .ragbits-pet-scene-body {
+  animation: ragbits-pet-hop 0.3s ease-in-out infinite;
+}
+.ragbits-pet-scene-fall[data-pose="trip"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-trip 0.75s cubic-bezier(0.5, 0, 0.9, 0.6) forwards;
+}
+.ragbits-pet-scene-fall[data-pose="dazed"] .ragbits-pet-scene-actor {
+  transform: translate(40px, 8px) rotate(90deg);
+}
+.ragbits-pet-scene-fall[data-pose="getup"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-get-up 0.6s ease-out forwards;
+}
+.ragbits-pet-scene-fall:is([data-pose="shake"], [data-pose="blush"])
+  .ragbits-pet-scene-actor {
+  transform: translateX(40px);
+}
+.ragbits-pet-scene-fall[data-pose="shake"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-scene-shake 0.6s ease-in-out;
+}
+.ragbits-pet-scene-fall[data-pose="out"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-hop-out 1.2s linear forwards;
+}
+.ragbits-pet-scene-fall .ragbits-pet-scene-burst {
+  left: 68px;
+}
+.ragbits-pet-scene-stars {
+  position: absolute;
+  left: 92px;
+  bottom: 50px;
+  transform: scaleY(0.45);
+}
+.ragbits-pet-scene-star {
+  position: absolute;
+  left: -10px;
+  top: -8px;
+  animation: ragbits-pet-scene-orbit 1s linear infinite;
+}
+.ragbits-pet-scene-star:nth-child(2) {
+  animation-delay: -0.33s;
+}
+.ragbits-pet-scene-star:nth-child(3) {
+  animation-delay: -0.66s;
+}
+
+/* 2 · Skills: the scientist and its flask on the panel floor. */
+.ragbits-pet-scene-beaker {
+  position: relative;
+}
+.ragbits-pet-scene-lab[data-pose="jiggle"] .ragbits-pet-scene-beaker {
+  animation: ragbits-pet-scene-jiggle 0.15s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+.ragbits-pet-scene-lab:is([data-pose="poof"], [data-pose="done"])
+  .ragbits-pet-scene-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ragbits-pet-scene-bubbles i {
+  position: absolute;
+  left: 14px;
+  bottom: 28px;
+  width: 4px;
+  height: 4px;
+  background: var(--ragbits-pet-liquid);
+  opacity: 0;
+  animation: ragbits-pet-scene-rise 1.4s ease-in infinite;
+}
+.ragbits-pet-scene-bubbles i:nth-child(2) {
+  left: 18px;
+  animation-delay: 0.45s;
+}
+.ragbits-pet-scene-bubbles i:nth-child(3) {
+  left: 12px;
+  animation-delay: 0.9s;
+}
+.ragbits-pet-scene-smoke {
+  position: absolute;
+  right: -10px;
+  bottom: 6px;
+  width: 84px;
+  height: 70px;
+}
+.ragbits-pet-scene-smoke i {
+  position: absolute;
+  border-radius: 3px;
+  background: var(--ragbits-pet-metal);
+  animation: ragbits-pet-scene-poof 1s ease-out both;
+}
+.ragbits-pet-scene-smoke i:nth-child(1) {
+  left: 18px;
+  bottom: 0;
+  width: 26px;
+  height: 26px;
+}
+.ragbits-pet-scene-smoke i:nth-child(2) {
+  left: 40px;
+  bottom: 8px;
+  width: 30px;
+  height: 30px;
+  animation-delay: 50ms;
+}
+.ragbits-pet-scene-smoke i:nth-child(3) {
+  left: 28px;
+  bottom: 26px;
+  width: 26px;
+  height: 26px;
+  animation-delay: 100ms;
+}
+.ragbits-pet-scene-smoke i:nth-child(4) {
+  left: 4px;
+  bottom: 16px;
+  width: 20px;
+  height: 20px;
+  animation-delay: 150ms;
+}
+.ragbits-pet-scene-smoke i:nth-child(5) {
+  left: 58px;
+  bottom: 26px;
+  width: 20px;
+  height: 20px;
+  animation-delay: 200ms;
+}
+
+/* 7 · An empty list: asleep where the list's glyph was. A real button. */
+.ragbits-pet-scene-nap-slot {
+  display: flex;
+  margin-bottom: 0.5rem;
+}
+.ragbits-pet-scene-nap {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  filter: drop-shadow(0 4px 5px rgb(0 0 0 / 0.12));
+}
+.ragbits-pet-scene-nap:focus-visible {
+  outline: 2px solid var(--agui-accent);
+  outline-offset: 4px;
+}
+.ragbits-pet-scene-nap[data-pose="sleep"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-breathe 4.4s ease-in-out infinite;
+}
+.ragbits-pet-scene-nap[data-pose="cheer"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) 2;
+}
+.ragbits-pet-scene-zzz i {
+  position: absolute;
+  left: 50px;
+  top: 10px;
+  color: var(--agui-accent);
+  font:
+    700 15px/1 ui-monospace,
+    monospace;
+  font-style: normal;
+  opacity: 0;
+  animation: ragbits-pet-scene-zzz 2.7s ease-out infinite;
+}
+.ragbits-pet-scene-zzz i:nth-child(2) {
+  animation-delay: 0.9s;
+}
+.ragbits-pet-scene-zzz i:nth-child(3) {
+  animation-delay: 1.8s;
+}
+
+/* 3 · Scheduled tasks: watching the clock on the panel floor. */
+.ragbits-pet-scene-watch {
+  position: absolute;
+  left: 14px;
+  bottom: 6px;
+}
+.ragbits-pet-scene-hand {
+  position: absolute;
+  left: 12px;
+  top: 8px;
+  width: 4px;
+  height: 8px;
+  background: var(--ragbits-pet-outline);
+  transform-origin: 2px 8px;
+  animation: ragbits-pet-scene-tick 2.4s steps(12) infinite;
+}
+.ragbits-pet-scene-clock[data-pose="ring"] .ragbits-pet-scene-watch {
+  animation: ragbits-pet-scene-ring 0.09s linear 8;
+}
+.ragbits-pet-scene-clock:is([data-pose="ring"], [data-pose="cheer"])
+  .ragbits-pet-scene-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ragbits-pet-scene-bang {
+  position: absolute;
+  left: 44px;
+  bottom: 76px;
+  color: var(--agui-alert, var(--ragbits-pet-bug));
+  font:
+    700 22px/1 ui-monospace,
+    monospace;
+  animation: ragbits-pet-scene-bang 0.9s ease-out forwards;
+}
+
+/* 4 · Connect via MCP: the car along the drawer floor. */
+/* The road spans the drawer and clips sideways: a car driving in from off-stage must not widen
+ * the drawer, which would make it jump. */
+.ragbits-pet-scene-drive {
+  left: 0;
+  right: 0;
+  height: 72px;
+  display: block;
+  overflow-x: clip;
+}
+.ragbits-pet-scene-drive .ragbits-pet-scene-actor {
+  position: absolute;
+  right: 24px;
+  bottom: 0;
+  width: 96px;
+  height: 70px;
+}
+.ragbits-pet-scene-driver {
+  position: absolute;
+  left: 6px;
+  top: 0;
+  transform-origin: 50% 100%;
+}
+.ragbits-pet-scene-car {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+}
+.ragbits-pet-scene-lines {
+  position: absolute;
+  left: -54px;
+  bottom: 14px;
+  width: 50px;
+  height: 30px;
+  opacity: 0;
+}
+.ragbits-pet-scene-lines i {
+  position: absolute;
+  right: 0;
+  height: 4px;
+  background: var(--agui-ink-muted, var(--ragbits-pet-speed));
+  opacity: 0.6;
+  animation: ragbits-pet-scene-dash 0.22s linear infinite;
+}
+.ragbits-pet-scene-lines i:nth-child(1) {
+  top: 2px;
+  width: 36px;
+}
+.ragbits-pet-scene-lines i:nth-child(2) {
+  top: 13px;
+  width: 48px;
+  animation-delay: -0.08s;
+}
+.ragbits-pet-scene-lines i:nth-child(3) {
+  top: 24px;
+  width: 28px;
+  animation-delay: -0.15s;
+}
+.ragbits-pet-scene-drive:is([data-pose="in"], [data-pose="out"])
+  .ragbits-pet-scene-lines {
+  opacity: 1;
+}
+.ragbits-pet-scene-drive:is([data-pose="in"], [data-pose="out"])
+  .ragbits-pet-scene-driver {
+  transform: rotate(-10deg);
+}
+.ragbits-pet-scene-drive[data-pose="in"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-drive-in 0.75s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.ragbits-pet-scene-drive[data-pose="skid"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-skid 0.3s ease-out;
+}
+.ragbits-pet-scene-drive[data-pose="rev"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-rev 0.07s linear infinite;
+}
+.ragbits-pet-scene-drive[data-pose="out"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-drive-out 0.7s cubic-bezier(0.6, 0, 0.9, 0.5)
+    forwards;
+}
+.ragbits-pet-scene-drive .ragbits-pet-scene-burst {
+  left: auto;
+  right: 112px;
+}
+.ragbits-pet-scene-drive .ragbits-pet-scene-heart {
+  left: auto;
+  right: 58px;
+  bottom: 74px;
+}
+
+/* Memory: the bookworm on the panel floor. The track spans the panel and clips sideways, so the
+ * getaway off the right edge never widens the panel. */
+.ragbits-pet-scene-bookworm {
+  left: 0;
+  right: 0;
+  height: 72px;
+  display: block;
+  overflow-x: clip;
+}
+/* On a panel with a footer, it stands on the footer's top edge, and the list keeps clear of it. */
+.border-t.ragbits-pet-scene-host > .ragbits-pet-scene-bookworm {
+  bottom: 100%;
+}
+[role="dialog"]:has(> .border-t.ragbits-pet-scene-host) > .overflow-y-auto {
+  padding-bottom: 96px;
+}
+.ragbits-pet-scene-reader {
+  position: absolute;
+  right: 24px;
+  bottom: 0;
+  width: 56px;
+  height: 72px;
+}
+.ragbits-pet-scene-book {
+  position: absolute;
+  left: 4px;
+  bottom: 6px;
+  transform-origin: 50% 100%;
+}
+.ragbits-pet-scene-book.is-shut {
+  left: 38px;
+  bottom: 16px;
+}
+.ragbits-pet-scene-bookworm[data-pose="read"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-breathe 3.2s ease-in-out infinite;
+}
+.ragbits-pet-scene-bookworm[data-pose="turn"] .ragbits-pet-scene-book {
+  animation: ragbits-pet-scene-page 0.45s ease-in-out;
+}
+.ragbits-pet-scene-bookworm[data-pose="notice"] .ragbits-pet-scene-book {
+  transform: translateY(5px) rotate(-6deg);
+  transition: transform 0.2s ease;
+}
+.ragbits-pet-scene-bookworm[data-pose="startle"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-jump 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ragbits-pet-scene-bookworm[data-pose="startle"] .ragbits-pet-scene-book {
+  animation: ragbits-pet-scene-fumble 0.5s ease-out;
+}
+.ragbits-pet-scene-bookworm[data-pose="run"] .ragbits-pet-scene-reader {
+  animation: ragbits-pet-scene-getaway 0.9s cubic-bezier(0.5, 0, 0.8, 0.6)
+    forwards;
+}
+.ragbits-pet-scene-bookworm[data-pose="run"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-hop 0.22s ease-in-out infinite;
+}
+@keyframes ragbits-pet-scene-page {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: translateY(-3px) rotate(4deg);
+  }
+}
+@keyframes ragbits-pet-scene-fumble {
+  0% {
+    transform: none;
+  }
+  40% {
+    transform: translateY(-14px) rotate(-25deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes ragbits-pet-scene-getaway {
+  15% {
+    opacity: 1;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(200px);
+  }
+}
+
+/* 9 · A first milestone: beside the card, under confetti. */
+.ragbits-pet-scene-beside {
+  position: relative;
+  max-width: 36rem;
+}
+.ragbits-pet-scene-party {
+  left: calc(100% + 44px);
+  bottom: 16px;
+}
+.ragbits-pet-scene-party:is([data-pose="in"], [data-pose="out"])
+  .ragbits-pet-scene-body {
+  animation: ragbits-pet-hop 0.3s ease-in-out infinite;
+}
+.ragbits-pet-scene-party[data-pose="in"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-hop-in-right 0.9s linear both;
+}
+.ragbits-pet-scene-party[data-pose="jump"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) 2;
+}
+.ragbits-pet-scene-party[data-pose="out"] .ragbits-pet-scene-actor {
+  animation: ragbits-pet-scene-hop-out-right 0.9s linear forwards;
+}
+.ragbits-pet-scene-party .ragbits-pet-scene-burst {
+  bottom: 40px;
+}
+@media (max-width: 900px) {
+  .ragbits-pet-scene-party {
+    display: none;
+  }
+}
+
+/* Reporting a bug: the bug hunt along the report bar's top edge. */
+.ragbits-pet-scene-hunt {
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 96px;
+  /* Bug and rabbit leave past the bar's ends; clipping keeps the page from widening. */
+  overflow-x: clip;
+}
+.ragbits-pet-scene-bug {
+  position: absolute;
+  bottom: 0;
+  left: 46%;
+}
+.ragbits-pet-scene-hunt[data-pose="chase"] .ragbits-pet-scene-bug {
+  animation: ragbits-pet-scene-bug-run 1.4s linear both;
+}
+.ragbits-pet-scene-hunt[data-pose="escape"] .ragbits-pet-scene-bug {
+  animation: ragbits-pet-scene-bug-escape 0.9s ease-in forwards;
+}
+.ragbits-pet-scene-hunt:is([data-pose="sigh"], [data-pose="after"])
+  .ragbits-pet-scene-bug {
+  display: none;
+}
+.ragbits-pet-scene-hunter {
+  position: absolute;
+  bottom: 0;
+  left: calc(46% - 104px);
+}
+.ragbits-pet-scene-hunt[data-pose="chase"] .ragbits-pet-scene-hunter {
+  animation: ragbits-pet-scene-hunter-in 1.4s linear both;
+}
+.ragbits-pet-scene-hunt[data-pose="after"] .ragbits-pet-scene-hunter {
+  animation: ragbits-pet-scene-hunter-out 1.2s linear forwards;
+}
+.ragbits-pet-scene-hunt:is([data-pose="chase"], [data-pose="after"])
+  .ragbits-pet-scene-body {
+  animation: ragbits-pet-hop 0.3s ease-in-out infinite;
+}
+.ragbits-pet-scene-hunt[data-pose="caught"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ragbits-pet-scene-net {
+  position: absolute;
+  left: 38px;
+  bottom: 22px;
+  transform-origin: 16px 46px;
+  transform: rotate(-30deg);
+  transition: transform 0.3s ease;
+}
+.ragbits-pet-scene-hunt[data-pose="swoop"] .ragbits-pet-scene-net {
+  transform: rotate(72deg);
+  transition: transform 0.25s cubic-bezier(0.5, 0, 0.9, 0.6);
+}
+.ragbits-pet-scene-hunt:is([data-pose="caught"], [data-pose="inspect"])
+  .ragbits-pet-scene-net {
+  transform: rotate(-12deg);
+}
+.ragbits-pet-scene-hunt[data-pose="escape"] .ragbits-pet-scene-net {
+  transform: rotate(28deg);
+}
+.ragbits-pet-scene-hunt[data-pose="sigh"] .ragbits-pet-scene-net {
+  transform: rotate(60deg);
+}
+.ragbits-pet-scene-netted {
+  position: absolute;
+  left: 2px;
+  top: -2px;
+  animation: ragbits-pet-scene-wiggle 0.16s linear infinite;
+}
+.ragbits-pet-scene-netted .ragbits-pet-scene-bug {
+  position: static;
+}
+@keyframes ragbits-pet-scene-bug-run {
+  from {
+    left: 2%;
+  }
+  to {
+    left: 46%;
+  }
+}
+@keyframes ragbits-pet-scene-bug-escape {
+  0% {
+    left: calc(46% - 50px);
+    bottom: 48px;
+  }
+  25% {
+    bottom: 0;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    left: 105%;
+    bottom: 0;
+    opacity: 0;
+  }
+}
+@keyframes ragbits-pet-scene-hunter-in {
+  from {
+    left: -80px;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  to {
+    left: calc(46% - 104px);
+  }
+}
+@keyframes ragbits-pet-scene-hunter-out {
+  80% {
+    opacity: 1;
+  }
+  to {
+    left: 100%;
+    opacity: 0;
+  }
+}
+
+/* What's new: the town crier on top of the notes, shouting at them. */
+.ragbits-pet-scene-herald {
+  display: flex;
+  align-items: flex-end;
+  height: 76px;
+  margin-bottom: 0.75rem;
+  filter: drop-shadow(0 4px 5px rgb(0 0 0 / 0.12));
+}
+.ragbits-pet-scene-herald[data-pose="shout"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ragbits-pet-scene-megaphone {
+  position: relative;
+  margin-bottom: 26px;
+  margin-left: -10px;
+  transform-origin: 0 50%;
+}
+.ragbits-pet-scene-herald[data-pose="shout"] .ragbits-pet-scene-megaphone {
+  animation: ragbits-pet-scene-blare 0.55s ease-out;
+}
+.ragbits-pet-scene-waves i {
+  position: absolute;
+  left: 34px;
+  top: 50%;
+  width: 14px;
+  height: 22px;
+  margin-top: -11px;
+  border-right: 4px solid var(--ragbits-pet-accent);
+  border-radius: 50%;
+  opacity: 0;
+  animation: ragbits-pet-scene-wave 0.55s ease-out both;
+}
+.ragbits-pet-scene-waves i:nth-child(2) {
+  left: 44px;
+  height: 32px;
+  margin-top: -16px;
+  animation-delay: 0.1s;
+}
+.ragbits-pet-scene-waves i:nth-child(3) {
+  left: 54px;
+  height: 42px;
+  margin-top: -21px;
+  animation-delay: 0.2s;
+}
+@keyframes ragbits-pet-scene-blare {
+  0%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: rotate(-10deg) scale(1.08);
+  }
+}
+@keyframes ragbits-pet-scene-wave {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+/* 8 · Signed out: out of the top hat above the heading. */
+.ragbits-pet-scene-hat {
+  position: relative;
+  width: 64px;
+  height: 108px;
+  margin: 0 auto -0.5rem;
+  filter: drop-shadow(0 4px 5px rgb(0 0 0 / 0.12));
+}
+.ragbits-pet-scene-hat .ragbits-pet-scene-clip {
+  position: absolute;
+  overflow: hidden;
+  inset: auto auto 30px 4px;
+  width: 56px;
+  height: 78px;
+}
+.ragbits-pet-scene-hat .ragbits-pet-scene-actor {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  transform: translateY(80px);
+  transition: transform 0.45s ease;
+}
+.ragbits-pet-scene-hat:is([data-pose="peek"], [data-pose="twitch"])
+  .ragbits-pet-scene-actor {
+  transform: translateY(54px);
+}
+.ragbits-pet-scene-hat[data-pose="twitch"] .ragbits-pet-scene-body {
+  animation: ragbits-pet-scene-wiggle 0.14s linear infinite;
+}
+.ragbits-pet-scene-hat[data-pose="up"] .ragbits-pet-scene-actor {
+  transform: translateY(6px);
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ragbits-pet-scene-tophat {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+}
+.ragbits-pet-scene-sparkle {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  background: var(--ragbits-pet-gold);
+  box-shadow:
+    0 -6px 0 var(--ragbits-pet-gold),
+    0 6px 0 var(--ragbits-pet-gold),
+    -6px 0 0 var(--ragbits-pet-gold),
+    6px 0 0 var(--ragbits-pet-gold);
+  animation: ragbits-pet-scene-twinkle 0.9s ease-out both;
+}
+.ragbits-pet-scene-sparkle:nth-of-type(1) {
+  left: -14px;
+  top: 30px;
+}
+.ragbits-pet-scene-sparkle:nth-of-type(2) {
+  left: 74px;
+  top: 46px;
+  animation-delay: 0.15s;
+}
+.ragbits-pet-scene-sparkle:nth-of-type(3) {
+  left: 30px;
+  top: -6px;
+  animation-delay: 0.3s;
+}
+
+@keyframes ragbits-pet-scene-fly {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) rotate(var(--spin));
+  }
+}
+@keyframes ragbits-pet-scene-hop-in {
+  from {
+    opacity: 0;
+    transform: translateX(-120px);
+  }
+  15% {
+    opacity: 1;
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes ragbits-pet-scene-hop-out {
+  from {
+    transform: translateX(40px);
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-140px);
+  }
+}
+@keyframes ragbits-pet-scene-hop-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(110px);
+  }
+  20% {
+    opacity: 1;
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes ragbits-pet-scene-hop-out-right {
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(110px);
+  }
+}
+@keyframes ragbits-pet-scene-trip {
+  from {
+    transform: none;
+  }
+  22% {
+    transform: translate(10px, -16px) rotate(32deg);
+  }
+  to {
+    transform: translate(40px, 8px) rotate(90deg);
+  }
+}
+@keyframes ragbits-pet-scene-get-up {
+  from {
+    transform: translate(40px, 8px) rotate(90deg);
+  }
+  60% {
+    transform: translate(40px, -16px) rotate(-6deg);
+  }
+  to {
+    transform: translateX(40px);
+  }
+}
+@keyframes ragbits-pet-scene-shake {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  20% {
+    transform: rotate(-9deg);
+  }
+  40% {
+    transform: rotate(8deg);
+  }
+  60% {
+    transform: rotate(-6deg);
+  }
+  80% {
+    transform: rotate(4deg);
+  }
+}
+@keyframes ragbits-pet-scene-orbit {
+  from {
+    transform: rotate(0) translateX(22px) rotate(0);
+  }
+  to {
+    transform: rotate(360deg) translateX(22px) rotate(-360deg);
+  }
+}
+@keyframes ragbits-pet-scene-wiggle {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+@keyframes ragbits-pet-scene-jiggle {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+@keyframes ragbits-pet-scene-rise {
+  0% {
+    opacity: 0;
+    transform: none;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(4px, -30px);
+  }
+}
+@keyframes ragbits-pet-scene-poof {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.2);
+  }
+  60% {
+    opacity: 0.85;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.3) translateY(-12px);
+  }
+}
+@keyframes ragbits-pet-scene-zzz {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(18px, -40px) scale(1.2);
+  }
+}
+@keyframes ragbits-pet-scene-tick {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ragbits-pet-scene-ring {
+  0%,
+  100% {
+    transform: rotate(-12deg);
+  }
+  50% {
+    transform: rotate(12deg);
+  }
+}
+@keyframes ragbits-pet-scene-bang {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes ragbits-pet-scene-dash {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateX(-14px);
+  }
+}
+@keyframes ragbits-pet-scene-drive-in {
+  from {
+    transform: translateX(-560px);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes ragbits-pet-scene-skid {
+  0%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: skewX(-12deg) translateX(6px);
+  }
+}
+@keyframes ragbits-pet-scene-rev {
+  0%,
+  100% {
+    transform: translateX(-1px);
+  }
+  50% {
+    transform: translateX(1px);
+  }
+}
+@keyframes ragbits-pet-scene-drive-out {
+  to {
+    opacity: 0;
+    transform: translateX(220px);
+  }
+}
+@keyframes ragbits-pet-scene-twinkle {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+/* Less motion: every moment holds its frames in place, with nothing travelling or flying. */
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .ragbits-pet-scene,
+    .ragbits-pet-scene-nap,
+    .ragbits-pet-scene-hat,
+    .ragbits-pet-scene-herald
+  ),
+  :is(
+      .ragbits-pet-scene,
+      .ragbits-pet-scene-nap,
+      .ragbits-pet-scene-hat,
+      .ragbits-pet-scene-herald
+    )
+    * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .ragbits-pet-scene-burst,
+  .ragbits-pet-scene-bubbles,
+  .ragbits-pet-scene-smoke,
+  .ragbits-pet-scene-zzz,
+  .ragbits-pet-scene-lines,
+  .ragbits-pet-scene-waves,
+  .ragbits-pet-scene-sparkle {
+    display: none;
+  }
+}
+
+/* The Ragbits rabbit riding on top of the tour card or dialog (TourPet.tsx). Its `left`
+ * transition is one hop across: `HOP_MS` there. */
+.ragbits-tour-pet {
+  --rabbit-inset: 14px;
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% - 6px);
+  left: var(--rabbit-inset);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  filter: drop-shadow(0 4px 4px rgb(0 0 0 / 0.15));
+  transition: left 900ms cubic-bezier(0.45, 0, 0.25, 1);
+}
+
+.ragbits-tour-pet[data-side="end"] {
+  left: calc(100% - var(--rabbit-inset) - 56px);
+}
+
+.ragbits-tour-pet:focus-visible {
+  outline: 2px solid var(--tour-accent);
+  outline-offset: 4px;
+}
+
+.ragbits-tour-pet-body {
+  display: block;
+  transform-origin: 50% 100%;
+  animation: ragbits-pet-breathe 3.2s ease-in-out infinite;
+}
+
+.ragbits-tour-pet[data-hopping] .ragbits-tour-pet-body {
+  animation: ragbits-pet-hop 0.3s ease-in-out infinite;
+}
+
+.ragbits-tour-pet[data-celebrate] .ragbits-tour-pet-body {
+  animation: ragbits-pet-jump 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+
+.ragbits-tour-pet-heart {
+  position: absolute;
+  top: -1.25rem;
+  animation: ragbits-pet-heart 1.6s ease-out forwards;
+}
+
+.ragbits-tour-pet[data-celebrate] .ragbits-tour-pet-heart {
+  animation-iteration-count: infinite;
+}
+
+.ragbits-pets-collection header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.ragbits-pets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+}
+.ragbits-pets-grid article {
+  border: 1px solid var(--ragbits-pets-card-border);
+  border-radius: 0.75rem;
+  padding: 1rem;
+}
+.ragbits-pets-portrait {
+  display: flex;
+  justify-content: center;
+  height: 80px;
+}
+.ragbits-pets-stage {
+  height: 180px;
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  background: var(--ragbits-pets-stage-background);
+  display: grid;
+  place-items: center;
+  margin-bottom: 0.75rem;
+}
+.ragbits-pets-stage > .ragbits-pet-scene {
+  bottom: 30px;
+  top: auto;
+}
+.ragbits-pets-stage .ragbits-pet-scene-party {
+  display: block;
+  right: 30px;
+}
+.ragbits-pets-stage .ragbits-pet-scene-hunt {
+  top: auto;
+  bottom: 30px;
+}
+.ragbits-pets-stage .ragbits-pet-scene-fall:not(.ragbits-pet-scene-dazed) {
+  left: calc(50% - 60px);
+}
+.ragbits-pets-stage > .ragbits-pet-scene-dazed {
+  left: auto;
+  bottom: auto;
+}
+.ragbits-pets-stage .ragbits-tour-pet {
+  top: 70px;
+  bottom: auto;
+}
+.ragbits-pets-stage .ragbits-pet-scene-herald {
+  position: relative;
+  top: auto;
+}
+.ragbits-pets-preview button,
+.ragbits-pets-collection button {
+  border: 1px solid var(--ragbits-pets-button-border);
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.8rem;
+  margin: 0.25rem;
+  cursor: pointer;
+}
+.ragbits-pets-collection button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ragbits-tour-pet,
+  .ragbits-tour-pet-body,
+  .ragbits-tour-pet-heart {
+    animation: none !important;
+    transition: none !important;
+  }
+}

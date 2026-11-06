@@ -42,6 +42,8 @@ pub const PROJECTS_READ: &str = "admin:projects:read";
 pub const PROJECTS_OPERATE: &str = "admin:projects:operate";
 pub const FEATURES_READ: &str = "admin:features:read";
 pub const FEATURES_MANAGE: &str = "admin:features:manage";
+pub const PETS_READ: &str = "admin:pets:read";
+pub const PETS_MANAGE: &str = "admin:pets:manage";
 pub const TOOLS_READ: &str = "admin:tools:read";
 pub const TOOLS_RUN: &str = "admin:tools:run";
 pub const CHANNELS_READ: &str = "admin:channels:read";
@@ -148,6 +150,20 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Run simulations",
         help: "Start and cancel simulated conversations against a project's test targets, using \
                the project's model budget.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: PETS_READ,
+        group: "Pets",
+        label: "Read pets",
+        help: "Preview pets and read a person's collection.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: PETS_MANAGE,
+        group: "Pets",
+        label: "Manage pet unlocks",
+        help: "Grant or revoke a person's pets and restore achievement access.",
         scopable: true,
     },
     // A project's declared tools (ADR 0169): a call runs the tool for real, against the

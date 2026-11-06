@@ -1,3 +1,4 @@
+import { SignInsPage } from './users/IdentityControls'
 import { Suspense, lazy, useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import './shell.css'
@@ -27,6 +28,7 @@ const RolesPage = lazy(() => import('./roles/RolesPage').then(module => ({ defau
 const VectorStorePage = lazy(() => import('./vectorStore/VectorStorePage').then(module => ({ default: module.VectorStorePage })))
 const WorkflowsPage = lazy(() => import('./workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage })))
 const SimulationsPage = lazy(() => import('./simulations/SimulationsPage').then(module => ({ default: module.SimulationsPage })))
+const PetsPage = lazy(() => import('./pets/PetsPage').then(module => ({ default: module.PetsPage })))
 const ToolsPage = lazy(() => import('./tools/ToolsPage').then(module => ({ default: module.ToolsPage })))
 const ChannelsPage = lazy(() => import('./channels/ChannelsPage').then(module => ({ default: module.ChannelsPage })))
 const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({ default: module.PluginsPage })))
@@ -56,7 +58,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', pets:'Pets', tools:'Tools', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -216,6 +218,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         {cap:'Configuration', items:[
             {route:'channels',label:'Channels',icon:'channel',show:seeChannels},
             {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
+            {route:'pets',label:'Pets',icon:'play',show:perm.allows(held,perm.PETS_READ,project)},
             {route:'plugins',label:'Plugins',icon:'plug',show:true},
         ]},
         {cap:'Access', items:[
@@ -244,6 +247,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         // Before the first read answers there is no project yet, not "no project".
         if (!project) return overview ? <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main> : null
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
+        if (route==='pets') return <PetsPage key={project} project={project} permissions={held}/>
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>
         if (route==='channels') return <ChannelsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
@@ -263,4 +267,4 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         {analyticsMounted&&!denied&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)} browseHistory={seeConversations}/></Suspense></div>}
     </div>
 }
-createRoot(document.getElementById('root')!).render(<SignInGate>{(session,signOut,recheck)=><App session={session} signOut={signOut} onAuthLost={recheck}/>}</SignInGate>)
+createRoot(document.getElementById('root')!).render(<SignInGate>{(session,signOut,recheck)=>location.pathname === '/admin/sign-ins' ? <SignInsPage /> : <App session={session} signOut={signOut} onAuthLost={recheck}/>}</SignInGate>)

@@ -14,7 +14,7 @@
     "dev:embed": "npm run dev --workspace=apps/embed-demo",
     "build": "npm run build --workspace=apps/chat && npm run build --workspace=apps/event-browser && npm run build --workspace=apps/embed-demo",
     "build:packages": "npm run build --workspace=packages/agui --workspace=packages/agui-react --workspace=packages/chat",
-    "build:extensions": "npm run build --workspace=@ragbits-ext/bugreports --workspace=@ragbits-ext/connections --workspace=@ragbits-ext/feedback --workspace=@ragbits-ext/files --workspace=@ragbits-ext/memory --workspace=@ragbits-ext/onboarding --workspace=@ragbits-ext/permissions --workspace=@ragbits-ext/search --workspace=@ragbits-ext/settings --workspace=@ragbits-ext/shares --workspace=@ragbits-ext/skills",
+    "build:extensions": "npm run build --workspace=@ragbits-ext/bugreports --workspace=@ragbits-ext/connections --workspace=@ragbits-ext/feedback --workspace=@ragbits-ext/files --workspace=@ragbits-ext/memory --workspace=@ragbits-ext/onboarding --workspace=@ragbits-ext/permissions --workspace=@ragbits-ext/search --workspace=@ragbits-ext/settings --workspace=@ragbits-ext/shares --workspace=@ragbits-ext/skills --workspace=@ragbits-ext/pets",
     "build:lib": "npm run build:packages && npm run build:extensions",
     "preview:chat": "npm run preview --workspace=apps/chat",
     "preview:browser": "npm run preview --workspace=apps/event-browser",

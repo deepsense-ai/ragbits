@@ -11,8 +11,8 @@ export const BASE = '/admin'
  * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
  * bookmark lands on the same page with that project selected; new links carry no project segment.
  */
-export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'tools' | 'channels' | 'access-users' | 'access-service' | 'access-roles' | 'annotations' | 'plugins'
-export const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', tools: '/tools', channels: '/channels', 'access-users': '/access/users', 'access-service': '/access/service-accounts', 'access-roles': '/access/roles', annotations: '/annotations', plugins: '/plugins' }
+export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'pets' | 'tools' | 'channels' | 'access-users' | 'access-service' | 'access-roles' | 'annotations' | 'plugins'
+export const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', pets: '/pets', tools: '/tools', channels: '/channels', 'access-users': '/access/users', 'access-service': '/access/service-accounts', 'access-roles': '/access/roles', annotations: '/annotations', plugins: '/plugins' }
 const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'access-users', users: 'access-users', access: 'access-users', roles: 'access-roles', scopes: 'access-roles' }
 
 /** The route and, for a legacy `/projects/{name}` path, the project it names. */

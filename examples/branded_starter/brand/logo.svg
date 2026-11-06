@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Acme">
+  <rect width="64" height="64" rx="14" fill="#2f5bea"/>
+  <path d="M32 14 L50 50 H40.5 L37 42 H27 L23.5 50 H14 Z M29.8 35 H34.2 L32 29.6 Z" fill="#ffffff"/>
+</svg>

@@ -117,6 +117,9 @@ impl DeveloperRecord {
             email: self.email.clone(),
             email_verified: true,
             developer: Some(self.clone()),
+            issuer: None,
+            forwarded_claims: Default::default(),
+            previous_subject: None,
         }
     }
 }

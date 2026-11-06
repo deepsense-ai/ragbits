@@ -226,6 +226,22 @@ pub struct ConsoleProviderConfig {
     /// much longer to be picked up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jwks_min_refetch_secs: Option<u64>,
+    /// The ID-token claim that names the person, instead of `sub` (ADR 0237). For an issuer whose
+    /// `sub` is not the stable id — Entra's is pairwise per app registration, so it is `oid` there.
+    /// The claim must be a non-empty string, or the sign-in is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_claim: Option<String>,
+    /// Address domains this issuer's administrator controls, whose addresses count as verified when
+    /// the token does not say so itself (ADR 0237). For an issuer that never emits `email_verified`
+    /// (Entra) — a domain listed here is a statement that this issuer cannot mint an address in it
+    /// for somebody who does not hold it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_email_domains: Vec<String>,
+    /// Verified ID-token claims handed to the application's login hook as `forwarded_claims`
+    /// (ADR 0237): a tenant id, an object id, groups or app roles the application maps. Only the
+    /// named claims, and never into a launcher session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_claims: Vec<String>,
 }
 
 fn is_oidc(kind: &ConsoleProviderKind) -> bool {

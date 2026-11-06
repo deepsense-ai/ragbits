@@ -124,7 +124,9 @@ MESSAGE_FEEDBACK_TABLE = "feedback/message_feedback"
 #: The project's own access directory, read the same way and for the same reason: an account id is
 #: opaque by construction (ADR 0071), so a console showing `acct_2113d6…` under a column headed
 #: "Owner" is showing the one thing about that person nobody can recognise. Only ever read to put a
-#: name beside an id, and only when the caller asked (``owners``).
+#: name beside an id, and only when the caller asked (``owners``). The fallback only: an app whose
+#: identity contributor publishes a ``UserDirectory`` is named through that instead, by the serve
+#: route (ADR 0236) — the contributor's account ids need not be this table's keys.
 DIRECTORY_TABLE = "auth/users"
 KIND_THUMBS_UP = "thumbs-up"
 KIND_THUMBS_DOWN = "thumbs-down"

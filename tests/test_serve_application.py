@@ -39,12 +39,28 @@ def test_web_channel_setters_shape_the_config_payload():
     )
     assert ui_payload(app) == {
         "title": None,
+        "logo_url": None,
         "welcome": {"title": "Hi!", "message": "Ask away."},
         "conversation_starters": ["one", "two"],
         "themes": {"available": ["ragbits", "ragbits-dark"], "default": "ragbits-dark"},
         "supports_upload": False,
         "console_url": "/admin/",
     }
+
+
+def test_the_logo_is_the_channels_and_refuses_an_empty_url():
+    """A product mark is branding the stock host app renders without a fork, so it rides the UI
+    payload beside the title. An empty string would draw a broken image; ``None`` is how to say
+    "no mark", so the empty one is refused rather than published."""
+    web = WebChannel().set_logo("brand/logo.svg")
+    app = rb2.create_app().add_channel(web)
+    assert ui_payload(app)["logo_url"] == "brand/logo.svg"
+    assert (
+        ui_payload(rb2.create_app().add_channel(WebChannel().set_logo("brand/logo.svg").set_logo(None)))["logo_url"]
+        is None
+    )
+    with pytest.raises(ValueError, match="pass None"):
+        WebChannel().set_logo("  ")
 
 
 def test_the_served_name_is_the_apps_own_or_the_one_it_is_published_under(monkeypatch):

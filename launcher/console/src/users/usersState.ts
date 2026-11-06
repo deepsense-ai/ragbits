@@ -85,6 +85,8 @@ export const SIGNIN_REFUSALS: Record<string, string> = {
     unavailable: 'This launcher could not read its accounts. Try again shortly.',
     ambiguous:
         'That sign-in is linked to one account but its email address belongs to another. An administrator has to sort out which is right before you can sign in.',
+    link_required:
+        'An account with that email address already signs in another way. Use that sign-in, or ask an administrator to move the account to this one.',
 }
 
 /** What `GET /api/session` answers — the sign-in gate's whole input. */

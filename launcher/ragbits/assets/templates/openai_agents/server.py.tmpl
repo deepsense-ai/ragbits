@@ -24,6 +24,10 @@ app.add_channel(
     # The launcher hands down the built chat UI; the web channel reads nothing from the
     # environment itself, so pass it on (unset: headless).
     .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    # Branding is configuration the shared chat UI renders — no frontend to fork:
+    # .set_title("My assistant")  # unset: the name the launcher serves this agent under
+    # .set_logo("brand/logo.svg")  # served by `app.mount_static("/brand", "brand")`
+    # .set_themes(["deepsense", "deepsense-dark"], default="deepsense")
     .set_welcome(
         title="{{name}} is up",
         message=(

@@ -1,0 +1,50 @@
+{
+  "name": "@ragbits-ext/pets",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Selectable animated pets, user collection, and animation previews",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",
+    "directory": "extensions/rb2-pets/src/rb2/pets/ui"
+  },
+  "publishConfig": {
+    "access": "restricted"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./styles/themes/pets.css": "./dist/styles/themes/pets.css"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "scripts": {
+    "build": "node ../../../../../channels/web/scripts/build-lib.mjs"
+  },
+  "peerDependencies": {
+    "@ragbits/agui": "*",
+    "@ragbits/agui-react": "*",
+    "@ragbits/chat": "*",
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.5",
+    "vite-plugin-dts": "^5.1.0"
+  }
+}

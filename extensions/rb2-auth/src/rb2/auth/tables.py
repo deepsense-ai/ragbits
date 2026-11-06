@@ -26,7 +26,10 @@ from rb2.db import KeyColumn, ModuleHandle, Schema
 AUTH = ModuleHandle("auth")
 
 # -> {email, name, picture, hd, provider, tenant_key, created_at, updated_at, roles, disabled,
-#     pending?}
+#     pending?, group_roles?}
+# ``group_roles`` (ADR 0237) is ``{provider: {"roles": [...], "synced_at": datetime}}``: the roles a
+# sign-in provider's group mapping derived at that provider's last sign-in, kept apart from ``roles``
+# — which only an operator writes — so that no sign-in ever overwrites an operator's decision.
 # One row per account — the person — refreshed on every sign-in. ``user_id`` is an **opaque
 # account id** (`new_account_id`), not an address: addresses are attributes of an account and live
 # in ``addresses`` (ADR 0071). That is what lets a person keep one account, one history and one
@@ -54,10 +57,19 @@ USERS = AUTH.table("users", key=("user_id",))
 # deliberately unverified and still claimable by a provider-verified sign-in.
 ADDRESSES = AUTH.table("addresses", key=("address",))
 
-# -> {user_id, linked_at} — one row per way a person can prove they are ``user_id`` (ADR 0069).
-# ``(provider, subject)`` is the issuer's own opaque handle; the account it points at is shared.
-# This is what makes "sign in with a password, then with Google" one account rather than two, and
-# what keeps a *re*-sign-in a single point read rather than an email scan.
+# -> {user_id, linked_at, issuer?, email?, method?, linked_by?} — one row per way a person can prove
+# they are ``user_id``. ``(provider, subject)`` is the sign-in provider's name and the issuer's own
+# opaque handle; the account it points at is shared. Since ADR 0237 this row is the *only* thing a
+# sign-in reaches an existing account through: an address never joins two identities by itself.
+#
+# The optional fields arrived with ADR 0237 and are absent on older rows, which read unchanged.
+# ``issuer`` is the ``iss`` the identity was first seen under, pinned so a provider name re-pointed
+# at another issuer cannot reach the accounts its subjects happen to collide with (an older row
+# adopts the issuer of its next sign-in). ``email`` is the address this identity last asserted —
+# what an issuer-side rename supersedes. ``method`` says how the row came to be: ``sign_in`` (first
+# sight, a new account), ``grant`` (an operator's pre-created account or link grant), ``link`` (the
+# signed-in person), ``admin`` (an operator); absent reads as from before the record. ``linked_by``
+# names who decided, where someone did.
 #
 # Replicates like ``users`` does: without it a restored instance would re-link every identity from
 # scratch, and a person whose email had since changed at the issuer would land on a new account.
@@ -94,10 +106,19 @@ OAUTH_STATES = AUTH.table("oauth_states", key=("state",), replicate=False)
 # belongs behind that plan rather than beside it.
 CREDENTIALS = AUTH.table("credentials", key=("user_id",))
 
+# -> {user_id, created_at, expires_at, created_by} — an operator's one-time permission for the next
+# verified sign-in through ``provider`` asserting ``address`` to be linked to ``user_id`` (ADR 0237).
+# The authorized operation that replaces linking by address: it names the provider and the address,
+# expires, and is consumed by the sign-in it admits. The address need not be one the account holds —
+# a person moving from one issuer to another usually arrives under a new one. Not replicated: a grant
+# is short-lived, and a restored instance that lost one costs an operator one more grant, not access.
+LINK_GRANTS = AUTH.table("link_grants", key=("provider", "address"), replicate=False)
+
 _ALL = [
     USERS,
     ADDRESSES,
     IDENTITIES,
+    LINK_GRANTS,
     SESSIONS,
     SESSIONS_BY_EXPIRY,
     OAUTH_STATES,
@@ -113,6 +134,10 @@ _ALL = [
 # **No upgrade hook, on purpose**, for the same reason v2 shipped without one: every existing row
 # is keyed under a rule that no longer holds, and `apply_schemas` refuses to open an older file
 # rather than reading its rows under assumptions that have changed.
+#
+# ADR 0237 adds ``link_grants`` and optional fields on ``identities`` and ``users`` without a version
+# bump: nothing existing is re-keyed or rewritten, a v3 file opens as it is, and the new table is
+# created empty at boot like every declared table.
 AUTH_SCHEMA = Schema(version=3, tables=list(_ALL))
 
 

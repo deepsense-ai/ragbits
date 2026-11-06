@@ -670,6 +670,7 @@ mod gate {
             role: role.into(),
             role_source: None,
             identities: Vec::new(),
+            claimed_at: None,
             overrides: Vec::new(),
             disabled: false,
             created_at: now.clone(),
@@ -2418,6 +2419,50 @@ mod gate {
             if expected == StatusCode::NOT_FOUND && path != unrouted {
                 assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn pet_routes_enforce_scopes_project_and_operator_provenance() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "pet-reader", crate::admin_permissions::PETS_READ, &["visible"]);
+        scoped_role(&state, "pet-manager", crate::admin_permissions::PETS_MANAGE, &["visible"]);
+        let reader = settled_account(&state, "reader@corp", "pet-reader");
+        let manager = settled_account(&state, "manager@corp", "pet-manager");
+        let body = r#"{"user_id":"alice","pet_id":"whale","access":"grant"}"#;
+        let forged = r#"{"user_id":"alice","pet_id":"whale","access":"grant","invoked_by":"root"}"#;
+        for (session, method, path, payload, expected) in [
+            (&reader, "GET", "/api/agents/visible/pets", "", StatusCode::NOT_FOUND),
+            (&reader, "GET", "/api/agents/secret/pets", "", StatusCode::FORBIDDEN),
+            (&reader, "POST", "/api/agents/visible/pets/access", body, StatusCode::FORBIDDEN),
+            (&manager, "POST", "/api/agents/visible/pets/access", body, StatusCode::NOT_FOUND),
+            (&manager, "GET", "/api/agents/visible/pets", "", StatusCode::FORBIDDEN),
+            (&manager, "POST", "/api/agents/secret/pets/access", body, StatusCode::FORBIDDEN),
+            (
+                &manager,
+                "POST",
+                "/api/agents/visible/pets/access",
+                forged,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_owned()))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
         }
     }
 

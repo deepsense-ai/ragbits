@@ -16,12 +16,16 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 from rb2.config import default_tenant
+from rb2.core.identity import Rejected, Resolved
+from rb2.core.principal import Principal
+from rb2.core.scopes import apply_account_authority
 from rb2.serve.launcher import launcher_only
+from rb2.ext.identity import Rejected, Resolved, apply_account_authority
 
 from .backends import new_session
 from .developer import DeveloperRecord, DeveloperSignInProvider
@@ -33,7 +37,15 @@ from .registry import (
     SignInUnavailableError,
     registry_of,
 )
-from .session_store import AuthSessionStore, session_store, user_model_of
+from .session_store import (
+    AccountLinkRequired,
+    AddressSuperseded,
+    AuthSessionStore,
+    IdentityLinkRefused,
+    UnverifiedIdentity,
+    session_store,
+    user_model_of,
+)
 from .types import SignInRefused, User
 
 logger = logging.getLogger(__name__)
@@ -53,6 +65,9 @@ class VerifiedLogin(BaseModel):
     version: int = Field(ge=1, le=1)
     provider: str = Field(min_length=1)
     subject: str = Field(min_length=1)
+    #: The same verified token's raw `sub`, when the launcher's `subject_claim` selected another id.
+    #: Separate from forwarded claims: only the launcher can authorize this migration.
+    previous_subject: str | None = Field(default=None, min_length=1)
     email: str = Field(min_length=1)
     email_verified: bool
     access_token: SecretStr | None = None
@@ -60,6 +75,13 @@ class VerifiedLogin(BaseModel):
     expires_in: int | None = Field(default=None, ge=0)
     #: What the launcher's developer page described (ADR 0167); only a developer sign-in has one.
     developer: DeveloperRecord | None = None
+    #: The ``iss`` of the ID token the launcher verified, which pins the identity to its issuer
+    #: (ADR 0237). Optional, so a launcher that does not send it is answered exactly as before.
+    issuer: str | None = Field(default=None, max_length=2048)
+    #: Further claims of that verified token the launcher's provider is configured to forward
+    #: (``forward_claims``) — an Entra tenant id, object id, groups or app roles, say. Read by the
+    #: provider's ``user_factory``; they never override ``sub``, ``email`` or ``email_verified``.
+    forwarded_claims: dict[str, Any] | None = None
 
     def claims(self) -> dict[str, Any]:
         """This login as the claims a provider's ``user_factory`` reads.
@@ -70,14 +92,31 @@ class VerifiedLogin(BaseModel):
         developer record rides under ``developer``, for :class:`~rb2.auth.developer.DeveloperSignInProvider`.
         """
         claims: dict[str, Any] = {
+            # Forwarded claims first, so the launcher's own verdict on who this is always wins.
+            **(self.forwarded_claims or {}),
             "sub": self.subject,
             "email": self.email,
             "email_verified": self.email_verified,
             "provider": self.provider,
         }
+        if self.issuer:
+            claims["iss"] = self.issuer
+        else:
+            claims.pop("iss", None)
+        # Only the typed field may carry a developer record: a forwarded claim of that name is dropped.
+        claims.pop("developer", None)
         if self.developer is not None:
             claims["developer"] = self.developer.model_dump()
         return claims
+
+
+class VerifiedLink(VerifiedLogin):
+    session_id: str = Field(min_length=1)
+
+
+@runtime_checkable
+class LinkProvider(Protocol):
+    async def prepare_link(self, db: Database, claims: dict[str, Any]) -> User: ...
 
 
 @dataclass(frozen=True)
@@ -132,6 +171,7 @@ def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list
     return {
         "enabled": True,
         "authority": "launcher",
+        "account_links_url": "/admin/sign-ins",
         "auth_types": [*(["oauth2"] if redirects else []), *(["password"] if credentials else [])],
         "oauth2_providers": [provider["name"] for provider in redirects],
         # Every launcher provider is a button that starts at the launcher, whatever it is there.
@@ -152,6 +192,57 @@ def launcher_login_router(
     """The hook's route. Inert without a launcher: the signature check refuses every call."""
     hook = APIRouter()
 
+    @hook.post("/api/launcher/auth/link", dependencies=[Depends(launcher_only(HOOK_SCOPE))])
+    async def link(request: Request, identity: VerifiedLink) -> dict:
+        if not identity.email_verified or identity.developer is not None:
+            raise HTTPException(status_code=403, detail="A verified sign-in provider is required")
+        provider = registry_of(request.app).by_name(identity.provider)
+        store = session_store(request.app)
+        session = await store.get_session(identity.session_id)
+        if session is None:
+            raise HTTPException(status_code=401, detail="Sign in again before linking an account")
+        principal = Principal(
+            user_id=account_id(session.user) if account_id else session.user.user_id,
+            tenant_key=session.user.metadata.get("tenant_key") or "",
+        )
+        access = await apply_account_authority(
+            getattr(request.app.state, "scope_source", None),
+            Resolved(principal),
+            request.app.state.db,
+        )
+        if isinstance(access, Rejected):
+            raise HTTPException(status_code=access.status_code, detail=access.detail)
+        try:
+            if isinstance(provider, LinkProvider):
+                user = await provider.prepare_link(request.app.state.db, identity.claims())
+            elif provider is None and admit_launcher_identity:
+                user = user_model_of(request.app)(
+                    user_id=session.user.user_id,
+                    subject=identity.subject,
+                    username=identity.email,
+                    email=identity.email,
+                )
+            else:
+                raise HTTPException(status_code=403, detail="This application does not admit linking that provider")
+            # Custom applications can use a provider-specific data key (HostApp's google_<sub>).
+            # A link must never make the same auth account reach a different application's account.
+            user = user.model_copy(update={"user_id": session.user.user_id})
+            if account_id is not None and account_id(user) != account_id(session.user):
+                raise HTTPException(status_code=409, detail="This provider would change the application account")
+            return await store.link_from_session(
+                identity.session_id,
+                provider=identity.provider,
+                # The subject the provider's factory derived (Entra's `oid`, say), which is the one
+                # sign-in looks the identity up by — not the raw subject the launcher forwarded.
+                subject=user.subject or identity.subject,
+                issuer=identity.issuer,
+                email=identity.email,
+            )
+        except SignInRefused as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        except IdentityLinkRefused as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @hook.post(HOOK_PATH, dependencies=[Depends(launcher_only(HOOK_SCOPE))])
     async def login(request: Request, identity: VerifiedLogin) -> dict[str, str]:
         # A launcher-verified address is required even when it used its own password form:
@@ -170,16 +261,34 @@ def launcher_login_router(
             # A description of a person is only ever believed by the provider that exists to take one.
             raise HTTPException(status_code=403, detail="Only the developer sign-in takes a developer record")
         try:
+            if identity.previous_subject is not None:
+                try:
+                    await session_store(request.app).rekey_identity(
+                        provider=identity.provider,
+                        previous_subject=identity.previous_subject,
+                        subject=identity.subject,
+                        issuer=identity.issuer,
+                    )
+                except IdentityLinkRefused as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
             if default_identity:
                 store = session_store(request.app)
-                account = await store.upsert_user(
-                    email=identity.email,
-                    name=identity.email,
-                    provider=identity.provider,
-                    subject=identity.subject,
-                    email_verified=True,
-                    tenant_key=default_tenant(),
-                )
+                try:
+                    account = await store.upsert_user(
+                        email=identity.email,
+                        name=identity.email,
+                        provider=identity.provider,
+                        subject=identity.subject,
+                        email_verified=True,
+                        tenant_key=default_tenant(),
+                        issuer=identity.issuer,
+                    )
+                except AccountLinkRequired as exc:
+                    # Another account already uses this address and nothing authorized the join
+                    # (ADR 0237): a refusal the person can act on, not a 500.
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                except (AddressSuperseded, UnverifiedIdentity) as exc:
+                    raise HTTPException(status_code=403, detail=str(exc)) from exc
                 _, disabled = await store.get_user_access(account.user_id)
                 if disabled:
                     raise HTTPException(status_code=403, detail="User access is disabled")
@@ -218,6 +327,7 @@ def launcher_login_router(
             "account_id": account_id(user) if account_id is not None else user.user_id,
         }
         try:
+            await session_store(request.app).bind_application_account(user.user_id, profile["account_id"])
             if isinstance(provider, DeveloperSignInProvider):
                 await provider.apply_record(request.app, user, identity.claims())
             if console_role is not None:
@@ -226,6 +336,9 @@ def launcher_login_router(
                     profile["console_role"] = role
             if on_login is not None:
                 await on_login(LauncherLogin(user=user, session_id=session_id, login=identity))
+        except IdentityLinkRefused as exc:
+            await take_back(request, session_id)
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except SignInRefused as exc:
             await take_back(request, session_id)
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

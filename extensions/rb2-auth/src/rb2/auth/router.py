@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from rb2.serve.launcher import SCOPE_ADMIN, require_launcher
 
 from .config import (
@@ -26,7 +27,13 @@ from .credentials import (
 from .registry import (
     registry_of,
 )
-from .session_store import AddressSuperseded, AuthSessionStore
+from .session_store import (
+    MAX_LINK_GRANT_AGE,
+    AddressSuperseded,
+    AuthSessionStore,
+    IdentityLinkRefused,
+    LinkTargetMissing,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +119,57 @@ class AdminUserResponse(BaseModel):
     #: How a service account came to exist (ADR 0223); ``None`` on a person.
     origin: str | None = None
     origin_source: str | None = None
+    #: Roles a sign-in provider's group mapping derived and that have not lapsed (ADR 0237) — held on
+    #: top of ``roles``, never written into it.
+    group_roles: list[str] = []
+
+
+class IdentityRef(BaseModel):
+    """One linked identity, named in a body: a subject may carry characters a path segment may not."""
+
+    provider: str = Field(min_length=1, max_length=64)
+    subject: str = Field(min_length=1, max_length=512)
+
+
+class IdentityLink(IdentityRef):
+    #: The issuer to pin the subject to, when the operator knows it; otherwise its next sign-in does.
+    issuer: str | None = Field(default=None, max_length=2048)
+    #: Who decided, as the launcher names its operator. Recorded, never checked.
+    linked_by: str | None = Field(default=None, max_length=320)
+
+
+class IdentityResponse(BaseModel):
+    provider: str
+    subject: str
+    issuer: str | None = None
+    email: str | None = None
+    method: str | None = None
+    linked_by: str | None = None
+    linked_at: datetime | None = None
+
+
+class LinkGrantRef(BaseModel):
+    provider: str = Field(min_length=1, max_length=64)
+    address: str = Field(min_length=3, max_length=320)
+
+
+class LinkGrantCreate(LinkGrantRef):
+    expires_in_hours: int = Field(default=7 * 24, ge=1, le=MAX_LINK_GRANT_AGE.days * 24)
+    created_by: str | None = Field(default=None, max_length=320)
+
+
+class LinkGrantResponse(BaseModel):
+    provider: str
+    address: str
+    user_id: str
+    created_by: str | None = None
+    created_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+class AccountIdentitiesResponse(BaseModel):
+    identities: list[IdentityResponse]
+    link_grants: list[LinkGrantResponse]
 
 
 # ------------------------------------------------------------------
@@ -368,3 +426,108 @@ async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, r
     if created is None:
         raise HTTPException(status_code=409, detail="That address is already in the directory")
     return created
+
+
+# ------------------------------------------------------------------
+# Linked identities — the explicit operations (ADR 0237)
+# ------------------------------------------------------------------
+
+
+async def identity_account(request: Request, key: str) -> str:
+    try:
+        return await AuthSessionStore(request.app.state.db).resolve_account_key(key)
+    except IdentityLinkRefused as exc:
+        raise HTTPException(status_code=404 if isinstance(exc, LinkTargetMissing) else 409, detail=str(exc)) from exc
+
+
+@admin_router.get("/users/{user_id}/identities", response_model=AccountIdentitiesResponse)
+async def list_account_identities(user_id: str, request: Request) -> dict:
+    """Every identity that proves an account, and the unspent link grants naming it."""
+    _require_launcher(request)
+    user_id = await identity_account(request, user_id)
+    store = AuthSessionStore(request.app.state.db)
+    if await store.get_account(user_id) is None:
+        raise HTTPException(status_code=404, detail="Unknown user")
+    return {"identities": await store.identities_of(user_id), "link_grants": await store.link_grants_of(user_id)}
+
+
+@admin_router.post("/users/{user_id}/identities", response_model=IdentityResponse, status_code=201)
+async def link_account_identity(user_id: str, body: IdentityLink, request: Request) -> dict:
+    """Link an identity to an account — the operator's explicit link, by provider and subject.
+
+    No address is compared: an operator who knows the subject (an Entra object id from the tenant's
+    directory, say) is the authority here. A subject proving another account is a 409 and is never
+    moved; one already proving this account is answered as it is.
+    """
+    _require_launcher(request)
+    user_id = await identity_account(request, user_id)
+    try:
+        linked = await AuthSessionStore(request.app.state.db).link_identity(
+            user_id,
+            provider=body.provider,
+            subject=body.subject,
+            issuer=body.issuer,
+            method="admin",
+            linked_by=body.linked_by,
+        )
+    except IdentityLinkRefused as exc:
+        status = 404 if isinstance(exc, LinkTargetMissing) else 409
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    logger.info("Identity of %s linked to account '%s' by an operator", body.provider, user_id)
+    return linked
+
+
+@admin_router.post("/users/{user_id}/identities/unlink", status_code=200)
+async def unlink_account_identity(user_id: str, body: IdentityRef, request: Request) -> dict:
+    """Unlink one identity from an account and end the sessions it opened — the revocation of one
+    way in. The account, its history and its other identities stay."""
+    _require_launcher(request)
+    user_id = await identity_account(request, user_id)
+    unlinked = await AuthSessionStore(request.app.state.db).unlink_identity(
+        user_id, provider=body.provider, subject=body.subject
+    )
+    if not unlinked:
+        raise HTTPException(status_code=404, detail="That identity does not prove this account")
+    logger.info("Identity of %s unlinked from account '%s' by an operator", body.provider, user_id)
+    return {"user_id": user_id, "provider": body.provider, "subject": body.subject, "unlinked": True}
+
+
+@admin_router.post("/users/{user_id}/link-grants", response_model=LinkGrantResponse, status_code=201)
+async def grant_account_link(user_id: str, body: LinkGrantCreate, request: Request) -> dict:
+    """Let the next verified sign-in through ``provider`` asserting ``address`` link to this account.
+
+    What an operator does instead of linking by address: a person moving to another issuer, or whose
+    first sign-in through a second one was refused because the address is already in use here.
+    One-time, expiring, and never able to move an identity that is already linked.
+    """
+    _require_launcher(request)
+    user_id = await identity_account(request, user_id)
+    try:
+        grant = await AuthSessionStore(request.app.state.db).grant_link(
+            user_id,
+            provider=body.provider,
+            address=body.address,
+            expires_in=timedelta(hours=body.expires_in_hours),
+            created_by=body.created_by,
+        )
+    except IdentityLinkRefused as exc:
+        status = 404 if isinstance(exc, LinkTargetMissing) else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    logger.info("Link grant for %s / %s to account '%s'", body.provider, mask_email(body.address), user_id)
+    return grant
+
+
+@admin_router.post("/users/{user_id}/link-grants/withdraw", status_code=200)
+async def withdraw_account_link_grant(user_id: str, body: LinkGrantRef, request: Request) -> dict:
+    """Withdraw an unspent link grant naming this account."""
+    _require_launcher(request)
+    user_id = await identity_account(request, user_id)
+    store = AuthSessionStore(request.app.state.db)
+    normalized = normalize_email(body.address)
+    if not any(
+        grant["provider"] == body.provider and grant["address"] == normalized
+        for grant in await store.link_grants_of(user_id)
+    ):
+        raise HTTPException(status_code=404, detail="No such link grant for this account")
+    await store.withdraw_link_grant(provider=body.provider, address=body.address)
+    return {"user_id": user_id, "provider": body.provider, "address": normalized, "withdrawn": True}

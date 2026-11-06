@@ -45,6 +45,7 @@ from typing import Annotated, Any, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from rb2.core.identity import UserDirectory, user_directory
 from rb2.host.console_reads import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -96,6 +97,32 @@ def _database(request: Request) -> Any:
     if db is None:
         raise HTTPException(status_code=503, detail="the record store is not open")
     return db
+
+
+async def _name_owners(directory: UserDirectory, rows: list[dict]) -> None:
+    """Put the directory's name and address beside each row's owner id, in place (ADR 0236).
+
+    Asked of the identity contributor's own directory, never of a table read by name: an owner id
+    is whatever that contributor issues — rb2-auth's `acct_…`, an application's own key — and
+    only the directory that issued it can say who it names. One call for the distinct owners on
+    the page, after the page is cut.
+
+    A directory that cannot answer leaves every row with the id it carried: the page an operator
+    asked for is still the answer, and a failed lookup must not become a failed transcript.
+    """
+    ids = sorted({row["user_id"] for row in rows if isinstance(row.get("user_id"), str) and row["user_id"]})
+    if not ids:
+        return
+    try:
+        found = await directory.get_users_by_ids(ids)
+    except Exception:  # noqa: BLE001 - a naming failure degrades to ids, it never fails the read
+        logger.warning("the user directory could not name %d conversation owner(s)", len(ids), exc_info=True)
+        return
+    for row in rows:
+        user = found.get(row.get("user_id") or "")
+        if user is not None:
+            row["user_name"] = user.name
+            row["user_email"] = user.email
 
 
 async def _read(operation: Callable[[], T], *, what: str) -> T:
@@ -325,15 +352,21 @@ def _mount_content_reads(router: APIRouter) -> None:
         behind it, so the question "may this person be told who these people are" is answered where
         that person's permissions are known. Left off, a row carries the id it always carried."""
         db = _database(request)
+        # A contributed directory names owners (ADR 0236); without one the host's own fallback
+        # reads `auth/users` by name, as before.
+        directory = user_directory(request.app) if owners else None
         query = ListQuery(
             search=search,
             window=_window(from_day, to_day, from_hour, to_hour, tz),
             tenant_id=tenant_id,
             offset=offset,
             limit=limit,
-            owners=owners,
+            owners=owners and directory is None,
         )
-        return await _read(lambda: list_conversations(db, query), what="the conversation index")
+        payload = await _read(lambda: list_conversations(db, query), what="the conversation index")
+        if directory is not None:
+            await _name_owners(directory, payload["conversations"])
+        return payload
 
     @router.get(
         "/conversations/{tenant_id}/{conversation_id}",
@@ -348,12 +381,15 @@ def _mount_content_reads(router: APIRouter) -> None:
         ``owners`` on the same terms as the index above: a field one screen carries and the other
         withholds is the same leak wearing one more click."""
         db = _database(request)
+        directory = user_directory(request.app) if owners else None
         payload = await _read(
-            lambda: read_conversation(db, tenant_id, conversation_id, owners=owners),
+            lambda: read_conversation(db, tenant_id, conversation_id, owners=owners and directory is None),
             what="the transcript read",
         )
         if payload is None:
             raise HTTPException(status_code=404, detail="unknown conversation")
+        if directory is not None:
+            await _name_owners(directory, [payload])
         return payload
 
     @router.get(

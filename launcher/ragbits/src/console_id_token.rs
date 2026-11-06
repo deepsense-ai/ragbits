@@ -99,13 +99,17 @@ impl std::fmt::Display for VerifyError {
     }
 }
 
-/// What a verified token asserted. Deliberately only the three claims the console acts on: a struct
-/// that carried everything would invite reading a claim nobody decided to trust.
+/// What a verified token asserted: the three claims the console acts on, the issuer that said so, and
+/// the rest of the claim set — which is read only through a provider's configured `subject_claim`
+/// and `forward_claims` (ADR 0237), never by a caller deciding on its own which claim to trust.
 #[derive(Debug)]
 pub struct VerifiedClaims {
     pub subject: String,
     pub email: Option<String>,
     pub email_verified: Option<Value>,
+    /// `iss`, verbatim — already checked against the provider's issuer.
+    pub issuer: String,
+    pub claims: serde_json::Map<String, Value>,
 }
 
 /// Injected so the cache is testable without a network — which is what keeps every test in this
@@ -340,6 +344,11 @@ pub async fn verify(
         subject,
         email: claims.get("email").and_then(Value::as_str).map(str::to_owned),
         email_verified: claims.get("email_verified").cloned(),
+        issuer: claims.get("iss").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        claims: match claims {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        },
     })
 }
 

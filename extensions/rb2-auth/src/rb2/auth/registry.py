@@ -299,6 +299,10 @@ class OAuth2SignInProvider(Generic[TUser]):
         """Finish a sign-in from claims the launcher verified (ADR 0144), through this issuer's factory."""
         return outcome_of(await self._config.backend(db).authenticate_with_claims(claims))
 
+    async def prepare_link(self, db: Database, claims: dict[str, Any]) -> User:
+        """Validate a new sign-in identity before linking it to an authenticated account."""
+        return await self._config.backend(db).prepare_link(claims)
+
 
 class PasswordSignInProvider:
     """The local username/password flow (ADR 0047).

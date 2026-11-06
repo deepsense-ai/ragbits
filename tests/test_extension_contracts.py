@@ -17,6 +17,7 @@ CONTRACTS = {
     "files": StorageContract("conversation file metadata and owner-addressed bytes", True, True),
     "memory": StorageContract("tenant/user corpus with conversation provenance", True, True),
     "onboarding": StorageContract("tenant/user tour milestone; release notes are files, not rows", False, True),
+    "pets": StorageContract("tenant/user pet collections and per-conversation turn progress", True, False),
     "permissions": StorageContract("tenant scope catalogue and assignments", False, True),
     "ragbits_chat": StorageContract("conversation adapter state", True, False),
     "settings": StorageContract("tenant/user settings", False, False),

@@ -209,6 +209,7 @@ nav:
           - "Sign users in": how-to/auth/sign_users_in.md
           - "Sign in as a developer": how-to/auth/sign_in_as_a_developer.md
           - "Trust an OpenID Connect issuer": how-to/auth/trust_an_openid_connect_issuer.md
+          - "Sign users in with Microsoft 365": how-to/auth/sign_in_with_microsoft_365.md
           - "Authenticate an embedded widget": how-to/auth/authenticate_an_embedded_widget.md
           - "Isolate tenants and owners": how-to/auth/isolate_tenants_and_owners.md
           - "Read the user context": how-to/auth/read_the_user_context.md

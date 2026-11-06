@@ -12,7 +12,7 @@ from datetime import timedelta
 
 import pytest
 from rb2.auth import AUTH_SCHEMA, AuthSessionStore, Session, User
-from rb2.auth.session_store import AddressSuperseded, UnverifiedIdentity
+from rb2.auth.session_store import AccountLinkRequired, AddressSuperseded, UnverifiedIdentity
 from rb2.auth.tables import (
     ADDRESSES,
     CREDENTIALS,
@@ -240,6 +240,8 @@ async def test_the_directory_answers_a_stated_shape_not_the_stored_row(db, store
         "kind",
         "origin",
         "origin_source",
+        # Group-derived roles, apart from the assigned ones (ADR 0237).
+        "group_roles",
     }
     users, _ = await store.list_users()
     listed = next(user for user in users if user["user_id"] == account)
@@ -277,6 +279,8 @@ async def test_the_resolved_tenant_is_the_accounts_stored_one(store):
         tenant_key="example.com",
         email_verified=True,
     )
+    # A second identity reaches the account only by an operator's grant (ADR 0237).
+    await store.grant_link(first.user_id, provider="cognito", address="ada@example.com")
     second = await store.upsert_user(
         email="ada@example.com",
         name="Ada",
@@ -307,6 +311,7 @@ async def test_a_claimed_pending_row_is_stamped_with_the_sign_ins_tenant(store):
     )
 
     assert resolved.tenant_key == "example.com"
+    await store.grant_link(resolved.user_id, provider="cognito", address="ada@example.com")
     later = await store.upsert_user(
         email="ada@example.com",
         name="Ada",
@@ -707,8 +712,13 @@ async def test_a_later_verified_sign_in_still_claims_the_grant(store):
     assert (await store.get_user_access(await account_of(store, "ada@example.com")))[0] == ["admin"]
 
 
-async def test_a_password_account_and_a_google_sign_in_are_one_person(store):
-    """The requirement in one test: sign in with a password, then with Google, one account."""
+async def test_a_password_account_and_a_google_sign_in_are_one_person_once_linked(store):
+    """Sign in with a password, then with Google: one account — but only by a deliberate link.
+
+    The address alone no longer joins them (ADR 0237): Google's first sign-in at an address the
+    password account holds is refused with a reason, and nothing is written. An operator's grant (or
+    the person's own link) is what makes them one account, roles and password intact.
+    """
     await store.create_local_user(
         "ada@example.com",
         username="ada@example.com",
@@ -716,7 +726,19 @@ async def test_a_password_account_and_a_google_sign_in_are_one_person(store):
         roles=["admin"],
         must_change_password=False,
     )
+    local = await account_of(store, "ada@example.com")
 
+    with pytest.raises(AccountLinkRequired):
+        await store.upsert_user(
+            email="ada@example.com",
+            name="Ada",
+            provider="google",
+            subject="google-sub",
+            email_verified=True,
+        )
+    assert [i["provider"] for i in await store.identities_of(local)] == ["password"], "nothing was linked"
+
+    await store.grant_link(local, provider="google", address="ada@example.com")
     account = await store.upsert_user(
         email="ada@example.com",
         name="Ada",
@@ -732,20 +754,31 @@ async def test_a_password_account_and_a_google_sign_in_are_one_person(store):
     assert await store.get_credential(account.user_id) is not None, "the password still works"
 
 
-async def test_four_providers_at_one_address_are_one_account(store):
-    for provider, subject in (("google", "g1"), ("cognito", "c1"), ("corp", "k1")):
-        account = await store.upsert_user(
-            email="ada@example.com",
-            name="Ada",
-            provider=provider,
-            subject=subject,
-            tenant_key="first-one-wins",
-            email_verified=True,
-        )
-        assert account.user_id == await account_of(store, "ada@example.com")
+async def test_providers_asserting_one_address_are_not_joined_by_it(store):
+    """Same address, different identities: the first opens the account, the others are refused —
+    neither merged into it nor given a second account the address cannot name (ADR 0237)."""
+    first = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="g1",
+        tenant_key="first-one-wins",
+        email_verified=True,
+    )
+    for provider, subject in (("cognito", "c1"), ("corp", "k1")):
+        with pytest.raises(AccountLinkRequired):
+            await store.upsert_user(
+                email="ada@example.com",
+                name="Ada",
+                provider=provider,
+                subject=subject,
+                tenant_key="first-one-wins",
+                email_verified=True,
+            )
 
     users, _ = await store.list_users()
-    assert len(users) == 1
+    assert [u["user_id"] for u in users] == [first.user_id]
+    assert [(i["provider"], i["subject"]) for i in await store.identities_of(first.user_id)] == [("google", "g1")]
 
 
 async def test_two_addresses_are_two_accounts(store):
@@ -778,6 +811,7 @@ async def test_the_tenant_is_stamped_once_and_a_later_provider_inherits_it(store
         tenant_key="example.com",
         email_verified=True,
     )
+    await store.grant_link(await account_of(store, "ada@example.com"), provider="cognito", address="ada@example.com")
     await store.upsert_user(
         email="ada@example.com",
         name="Ada",
@@ -929,6 +963,7 @@ async def test_an_unverified_sign_in_cannot_lock_a_good_address_either(store):
     )
 
     assert await store.account_for_address("ada@corp.example") == ada.user_id, "still current"
+    await store.grant_link(ada.user_id, provider="okta", address="ada@corp.example")
     second = await store.upsert_user(
         email="ada@corp.example",
         name="Ada",
@@ -965,7 +1000,22 @@ async def test_an_issuer_rename_does_not_fork_a_person_across_providers(store):
     )
     assert moved.user_id == ada.user_id
 
-    # A second provider, asserting the address she uses now.
+    # A second provider, asserting the address she uses now: the address is recorded against her
+    # account, so it is not free — the sign-in is refused rather than forked (ADR 0071) or joined
+    # by address (ADR 0237).
+    with pytest.raises(AccountLinkRequired):
+        await store.upsert_user(
+            email="ada@new.example",
+            name="Ada",
+            provider="okta",
+            subject="ada-2",
+            tenant_key="new.example",
+            email_verified=True,
+        )
+    users, _ = await store.list_users()
+    assert len(users) == 1, "no second account was opened"
+
+    await store.grant_link(ada.user_id, provider="okta", address="ada@new.example")
     okta = await store.upsert_user(
         email="ada@new.example",
         name="Ada",
@@ -981,9 +1031,11 @@ async def test_an_issuer_rename_does_not_fork_a_person_across_providers(store):
     assert len(users) == 1, f"no second account was opened: {[u['email'] for u in users]}"
 
 
-async def test_an_identity_and_an_address_naming_two_accounts_is_refused(store):
-    """The case that must never be guessed at: both lookups hit, and they disagree."""
-    await store.upsert_user(
+async def test_a_linked_identity_wins_over_an_address_another_account_holds(store):
+    """ADR 0071 refused this disagreement because the address could choose between accounts. Since
+    ADR 0237 it chooses nothing: the identity reaches its own account, the address stays its
+    holder's, and neither account moves."""
+    ada = await store.upsert_user(
         email="ada@corp.example",
         name="Ada",
         provider="google",
@@ -998,16 +1050,19 @@ async def test_an_identity_and_an_address_naming_two_accounts_is_refused(store):
         email_verified=True,
     )
 
+    bo = await account_of(store, "bo@corp.example")
+
     # Ada's google identity now asserts Bo's address.
-    with pytest.raises(AddressSuperseded):
-        await store.upsert_user(
-            email="bo@corp.example",
-            name="Ada",
-            provider="google",
-            subject="ada-1",
-            email_verified=True,
-        )
-    assert await store.account_for_address("bo@corp.example") == await account_of(store, "bo@corp.example")
+    again = await store.upsert_user(
+        email="bo@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=True,
+    )
+    assert again.user_id == ada.user_id
+    assert await store.account_for_address("bo@corp.example") == bo, "the address is still Bo's"
+    assert await store.account_for_address("ada@corp.example") == ada.user_id, "and Ada's is still hers"
 
 
 # --- removing an account (ADR 0147) ---------------------------------------------------------------

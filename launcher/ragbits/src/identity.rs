@@ -86,6 +86,9 @@ pub enum Scope {
     /// launcher reads for the console whatever channels the agent serves.
     FeaturesRead,
     FeaturesManage,
+    /// Pet catalog and per-person unlock administration.
+    PetsRead,
+    PetsManage,
     /// A project's declared tools (`/api/console/tools`, ADR 0169): list their declarations, or
     /// call one with typed arguments. Two scopes, because a call reaches the tool's live
     /// integrations — it can send, write or spend — and reading its declaration does not.
@@ -147,6 +150,8 @@ impl Scope {
             Self::SimulationsRun => "simulations-run",
             Self::FeaturesRead => "features-read",
             Self::FeaturesManage => "features-manage",
+            Self::PetsRead => "pets-read",
+            Self::PetsManage => "pets-manage",
             Self::ToolsRead => "tools-read",
             Self::ToolsRun => "tools-run",
             Self::ChannelsRead => "channels-read",

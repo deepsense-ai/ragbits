@@ -24,10 +24,10 @@ from rb2.auth.tables import ADDRESSES, IDENTITIES, USERS
 from rb2.connections import connections
 from rb2.connections.store import ConnectionGrantStore, GrantRevoked
 from rb2.core.identity import Absent, Resolved
-from rb2.connections.store import ConnectionGrantStore
+from rb2.permissions import Declarations, PermissionStore
 from rb2.permissions import extension as permissions_extension
 from rb2.serve.app import build_fastapi_app
-from rb2.slack import SlackAccountLink, declare_connection, slack
+from rb2.slack import SlackAccountLink, SlackWorkspace, account_link, declare_connection, slack
 from rb2.slack.account_link import SLACK_AUTHORIZE_URL
 from rb2.slack.web_api import SLACK_API_URL
 from test_slack_channel import FakeSlackClient
@@ -56,9 +56,31 @@ def link_env(monkeypatch):
 
 
 @pytest.fixture
-def link_app(db_conn, link_env, request):
+def public_url() -> str | None:
+    """Where Slack returns the browser instead of ``BASE_URL`` — a development tunnel; none by default."""
+    return None
+
+
+@pytest.fixture(params=["channel", "web-only"])
+def link_app(db_conn, link_env, request, public_url):
+    """The link attached by the Slack channel's mount, and by ``account_link`` with no channel at all:
+    every behaviour of the connection holds in both, because a web user connects Slack either way."""
     conns = connections()
     link = declare_connection(conns, **CLIENT)
+    attach = (
+        {
+            "slack": slack(
+                signing_secret="sig",
+                bot_token="xoxb-test",
+                team_id=TEAM,
+                public_url=public_url,
+                callback_on_public_url=bool(public_url),
+                client_factory=lambda token: FakeSlackClient(),
+            )
+        }
+        if request.param == "channel"
+        else {"slack_account_link": account_link(SlackWorkspace(team_id=TEAM, public_url=public_url))}
+    )
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
@@ -66,14 +88,7 @@ def link_app(db_conn, link_env, request):
             "auth": auth_extension(),
             "connections": conns,
             "permissions": permissions_extension(declarations=_declarations()),
-            "slack": slack(
-                signing_secret="sig",
-                bot_token="xoxb-test",
-                team_id=TEAM,
-                public_url=getattr(request, "param", None),
-                callback_on_public_url=bool(getattr(request, "param", None)),
-                client_factory=lambda token: FakeSlackClient(),
-            ),
+            **attach,
         },
     )
     with TestClient(app) as client:
@@ -344,7 +359,7 @@ def launcher_application_identity(application_launcher):
     return application_launcher
 
 
-@pytest.mark.parametrize("link_app", ["https://slack.example.com/dev/"], indirect=True)
+@pytest.mark.parametrize("public_url", ["https://slack.example.com/dev/"])
 def test_the_tunnel_callback_is_used_for_consent_and_code_exchange(link_app, account):
     client, app, link = link_app
     callback = _consent(
@@ -355,4 +370,222 @@ def test_the_tunnel_callback_is_used_for_consent_and_code_exchange(link_app, acc
     )
     assert callback.status_code == 200
     assert "window.close()" in callback.text
+    assert isinstance(_runtime_outcome(app, f"{TEAM}:U-alice"), Resolved)
+
+
+def test_without_the_channel_or_account_link_nobody_reaches_slacks_consent(db_conn, link_env, account):
+    conns = connections()
+    declare_connection(conns, **CLIENT)
+    app = build_fastapi_app(
+        adapters={},
+        db=db_conn,
+        extensions={
+            "auth": auth_extension(),
+            "connections": conns,
+            "permissions": permissions_extension(declarations=_declarations()),
+        },
+    )
+    with TestClient(app) as client:
+        response = client.get("/api/connections/slack/authorize", headers=account["headers"])
+    assert response.status_code == 503
+
+
+def test_account_link_refuses_a_workspace_other_than_the_channels(db_conn, link_env):
+    conns = connections()
+    declare_connection(conns, **CLIENT)
+    app = build_fastapi_app(
+        adapters={},
+        db=db_conn,
+        extensions={
+            "auth": auth_extension(),
+            "connections": conns,
+            "permissions": permissions_extension(declarations=_declarations()),
+            "slack": slack(
+                signing_secret="sig", bot_token="xoxb-test", team_id=TEAM, client_factory=lambda t: FakeSlackClient()
+            ),
+            "slack_account_link": account_link(SlackWorkspace(team_id="T-elsewhere")),
+        },
+    )
+    with pytest.raises(ValueError, match="one account link serves one workspace"), TestClient(app):
+        pass
+
+
+@pytest.mark.parametrize("team_id", ["", " T1", None])
+def test_a_slack_workspace_needs_a_team_id(team_id):
+    with pytest.raises(ValueError, match="team_id"):
+        SlackWorkspace(team_id=team_id)  # type: ignore[arg-type]
+
+
+def _adopt(
+    link, db_conn, account, *, refresh: dict | int, identity: dict | None = None, users_info: dict | None = None
+):
+    """Adopt a token issued outside the connection; Slack answers the rotation, ``auth.test`` and
+    ``users.info`` as told (an int is an HTTP status for the rotation)."""
+    scope_key = link.scope_key_for(user_id=account["user_id"], tenant_id=account["tenant"])
+    with respx.mock(assert_all_called=False) as mock:
+        rotation = mock.post(f"{SLACK_API_URL}/oauth.v2.access").mock(
+            return_value=httpx.Response(refresh) if isinstance(refresh, int) else httpx.Response(200, json=refresh)
+        )
+        mock.post(f"{SLACK_API_URL}/auth.test").mock(
+            return_value=httpx.Response(200, json=identity or {"ok": True, "team_id": TEAM, "user_id": "U-alice"})
+        )
+        mock.post(f"{SLACK_API_URL}/users.info").mock(
+            return_value=httpx.Response(200, json=users_info or _slack(email=account["email"])["users.info"])
+        )
+        revoke = mock.post(f"{SLACK_API_URL}/auth.revoke").mock(return_value=httpx.Response(200, json={"ok": True}))
+        outcome = asyncio.run(
+            link.adopt(
+                access_token="xoxe.xoxp-legacy",
+                refresh_token="xoxe-1-legacy",
+                scope_key=scope_key,
+                connection_id="slack",
+                store=ConnectionGrantStore(db_conn),
+            )
+        )
+        return outcome, scope_key, rotation, revoke
+
+
+def _rotated(scope: str | None = None) -> dict:
+    return {
+        "ok": True,
+        "access_token": "xoxe.xoxp-rotated",
+        "refresh_token": "xoxe-1-rotated",
+        "token_type": "user",
+        "expires_in": 43200,
+        "scope": scope if scope is not None else ",".join(SlackAccountLink(**CLIENT).user_scopes),
+    }
+
+
+def test_a_token_issued_outside_the_connection_is_adopted_as_link_and_grant(link_app, account, db_conn):
+    client, app, link = link_app
+    outcome, scope_key, rotation, revoke = _adopt(link, db_conn, account, refresh=_rotated())
+    assert outcome == "adopted" and rotation.called and not revoke.called
+    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(scope_key, "slack"))
+    assert grant.credential_data["access_token"] == "xoxe.xoxp-rotated"
+    assert grant.credential_data["refresh_token"] == "xoxe-1-rotated"
+    assert isinstance(_runtime_outcome(app, f"{TEAM}:U-alice"), Resolved)
+    listed = client.get("/api/connections", headers=account["headers"]).json()["connections"]
+    assert [c["connected"] for c in listed if c["id"] == "slack"] == [True]
+
+
+@pytest.mark.parametrize(
+    ("refresh", "identity", "users_info", "expected"),
+    [
+        ({"ok": False, "error": "invalid_refresh_token"}, None, None, "refused"),
+        (503, None, None, "retry"),
+        (None, {"ok": True, "team_id": "T-other", "user_id": "U-alice"}, None, "refused"),
+        ("short", None, None, "refused"),
+        (
+            None,
+            None,
+            {"ok": True, "user": {"id": "U-alice", "is_email_confirmed": True, "profile": {"email": "x@example.com"}}},
+            "refused",
+        ),
+    ],
+    ids=["revoked", "slack-unreachable", "other-workspace", "fewer-scopes", "identity-seam-refuses"],
+)
+def test_a_token_that_cannot_be_this_persons_grant_is_not_adopted(
+    link_app, account, db_conn, refresh, identity, users_info, expected
+):
+    _, app, link = link_app
+    answer = _rotated("users:read,users:read.email") if refresh == "short" else (refresh or _rotated())
+    outcome, scope_key, _, revoke = _adopt(
+        link, db_conn, account, refresh=answer, identity=identity, users_info=users_info
+    )
+    assert outcome == expected
+    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(scope_key, "slack"))
+    assert grant is None or grant.credential_data == {"adoption_refused": True}
+    assert _runtime_outcome(app, f"{TEAM}:U-alice") == Absent()
+    assert revoke.called is (expected == "refused" and isinstance(answer, dict) and answer.get("ok", False))
+
+
+def test_a_person_with_a_grant_already_adopts_nothing(link_app, account, db_conn):
+    client, _, link = link_app
+    _consent(client, account["headers"], slack=_slack(email=account["email"]))
+    outcome, scope_key, rotation, _ = _adopt(link, db_conn, account, refresh=_rotated())
+    assert outcome == "refused" and not rotation.called
+    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(scope_key, "slack"))
+    assert grant.credential_data["access_token"] == "xoxe.xoxp-user"
+
+
+@pytest.mark.parametrize("failure", ["auth.test", "users.info", "store"])
+def test_adoption_retries_saved_rotation_after_a_transient_failure(link_app, account, db_conn, monkeypatch, failure):
+    _, app, link = link_app
+    original = ConnectionGrantStore.upsert_grant
+
+    async def fail_final_store(self, **kwargs):
+        if not kwargs["credential_data"].get("adoption_pending"):
+            raise RuntimeError("database temporarily unavailable")
+        await original(self, **kwargs)
+
+    if failure == "store":
+        monkeypatch.setattr(ConnectionGrantStore, "upsert_grant", fail_final_store)
+    outcome, scope_key, rotation, revoke = _adopt(
+        link,
+        db_conn,
+        account,
+        refresh=_rotated(),
+        identity={"ok": False, "error": "ratelimited"} if failure == "auth.test" else None,
+        users_info={"ok": False, "error": "internal_error"} if failure == "users.info" else None,
+    )
+    monkeypatch.setattr(ConnectionGrantStore, "upsert_grant", original)
+    assert outcome == "retry" and rotation.call_count == 1 and not revoke.called
+    assert _runtime_outcome(app, f"{TEAM}:U-alice") == Absent()
+    pending = asyncio.run(ConnectionGrantStore(db_conn).get_grant(scope_key, "slack"))
+    assert pending.credential_data["adoption_pending"] is True
+    assert pending.credential_data["refresh_token"] == "xoxe-1-rotated"
+
+    # A fresh resolver must recover from storage, without spending the legacy refresh token again.
+    resumed = SlackAccountLink(**CLIENT)
+    resumed.attach(app.state.runtime, SlackWorkspace(team_id=TEAM))
+    with respx.mock(assert_all_called=False) as mock:
+        rotation = mock.post(f"{SLACK_API_URL}/oauth.v2.access").mock(return_value=httpx.Response(500))
+        auth = mock.post(f"{SLACK_API_URL}/auth.test").mock(return_value=httpx.Response(503))
+        mock.post(f"{SLACK_API_URL}/users.info").mock(
+            return_value=httpx.Response(200, json=_slack(email=account["email"])["users.info"])
+        )
+        store = ConnectionGrantStore(db_conn)
+        assert asyncio.run(resumed.resolve(pending, store=store, scope_key=scope_key, connection_id="slack")) is None
+        auth.mock(return_value=httpx.Response(200, json={"ok": True, "team_id": TEAM, "user_id": "U-alice"}))
+        assert (
+            asyncio.run(resumed.resolve(pending, store=store, scope_key=scope_key, connection_id="slack"))
+            == "xoxe.xoxp-rotated"
+        )
+        assert not rotation.called
+    grant = asyncio.run(store.get_grant(scope_key, "slack"))
+    assert not grant.credential_data.get("adoption_pending")
+    assert isinstance(_runtime_outcome(app, f"{TEAM}:U-alice"), Resolved)
+
+
+def test_disconnect_discards_pending_adoption_without_restoring_it(link_app, account, db_conn):
+    _, _, link = link_app
+    outcome, scope_key, _, _ = _adopt(
+        link, db_conn, account, refresh=_rotated(), identity={"ok": False, "error": "ratelimited"}
+    )
+    assert outcome == "retry"
+    store = ConnectionGrantStore(db_conn)
+    pending = asyncio.run(store.get_grant(scope_key, "slack"))
+    asyncio.run(store.delete_grant(scope_key, "slack"))
+    with respx.mock(assert_all_called=False) as mock:
+        auth = mock.post(f"{SLACK_API_URL}/auth.test").mock(return_value=httpx.Response(500))
+        assert asyncio.run(link.resolve(pending, store=store, scope_key=scope_key, connection_id="slack")) is None
+        assert not auth.called
+    assert asyncio.run(store.get_grant(scope_key, "slack")) is None
+
+
+def test_adoption_losing_to_another_completion_keeps_its_token_and_link(link_app, account, db_conn, monkeypatch):
+    _, app, link = link_app
+    original = ConnectionGrantStore.upsert_grant
+
+    async def another_instance_finishes_first(self, **kwargs):
+        await original(self, **kwargs)
+        if not kwargs["credential_data"].get("adoption_pending"):
+            raise GrantRevoked("another instance already committed this credential")
+
+    monkeypatch.setattr(ConnectionGrantStore, "upsert_grant", another_instance_finishes_first)
+    outcome, scope_key, _, revoke = _adopt(link, db_conn, account, refresh=_rotated())
+    assert outcome == "adopted" and not revoke.called
+    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(scope_key, "slack"))
+    assert grant.credential_data["access_token"] == "xoxe.xoxp-rotated"
+    assert not grant.credential_data.get("adoption_pending")
     assert isinstance(_runtime_outcome(app, f"{TEAM}:U-alice"), Resolved)

@@ -19,11 +19,13 @@ export function AccountRow({
     theme,
     onCycleTheme,
     onSignOut,
+    accountLinksUrl,
 }: {
     username: string | null
     theme?: string
     onCycleTheme?: () => void
     onSignOut?: () => void
+    accountLinksUrl?: string
 }) {
     if (!username && !onCycleTheme && !onSignOut) return null
     return (
@@ -57,6 +59,7 @@ export function AccountRow({
                     <Icon name="contrast" />
                 </button>
             )}
+            {accountLinksUrl && <a href={accountLinksUrl} className="agui-button" data-variant="light" data-icon-only aria-label="Sign-in methods" title="Sign-in methods"><Icon name="settings" /></a>}
             {onSignOut && (
                 <button
                     type="button"

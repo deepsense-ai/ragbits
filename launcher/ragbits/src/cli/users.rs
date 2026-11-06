@@ -169,6 +169,7 @@ mod tests {
                 role_source: None,
                 overrides: vec![],
                 identities: vec![],
+                claimed_at: None,
                 disabled: false,
                 created_at: admin_accounts::now_rfc3339(),
                 updated_at: admin_accounts::now_rfc3339(),

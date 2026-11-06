@@ -756,6 +756,8 @@ def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenan
             "oauth2_providers": [],
             # A config that declares no roles still offers the one this package defines itself.
             "roles": ["admin"],
+            # Where a signed-in person links another sign-in to their account (ADR 0235).
+            "account_links_url": "/admin/sign-ins",
         }
         # ...and the config that reached app.state is the one handed over, not one from the env.
         assert app.state.auth_config.client_id == "explicit-client-id"

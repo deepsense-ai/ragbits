@@ -46,6 +46,8 @@ from .credential_status import CredentialStatus, credential_status_router
 from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
 from .developer import DEVELOPER_PROVIDER, DeveloperRecord, DeveloperSignInProvider, developer_user
 from .embed_tokens import mint_embed_token, verify_embed_token
+from .entra import entra_id_provider, entra_user_factory
+from .groups import GroupRoleMapping
 from .identity import EmbedTokenProvider, LauncherSessionProvider, LinkedIdentityDirectory, SessionCookieProvider
 from .launcher_login import (  # noqa: F401 — LauncherLogin and VerifiedLogin are re-exported for apps
     AccountId,
@@ -283,6 +285,16 @@ def auth(
     # Built here rather than in the lifespan when it is explicit, so a duplicate name is a
     # construction error at the call site instead of a startup failure three frames deep.
     declared = SignInRegistry(tuple(providers)) if providers is not None else None
+    # A group mapping that grants a role the project does not declare is a typo nobody would see: the
+    # role would be held, listed nowhere and compared by nothing (ADR 0237). Said at the call site.
+    vocabulary = auth_config.roles if auth_config is not None else declared_roles()
+    for provider in providers or ():
+        mapping = getattr(provider, "group_roles", None)
+        if isinstance(mapping, GroupRoleMapping):
+            try:
+                mapping.check_vocabulary(vocabulary)
+            except ValueError as exc:
+                raise ValueError(f"auth(): provider {provider.name!r}: {exc}") from exc
     login_hook = providers is not None or console_role is not None or on_login is not None or auth_config is not None
     admit_launcher_identity = providers is None and auth_config is None
 
@@ -416,6 +428,7 @@ __all__ = [
     "DirectoryUser",
     "EmbedTokenProvider",
     "GroupResolver",
+    "GroupRoleMapping",
     "InvalidCredentialError",
     "LauncherSignInProvider",
     "LinkedIdentityDirectory",
@@ -442,6 +455,8 @@ __all__ = [
     "auth",
     "claim_is_true",
     "developer_user",
+    "entra_id_provider",
+    "entra_user_factory",
     "extension",
     "google_oauth",
     "installed_providers_from_env",

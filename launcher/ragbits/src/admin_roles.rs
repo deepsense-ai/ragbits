@@ -1095,6 +1095,7 @@ mod tests {
             role: role.into(),
             role_source: None,
             identities: Vec::new(),
+            claimed_at: None,
             overrides: Vec::new(),
             disabled: false,
             created_at: now.clone(),

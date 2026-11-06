@@ -162,7 +162,7 @@ pub async fn prepare(
 
 /// The hook's body. The developer record (ADR 0167) rides along only on that sign-in, so every
 /// other provider's payload is byte-for-byte what it was.
-fn hook_payload(
+pub(crate) fn hook_payload(
     provider: &str,
     identity: &crate::console_oidc::ExternalIdentity,
 ) -> serde_json::Value {
@@ -172,8 +172,19 @@ fn hook_payload(
         "access_token": identity.access_token, "refresh_token": identity.refresh_token,
         "expires_in": identity.expires_in,
     });
+    if let Some(previous) = &identity.previous_subject {
+        payload["previous_subject"] = serde_json::json!(previous);
+    }
     if let Some(record) = &identity.developer {
         payload["developer"] = serde_json::json!(record);
+    }
+    // Additive and optional (ADR 0237): an application that predates them ignores both, and a
+    // provider that forwards nothing sends a payload byte-for-byte what it was.
+    if let Some(issuer) = &identity.issuer {
+        payload["issuer"] = serde_json::json!(issuer);
+    }
+    if !identity.forwarded_claims.is_empty() {
+        payload["forwarded_claims"] = serde_json::Value::Object(identity.forwarded_claims.clone());
     }
     payload
 }
@@ -547,6 +558,9 @@ mod automatic_hook_tests {
             refresh_token: None,
             expires_in: None,
             developer: None,
+            issuer: None,
+            forwarded_claims: Default::default(),
+            previous_subject: None,
         };
         let session =
             crate::admin::establish_session(&state, "company", &identity, &HeaderMap::new())
@@ -598,6 +612,27 @@ mod automatic_hook_tests {
         (state, task)
     }
 
+    #[test]
+    fn the_hook_payload_carries_the_issuer_and_only_forwarded_claims_when_there_are_some() {
+        let plain = hook_payload("google", &ada());
+        assert!(plain.get("issuer").is_none() && plain.get("forwarded_claims").is_none());
+
+        assert!(plain.get("previous_subject").is_none());
+        let mut identity = ada();
+        identity.previous_subject = Some("old-subject".into());
+        identity.issuer = Some("https://issuer.example/v2.0".into());
+        identity.forwarded_claims.insert("tid".into(), serde_json::json!("tenant-1"));
+        identity.forwarded_claims.insert("roles".into(), serde_json::json!(["Reader"]));
+        let payload = hook_payload("microsoft", &identity);
+        assert_eq!(payload["issuer"], "https://issuer.example/v2.0");
+        assert_eq!(
+            payload["forwarded_claims"],
+            serde_json::json!({"tid": "tenant-1", "roles": ["Reader"]})
+        );
+        assert_eq!(payload["subject"], identity.subject.as_str());
+        assert_eq!(payload["previous_subject"], "old-subject");
+    }
+
     fn ada() -> crate::console_oidc::ExternalIdentity {
         crate::console_oidc::ExternalIdentity {
             subject: "issuer-subject".into(),
@@ -607,6 +642,9 @@ mod automatic_hook_tests {
             refresh_token: None,
             expires_in: None,
             developer: None,
+            issuer: None,
+            forwarded_claims: Default::default(),
+            previous_subject: None,
         }
     }
 
@@ -617,6 +655,7 @@ mod automatic_hook_tests {
             role: role.into(),
             role_source: None,
             identities: Vec::new(),
+            claimed_at: None,
             overrides: Vec::new(),
             disabled: false,
             created_at: admin_accounts::now_rfc3339(),

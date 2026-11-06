@@ -37,6 +37,7 @@ from rb2.auth.oidc import OidcDiscoveryError
 from rb2.auth.session_store import AccountLinkRequired
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.launcher import SCOPE_ADMIN
+from rb2.web import WebChannel
 
 ISSUER = "https://id.corp.example"
 DISCOVERY = f"{ISSUER}/.well-known/openid-configuration"
@@ -468,9 +469,10 @@ async def test_e4_deleting_an_adopted_user_does_not_resurrect_the_grant(client, 
 async def test_e5_concurrent_first_sign_ins_land_on_one_account(store, db_conn):
     """Two racing first sign-ins for one address, from two different subjects at one issuer.
 
-    Whatever the interleaving, both resolve to the same account row and the grant's roles are held
-    once — there is no "half-claimed" state to reach, because the grant row *is* the account row and
-    both writers key on it.
+    Whatever the interleaving, exactly one claims the grant and the other is refused — the grant is
+    one account for one identity, and once claimed its address joins nobody else (ADR 0237). There
+    is no "half-claimed" state to reach, because the grant row *is* the account row and both writers
+    key on it.
     """
     grant = await store.create_pending_user(email="olga@corp.example", name="Olga", roles=["admin"])
 
@@ -486,9 +488,12 @@ async def test_e5_concurrent_first_sign_ins_land_on_one_account(store, db_conn):
             subject=subject,
         )
 
-    landed = await asyncio.gather(arrive("o-1"), arrive("o-2"))
+    landed = await asyncio.gather(arrive("o-1"), arrive("o-2"), return_exceptions=True)
 
-    assert len({r.user_id for r in landed}) == 1, "both racers resolve to the one account"
+    claimed = [r for r in landed if not isinstance(r, BaseException)]
+    refused = [r for r in landed if isinstance(r, BaseException)]
+    assert len(claimed) == 1 and claimed[0].user_id == grant["user_id"], "one racer claims the grant"
+    assert len(refused) == 1 and isinstance(refused[0], AccountLinkRequired), "the other must be linked"
     rows = await directory(store)
     assert rows[grant["email"]].get("pending") is not True, "the grant is claimed"
     assert rows[grant["email"]]["roles"] == ["admin"], "held once, by the one row"

@@ -348,10 +348,12 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         Router::new()
             .route("/api/auth/user", get(crate::shared_auth::user))
             .route("/api/auth/authorize/{provider}", get(crate::shared_auth::authorize))
+            .route("/api/auth/identities", get(crate::identity_links::mine))
             .merge(
                 Router::new()
                     .route("/api/auth/login", post(admin::login))
                     .route("/api/auth/logout", post(admin::logout))
+                    .route("/api/auth/link/{provider}", post(crate::identity_links::start))
                     .route_layer(middleware::from_fn_with_state(
                         state.clone(),
                         crate::admin_auth::refuse_cross_site,
@@ -727,6 +729,16 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         // A project's declared tools (ADR 0169): listed under `tools.read`, called under
         // `tools.run` with the operator stamped as the caller.
+        .route("/api/agents/{name}/pets", get(admin::project_pets.layer(need(perm::PETS_READ))))
+        .route(
+            "/api/agents/{name}/pets/users/{user}",
+            get(admin::project_pet_collection.layer(need(perm::PETS_READ))),
+        )
+        .route(
+            "/api/agents/{name}/pets/access",
+            post(admin::project_pet_access.layer(need(perm::PETS_MANAGE)))
+                .layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
         .route("/api/agents/{name}/tools", get(admin::project_tools.layer(need(perm::TOOLS_READ))))
         .route(
             "/api/agents/{name}/tools/{tool}/call",
@@ -842,6 +854,14 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
                 .layer(need(perm::PROJECT_USERS_MANAGE)),
         )
         .route(
+            "/api/agents/{name}/users/{user_id}/identity-links",
+            get(crate::identity_links::project_list).layer(need(perm::PROJECT_USERS_READ)),
+        )
+        .route(
+            "/api/agents/{name}/users/{user_id}/identity-links/{operation}",
+            post(crate::identity_links::project_write).layer(need(perm::PROJECT_USERS_MANAGE)),
+        )
+        .route(
             "/api/agents/{name}/users/{user_id}/password",
             axum::routing::put(admin::set_agent_user_password)
                 .layer(need(perm::PROJECT_USERS_MANAGE)),
@@ -912,6 +932,14 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
                 .post(admin::create_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
                 .patch(admin::update_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
                 .delete(admin::delete_admin.layer(need(perm::CONSOLE_USERS_MANAGE))),
+        )
+        .route(
+            "/api/users/{subject}/identities",
+            get(crate::identity_links::list).layer(need(perm::CONSOLE_USERS_READ)).merge(
+                post(crate::identity_links::link)
+                    .delete(crate::identity_links::unlink)
+                    .layer(need(perm::CONSOLE_USERS_MANAGE)),
+            ),
         )
         .route(
             "/api/users/password",

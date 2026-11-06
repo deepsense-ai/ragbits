@@ -24,5 +24,6 @@ def build_agent() -> Agent:
     return Agent(
         name="{{name}}",
         instructions=INSTRUCTIONS,
-        model=os.environ.get("OPENAI_AGENTS_MODEL", "gpt-4o-mini"),
+        # The model is configuration, not code: set OPENAI_AGENTS_MODEL in .env.
+        model=os.environ.get("OPENAI_AGENTS_MODEL", "{{model_default}}"),
     )

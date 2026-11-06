@@ -2,7 +2,7 @@
  * UiConfig — what the server tells the frontend to render around the chat.
  *
  * `GET /api/config` carries a `ui` section written by the backend's
- * `ragbits.create_app()` setters: the welcome header, the conversation
+ * `WebChannel` setters: the title and logo, the welcome header, the conversation
  * starters, which themes the switcher offers, and which frontend event
  * plugins the chat store should enable. `fetchUiConfig` only normalizes the
  * payload (all fields are optional server-side); `@ragbits/chat` owns plugin
@@ -14,6 +14,9 @@ export interface UiConfig {
     /** What the chat header calls this deployment — the name the agent is served under, unless the
      *  app set its own. `null` on a server that publishes none, and the header keeps its default. */
     title: string | null
+    /** The product mark (`ui.logo_url`), already resolved against the API root so a relative
+     *  `brand/logo.svg` loads from the agent's server, not the host page. `null` → no mark. */
+    logoUrl: string | null
     welcome: { title: string | null; message: string | null }
     /** Prompt chips under the welcome message; empty → keep the app's own defaults. */
     conversationStarters: string[]
@@ -36,6 +39,7 @@ export interface UiConfig {
     /** Whether the server can sign anyone in at all — the full variant's sign-in gate checks this
      * before ever showing a "Sign in" screen (`authentication.enabled` at the top level of
      * `/api/config`, a sibling of `ui`, not nested under it). */
+    accountLinksUrl?: string
     authEnabled: boolean
     /** Which sign-in flows the server offers (`authentication.auth_types`): `'oauth2'` for the
      * Google redirect, `'password'` for a local username/password form. A server may offer both,
@@ -86,6 +90,7 @@ export interface AuthProvider {
 
 export const EMPTY_UI_CONFIG: UiConfig = {
     title: null,
+    logoUrl: null,
     welcome: { title: null, message: null },
     conversationStarters: [],
     themes: [],
@@ -124,6 +129,21 @@ function parseAuthProviders(value: unknown): AuthProvider[] {
             },
         ]
     })
+}
+
+/** A server-published URL as the browser should load it: absolute ones (and `data:`) unchanged, a
+ *  relative one against the API root — the agent's own directory, which is what the server meant
+ *  by it whether the widget is the stock app behind a path prefix or embedded on another origin.
+ *  Unresolvable → `null`, so the widget draws no mark rather than a broken image. */
+export function resolveAgainstApi(value: unknown, baseUrl: string): string | null {
+    if (typeof value !== 'string' || !value.trim()) return null
+    try {
+        const page = typeof document !== 'undefined' ? document.baseURI : undefined
+        const root = new URL(`${baseUrl.replace(/\/$/, '')}/`, page)
+        return new URL(value, root).href
+    } catch {
+        return null
+    }
 }
 
 const positiveInteger = (value: unknown): value is number =>
@@ -207,6 +227,7 @@ export async function fetchUiConfig(
     const payload = (await response.json()) as {
         ui?: {
             title?: unknown
+            logo_url?: unknown
             welcome?: { title?: unknown; message?: unknown }
             conversation_starters?: unknown
             themes?: { available?: unknown; default?: unknown }
@@ -216,7 +237,7 @@ export async function fetchUiConfig(
             console_url?: unknown
         }
         supports_upload?: unknown
-        authentication?: { enabled?: unknown; auth_types?: unknown; providers?: unknown }
+        authentication?: { enabled?: unknown; auth_types?: unknown; providers?: unknown; account_links_url?: unknown }
         features?: unknown
         connections?: { available?: unknown }
     }
@@ -226,6 +247,7 @@ export async function fetchUiConfig(
     // Only when sign-in is on. A server that reports `enabled: false` has no flow to offer, so
     // carrying its `auth_types` (or its `providers`) forward would let the gate render a form
     // nothing answers.
+    const accountLinksUrl = authEnabled && payload.authentication?.account_links_url === '/admin/sign-ins' ? '/admin/sign-ins' : undefined
     const authTypes = authEnabled ? stringList(payload.authentication?.auth_types) : []
     const authProviders = authEnabled ? parseAuthProviders(payload.authentication?.providers) : []
     const features = parseFeatures(payload.features)
@@ -241,6 +263,7 @@ export async function fetchUiConfig(
             authEnabled,
             authTypes,
             authProviders,
+            accountLinksUrl,
             features,
             connections,
             supportsUpload,
@@ -248,6 +271,7 @@ export async function fetchUiConfig(
         }
     return {
         title: typeof ui.title === 'string' && ui.title ? ui.title : null,
+        logoUrl: resolveAgainstApi(ui.logo_url, baseUrl),
         welcome: {
             title:
                 typeof ui.welcome?.title === 'string'
@@ -271,6 +295,7 @@ export async function fetchUiConfig(
         authEnabled,
         authTypes,
         authProviders,
+        accountLinksUrl,
         features,
         connections,
     }

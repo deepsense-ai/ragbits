@@ -162,6 +162,12 @@ pub struct Account {
     /// beside it so a listing needs no join.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identities: Vec<String>,
+    /// When an identity first signed in to, or was linked to, this account. An address claims an
+    /// account once (ADR 0233), and this is what remembers the claim after an operator unlinks the
+    /// last identity: without it the next sign-in asserting the address would re-link the identity
+    /// the operator just removed (ADR 0237). Deleting and recreating the account clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_at: Option<String>,
     #[serde(default)]
     pub disabled: bool,
     pub created_at: String,
@@ -538,6 +544,7 @@ pub fn seed_if_empty(registry: &Registry) -> Result<bool> {
                 role: BOOTSTRAP_ROLE.into(),
                 role_source: None,
                 identities: Vec::new(),
+                claimed_at: None,
                 overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
@@ -1122,13 +1129,18 @@ pub enum ClaimRefusal {
     /// cannot be acted on, and guessing either way hands somebody an account that is not theirs
     /// (ADR 0071), so an administrator decides.
     Ambiguous,
+    /// A new identity asserts the address of an account another identity already signs in to. An
+    /// address claims an account once, the first time anyone signs in to it; after that a second
+    /// way in is an administrator's decision, never an address match (ADR 0233).
+    LinkRequired,
 }
 
-/// Resolve a redirect sign-in to the one console account it may open, linking on first sight
-/// (ADR 0069): a known `(provider, subject)` wins outright — it survives the address changing at
-/// the issuer — else a verified address joins the account that holds it, whichever provider the
-/// operator expected. The refusals that used to hang on a per-account `provider` binding are gone
-/// with the binding; verification is what protects the account now.
+/// Resolve a redirect sign-in to the one console account it may open: a known `(provider,
+/// subject)` wins outright — it survives the address changing at the issuer — else a verified
+/// address *claims* the account an operator created for it, whichever provider the operator
+/// expected, but only while no identity signs in to that account yet. An account somebody already
+/// signs in to is never reached by a second identity's address: that is
+/// [`ClaimRefusal::LinkRequired`] (ADR 0233, replacing ADR 0069's join on the console plane).
 pub fn account_for_claim(
     registry: &Registry,
     provider: &str,
@@ -1246,6 +1258,13 @@ pub fn account_for_claim(
             match account {
                 None => Err(ClaimRefusal::NoAccount),
                 Some(account) if account.disabled => Err(ClaimRefusal::Disabled),
+                Some(account)
+                    if linked.is_none()
+                        && (account.claimed_at.is_some()
+                            || account_has_identity(&identities, &account.subject)?) =>
+                {
+                    Err(ClaimRefusal::LinkRequired)
+                }
                 Some(mut account) => {
                     // An issuer that renamed this person lands here with a linked identity and an
                     // address nothing holds: record it against their account and retire the one it
@@ -1301,9 +1320,13 @@ pub fn account_for_claim(
                             }))?
                             .as_str(),
                         )?;
-                        if !account.identities.iter().any(|name| name == provider) {
-                            account.identities.push(provider.to_owned());
-                            account.identities.sort();
+                        let listed = account.identities.iter().any(|name| name == provider);
+                        if !listed || account.claimed_at.is_none() {
+                            if !listed {
+                                account.identities.push(provider.to_owned());
+                                account.identities.sort();
+                            }
+                            account.claimed_at.get_or_insert_with(now_rfc3339);
                             account.updated_at = now_rfc3339();
                             accounts.insert(
                                 account.subject.as_str(),
@@ -1320,7 +1343,212 @@ pub fn account_for_claim(
     Ok(outcome)
 }
 
+/// Move an identity recorded under the token's `sub` to the id the provider's `subject_claim` names
+/// now, before [`account_for_claim`] looks it up. Both ids come from one verified token, so they are
+/// the same person at the same issuer; without this, configuring `subject_claim` on a provider
+/// people already sign in with would turn every one of them into a stranger to their own account
+/// (`link_required`). Nothing moves when the new id is already recorded, and the read-only check
+/// keeps the returning signer's path free of a write.
+pub fn rekey_identity(registry: &Registry, provider: &str, from: &str, to: &str) -> Result<()> {
+    if from == to || [from, to].iter().any(|id| id.is_empty() || id.chars().any(char::is_control)) {
+        return Ok(());
+    }
+    let (old_key, new_key) = (format!("{provider}\0{from}"), format!("{provider}\0{to}"));
+    {
+        let txn = registry.database().begin_read()?;
+        let identities = txn.open_table(IDENTITIES)?;
+        if identities.get(old_key.as_str())?.is_none()
+            || identities.get(new_key.as_str())?.is_some()
+        {
+            return Ok(());
+        }
+    }
+    let txn = registry.database().begin_write()?;
+    {
+        let mut identities = txn.open_table(IDENTITIES)?;
+        let moved = identities.get(old_key.as_str())?.map(|row| row.value().to_owned());
+        if let Some(row) = moved {
+            if identities.get(new_key.as_str())?.is_none() {
+                identities.insert(new_key.as_str(), row.as_str())?;
+                identities.remove(old_key.as_str())?;
+            }
+        }
+    }
+    txn.commit()?;
+    Ok(())
+}
+
+/// Read the owner of one exact identity without claiming or modifying an account.
+pub fn identity_owner(
+    registry: &Registry,
+    provider: &str,
+    subject: &str,
+) -> Result<Option<String>> {
+    let txn = registry.database().begin_read()?;
+    Ok(linked_account_in(&txn, &format!("{provider}\0{subject}"))?.map(|account| account.subject))
+}
+
+/// The exact identities an operator may manage; provider labels alone cannot identify an unlink.
+pub fn account_identities(registry: &Registry, account: &str) -> Result<Vec<serde_json::Value>> {
+    let txn = registry.database().begin_read()?;
+    let table = read_table!(txn, IDENTITIES, Vec::new());
+    let mut rows = Vec::new();
+    for row in table.iter()? {
+        let (key, value) = row?;
+        let value: serde_json::Value = serde_json::from_str(value.value())?;
+        if value["user_id"].as_str() == Some(account) {
+            if let Some((provider, subject)) = key.value().split_once('\0') {
+                rows.push(serde_json::json!({"provider": provider, "subject": subject,
+                    "linked_at": value["linked_at"], "linked_by": value["linked_by"]}));
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// Explicit links never move an identity. An optional session fences a self-service completion.
+pub fn link_identity(
+    registry: &Registry,
+    account: &str,
+    provider: &str,
+    subject: &str,
+    linked_by: &str,
+    session: Option<&str>,
+) -> Result<()> {
+    anyhow::ensure!(
+        !provider.is_empty()
+            && !subject.is_empty()
+            && !provider.chars().any(char::is_control)
+            && !subject.chars().any(char::is_control),
+        "invalid identity"
+    );
+    let txn = registry.database().begin_write()?;
+    {
+        let mut accounts = txn.open_table(ACCOUNTS)?;
+        let mut record: Account = accounts
+            .get(account)?
+            .map(|row| serde_json::from_str(row.value()))
+            .transpose()?
+            .ok_or_else(|| anyhow::anyhow!("unknown account"))?;
+        anyhow::ensure!(!record.disabled, "account disabled");
+        if let Some(session) = session {
+            let sessions = txn.open_table(SESSIONS)?;
+            let held: SessionRow = sessions
+                .get(session)?
+                .map(|row| serde_json::from_str(row.value()))
+                .transpose()?
+                .ok_or_else(|| anyhow::anyhow!("session ended"))?;
+            anyhow::ensure!(
+                held.subject == account && held.expires_at_ms > now_ms(),
+                "session ended"
+            );
+        }
+        let key = format!("{provider}\0{subject}");
+        let mut identities = txn.open_table(IDENTITIES)?;
+        let existing: Option<serde_json::Value> = identities
+            .get(key.as_str())?
+            .map(|row| serde_json::from_str(row.value()))
+            .transpose()?;
+        if let Some(existing) = existing {
+            anyhow::ensure!(
+                existing["user_id"].as_str() == Some(account),
+                "identity belongs to another account"
+            );
+        } else {
+            identities.insert(
+                key.as_str(),
+                serde_json::json!({"user_id": account,
+                "linked_at": now_rfc3339(), "linked_by": linked_by})
+                .to_string()
+                .as_str(),
+            )?;
+        }
+        let listed = record.identities.iter().any(|name| name == provider);
+        if !listed || record.claimed_at.is_none() {
+            if !listed {
+                record.identities.push(provider.to_owned());
+                record.identities.sort();
+            }
+            record.claimed_at.get_or_insert_with(now_rfc3339);
+            record.updated_at = now_rfc3339();
+            accounts.insert(account, serde_json::to_string(&record)?.as_str())?;
+        }
+    }
+    txn.commit()?;
+    Ok(())
+}
+
+/// Unlinking ends all launcher sessions: older sessions did not record the identity that opened them.
+pub fn unlink_identity(
+    registry: &Registry,
+    account: &str,
+    provider: &str,
+    subject: &str,
+) -> Result<()> {
+    let txn = registry.database().begin_write()?;
+    {
+        let mut accounts = txn.open_table(ACCOUNTS)?;
+        let mut record: Account = accounts
+            .get(account)?
+            .map(|row| serde_json::from_str(row.value()))
+            .transpose()?
+            .ok_or_else(|| anyhow::anyhow!("unknown account"))?;
+        let mut identities = txn.open_table(IDENTITIES)?;
+        let key = format!("{provider}\0{subject}");
+        let existing: serde_json::Value = identities
+            .get(key.as_str())?
+            .map(|row| serde_json::from_str(row.value()))
+            .transpose()?
+            .ok_or_else(|| anyhow::anyhow!("unknown identity"))?;
+        anyhow::ensure!(
+            existing["user_id"].as_str() == Some(account),
+            "identity belongs to another account"
+        );
+        let mut remaining = std::collections::BTreeSet::new();
+        for row in identities.iter()? {
+            let (other, value) = row?;
+            let value: serde_json::Value = serde_json::from_str(value.value())?;
+            if other.value() != key && value["user_id"].as_str() == Some(account) {
+                if let Some((name, _)) = other.value().split_once('\0') {
+                    remaining.insert(name.to_owned());
+                }
+            }
+        }
+        // Keep a way back in, including for the last governing operator.
+        anyhow::ensure!(
+            !remaining.is_empty() || txn.open_table(CREDENTIALS)?.get(account)?.is_some(),
+            "link another identity or set a password before removing the last sign-in"
+        );
+        identities.remove(key.as_str())?;
+        record.identities = remaining.into_iter().collect();
+        // The account was claimed — this identity proves it — so an address never claims it again,
+        // even with no identity left: the unlinked one gets `link_required` like a stranger.
+        record.claimed_at.get_or_insert_with(now_rfc3339);
+        record.updated_at = now_rfc3339();
+        accounts.insert(account, serde_json::to_string(&record)?.as_str())?;
+        delete_sessions_for_in(&txn, account)?;
+    }
+    txn.commit()?;
+    Ok(())
+}
+
 // --- sessions ----------------------------------------------------------------------------------
+
+/// Whether any identity already signs in to `subject` — what ends an address's claim on it.
+fn account_has_identity(identities: &redb::Table<&str, &str>, subject: &str) -> Result<bool> {
+    for row in identities.iter()? {
+        let (_, json) = row?;
+        if serde_json::from_str::<serde_json::Value>(json.value())
+            .ok()
+            .and_then(|row| row["user_id"].as_str().map(str::to_owned))
+            .as_deref()
+            == Some(subject)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// Whether `subject` already has at least one row in `admin/addresses`.
 ///
@@ -1628,6 +1856,7 @@ pub fn create_first_account_from_hook(
                 role: role.into(),
                 role_source: Some(RoleSource::Application),
                 identities: Vec::new(),
+                claimed_at: None,
                 overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
@@ -1671,11 +1900,29 @@ mod tests {
             role: role.into(),
             role_source: None,
             identities: Vec::new(),
+            claimed_at: None,
             overrides: Vec::new(),
             disabled: false,
             created_at: now_rfc3339(),
             updated_at: now_rfc3339(),
         }
+    }
+
+    #[test]
+    fn a_changed_subject_claim_preserves_the_console_account() {
+        let (_dir, registry) = registry();
+        create_account(&registry, &account("ada@corp", "manager"), None).unwrap();
+        account_for_claim(&registry, "microsoft", "pairwise", "ada@corp", true).unwrap().unwrap();
+        for _ in 0..2 {
+            rekey_identity(&registry, "microsoft", "pairwise", "object").unwrap();
+            let resolved = account_for_claim(&registry, "microsoft", "object", "ada@corp", true)
+                .unwrap()
+                .unwrap();
+            assert_eq!(resolved.subject, "ada@corp");
+            assert_eq!(resolved.role, "manager");
+        }
+        assert!(identity_owner(&registry, "microsoft", "pairwise").unwrap().is_none());
+        assert_eq!(account_identities(&registry, "ada@corp").unwrap().len(), 1);
     }
 
     fn cookie_headers(session: &str) -> axum::http::HeaderMap {
@@ -1927,24 +2174,34 @@ mod tests {
         );
     }
 
-    /// The requirement ADR 0069 exists for: one account, several ways to prove it. Any provider
-    /// that verifies the address links to the account holding it — the operator no longer
-    /// predicts which one the person will use.
+    /// An operator creates the account by address and does not predict the provider: whichever
+    /// one verifies the address first claims it. A second identity asserting the same address is
+    /// not joined to an account somebody already signs in to (ADR 0233).
     #[test]
-    fn any_provider_that_verifies_the_address_links_to_the_one_account() {
+    fn the_first_provider_that_verifies_the_address_claims_the_account_and_a_second_is_refused() {
         let (_dir, registry) = registry();
         create_account(&registry, &account("val@corp", "manager"), None).unwrap();
 
         let via_cognito =
             account_for_claim(&registry, "cognito", "c-1", "val@corp", true).unwrap().unwrap();
-        let via_google =
-            account_for_claim(&registry, "google", "g-1", "VAL@Corp", true).unwrap().unwrap();
-
         assert_eq!(via_cognito.subject, "val@corp");
-        assert_eq!(via_google.subject, "val@corp");
-        // The listing shows what has linked so far.
+        assert_eq!(
+            account_for_claim(&registry, "google", "g-1", "VAL@Corp", true).unwrap().unwrap_err(),
+            ClaimRefusal::LinkRequired
+        );
+        // The claiming identity still signs in, and the refused one linked nothing.
+        let again =
+            account_for_claim(&registry, "cognito", "c-1", "val@corp", true).unwrap().unwrap();
+        assert_eq!(again.subject, "val@corp");
         let listed = get_account(&registry, "val@corp").unwrap().unwrap();
-        assert_eq!(listed.identities, vec!["cognito".to_string(), "google".to_string()]);
+        assert_eq!(listed.identities, vec!["cognito".to_string()]);
+
+        // Recreating the account is how an operator moves a person to another provider.
+        delete_account(&registry, "val@corp").unwrap();
+        create_account(&registry, &account("val@corp", "manager"), None).unwrap();
+        let moved =
+            account_for_claim(&registry, "google", "g-1", "val@corp", true).unwrap().unwrap();
+        assert_eq!(moved.subject, "val@corp");
     }
 
     /// An unverified address proves nothing about who is signing in, so it reaches nothing —
@@ -2072,14 +2329,11 @@ mod tests {
         );
     }
 
-    /// An administrator whose address changed at the issuer can still add a second provider.
-    ///
-    /// By address alone they could not: the account is keyed by the subject an operator chose, so
-    /// the address they moved to named nothing and the second provider answered `NoAccount` with
-    /// no explanation. Recording the new address against the account is what closes it — the same
-    /// fix as the agent plane's fork, where the consequence was worse (ADR 0071).
+    /// An administrator whose address changed at the issuer keeps her account, and the address she
+    /// moved to is recorded against it — so a second provider asserting it is told an account
+    /// already uses it, rather than `NoAccount`, and is not joined to it (ADR 0233).
     #[test]
-    fn a_renamed_administrator_can_still_link_a_second_provider() {
+    fn a_renamed_administrators_new_address_is_hers_and_joins_no_second_provider() {
         let (_dir, registry) = registry();
         create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
         account_for_claim(&registry, "google", "ada-1", "ada@corp", true).unwrap().unwrap();
@@ -2089,10 +2343,13 @@ mod tests {
             account_for_claim(&registry, "google", "ada-1", "ada@new", true).unwrap().unwrap();
         assert_eq!(moved.subject, "ada@corp");
 
-        // A second provider, asserting the address she uses now, lands on the same account.
-        let okta = account_for_claim(&registry, "okta", "ada-2", "ada@new", true).unwrap().unwrap();
-        assert_eq!(okta.subject, "ada@corp", "one person, one console account");
-        assert_eq!(okta.identities, vec!["google".to_string(), "okta".to_string()]);
+        // A second provider asserting the address she uses now is refused, and links nothing.
+        assert_eq!(
+            account_for_claim(&registry, "okta", "ada-2", "ada@new", true).unwrap().unwrap_err(),
+            ClaimRefusal::LinkRequired
+        );
+        let listed = get_account(&registry, "ada@corp").unwrap().unwrap();
+        assert_eq!(listed.identities, vec!["google".to_string()]);
     }
 
     /// The address she left is not free: a recycled address must not reach her account.
@@ -2282,6 +2539,7 @@ pub fn claim_owner(
             role: BOOTSTRAP_ROLE.into(),
             role_source: Some(RoleSource::Operator),
             identities: Vec::new(),
+            claimed_at: None,
             overrides: Vec::new(),
             disabled: false,
             created_at: now.clone(),

@@ -62,3 +62,29 @@ describe('fetchUiConfig reads the published upload limits', () => {
         expect((await configWith(ui)).uploadLimits).toBeNull()
     })
 })
+
+describe('fetchUiConfig resolves the published logo against the API root', () => {
+    const logoFrom = async (baseUrl: string, logo_url: unknown) => {
+        stubFetch({ ok: true, status: 200, statusText: 'OK', json: async () => ({ ui: { logo_url } }) })
+        return (await fetchUiConfig(baseUrl)).logoUrl
+    }
+
+    it('a relative logo loads from the agent, not from the page embedding the widget', async () => {
+        await expect(logoFrom('https://agents.example.com/helpdesk', 'brand/logo.svg')).resolves.toBe(
+            'https://agents.example.com/helpdesk/brand/logo.svg'
+        )
+    })
+
+    it('keeps absolute and data: URLs as published', async () => {
+        await expect(logoFrom('http://x', 'https://cdn.example.com/mark.png')).resolves.toBe(
+            'https://cdn.example.com/mark.png'
+        )
+        await expect(logoFrom('http://x', 'data:image/svg+xml,%3Csvg%2F%3E')).resolves.toBe(
+            'data:image/svg+xml,%3Csvg%2F%3E'
+        )
+    })
+
+    it.each([[null], [''], [42]])('publishes no logo for %j', async (value) => {
+        await expect(logoFrom('http://x', value)).resolves.toBeNull()
+    })
+})

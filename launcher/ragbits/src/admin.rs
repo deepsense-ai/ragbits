@@ -2763,6 +2763,7 @@ pub async fn create_admin(
         // one the person will use — any issuer that verifies the address proves them.
         role_source: Some(admin_accounts::RoleSource::Operator),
         identities: Vec::new(),
+        claimed_at: None,
         // A new console user holds exactly their role. Exceptions are a deliberate second act
         // (`PUT /api/users/overrides`), never something a create form can slip in.
         overrides: Vec::new(),
@@ -3551,12 +3552,26 @@ pub async fn console_callback(
         .state
         .as_deref()
         .is_some_and(|returned| state.console_providers.pending.is_application(returned));
+    let linking = query
+        .state
+        .as_deref()
+        .is_some_and(|returned| state.console_providers.pending.is_link(returned));
+    let landing = |query: &str, application: bool, secure: bool| {
+        if linking {
+            let mut response =
+                axum::response::Redirect::to("/admin/sign-ins?link=refused").into_response();
+            append_cookie(&mut response, &oidc_state_clear(secure));
+            response
+        } else {
+            to_landing(query, application, secure)
+        }
+    };
     if let Some(error) = query.error {
         tracing::warn!(provider = %named, "the issuer refused a console sign-in: {error}");
-        return to_landing("?signin=issuer_refused", application, secure);
+        return landing("?signin=issuer_refused", application, secure);
     }
     let (Some(code), Some(returned_state)) = (query.code, query.state) else {
-        return to_landing("?signin=malformed", application, secure);
+        return landing("?signin=malformed", application, secure);
     };
     // The browser must present the state it was given when this flow began: the pending map
     // proves *a* flow started, the cookie proves *this browser* started it. Without the pairing an
@@ -3565,15 +3580,15 @@ pub async fn console_callback(
     let mirrored = admin_accounts::cookie_values(&headers, OIDC_STATE_COOKIE);
     if !mirrored.iter().any(|value| value == &returned_state) {
         tracing::warn!("a console sign-in callback arrived without its state cookie");
-        return to_landing("?signin=malformed", application, secure);
+        return landing("?signin=malformed", application, secure);
     }
     // Consumed exactly once, and it names the provider — so a callback cannot be replayed, and
     // cannot be steered at a provider other than the one the flow started with.
     let Some((provider, flow)) = state.console_providers.take_pending(&returned_state) else {
-        return to_landing("?signin=expired", application, secure);
+        return landing("?signin=expired", application, secure);
     };
     if provider.name() != named {
-        return to_landing("?signin=malformed", flow.application, secure);
+        return landing("?signin=malformed", flow.application, secure);
     }
     let public_url = state.config.read().await.server.public_url.clone();
     let identity = match provider
@@ -3593,12 +3608,29 @@ pub async fn console_callback(
             // log carries which check failed; the query carries only which kind, because it lands
             // in browser history.
             tracing::error!(provider = provider.name(), "completing a console sign-in: {err}");
-            return to_landing(err.refusal_query(), flow.application, secure);
+            return landing(err.refusal_query(), flow.application, secure);
         }
     };
+    if let Some(expected) = &flow.link_session {
+        let result =
+            crate::identity_links::complete(&state, &headers, expected, provider.name(), &identity)
+                .await;
+        let outcome = match &result {
+            Ok(()) => "linked",
+            Err(error) if error.is::<crate::identity_links::PartialLink>() => "partial",
+            Err(_) => "refused",
+        };
+        if let Err(error) = result {
+            tracing::warn!("account linking refused: {error:#}");
+        }
+        let mut response = axum::response::Redirect::to(&format!("/admin/sign-ins?link={outcome}"))
+            .into_response();
+        append_cookie(&mut response, &oidc_state_clear(secure));
+        return response;
+    }
     let session = match establish_session(&state, provider.name(), &identity, &headers).await {
         Ok(session) => session,
-        Err(refusal) => return to_landing(&format!("?signin={refusal}"), flow.application, secure),
+        Err(refusal) => return landing(&format!("?signin={refusal}"), flow.application, secure),
     };
     // The flow is over, so the state cookie goes with it — the same clear every refusal writes.
     with_session_cookies(
@@ -3700,6 +3732,13 @@ pub(crate) async fn establish_session(
     }
     // ADR 0195: an application's hook role is authoritative whenever it supplies one.
     let hook_role = application.as_ref().and_then(|profile| profile.console_role.clone());
+    if let Some(previous) = identity.previous_subject.as_deref() {
+        if admin_accounts::rekey_identity(&state.registry, provider, previous, &identity.subject)
+            .is_err()
+        {
+            return Err("unavailable");
+        }
+    }
     let mut claim = admin_accounts::account_for_claim(
         &state.registry,
         provider,
@@ -3724,6 +3763,7 @@ pub(crate) async fn establish_session(
                         role: String::new(),
                         role_source: None,
                         identities: Vec::new(),
+                        claimed_at: None,
                         overrides: Vec::new(),
                         disabled: false,
                         created_at: now.clone(),
@@ -3767,6 +3807,7 @@ pub(crate) async fn establish_session(
                 admin_accounts::ClaimRefusal::NoAccount => "no_account",
                 admin_accounts::ClaimRefusal::Disabled => "disabled",
                 admin_accounts::ClaimRefusal::Ambiguous => "ambiguous",
+                admin_accounts::ClaimRefusal::LinkRequired => "link_required",
             });
         }
         Err(err) => {
@@ -3841,6 +3882,7 @@ mod cookie_tests {
                 role: "admin".into(),
                 role_source: None,
                 identities: Vec::new(),
+                claimed_at: None,
                 overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
@@ -3859,6 +3901,7 @@ mod cookie_tests {
                 role: "admin".into(),
                 role_source: None,
                 identities: Vec::new(),
+                claimed_at: None,
                 overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
@@ -3939,6 +3982,7 @@ mod cookie_tests {
                 role: "admin".into(),
                 role_source: None,
                 identities: Vec::new(),
+                claimed_at: None,
                 overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
@@ -3999,6 +4043,7 @@ mod cookie_tests {
                     role: "admin".into(),
                     role_source: None,
                     identities: Vec::new(),
+                    claimed_at: None,
                     overrides: Vec::new(),
                     disabled: false,
                     created_at: now.clone(),
@@ -6273,6 +6318,9 @@ fn password_identity(subject: &str) -> crate::console_oidc::ExternalIdentity {
         refresh_token: None,
         expires_in: None,
         developer: None,
+        issuer: None,
+        forwarded_claims: Default::default(),
+        previous_subject: None,
     }
 }
 fn clear_setup_cookie(response: &mut Response, secure: bool) {
@@ -6284,4 +6332,67 @@ fn clear_setup_cookie(response: &mut Response, secure: bool) {
             if secure { "; Secure" } else { "" }
         ),
     );
+}
+
+/// Pet catalog and grants are their own signed route family; no browser-supplied tenant or operator.
+pub async fn project_pets(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/pets",
+        None,
+        Scope::PetsRead,
+        TOOLS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_pet_collection(
+    State(state): State<AppState>,
+    Path((name, user)): Path<(String, String)>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &format!("/api/console/pets/users/{}", percent_encode_query(&user)),
+        None,
+        Scope::PetsRead,
+        TOOLS_TIMEOUT,
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PetAccessBody {
+    user_id: String,
+    pet_id: String,
+    access: String,
+}
+
+pub async fn project_pet_access(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path(name): Path<String>,
+    Json(body): Json<PetAccessBody>,
+) -> Response {
+    if !matches!(body.access.as_str(), "grant" | "revoke" | "automatic")
+        || body.user_id.is_empty()
+        || body.user_id.len() > 320
+    {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        "/api/console/pets/access",
+        Some(serde_json::json!({"user_id": body.user_id, "pet_id": body.pet_id,
+            "access": body.access, "invoked_by": principal.subject})),
+        Scope::PetsManage,
+        TOOLS_TIMEOUT,
+    )
+    .await
 }

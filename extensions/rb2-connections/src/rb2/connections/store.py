@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
-from rb2.web import CONNECTIONS_FEATURE_KEY
+from rb2.core.registration import CONNECTIONS_FEATURE_KEY
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
 from .base import ConnectionGrant
@@ -32,7 +32,7 @@ from .config import connection_encryption_key
 
 logger = logging.getLogger(__name__)
 
-#: The extension id — durable, spelled once (ADR 0020): the web channel names it (the
+#: The extension id — durable, spelled once (ADR 0020): the runtime names it (the
 #: ``features`` key the shipped frontend reads the catalog from), and the entry point,
 #: ``Extension.id`` and the storage module handle all read it from here.
 EXTENSION_ID = CONNECTIONS_FEATURE_KEY

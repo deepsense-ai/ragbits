@@ -190,8 +190,9 @@ def test_the_hook_reports_the_id_the_applications_principals_carry(_clean_env, d
         profile = client.post(HOOK_PATH, json=_login(), headers=launcher.headers(HOOK_SCOPE)).json()
     assert profile["account_id"] == profile["user_id"]
 
+    # Another person: the first sign-in recorded Ada's key, and a changed key is refused (ADR 0235).
     with _client(db_conn, providers=[_google()], account_id=lambda user: f"google_{user.subject}") as client:
-        profile = client.post(HOOK_PATH, json=_login(), headers=launcher.headers(HOOK_SCOPE)).json()
+        profile = client.post(HOOK_PATH, json=_login("cy@acme.example"), headers=launcher.headers(HOOK_SCOPE)).json()
     assert profile["account_id"].startswith("google_") and profile["account_id"] != profile["user_id"]
 
 
@@ -242,7 +243,10 @@ def test_a_role_callback_alone_uses_the_default_launcher_identity(_clean_env, db
         seen.append(login.user.user_id)
 
     with _client(db_conn, console_role=lambda user: "admin", on_login=on_login) as client:
-        profile = client.post(HOOK_PATH, json=_login(provider="company"), headers=launcher.headers(HOOK_SCOPE)).json()
+        # Its own address: another provider's identity at an address already in use is refused,
+        # not joined (ADR 0237).
+        login = _login(email="bo@acme.example", provider="company")
+        profile = client.post(HOOK_PATH, json=login, headers=launcher.headers(HOOK_SCOPE)).json()
         assert profile["console_role"] == "admin"
         assert profile["session_id"] and seen == [profile["user_id"]]
 
