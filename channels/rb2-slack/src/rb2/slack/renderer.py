@@ -75,7 +75,7 @@ from .client import (
     stream_call_error,
     stream_open_error,
 )
-from .config import DEFAULT_LONG_ANSWER_CHARS
+from .config import CONNECTIONS_QUERY, DEFAULT_LONG_ANSWER_CHARS
 from .i18n import tr
 from .long_answer import (
     DOCUMENT_TITLE,
@@ -104,21 +104,13 @@ THIS_CHANNEL = "this channel"
 A_CONNECTION = "A connection"
 WAITING = "Waiting for confirmation"
 WAITING_FOR_YOU = "Waiting for your confirmation."
-CONNECT_PERSONAL = (
-    "*{name}* isn't connected for you yet — connect it in the Connections panel at <{url}|the project>, "
-    "then ask me again."
-)
-CONNECT_PERSONAL_NO_URL = (
-    "*{name}* isn't connected for you yet — connect it in the project's Connections panel, then ask me again."
-)
-CONNECT_SHARED = (
-    "*{name}* isn't set up for {location} yet, so I can't use it here. An administrator can connect it. "
-    "Personal accounts aren't used in channels."
-)
+CONNECT_PERSONAL = "*{name}* isn't connected yet — <{url}|connect it>."
+CONNECT_PERSONAL_NO_URL = "*{name}* isn't connected yet — connect it in the Connections panel."
+CONNECT_SHARED = "*{name}* isn't set up for {location} — ask an administrator."
 #: The same where the asker may let the agent use their own access instead (ADR 0227).
-CONNECT_SHARED_OFFERED = "*{name}* isn't set up for {location}, so I didn't use it here."
+CONNECT_SHARED_OFFERED = "*{name}* isn't set up for {location}."
 #: The quiet line under a location's first reply in a thread: whose access the answer used (ADR 0201).
-LOCATION_CONTEXT = "Using {location}'s access, not anyone's personal accounts."
+LOCATION_CONTEXT = "Using {location}'s access."
 #: How much of one ``access.personal_required`` reason the asker's offer quotes.
 _MAX_NEED_CHARS = 300
 #: The plan block's title while the turn works (``task_display_mode="plan"``).
@@ -635,7 +627,7 @@ class SlackRenderer:
             template = tr(CONNECT_SHARED_OFFERED) if self._personal_access else tr(CONNECT_SHARED)
             line = template.format(name=shown, location=escape_mrkdwn(self._location))
         elif self._project_url:
-            line = tr(CONNECT_PERSONAL).format(name=shown, url=self._project_url)
+            line = tr(CONNECT_PERSONAL).format(name=shown, url=self._project_url + CONNECTIONS_QUERY)
         else:
             line = tr(CONNECT_PERSONAL_NO_URL).format(name=shown)
         self._footer.append("🔌 " + line)

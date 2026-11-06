@@ -50,6 +50,18 @@ const context = (over: Partial<ChatPluginUiContext> = {}): { ctx: ChatPluginUiCo
 describe('connections plugin', () => {
     const Ui = plugin.Ui!
 
+    it('opens the panel when the page is opened with ?open=connections, and drops the param', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => json({ connections: STATUS })))
+        window.history.replaceState(null, '', '/app?open=connections&keep=1#here')
+        const { ctx } = context()
+        render(<Ui ctx={ctx} />)
+
+        await screen.findByTestId('connections-panel')
+        expect(window.location.search).toBe('?keep=1')
+        expect(window.location.hash).toBe('#here')
+        window.history.replaceState(null, '', '/')
+    })
+
     it('adds a Connections entry to the workspace list that opens the list as a panel', async () => {
         const fetchMock = vi.fn(async () => json({ connections: STATUS }))
         vi.stubGlobal('fetch', fetchMock)

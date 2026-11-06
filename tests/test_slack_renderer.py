@@ -438,8 +438,8 @@ async def test_a_needed_connection_in_a_dm_says_where_to_connect_it():
         slack, [NEEDED, NEEDED, *text("I need Google.")], audience=Audience.PERSONAL, project_url=PROJECT
     )
     footer = slack.footer_text()
-    assert footer.count("connect it in the Connections panel") == 1  # once per connection
-    assert f"<{PROJECT}|the project>" in footer and "&lt;!here&gt;" in footer
+    assert footer.count("connect it") == 1  # once per connection
+    assert f"<{PROJECT}?open=connections|" in footer and "&lt;!here&gt;" in footer
     assert [c.connection_id for c in renderer.connections_needed] == ["google"]
 
 
@@ -447,7 +447,7 @@ async def test_a_needed_connection_in_a_shared_space_asks_an_administrator_and_l
     slack = ChunkSlack()
     await render(slack, [NEEDED, *text("I need Google.")], audience=Audience.SHARED, project_url=PROJECT)
     footer = slack.footer_text()
-    assert "administrator" in footer and "Personal accounts aren't used in channels" in footer
+    assert "administrator" in footer
     assert PROJECT not in slack.everything() and "http" not in footer
 
 

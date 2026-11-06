@@ -42,10 +42,10 @@ async def test_a_locations_first_answer_says_whose_access_it_used_once(world):  
     await _handle(world, _msg(world, "UBOB", "first", channel=channel, ts="1.0"))
     assert _context(f"#room-{channel.lower()}") in _stream_text(world)
     await _handle(world, _msg(world, "UBOB", "reply", channel=channel, ts="1.1", thread_ts="1.0"))
-    assert "access, not anyone's personal accounts" not in _stream_text(world)
+    assert "access._" not in _stream_text(world)
     # A new thread is a new conversation: its first answer says it again.
     await _handle(world, _msg(world, "UBOB", "new thread", channel=channel, ts="2.0"))
-    assert "not anyone's personal accounts" in _stream_text(world)
+    assert "access._" in _stream_text(world)
 
 
 async def test_the_context_line_is_owed_until_an_answer_reached_the_thread(world):  # noqa: F811
@@ -56,7 +56,7 @@ async def test_the_context_line_is_owed_until_an_answer_reached_the_thread(world
         world["team"], channel, "1.0", tenant_id=location.tenant_key, owner_user_id=location.user_id
     )
     await _handle(world, _msg(world, "UBOB", "again", channel=channel, ts="1.1", thread_ts="1.0"))
-    assert "not anyone's personal accounts" in _stream_text(world)
+    assert "access._" in _stream_text(world)
     thread = await world["store"].get_thread(world["team"], channel, "1.0")
     assert thread.answered_at is not None
 
@@ -96,9 +96,8 @@ async def test_an_unsafe_stored_name_is_never_put_into_mrkdwn(world):  # noqa: F
 
 
 def test_person_refusals_name_the_fix_and_no_connection():
-    linked = tr(NOT_LINKED).format(project_url="https://ragbits.example.com/")
     granted = tr(NOT_GRANTED).format(scope="connections:slack")
-    assert "connect Slack" in linked and "In channels where I'm enabled" in linked
+    assert "Slack" in tr(NOT_LINKED)
     assert "connections:slack" in granted and "administrator" in granted
     assert "administrator" in tr(DEACTIVATED) and "IT team" not in tr(DEACTIVATED)
 
@@ -125,5 +124,5 @@ async def test_a_failed_first_answer_does_not_spend_the_context_line(world):  # 
     assert (await world["store"].get_thread(world["team"], channel, "1.0")).answered_at is None
     world["agent"].extra = []
     await _handle(world, _msg(world, "UBOB", "again", channel=channel, ts="1.1", thread_ts="1.0"))
-    assert "not anyone's personal accounts" in _stream_text(world)
+    assert "access._" in _stream_text(world)
     assert (await world["store"].get_thread(world["team"], channel, "1.0")).answered_at is not None

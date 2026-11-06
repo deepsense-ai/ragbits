@@ -13,9 +13,10 @@
  *
  * The conversation half (ADR 0176): a placeholder tool emits `connections.required`, rendered by
  * `ConnectionRequiredCard` with its own Connect button. The panel answers
- * `ctx.shell.requestOpen('connections.panel')`, so the card — or any other plugin — can open it.
+ * `ctx.shell.requestOpen('connections.panel')`, so the card — or any other plugin — can open it, and
+ * a link to the app with `?open=connections` opens it on arrival.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { awaitingConnection, ConnectionsClient } from '@ragbits/agui'
 import { ConnectionsPanel, useConnections } from '@ragbits/agui-react'
 import {
@@ -28,6 +29,9 @@ import {
     type ChatPluginUiContext,
 } from '@ragbits/chat'
 import { CONNECTION_REQUIRED_EVENT, CONNECTIONS_PANEL_ID, ConnectionRequiredCard } from './ConnectionRequiredCard'
+
+const OPEN_PARAM = 'open'
+const CONNECTIONS_PARAM_VALUE = 'connections'
 
 function ConnectionsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const client = useMemo(
@@ -42,6 +46,20 @@ function ConnectionsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     // when the server actually declares connections — an installed-but-empty catalog stays silent.
     const offered = ctx.variant === 'full' && ctx.uiConfig.connections.length > 0
     useOpenRequest(ctx.shell, offered ? CONNECTIONS_PANEL_ID : null, () => setOpen(true))
+    // `?open=connections` (where the Slack bot's *Connect Slack* points) opens the panel once.
+    useEffect(() => {
+        if (!offered) return
+        const params = new URLSearchParams(window.location.search)
+        if (params.get(OPEN_PARAM) !== CONNECTIONS_PARAM_VALUE) return
+        params.delete(OPEN_PARAM)
+        const qs = params.toString()
+        window.history.replaceState(
+            window.history.state,
+            '',
+            `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`
+        )
+        setOpen(true)
+    }, [offered])
     // The entry's count is read while the entry is placed — the user can reach it — and kept
     // current by every other surface's connect or disconnect (`useConnections`).
     const { connections } = useConnections(client, { enabled: offered && workspaceSlot(ctx) !== null })

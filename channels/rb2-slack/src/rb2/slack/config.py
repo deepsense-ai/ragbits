@@ -208,6 +208,15 @@ def project_url() -> str:
     return base_url().rstrip("/") + "/"
 
 
+#: The query that opens the web app's connections panel on arrival.
+CONNECTIONS_QUERY = "?open=connections"
+
+
+def connect_url() -> str:
+    """The project's web app with its connections panel open — where a person connects Slack."""
+    return project_url() + CONNECTIONS_QUERY
+
+
 def validate_public_url(value: str | None) -> str | None:
     """An explicitly supplied Slack URL must be an absolute HTTPS base, optionally with a path."""
     if value is None:

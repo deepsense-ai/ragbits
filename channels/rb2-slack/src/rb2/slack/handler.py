@@ -57,7 +57,7 @@ from .account_link import PROVIDER, slack_subject
 from .attachments import read_files, skipped_note
 from .blocks import escape_mrkdwn
 from .client import AgentClient, SlackClient
-from .config import SlackSettings, project_url
+from .config import SlackSettings, connect_url, project_url
 from .delivery import deliver_files
 from .events import InboundMessage
 from .forms import (
@@ -156,12 +156,8 @@ logger = logging.getLogger("serve")
 
 # Recovery copy (ADR 0208): what happened, what still works, and who can fix it — "a ragbits operator",
 # never a Slack admin, and never a person's private connections. Written here, never by the model.
-NOT_LINKED = (
-    "I can't help in a direct message until your Slack account is connected to {app}. Here I use your own "
-    "{app} access: your connections, history and memory. Sign in at {project_url} and connect Slack from your "
-    "account's connections panel, then write to me again. In channels where I'm enabled, you can use me "
-    "without connecting."
-)
+NOT_LINKED = "Connect your Slack account to {app} to chat with me here."
+CONNECT_SLACK = "Connect Slack"
 DEACTIVATED = "Your {app} access has been deactivated, so I can't help you here. An administrator can restore it."
 NOT_GRANTED = (
     "Your Slack account is connected to {app}, but your {app} account doesn't have Slack access yet "
@@ -552,7 +548,7 @@ class MessageHandler:
         if not isinstance(outcome, Resolved) or outcome.principal.is_service_account:
             # Not linked: nothing can run as them; tell them how to make it possible, once, privately.
             guidance = offer_prompt(needs, template=tr(CONNECT_FIRST))
-            return [_section(guidance)[0], _link_button(tr("Connect Slack"), project_url())]
+            return [_section(guidance)[0], _link_button(tr(CONNECT_SLACK), connect_url())]
         data = {
             "question": turn.user_text,
             "location": await _location_label(store, msg),
@@ -1549,7 +1545,7 @@ async def _who(
         case Resolved(principal=principal):
             pass
         case Absent():
-            await reply(tr(NOT_LINKED).format(project_url=project_url()))
+            await reply(tr(NOT_LINKED), blocks=_not_linked_card())
             return None
         case Rejected(status_code=403):
             await reply(tr(DEACTIVATED))
@@ -1561,7 +1557,7 @@ async def _who(
         case _:
             return None
     if principal.is_service_account:
-        await reply(tr(NOT_LINKED).format(project_url=project_url()))
+        await reply(tr(NOT_LINKED), blocks=_not_linked_card())
         return None
     # The administrator's half (ADR 0143): the link's connection scope gates every message, not
     # just the link, and it fails closed — no scope source installed holds nothing. The no-auth
@@ -1738,9 +1734,20 @@ def _link_button(label: str, url: str) -> dict:
     return {
         "type": "actions",
         "elements": [
-            {"type": "button", "text": {"type": "plain_text", "text": label}, "url": url, "action_id": HOME_LINK}
+            {
+                "type": "button",
+                "text": {"type": "plain_text", "text": label},
+                "url": url,
+                "action_id": HOME_LINK,
+                "style": "primary",
+            }
         ],
     }
+
+
+def _not_linked_card() -> list[dict]:
+    """The DM refusal to someone not linked: what to do, and the button that does it."""
+    return [_section(f"*{tr(NOT_LINKED)}*")[0], _link_button(tr(CONNECT_SLACK), connect_url())]
 
 
 class _Whisper(_Replier):

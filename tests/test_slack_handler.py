@@ -377,9 +377,9 @@ async def test_a_person_nobody_linked_is_told_how_to_link_in_the_thread(world, m
     monkeypatch.setenv("BASE_URL", "https://ragbits.example.com/travel")
     msg = _msg(world, "U-stranger", "hello?", ts="1.0")
     await _handle(world, msg)
-    assert world["slack"].posts == [
-        (msg.channel_id, "1.0", tr(NOT_LINKED).format(project_url="https://ragbits.example.com/travel/"))
-    ]
+    assert world["slack"].posts == [(msg.channel_id, "1.0", tr(NOT_LINKED))]
+    [button] = [e for b in world["slack"].blocks[0] if b["type"] == "actions" for e in b["elements"]]
+    assert button["url"] == "https://ragbits.example.com/travel/?open=connections"
     assert world["slack"].streams == []
     assert await world["store"].get_thread(TEAM, msg.channel_id, "1.0") is None  # no conversation for a stranger
 

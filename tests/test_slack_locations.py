@@ -336,7 +336,7 @@ async def test_a_location_reaches_neither_a_participants_own_connection_nor_anot
 async def test_an_unlinked_person_in_a_dm_is_told_how_to_link(world, monkeypatch):
     monkeypatch.setenv("BASE_URL", "https://ragbits.example.com/travel")
     await _handle(world, _msg(world, "UNOBODY", "hi", channel=f"D{world['tag']}", ts="1.0", kind="im"))
-    assert _said(world) == [tr(NOT_LINKED).format(project_url="https://ragbits.example.com/travel/")]
+    assert _said(world) == [tr(NOT_LINKED)]
     assert world["agent"].turns == []
 
 

@@ -24,7 +24,7 @@ from rb2.core.runtime import AgentRuntime
 
 from .account_link import PROVIDER, slack_subject
 from .blocks import escape_mrkdwn
-from .config import SlackSettings, project_url
+from .config import SlackSettings, connect_url, project_url
 from .i18n import branded
 from .locations import location_principal
 from .private import ASK_EVERY_TIME
@@ -121,7 +121,7 @@ async def _you(runtime: AgentRuntime, store: ThreadStore, settings: SlackSetting
                     "*You* — your Slack account isn't connected to {app} yet, so I can't help in a direct message. "
                     "In channels where I'm on, you can use me without connecting."
                 ),
-                _link("Sign in to {app}", url),
+                _link("Connect Slack", connect_url()),
             ]
         case _:
             return [_section("*You* — I can't check your {app} account right now. Open this tab again in a moment.")]

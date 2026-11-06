@@ -220,7 +220,7 @@ _Avoid_: visibility, privacy mode, channel type
 
 **Location context line**:
 The one line under a location's first answer in a Slack thread saying whose access it used — *Using
-#travel's access, not anyone's personal accounts* — owed until an answer reached the thread
+#travel's access.* — owed until an answer reached the thread
 (ADR 0208). The channel writes it, never the model.
 _Avoid_: disclaimer, banner, identity notice
 
