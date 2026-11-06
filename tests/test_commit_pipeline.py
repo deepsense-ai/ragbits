@@ -234,6 +234,18 @@ class TestOneCommit:
             assert view.prefix(TURNS, "t1", "c1")  # the usage row is in the same transaction
             assert hs.commit_status_in(view, run.run_id, outcome.commit_id).committed
 
+    def test_hooks_see_the_tools_the_turn_called(self, db, session):
+        hooks = Recorder()
+        session._authority.commit_pipeline = HostCommitPipeline(db, turn_hooks=[("notes", hooks)])
+        events = [
+            {"type": "TOOL_CALL_START", "toolCallId": "1", "toolCallName": "search"},
+            {"type": "TOOL_CALL_END", "toolCallId": "1"},
+            {"type": "TOOL_CALL_START", "toolCallId": "2", "toolCallName": "skill_query"},
+            {"type": "TEXT_MESSAGE_CONTENT", "delta": "found"},
+        ]
+        session.commit(a_record(events=events))
+        assert hooks.tools == [("search", "skill_query")]
+
     def test_a_second_turn_takes_the_next_index(self, db, session):
         session.commit(a_record())
         second = session.commit(a_record(user_text="again", events=[{"type": "TEXT_MESSAGE_CONTENT", "delta": "two"}]))
@@ -495,9 +507,11 @@ class Recorder:
 
     def __init__(self) -> None:
         self.calls: list[tuple] = []
+        self.tools: list[tuple[str, ...]] = []
 
     def in_commit(self, ctx, txn, turn_index) -> None:
         self.calls.append((turn_index, ctx.tenant_id, ctx.conversation_id))
+        self.tools.append(ctx.tool_names)
 
 
 class Exploding:

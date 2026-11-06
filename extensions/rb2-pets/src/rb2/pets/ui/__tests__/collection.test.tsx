@@ -11,6 +11,7 @@ import {
   PETS,
   PET_ANIMATIONS,
   PET_PALETTE,
+  PetPicker,
   PetPreview,
   petStage,
   type Collection,
@@ -57,24 +58,16 @@ it("does not submit a locked pet and preserves selection when saving is refused"
     pets: collection.pets.map((pet) => ({ ...pet, unlocked: true })),
   };
   const { rerender } = render(
-    <CollectionPanel
-      collection={collection}
-      request={request}
-      onSaved={saved}
-      onClose={vi.fn()}
-    />,
+    <CollectionPanel collection={collection} request={request} onSaved={saved} />,
   );
-  expect(screen.getByRole("button", { name: "Locked" })).toBeDisabled();
+  const whale = screen.getByRole("radio", { name: /Whale, locked/ });
+  expect(whale).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(whale);
   expect(request).not.toHaveBeenCalled();
   rerender(
-    <CollectionPanel
-      collection={available}
-      request={request}
-      onSaved={saved}
-      onClose={vi.fn()}
-    />,
+    <CollectionPanel collection={available} request={request} onSaved={saved} />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Whale" }));
   await screen.findByRole("alert");
   expect(saved).not.toHaveBeenCalled();
   expect(petStage.get().selected).toBe("rabbit");
@@ -93,12 +86,29 @@ it("applies only the selection returned by the server", async () => {
       collection={{ ...value, selected: "rabbit" }}
       request={request}
       onSaved={saved}
-      onClose={vi.fn()}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Whale" }));
   await waitFor(() => expect(saved).toHaveBeenCalledWith(value));
   expect(petStage.get().selected).toBe("whale");
+});
+
+it("keeps catalog order and folds a long collection behind Show all", () => {
+  const many: Collection = {
+    ...collection,
+    selected: "whale",
+    pets: Array.from({ length: 10 }, (_, index) => ({
+      ...collection.pets[0],
+      id: index === 0 ? "rabbit" : index === 9 ? "whale" : `pet-${index}`,
+      name: index === 9 ? "Whale" : `Pet ${index}`,
+    })),
+  };
+  render(<PetPicker collection={many} selected="whale" onSelect={vi.fn()} />);
+  const radios = screen.getAllByRole("radio");
+  expect(radios).toHaveLength(8);
+  expect(radios[0]).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Show all 10 pets" }));
+  expect(screen.getAllByRole("radio")).toHaveLength(10);
 });
 
 it.each(PETS)("$id implements every frame on the shared stage", (pet) => {

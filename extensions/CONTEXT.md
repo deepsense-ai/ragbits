@@ -532,3 +532,7 @@ _Avoid_: inventory (that is the account inventory), role (pet access is cosmetic
 Access earned by a server-verified achievement or granted by an administrator.
 A revocation overrides an achievement until access is restored.
 _Avoid_: scope, permission (pet unlocks grant no application authority)
+
+**Pet achievement**:
+How a pet is earned in a successful turn: a turn count, a count of active days, or an
+application's rule over the person's message words and the tools the turn called.

@@ -14,7 +14,7 @@ import { petStage } from "./moments/stage";
 import { CollectionPanel } from "./CollectionPanel";
 import { readCollection, type Collection } from "./api";
 
-function PetsUi({ ctx }: { ctx: ChatPluginUiContext }) {
+function PetsUi({ ctx, entry }: { ctx: ChatPluginUiContext; entry: boolean }) {
   const [collection, setCollection] = useState<Collection | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -65,14 +65,17 @@ function PetsUi({ ctx }: { ctx: ChatPluginUiContext }) {
   if (!full) return null;
   return (
     <>
-      <WorkspacePortal ctx={ctx}>
-        <WorkspaceItem
-          icon="sparkles"
-          label="Pets"
-          testId="pets-workspace-item"
-          onPress={() => setOpen(true)}
-        />
-      </WorkspacePortal>
+      {entry && (
+        <WorkspacePortal ctx={ctx}>
+          <WorkspaceItem
+            icon="sparkles"
+            label="Pets"
+            testId="pets-workspace-item"
+            onPress={() => setOpen(true)}
+          />
+        </WorkspacePortal>
+      )}
+      {entry && (
       <ShellSurface
         shell={ctx.shell}
         kind="modal"
@@ -87,12 +90,12 @@ function PetsUi({ ctx }: { ctx: ChatPluginUiContext }) {
             collection={collection}
             request={request}
             onSaved={setCollection}
-            onClose={() => setOpen(false)}
           />
         ) : (
           <p role={error ? "alert" : "status"}>{error || "Loading pets…"}</p>
         )}
       </ShellSurface>
+      )}
       {collection && (
         <>
           <Pet ctx={ctx} />
@@ -102,8 +105,16 @@ function PetsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     </>
   );
 }
-const plugin: ChatPlugin = { name: "pets", Ui: PetsUi };
-export default plugin;
+/**
+ * The pets plugin. `entry: false` leaves out the workspace's Pets entry and its dialog, for a host
+ * that offers the collection in its own settings (with `PetPicker`); the pets still visit.
+ */
+export function petsPlugin({ entry = true }: { entry?: boolean } = {}): ChatPlugin {
+  return { name: "pets", Ui: ({ ctx }) => <PetsUi ctx={ctx} entry={entry} /> };
+}
+export default petsPlugin();
+export { PetPicker, unlockedCount } from "./PetPicker";
+export { CollectionPanel } from "./CollectionPanel";
 export { Pet } from "./Pet";
 export { Sprite } from "./Sprite";
 export * from "./petSprites";

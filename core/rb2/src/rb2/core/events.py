@@ -491,6 +491,11 @@ def assistant_text_from_events(wire_events: list[dict]) -> str:
     return "".join(e.get("delta") or "" for e in wire_events if e.get("type") == "TEXT_MESSAGE_CONTENT")
 
 
+def tool_names_from_events(wire_events: list[dict]) -> tuple[str, ...]:
+    """The tools the turn called, by name and in call order, from the buffered wire events."""
+    return tuple(e["toolCallName"] for e in wire_events if e.get("type") == "TOOL_CALL_START" and e.get("toolCallName"))
+
+
 def read_turn(turn_index: int, events: Iterable[dict]) -> dict:
     """One log turn as a conversation read answers it: ``{turn_index, user, events}``, the turn's
     log-only ``ragbits.user_message`` value set apart as ``user`` and every other wire event kept in

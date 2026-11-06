@@ -64,7 +64,7 @@ from rb2.core.adapter import (
     SelfManaged,
     TurnContext,
 )
-from rb2.core.events import assistant_text_from_events
+from rb2.core.events import assistant_text_from_events, tool_names_from_events
 from rb2.core.persistence import PersistencePolicyError, TurnRecord, journal_turn_memory
 from rb2.core.store import AguiStore, Permission, redacted_events
 from rb2.db import Context, Database, apply_schemas, observe
@@ -718,6 +718,7 @@ def hook_context(scope: SessionScope, prepared: PreparedTurn) -> TurnContext:
     ctx.blob_refs = list(turn.blob_refs)
     ctx.extras = turn.extension_state
     ctx.assistant_text = assistant_text_from_events(turn.events)
+    ctx.tool_names = tool_names_from_events(turn.events)
     return ctx
 
 

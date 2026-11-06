@@ -1,8 +1,8 @@
-import { usePetDefinition } from "../catalog";
+import { petVars, usePetDefinition } from "../catalog";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Sprite } from "../Sprite";
 import { reducedMotion } from "../petSchedule";
-import { PROP_FRAMES } from "../petSprites";
+import { PET_FRAMES, PROP_FRAMES } from "../petSprites";
 import { useBeats, type Beat } from "./hooks";
 import { Body, Burst, Heart } from "./scene";
 
@@ -221,12 +221,13 @@ export function ClockPet({ ring }: { ring: number }) {
     loop: !ringing,
     onDone: () => setRinging(false),
   });
+  const pet = usePetDefinition();
   return (
     <div
       className="ragbits-pet-scene ragbits-pet-scene-floor ragbits-pet-scene-clock"
       data-pose={pose}
     >
-      <div className="ragbits-pet-scene-actor">
+      <div className="ragbits-pet-scene-actor" style={petVars(pet)}>
         <Body frame={frame} />
       </div>
       <div className="ragbits-pet-scene-watch">
@@ -326,10 +327,11 @@ const HAT_TRICK: Beat[] = [
 /** The sign-in screen: the rabbit keeps popping out of a top hat. */
 export function HatPet() {
   const { pose, frame } = useBeats(HAT_TRICK, { loop: true });
+  const pet = usePetDefinition();
   return (
     <div className="ragbits-pet-scene-hat" data-pose={pose} aria-hidden="true">
       <div className="ragbits-pet-scene-clip">
-        <div className="ragbits-pet-scene-actor">
+        <div className="ragbits-pet-scene-actor" style={petVars(pet)}>
           <Body frame={frame} />
         </div>
       </div>
@@ -396,23 +398,37 @@ const HERALD: Beat[] = [
   { pose: "hold", frames: ["happy"], ms: 1200 },
 ];
 
+const PIXEL = 4;
+/** Holds the megaphone's mouthpiece (its middle rows, left edge) against the pet's mouth pixel. */
+function megaphoneAt(mouth: { x: number; y: number }): CSSProperties {
+  const rows = PET_FRAMES.sit.length;
+  const width = PET_FRAMES.sit[0].length;
+  const half = (PROP_FRAMES.megaphone.length * PIXEL) / 2;
+  return {
+    marginLeft: (mouth.x - width) * PIXEL,
+    marginBottom: (rows - mouth.y - 0.5) * PIXEL - half,
+  };
+}
+
 /** What's new: a town crier on top of the notes, shouting the news through a megaphone. */
 export function HeraldPet() {
+  const pet = usePetDefinition();
   const { pose, frame } = useBeats(HERALD, { loop: true });
   return (
     <div className="ragbits-pet-scene-herald" data-pose={pose} aria-hidden="true">
+      {/* One actor: the megaphone jumps with the pet and stays at its mouth. */}
       <div className="ragbits-pet-scene-actor">
         <Body frame={frame} />
-      </div>
-      <div className="ragbits-pet-scene-megaphone">
-        <Sprite rows={PROP_FRAMES.megaphone} className="ragbits-pet-scene-prop" />
-        {pose === "shout" && (
-          <span className="ragbits-pet-scene-waves">
-            <i />
-            <i />
-            <i />
-          </span>
-        )}
+        <div className="ragbits-pet-scene-megaphone" style={megaphoneAt(pet.mouth)}>
+          <Sprite rows={PROP_FRAMES.megaphone} className="ragbits-pet-scene-prop" />
+          {pose === "shout" && (
+            <span className="ragbits-pet-scene-waves">
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -449,12 +465,13 @@ export function BookwormPet({
     onDone: noticed ? onDone : undefined,
   });
   const open = pose === "read" || pose === "turn" || pose === "notice";
+  const pet = usePetDefinition();
   return (
     <div
       className="ragbits-pet-scene ragbits-pet-scene-floor ragbits-pet-scene-bookworm"
       data-pose={pose}
     >
-      <div className="ragbits-pet-scene-reader">
+      <div className="ragbits-pet-scene-reader" style={petVars(pet)}>
         <div className="ragbits-pet-scene-actor">
           <Body frame={frame} />
         </div>

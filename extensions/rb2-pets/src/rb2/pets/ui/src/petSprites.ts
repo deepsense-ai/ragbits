@@ -19,6 +19,16 @@ export const PET_PALETTE = {
   w: "var(--ragbits-pet-white)",
   t: "var(--ragbits-pet-tyre)",
   r: "var(--ragbits-pet-bug)",
+  k: "var(--ragbits-pet-ocean-deep)",
+  v: "var(--ragbits-pet-pear)",
+  c: "var(--ragbits-pet-pear-flesh)",
+  j: "var(--ragbits-pet-leaf)",
+  h: "var(--ragbits-pet-bark)",
+  a: "var(--ragbits-pet-badger)",
+  z: "var(--ragbits-pet-badger-dark)",
+  u: "var(--ragbits-pet-skin)",
+  x: "var(--ragbits-pet-robe)",
+  i: "var(--ragbits-pet-robe-deep)",
 } as const;
 
 export type PetPixel = keyof typeof PET_PALETTE;
@@ -274,6 +284,16 @@ export const PROP_FRAMES = {
     ".o.o.o.",
   ],
 } as const;
+
+/** A copy of `rows` with each `[row, column, pixel]` painted over it. */
+export function paint(
+  rows: readonly string[],
+  cells: ReadonlyArray<readonly [number, number, string]>,
+): string[] {
+  const grid = rows.map((row) => row.split(""));
+  for (const [y, x, pixel] of cells) grid[y][x] = pixel;
+  return grid.map((row) => row.join(""));
+}
 
 /** The frame's opaque pixels as `[x, y, colour]`, ready to draw. */
 export function framePixels(

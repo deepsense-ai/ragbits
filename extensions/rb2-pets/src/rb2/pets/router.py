@@ -1,6 +1,6 @@
 """Own-collection APIs and separately signed launcher administration."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -12,7 +12,7 @@ from rb2.serve.identity import get_principal
 from rb2.serve.launcher import launcher_only
 from rb2.ext.identity import DirectoryUser, user_directory
 
-from .catalog import PETS
+from .catalog import PETS, Achievement, Pet
 from .store import PetStore
 
 LegacyVisibility = Callable[[Database, Principal], Awaitable[bool]]
@@ -55,23 +55,34 @@ async def target(request: Request, user_id: str) -> DirectoryUser:
     return user
 
 
-def router(legacy_visibility: LegacyVisibility | None = None) -> APIRouter:
+def router(
+    legacy_visibility: LegacyVisibility | None = None,
+    achievements: Mapping[str, Achievement] | None = None,
+    pets: Sequence[Pet] = PETS,
+) -> APIRouter:
     routes = APIRouter()
+    hints = {pet_id: achievement.hint for pet_id, achievement in (achievements or {}).items()}
+
+    def hinted(payload: dict) -> dict:
+        """Each pet with how this application lets a person earn it (``None``: turns or an admin)."""
+        return {**payload, "pets": [{**pet, "unlock_hint": hints.get(pet["id"])} for pet in payload["pets"]]}
 
     @routes.get("/api/pets")
     async def collection(request: Request, principal: Principal = Depends(person)) -> JSONResponse:
-        store = PetStore(request.app.state.db)
+        store = PetStore(request.app.state.db, pets)
         if legacy_visibility:
             enabled = await legacy_visibility(request.app.state.db, principal)
             await store.initialize_visibility(principal.tenant_key, principal.user_id, enabled)
-        return private(await store.read(principal.tenant_key, principal.user_id))
+        return private(hinted(await store.read(principal.tenant_key, principal.user_id)))
 
     @routes.put("/api/pets")
     async def select(body: Selection, request: Request, principal: Principal = Depends(person)) -> JSONResponse:
         try:
             return private(
-                await PetStore(request.app.state.db).select(
-                    principal.tenant_key, principal.user_id, body.selected, body.enabled
+                hinted(
+                    await PetStore(request.app.state.db, pets).select(
+                        principal.tenant_key, principal.user_id, body.selected, body.enabled
+                    )
                 )
             )
         except PermissionError as exc:
@@ -81,19 +92,19 @@ def router(legacy_visibility: LegacyVisibility | None = None) -> APIRouter:
 
     @routes.get("/api/console/pets", dependencies=[Depends(launcher_only("pets-read"))])
     async def catalog() -> JSONResponse:
-        return private({"pets": [pet.wire() for pet in PETS]})
+        return private(hinted({"pets": [pet.wire() for pet in pets]}))
 
     @routes.get("/api/console/pets/users/{user_id}", dependencies=[Depends(launcher_only("pets-read"))])
     async def user_collection(user_id: str, request: Request) -> JSONResponse:
         user = await target(request, user_id)
-        return private(await PetStore(request.app.state.db).read(user.tenant_key, user.user_id))
+        return private(hinted(await PetStore(request.app.state.db, pets).read(user.tenant_key, user.user_id)))
 
     @routes.post("/api/console/pets/access", dependencies=[Depends(launcher_only("pets-manage"))])
     async def access(body: Access, request: Request) -> JSONResponse:
         user = await target(request, body.user_id)
         try:
             return private(
-                await PetStore(request.app.state.db).access(
+                await PetStore(request.app.state.db, pets).access(
                     user.tenant_key, user.user_id, body.pet_id, body.access, body.invoked_by
                 )
             )

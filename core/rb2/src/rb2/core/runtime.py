@@ -87,6 +87,7 @@ from .events import (
     last_user_message,
     new_id,
     resume_decisions_event,
+    tool_names_from_events,
     user_message_event,
 )
 from .extension import Extension, ExtensionRoster, resolve_identity
@@ -2361,6 +2362,7 @@ def _persist_turn(
             # (erased/ownership) aborts this along with everything else, which is what we want —
             # there is no outcome to record for an exchange that was never recorded.
             store.set_status(ctx.tenant_id, ctx.conversation_id, status)
+            ctx.tool_names = tool_names_from_events(wire_events)
             # Extension in-commit hooks: same atomicity as the turn (e.g. the annotations
             # extension lands the `before`-phase labels with the turn they describe). The view is
             # re-scoped per hook, so each extension writes only its own tables. A hook that

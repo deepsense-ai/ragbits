@@ -69,6 +69,10 @@ class TurnContext:
     # which carries no new user input) — so extensions read it off the context instead of each
     # re-deriving it from run_input.
     user_text: str | None = None
+    # the tools this turn called, by name and in call order — set by the runtime from the turn's
+    # events just before the in-commit hooks, so an extension can react to what the agent did
+    # without reading another extension's tables.
+    tool_names: tuple[str, ...] = ()
     # what the model gets this turn — every extension's tool specs and context blocks, resolved
     # by the runtime after the before-turn hooks and merged in the agent's extension order
     # (ADR 0038).

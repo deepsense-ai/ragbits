@@ -1,5 +1,6 @@
 """Animated pets: one shared collection, server-owned unlocks, and a web surface."""
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from rb2.core.adapter import TurnContext
@@ -9,13 +10,21 @@ from rb2.db import Database
 from rb2.web.surface import WebSurface
 from rb2.ext.record import CONVERSATIONS
 
+from .catalog import PETS, Achievement, Pet, checked, collection
 from .router import LegacyVisibility, router
 from .store import SCHEMA, PetStore, erase_conversation
 
 
 class PetHooks(TurnHooks):
-    def __init__(self, legacy_visibility: LegacyVisibility | None = None) -> None:
+    def __init__(
+        self,
+        legacy_visibility: LegacyVisibility | None = None,
+        achievements: Mapping[str, Achievement] | None = None,
+        pets: Sequence[Pet] = PETS,
+    ) -> None:
         self.legacy_visibility = legacy_visibility
+        self.pets = tuple(pets)
+        self.achievements = dict(achievements or {})
 
     async def before_turn(self, ctx: TurnContext, db: Database) -> None:
         ctx.extras["pets"] = db
@@ -32,19 +41,36 @@ class PetHooks(TurnHooks):
             return
         principal = ctx.principal
         if principal and principal.user_id and not principal.is_service_account and ctx.user_text is not None:
-            PetStore.completed_in(txn, principal.tenant_key, principal.user_id, ctx.conversation_id, turn_index)
+            achieved = [
+                pet_id
+                for pet_id, achievement in self.achievements.items()
+                if achievement.met(ctx.user_text, ctx.tool_names)
+            ]
+            PetStore.completed_in(
+                txn, principal.tenant_key, principal.user_id, ctx.conversation_id, turn_index, achieved, self.pets
+            )
 
 
-def extension(*, legacy_visibility: LegacyVisibility | None = None) -> Extension:
+def extension(
+    *,
+    legacy_visibility: LegacyVisibility | None = None,
+    achievements: Mapping[str, Achievement] | None = None,
+    pets: Sequence[Pet] = (),
+) -> Extension:
+    """The pets extension. ``pets`` are the application's own, after Ragbits's (each needs its frames
+    in the web catalog, ``addPets``). ``achievements`` maps a pet id to how this application lets
+    people earn it in a turn; a pet with no rule at all is unlocked by an admin grant."""
+    catalog = collection(pets)
+    rules = checked(achievements or {}, catalog)
     return Extension(
         id="pets",
         schema=SCHEMA,
         on_erase=erase_conversation,
-        routers=[router(legacy_visibility)],
-        hooks=PetHooks(legacy_visibility),
+        routers=[router(legacy_visibility, rules, catalog)],
+        hooks=PetHooks(legacy_visibility, rules, catalog),
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         config=lambda: {"default": "rabbit"},
     )
 
 
-__all__ = ["PetStore", "extension"]
+__all__ = ["Achievement", "Pet", "PetStore", "extension"]

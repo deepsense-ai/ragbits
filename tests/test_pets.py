@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,7 +10,8 @@ from rb2.core.principal import Principal
 from rb2.db import Database, apply_schemas
 from rb2.history.tables import CONVERSATIONS, CORE_SCHEMA
 from rb2.pets import Achievement, Pet, PetHooks, extension
-from rb2.pets import PetHooks
+from rb2.pets import store as pet_store
+from rb2.pets.router import router
 from rb2.pets.store import MODULE, PROGRESS, SCHEMA, PetStore, erase_conversation
 from rb2.serve.identity import get_principal
 
@@ -96,6 +98,75 @@ async def test_unsuccessful_turns_do_not_award_pets(pets_db: Database, store: Pe
         txn.put(CONVERSATIONS, ("a", "chat"), {"status": status})
         hooks.in_commit(ctx, txn.scoped("pets"), 0)
     assert (await store.read("a", "person"))["completed_turns"] == 0
+
+
+APP_PETS = (Pet("pear", "Pear", ""), Pet("badger", "Badger", ""))
+ACHIEVEMENTS = {
+    "pear": Achievement("Mention a pear.", words=("pear", "gruszka")),
+    "badger": Achievement("Use the skill matrix.", tools=("skill_query",)),
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "tools", "earned"),
+    [
+        ("Another PEAR, too hard again", (), ["pear"]),
+        ("Ta gruszka jest twarda", (), ["pear"]),
+        ("Who knows Python?", ("search", "skill_query"), ["badger"]),
+        ("Spearhead the appearance review", ("search",), []),
+    ],
+)
+async def test_achievements_earn_pets_in_a_successful_turn(
+    pets_db: Database, store: PetStore, text: str, tools: tuple[str, ...], earned: list[str]
+) -> None:
+    pets = (*pet_store.PETS, *APP_PETS)
+    hooks = PetHooks(achievements=ACHIEVEMENTS, pets=pets)
+    ctx = SimpleNamespace(
+        extras={},
+        principal=Principal("person", "a"),
+        tenant_id="a",
+        conversation_id="chat",
+        user_text=text,
+        tool_names=tools,
+    )
+    with pets_db.write_sync("core") as txn:
+        txn.put(CONVERSATIONS, ("a", "chat"), {"status": "active"})
+        hooks.in_commit(ctx, txn.scoped("pets"), 0)
+    collection = await PetStore(pets_db, pets).read("a", "person")
+    unlocked = {pet["id"] for pet in collection["pets"] if pet["unlocked"]}
+    assert [pet_id for pet_id in ("pear", "badger") if pet_id in unlocked] == earned
+
+
+@pytest.mark.parametrize("pet_id", ["rabbit", "dragon"])
+def test_achievements_name_a_lockable_pet(pet_id: str) -> None:
+    with pytest.raises(ValueError):
+        extension(achievements={pet_id: Achievement("Never.")})
+
+
+@pytest.mark.parametrize(("words", "tools"), [("pear", ()), ((), "search"), (("rock hard",), ())])
+def test_achievement_words_and_tools_are_whole_entries(words: object, tools: object) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        Achievement("Never.", words=words, tools=tools)  # type: ignore[arg-type]
+
+
+async def test_an_app_pet_unlocks_after_its_active_days(pets_db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    sage = Pet("sage", "Sage", "", active_days=2)
+    store = PetStore(pets_db, (*pet_store.PETS, sage))
+    day = datetime(2026, 11, 6, 9, tzinfo=timezone.utc)
+    monkeypatch.setattr(pet_store, "now_utc", lambda: day)
+    await store.completed("a", "person", "chat", 0)
+    await store.completed("a", "person", "chat", 1)  # the same day counts once
+    assert (await store.read("a", "person"))["active_days"] == 1
+    with pytest.raises(PermissionError):
+        await store.select("a", "person", "sage", True)
+    day += timedelta(days=1)
+    await store.completed("a", "person", "chat", 2)
+    assert (await store.select("a", "person", "sage", True))["selected"] == "sage"
+
+
+def test_app_pets_cannot_reuse_an_id() -> None:
+    with pytest.raises(ValueError):
+        extension(pets=[Pet("whale", "Another whale", "")])
 
 
 class Directory:

@@ -8,6 +8,7 @@
 /* The tour's rabbit (deepsense/tour) wears the same colours. */
 .ragbits-pet,
 .ragbits-tour-pet,
+.ragbits-pets-picker,
 .ragbits-pet-scene,
 .ragbits-pet-scene-nap,
 .ragbits-pet-scene-hat,
@@ -26,6 +27,16 @@
   --ragbits-pet-tyre: #2d2d3a;
   --ragbits-pet-bug: #e5233f;
   --ragbits-pet-ocean: #278da8;
+  --ragbits-pet-ocean-deep: #1a6880;
+  --ragbits-pet-pear: #b9cf4a;
+  --ragbits-pet-pear-flesh: #f6efc6;
+  --ragbits-pet-leaf: #4f9a3a;
+  --ragbits-pet-bark: #7a4b2a;
+  --ragbits-pet-badger: #8d909b;
+  --ragbits-pet-badger-dark: #3b3d47;
+  --ragbits-pet-skin: #c4956a;
+  --ragbits-pet-robe: #1b54ff;
+  --ragbits-pet-robe-deep: #123ab4;
   --ragbits-pet-confetti: #ff5a6a;
   --ragbits-pet-liquid-1: #3ddc97;
   --ragbits-pet-liquid-2: #b57bff;
@@ -35,6 +46,7 @@
 }
 .dark .ragbits-pet,
 .dark .ragbits-tour-pet,
+.dark .ragbits-pets-picker,
 .dark .ragbits-pet-scene,
 .dark .ragbits-pet-scene-nap,
 .dark .ragbits-pet-scene-hat,
@@ -43,7 +55,6 @@
   --ragbits-pet-shade: #bfb3f0;
 }
 /* Collection and console previews share the pet palette without a chat widget. */
-.ragbits-pets-portrait,
 .ragbits-pets-stage {
   --ragbits-pet-outline: #1b3443;
   --ragbits-pet-fur: #f7f5ee;
@@ -59,6 +70,16 @@
   --ragbits-pet-tyre: #20333e;
   --ragbits-pet-bug: #e9664c;
   --ragbits-pet-ocean: #278da8;
+  --ragbits-pet-ocean-deep: #1a6880;
+  --ragbits-pet-pear: #b9cf4a;
+  --ragbits-pet-pear-flesh: #f6efc6;
+  --ragbits-pet-leaf: #4f9a3a;
+  --ragbits-pet-bark: #7a4b2a;
+  --ragbits-pet-badger: #8d909b;
+  --ragbits-pet-badger-dark: #3b3d47;
+  --ragbits-pet-skin: #c4956a;
+  --ragbits-pet-robe: #1b54ff;
+  --ragbits-pet-robe-deep: #123ab4;
   --ragbits-pet-confetti: #ff5a6a;
   --ragbits-pet-liquid-1: #3ddc97;
   --ragbits-pet-liquid-2: #b57bff;
@@ -70,7 +91,5 @@
 .ragbits-pets-collection,
 .ragbits-pets-preview,
 .ragbits-pets-stage {
-  --ragbits-pets-card-border: #8296a866;
-  --ragbits-pets-button-border: #8296a877;
   --ragbits-pets-stage-background: #e5f3f5;
 }
