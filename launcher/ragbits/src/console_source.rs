@@ -941,6 +941,7 @@ mod tests {
             env_file: None,
             env: Default::default(),
             revisions: Vec::new(),
+            withhold_conversations: false,
         }
     }
 

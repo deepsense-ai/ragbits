@@ -292,7 +292,11 @@ pub async fn user(State(state): State<AppState>, headers: HeaderMap) -> Response
         }
         _ => {}
     }
-    let mut response = match current(&state, &headers) {
+    let mut identity = current(&state, &headers);
+    if let Ok(Some(profile)) = &mut identity {
+        state.withhold(&mut profile.permissions).await;
+    }
+    let mut response = match identity {
         Ok(Some(profile)) => Json(serde_json::json!({"user_id": profile.user_id, "username": profile.email,
             "email": profile.email, "email_verified": profile.email_verified, "full_name": profile.full_name,
             "console_role": profile.console_role, "permissions": profile.permissions})).into_response(),

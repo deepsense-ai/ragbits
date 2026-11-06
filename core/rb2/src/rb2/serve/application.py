@@ -134,6 +134,7 @@ class RagbitsApp:
         self._uploads: bool = False
         self._upload_limits: UploadLimits | None = None
         self._console_url: str | None = DEFAULT_CONSOLE_URL
+        self._conversations_withheld: bool = False
         self._channels: dict[str, WebChannel | Extension] = {}
         self._after_reply: list[AfterReplyProducer] = []
         self._extension_overrides: dict[str, Extension] = {}
@@ -453,6 +454,25 @@ class RagbitsApp:
         """What ``set_console_url`` named, :data:`DEFAULT_CONSOLE_URL` unless it was called;
         ``None`` when the application turned the link off."""
         return self._console_url
+
+    def withhold_conversations(self) -> RagbitsApp:
+        """Keep conversation content from the launcher console, for good (ADR 0231).
+
+        The host then serves the launcher no transcript, blob, conversation index — a shared
+        location's included — or history-table row: those routes are not mounted, so they answer
+        404 whatever token arrives. Analytics, reports, users and capabilities are still served.
+        ``GET /api/console/feature-config`` publishes ``"console": {"conversations": "withheld"}``.
+
+        There is no argument and no way back: nothing in the console or the environment can turn
+        it off. Declare it to the launcher too (``[project] withhold_conversations = true``) so the
+        console stops offering the permission to read conversations.
+        """
+        self._conversations_withheld = True
+        return self
+
+    def conversations_withheld(self) -> bool:
+        """Whether :meth:`withhold_conversations` was called."""
+        return self._conversations_withheld
 
     # --- epilogue ----------------------------------------------------------------------------
 

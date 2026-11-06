@@ -193,6 +193,7 @@ pub async fn proxy_to_agent(State(state): State<AppState>, request: Request) -> 
     let (mut parts, body) = request.into_parts();
     parts.headers.remove(crate::shared_auth::ASSERTION);
     if let Some(mut identity) = application_identity {
+        state.withhold(&mut identity.permissions).await;
         identity.permissions = identity.permissions.for_project(&agent);
         parts.headers.insert(
             crate::shared_auth::ASSERTION,
@@ -485,6 +486,7 @@ mod tests {
                     command: None,
                     env_file: None,
                 }],
+                withhold_conversations: false,
             },
         );
         let state = state_with(config).await;
@@ -597,6 +599,7 @@ mod tests {
                 env_file: None,
                 env: Default::default(),
                 revisions: Vec::new(),
+                withhold_conversations: false,
             },
         );
         let state = state_with(config).await;

@@ -64,6 +64,13 @@ pub struct Config {
     pub projects: std::collections::BTreeMap<String, ProjectRecord>,
 }
 
+impl Config {
+    /// Whether the deployment's project withholds conversation content (ADR 0231).
+    pub fn withholds_conversations(&self) -> bool {
+        self.projects.values().any(|record| record.withhold_conversations)
+    }
+}
+
 mod single_project {
     use super::*;
     use serde::{Deserializer, Serializer};
@@ -941,6 +948,14 @@ pub struct ProjectRecord {
     /// leaves this null.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub config: serde_json::Value,
+    /// `withhold_conversations = true`: this deployment keeps conversation content from the
+    /// console (ADR 0231). No route reading transcripts, blobs, conversation indexes or history
+    /// tables is answered, `admin:conversations:read` leaves the catalogue, and every principal —
+    /// `admin:*`, an edge-asserted administrator and break-glass included — carries a deny for it.
+    /// Declared here so the launcher holds without the application; the application's own
+    /// `withhold_conversations()` is the guarantee at the host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withhold_conversations: bool,
 }
 
 /// One deployment revision of a project: a traffic weight for cohort assignment and a replica
@@ -2034,6 +2049,7 @@ mod tests {
             env_file: None,
             env: Default::default(),
             revisions: Vec::new(),
+            withhold_conversations: false,
         }
     }
 

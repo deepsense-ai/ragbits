@@ -80,15 +80,21 @@ def feature_flags_router() -> APIRouter:
     return router
 
 
-def feature_config_router() -> APIRouter:
-    """The launcher's read of the feature config, launcher-only (ADR 0173)."""
+def feature_config_router(*, withhold_conversations: bool = False) -> APIRouter:
+    """The launcher's read of the feature config, launcher-only (ADR 0173).
+
+    ``console.conversations`` says whether this host serves the console conversation content —
+    ``"served"``, or ``"withheld"`` once the application called ``withhold_conversations()``
+    (ADR 0231)."""
     router = APIRouter(tags=["console"])
+    console = {"conversations": "withheld" if withhold_conversations else "served"}
 
     @router.get("/api/console/feature-config", dependencies=[Depends(launcher_only(SCOPE_FEATURES_READ))])
     async def feature_config(request: Request) -> dict:
         runtime = request.app.state.runtime
         return {
             "features": await runtime.current_feature_config(),
+            "console": console,
             "permissions": [
                 {
                     "id": permission.id,

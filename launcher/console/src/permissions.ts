@@ -24,7 +24,10 @@
 // rather than a control that silently never appears. The *catalogue* is still server-driven: the
 // role builder renders whatever `GET /api/permissions` returns, never this list.
 export const PROJECTS_OPERATE = 'admin:projects:operate'
+// What users said is apart from what they filed for the team (ADR 0231): a report's link to its
+// conversation is offered only with the first, and a deployment may withhold it from everyone.
 export const CONVERSATIONS_READ = 'admin:conversations:read'
+export const REPORTS_READ = 'admin:reports:read'
 export const CONSOLE_USERS_READ = 'admin:console:users:read'
 export const CONSOLE_USERS_MANAGE = 'admin:console:users:manage'
 export const CONSOLE_ROLES_MANAGE = 'admin:console:roles:manage'

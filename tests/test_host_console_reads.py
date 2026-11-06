@@ -714,3 +714,18 @@ def test_the_transcript_names_its_owner_on_the_same_terms(db) -> None:
 
     named = reads.read_conversation(db, TENANT, "c1", owners=True)
     assert named is not None and named["user_name"] == "Ada Lovelace"
+
+
+# --- an application that withholds conversation content (ADR 0231) -------------------------------
+
+#: The routes that serve content — every other route of the surface stays.
+CONTENT_SCOPES = {routes.SCOPE_CONVERSATIONS, routes.SCOPE_INSPECT}
+
+
+@pytest.mark.parametrize(("path", "scope"), ROUTES)
+def test_a_withholding_host_serves_no_content_even_to_the_launcher(db, launcher, path, scope) -> None:
+    app = FastAPI()
+    app.include_router(routes.console_reads_router(withhold_conversations=True))
+    app.state.db = db
+    answer = TestClient(app).get(path, headers=launcher.headers(scope))
+    assert answer.status_code == (404 if scope in CONTENT_SCOPES else 200)

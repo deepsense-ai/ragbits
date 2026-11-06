@@ -51,7 +51,11 @@ pub const CHANNELS_MANAGE: &str = "admin:channels:manage";
 pub const CHANNELS_MEMORY_READ: &str = "admin:channels:memory:read";
 pub const CHANNELS_MEMORY_MANAGE: &str = "admin:channels:memory:manage";
 pub const LOGS_READ: &str = "admin:logs:read";
+/// Conversation content: transcripts, their blobs, the conversation indexes and the history-table
+/// browser. Never granted by a built-in role below Administrator, and withheld from every principal
+/// on a deployment whose `[project]` sets `withhold_conversations` (ADR 0231).
 pub const CONVERSATIONS_READ: &str = "admin:conversations:read";
+pub const REPORTS_READ: &str = "admin:reports:read";
 pub const REPORTS_TRIAGE: &str = "admin:reports:triage";
 pub const ANALYTICS_QUERY: &str = "admin:analytics:query";
 pub const ANALYTICS_READ: &str = "admin:analytics:read";
@@ -75,6 +79,24 @@ pub const CONSOLE_ROLES_MANAGE: &str = "admin:console:roles:manage";
 /// exist, and managing roles without managing users can only edit roles nobody can be moved onto.
 /// Losing either half strands the launcher just as surely.
 pub const GOVERNING: &[&str] = &[CONSOLE_USERS_MANAGE, CONSOLE_ROLES_MANAGE];
+
+/// What a deployment withholding conversation content (`[project] withhold_conversations`,
+/// ADR 0231) takes out of the catalogue and denies to every principal, whatever they were granted.
+pub const WITHHELD_WITH_CONVERSATIONS: &[&str] = &[CONVERSATIONS_READ];
+
+/// Whether `id` names a permission the deployment withholds — the permission itself, or a branch
+/// below `admin:*` that holds nothing else (`admin:conversations:*`).
+pub fn is_withheld(id: &str) -> bool {
+    let id = canonical(id);
+    WITHHELD_WITH_CONVERSATIONS.iter().any(|withheld| {
+        id == *withheld
+            || (id != "admin:*"
+                && matches(&id, withheld)
+                && CATALOGUE.iter().all(|entry| {
+                    !matches(&id, entry.id) || WITHHELD_WITH_CONVERSATIONS.contains(&entry.id)
+                }))
+    })
+}
 
 /// The whole catalogue, in the order the role builder renders it.
 pub const CATALOGUE: &[PermissionInfo] = &[
@@ -227,21 +249,26 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         id: CONVERSATIONS_READ,
         group: "Conversation history",
         label: "Read conversation history",
-        help: "Read conversation transcripts, attachments, reports, per-turn Analytics facts and \
-               application analytics dataset rows for the permitted projects, including retained \
-               records of deleted projects.",
+        help: "Read what users and the agent said: conversation transcripts and their attachments, \
+               the conversation lists, and the raw history-table browser, for the permitted \
+               projects. Not offered where the deployment withholds conversation content.",
         scopable: true,
     },
-    // Grouped with conversation history rather than given a group of its own: a report is read
-    // there, beside the conversation it is about, and a group holding one permission is a heading
-    // the role builder renders for nothing. `each_group_is_contiguous` is why it sits here.
+    // What users chose to send the team (ADR 0231): reading it is not reading their conversations,
+    // so it is its own permission; a report's link to its conversation still needs the one above.
+    PermissionInfo {
+        id: REPORTS_READ,
+        group: "Reports",
+        label: "Read reports",
+        help: "Read the reports and ratings users filed, with what each filer chose to share.",
+        scopable: true,
+    },
     PermissionInfo {
         id: REPORTS_TRIAGE,
-        group: "Conversation history",
+        group: "Reports",
         label: "Triage reports",
         help: "Move a filed report through the triage lifecycle — accept it, mark it done or \
-               decline it — and leave a note saying why. Reading reports is part of reading \
-               conversation history; this is changing where one stands.",
+               decline it — and leave a note saying why. Needs Read reports to find them.",
         scopable: true,
     },
     PermissionInfo {
@@ -255,7 +282,8 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         id: ANALYTICS_READ,
         group: "Analytics",
         label: "Read analytics",
-        help: "Read usage totals, the hourly pulse, and saved dashboard layouts.",
+        help: "Read usage totals, the hourly pulse, per-turn analytics facts, application dataset \
+               rows and saved dashboard layouts — ids, measures and labels, never what was said.",
         scopable: true,
     },
     PermissionInfo {
@@ -493,14 +521,12 @@ const EXTENSION_CATALOGUE: redb::TableDefinition<&str, &str> =
 
 /// Refresh from the signed host surface; retain the last declarations while the project is stopped.
 pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<Declaration>> {
-    let project = state
-        .config
-        .read()
-        .await
-        .projects
-        .iter()
-        .next()
-        .map(|(name, record)| (name.clone(), record.clone()));
+    let (project, withheld) = {
+        let config = state.config.read().await;
+        let project =
+            config.projects.iter().next().map(|(name, record)| (name.clone(), record.clone()));
+        (project, config.withholds_conversations())
+    };
     let mut fresh = None;
     if let Some((name, record)) = project {
         if let Some(instance) = state.provider.healthy_upstream(&name, &record).await {
@@ -567,6 +593,11 @@ pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<De
         if !entries.iter().any(|known| known.id == entry.id) {
             entries.push(entry);
         }
+    }
+    // A deployment that withholds conversation content offers no tick-box for reading it, so no
+    // role or override can be built that grants it (ADR 0231).
+    if withheld {
+        entries.retain(|entry| !is_withheld(&entry.id));
     }
     Ok(with_wildcards(entries))
 }

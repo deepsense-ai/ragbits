@@ -171,8 +171,12 @@ def _window(from_day: str, to_day: str, from_hour: str, to_hour: str, tz_offset_
     )
 
 
-def console_reads_router() -> APIRouter:
-    """Every host console-read route, each behind the one scope it accepts."""
+def console_reads_router(*, withhold_conversations: bool = False) -> APIRouter:
+    """Every host console-read route, each behind the one scope it accepts.
+
+    ``withhold_conversations`` (``RagbitsApp.withhold_conversations()``, ADR 0231) leaves out every
+    route that serves content — the conversations family and the table browser — so they 404
+    whatever token arrives. Analytics, reports and the capability probe stay."""
     router = APIRouter(prefix=PREFIX)
 
     # --- the probe ------------------------------------------------------------------------
@@ -233,6 +237,48 @@ def console_reads_router() -> APIRouter:
             lambda cancelled: analytics_users(db, agents=agent, now=now, tenant_id=tenant_id, cancelled=cancelled),
             what="the per-user usage scan",
         )
+
+    if not withhold_conversations:
+        _mount_content_reads(router)
+
+    # --- reports ----------------------------------------------------------------------------
+
+    @router.get("/reports", dependencies=[Depends(launcher_only(SCOPE_REPORTS))])
+    async def host_list_reports(
+        request: Request,
+        kinds: str | None = None,
+        from_day: str = "",
+        to_day: str = "",
+        from_hour: str = "",
+        to_hour: str = "",
+        tz: int = 0,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=REPORTS_PAGE_MAX)] = REPORTS_PAGE_DEFAULT,
+        tenant_id: str | None = None,
+    ) -> dict:
+        """This project's reports and ratings as one listing.
+
+        ``kinds`` absent is no kind filter; ``kinds=`` (present and empty) is a filter that
+        matches nothing, which is what "no kind selected" says — the distinction the launcher's
+        own ``ReportQuery`` already draws.
+        """
+        db = _database(request)
+        selected = None if kinds is None else [kind for kind in kinds.split(",") if kind]
+        query = ReportQuery(
+            kinds=selected,
+            window=_window(from_day, to_day, from_hour, to_hour, tz),
+            tenant_id=tenant_id,
+            offset=offset,
+            limit=limit,
+        )
+        return await _read(lambda: list_reports(db, query), what="the reports listing")
+
+    return router
+
+
+def _mount_content_reads(router: APIRouter) -> None:
+    """The routes that serve conversation content: the operator's table browser and the
+    conversations family. Mounted unless the application withholds conversations (ADR 0231)."""
 
     # --- the operator's table browser -------------------------------------------------------
 
@@ -331,37 +377,3 @@ def console_reads_router() -> APIRouter:
             media_type=media_type,
             headers={"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"},
         )
-
-    # --- reports ----------------------------------------------------------------------------
-
-    @router.get("/reports", dependencies=[Depends(launcher_only(SCOPE_REPORTS))])
-    async def host_list_reports(
-        request: Request,
-        kinds: str | None = None,
-        from_day: str = "",
-        to_day: str = "",
-        from_hour: str = "",
-        to_hour: str = "",
-        tz: int = 0,
-        offset: Annotated[int, Query(ge=0)] = 0,
-        limit: Annotated[int, Query(ge=1, le=REPORTS_PAGE_MAX)] = REPORTS_PAGE_DEFAULT,
-        tenant_id: str | None = None,
-    ) -> dict:
-        """This project's reports and ratings as one listing.
-
-        ``kinds`` absent is no kind filter; ``kinds=`` (present and empty) is a filter that
-        matches nothing, which is what "no kind selected" says — the distinction the launcher's
-        own ``ReportQuery`` already draws.
-        """
-        db = _database(request)
-        selected = None if kinds is None else [kind for kind in kinds.split(",") if kind]
-        query = ReportQuery(
-            kinds=selected,
-            window=_window(from_day, to_day, from_hour, to_hour, tz),
-            tenant_id=tenant_id,
-            offset=offset,
-            limit=limit,
-        )
-        return await _read(lambda: list_reports(db, query), what="the reports listing")
-
-    return router

@@ -309,8 +309,8 @@ _Avoid_: invitation, pending invite
 **Administrator**:
 The launcher-wide principal the deployment's edge asserts: registers and deletes agents,
 administers the launcher, and reads every agent's cross-tenant analytics, user directory, reports
-and — from the launcher's own replicated copy, provisionally, until roles exist to gate it more
-narrowly (ADR 0062) — any conversation.
+and any conversation — unless the deployment withholds conversation content, which no principal
+then reads (ADR 0231).
 _Avoid_: operator (a person, not a principal), superuser, root
 
 **Local administrator**:

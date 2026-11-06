@@ -49,11 +49,14 @@ type Load =
 
 export function ReportsPage({
   openConversation,
+  mayReadConversation,
 }: {
   openConversation: (
     e: React.MouseEvent | undefined,
     target: ConversationTarget,
   ) => void;
+  /** Whether the operator may read this project's conversations — reading reports is not that. */
+  mayReadConversation: (project: string) => boolean;
 }) {
   const [kinds, setKinds] = useState<ReadonlySet<ReportKind>>(ALL_KINDS);
   const [range, setRange] = useState<TimeRange>(EMPTY_RANGE);
@@ -233,7 +236,9 @@ export function ReportsPage({
                   onToggle={() =>
                     setOpen(open === rowKey(report) ? "" : rowKey(report))
                   }
-                  openConversation={openConversation}
+                  openConversation={
+                    mayReadConversation(report.project) ? openConversation : null
+                  }
                   triage={moved[rowKey(report)] ?? report.triage ?? null}
                   onTriage={triage}
                 />
@@ -294,10 +299,10 @@ function ReportLine({
   report: ReportRow;
   expanded: boolean;
   onToggle: () => void;
-  openConversation: (
-    e: React.MouseEvent | undefined,
-    target: ConversationTarget,
-  ) => void;
+  /** `null` when the operator may not read the conversation: the report is shown without its link. */
+  openConversation:
+    | ((e: React.MouseEvent | undefined, target: ConversationTarget) => void)
+    | null;
   /** What an operator last wrote, if anyone has — the launcher's answer, or what it served. */
   triage: Triage | null;
   onTriage: (report: ReportRow, status: Status, note: string) => Promise<void>;
@@ -355,13 +360,15 @@ function ReportLine({
               <span>
                 <small>Conversation</small>
                 <b>
-                  {target ? (
+                  {target && openConversation ? (
                     <a
                       href={conversationHref(target)}
                       onClick={(e) => openConversation(e, target)}
                     >
                       {reportLinkLabel(report)}
                     </a>
+                  ) : target ? (
+                    "needs conversation access"
                   ) : (
                     noLinkReason(report)
                   )}

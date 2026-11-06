@@ -361,6 +361,21 @@ pub async fn require_admin(
     next.run(request).await
 }
 
+/// Route layer just inside [`require_admin`]: whatever principal it admitted — a console account,
+/// an edge-asserted administrator, break-glass — leaves here with the deployment's withholdings
+/// applied ([`AppState::withhold`], ADR 0231), so every gate, handler and `/api/me` sees them.
+pub async fn withhold_from_principal(
+    State(state): State<AppState>,
+    mut request: Request<Body>,
+    next: Next,
+) -> Response {
+    if let Some(mut principal) = request.extensions_mut().remove::<AdminPrincipal>() {
+        state.withhold(&mut principal.permissions).await;
+        request.extensions_mut().insert(principal);
+    }
+    next.run(request).await
+}
+
 /// The denylist's answer for `subject`, as a refusal to return — or `None` to proceed. Fails
 /// closed: a registry we cannot read is not permission to let an administrator in.
 fn deny_revoked(state: &AppState, subject: &str) -> Option<Response> {
@@ -1201,9 +1216,9 @@ mod gate {
         }
     }
 
-    /// Application datasets reuse the analytics gates: discovery needs `analytics.read` for the
-    /// project in the path, a dataset's rows need `conversations.read` like the native facts. A
-    /// passed gate reads as 404 here — the test registry holds no project to relay to.
+    /// Application datasets are analytics (ADR 0231): discovery and a dataset's rows both need
+    /// `analytics.read` for the project in the path, and conversation access opens neither. A passed
+    /// gate reads as 404 here — the test registry holds no project to relay to.
     #[tokio::test]
     async fn dataset_routes_enforce_the_analytics_permissions_per_project() {
         let state = state();
@@ -1226,21 +1241,21 @@ mod gate {
         for (session, method, path, expected) in [
             (&analytics, "GET", "/api/agents/visible/analytics/datasets", StatusCode::NOT_FOUND),
             (&analytics, "GET", "/api/agents/secret/analytics/datasets", StatusCode::FORBIDDEN),
-            (&analytics, "POST", query, StatusCode::FORBIDDEN),
-            (&history, "GET", "/api/agents/visible/analytics/datasets", StatusCode::FORBIDDEN),
-            (&history, "POST", query, StatusCode::NOT_FOUND),
+            (&analytics, "POST", query, StatusCode::NOT_FOUND),
             (
-                &history,
+                &analytics,
                 "POST",
                 "/api/agents/secret/analytics/datasets/shop.orders/query",
                 StatusCode::FORBIDDEN,
             ),
             (
-                &history,
+                &analytics,
                 "POST",
                 "/api/agents/visible/analytics/datasets/Shop.Orders/query",
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
+            (&history, "GET", "/api/agents/visible/analytics/datasets", StatusCode::FORBIDDEN),
+            (&history, "POST", query, StatusCode::FORBIDDEN),
             // The saved-panel import is layout configuration, gated like discovery.
             (
                 &analytics,
@@ -1594,15 +1609,23 @@ mod gate {
             &state.registry,
             "reader@corp",
             admin_accounts::AccountUpdate {
-                overrides: Some(vec![crate::admin_roles::Override {
-                    effect: crate::admin_roles::Effect::Allow,
-                    permission: crate::admin_permissions::CONVERSATIONS_READ.into(),
-                    projects: Some(vec!["visible".into()]),
-                    expires_at: None,
-                    note: None,
-                    granted_by: "root@corp".into(),
-                    granted_at: chrono::Utc::now().to_rfc3339(),
-                }]),
+                overrides: Some(
+                    [
+                        crate::admin_permissions::CONVERSATIONS_READ,
+                        crate::admin_permissions::REPORTS_READ,
+                    ]
+                    .into_iter()
+                    .map(|permission| crate::admin_roles::Override {
+                        effect: crate::admin_roles::Effect::Allow,
+                        permission: permission.into(),
+                        projects: Some(vec!["visible".into()]),
+                        expires_at: None,
+                        note: None,
+                        granted_by: "root@corp".into(),
+                        granted_at: chrono::Utc::now().to_rfc3339(),
+                    })
+                    .collect(),
+                ),
                 ..Default::default()
             },
         )
@@ -2501,5 +2524,142 @@ mod gate {
                 .unwrap();
             assert_eq!(response.status(), expected, "{path}");
         }
+    }
+
+    // --- a deployment that withholds conversation content (ADR 0231) ---------------------------
+
+    async fn withholding_state(withhold: bool) -> AppState {
+        let state = state();
+        let config: Config = toml::from_str(&format!(
+            "[project]\nname = 'shop'\npath = '/tmp/shop'\nwithhold_conversations = {withhold}\n"
+        ))
+        .unwrap();
+        state.config.write().await.projects = config.projects;
+        state
+    }
+
+    async fn console_call(
+        state: &AppState,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        peer: [u8; 4],
+        body: &str,
+    ) -> (StatusCode, String) {
+        let mut builder =
+            Request::builder().method(method).uri(path).header("content-type", "application/json");
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let mut request = builder.body(Body::from(body.to_owned())).unwrap();
+        request.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from((peer, 4444))));
+        let response = crate::server::admin_routes(state)
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    const CONTENT_ROUTES: &[&str] = &[
+        "/api/agents/shop/conversation?tenant_id=t&conversation_id=c",
+        "/api/agents/shop/conversations",
+        "/api/console/projects",
+        "/api/agents/shop/assets/t/c/blobs/abc",
+        "/api/agents/shop/analytics/tables/messages",
+        "/api/agents/shop/channels/slack/locations/C1/conversations",
+    ];
+
+    /// Withheld, no principal reads content: not an `admin:*` account, not an edge-asserted
+    /// administrator. Analytics and reports stay open to both.
+    #[tokio::test]
+    async fn a_withholding_deployment_refuses_conversation_content_to_every_administrator() {
+        let state = withholding_state(true).await;
+        let session = settled_account(&state, "root@corp", "admin");
+        let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
+        type Caller<'a> = (&'a [(&'a str, &'a str)], [u8; 4]);
+        let callers: [Caller; 2] = [
+            (&[("cookie", cookie.as_str())], [203, 0, 113, 9]),
+            (&[("x-user", "edge@corp"), ("x-roles", "admin")], [10, 0, 0, 7]),
+        ];
+        for (headers, peer) in callers {
+            for path in CONTENT_ROUTES {
+                let (status, _) = console_call(&state, "GET", path, headers, peer, "").await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{path} as {headers:?}");
+            }
+            for path in ["/api/agents/shop/analytics/facts", "/api/console/reports"] {
+                let (status, _) = console_call(&state, "GET", path, headers, peer, "").await;
+                assert_ne!(status, StatusCode::FORBIDDEN, "{path} as {headers:?}");
+            }
+            let (status, me) = console_call(&state, "GET", "/api/me", headers, peer, "").await;
+            assert_eq!(status, StatusCode::OK);
+            let me: serde_json::Value = serde_json::from_str(&me).unwrap();
+            let permissions: crate::admin_roles::Permissions =
+                serde_json::from_value(me["permissions"].clone()).unwrap();
+            assert!(!permissions.allows_anywhere(crate::admin_permissions::CONVERSATIONS_READ));
+            assert!(permissions.allows(crate::admin_permissions::REPORTS_READ, Some("shop")));
+        }
+    }
+
+    /// Without the declaration nothing changes: an administrator passes every content gate.
+    #[tokio::test]
+    async fn a_deployment_that_does_not_withhold_lets_an_administrator_read_content() {
+        let state = withholding_state(false).await;
+        let session = settled_account(&state, "root@corp", "admin");
+        let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
+        for path in CONTENT_ROUTES {
+            let (status, _) =
+                console_call(&state, "GET", path, &[("cookie", &cookie)], [203, 0, 113, 9], "")
+                    .await;
+            assert_ne!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+
+    /// Withheld, the role builder is not offered the permission and a write naming it is refused,
+    /// as a role and as a per-person override alike.
+    #[tokio::test]
+    async fn a_withholding_deployment_neither_offers_nor_grants_conversation_access() {
+        let state = withholding_state(true).await;
+        let session = settled_account(&state, "root@corp", "admin");
+        settled_account(&state, "ada@corp", "viewer");
+        let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
+        let headers: &[(&str, &str)] = &[("cookie", &cookie)];
+        let peer = [203, 0, 113, 9];
+
+        let (status, listing) =
+            console_call(&state, "GET", "/api/permissions", headers, peer, "").await;
+        assert_eq!(status, StatusCode::OK);
+        let listing: serde_json::Value = serde_json::from_str(&listing).unwrap();
+        let ids: Vec<&str> = listing["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert!(!ids.iter().any(|id| id.starts_with("admin:conversations:")), "{ids:?}");
+        assert!(ids.contains(&crate::admin_permissions::REPORTS_READ));
+
+        for permission in ["admin:conversations:read", "admin:conversations:*"] {
+            let role = serde_json::json!({"id": "reader", "display_name": "Reader",
+                "grants": [{"permission": permission}]});
+            let (status, message) =
+                console_call(&state, "POST", "/api/roles", headers, peer, &role.to_string()).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{permission}");
+            assert!(message.contains("withhold_conversations"), "{message}");
+        }
+        let overrides = serde_json::json!({"subject": "ada@corp", "overrides": [
+            {"effect": "allow", "permission": "admin:conversations:read"}]});
+        let (status, _) = console_call(
+            &state,
+            "PUT",
+            "/api/users/overrides",
+            headers,
+            peer,
+            &overrides.to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

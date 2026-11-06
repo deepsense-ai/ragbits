@@ -901,7 +901,7 @@ pub async fn console_reports(
         offset: query.offset,
         limit: query.limit,
     };
-    // Every registered project the operator may read.
+    // Every registered project whose reports the operator may read.
     let projects: Vec<String> = state
         .config
         .read()
@@ -909,7 +909,7 @@ pub async fn console_reports(
         .projects
         .keys()
         .filter(|name| {
-            principal.permissions.allows(crate::admin_permissions::CONVERSATIONS_READ, Some(name))
+            principal.permissions.allows(crate::admin_permissions::REPORTS_READ, Some(name))
         })
         .cloned()
         .collect();
@@ -2029,6 +2029,7 @@ mod tests {
             env_file: None,
             env: std::collections::BTreeMap::new(),
             revisions: Vec::new(),
+            withhold_conversations: false,
         };
         record.env.insert("OPENAI_API_KEY".into(), "sk-secret".into());
         let projects = std::collections::BTreeMap::from([("travel".to_string(), record)]);
@@ -2460,6 +2461,8 @@ pub async fn session(State(state): State<AppState>, headers: hyper::HeaderMap) -
         Ok(admin_accounts::SessionOutcome::Resolved(session)) => {
             let admin_accounts::ResolvedSession { account, must_change_password, permissions } =
                 *session;
+            let mut permissions = permissions;
+            state.withhold(&mut permissions).await;
             let mut payload = base(true);
             payload["subject"] = account.subject.into();
             payload["display_name"] = account.display_name.into();
@@ -4218,6 +4221,7 @@ mod annotation_tests {
             env_file: None,
             env: Default::default(),
             revisions: Vec::new(),
+            withhold_conversations: false,
         }
     }
 

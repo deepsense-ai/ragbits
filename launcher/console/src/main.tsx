@@ -193,6 +193,8 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const seeAccess=seeUsers||seeProjectUsers
     const seeWorkflows=perm.allowsAnywhere(held,perm.WORKFLOWS_READ)
     const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
+    const seeReports=perm.allowsAnywhere(held,perm.REPORTS_READ)
+    const mayReadConversation=(project:string)=>allows(held,perm.CONVERSATIONS_READ,project)
     const seeSimulations=perm.allows(held,perm.SIMULATIONS_READ,project)
     const seeTools=perm.allows(held,perm.TOOLS_READ,project)
     const seeChannels=perm.allows(held,perm.CHANNELS_READ,project)
@@ -202,7 +204,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         {cap:'Project', items:[
             {route:'overview',label:'Overview',icon:'home',show:true},
             {route:'conversations',label:'Conversations',icon:'chat',show:seeConversations},
-            {route:'reports',label:'Reports',icon:'flag',show:seeConversations},
+            {route:'reports',label:'Reports',icon:'flag',show:seeReports},
             {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allowsAnywhere(held,perm.VECTOR_STORE_READ)},
             {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
             {route:'tools',label:'Tools',icon:'tool',show:seeTools},
@@ -227,14 +229,15 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (denied) return <main><div className="empty"><b>No console access</b><p>{me?.subject ?? session?.subject ?? 'This account'} holds no console role. Ask a console administrator to grant one.</p><a className="btn" href="/">Open the chat</a></div></main>
         if (route==='vector-store') return <VectorStorePage project={project} permissions={held}/>
         if (route==='workflows') return <WorkflowsPage projects={agents.map(a=>a.name)} project={project} permissions={held}/>
-        if (['reports','conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations and reports.</p></main>
+        if (['conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations.</p></main>
+        if (route==='reports' && !seeReports) return <main><p className="error">Report access is required to read reports.</p></main>
         if (route==='access-users' || route==='access-service') return (route==='access-users' ? seeAccess : seeProjectUsers)
             ? <AccountsPage project={project} kind={route==='access-users' ? 'people' : 'service'} held={held} projects={agents.map(a=>a.name)} self={session?.subject} providers={session?.providers??[]}/>
             : <main><p className="error">User access is required to read accounts.</p></main>
         if (route==='access-roles') return seeRoles||seeScopes
             ? <RolesPage projects={agents.map(a=>a.name)} mayEdit={seeRoles}>{seeScopes && <ScopesPanel project={project} held={held}/>}</RolesPage>
             : <main><p className="error">Role access is required to read roles.</p></main>
-        if (route==='reports') return <ReportsPage openConversation={openConversation}/>
+        if (route==='reports') return <ReportsPage openConversation={openConversation} mayReadConversation={mayReadConversation}/>
         if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
         if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
         if (route==='plugins') return <PluginsPage plugins={plugins} project={project} permissions={held}/>
@@ -257,7 +260,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         </aside>
         {error&&<div className="error toast">{error}</div>}
         <Suspense fallback={null}>{(denied || route!=='analytics') && page()}</Suspense>
-        {analyticsMounted&&!denied&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)}/></Suspense></div>}
+        {analyticsMounted&&!denied&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)} browseHistory={seeConversations}/></Suspense></div>}
     </div>
 }
 createRoot(document.getElementById('root')!).render(<SignInGate>{(session,signOut,recheck)=><App session={session} signOut={signOut} onAuthLost={recheck}/>}</SignInGate>)

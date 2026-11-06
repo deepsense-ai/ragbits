@@ -182,6 +182,15 @@ impl Permissions {
         }
     }
 
+    /// Take `permission` away everywhere, whatever any allow says — how a deployment that withholds
+    /// conversation content reaches every principal, `admin:*` included (ADR 0231).
+    pub fn deny_everywhere(&mut self, permission: &str) {
+        if !self.deny.iter().any(|grant| grant.permission == permission && grant.projects.is_none())
+        {
+            self.deny.push(Grant { permission: permission.into(), projects: None });
+        }
+    }
+
     /// Whether `permission` is held for `project` — or, with `None`, launcher-wide.
     pub fn allows(&self, permission: &str, project: Option<&str>) -> bool {
         covers(&self.allow, permission, project) && !covers(&self.deny, permission, project)
@@ -330,6 +339,13 @@ pub fn valid_grants_with_catalogue(
     for grant in grants {
         let permission = grant.permission.trim();
         if !catalogue.iter().any(|entry| entry.id == permission) {
+            if admin_permissions::is_withheld(permission) {
+                bail!(
+                    "{permission:?} cannot be granted here: this deployment withholds conversation \
+                     content from the console ([project] withhold_conversations), so no role or \
+                     person may hold it"
+                );
+            }
             bail!("{permission:?} is not a permission this launcher enforces");
         }
         let projects = match &grant.projects {
@@ -576,7 +592,9 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
     let viewer = unscoped(&[
         p::PROJECTS_READ,
         p::LOGS_READ,
-        p::CONVERSATIONS_READ,
+        // What users filed for the team, never their conversations: reading what someone said to
+        // the agent is granted deliberately, by a role an operator builds (ADR 0231).
+        p::REPORTS_READ,
         p::ANALYTICS_READ,
         p::PROJECT_USERS_READ,
         p::PROJECT_SCOPES_READ,
@@ -607,7 +625,8 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         RoleRow {
             id: "viewer".into(),
             display_name: "Viewer".into(),
-            description: "Read the console: overview, analytics, project users, logs.".into(),
+            description: "Read the console: overview, analytics, reports, project users, logs."
+                .into(),
             grants: viewer,
             built_in: true,
             edited: false,
@@ -1033,6 +1052,10 @@ mod tests {
         assert!(!manager.allows(p::TOOLS_READ, None));
         // Reading a channel's description is reading the console: no credential is in it.
         assert!(viewer.allows(p::CHANNELS_READ, None));
+        // Reports and analytics are a reader's; what users said is not (ADR 0231).
+        assert!(viewer.allows(p::REPORTS_READ, None) && viewer.allows(p::ANALYTICS_READ, None));
+        assert!(!viewer.allows(p::CONVERSATIONS_READ, None));
+        assert!(!manager.allows(p::CONVERSATIONS_READ, None));
         // Every tier contains the one below it, which is what the old `>=` meant.
         for entry in p::CATALOGUE {
             if viewer.allows(entry.id, None) {

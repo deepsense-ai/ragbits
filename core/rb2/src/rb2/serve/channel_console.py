@@ -100,8 +100,11 @@ async def describe_channel(runtime: AgentRuntime, extension: Extension) -> dict[
     return listed | asdict(description)
 
 
-def channel_console_router() -> APIRouter:
-    """The console's channel list, launcher-only."""
+def channel_console_router(*, withhold_conversations: bool = False) -> APIRouter:
+    """The console's channel list, launcher-only.
+
+    ``withhold_conversations`` (``RagbitsApp.withhold_conversations()``, ADR 0231) leaves a location's
+    conversation index unmounted, so it 404s whatever token arrives."""
     router = APIRouter(prefix=PREFIX, tags=["console"])
 
     @router.get("", dependencies=[Depends(launcher_only(SCOPE_CHANNELS_READ))])
@@ -142,10 +145,6 @@ def channel_console_router() -> APIRouter:
             raise HTTPException(status_code=422, detail=str(refused)) from refused
         return JSONResponse(dict(result), headers={"Cache-Control": "no-store"})
 
-    @router.get(
-        "/{channel_id}/locations/{location}/conversations",
-        dependencies=[Depends(launcher_only(SCOPE_CHANNELS_CONVERSATIONS))],
-    )
     async def location_conversations(
         request: Request,
         channel_id: str,
@@ -158,6 +157,14 @@ def channel_console_router() -> APIRouter:
         if reads.conversations is None:
             raise HTTPException(status_code=404, detail="this channel lists no location conversations")
         return await answered(reads.conversations(runtime, location, LocationPage(offset=offset, limit=limit)))
+
+    if not withhold_conversations:
+        router.add_api_route(
+            "/{channel_id}/locations/{location}/conversations",
+            location_conversations,
+            methods=["GET"],
+            dependencies=[Depends(launcher_only(SCOPE_CHANNELS_CONVERSATIONS))],
+        )
 
     @router.get(
         "/{channel_id}/locations/{location}/memory", dependencies=[Depends(launcher_only(SCOPE_CHANNELS_MEMORY_READ))]

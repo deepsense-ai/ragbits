@@ -92,6 +92,7 @@ pub async fn create_new() -> Result<()> {
             env_file: Some(".env".into()),
             env: Default::default(),
             revisions: Vec::new(),
+            withhold_conversations: false,
         },
     );
     let home = dir.join(".ragbits");
@@ -163,6 +164,7 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
             env_file: Some(".env".into()),
             env: Default::default(),
             revisions: Vec::new(),
+            withhold_conversations: false,
         },
     );
     let home = dir.join(".ragbits");

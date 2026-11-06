@@ -192,6 +192,7 @@ mod tests {
             env_file: None,
             env: Default::default(),
             revisions,
+            withhold_conversations: false,
         }
     }
 

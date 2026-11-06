@@ -54,6 +54,20 @@ pub struct AppState {
     pub console_providers: Arc<crate::console_oidc::ConsoleProviders>,
 }
 
+impl AppState {
+    /// What `permissions` leaves a principal on this deployment. One deployment-wide rule applies
+    /// on top of every role, override, edge assertion and break-glass grant: where `[project]`
+    /// withholds conversation content, nobody may read it (ADR 0231). Every place a principal's
+    /// permissions are checked or reported goes through here.
+    pub async fn withhold(&self, permissions: &mut crate::admin_roles::Permissions) {
+        if self.config.read().await.withholds_conversations() {
+            for permission in crate::admin_permissions::WITHHELD_WITH_CONVERSATIONS {
+                permissions.deny_everywhere(permission);
+            }
+        }
+    }
+}
+
 /// `ragbits up`: start autostart agents, serve admin + proxy, tear every child down on ctrl-c or
 /// SIGTERM. The foreground of `ragbits up` and the child of `ragbits up --daemon` are the same code
 /// path — the daemon variant only detaches the process (see `daemon`), it does not change what
@@ -771,16 +785,14 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             .put(admin::project_set_user_assignment.layer(need(perm::PROJECT_SCOPES_MANAGE))),
         )
         // The console reads a project's analytics through here, not through the public proxy path:
-        // see `admin::agent_analytics_facts`. The fact rows are conversation-grained — one row per
-        // turn, per conversation — so they are the conversation history this launcher serves, and
-        // they gate on that rather than on the usage totals beside them.
+        // see `admin::agent_analytics_facts`. The fact rows are conversation-grained but carry ids,
+        // measures and labels and never what was said, so they are analytics (ADR 0231).
         .route(
             "/api/agents/{name}/analytics/facts",
-            get(admin::agent_analytics_facts).layer(need(perm::CONVERSATIONS_READ)),
+            get(admin::agent_analytics_facts).layer(need(perm::ANALYTICS_READ)),
         )
-        // Application datasets (`ragbits_analytics.dataset_router`): discovery reads schemas, so it
-        // sits with the other analytics reads; a dataset's rows are row-level records like the
-        // facts above, so they gate on the same permission the facts do.
+        // Application datasets (`ragbits_analytics.dataset_router`): discovery reads schemas and a
+        // dataset's rows are the application's own measures, so both are analytics reads.
         .route(
             "/api/agents/{name}/analytics/datasets",
             get(admin::agent_analytics_datasets).layer(need(perm::ANALYTICS_READ)),
@@ -792,8 +804,9 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         .route(
             "/api/agents/{name}/analytics/datasets/{dataset}/query",
-            post(admin::agent_analytics_dataset_query).layer(need(perm::CONVERSATIONS_READ)),
+            post(admin::agent_analytics_dataset_query).layer(need(perm::ANALYTICS_READ)),
         )
+        // The raw history tables — `messages`, `agui_events`, `memory_journal` — are content.
         .route(
             "/api/agents/{name}/analytics/tables/{table}",
             get(admin::agent_analytics_table).layer(need(perm::CONVERSATIONS_READ)),
@@ -850,11 +863,9 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             get(admin::console_projects).layer(need(perm::CONVERSATIONS_READ)),
         )
         // Reports are merged, filtered and paged across every project's host, so this is one route
-        // rather than one per project: see `admin::console_reports`.
-        .route(
-            "/api/console/reports",
-            get(admin::console_reports).layer(need(perm::CONVERSATIONS_READ)),
-        )
+        // rather than one per project: see `admin::console_reports`. What a user filed for the team
+        // is its own permission, apart from their conversations (ADR 0231).
+        .route("/api/console/reports", get(admin::console_reports).layer(need(perm::REPORTS_READ)))
         // Where a report stands with the team — the launcher's own record beside the project's copy
         // (ADR 0146). One route rather than one per project: the report is named in the body, for
         // the reason `admin::set_report_triage` gives, so the gate here asks only whether the
@@ -941,6 +952,12 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/revocations",
             get(admin::revocations).post(admin::revoke).delete(admin::restore),
         )
+        // Inside `require_admin` and outside every route's own gate: a deployment that withholds
+        // conversation content denies reading it to whoever `require_admin` admitted (ADR 0231).
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::admin_auth::withhold_from_principal,
+        ))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::admin_auth::require_admin,

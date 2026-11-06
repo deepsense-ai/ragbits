@@ -244,17 +244,29 @@ describe("the page", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     fireEvent.click(await screen.findByRole("button", { name: "whole share" }));
     expect(screen.getByText("open the conversation →")).toBeInTheDocument();
     cleanup();
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     fireEvent.click(
       await screen.findByRole("button", { name: "partial share" }),
     );
     expect(screen.queryByText("open the conversation →")).toBeNull();
     expect(screen.getByText("2 messages selected")).toBeInTheDocument();
+  });
+
+  it("offers no link to the conversation without access to read it", async () => {
+    const { fetcher } = serving(
+      listing([{ ...report(), description: "whole share" }]),
+    );
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "whole share" }));
+    expect(screen.queryByText("open the conversation →")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("lists the page the launcher answered with", async () => {
@@ -269,7 +281,7 @@ describe("the page", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
 
     expect(await screen.findByText("it crashed on send")).toBeInTheDocument();
     expect(screen.getByText("love the citations")).toBeInTheDocument();
@@ -281,7 +293,7 @@ describe("the page", () => {
     const { fetcher, calls } = serving(listing([report()]));
     vi.stubGlobal("fetch", fetcher);
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     await screen.findByText(/cited a policy/);
     expect(new URL(calls[0], "https://x").searchParams.has("kinds")).toBe(
       false,
@@ -309,7 +321,7 @@ describe("the page", () => {
     const { fetcher, calls } = serving(listing(rows, { total: 120 }));
     vi.stubGlobal("fetch", fetcher);
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     await screen.findByText("report 0");
     expect(screen.getByText("1–50 of 120")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "← newer" })).toBeDisabled();
@@ -329,7 +341,7 @@ describe("the page", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     await screen.findByText(/cited a policy/);
     fireEvent.click(screen.getByRole("button", { name: "older →" }));
     await waitFor(() => expect(calls).toHaveLength(2));
@@ -347,7 +359,7 @@ describe("the page", () => {
     );
     vi.stubGlobal("fetch", fetcher);
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
 
     expect(
       await screen.findByText("support: reports read failed"),
@@ -361,7 +373,7 @@ describe("the page", () => {
     const { fetcher } = serving(listing([], { installed: false }));
     vi.stubGlobal("fetch", fetcher);
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
 
     expect(
       await screen.findByText(/no project here has the reporting extensions/i),
@@ -383,7 +395,7 @@ describe("the page", () => {
       ),
     );
 
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
 
     expect(await screen.findByText(/host is not answering/)).toBeInTheDocument();
   });
@@ -422,7 +434,7 @@ describe("moving a report through triage", () => {
   it("sends all three parts of a report's address, since an id names one only within a tenant", async () => {
     const { fetcher, writes } = serveWithTriage(listing([report()]));
     vi.stubGlobal("fetch", fetcher);
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     await openTheRow();
 
     fireEvent.change(screen.getByRole("textbox", { name: /note/i }), {
@@ -444,7 +456,7 @@ describe("moving a report through triage", () => {
   it("shows the launcher's answer without refetching the whole merged page", async () => {
     const { fetcher, writes } = serveWithTriage(listing([report()]));
     vi.stubGlobal("fetch", fetcher);
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     await openTheRow();
     fireEvent.click(screen.getByRole("button", { name: "accepted" }));
 
@@ -460,7 +472,7 @@ describe("moving a report through triage", () => {
       body: { detail: 'status "wontfix" is not one of: new, accepted, in-progress, done, declined' },
     });
     vi.stubGlobal("fetch", fetcher);
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     await openTheRow();
     fireEvent.click(screen.getByRole("button", { name: "done" }));
 
@@ -474,7 +486,7 @@ describe("moving a report through triage", () => {
       listing([report({ source: "rating", kind: "thumbs-down", status: null, id: "c1/m1" })]),
     );
     vi.stubGlobal("fetch", fetcher);
-    render(<ReportsPage openConversation={() => {}} />);
+    render(<ReportsPage openConversation={() => {}} mayReadConversation={() => true} />);
     await openTheRow();
 
     expect(screen.queryByRole("group", { name: "Triage status" })).toBeNull();

@@ -142,8 +142,15 @@ describe('AnalyticsPage accessibility', () => {
         expect(disclosure.querySelector('#import-legacy')).toHaveTextContent('import earlier saved panels')
     })
 
-    it('unfolds the history browser from the query card and keeps it mounted while folded', () => {
+    it('offers no history browser without conversation access', () => {
         render(createElement(AnalyticsPage))
+
+        expect(screen.queryByRole('button', { name: 'Browse history records' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('region', { name: 'History table browser' })).not.toBeInTheDocument()
+    })
+
+    it('unfolds the history browser from the query card and keeps it mounted while folded', () => {
+        render(createElement(AnalyticsPage, { browseHistory: true }))
 
         const toggle = screen.getByRole('button', { name: 'Browse history records' })
         expect(toggle).toHaveAttribute('aria-expanded', 'false')

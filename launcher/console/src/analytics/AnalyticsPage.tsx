@@ -18,11 +18,14 @@ import { DEFAULT_SOURCES } from './defaultSources'
 export function AnalyticsPage({
     project,
     openConversation,
+    browseHistory = false,
 }: {
     /** The console's current project; the toolbar's picker starts on it and hides when it is the only source. */
     project?: string
     /** Where a clicked row's conversation opens. The dashboard decides which rows name one. */
     openConversation?: (target: ConversationTarget) => void
+    /** Whether the raw history records may be browsed: they are conversation content (ADR 0231). */
+    browseHistory?: boolean
 }) {
     const root = useRef<HTMLElement>(null)
     // Through a ref, so the mount stays keyed on nothing. The console re-renders on its five-second
@@ -186,17 +189,19 @@ export function AnalyticsPage({
                 {/* First button in the form: `dashboard.ts` takes it as the submit control. */}
                 <button type="submit" className="btn primary">Generate panel</button>
                 <span id="query-status" aria-live="polite" />
-                <button
-                    type="button"
-                    className="analytics-link"
-                    aria-expanded={history}
-                    aria-controls="history-browser"
-                    onClick={() => setHistory((open) => !open)}
-                >
-                    {history ? 'Close history records' : 'Browse history records'}
-                </button>
+                {browseHistory && (
+                    <button
+                        type="button"
+                        className="analytics-link"
+                        aria-expanded={history}
+                        aria-controls="history-browser"
+                        onClick={() => setHistory((open) => !open)}
+                    >
+                        {history ? 'Close history records' : 'Browse history records'}
+                    </button>
+                )}
             </form>
-            <HistoryBrowser open={history} />
+            <HistoryBrowser open={browseHistory && history} />
             <div id="grid-scroll" role="region" aria-label="Analytics panels" tabIndex={0}>
                 <div id="grid" className="grid-stack"></div>
             </div>

@@ -391,9 +391,11 @@ def build_fastapi_app(
     app.include_router(feature_flags_router())
     # What the flags resulted in, for the launcher: core's, so it is served whatever channels the
     # application added — the web channel's `/api/config` is not the only way to read it (ADR 0173).
-    app.include_router(feature_config_router())
+    # An application that withholds conversation content serves the launcher none of it (ADR 0231).
+    withheld = _application is not None and _application.conversations_withheld()
+    app.include_router(feature_config_router(withhold_conversations=withheld))
     # The channels the application added, as each describes itself, for the console (ADR 0181).
-    app.include_router(channel_console_router())
+    app.include_router(channel_console_router(withhold_conversations=withheld))
     # The AG-UI run endpoint: the common interface every client and channel consumes, served
     # whether or not any channel was added (ADR 0168).
     app.include_router(agui_router(runtime))
@@ -403,7 +405,7 @@ def build_fastapi_app(
     # aggregate copy, and mounting these routes there would offer an answer this process is not
     # the source of.
     if _host_authority():
-        app.include_router(console_reads_router())
+        app.include_router(console_reads_router(withhold_conversations=withheld))
         # The operational surface beside it (T20): metrics, readiness and the baseline snapshot,
         # plus the two subscriptions that let the record store's own events reach them. Mounted
         # under the same condition for the same reason — under the legacy authority these numbers
