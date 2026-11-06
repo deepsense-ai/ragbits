@@ -5,9 +5,9 @@ import { SimulationsPage } from './SimulationsPage'
 
 const RUN_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const NEW_ID = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-const readOnly: Permissions = { allow: [{ permission: 'admin:simulations:read', projects: ['travel', 'shop'] }], deny: [] }
+const readOnly: Permissions = { allow: [{ permission: 'admin:simulations:read' }], deny: [] }
 const operator: Permissions = {
-  allow: [{ permission: 'admin:simulations:read' }, { permission: 'admin:simulations:run', projects: ['travel'] }],
+  allow: [{ permission: 'admin:simulations:read' }, { permission: 'admin:simulations:run' }],
   deny: [],
 }
 const catalogue = {

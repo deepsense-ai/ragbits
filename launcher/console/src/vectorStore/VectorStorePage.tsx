@@ -6,8 +6,8 @@ import './vectorStore.css'
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export function VectorStorePage({ project, permissions }: { project: string; permissions?: Permissions }) {
-  const canRead = allows(permissions, VECTOR_STORE_READ, project)
-  const canManage = allows(permissions, VECTOR_STORE_MANAGE, project)
+  const canRead = allows(permissions, VECTOR_STORE_READ)
+  const canManage = allows(permissions, VECTOR_STORE_MANAGE)
   return <main className="vectorPage">
     <header><div><p className="eyebrow">Project · Data</p><h1>Vector store</h1>
       <p>Manage indexes, browse stored records and find the nearest vectors.</p></div></header>

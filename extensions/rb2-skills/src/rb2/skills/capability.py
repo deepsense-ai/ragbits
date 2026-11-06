@@ -19,12 +19,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from rb2.adapters.pi.connected_tools import EXTENSION_PATH
 from rb2.core.files import FileStorage
 from rb2.core.scopes import scopes_of
-from rb2.core.tools import ToolDescriptor, bind, describe_tools
+from rb2.core.tool_declaration import ToolDeclaration, declare_tool
+from rb2.core.tools import ToolDescriptor, annotate_tool, bind, describe_tools
 
 from .catalog import ResolvedSkill, SkillCatalog
 from .invocation import parse_slash, render_invocation, render_user_invocation
@@ -33,6 +34,7 @@ from .service import SkillService
 
 if TYPE_CHECKING:
     from rb2.core.adapter import TurnContext
+    from rb2.serve.tool_console import DeclaredToolCatalog
     from rb2.ext.tools import DeclaredToolCatalog
 
 logger = logging.getLogger("serve")
@@ -47,6 +49,9 @@ _ECHO_CHARS = 80
 
 #: A bundle file the read tool returns whole; past this it is described rather than inlined.
 MAX_FILE_INLINE_BYTES = 64 * 1024
+
+#: The heading the skills tools are listed under (their tool annotations, ADR 0241).
+TOOL_GROUP = "Skills"
 
 
 class SkillTools:
@@ -75,6 +80,7 @@ class SkillTools:
             return None, f"There is no skill named {shown!r}. Available skills: {self._available()}."
         return skill, None
 
+    @annotate_tool(title="Read skill", group=TOOL_GROUP, read_only=True, idempotent=True, open_world=False)
     async def read_skill(self, name: str, arguments: str = "") -> str:
         """Read one skill's full instructions, then follow them for the rest of the request.
 
@@ -92,6 +98,7 @@ class SkillTools:
             file_tool=self._file_tool,
         )
 
+    @annotate_tool(title="Read skill file", group=TOOL_GROUP, read_only=True, idempotent=True, open_world=False)
     async def read_skill_file(self, name: str, path: str) -> str:
         """Read one file bundled with a skill (a reference document, a template) by its path.
 
@@ -193,6 +200,29 @@ class SkillsCapability:
     def read_tool_name(self) -> str:
         return self._read_tool
 
+    def console_catalog(self) -> DeclaredToolCatalog:
+        """The two tools for the launcher console's Tools page (``Extension.console_tools``, ADR 0241).
+
+        Bound for an operator over the **open** shipped skills only: the operator is a launcher
+        subject, not an account here, so it holds no ``skills:{name}`` scope and has no personal
+        skills — the answer a turn gets when nobody decides scopes. Declared through
+        ``rb2.declare_tool`` under the model-facing names, so the console refuses bad arguments
+        before a call. Imported here, not at the top, so the turn path never loads the HTTP layer.
+        """
+        from rb2.serve.tool_console import DeclaredToolCatalog
+
+        declarations = [
+            declare_tool(getattr(SkillTools, tool.method_name), name=tool.name, description=tool.description)
+            for tool in self._descriptors
+        ]
+        shipped, file_tool = self._shipped, self._file_tool
+
+        def bind_for_operator(declaration: ToolDeclaration, operator: str | None) -> Any:
+            catalog = SkillCatalog.build(shipped.permitted(None))
+            return getattr(SkillTools(catalog, session_id=None, file_tool=file_tool), declaration.method_name)
+
+        return DeclaredToolCatalog(declarations, bind_for_operator)
+
     async def catalog_for(self, ctx: TurnContext, db: Database) -> SkillCatalog:
         """This turn's snapshot: the shipped skills this caller may see, plus their own, read once.
 
@@ -265,6 +295,7 @@ __all__ = [
     "BLOCK_KIND",
     "INVOKED_BLOCK_KIND",
     "MAX_FILE_INLINE_BYTES",
+    "TOOL_GROUP",
     "InvokedSkill",
     "SkillMenu",
     "SkillTools",

@@ -8,9 +8,9 @@
 //! are combinations of these names, and a combination is exactly the thing that has no fixed set.
 //!
 //! Built-in route gates below and signed extension declarations form one catalogue (ADR 0195).
-//! A terminal wildcard grants descendants. Each entry declares whether it can be narrowed to
-//! projects; a wildcard can be narrowed only if all of its declared descendants can be.
-//! `GET /api/permissions` publishes both actions and branches to the role and override editors.
+//! A terminal wildcard grants descendants. A launcher runs one project (ADR 0240), so a permission
+//! is held or not — nothing narrows it to projects. `GET /api/permissions` publishes both actions
+//! and branches to the role and override editors.
 
 /// One permission: the id stored in a role or an override, and what the console shows for it.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -21,9 +21,6 @@ pub struct PermissionInfo {
     pub group: &'static str,
     pub label: &'static str,
     pub help: &'static str,
-    /// Whether this permission may be narrowed to named projects. False means launcher-wide or
-    /// nothing — see the module note.
-    pub scopable: bool,
 }
 
 // --- the ids, as constants -----------------------------------------------------------------------
@@ -107,42 +104,36 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         group: "Vector store",
         label: "Read vector indexes",
         help: "List indexes, browse records and search vectors in configured tenants.",
-        scopable: true,
     },
     PermissionInfo {
         id: VECTOR_STORE_MANAGE,
         group: "Vector store",
         label: "Manage vector indexes",
         help: "Create and delete indexes, store and delete vector records.",
-        scopable: true,
     },
     PermissionInfo {
         id: WORKFLOWS_READ,
         group: "Workflows",
         label: "Read workflows",
         help: "View workflow configuration, run history and success rates.",
-        scopable: true,
     },
     PermissionInfo {
         id: WORKFLOWS_MANAGE,
         group: "Workflows",
         label: "Configure workflows",
         help: "Enable, disable and edit workflow configuration.",
-        scopable: true,
     },
     PermissionInfo {
         id: WORKFLOWS_RUN,
         group: "Workflows",
         label: "Run workflows",
         help: "Manually execute workflows, including their external actions.",
-        scopable: true,
     },
     PermissionInfo {
         id: SIMULATIONS_READ,
         group: "Simulations",
         label: "Read simulations",
         help: "See a project's simulation targets and the transcripts and results of its runs.",
-        scopable: true,
     },
     PermissionInfo {
         id: SIMULATIONS_RUN,
@@ -150,21 +141,18 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Run simulations",
         help: "Start and cancel simulated conversations against a project's test targets, using \
                the project's model budget.",
-        scopable: true,
     },
     PermissionInfo {
         id: PETS_READ,
         group: "Pets",
         label: "Read pets",
         help: "Preview pets and read a person's collection.",
-        scopable: true,
     },
     PermissionInfo {
         id: PETS_MANAGE,
         group: "Pets",
         label: "Manage pet unlocks",
         help: "Grant or revoke a person's pets and restore achievement access.",
-        scopable: true,
     },
     // A project's declared tools (ADR 0169): a call runs the tool for real, against the
     // integrations it reaches on the operator's behalf, so running is its own permission.
@@ -173,7 +161,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         group: "Tools",
         label: "Read tools",
         help: "See the tools a project declares: what each one does and the arguments it takes.",
-        scopable: true,
     },
     PermissionInfo {
         id: TOOLS_RUN,
@@ -181,7 +168,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Run tools",
         help: "Call a project's tools directly with chosen arguments, as yourself. A call reaches \
                the tool's live integrations and can send, write or spend.",
-        scopable: true,
     },
     // The channels a project added (ADR 0181): what each is configured with, never a credential.
     PermissionInfo {
@@ -190,7 +176,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Read channels",
         help: "See the channels a project serves — web, Slack — how each is configured, the URLs \
                and files another system must be given, and what is wrong with it.",
-        scopable: true,
     },
     // Which shared locations a channel answers in, as whom and with what (ADR 0198).
     PermissionInfo {
@@ -201,7 +186,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
                bind or unbind the connections it uses. Everyone in an enabled location talks to the \
                agent as the location. Changing the location's roles also needs Manage project users, and \
                its scopes Manage project scopes, for the same project.",
-        scopable: true,
     },
     // A location's memory (ADR 0209): reading it is reading content the location's speakers left there,
     // and forgetting an entry is a write — neither comes with managing the location.
@@ -212,7 +196,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         help:
             "See what a shared location — a Slack channel or group DM — remembers. Never a person's \
                memory. Needs Read channels for the same project too.",
-        scopable: true,
     },
     PermissionInfo {
         id: CHANNELS_MEMORY_MANAGE,
@@ -220,20 +203,17 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Forget location memory",
         help: "Delete entries from a shared location's memory. The agent no longer recalls them in \
                that location. Needs Read location memory to find them.",
-        scopable: true,
     },
     PermissionInfo {
         id: PROJECTS_READ,
         group: "Projects",
         label: "Read projects",
         help: "See the overview, the registry, the plugin list and a project's details.",
-        scopable: true,
     },
     PermissionInfo {
         id: PROJECTS_OPERATE,
         group: "Projects",
         label: "Start and stop projects",
-        scopable: true,
         help: "Start or stop a project's server.",
     },
     // A project's runtime feature flags (ADR 0166) sit with the projects: switching one is
@@ -244,7 +224,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Read feature flags",
         help: "See which of a project's extensions sit behind a feature flag, whether each is on, \
                and who last switched it.",
-        scopable: true,
     },
     PermissionInfo {
         id: FEATURES_MANAGE,
@@ -252,14 +231,12 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Switch feature flags",
         help: "Turn a flagged extension of a project on or off while it runs. Off, its routes, \
                turn hooks and tools are gone for every user until it is switched back.",
-        scopable: true,
     },
     PermissionInfo {
         id: LOGS_READ,
         group: "Logs",
         label: "Read logs",
         help: "Read a project's launcher-side log.",
-        scopable: true,
     },
     PermissionInfo {
         id: CONVERSATIONS_READ,
@@ -268,7 +245,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         help: "Read what users and the agent said: conversation transcripts and their attachments, \
                the conversation lists, and the raw history-table browser, for the permitted \
                projects. Not offered where the deployment withholds conversation content.",
-        scopable: true,
     },
     // What users chose to send the team (ADR 0231): reading it is not reading their conversations,
     // so it is its own permission; a report's link to its conversation still needs the one above.
@@ -277,7 +253,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         group: "Reports",
         label: "Read reports",
         help: "Read the reports and ratings users filed, with what each filer chose to share.",
-        scopable: true,
     },
     PermissionInfo {
         id: REPORTS_TRIAGE,
@@ -285,14 +260,12 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Triage reports",
         help: "Move a filed report through the triage lifecycle — accept it, mark it done or \
                decline it — and leave a note saying why. Needs Read reports to find them.",
-        scopable: true,
     },
     PermissionInfo {
         id: ANALYTICS_QUERY,
         group: "Analytics",
         label: "Ask the analytics agent",
         help: "Generate analytics queries using the project's model budget.",
-        scopable: true,
     },
     PermissionInfo {
         id: ANALYTICS_READ,
@@ -300,14 +273,12 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Read analytics",
         help: "Read usage totals, the hourly pulse, per-turn analytics facts, application dataset \
                rows and saved dashboard layouts — ids, measures and labels, never what was said.",
-        scopable: true,
     },
     PermissionInfo {
         id: ANALYTICS_LAYOUTS_WRITE,
         group: "Analytics",
         label: "Save dashboard layouts",
         help: "Save and delete the shared and personal dashboard layouts for a project.",
-        scopable: true,
     },
     // Grouped with Analytics rather than given a group of their own: a dimension exists to be
     // counted, and the labels it writes are read on the Analytics page. `each_group_is_contiguous`
@@ -318,7 +289,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Read annotation dimensions",
         help: "See a project's configured annotation dimensions — their labels, and the prompts \
                their classifiers run.",
-        scopable: true,
     },
     PermissionInfo {
         id: ANNOTATIONS_MANAGE,
@@ -326,21 +296,18 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Manage annotation dimensions",
         help: "Create, edit, disable and delete a project's annotation dimensions. A dimension's \
                prompt is sent to a model on every turn of every conversation.",
-        scopable: true,
     },
     PermissionInfo {
         id: PROJECT_USERS_READ,
         group: "Project users",
         label: "Read project users",
         help: "See who has access to a project, and how they sign in.",
-        scopable: true,
     },
     PermissionInfo {
         id: PROJECT_USERS_MANAGE,
         group: "Project users",
         label: "Manage project users",
         help: "Add a project's users, change their roles, disable them, reset their passwords.",
-        scopable: true,
     },
     // A project's *scopes* — the application-declared permissions its own routes and tools gate
     // on (ADR 0103) — sit with project users rather than with console roles: they describe what a
@@ -351,7 +318,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Read project scopes",
         help: "See a project's scope catalog, what each project role confers, and which users \
                hold a scope directly.",
-        scopable: true,
     },
     PermissionInfo {
         id: PROJECT_SCOPES_MANAGE,
@@ -359,14 +325,12 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Manage project scopes",
         help: "Change what a project role confers and grant or deny scopes to a project's users. \
                The catalog itself is the application's code and cannot be edited here.",
-        scopable: true,
     },
     PermissionInfo {
         id: CONSOLE_USERS_READ,
         group: "Console",
         label: "Read console users",
         help: "See who can sign in to this console, and what they hold.",
-        scopable: false,
     },
     PermissionInfo {
         id: CONSOLE_USERS_MANAGE,
@@ -374,14 +338,12 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Manage console users",
         help: "Create console users, assign their role, grant or revoke permissions for one \
                person, disable, delete, reset passwords.",
-        scopable: false,
     },
     PermissionInfo {
         id: CONSOLE_ROLES_MANAGE,
         group: "Console",
         label: "Manage roles",
         help: "Build, edit and delete the roles console users are assigned.",
-        scopable: false,
     },
 ];
 
@@ -389,13 +351,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
 #[cfg(test)]
 pub fn lookup(id: &str) -> Option<&'static PermissionInfo> {
     CATALOGUE.iter().find(|entry| entry.id == id)
-}
-
-/// Whether `id` may be narrowed to named projects. An unknown id answers `false`, which is the
-/// safe direction: the caller is about to refuse it anyway.
-pub fn is_scopable(id: &str) -> bool {
-    let entries: Vec<_> = CATALOGUE.iter().filter(|entry| matches(id, entry.id)).collect();
-    !entries.is_empty() && entries.iter().all(|entry| entry.scopable)
 }
 
 /// Read old stored grants without taking access away during the namespace migration.
@@ -440,20 +395,17 @@ mod tests {
     /// not reach the catalogue would leave the invariant asking about a permission no role can
     /// hold — and every account would look like it could not govern.
     #[test]
-    fn the_governing_permissions_are_declared_and_launcher_wide() {
+    fn the_governing_permissions_are_declared() {
         for id in GOVERNING {
-            let entry = lookup(id).expect("a governing permission is missing from the catalogue");
-            assert!(!entry.scopable, "{id} must be launcher-wide: it governs the launcher itself");
+            lookup(id).expect("a governing permission is missing from the catalogue");
         }
     }
 
-    /// Both simulation permissions gate routes with the project in the path, so each is narrowable
-    /// to named projects, and on its own: holding one never implies the other.
+    /// Both simulation permissions are declared on their own: holding one never implies the other.
     #[test]
-    fn the_simulation_permissions_are_declared_separately_and_scopable() {
+    fn the_simulation_permissions_are_declared_separately() {
         for id in [SIMULATIONS_READ, SIMULATIONS_RUN] {
             let entry = lookup(id).expect("a simulation permission is missing from the catalogue");
-            assert!(entry.scopable, "{id} must be narrowable to projects");
             assert_eq!(entry.group, "Simulations");
         }
         assert_ne!(SIMULATIONS_READ, SIMULATIONS_RUN);
@@ -473,14 +425,14 @@ mod tests {
     }
 }
 
-/// An extension's wire declaration, or an owned copy of a built-in route gate.
+/// An extension's wire declaration, or an owned copy of a built-in route gate. A `scopable` key an
+/// extension still sends is ignored: nothing narrows a permission to projects.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Declaration {
     pub id: String,
     pub group: String,
     pub label: String,
     pub help: String,
-    pub scopable: bool,
 }
 
 pub fn built_in_catalogue() -> Vec<Declaration> {
@@ -491,7 +443,6 @@ pub fn built_in_catalogue() -> Vec<Declaration> {
             group: entry.group.into(),
             label: entry.label.into(),
             help: entry.help.into(),
-            scopable: entry.scopable,
         })
         .collect()
 }
@@ -511,7 +462,6 @@ pub fn with_wildcards(mut entries: Vec<Declaration>) -> Vec<Declaration> {
             .iter()
             .filter(|entry| !entry.id.ends_with(":*") && matches(&id, &entry.id))
             .collect();
-        let scopable = descendants.iter().all(|entry| entry.scopable);
         let group = if id == "admin:*" {
             "All console permissions".to_owned()
         } else {
@@ -525,22 +475,22 @@ pub fn with_wildcards(mut entries: Vec<Declaration>) -> Vec<Declaration> {
             ),
             id,
             group,
-            scopable,
         });
     }
     entries.sort_by(|a, b| (&a.group, &a.id).cmp(&(&b.group, &b.id)));
     entries
 }
 
-const EXTENSION_CATALOGUE: redb::TableDefinition<&str, &str> =
-    redb::TableDefinition::new("admin/extension_permissions");
+use crate::store::ReadableTable as _;
+
+const EXTENSION_CATALOGUE: crate::store::TableDefinition<&str, &str> =
+    crate::store::TableDefinition::new("admin/extension_permissions");
 
 /// Refresh from the signed host surface; retain the last declarations while the project is stopped.
 pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<Declaration>> {
     let (project, withheld) = {
         let config = state.config.read().await;
-        let project =
-            config.projects.iter().next().map(|(name, record)| (name.clone(), record.clone()));
+        let project = config.project.clone().map(|project| (project.name, project.record));
         (project, config.withholds_conversations())
     };
     let mut fresh = None;
@@ -569,8 +519,7 @@ pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<De
                                     || c.is_ascii_digit()
                                     || c == '_'
                                     || c == '-'))
-                            && seen.insert(entry.id.clone())
-                            && entry.scopable,
+                            && seen.insert(entry.id.clone()),
                         "invalid extension console permission {:?}",
                         entry.id
                     );
@@ -591,7 +540,7 @@ pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<De
             let txn = registry.database().begin_read()?;
             let table = match txn.open_table(EXTENSION_CATALOGUE) {
                 Ok(table) => table,
-                Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+                Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
                 Err(error) => return Err(error.into()),
             };
             table
@@ -647,16 +596,12 @@ mod extension_tests {
                 local.attach_test_process(&instance.id).await;
             }
         }
-        state.config.write().await.projects.insert("travel".into(), record.clone());
+        state.config.write().await.set_project("travel", record.clone());
         let entries = catalogue(&state).await.unwrap();
         assert!(entries.iter().any(|entry| entry.id == "admin:custom:read"));
-        assert!(entries.iter().any(|entry| entry.id == "admin:custom:*" && entry.scopable));
-        assert!(entries.iter().any(|entry| entry.id == "admin:*" && !entry.scopable));
+        assert!(entries.iter().any(|entry| entry.id == "admin:custom:*"));
         crate::admin_roles::valid_grants_with_catalogue(
-            &[crate::admin_roles::Grant {
-                permission: "admin:custom:*".into(),
-                projects: Some(vec!["travel".into()]),
-            }],
+            &[crate::admin_roles::Grant { permission: "admin:custom:*".into() }],
             &entries,
         )
         .unwrap();

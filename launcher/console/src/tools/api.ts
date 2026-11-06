@@ -1,7 +1,8 @@
 /**
  * A project's declared tools (ADR 0169), through the launcher's relay at `/api/agents/{name}/tools`.
  *
- * The list is the application's declarations: name, schemas and how to present each one. A call
+ * The list is the application's declarations, and the tools its extensions contribute: name, schemas
+ * and how to present each one, from the tools' annotations (ADR 0241). A call
  * sends only the arguments — the launcher stamps who is calling, and the project binds the tool for
  * that operator, so a tool acting on a user's behalf acts on the operator's.
  */
@@ -16,6 +17,11 @@ export interface ConsoleTool {
   group: string | null
   /** The tool acts on the world (sends, writes, buys): the console asks before calling. */
   confirm: boolean
+  /** Tool annotations (ADR 0241): claims, `null` when the tool makes none. */
+  read_only: boolean | null
+  destructive: boolean | null
+  /** The scope the project gates this tool on, when it says so. */
+  scope: string | null
   input_schema: RJSFSchema
   output_schema: RJSFSchema | null
 }

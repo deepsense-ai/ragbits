@@ -35,7 +35,6 @@ const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({
 
 
 const routeFromPath = (): Route => parsePath(location.pathname).route
-const projectFromPath = (): string => parsePath(location.pathname).project
 
 type Activity = { updated_at?: number; last_line?: string } | null
 type Agent = { name:string; provider:string; framework:string; path:string; state:string; port:number; socket?:string; autostart:boolean; owner:string|null; chat_url:string; chat_label:string; activity:Activity; ragbits_version:string|null }
@@ -68,16 +67,12 @@ const chatHref = (a:Pick<Agent,'chat_label'|'chat_url'>) => a.chat_label.startsW
 const initials = (name:string) => name.replace(/[^a-z0-9]/gi,'').slice(0,2).toUpperCase() || '··'
 
 /**
- * Which project the console is about. The launcher names one when it was started for it (`/` is
- * that project's chat); otherwise the only project registered is it; otherwise the operator's
- * pick, remembered per browser, and failing all of that the first one the launcher lists.
+ * The project the console is about: a launcher runs one (ADR 0240). The one it was started for
+ * when it says so (`/` is that project's chat), else the one it lists.
  */
-const PICK_KEY = 'ragbits-console-project'
-export function currentProject(agents: {name:string}[], root: string|null|undefined, picked: string): string {
+export function currentProject(agents: {name:string}[], root: string|null|undefined): string {
     const names = agents.map((a) => a.name)
     if (root && names.includes(root)) return root
-    if (names.length === 1) return names[0]
-    if (picked && names.includes(picked)) return picked
     return names[0] ?? ''
 }
 
@@ -151,8 +146,6 @@ function ProjectHome({project, pulse, overview, loadDetail, action, busy, operat
 
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
     const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[denied,setDenied]=useState(false),[route,setRoute]=useState<Route>(routeFromPath)
-    // The operator's pick among several projects: a legacy path names one, else the remembered one.
-    const [picked,setPicked]=useState(()=>projectFromPath() || (()=>{ try { return localStorage.getItem(PICK_KEY) ?? '' } catch { return '' } })())
     const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))
     // Where opening a transcript came from, so leaving it goes back there rather than to a page the
     // operator never chose. A deep link has no origin; the overview is the honest default.
@@ -166,11 +159,11 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     useEffect(()=>{if(route!=='analytics')return;setAnalyticsMounted(true);window.dispatchEvent(new Event('resize'))},[route])
     // An old address keeps working and the bar shows the one it now lives at.
     useEffect(()=>{const canonical=canonicalPath(location.pathname);if(canonical)history.replaceState(null,'',`${canonical}${location.search}`)},[])
-    useEffect(()=>{const onPop=()=>{const parsed=parsePath(location.pathname);setRoute(parsed.route);if(parsed.project)setPicked(parsed.project);setConversation(conversationTarget(location.search))};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
+    useEffect(()=>{const onPop=()=>{setRoute(parsePath(location.pathname).route);setConversation(conversationTarget(location.search))};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
     const navigate=(e:MouseEvent|undefined,to:Route)=>{e?.preventDefault();history.pushState(null,'',`${BASE}${ROUTE_PATHS[to]}`);setRoute(to);scrollTo(0,0)}
     // A transcript is addressed by all three of (project, tenant, id): the launcher's record is
     // cross-tenant, so the id alone names nothing.
-    const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions,perm.CONVERSATIONS_READ,target.agent)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
+    const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions, perm.CONVERSATIONS_READ)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
     // A 403 is a signed-in person without a console role, not a lost session: say so rather than
     // re-checking a session that is fine and rendering the empty project the reads never filled.
     const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[]}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
@@ -179,9 +172,8 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const pulses=usePulses(agents)
     const loadDetail=useMemo(()=>async(name:string)=>json<Detail>(`/api/agents/${encodeURIComponent(name)}`),[])
     const action=async(name:string,verb:'start'|'stop')=>{setBusy(name+verb);try{await json(`/api/agents/${encodeURIComponent(name)}/${verb}`,{method:'POST'});await load()}catch(e){setError(String(e))}finally{setBusy('')}}
-    const project=currentProject(agents, overview?.root_project, picked)
+    const project=currentProject(agents, overview?.root_project)
     useEffect(()=>{document.title=project?`${project} · Ragbits console`:'Ragbits console'},[project])
-    const pick=(name:string)=>{setPicked(name);try{localStorage.setItem(PICK_KEY,name)}catch{/* a browser without storage forgets the pick on reload, which is only inconvenient */}}
     const selectedProject=agents.find(a=>a.name===project)
     // What this person's permissions let the chrome offer. The server enforces regardless — this
     // only avoids offering a page whose answer would be 403. Off the resolved permission set, not
@@ -189,25 +181,25 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     // either carries an override. /me repolls every 5s while the gate's session is fetched once —
     // the fresh one wins, so a permission change moves the chrome on the next poll.
     const held=me?.permissions??session?.permissions
-    const canOperate=allows(held,perm.PROJECTS_OPERATE,project)
-    const seeUsers=allows(held,perm.CONSOLE_USERS_READ), seeRoles=allows(held,perm.CONSOLE_ROLES_MANAGE)
-    const seeProjectUsers=allows(held,perm.PROJECT_USERS_READ,project), seeScopes=allows(held,perm.PROJECT_SCOPES_READ,project)
+    const canOperate=allows(held, perm.PROJECTS_OPERATE)
+    const seeUsers=allows(held, perm.CONSOLE_USERS_READ), seeRoles=allows(held, perm.CONSOLE_ROLES_MANAGE)
+    const seeProjectUsers=allows(held, perm.PROJECT_USERS_READ), seeScopes=allows(held, perm.PROJECT_SCOPES_READ)
     const seeAccess=seeUsers||seeProjectUsers
-    const seeWorkflows=perm.allowsAnywhere(held,perm.WORKFLOWS_READ)
-    const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
-    const seeReports=perm.allowsAnywhere(held,perm.REPORTS_READ)
-    const mayReadConversation=(project:string)=>allows(held,perm.CONVERSATIONS_READ,project)
-    const seeSimulations=perm.allows(held,perm.SIMULATIONS_READ,project)
-    const seeTools=perm.allows(held,perm.TOOLS_READ,project)
-    const seeChannels=perm.allows(held,perm.CHANNELS_READ,project)
-    const seeAnnotations=perm.allows(held,perm.ANNOTATIONS_READ,project)
+    const seeWorkflows=perm.allows(held, perm.WORKFLOWS_READ)
+    const seeConversations=perm.allows(held, perm.CONVERSATIONS_READ)
+    const seeReports=perm.allows(held, perm.REPORTS_READ)
+    const mayReadConversation=()=>allows(held, perm.CONVERSATIONS_READ)
+    const seeSimulations=perm.allows(held, perm.SIMULATIONS_READ)
+    const seeTools=perm.allows(held, perm.TOOLS_READ)
+    const seeChannels=perm.allows(held, perm.CHANNELS_READ)
+    const seeAnnotations=perm.allows(held, perm.ANNOTATIONS_READ)
     type Item = {route:Route;label:string;icon:IconName;show:boolean}
     const groups: {cap:string; items:Item[]}[] = [
         {cap:'Project', items:[
             {route:'overview',label:'Overview',icon:'home',show:true},
             {route:'conversations',label:'Conversations',icon:'chat',show:seeConversations},
             {route:'reports',label:'Reports',icon:'flag',show:seeReports},
-            {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allowsAnywhere(held,perm.VECTOR_STORE_READ)},
+            {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allows(held, perm.VECTOR_STORE_READ)},
             {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
             {route:'tools',label:'Tools',icon:'tool',show:seeTools},
         ]},
@@ -218,7 +210,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         {cap:'Configuration', items:[
             {route:'channels',label:'Channels',icon:'channel',show:seeChannels},
             {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
-            {route:'pets',label:'Pets',icon:'play',show:perm.allows(held,perm.PETS_READ,project)},
+            {route:'pets',label:'Pets',icon:'play',show:perm.allows(held, perm.PETS_READ)},
             {route:'plugins',label:'Plugins',icon:'plug',show:true},
         ]},
         {cap:'Access', items:[
@@ -238,7 +230,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             ? <AccountsPage project={project} kind={route==='access-users' ? 'people' : 'service'} held={held} projects={agents.map(a=>a.name)} self={session?.subject} providers={session?.providers??[]}/>
             : <main><p className="error">User access is required to read accounts.</p></main>
         if (route==='access-roles') return seeRoles||seeScopes
-            ? <RolesPage projects={agents.map(a=>a.name)} mayEdit={seeRoles}>{seeScopes && <ScopesPanel project={project} held={held}/>}</RolesPage>
+            ? <RolesPage mayEdit={seeRoles}>{seeScopes && <ScopesPanel project={project} held={held}/>}</RolesPage>
             : <main><p className="error">Role access is required to read roles.</p></main>
         if (route==='reports') return <ReportsPage openConversation={openConversation} mayReadConversation={mayReadConversation}/>
         if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
@@ -257,7 +249,6 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     return <div className="shell">
         <aside>
             <a className="brand" href={`${BASE}/`} onClick={e=>navigate(e,'overview')}><span className="brandMark">{initials(project||'ragbits')}</span><div><b>{project||'Console'}</b><small>Ragbits console</small></div></a>
-            {agents.length>1 && <label className="projectSwitch"><p>Project</p><select aria-label="Project" value={project} onChange={e=>pick(e.target.value)}>{agents.map(a=><option key={a.name} value={a.name}>{a.name}</option>)}</select></label>}
             {selectedProject && <div className="projectCard"><i className={`dot ${selectedProject.state}`}/><div><b>{selectedProject.state}</b><small>{[selectedProject.framework, placement(selectedProject)].filter(Boolean).join(' · ')}</small></div>{selectedProject.state==='healthy' && <a className="chatLink" href={chatHref(selectedProject)} target="_blank" rel="noreferrer" title={selectedProject.chat_url}>Chat <I name="external" size={13}/></a>}</div>}
             {!denied && groups.map(group => { const items=group.items.filter(i=>i.show); return items.length ? <nav key={group.cap} aria-label={group.cap}><p>{group.cap}</p>{items.map(item => <a key={item.route} className={active(item.route)?'active':''} href={`${BASE}${ROUTE_PATHS[item.route]}`} onClick={e=>navigate(e,item.route)}><I name={item.icon}/><span>{item.label}</span></a>)}</nav> : null })}
             <div className="identity"><span className="avatar">{initials(me?.display_name??session?.display_name??'Administrator')}</span><div><b>{me?.display_name??session?.display_name??'Administrator'}</b><small>{me?.subject??session?.subject??'Local administrator'}</small></div>{signOut&&<button className="signOut" onClick={signOut}>Sign out</button>}</div>

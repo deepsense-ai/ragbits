@@ -2,10 +2,11 @@
 //! on top of one (ADR 0067).
 //!
 //! The launcher used to compare three ordered roles — `viewer < manager < admin` — and a route
-//! gate was one `>=`. That could not say "the logs for `travel`, nothing else", and it could not
-//! say "for one week". This module replaces the ordering with **containment**: a role is a set of
-//! [`Grant`]s, each naming a permission from `crate::admin_permissions` and how far it reaches,
-//! and a gate asks whether the resolved set contains what the route needs.
+//! gate was one `>=`. That could not say "the logs, nothing else", and it could not say "for one
+//! week". This module replaces the ordering with **containment**: a role is a set of [`Grant`]s,
+//! each naming a permission from `crate::admin_permissions`, and a gate asks whether the resolved
+//! set contains what the route needs. A launcher runs one project (ADR 0240), so a grant reaches
+//! that project or nothing — it is never narrowed to a list of projects.
 //!
 //! Three rules the rest of the launcher leans on:
 //!
@@ -23,8 +24,8 @@
 //! `crate::admin_accounts` records: `check_schema` refuses *any* mismatch, and a bump would strand
 //! every existing registry.
 
+use crate::store::{ReadableTable, TableDefinition};
 use anyhow::{bail, Context, Result};
-use redb::{ReadableTable, TableDefinition};
 
 use crate::admin_permissions;
 use crate::registry::Registry;
@@ -39,7 +40,7 @@ macro_rules! read_table {
     ($txn:expr, $def:expr, $absent:expr) => {
         match $txn.open_table($def) {
             Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok($absent),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok($absent),
             Err(err) => return Err(err.into()),
         }
     };
@@ -53,44 +54,21 @@ const MAX_DESCRIPTION_LENGTH: usize = 500;
 /// A bound on the fan-out of one role or one override list, so a single write cannot make every
 /// later request's resolution expensive. Well above any real role.
 const MAX_GRANTS: usize = 64;
-const MAX_PROJECTS_PER_GRANT: usize = 200;
 const MAX_OVERRIDES: usize = 64;
 
 // --- grants ------------------------------------------------------------------------------------
 
-/// One permission, and how far it reaches.
-///
-/// `projects: None` is "every project, and launcher-wide" — the only shape an unscopable
-/// permission may take. `Some(list)` names the projects it reaches and reaches nothing else,
-/// *including* nothing launcher-wide: a grant narrowed to `travel` is not authority over the
-/// launcher, which is why [`Permissions::allows`] with no project asks for an unscoped grant.
+/// One permission held. Rows written when a grant could name projects carry a `projects` key
+/// until [`retire_project_scopes`] rewrites them at boot.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Grant {
     #[serde(deserialize_with = "read_permission")]
     pub permission: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projects: Option<Vec<String>>,
 }
 
 fn read_permission<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let id = <String as serde::Deserialize>::deserialize(deserializer)?;
     Ok(admin_permissions::canonical(&id))
-}
-
-impl Grant {
-    /// Whether this grant reaches `project` — or, with `None`, whether it is launcher-wide.
-    fn covers(&self, project: Option<&str>) -> bool {
-        match (&self.projects, project) {
-            (None, _) => true,
-            (Some(named), Some(project)) => named.iter().any(|name| name == project),
-            (Some(_), None) => false,
-        }
-    }
-
-    /// The projects this grant names, or `None` when it reaches everything.
-    fn named(&self) -> Option<&[String]> {
-        self.projects.as_deref()
-    }
 }
 
 /// Whether an override adds a permission or takes one away.
@@ -112,8 +90,6 @@ pub struct Override {
     pub effect: Effect,
     #[serde(deserialize_with = "read_permission")]
     pub permission: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub projects: Option<Vec<String>>,
     /// RFC3339, canonicalized on the way in. Absent means it stands until removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
@@ -128,7 +104,7 @@ pub struct Override {
 
 impl Override {
     fn grant(&self) -> Grant {
-        Grant { permission: self.permission.clone(), projects: self.projects.clone() }
+        Grant { permission: self.permission.clone() }
     }
 
     /// Whether this override still stands at `now`. An unparseable timestamp counts as expired:
@@ -158,77 +134,29 @@ pub struct Permissions {
 }
 
 impl Permissions {
-    /// Narrow the signed application assertion to its project. No other project's grants cross.
-    pub fn for_project(&self, project: &str) -> Self {
-        let filter = |grants: &[Grant]| {
-            grants
-                .iter()
-                .filter(|grant| grant.covers(Some(project)))
-                .map(|grant| Grant {
-                    permission: admin_permissions::canonical(&grant.permission),
-                    projects: None,
-                })
-                .collect()
-        };
-        Self { allow: filter(&self.allow), deny: filter(&self.deny) }
-    }
-    /// Every permission, everywhere. The edge-asserted administrator and the loopback break-glass
-    /// principal hold this: ADR 0024 leaves who may administer to the deployment's edge, and
-    /// break-glass is a question about host access rather than about a role.
+    /// Every permission. The edge-asserted administrator and the loopback break-glass principal
+    /// hold this: ADR 0024 leaves who may administer to the deployment's edge, and break-glass is a
+    /// question about host access rather than about a role.
     pub fn all() -> Self {
-        Self {
-            allow: vec![Grant { permission: "admin:*".into(), projects: None }],
-            deny: Vec::new(),
-        }
+        Self { allow: vec![Grant { permission: "admin:*".into() }], deny: Vec::new() }
     }
 
-    /// Take `permission` away everywhere, whatever any allow says — how a deployment that withholds
+    /// Take `permission` away whatever any allow says — how a deployment that withholds
     /// conversation content reaches every principal, `admin:*` included (ADR 0231).
     pub fn deny_everywhere(&mut self, permission: &str) {
-        if !self.deny.iter().any(|grant| grant.permission == permission && grant.projects.is_none())
-        {
-            self.deny.push(Grant { permission: permission.into(), projects: None });
+        if !self.deny.iter().any(|grant| grant.permission == permission) {
+            self.deny.push(Grant { permission: permission.into() });
         }
     }
 
-    /// Whether `permission` is held for `project` — or, with `None`, launcher-wide.
-    pub fn allows(&self, permission: &str, project: Option<&str>) -> bool {
-        covers(&self.allow, permission, project) && !covers(&self.deny, permission, project)
-    }
-
-    /// Whether `permission` is held for *some* project.
-    ///
-    /// The question a collection route asks: `GET /api/agents` has no project in its path,
-    /// and refusing it to someone scoped to one project would lock them out of the console
-    /// entirely. They pass the gate and the handler filters the answer with [`Self::allows`], so
-    /// scope narrows what they see rather than whether they may look.
-    pub fn allows_anywhere(&self, permission: &str) -> bool {
-        let denied_everywhere = self.deny.iter().any(|grant| {
-            admin_permissions::matches(&grant.permission, permission) && grant.projects.is_none()
-        });
-        if denied_everywhere {
-            return false;
-        }
-        self.allow
-            .iter()
-            .filter(|grant| admin_permissions::matches(&grant.permission, permission))
-            .any(|grant| {
-                match grant.named() {
-                    // An unscoped allow with only scoped denies still reaches whatever is not named —
-                    // including a project registered tomorrow.
-                    None => true,
-                    Some(named) => {
-                        named.iter().any(|project| self.allows(permission, Some(project)))
-                    }
-                }
-            })
+    /// Whether `permission` is held.
+    pub fn allows(&self, permission: &str) -> bool {
+        covers(&self.allow, permission) && !covers(&self.deny, permission)
     }
 }
 
-fn covers(grants: &[Grant], permission: &str, project: Option<&str>) -> bool {
-    grants.iter().any(|grant| {
-        admin_permissions::matches(&grant.permission, permission) && grant.covers(project)
-    })
+fn covers(grants: &[Grant], permission: &str) -> bool {
+    grants.iter().any(|grant| admin_permissions::matches(&grant.permission, permission))
 }
 
 /// Resolve a role and a set of overrides into the permissions a request is judged against.
@@ -317,9 +245,8 @@ pub fn valid_id(id: &str) -> Result<String> {
 
 /// Check a set of grants against the catalogue, and canonicalize it.
 ///
-/// Three refusals, each closing a way for the console to display access that does not exist: a
-/// permission this binary does not gate, a project list on a permission that cannot be narrowed,
-/// and an empty project list — which reads as "these projects" and grants nothing.
+/// Refuses a permission this binary does not gate, which would display access that does not exist,
+/// and a permission listed twice.
 #[cfg(test)]
 pub fn valid_grants(grants: &[Grant]) -> Result<Vec<Grant>> {
     valid_grants_with_catalogue(
@@ -348,32 +275,10 @@ pub fn valid_grants_with_catalogue(
             }
             bail!("{permission:?} is not a permission this launcher enforces");
         }
-        let projects = match &grant.projects {
-            None => None,
-            Some(named) => {
-                if !catalogue.iter().any(|entry| entry.id == permission && entry.scopable) {
-                    bail!("{permission:?} cannot be narrowed to projects — it is launcher-wide");
-                }
-                if named.is_empty() {
-                    bail!("{permission:?} names no projects — remove it, or leave it unscoped");
-                }
-                if named.len() > MAX_PROJECTS_PER_GRANT {
-                    bail!("{permission:?} names more than {MAX_PROJECTS_PER_GRANT} projects");
-                }
-                let mut named: Vec<String> =
-                    named.iter().map(|name| name.trim().to_owned()).collect();
-                if named.iter().any(String::is_empty) {
-                    bail!("{permission:?} names an empty project");
-                }
-                named.sort();
-                named.dedup();
-                Some(named)
-            }
-        };
         if checked.iter().any(|other| other.permission == permission) {
             bail!("{permission:?} is listed twice");
         }
-        checked.push(Grant { permission: permission.to_owned(), projects });
+        checked.push(Grant { permission: permission.to_owned() });
     }
     Ok(checked)
 }
@@ -428,7 +333,6 @@ pub fn valid_overrides_with_catalogue(
         checked.push(Override {
             effect: entry.effect,
             permission: grant.permission,
-            projects: grant.projects,
             expires_at,
             note,
             granted_by: granted_by.to_owned(),
@@ -482,7 +386,7 @@ pub fn get_role(registry: &Registry, id: &str) -> Result<Option<RoleRow>> {
 
 /// One role read inside a caller's transaction, so a request that also reads an account resolves
 /// both from one snapshot.
-pub fn role_in(txn: &redb::ReadTransaction, id: &str) -> Result<Option<RoleRow>> {
+pub fn role_in(txn: &crate::store::ReadTransaction, id: &str) -> Result<Option<RoleRow>> {
     let table = read_table!(txn, ROLES, None);
     table
         .get(id)?
@@ -495,10 +399,7 @@ pub fn role_in(txn: &redb::ReadTransaction, id: &str) -> Result<Option<RoleRow>>
 
 /// The same read against a table already open in a write transaction — what the lockout invariant
 /// uses, since it must see the roles as this very write leaves them.
-pub fn role_from(
-    table: &impl ReadableTable<&'static str, &'static str>,
-    id: &str,
-) -> Result<Option<RoleRow>> {
+pub fn role_from(table: &impl ReadableTable, id: &str) -> Result<Option<RoleRow>> {
     table
         .get(id)?
         .map(|json| {
@@ -509,9 +410,7 @@ pub fn role_from(
 }
 
 /// Open the roles table inside `txn`, creating it if this registry has never held one.
-pub fn open_roles(
-    txn: &redb::WriteTransaction,
-) -> Result<redb::Table<'_, &'static str, &'static str>> {
+pub fn open_roles(txn: &crate::store::WriteTransaction) -> Result<crate::store::Table<'_>> {
     Ok(txn.open_table(ROLES)?)
 }
 
@@ -587,7 +486,7 @@ pub fn extend_untouched_built_in_roles(registry: &Registry) -> Result<Vec<String
 pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
     use admin_permissions as p;
     let unscoped = |ids: &[&str]| -> Vec<Grant> {
-        ids.iter().map(|id| Grant { permission: (*id).into(), projects: None }).collect()
+        ids.iter().map(|id| Grant { permission: (*id).into() }).collect()
     };
     let viewer = unscoped(&[
         p::PROJECTS_READ,
@@ -774,6 +673,59 @@ pub fn delete_role(registry: &Registry, id: &str) -> Result<RoleOutcome> {
     Ok(outcome)
 }
 
+/// The accounts table, read raw by [`retire_project_scopes`]; `crate::admin_accounts` owns it.
+const ACCOUNTS: TableDefinition<&str, &str> = TableDefinition::new("admin/accounts");
+
+/// Rewrite the grants an earlier launcher could narrow to projects (ADR 0240), once per boot and in
+/// one write transaction: every `admin/roles` row's `grants` and every `admin/accounts` row's
+/// `overrides`. An entry naming no projects, or naming `project`, loses the `projects` key — it
+/// reaches the one project this launcher runs. An entry naming only other projects is dropped: it
+/// never reached this project, and keeping it would widen access. A row with no `projects` key left
+/// is untouched, so a second boot rewrites nothing. Returns how many rows were rewritten.
+pub fn retire_project_scopes(registry: &Registry, project: &str) -> Result<usize> {
+    fn retire(entries: &mut serde_json::Value, project: &str) -> bool {
+        let Some(list) = entries.as_array_mut() else { return false };
+        let mut changed = false;
+        list.retain_mut(|entry| {
+            let Some(object) = entry.as_object_mut() else { return true };
+            let Some(projects) = object.remove("projects") else { return true };
+            changed = true;
+            match projects {
+                serde_json::Value::Array(named) => {
+                    named.iter().any(|name| name.as_str() == Some(project))
+                }
+                _ => true,
+            }
+        });
+        changed
+    }
+
+    let txn = registry.database().begin_write()?;
+    let rewritten = {
+        let mut rewritten = 0;
+        for (table, field) in [(ROLES, "grants"), (ACCOUNTS, "overrides")] {
+            let mut rows = txn.open_table(table)?;
+            let stored: Vec<(String, String)> = rows
+                .iter()?
+                .map(|row| {
+                    row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned()))
+                })
+                .collect::<Result<_>>()?;
+            for (key, raw) in stored {
+                let mut row: serde_json::Value = serde_json::from_str(&raw)
+                    .with_context(|| format!("reading {} row {key:?}", table.name()))?;
+                if row.get_mut(field).is_some_and(|entries| retire(entries, project)) {
+                    rows.insert(&key, &serde_json::to_string(&row)?)?;
+                    rewritten += 1;
+                }
+            }
+        }
+        rewritten
+    };
+    txn.commit()?;
+    Ok(rewritten)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,11 +735,8 @@ mod tests {
         chrono::Utc::now()
     }
 
-    fn grant(permission: &str, projects: Option<&[&str]>) -> Grant {
-        Grant {
-            permission: permission.into(),
-            projects: projects.map(|list| list.iter().map(|s| (*s).to_string()).collect()),
-        }
+    fn grant(permission: &str) -> Grant {
+        Grant { permission: permission.into() }
     }
 
     fn role(grants: Vec<Grant>) -> RoleRow {
@@ -803,11 +752,10 @@ mod tests {
         }
     }
 
-    fn over(effect: Effect, permission: &str, projects: Option<&[&str]>) -> Override {
+    fn over(effect: Effect, permission: &str) -> Override {
         Override {
             effect,
             permission: permission.into(),
-            projects: projects.map(|list| list.iter().map(|s| (*s).to_string()).collect()),
             expires_at: None,
             note: None,
             granted_by: "root@corp".into(),
@@ -820,42 +768,26 @@ mod tests {
     #[test]
     fn a_missing_role_grants_nothing() {
         let resolved = resolve(None, &[], now());
-        assert!(!resolved.allows(p::PROJECTS_READ, Some("travel")));
-        assert!(!resolved.allows_anywhere(p::PROJECTS_READ));
+        assert!(!resolved.allows(p::PROJECTS_READ));
     }
 
-    /// The scope rule, both directions: a grant narrowed to `travel` reaches `travel` and reaches
-    /// nothing launcher-wide, because authority over one project is not authority over the
-    /// launcher.
+    /// A role's grant is held — the shape every seeded role uses, so the tiers keep behaving as
+    /// they did under the enum.
     #[test]
-    fn a_scoped_grant_reaches_its_projects_and_nothing_else() {
-        let resolved =
-            resolve(Some(&role(vec![grant(p::LOGS_READ, Some(&["travel"]))])), &[], now());
-        assert!(resolved.allows(p::LOGS_READ, Some("travel")));
-        assert!(!resolved.allows(p::LOGS_READ, Some("trip-concierge")));
-        assert!(!resolved.allows(p::LOGS_READ, None));
-        assert!(resolved.allows_anywhere(p::LOGS_READ));
-    }
-
-    /// An unscoped grant is every project *and* launcher-wide — the shape every seeded role uses,
-    /// so the tiers keep behaving as they did under the enum.
-    #[test]
-    fn an_unscoped_grant_reaches_everywhere() {
-        let resolved = resolve(Some(&role(vec![grant(p::LOGS_READ, None)])), &[], now());
-        assert!(resolved.allows(p::LOGS_READ, Some("anything")));
-        assert!(resolved.allows(p::LOGS_READ, None));
+    fn a_grant_is_held() {
+        let resolved = resolve(Some(&role(vec![grant(p::LOGS_READ)])), &[], now());
+        assert!(resolved.allows(p::LOGS_READ));
     }
 
     /// The "for one week, also let them do X" case.
     #[test]
     fn an_allow_override_adds_to_the_role() {
         let resolved = resolve(
-            Some(&role(vec![grant(p::PROJECTS_READ, None)])),
-            &[over(Effect::Allow, p::PROJECT_USERS_MANAGE, Some(&["travel"]))],
+            Some(&role(vec![grant(p::PROJECTS_READ)])),
+            &[over(Effect::Allow, p::PROJECT_USERS_MANAGE)],
             now(),
         );
-        assert!(resolved.allows(p::PROJECT_USERS_MANAGE, Some("travel")));
-        assert!(!resolved.allows(p::PROJECT_USERS_MANAGE, Some("trip-concierge")));
+        assert!(resolved.allows(p::PROJECT_USERS_MANAGE));
     }
 
     /// The other half: take one thing away from someone whose role grants it, without building a
@@ -863,28 +795,25 @@ mod tests {
     #[test]
     fn a_deny_override_removes_what_the_role_grants() {
         let resolved = resolve(
-            Some(&role(vec![grant(p::PROJECT_USERS_MANAGE, None)])),
-            &[over(Effect::Deny, p::PROJECT_USERS_MANAGE, Some(&["travel"]))],
+            Some(&role(vec![grant(p::PROJECT_USERS_MANAGE)])),
+            &[over(Effect::Deny, p::PROJECT_USERS_MANAGE)],
             now(),
         );
-        assert!(!resolved.allows(p::PROJECT_USERS_MANAGE, Some("travel")));
-        assert!(resolved.allows(p::PROJECT_USERS_MANAGE, Some("trip-concierge")));
+        assert!(!resolved.allows(p::PROJECT_USERS_MANAGE));
     }
 
     /// The property that makes a revocation trustworthy: overrides are not applied as a sequence,
     /// so an operator cannot re-add a permission after a deny by putting the allow later.
     #[test]
     fn a_deny_wins_whatever_the_order() {
-        let entries = [
-            over(Effect::Deny, p::PROJECTS_OPERATE, None),
-            over(Effect::Allow, p::PROJECTS_OPERATE, None),
-        ];
+        let entries =
+            [over(Effect::Deny, p::PROJECTS_OPERATE), over(Effect::Allow, p::PROJECTS_OPERATE)];
         let forwards = resolve(Some(&role(vec![])), &entries, now());
         let mut backwards_entries = entries.clone();
         backwards_entries.reverse();
         let backwards = resolve(Some(&role(vec![])), &backwards_entries, now());
-        assert!(!forwards.allows(p::PROJECTS_OPERATE, Some("travel")));
-        assert!(!backwards.allows(p::PROJECTS_OPERATE, Some("travel")));
+        assert!(!forwards.allows(p::PROJECTS_OPERATE));
+        assert!(!backwards.allows(p::PROJECTS_OPERATE));
     }
 
     /// Expiry is evaluated at resolution, which runs on every request — so the week ends without a
@@ -897,20 +826,19 @@ mod tests {
         let future =
             (now + chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
 
-        let mut lapsed = over(Effect::Allow, p::PROJECTS_OPERATE, None);
+        let mut lapsed = over(Effect::Allow, p::PROJECTS_OPERATE);
         lapsed.expires_at = Some(past.clone());
-        assert!(!resolve(Some(&role(vec![])), &[lapsed], now).allows(p::PROJECTS_OPERATE, None));
+        assert!(!resolve(Some(&role(vec![])), &[lapsed], now).allows(p::PROJECTS_OPERATE));
 
-        let mut standing = over(Effect::Allow, p::PROJECTS_OPERATE, None);
+        let mut standing = over(Effect::Allow, p::PROJECTS_OPERATE);
         standing.expires_at = Some(future);
-        assert!(resolve(Some(&role(vec![])), &[standing], now).allows(p::PROJECTS_OPERATE, None));
+        assert!(resolve(Some(&role(vec![])), &[standing], now).allows(p::PROJECTS_OPERATE));
 
         // A lapsed *deny* stops denying, or a temporary revocation would be permanent.
-        let mut lapsed_deny = over(Effect::Deny, p::PROJECTS_OPERATE, None);
+        let mut lapsed_deny = over(Effect::Deny, p::PROJECTS_OPERATE);
         lapsed_deny.expires_at = Some(past);
-        let resolved =
-            resolve(Some(&role(vec![grant(p::PROJECTS_OPERATE, None)])), &[lapsed_deny], now);
-        assert!(resolved.allows(p::PROJECTS_OPERATE, None));
+        let resolved = resolve(Some(&role(vec![grant(p::PROJECTS_OPERATE)])), &[lapsed_deny], now);
+        assert!(resolved.allows(p::PROJECTS_OPERATE));
     }
 
     /// A timestamp the launcher cannot read is treated as past. Fail closed for an allow; a deny
@@ -918,32 +846,9 @@ mod tests {
     /// in.
     #[test]
     fn an_unreadable_expiry_counts_as_expired() {
-        let mut entry = over(Effect::Allow, p::PROJECTS_OPERATE, None);
+        let mut entry = over(Effect::Allow, p::PROJECTS_OPERATE);
         entry.expires_at = Some("next tuesday".into());
-        assert!(!resolve(Some(&role(vec![])), &[entry], now()).allows(p::PROJECTS_OPERATE, None));
-    }
-
-    /// The collection-route question. Someone scoped to one project must still be able to load the
-    /// console; the handler then filters the list down to what they may read.
-    #[test]
-    fn allows_anywhere_admits_a_scoped_holder_and_refuses_a_fully_denied_one() {
-        let scoped =
-            resolve(Some(&role(vec![grant(p::PROJECTS_READ, Some(&["travel"]))])), &[], now());
-        assert!(scoped.allows_anywhere(p::PROJECTS_READ));
-
-        let cancelled = resolve(
-            Some(&role(vec![grant(p::PROJECTS_READ, Some(&["travel"]))])),
-            &[over(Effect::Deny, p::PROJECTS_READ, Some(&["travel"]))],
-            now(),
-        );
-        assert!(!cancelled.allows_anywhere(p::PROJECTS_READ));
-
-        let denied_outright = resolve(
-            Some(&role(vec![grant(p::PROJECTS_READ, None)])),
-            &[over(Effect::Deny, p::PROJECTS_READ, None)],
-            now(),
-        );
-        assert!(!denied_outright.allows_anywhere(p::PROJECTS_READ));
+        assert!(!resolve(Some(&role(vec![])), &[entry], now()).allows(p::PROJECTS_OPERATE));
     }
 
     /// The synthetic principals — the edge-asserted administrator and loopback break-glass — are
@@ -952,9 +857,7 @@ mod tests {
     fn the_all_permissions_set_satisfies_every_declared_gate() {
         let all = Permissions::all();
         for entry in p::CATALOGUE {
-            assert!(all.allows(entry.id, None), "{} is not granted by Permissions::all", entry.id);
-            assert!(all.allows(entry.id, Some("travel")));
-            assert!(all.allows_anywhere(entry.id));
+            assert!(all.allows(entry.id), "{} is not granted by Permissions::all", entry.id);
         }
     }
 
@@ -962,29 +865,13 @@ mod tests {
     /// grant nothing. Refused at the boundary rather than stored.
     #[test]
     fn a_permission_the_launcher_does_not_gate_is_refused() {
-        assert!(valid_grants(&[grant("projects.deploy", None)]).is_err());
-    }
-
-    /// Narrowing a launcher-wide permission cannot mean anything, and storing it would leave a
-    /// role whose ticked box grants nothing.
-    #[test]
-    fn a_launcher_wide_permission_cannot_be_scoped() {
-        assert!(valid_grants(&[grant(p::CONSOLE_USERS_MANAGE, Some(&["travel"]))]).is_err());
-        assert!(valid_grants(&[grant(p::CONSOLE_USERS_MANAGE, None)]).is_ok());
-    }
-
-    /// `Some([])` reads as "these projects" and reaches none of them — always a mistake in the
-    /// form, never an intent.
-    #[test]
-    fn an_empty_project_list_is_refused() {
-        assert!(valid_grants(&[grant(p::LOGS_READ, Some(&[]))]).is_err());
+        assert!(valid_grants(&[grant("projects.deploy")]).is_err());
     }
 
     #[test]
-    fn grants_are_deduplicated_and_sorted_within_a_permission() {
-        let checked = valid_grants(&[grant(p::LOGS_READ, Some(&["b", "a", "b"]))]).unwrap();
-        assert_eq!(checked[0].projects.as_deref(), Some(&["a".to_string(), "b".to_string()][..]));
-        assert!(valid_grants(&[grant(p::LOGS_READ, None), grant(p::LOGS_READ, None)]).is_err());
+    fn a_permission_listed_twice_is_refused() {
+        assert!(valid_grants(&[grant(p::LOGS_READ)]).is_ok());
+        assert!(valid_grants(&[grant(p::LOGS_READ), grant(p::LOGS_READ)]).is_err());
     }
 
     #[test]
@@ -1001,7 +888,7 @@ mod tests {
     /// would make the only record of who granted it a lie.
     #[test]
     fn an_override_records_who_wrote_it_not_who_the_body_claimed() {
-        let mut claimed = over(Effect::Allow, p::LOGS_READ, None);
+        let mut claimed = over(Effect::Allow, p::LOGS_READ);
         claimed.granted_by = "someone-else@corp".into();
         let checked = valid_overrides(&[claimed], "root@corp", "2026-09-04T12:00:00Z").unwrap();
         assert_eq!(checked[0].granted_by, "root@corp");
@@ -1011,12 +898,12 @@ mod tests {
     /// Stored in one shape, so `live_at`'s comparison never has to reason about offsets.
     #[test]
     fn an_expiry_is_canonicalized_to_utc() {
-        let mut entry = over(Effect::Allow, p::LOGS_READ, None);
+        let mut entry = over(Effect::Allow, p::LOGS_READ);
         entry.expires_at = Some("2026-09-11T14:30:00+02:00".into());
         let checked = valid_overrides(&[entry], "root@corp", "now").unwrap();
         assert_eq!(checked[0].expires_at.as_deref(), Some("2026-09-11T12:30:00Z"));
 
-        let mut bad = over(Effect::Allow, p::LOGS_READ, None);
+        let mut bad = over(Effect::Allow, p::LOGS_READ);
         bad.expires_at = Some("whenever".into());
         assert!(valid_overrides(&[bad], "root@corp", "now").is_err());
     }
@@ -1032,37 +919,37 @@ mod tests {
         let admin = resolve(Some(&by_id("admin")), &[], now());
 
         // Viewer reads and does nothing else.
-        assert!(viewer.allows(p::PROJECTS_READ, None) && viewer.allows(p::LOGS_READ, None));
-        assert!(!viewer.allows(p::PROJECTS_OPERATE, None));
-        assert!(!viewer.allows(p::CONSOLE_USERS_READ, None));
+        assert!(viewer.allows(p::PROJECTS_READ) && viewer.allows(p::LOGS_READ));
+        assert!(!viewer.allows(p::PROJECTS_OPERATE));
+        assert!(!viewer.allows(p::CONSOLE_USERS_READ));
         // Manager also operates, and does not govern.
-        assert!(manager.allows(p::PROJECTS_OPERATE, None));
-        assert!(manager.allows(p::PROJECT_USERS_MANAGE, None));
-        assert!(!manager.allows(p::CONSOLE_USERS_MANAGE, None));
+        assert!(manager.allows(p::PROJECTS_OPERATE));
+        assert!(manager.allows(p::PROJECT_USERS_MANAGE));
+        assert!(!manager.allows(p::CONSOLE_USERS_MANAGE));
         // Admin also governs.
         for id in p::GOVERNING {
-            assert!(admin.allows(id, None));
+            assert!(admin.allows(id));
         }
         // Simulations spend a project's model budget, so like workflows they start at admin.
-        assert!(admin.allows(p::SIMULATIONS_READ, None) && admin.allows(p::SIMULATIONS_RUN, None));
-        assert!(!manager.allows(p::SIMULATIONS_READ, None));
-        assert!(!manager.allows(p::SIMULATIONS_RUN, None));
+        assert!(admin.allows(p::SIMULATIONS_READ) && admin.allows(p::SIMULATIONS_RUN));
+        assert!(!manager.allows(p::SIMULATIONS_READ));
+        assert!(!manager.allows(p::SIMULATIONS_RUN));
         // A tool call can send, write or spend for real, so tools also start at admin.
-        assert!(admin.allows(p::TOOLS_READ, None) && admin.allows(p::TOOLS_RUN, None));
-        assert!(!manager.allows(p::TOOLS_READ, None));
+        assert!(admin.allows(p::TOOLS_READ) && admin.allows(p::TOOLS_RUN));
+        assert!(!manager.allows(p::TOOLS_READ));
         // Reading a channel's description is reading the console: no credential is in it.
-        assert!(viewer.allows(p::CHANNELS_READ, None));
+        assert!(viewer.allows(p::CHANNELS_READ));
         // Reports and analytics are a reader's; what users said is not (ADR 0231).
-        assert!(viewer.allows(p::REPORTS_READ, None) && viewer.allows(p::ANALYTICS_READ, None));
-        assert!(!viewer.allows(p::CONVERSATIONS_READ, None));
-        assert!(!manager.allows(p::CONVERSATIONS_READ, None));
+        assert!(viewer.allows(p::REPORTS_READ) && viewer.allows(p::ANALYTICS_READ));
+        assert!(!viewer.allows(p::CONVERSATIONS_READ));
+        assert!(!manager.allows(p::CONVERSATIONS_READ));
         // Every tier contains the one below it, which is what the old `>=` meant.
         for entry in p::CATALOGUE {
-            if viewer.allows(entry.id, None) {
-                assert!(manager.allows(entry.id, None), "manager lost {}", entry.id);
+            if viewer.allows(entry.id) {
+                assert!(manager.allows(entry.id), "manager lost {}", entry.id);
             }
-            if manager.allows(entry.id, None) {
-                assert!(admin.allows(entry.id, None), "admin lost {}", entry.id);
+            if manager.allows(entry.id) {
+                assert!(admin.allows(entry.id), "admin lost {}", entry.id);
             }
         }
     }
@@ -1075,8 +962,8 @@ mod tests {
         let by_id = |id: &str| roles.iter().find(|role| role.id == id).unwrap().clone();
         let viewer = resolve(Some(&by_id("viewer")), &[], now());
         let manager = resolve(Some(&by_id("manager")), &[], now());
-        assert!(viewer.allows(p::FEATURES_READ, None) && !viewer.allows(p::FEATURES_MANAGE, None));
-        assert!(manager.allows(p::FEATURES_MANAGE, None));
+        assert!(viewer.allows(p::FEATURES_READ) && !viewer.allows(p::FEATURES_MANAGE));
+        assert!(manager.allows(p::FEATURES_MANAGE));
     }
 
     // --- the store -------------------------------------------------------------------------------
@@ -1167,7 +1054,7 @@ mod tests {
             id: "log-reader".into(),
             display_name: "Log reader".into(),
             description: String::new(),
-            grants: vec![grant(p::LOGS_READ, Some(&["travel"]))],
+            grants: vec![grant(p::LOGS_READ)],
             built_in: false,
             edited: false,
             created_at: now.clone(),
@@ -1176,16 +1063,13 @@ mod tests {
         assert!(matches!(create_role(&registry, &role).unwrap(), RoleOutcome::Done(_)));
         assert!(matches!(create_role(&registry, &role).unwrap(), RoleOutcome::Exists));
 
-        let update = RoleUpdate {
-            grants: Some(vec![grant(p::LOGS_READ, Some(&["travel", "trip-concierge"]))]),
-            ..Default::default()
-        };
+        let update = RoleUpdate { grants: Some(vec![grant(p::LOGS_READ)]), ..Default::default() };
         assert!(matches!(
             update_role(&registry, "log-reader", update).unwrap(),
             RoleOutcome::Done(_)
         ));
         let stored = get_role(&registry, "log-reader").unwrap().unwrap();
-        assert_eq!(stored.grants[0].projects.as_ref().unwrap().len(), 2);
+        assert_eq!(stored.grants, vec![grant(p::LOGS_READ)]);
         assert_eq!(stored.display_name, "Log reader", "an edit that omits a field leaves it");
 
         assert!(matches!(
@@ -1224,7 +1108,7 @@ mod tests {
         account(&registry, "root@corp", "admin");
 
         let strip = RoleUpdate {
-            grants: Some(vec![grant(p::PROJECTS_READ, None)]),
+            grants: Some(vec![grant(p::PROJECTS_READ)]),
             display_name: Some("Nearly an administrator".into()),
             ..Default::default()
         };
@@ -1236,7 +1120,7 @@ mod tests {
         let stored = get_role(&registry, "admin").unwrap().unwrap();
         assert_eq!(stored.display_name, "Administrator");
         for id in p::GOVERNING {
-            assert!(resolve(Some(&stored), &[], now()).allows(id, None));
+            assert!(resolve(Some(&stored), &[], now()).allows(id));
         }
     }
 
@@ -1250,10 +1134,7 @@ mod tests {
         account(&registry, "val@corp", "manager");
 
         let promote = RoleUpdate {
-            grants: Some(vec![
-                grant(p::CONSOLE_USERS_MANAGE, None),
-                grant(p::CONSOLE_ROLES_MANAGE, None),
-            ]),
+            grants: Some(vec![grant(p::CONSOLE_USERS_MANAGE), grant(p::CONSOLE_ROLES_MANAGE)]),
             ..Default::default()
         };
         assert!(matches!(
@@ -1261,7 +1142,7 @@ mod tests {
             RoleOutcome::Done(_)
         ));
         let strip =
-            RoleUpdate { grants: Some(vec![grant(p::PROJECTS_READ, None)]), ..Default::default() };
+            RoleUpdate { grants: Some(vec![grant(p::PROJECTS_READ)]), ..Default::default() };
         assert!(matches!(update_role(&registry, "admin", strip).unwrap(), RoleOutcome::Done(_)));
     }
 
@@ -1290,8 +1171,8 @@ mod tests {
 
         let lend = crate::admin_accounts::AccountUpdate {
             overrides: Some(vec![
-                over(Effect::Allow, p::CONSOLE_USERS_MANAGE, None),
-                over(Effect::Allow, p::CONSOLE_ROLES_MANAGE, None),
+                over(Effect::Allow, p::CONSOLE_USERS_MANAGE),
+                over(Effect::Allow, p::CONSOLE_ROLES_MANAGE),
             ]),
             ..Default::default()
         };
@@ -1335,7 +1216,7 @@ mod tests {
                 [p::CONSOLE_USERS_MANAGE, p::CONSOLE_ROLES_MANAGE]
                     .into_iter()
                     .map(|permission| {
-                        let mut entry = over(Effect::Allow, permission, None);
+                        let mut entry = over(Effect::Allow, permission);
                         entry.expires_at = Some(past.clone());
                         entry
                     })
@@ -1407,62 +1288,41 @@ mod hierarchy_tests {
     use super::*;
 
     #[test]
-    fn wildcard_denies_win_and_project_filtering_does_not_leak_other_projects() {
+    fn wildcard_denies_win() {
         let permissions: Permissions = serde_json::from_value(serde_json::json!({
-            "allow": [
-                {"permission": "admin:analytics:*", "projects": ["travel"]},
-                {"permission": "admin:tools:run", "projects": ["other"]}
-            ],
-            "deny": [{"permission": "admin:analytics:layouts:*", "projects": ["travel"]}]
+            "allow": [{"permission": "admin:analytics:*"}],
+            "deny": [{"permission": "admin:analytics:layouts:*"}]
         }))
         .unwrap();
-        assert!(permissions.allows("admin:analytics:read", Some("travel")));
-        assert!(permissions.allows_anywhere("admin:analytics:read"));
-        assert!(!permissions.allows("admin:analytics:layouts:write", Some("travel")));
-        assert!(!permissions.allows_anywhere("admin:analytics:layouts:write"));
-        assert!(!permissions.allows("admin:analytics_extra:read", Some("travel")));
-        let forwarded = permissions.for_project("travel");
-        assert!(forwarded.allows("admin:analytics:read", None));
-        assert!(!forwarded.allows("admin:analytics:layouts:write", None));
-        assert!(!forwarded.allows("admin:tools:run", None));
+        assert!(permissions.allows("admin:analytics:read"));
+        assert!(!permissions.allows("admin:analytics:layouts:write"));
+        assert!(!permissions.allows("admin:analytics_extra:read"));
     }
 
     #[test]
     fn old_roles_and_overrides_are_canonicalized_without_losing_reach() {
         let grant: Grant = serde_json::from_value(serde_json::json!({
-            "permission": "project_users.read", "projects": ["travel"]
+            "permission": "project_users.read"
         }))
         .unwrap();
         assert_eq!(grant.permission, "admin:auth:users:read");
-        assert_eq!(grant.projects, Some(vec!["travel".into()]));
         let permissions: Permissions = serde_json::from_value(serde_json::json!({
             "allow": [{"permission": "analytics.read"}, {"permission": "project_scopes.manage"}],
             "deny": [{"permission": "console.users.manage"}]
         }))
         .unwrap();
-        assert!(permissions.allows("admin:analytics:read", None));
-        assert!(permissions.allows("admin:permissions:manage", None));
-        assert!(!permissions.allows("admin:console:users:manage", None));
+        assert!(permissions.allows("admin:analytics:read"));
+        assert!(permissions.allows("admin:permissions:manage"));
+        assert!(!permissions.allows("admin:console:users:manage"));
     }
 
     #[test]
     fn branch_grants_are_validated_against_declared_descendants() {
-        assert!(valid_grants(&[Grant {
-            permission: "admin:analytics:*".into(),
-            projects: Some(vec!["travel".into()])
-        }])
-        .is_ok());
-        assert!(valid_grants(&[Grant {
-            permission: "admin:*".into(),
-            projects: Some(vec!["travel".into()])
-        }])
-        .is_err());
-        assert!(valid_grants(&[Grant { permission: "admin:unknown:*".into(), projects: None }])
-            .is_err());
-        assert!(
-            valid_grants(&[Grant { permission: "admin:*:read".into(), projects: None }]).is_err()
-        );
-        assert!(Permissions::all().allows("admin:future_extension:read", None));
+        assert!(valid_grants(&[Grant { permission: "admin:analytics:*".into() }]).is_ok());
+        assert!(valid_grants(&[Grant { permission: "admin:*".into() }]).is_ok());
+        assert!(valid_grants(&[Grant { permission: "admin:unknown:*".into() }]).is_err());
+        assert!(valid_grants(&[Grant { permission: "admin:*:read".into() }]).is_err());
+        assert!(Permissions::all().allows("admin:future_extension:read"));
         assert!(built_in_roles("now")
             .iter()
             .find(|role| role.id == "admin")

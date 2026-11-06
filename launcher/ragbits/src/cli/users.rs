@@ -82,7 +82,10 @@ pub async fn run() -> Result<()> {
             }
             None => {
                 let registry = super::open_registry()?;
-                println!("Launcher stopped; editing {}", crate::registry::path()?.display());
+                println!(
+                    "Launcher stopped; editing {}",
+                    crate::registry::location(&crate::config::load()?.storage)?
+                );
                 (
                     admin_accounts::list_accounts(&registry)?,
                     admin_roles::list_roles(&registry)?,

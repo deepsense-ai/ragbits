@@ -10,8 +10,8 @@ import { CreateUser, OverridesEditor } from './ConsoleAccess'
 
 const CATALOGUE: Catalogue = {
     permissions: [
-        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
-        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '', scopable: false },
+        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '' },
+        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '' },
     ],
     governing: ['admin:console:users:manage'],
 }
@@ -20,7 +20,7 @@ const ROLE: Role = {
     id: 'viewer',
     display_name: 'Viewer',
     description: '',
-    grants: [{ permission: 'admin:logs:read', projects: ['travel'] }],
+    grants: [{ permission: 'admin:logs:read' }],
     built_in: true,
     created_at: '2026-09-04T00:00:00Z',
     updated_at: '2026-09-04T00:00:00Z',
@@ -29,7 +29,7 @@ const ROLE: Role = {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const editor = (overrides: Override[] = [], onSave = vi.fn()) => {
-    render(<OverridesEditor subject="ada@corp" role={ROLE} overrides={overrides} catalogue={CATALOGUE} projects={['travel']} onSave={onSave} />)
+    render(<OverridesEditor subject="ada@corp" role={ROLE} overrides={overrides} catalogue={CATALOGUE} onSave={onSave} />)
     return onSave
 }
 
@@ -38,7 +38,7 @@ describe('exceptions', () => {
         const onSave = editor()
         fireEvent.click(screen.getByRole('button', { name: 'revoke' }))
         fireEvent.click(screen.getByRole('button', { name: 'Save exceptions' }))
-        expect(onSave).toHaveBeenCalledWith([{ effect: 'deny', permission: 'admin:logs:read', projects: null, expires_at: null }])
+        expect(onSave).toHaveBeenCalledWith([{ effect: 'deny', permission: 'admin:logs:read', expires_at: null }])
     })
 
     it('saving is off until the set changes', () => {
@@ -47,7 +47,7 @@ describe('exceptions', () => {
     })
 
     it('an expired exception says it grants nothing', () => {
-        editor([{ effect: 'allow', permission: 'admin:logs:read', projects: null, expires_at: '2000-01-01T00:00:00Z' }])
+        editor([{ effect: 'allow', permission: 'admin:logs:read', expires_at: '2000-01-01T00:00:00Z' }])
         expect(screen.getByText('expired — grants nothing')).toBeInTheDocument()
     })
 })

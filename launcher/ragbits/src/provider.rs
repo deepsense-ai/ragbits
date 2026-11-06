@@ -285,11 +285,14 @@ impl InstanceView {
         self.record(name, instances).await;
     }
 
-    /// Re-ask the provider about every registered project, and drop what is no longer registered.
+    /// Re-ask the provider about the project, and drop what is no longer configured.
     pub async fn refresh_all(&self, provider: &Provider, config: &Config) {
-        let mut fresh = HashMap::with_capacity(config.projects.len());
-        for (name, record) in &config.projects {
-            fresh.insert(name.clone(), provider.list_instances(name, record).await);
+        let mut fresh = HashMap::with_capacity(1);
+        if let Some(project) = &config.project {
+            fresh.insert(
+                project.name.clone(),
+                provider.list_instances(&project.name, &project.record).await,
+            );
         }
         *self.inner.write().await = fresh;
     }

@@ -10,16 +10,21 @@ from .adapter import (
     build_adapter,
     build_pydantic_adapter,
 )
-from .connected_tools import build_context, build_tools
+from .connected_tools import RagbitsTools, build_context, build_tools, render_tool
+from .declarations import bind_pydantic_tool, declare_pydantic_tool
 from .recording import RecordingModel, llm_call_rows
 
 __all__ = [
     "PydanticAgentAdapter",
     "PydanticFunctionAdapter",
     "RecordingModel",
+    "RagbitsTools",
+    "bind_pydantic_tool",
     "build_adapter",
     "build_context",
     "build_tools",
+    "declare_pydantic_tool",
     "llm_call_rows",
     "build_pydantic_adapter",
+    "render_tool",
 ]

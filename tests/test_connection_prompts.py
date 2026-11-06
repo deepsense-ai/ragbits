@@ -42,7 +42,7 @@ from rb2.connections import (
 )
 from rb2.core.principal import Principal
 from rb2.core.registration import UserContext
-from rb2.connections.tools import bind, describe_tools
+from rb2.connections.tools import bind, describe_connection_tools, describe_tools
 
 _SCOPE = "https://www.googleapis.com/auth/calendar.events"
 _SECRET = "test-connection-prompts-secret"
@@ -357,3 +357,14 @@ def test_without_real_sign_in_the_turn_offers_no_placeholders(monkeypatch, tenan
 @pytest.fixture(autouse=True)
 def launcher_application_identity(application_launcher):
     return application_launcher
+
+
+def test_a_connections_tools_are_grouped_under_its_name_and_carry_its_scope():
+    """Tool annotations (ADR 0241): a placeholder carries the same ones the connected tool would."""
+    gated = _spec(required_scope="chat:use")
+
+    placeholders = placeholder_tools(_Tools, gated)
+
+    assert {p.annotations.group for p in placeholders} == {"Team Chat"}
+    assert {p.annotations.scope for p in placeholders} == {"chat:use"}
+    assert [t.annotations for t in describe_connection_tools(_Tools, gated)] == [p.annotations for p in placeholders]

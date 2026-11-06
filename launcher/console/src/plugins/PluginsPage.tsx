@@ -38,8 +38,8 @@ export const flagProvenance = (flag: FeatureFlag): string =>
         : `Default ${flag.default ? 'on' : 'off'}`
 
 export function PluginsPage({ plugins, project, permissions }: { plugins: Plugin[]; project: string; permissions?: Permissions }) {
-    const read = Boolean(project) && allows(permissions, FEATURES_READ, project)
-    const manage = Boolean(project) && allows(permissions, FEATURES_MANAGE, project)
+    const read = Boolean(project) && allows(permissions, FEATURES_READ)
+    const manage = Boolean(project) && allows(permissions, FEATURES_MANAGE)
     const [flags, setFlags] = useState<Record<string, FeatureFlag>>({})
     const [pending, setPending] = useState<string[]>([])
     const [error, setError] = useState('')

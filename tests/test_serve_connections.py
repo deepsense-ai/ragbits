@@ -1560,11 +1560,11 @@ async def test_claude_tool_handler_returns_is_error_on_bad_args():
     that breaks the Claude turn — the raw MCP handler has no SDK-level tool-error handling of its own.
     No DB: exercises the wrapper directly."""
     from rb2.adapters.claude.connected_tools import _as_sdk_tool
-    from rb2.connections.tools import ToolSpec, describe_tools
+    from rb2.connections.tools import bind, describe_tools
 
     instance = _FakeCalendarTools("tok")
     described = next(s for s in describe_tools(_FakeCalendarTools, "google-calendar") if s.method_name == "do_thing")
-    sdk_tool, _ = _as_sdk_tool(ToolSpec(**vars(described), handler=instance.do_thing, raw_handler=instance.do_thing))
+    sdk_tool, _ = _as_sdk_tool(bind(described, instance))
 
     assert await sdk_tool.handler({"x": "hi"}) == {"content": [{"type": "text", "text": "hi"}]}
 

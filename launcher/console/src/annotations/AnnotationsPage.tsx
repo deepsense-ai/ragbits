@@ -126,7 +126,7 @@ export function AnnotationsPage({ project, held }: {
     const [busy, setBusy] = useState(false)
     const [editing, setEditing] = useState<string>('')
     const [deleting, setDeleting] = useState<string>('')
-    const mayManage = allows(held, ANNOTATIONS_MANAGE, project)
+    const mayManage = allows(held, ANNOTATIONS_MANAGE)
     const form = useRef<HTMLElement>(null)
     useEffect(() => {
         // Optional-called: jsdom has no `scrollIntoView`, and bringing the form into view is a

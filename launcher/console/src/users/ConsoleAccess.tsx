@@ -4,7 +4,7 @@
  *
  * Exceptions are what make "just for this week" a thing the launcher enforces rather than a thing
  * somebody has to remember to undo: permissions granted to or taken from one person on top of their
- * role, each optionally narrowed to projects and optionally expiring.
+ * role, each optionally expiring.
  *
  * The create form writes the account and, for each ticked project, relays a pending grant (ADR 0048)
  * under the same address. Grant outcomes are reported per project, because the fan-out is a
@@ -104,12 +104,11 @@ async function projectDirectory(project: string): Promise<ProjectDirectory> {
  * three different things that look alike to somebody who has not read ADR 0067, and a control
  * whose purpose has to be guessed is a control that gets used wrong.
  */
-export function OverridesEditor({ subject, role, overrides, catalogue, projects, onSave }: {
+export function OverridesEditor({ subject, role, overrides, catalogue, onSave }: {
     subject: string
     role: Role | undefined
     overrides: Override[]
     catalogue: Catalogue
-    projects: string[]
     onSave: (overrides: Override[]) => void
 }) {
     const [draft, setDraft] = useState<Override[]>(overrides)
@@ -142,13 +141,12 @@ export function OverridesEditor({ subject, role, overrides, catalogue, projects,
                             <div>
                                 <b>{entry?.label ?? grant.permission}</b>
                                 {entry?.help && <small>{entry.help}</small>}
-                                {entry?.scopable && <small className="reach">{grant.projects ? `only in ${grant.projects.join(', ')}` : 'in every project'}</small>}
                             </div>
                             <button
                                 title={denied ? 'Restore what the role grants' : 'Revoke this for this person only'}
                                 onClick={() => setDraft((current) => denied
                                     ? current.filter((row) => !(row.effect === 'deny' && row.permission === grant.permission))
-                                    : [...current, { effect: 'deny', permission: grant.permission, projects: null, expires_at: null }])}
+                                    : [...current, { effect: 'deny', permission: grant.permission, expires_at: null }])}
                             >{denied ? 'restore' : 'revoke'}</button>
                         </li>
                     })}
@@ -158,7 +156,7 @@ export function OverridesEditor({ subject, role, overrides, catalogue, projects,
         <section className="overridesBlock">
             <header>
                 <h3>Just for {subject}</h3>
-                <p>Permissions added on top of the role (<b>allow</b>) or taken away from it (<b>deny</b>). Each can be limited to chosen projects and given an expiry, after which the launcher stops applying it on its own.</p>
+                <p>Permissions added on top of the role (<b>allow</b>) or taken away from it (<b>deny</b>). Each can be given an expiry, after which the launcher stops applying it on its own.</p>
             </header>
             {draft.length === 0 && !adding && <p className="accessCreateNote">No exceptions — they hold exactly their role.</p>}
             {draft.length > 0 && <div className="overrideRows">
@@ -170,10 +168,6 @@ export function OverridesEditor({ subject, role, overrides, catalogue, projects,
                         <div className="overrideCell overrideWhat">
                             <b>{about?.label ?? entry.permission}</b>
                             {about?.help && <small>{about.help}</small>}
-                        </div>
-                        <div className="overrideCell">
-                            <span className="fieldCap">Projects</span>
-                            <span>{entry.projects ? entry.projects.join(', ') : 'all projects'}</span>
                         </div>
                         <label className="overrideCell overrideWhen">
                             <span className="fieldCap">Expires</span>
@@ -201,7 +195,6 @@ export function OverridesEditor({ subject, role, overrides, catalogue, projects,
             {adding
                 ? <AddOverride
                     catalogue={catalogue}
-                    projects={projects}
                     entry={adding}
                     onChange={setAdding}
                     onCancel={() => setAdding(null)}
@@ -213,7 +206,7 @@ export function OverridesEditor({ subject, role, overrides, catalogue, projects,
                         setAdding(null)
                     }}
                 />
-                : <button onClick={() => setAdding({ effect: 'allow', permission: catalogue.permissions[0]?.id ?? '', projects: null, expires_at: null })}>Add a permission</button>}
+                : <button onClick={() => setAdding({ effect: 'allow', permission: catalogue.permissions[0]?.id ?? '', expires_at: null })}>Add a permission</button>}
         </section>
 
         <section className="overridesBlock overridesEffect">
@@ -225,7 +218,7 @@ export function OverridesEditor({ subject, role, overrides, catalogue, projects,
                 {byGroup(catalogue.permissions).map(([group, entries]) => {
                     const held = entries.filter((entry) =>
                         resolved.allow.some((grant) => grant.permission === entry.id) &&
-                        !resolved.deny.some((grant) => grant.permission === entry.id && !grant.projects))
+                        !resolved.deny.some((grant) => grant.permission === entry.id))
                     if (!held.length) return null
                     return <div key={group}>
                         <dt>{group}</dt>
@@ -244,16 +237,14 @@ export function OverridesEditor({ subject, role, overrides, catalogue, projects,
 }
 
 /** The add form: one field per thing an exception says, each captioned. */
-function AddOverride({ catalogue, projects, entry, onChange, onAdd, onCancel }: {
+function AddOverride({ catalogue, entry, onChange, onAdd, onCancel }: {
     catalogue: Catalogue
-    projects: string[]
     entry: Override
     onChange: (entry: Override) => void
     onAdd: () => void
     onCancel: () => void
 }) {
     const info = catalogue.permissions.find((candidate) => candidate.id === entry.permission)
-    const scoped = entry.projects !== null && entry.projects !== undefined
     return <div className="overrideAdd">
         <div className="overrideAddFields">
             <label className="overrideEffect">
@@ -273,24 +264,10 @@ function AddOverride({ catalogue, projects, entry, onChange, onAdd, onCancel }: 
                     label="Permission"
                     placeholder="choose a permission…"
                     empty="no permission matches"
-                    onPick={(permission) => onChange({ ...entry, permission, projects: null })}
+                    onPick={(permission) => onChange({ ...entry, permission })}
                 />
                 {info?.help && <em className="accessFieldHint">{info.help}</em>}
             </div>
-            <label>
-                <span className="fieldCap">Reach</span>
-                {info?.scopable
-                    ? <select
-                        value={scoped ? 'some' : 'all'}
-                        aria-label="Reach"
-                        onChange={(e) => onChange({ ...entry, projects: e.target.value === 'all' ? null : [] })}
-                    >
-                        <option value="all">all projects</option>
-                        <option value="some">chosen projects…</option>
-                    </select>
-                    : <select value="all" aria-label="Reach" disabled><option value="all">console-wide</option></select>}
-                {!info?.scopable && <em className="accessFieldHint">this permission names no project</em>}
-            </label>
             <label className="overrideWhen">
                 <span className="fieldCap">Expires</span>
                 <input type="datetime-local" aria-label="Expires" value={toLocalInput(entry.expires_at)} onChange={(e) => onChange({ ...entry, expires_at: fromLocalInput(e.target.value) })} />
@@ -301,27 +278,8 @@ function AddOverride({ catalogue, projects, entry, onChange, onAdd, onCancel }: 
                 <input type="text" placeholder="why — a ticket, a reason" aria-label="Note" value={entry.note ?? ''} onChange={(e) => onChange({ ...entry, note: e.target.value })} />
             </label>
         </div>
-        {info?.scopable && scoped && <div className="overrideAddScope">
-            <span>Only in:</span>
-            {projects.length === 0 && <em className="accessFieldHint">no projects are registered</em>}
-            {projects.map((project) => (
-                <button
-                    key={project}
-                    type="button"
-                    className="rolePill"
-                    aria-pressed={entry.projects?.includes(project)}
-                    onClick={() => onChange({
-                        ...entry,
-                        projects: entry.projects?.includes(project)
-                            ? entry.projects.filter((name) => name !== project)
-                            : [...(entry.projects ?? []), project].sort(),
-                    })}
-                >{project}</button>
-            ))}
-            {!entry.projects?.length && projects.length > 0 && <em className="accessFieldError">pick at least one project, or choose all</em>}
-        </div>}
         <div className="overrideAddActions">
-            <button className="is-primary" disabled={!entry.permission || (scoped && !entry.projects?.length)} onClick={onAdd}>Add</button>
+            <button className="is-primary" disabled={!entry.permission} onClick={onAdd}>Add</button>
             <button onClick={onCancel}>Cancel</button>
         </div>
     </div>

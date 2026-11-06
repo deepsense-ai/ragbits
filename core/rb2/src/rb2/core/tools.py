@@ -21,37 +21,135 @@ Names are **qualified** here, not at the edges: a producer describes its class u
 so two producers exposing ``list_events`` cannot collide into one tool for the model. An adapter
 that flattens every spec into one namespace — all four do — therefore cannot forget to namespace.
 
-No SDK, no framework and no extension import lives here — stdlib, plus core's own
-:mod:`rb2.core.redaction` and the deepest settings layer (:mod:`rb2.config`) that decides
-whether its screen is on. That is the point: this is the code every producer and every adapter
-share.
+One schema path (ADR 0242): a class's methods are declared through :func:`rb2.declare_tool`, the
+same derivation an application's own tools take, and the one compatibility gate —
+:func:`rb2.core.tool_schema.validate_declarations` — reads the resulting JSON Schema for both.
+
+No SDK, no framework and no extension import lives here — stdlib and Pydantic (through
+:mod:`rb2.core.tool_declaration`), plus core's own :mod:`rb2.core.redaction` and the deepest
+settings layer (:mod:`rb2.config`) that decides whether its screen is on. That is the point: this
+is the code every producer and every adapter share.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import functools
 import inspect
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import Any, Literal, get_args, get_origin, get_type_hints
+import weakref
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, fields, replace
+from typing import TYPE_CHECKING, Any, TypeVar, get_type_hints
+
+from pydantic import ValidationError
 
 from rb2.config import tool_result_screen_enabled
 
 from .redaction import exceeds_inline_limit, redact_value
+from .tool_schema import MAX_TOOL_NAME as _MAX_TOOL_NAME
+from .tool_schema import TOOL_NAME_RE as _TOOL_NAME_RE
+from .tool_schema import schema_problems, validate_declarations
+
+if TYPE_CHECKING:
+    from .tool_declaration import ToolDeclaration
 
 logger = logging.getLogger(__name__)
 
-# The tightest limit across the SDKs we serve: OpenAI hard-caps a function name at 64 chars and
-# allows only [a-zA-Z0-9_-]. A name core hands out must be legal everywhere, so this is the bar.
-_MAX_TOOL_NAME = 64
-_TOOL_NAME_RE = re.compile(rf"^[a-zA-Z0-9_-]{{1,{_MAX_TOOL_NAME}}}$")
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+#: Where :func:`annotate_tool` leaves a method's tool annotations for discovery to read.
+_ANNOTATIONS_ATTR = "__ragbits_tool_annotations__"
+
+
+@dataclass(frozen=True)
+class ToolAnnotations:
+    """How a tool presents itself, and what it claims about its effects (ADR 0241).
+
+    The vocabulary is MCP's ``ToolAnnotations`` (``title``, ``readOnlyHint``, ``destructiveHint``,
+    ``idempotentHint``, ``openWorldHint``) plus two fields Ragbits's surfaces need: ``group``, the
+    heading a list shows the tool under, and ``scope``, the scope (ADR 0103) its producer gates it
+    on. Every field defaults to *not claimed* — ``None``, never ``False`` — so a surface can tell
+    "the author said it writes nothing" from "the author said nothing" and pick its own default for
+    the second (MCP assumes the worst: destructive, open-world).
+
+    They are **claims, not enforcement**. Nothing in core checks that a ``read_only`` tool writes
+    nothing; a surface uses them to present and to ask (the console confirms a ``destructive`` one),
+    and an application's own policy decides what a claim is worth.
+    """
+
+    #: A human name; a surface falls back to the tool's name.
+    title: str | None = None
+    #: The heading a surface lists the tool under (discovery defaults it to the qualifier).
+    group: str | None = None
+    #: The tool does not change its environment.
+    read_only: bool | None = None
+    #: The tool may destroy or overwrite, or act irreversibly on the world (send, buy, delete).
+    destructive: bool | None = None
+    #: Calling it again with the same arguments has no further effect.
+    idempotent: bool | None = None
+    #: The tool reaches an open world — the web, a third party — rather than a closed domain.
+    open_world: bool | None = None
+    #: The scope its producer gates it on, for a surface to show; holding it is still checked there.
+    scope: str | None = None
+
+    def defaulted(self, **defaults: Any) -> ToolAnnotations:
+        """These annotations, with each field still unclaimed taken from ``defaults``."""
+        unknown = defaults.keys() - {f.name for f in fields(self)}
+        if unknown:
+            raise TypeError(f"unknown tool annotations: {sorted(unknown)}")
+        return replace(self, **{key: value for key, value in defaults.items() if getattr(self, key) is None})
+
+
+def annotate_tool(  # noqa: PLR0913 — one keyword per annotation
+    *,
+    title: str | None = None,
+    group: str | None = None,
+    read_only: bool | None = None,
+    destructive: bool | None = None,
+    idempotent: bool | None = None,
+    open_world: bool | None = None,
+    scope: str | None = None,
+) -> Callable[[_F], _F]:
+    """Give one tool method (or a function handed to ``declare_tool``) its :class:`ToolAnnotations`.
+
+    The function is returned unchanged except for one attribute discovery reads::
+
+        class CalendarTools:
+            @rb2.annotate_tool(title="List events", read_only=True)
+            async def list_events(self, day: str) -> list[dict]: ...
+
+    :func:`describe_tools` reads it (defaulting ``group`` to the qualifier), and so does
+    ``declare_tool`` when it is given no ``annotations=`` of its own.
+    """
+    annotations = ToolAnnotations(
+        title=title,
+        group=group,
+        read_only=read_only,
+        destructive=destructive,
+        idempotent=idempotent,
+        open_world=open_world,
+        scope=scope,
+    )
+
+    def mark(func: _F) -> _F:
+        setattr(func, _ANNOTATIONS_ATTR, annotations)
+        return func
+
+    return mark
+
+
+def tool_annotations_of(func: Callable[..., Any]) -> ToolAnnotations:
+    """The annotations :func:`annotate_tool` left on ``func`` (or a method it wraps), else none claimed."""
+    found = getattr(func, _ANNOTATIONS_ATTR, None) or getattr(inspect.unwrap(func), _ANNOTATIONS_ATTR, None)
+    return found if isinstance(found, ToolAnnotations) else ToolAnnotations()
 
 
 class UnsupportedAnnotation(TypeError):
-    """A tool method's parameter cannot be expressed as JSON Schema.
+    """A tool method cannot be declared, or its schema is one some adapter cannot serve.
 
     Raised only while *describing* a class (boot time, or a per-turn rebuild), never while running a
     tool. Guessing instead — the old behaviour, which mapped everything unknown to ``"string"`` — told
@@ -82,8 +180,8 @@ class ToolDescriptor:
     rather than each against itself — the only way this class of drift shows up.
 
     ``method_name`` is the bare Python method, kept for logs and error messages. ``parameters`` is
-    JSON Schema derived from the signature; adapters that infer schemas natively (Pydantic AI, OpenAI)
-    ignore it, adapters that require an explicit one (Claude) read it.
+    JSON Schema derived from the signature; an adapter that infers schemas natively (OpenAI) ignores
+    it, the others (Claude, Pydantic AI since ADR 0243, ragbits) read it.
     """
 
     # Explicit application definitions may keep an existing unique wire name. Their
@@ -94,6 +192,8 @@ class ToolDescriptor:
     parameters: dict[str, Any]
     output_schema: dict[str, Any] | None = field(default=None, kw_only=True)
     """Successful return schema, when declared; None means unspecified, not JSON null."""
+    annotations: ToolAnnotations = field(default_factory=ToolAnnotations, kw_only=True)
+    """Presentation and effect claims (ADR 0241), carried unchanged into every bound spec."""
 
 
 @dataclass(frozen=True)
@@ -128,35 +228,110 @@ class ToolSpec(ToolDescriptor):
     raw_handler: Callable[..., Awaitable[Any]] | None = None
 
 
-def describe_tools(cls: type, qualifier: str) -> list[ToolDescriptor]:
+def describe_tools(cls: type, qualifier: str) -> list[ToolDeclaration]:
     r"""Describe a tool class's tools — name, description, JSON Schema — without an instance.
 
-    Public async methods become tools (``_``-prefixed skipped), each named ``{qualifier}__{method}``.
-    An instance (a credential, a client) is only needed to *bind* a handler, not to describe one,
-    which is what lets a producer validate a tool class at boot; at turn time it describes again and
-    :func:`bind`\ s the result to the instance it built.
+    Public async methods become tools (``_``-prefixed skipped), each declared with
+    :func:`rb2.declare_tool` as ``{qualifier}__{method}`` (ADR 0242) — the one schema derivation
+    application tools take too, so a nested model, a union or a ``Field`` constraint means the same
+    thing in both. An instance (a credential, a client) is only needed to *bind* a handler, not to
+    describe one, which is what lets a producer validate a tool class at boot; at turn time it
+    describes again and :func:`bind`\ s the result to the instance it built. Declaring is memoized
+    per method, so that per-turn describe costs a walk of the class, not a Pydantic model per tool;
+    each call hands out its own copy of every schema.
 
     Members are read off the **class**, not an instance: ``inspect.getmembers`` calls ``getattr`` on
     everything it walks, so walking an instance *evaluates every property* — a lazy HTTP client would
     be built on every turn, and a property that raises would take down discovery for the whole class.
     On the class, a property is just a ``property`` object and is never called.
 
-    Raises :class:`UnsupportedAnnotation` if a parameter cannot be typed.
+    ``*args``/``**kwargs`` stay out of the schema, as they always have; the model never fills them.
+    A described tool's ``output_schema`` is unspecified (:data:`rb2.UNSPECIFIED`, so ``None``).
+    Each tool carries the :class:`ToolAnnotations` :func:`annotate_tool` put on its method, its
+    ``group`` defaulting to ``qualifier`` (ADR 0241); :func:`bind` carries them into the spec.
+
+    Raises :class:`UnsupportedAnnotation` if a method cannot be declared — a parameter without a
+    type, a positional-only one, a type Pydantic cannot describe — or if its schema is one some
+    adapter cannot serve (:func:`rb2.core.tool_schema.validate_declarations`).
     """
-    described: list[ToolDescriptor] = []
-    for method_name, func in inspect.getmembers(cls, predicate=inspect.iscoroutinefunction):
-        if method_name.startswith("_"):
-            continue
-        doc = inspect.getdoc(func) or ""
-        described.append(
-            ToolDescriptor(
-                name=f"{qualifier}__{method_name}",
-                method_name=method_name,
-                description=doc.split("\n\n", 1)[0].strip(),
-                parameters=_json_schema_for(func, owner=f"{cls.__name__}.{method_name}", doc=doc),
-            )
-        )
+    described: list[ToolDeclaration] = []
+    for method_name, func in _tool_methods(cls):
+        declaration, problems = _declared_method(cls, func, qualifier=qualifier, method_name=method_name)
+        if problems:
+            raise UnsupportedAnnotation(f"{cls.__name__}.{method_name}: {'; '.join(problems)}")
+        described.append(replace(declaration, parameters=copy.deepcopy(declaration.parameters)))
     return described
+
+
+def _tool_methods(cls: type) -> list[tuple[str, Callable[..., Any]]]:
+    """The class's tools: its public coroutine functions, read off the class (never an instance)."""
+    return [
+        (name, func)
+        for name, func in inspect.getmembers(cls, predicate=inspect.iscoroutinefunction)
+        if not name.startswith("_")
+    ]
+
+
+# function -> {(qualifier, method name): (its declaration, its schema problems)}. Keyed weakly on the
+# function itself, so a class defined in a test (or a method patched onto one) is described afresh
+# and nothing here outlives the class that owns it.
+_DECLARED: weakref.WeakKeyDictionary[Callable[..., Any], dict[tuple[str, str], tuple[ToolDeclaration, list[str]]]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _declared_method(
+    cls: type, func: Callable[..., Any], *, qualifier: str, method_name: str
+) -> tuple[ToolDeclaration, list[str]]:
+    """One method declared as ``{qualifier}__{method_name}``, with its schema problems (memoized)."""
+    key = (qualifier, method_name)
+    try:
+        cached = _DECLARED.get(func)
+    except TypeError:  # not weak-referenceable: declare it every time
+        cached = None
+    if cached is not None and key in cached:
+        return cached[key]
+
+    from .tool_declaration import UNSPECIFIED, declare_tool  # tool_declaration builds on this module
+
+    owner = f"{cls.__name__}.{method_name}"
+    try:
+        hints = get_type_hints(func, include_extras=True)
+    except Exception as exc:  # an unimportable forward ref, a broken module namespace
+        raise UnsupportedAnnotation(f"{owner}: could not resolve type hints ({exc})") from exc
+    variadic: list[str] = []
+    for pname, param in inspect.signature(func).parameters.items():
+        if pname == "self":
+            continue  # bound away at call time
+        if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            variadic.append(pname)  # no single JSON type; never offered to the model
+        elif pname not in hints:
+            raise UnsupportedAnnotation(
+                f"{owner}: parameter {pname!r} has no type annotation — annotate it so the tool's "
+                "schema can be derived (or make the method private with a leading underscore)"
+            )
+    try:
+        # The output is left unspecified: a connection tool's return was never part of its contract.
+        # The annotations are the method's own (`annotate_tool`), grouped under the qualifier unless
+        # the method names its own group.
+        declaration = declare_tool(
+            func,
+            name=f"{qualifier}__{method_name}",
+            hidden_parameters=variadic,
+            output_type=UNSPECIFIED,
+            annotations=tool_annotations_of(func).defaulted(group=qualifier),
+        )
+    except Exception as exc:  # a positional-only parameter, a type Pydantic cannot describe
+        raise UnsupportedAnnotation(f"{owner}: {exc}") from exc
+    # `method_name` is the attribute `bind` reads off the instance, which an aliased function's
+    # `__name__` (what declare_tool records) need not be.
+    declaration = replace(declaration, method_name=method_name)
+    entry = (declaration, schema_problems(declaration.parameters))
+    try:
+        _DECLARED.setdefault(func, {})[key] = entry
+    except TypeError:
+        pass
+    return entry
 
 
 def _tool_candidates(cls: type) -> list[str]:
@@ -180,33 +355,39 @@ def validation_errors(tool_classes: Mapping[str, type], *, owner: str = "connect
     * every tool can **reach** that argument — a ``@staticmethod``/``@classmethod`` is bound to the
       class, never the instance, so it can never see ``self._token``,
     * every tool's **name** is legal for the strictest SDK we serve, and unique across qualifiers,
-    * every parameter can be expressed as JSON Schema *that every adapter accepts*.
+    * every tool can be **declared** (:func:`rb2.declare_tool`) and its schema passes the gate an
+      application's declarations pass too, :func:`rb2.core.tool_schema.validate_declarations` —
+      JSON Schema *that every adapter accepts* (ADR 0242).
     """
     errors: list[str] = []
     seen: dict[str, str] = {}  # tool name -> the qualifier that claimed it
     for qualifier, cls in sorted(tool_classes.items()):
         errors.extend(f"{owner} {qualifier!r}: {problem}" for problem in _class_problems(cls))
         _warn_about_skipped(cls)
-        try:
-            described = describe_tools(cls, qualifier)
-        except UnsupportedAnnotation as exc:
-            errors.append(f"{owner} {qualifier!r}: {exc}")
-            continue
-        if not described:
+        methods = _tool_methods(cls)
+        if not methods:
             errors.append(
                 f"{owner} {qualifier!r}: {cls.__name__} exposes no tools (a tool is a public `async def` method)"
             )
-        for tool in described:
-            if not _TOOL_NAME_RE.match(tool.name):
+        declared: list[ToolDeclaration] = []
+        for method_name, func in methods:
+            name = f"{qualifier}__{method_name}"
+            if (claimed := seen.get(name)) is not None:
+                errors.append(f"tool name {name!r} is claimed by both {claimed!r} and {qualifier!r}")
+            seen[name] = qualifier
+            if not _TOOL_NAME_RE.match(name):
                 errors.append(
-                    f"{owner} {qualifier!r}: tool name {tool.name!r} "
-                    f"({len(tool.name)} chars) is not a legal tool name — it must match "
+                    f"{owner} {qualifier!r}: tool name {name!r} "
+                    f"({len(name)} chars) is not a legal tool name — it must match "
                     f"[a-zA-Z0-9_-] and be at most {_MAX_TOOL_NAME} characters. Shorten the "
                     f"{owner} id or the method name."
                 )
-            if (claimed := seen.get(tool.name)) is not None:
-                errors.append(f"tool name {tool.name!r} is claimed by both {claimed!r} and {qualifier!r}")
-            seen[tool.name] = qualifier
+                continue
+            try:
+                declared.append(_declared_method(cls, func, qualifier=qualifier, method_name=method_name)[0])
+            except UnsupportedAnnotation as exc:
+                errors.append(f"{owner} {qualifier!r}: {exc}")
+        errors.extend(f"{owner} {qualifier!r}: {problem}" for problem in validate_declarations(declared))
     return errors
 
 
@@ -285,10 +466,10 @@ def guarded(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callab
     boundary lives here, at the one place a handler is bound, rather than in each edge — where two of
     four already proved it gets forgotten.
 
-    ``functools.wraps`` is not cosmetic: the Pydantic AI and OpenAI edges infer each tool's schema
-    from this object (``add_function(spec.handler)`` / ``function_tool(spec.handler)``), reading its
-    name, docstring, ``inspect.signature`` and type hints. Without it both edges would see
-    ``(*args, **kwargs)`` and publish a tool with no arguments.
+    ``functools.wraps`` is not cosmetic: the OpenAI edge infers each tool's schema from this object
+    (``function_tool(spec.handler)``), reading its name, docstring, ``inspect.signature`` and type
+    hints. Without it that edge would see ``(*args, **kwargs)`` and publish a tool with no arguments.
+    (The Pydantic AI edge inferred the same way until ADR 0243; it now renders ``spec.parameters``.)
 
     The ``__wrapped__`` link ``wraps`` leaves behind is what carries that: ``inspect.signature``
     follows it and reports the *original* method's signature, so the parameter hints reach both edges
@@ -313,17 +494,33 @@ def guarded(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callab
     because this swallows it first. That was never portable — the same raise does nothing useful on
     the other three SDKs — so it already broke the "write it once, it runs on every SDK" promise it
     appears to serve.
+
+    One exception says more: a declaration's own argument check (ADR 0242). Its errors are about
+    the arguments the model just sent, so it is told which ones and why — location and message,
+    never the input — and can call again; anything else, raised by the tool itself, stays the type.
     """
 
     @functools.wraps(handler)
     async def run(*args: Any, **kwargs: Any) -> Any:
         try:
             return await handler(*args, **kwargs)
+        except ValidationError as exc:
+            if exc.title != f"{tool_name}Input":  # the tool's own validation, not its arguments'
+                logger.exception("Tool %s failed", tool_name)
+                return f"Tool {tool_name} failed: {type(exc).__name__}"
+            logger.info("Tool %s was called with invalid arguments", tool_name)
+            return f"Tool {tool_name} was called with invalid arguments: {_argument_errors(exc)}"
         except Exception as exc:
             logger.exception("Tool %s failed", tool_name)
             return f"Tool {tool_name} failed: {type(exc).__name__}"
 
     return run
+
+
+def _argument_errors(exc: ValidationError) -> str:
+    """A declaration's argument errors as one line, without the rejected input."""
+    errors = exc.errors(include_url=False, include_input=False, include_context=False)
+    return "; ".join(f"{'.'.join(map(str, error['loc'])) or 'arguments'}: {error['msg']}" for error in errors)
 
 
 def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callable[..., Awaitable[Any]]:
@@ -396,20 +593,28 @@ def bind(tool: ToolDescriptor, instance: Any) -> ToolSpec:
     renders itself, and never with respect to what a result may contain. An edge that took the bare
     method would leak past the screen for its SDK alone — exactly the per-adapter divergence this
     function exists to prevent.
+
+    A tool :func:`describe_tools` declared binds through its declaration
+    (:meth:`rb2.ToolDeclaration.bind`), so the model's arguments are validated and converted to
+    the method's types — a nested model arrives as that model — before the method runs. A
+    descriptor built by hand binds the method as it is.
     """
-    bound = screened(getattr(instance, tool.method_name), tool_name=tool.name)
+    from .tool_declaration import ToolDeclaration  # tool_declaration builds on this module
+
+    method = getattr(instance, tool.method_name)
+    if isinstance(tool, ToolDeclaration):
+        return tool.bind(method)
+    bound = screened(method, tool_name=tool.name)
     return ToolSpec(
         name=tool.name,
         method_name=tool.method_name,
         description=tool.description,
         parameters=tool.parameters,
         output_schema=tool.output_schema,
+        annotations=tool.annotations,
         handler=guarded(bound, tool_name=tool.name),
         raw_handler=bound,
     )
-
-
-_PRIMITIVES: dict[Any, str] = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
 
 def _arg_docs(doc: str) -> dict[str, str]:
@@ -444,100 +649,3 @@ def _arg_docs(doc: str) -> dict[str, str]:
         elif current is not None:
             args[current] = f"{args[current]} {stripped}".strip()
     return args
-
-
-def _json_schema_for(func: Callable[..., Any], *, owner: str, doc: str = "") -> dict[str, Any]:
-    """Derive a JSON-Schema object for a tool method's arguments.
-
-    Supports primitives, ``list``/``tuple`` (with an ``items`` type), ``Literal`` (as an enum), and
-    ``Optional``/``X | None``. Anything else — a pydantic model, a ``dict``, an unannotated parameter —
-    raises :class:`UnsupportedAnnotation` rather than being guessed at.
-
-    Claude and ragbits are the *consumers* (Pydantic AI and OpenAI infer their own from the handler), but this is
-    validated for *every* adapter, and the accepted set is the **intersection** of what all three can
-    serve — not the union. A schema core is happy with but one SDK rejects at run time is exactly the
-    failure this boot-time gate exists to prevent, and it is the reason ``dict`` is not on the list
-    above (see :func:`_json_schema_for_annotation`).
-    """
-    # ``get_type_hints`` resolves stringized annotations (``from __future__ import annotations`` /
-    # PEP 563), which the tool class almost certainly uses — reading ``param.annotation`` raw would
-    # hand back the *string* "int" and collapse every param to "string".
-    try:
-        hints = get_type_hints(func)
-    except Exception as exc:  # an unimportable forward ref, a broken module namespace
-        raise UnsupportedAnnotation(f"{owner}: could not resolve type hints ({exc})") from exc
-
-    arg_docs = _arg_docs(doc)
-    props: dict[str, Any] = {}
-    required: list[str] = []
-    for pname, param in inspect.signature(func).parameters.items():
-        if pname == "self" or param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
-            continue  # `self` is bound away at call time; *args/**kwargs have no single JSON type
-        if pname not in hints:
-            raise UnsupportedAnnotation(
-                f"{owner}: parameter {pname!r} has no type annotation — annotate it so the tool's "
-                "schema can be derived (or make the method private with a leading underscore)"
-            )
-        schema = _json_schema_for_annotation(hints[pname], owner=owner, pname=pname)
-        if description := arg_docs.get(pname):
-            schema["description"] = description
-        if param.default is inspect.Parameter.empty:
-            required.append(pname)
-        elif param.default is not None:
-            schema["default"] = param.default
-        props[pname] = schema
-    return {"type": "object", "properties": props, "required": required}
-
-
-def _json_schema_for_annotation(annotation: Any, *, owner: str, pname: str) -> dict[str, Any]:
-    """One parameter's annotation -> its JSON Schema. Raises on anything it cannot express."""
-    origin = get_origin(annotation)
-    args = get_args(annotation)
-
-    # Optional[X] / X | None -> X (its absence is already expressed by `required`).
-    if origin is not None and type(None) in args:
-        rest = [a for a in args if a is not type(None)]
-        if len(rest) != 1:
-            raise UnsupportedAnnotation(
-                f"{owner}: parameter {pname!r} is a union of several types, which has no single JSON-Schema type"
-            )
-        return _json_schema_for_annotation(rest[0], owner=owner, pname=pname)
-
-    if origin is Literal:
-        # A Literal's members must share one JSON type for the enum to be well formed.
-        types = {_PRIMITIVES.get(type(arg)) for arg in args}
-        if len(types) != 1 or None in types:
-            raise UnsupportedAnnotation(f"{owner}: parameter {pname!r} is a Literal of mixed or non-primitive values")
-        return {"type": types.pop(), "enum": list(args)}
-
-    if annotation in _PRIMITIVES:
-        return {"type": _PRIMITIVES[annotation]}
-
-    if annotation in (list, tuple) or origin in (list, tuple, Sequence):
-        if not args:
-            raise UnsupportedAnnotation(
-                f"{owner}: parameter {pname!r} is a bare {annotation!r} — parameterize it (e.g. list[str]) "
-                "so the model knows what the elements are"
-            )
-        return {"type": "array", "items": _json_schema_for_annotation(args[0], owner=owner, pname=pname)}
-
-    if annotation is dict or origin in (dict, Mapping):
-        # Core could describe this ({"type": "object"}) — but the OpenAI adapter cannot *serve* it. Its
-        # `function_tool` runs in strict mode, which requires `additionalProperties: false` on every
-        # object, and the schema the SDK infers for a `dict` doesn't set one:
-        #     UserError: additionalProperties should not be set for object types
-        # The adapter builds its schema from the handler, not from this one, so core cannot fix it by
-        # emitting something better. What core accepts must therefore be the *intersection* of what the
-        # adapters accept — otherwise a class passes this gate and then dies on one SDK at run time,
-        # which is precisely the failure the gate exists to prevent.
-        raise UnsupportedAnnotation(
-            f"{owner}: parameter {pname!r} is a dict, which the OpenAI adapter cannot serve (its strict "
-            "mode rejects an object schema without `additionalProperties: false`). Take the fields as "
-            "separate parameters, or a JSON string the tool parses itself."
-        )
-
-    raise UnsupportedAnnotation(
-        f"{owner}: parameter {pname!r} has type {annotation!r}, which cannot be expressed as JSON Schema "
-        "that every adapter can serve. Use a primitive, list[...], Literal[...], or an optional of one "
-        "of those."
-    )

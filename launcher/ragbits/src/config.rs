@@ -45,67 +45,69 @@ pub struct Config {
     /// process lifetime; absent means the in-process local provider.
     #[serde(default)]
     pub provider: ProviderConfig,
-    /// `[storage]` — the record store this deployment's project hosts own (ADR 0127). Absent means
-    /// one SQLite file behind one host.
+    /// `[storage]` — the deployment's one store (ADR 0239): the project host's record and the
+    /// launcher's own state. Absent means redb files behind one host.
     #[serde(default, skip_serializing_if = "is_default")]
     pub storage: StorageConfig,
-    /// `[execution]` — the deployment's default execution policy and per-project overrides
-    /// (`[execution.projects.<name>]`), sent to the provider as each revision's `execution`
-    /// (`contract/execution-provider/v3.md`). Absent means pooled, one worker, no budgets.
+    /// `[execution]` — the project's execution policy, sent to the provider as each revision's
+    /// `execution` (`contract/execution-provider/v3.md`). Absent means pooled, one worker, no
+    /// budgets.
     #[serde(default, skip_serializing_if = "is_default")]
     pub execution: ExecutionConfig,
-    /// The deployment's one project, read from configuration on every start.
-    #[serde(
-        default,
-        rename = "project",
-        with = "single_project",
-        skip_serializing_if = "std::collections::BTreeMap::is_empty"
-    )]
-    pub projects: std::collections::BTreeMap<String, ProjectRecord>,
+    /// The deployment's one project, read from configuration on every start. `None` for a file
+    /// with no `[project]` outside a project directory — the CLI against a remote launcher, a
+    /// home that has not been set up; `server::up` refuses to start without one.
+    #[serde(default, rename = "project", skip_serializing_if = "Option::is_none")]
+    pub project: Option<Project>,
 }
 
 impl Config {
     /// Whether the deployment's project withholds conversation content (ADR 0231).
     pub fn withholds_conversations(&self) -> bool {
-        self.projects.values().any(|record| record.withhold_conversations)
+        self.project.as_ref().is_some_and(|project| project.record.withhold_conversations)
+    }
+
+    /// The project's name, when there is one.
+    pub fn project_name(&self) -> Option<&str> {
+        self.project.as_ref().map(|project| project.name.as_str())
+    }
+
+    /// The project's record, when `name` is the project's name: a path or a token naming another
+    /// project names nothing this launcher serves.
+    pub fn record(&self, name: &str) -> Option<&ProjectRecord> {
+        self.project.as_ref().filter(|project| project.name == name).map(|project| &project.record)
+    }
+
+    /// Whether `name` is this launcher's project.
+    pub fn serves(&self, name: &str) -> bool {
+        self.record(name).is_some()
+    }
+
+    /// Make `record` the project, under `name`.
+    pub fn set_project(&mut self, name: impl Into<String>, record: ProjectRecord) {
+        self.project = Some(Project { name: name.into(), record });
     }
 }
 
-mod single_project {
-    use super::*;
-    use serde::{Deserializer, Serializer};
-    use std::collections::BTreeMap;
+/// The `[project]` table: its name and everything else about it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    /// Optional for a local project: `load_at` names an unnamed one after its directory
+    /// (`infer_name`); until then it is the empty string.
+    #[serde(default, deserialize_with = "project_name")]
+    pub name: String,
+    #[serde(flatten)]
+    pub record: ProjectRecord,
+}
 
-    #[derive(Serialize, Deserialize)]
-    struct Project {
-        /// Optional for a local project: `load_at` names an unnamed one after its directory
-        /// (`infer_name`), and until then it is keyed by the empty string.
-        #[serde(default)]
-        name: String,
-        #[serde(flatten)]
-        record: ProjectRecord,
+fn project_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    if !name.is_empty() {
+        validate_name(&name).map_err(serde::de::Error::custom)?;
     }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<BTreeMap<String, ProjectRecord>, D::Error> {
-        let project = Project::deserialize(deserializer)?;
-        if !project.name.is_empty() {
-            validate_name(&project.name).map_err(serde::de::Error::custom)?;
-        }
-        Ok(BTreeMap::from([(project.name, project.record)]))
-    }
-
-    pub fn serialize<S: Serializer>(
-        projects: &BTreeMap<String, ProjectRecord>,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        if projects.len() != 1 {
-            return Err(serde::ser::Error::custom("configure exactly one [project]"));
-        }
-        let (name, record) = projects.first_key_value().unwrap();
-        Project { name: name.clone(), record: record.clone() }.serialize(serializer)
-    }
+    Ok(name)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -323,36 +325,38 @@ pub const ENV_STORAGE_BACKEND: &str = "RAGBITS_DB_BACKEND";
 pub const ENV_STORAGE_PATH: &str = "RAGBITS_DB_PATH";
 pub const ENV_STORAGE_SCHEMA: &str = "RAGBITS_POSTGRES_SCHEMA";
 pub const ENV_STORAGE_POOL_SIZE: &str = "RAGBITS_DB_POOL_SIZE";
+pub const ENV_STORAGE_AUTHORITY: &str = "RAGBITS_STORAGE_AUTHORITY";
 /// The default connection budget one host holds against PostgreSQL when the deployment states none.
 pub const DEFAULT_DB_POOL_SIZE: u32 = 8;
 /// The design's idle timeout for a dedicated runtime: fifteen minutes with no turn running.
 pub const DEFAULT_IDLE_TIMEOUT_S: u64 = 900;
 
-/// `[storage]` — which record store the project hosts of this deployment own (ADR 0127;
-/// `rb2.config.StorageConfig` is the same table on the Python side).
+/// `[storage]` — the deployment's one store (ADR 0239): which engine holds the project host's
+/// record (ADR 0127; `rb2.config.StorageConfig` is the same table on the Python side) and the
+/// launcher's own state beside it.
 ///
-/// **The record store is host-owned.** Nothing else is the authority for it: there is no replica
-/// to reconcile with and no per-instance file to serve from, so the only question this table
-/// answers is which engine and where.
-///
-/// `backend = "sqlite"` (the default when the table is absent) is one file behind **one** host on
-/// this machine — each project's host gets its own file beside `path` (`project_file_path`), and a
-/// revision with more than one host replica, or a remote provider, is refused.
-/// `"postgres"` is the shared store; its DSN comes from `RAGBITS_DB_DSN` in the environment, else
-/// `dsn` here. `redb` is not a serving backend: an existing redb file is import-only, and offering
-/// one to a backend here is refused with the sentence that says so.
+/// - `backend = "redb"` (the default when the table is absent) is the embedded engine: the host's
+///   record in `state/ragbits.redb`, the launcher's state in `state/registry.redb`. One host on this
+///   machine; a revision with more than one host replica, or a remote provider, is refused.
+/// - `"sqlite"` is the same shape with the record in a SQLite file (`state/ragbits.sqlite`).
+/// - `"postgres"` is the shared store: the record in `schema`, the launcher's state in
+///   `launcher_schema` of the same database, and nothing durable on the launcher's volume. Its DSN
+///   comes from `RAGBITS_DB_DSN` in the environment, else `dsn` here.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StorageConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<StorageBackend>,
-    /// The SQLite file name each project's own file is derived from (`ragbits.sqlite` →
-    /// `ragbits.<project>.sqlite`). Host paths only: an agent runtime never receives one.
+    /// The record file of a file backend. Host paths only: an agent runtime never receives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsn: Option<String>,
+    /// The PostgreSQL schema of the host's record (`ragbits` when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
+    /// The PostgreSQL schema of the launcher's own state (`<schema>_launcher` when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launcher_schema: Option<String>,
     /// Connections one host may hold against PostgreSQL. Required off loopback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool_size: Option<u32>,
@@ -362,6 +366,7 @@ pub struct StorageConfig {
 #[serde(rename_all = "lowercase")]
 pub enum StorageBackend {
     #[default]
+    Redb,
     Sqlite,
     Postgres,
 }
@@ -369,8 +374,18 @@ pub enum StorageBackend {
 impl StorageBackend {
     pub fn as_str(self) -> &'static str {
         match self {
+            StorageBackend::Redb => "redb",
             StorageBackend::Sqlite => "sqlite",
             StorageBackend::Postgres => "postgres",
+        }
+    }
+
+    /// The record file's name in `state/` for a file backend.
+    fn file_name(self) -> Option<&'static str> {
+        match self {
+            StorageBackend::Redb => Some("ragbits.redb"),
+            StorageBackend::Sqlite => Some("ragbits.sqlite"),
+            StorageBackend::Postgres => None,
         }
     }
 }
@@ -384,7 +399,7 @@ impl StorageConfig {
     pub fn max_host_owners(&self) -> Option<u16> {
         match self.backend() {
             StorageBackend::Postgres => None,
-            StorageBackend::Sqlite => Some(1),
+            StorageBackend::Redb | StorageBackend::Sqlite => Some(1),
         }
     }
 
@@ -403,50 +418,70 @@ impl StorageConfig {
         }
     }
 
+    /// The host record's PostgreSQL schema.
+    pub fn record_schema(&self) -> &str {
+        self.schema.as_deref().unwrap_or("ragbits")
+    }
+
+    /// The launcher's PostgreSQL schema: stated, else the record schema's with `_launcher`, so two
+    /// deployments sharing a database with different record schemas never share launcher state.
+    pub fn launcher_schema(&self) -> String {
+        self.launcher_schema.clone().unwrap_or_else(|| format!("{}_launcher", self.record_schema()))
+    }
+
     /// Read by the scheduler as the deployment's claim budget per host (`crate::scheduler`).
     pub fn pool_size(&self) -> u32 {
         self.pool_size.unwrap_or(DEFAULT_DB_POOL_SIZE)
     }
 
-    /// The file a SQLite deployment opens: `path`, else `state/ragbits.sqlite` in the home. Always
-    /// absolute — a relative `path` is the launcher's working directory's, like `RAGBITS_HOME` — since
-    /// every project host is started in its own project directory and must open this same file.
+    /// The record file a file deployment opens: `path`, else `state/ragbits.<engine>` in the home.
+    /// Always absolute — a relative `path` is the launcher's working directory's, like `RAGBITS_HOME`
+    /// — since the project host is started in its own project directory and must open this file.
     pub fn file_path(&self) -> Result<Option<PathBuf>> {
-        let name = match self.backend() {
-            StorageBackend::Postgres => return Ok(None),
-            StorageBackend::Sqlite => "ragbits.sqlite",
-        };
+        let Some(name) = self.backend().file_name() else { return Ok(None) };
         Ok(Some(match &self.path {
             Some(path) => std::path::absolute(path)?,
             None => home_dir()?.join("state").join(name),
         }))
     }
 
-    /// The SQLite file `project`'s host owns: `file_path` with the project's name before its
-    /// extension (`ragbits.sqlite` → `rb2.travel.sqlite`). One host process owns one SQLite file
-    /// (ADR 0127), so two projects handed the same file would see the second refused at boot.
-    pub fn project_file_path(&self, project: &str) -> Result<Option<PathBuf>> {
-        Ok(self.file_path()?.map(|base| {
-            let stem = base.file_stem().unwrap_or_default().to_string_lossy();
-            let name = match base.extension() {
-                Some(extension) => format!("{stem}.{project}.{}", extension.to_string_lossy()),
-                None => format!("{stem}.{project}"),
-            };
-            base.with_file_name(name)
-        }))
+    /// Keep an existing deployment on the engine its record was written with. redb is the default
+    /// for a *new* deployment; a home that already holds the SQLite record an earlier default
+    /// wrote — `state/ragbits.sqlite`, or the per-project `state/ragbits.<project>.sqlite` from when a
+    /// launcher could front several — stays on SQLite and keeps reading that file.
+    pub fn settle(&mut self, project: &str) -> Result<()> {
+        if self.path.is_some() || !matches!(self.backend, None | Some(StorageBackend::Sqlite)) {
+            return Ok(());
+        }
+        let state = home_dir()?.join("state");
+        if self.backend.is_none() && state.join("ragbits.redb").exists() {
+            return Ok(());
+        }
+        let found = [state.join("ragbits.sqlite"), state.join(format!("ragbits.{project}.sqlite"))]
+            .into_iter()
+            .find(|file| file.exists());
+        if let Some(file) = found {
+            if self.backend.is_none() {
+                tracing::info!(file = %file.display(), "keeping the existing SQLite record store");
+            }
+            self.backend = Some(StorageBackend::Sqlite);
+            self.path = Some(file);
+        }
+        Ok(())
     }
 
-    /// The environment `project`'s host needs to open this deployment's record store (ADR 0127).
-    /// Without it a host falls back to the legacy per-instance redb file, which serves no
-    /// `/api/host/*` reads, and every console read of the project comes back unavailable.
-    pub fn host_env(&self, project: &str) -> Result<Vec<(&'static str, String)>> {
+    /// The environment the project host needs to open this deployment's record store (ADR 0127).
+    pub fn host_env(&self) -> Result<Vec<(&'static str, String)>> {
         let backend = self.backend();
         let mut env = vec![(ENV_STORAGE_BACKEND, backend.as_str().to_owned())];
         match backend {
-            StorageBackend::Sqlite => {
-                if let Some(path) = self.project_file_path(project)? {
+            StorageBackend::Redb | StorageBackend::Sqlite => {
+                if let Some(path) = self.file_path()? {
                     env.push((ENV_STORAGE_PATH, path.to_string_lossy().into_owned()));
                 }
+                // The host owns the record whichever engine holds it; redb alone would otherwise
+                // be read as the retired per-instance mode.
+                env.push((ENV_STORAGE_AUTHORITY, "host".to_owned()));
             }
             StorageBackend::Postgres => {
                 env.push((ENV_STORAGE_DSN, self.resolved_dsn()?));
@@ -478,15 +513,16 @@ pub fn sniff_file_engine(path: &Path) -> Option<&'static str> {
     })
 }
 
-/// `[execution]` — the deployment's execution policy, and per-project overrides under
-/// `[execution.projects.<name>]` (a project's agents share one policy at the launcher; a finer
-/// per-agent split is the Python side's `rb2.config.execution_policy(overrides)`).
+/// `[execution]` — the project's execution policy (its agents share one policy at the launcher; a
+/// finer per-agent split is the Python side's `rb2.config.execution_policy(overrides)`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ExecutionConfig {
     #[serde(flatten)]
     pub defaults: ExecutionPolicy,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub projects: std::collections::BTreeMap<String, ExecutionPolicy>,
+    /// `[execution.projects.<name>]`, from when one launcher fronted several projects. Read only to
+    /// be refused with the fix (`validate_storage_execution`), never applied.
+    #[serde(default, rename = "projects", skip_serializing)]
+    pub retired_projects: Option<toml::Table>,
 }
 
 /// One execution policy as `config.toml` spells it; `None` inherits (from the deployment default,
@@ -547,25 +583,16 @@ pub struct ResolvedExecutionPolicy {
 }
 
 impl ExecutionConfig {
-    /// The policy for one project: its override over the deployment default over the contract's.
-    pub fn resolve(&self, project: &str) -> ResolvedExecutionPolicy {
-        let over = self.projects.get(project);
-        let pick =
-            |f: fn(&ExecutionPolicy) -> Option<u32>| over.and_then(f).or_else(|| f(&self.defaults));
-        let mode = over.and_then(|p| p.mode).or(self.defaults.mode).unwrap_or_default();
+    /// The project's policy: what `[execution]` states over the contract's defaults.
+    pub fn resolve(&self) -> ResolvedExecutionPolicy {
+        let stated = &self.defaults;
+        let mode = stated.mode.unwrap_or_default();
         ResolvedExecutionPolicy {
             mode,
-            idle_timeout_s: over
-                .and_then(|p| p.idle_timeout_s)
-                .or(self.defaults.idle_timeout_s)
-                .unwrap_or(DEFAULT_IDLE_TIMEOUT_S),
-            pool_size: if mode.is_dedicated() {
-                None
-            } else {
-                Some(pick(|p| p.pool_size).unwrap_or(1))
-            },
-            max_runtimes: pick(|p| p.max_runtimes),
-            max_active_turns: pick(|p| p.max_active_turns),
+            idle_timeout_s: stated.idle_timeout_s.unwrap_or(DEFAULT_IDLE_TIMEOUT_S),
+            pool_size: if mode.is_dedicated() { None } else { Some(stated.pool_size.unwrap_or(1)) },
+            max_runtimes: stated.max_runtimes,
+            max_active_turns: stated.max_active_turns,
         }
     }
 }
@@ -596,6 +623,15 @@ pub fn validate_storage_execution(
                 bail!("[storage] backend = \"postgres\" cannot be combined with [storage] path");
             }
             storage.resolved_dsn()?;
+            crate::store::validate_schema(storage.record_schema()).context("[storage] schema")?;
+            let launcher = storage.launcher_schema();
+            crate::store::validate_schema(&launcher).context("[storage] launcher_schema")?;
+            if launcher == storage.record_schema() {
+                bail!(
+                    "[storage] launcher_schema and schema are both {launcher:?}; the launcher's state \
+                     and the project's record each need their own schema"
+                );
+            }
             if production && storage.pool_size.is_none() {
                 bail!(
                     "a non-loopback server.bind must state the host connection budget: set [storage] pool_size \
@@ -603,73 +639,66 @@ pub fn validate_storage_execution(
                 );
             }
         }
-        StorageBackend::Sqlite => {
-            if storage.dsn.is_some() || storage.schema.is_some() || storage.pool_size.is_some() {
-                bail!("[storage] dsn / schema / pool_size require backend = \"postgres\"");
+        StorageBackend::Redb | StorageBackend::Sqlite => {
+            if storage.dsn.is_some()
+                || storage.schema.is_some()
+                || storage.launcher_schema.is_some()
+                || storage.pool_size.is_some()
+            {
+                bail!(
+                    "[storage] dsn / schema / launcher_schema / pool_size require backend = \"postgres\""
+                );
             }
             if remote_provider {
                 bail!(
-                    "[storage] backend = \"sqlite\" is one file behind one host on this machine; a remote execution \
-                     provider runs hosts elsewhere — use backend = \"postgres\""
+                    "[storage] backend = \"{}\" is one file behind one host on this machine; a remote execution \
+                     provider runs hosts elsewhere — use backend = \"postgres\"",
+                    backend.as_str()
                 );
             }
-            // The configured file, and the one each project's host will own beside it.
-            let mut files: Vec<PathBuf> = storage.file_path()?.into_iter().collect();
-            for name in config.projects.keys() {
-                files.extend(storage.project_file_path(name)?);
-            }
-            for path in files {
+            if let Some(path) = storage.file_path()? {
                 match sniff_file_engine(&path) {
-                        Some(engine) if engine == backend.as_str() || engine == "empty" => {}
-                        Some("unknown") => bail!("{} exists and is not a {} database; refusing to overwrite it", path.display(), backend.as_str()),
-                        // redb is the one an operator is likely to be holding: it is not a serving
-                        // backend, so the file is something to import from, never to open here.
-                        Some("redb") => bail!(
-                            "{} is a redb file, which is not a serving record store; import it into a new {} \
-                             file and point [storage] path at that",
-                            path.display(),
-                            backend.as_str()
-                        ),
-                        Some(engine) => bail!(
-                            "{} is an existing {engine} file offered to the {} backend; ragbits never converts a store in \
-                             place — import it into a new file, and point [storage] path at that",
-                            path.display(),
-                            backend.as_str()
-                        ),
-                        None => {}
-                    }
+                    Some(engine) if engine == backend.as_str() || engine == "empty" => {}
+                    Some("unknown") => bail!(
+                        "{} exists and is not a {} database; refusing to overwrite it",
+                        path.display(),
+                        backend.as_str()
+                    ),
+                    Some(engine) => bail!(
+                        "{} is an existing {engine} file offered to the {} backend; ragbits never converts a store in \
+                         place — set backend = \"{engine}\", or import it into a new file and point [storage] path at that",
+                        path.display(),
+                        backend.as_str()
+                    ),
+                    None => {}
+                }
             }
-            if let Some(max) = storage.max_host_owners() {
-                for (name, record) in &config.projects {
-                    for revision in &record.revisions {
-                        if revision.replicas > max {
-                            bail!(
-                                "project {name:?} revision {:?}: [storage] backend = \"{}\" admits one host owner, \
-                                 the revision asks for {} host replicas — use backend = \"postgres\"",
-                                revision.id,
-                                backend.as_str(),
-                                revision.replicas
-                            );
-                        }
+            if let (Some(max), Some(Project { name, record })) =
+                (storage.max_host_owners(), &config.project)
+            {
+                for revision in &record.revisions {
+                    if revision.replicas > max {
+                        bail!(
+                            "project {name:?} revision {:?}: [storage] backend = \"{}\" admits one host owner, \
+                             the revision asks for {} host replicas — use backend = \"postgres\"",
+                            revision.id,
+                            backend.as_str(),
+                            revision.replicas
+                        );
                     }
                 }
             }
         }
     }
-    let mut names: Vec<&String> = config.execution.projects.keys().collect();
-    for name in &names {
-        if !config.projects.contains_key(*name) {
-            bail!("[execution.projects.{name}] names a project that is not registered");
-        }
+    if config.execution.retired_projects.is_some() {
+        bail!(
+            "[execution.projects.<name>] is retired: a launcher runs one project — move its settings \
+             into [execution]"
+        );
     }
-    names.push(&DEFAULT_POLICY_NAME);
-    for name in names {
-        let policy = config.execution.resolve(name);
-        let label = if name == &DEFAULT_POLICY_NAME {
-            "[execution]".to_string()
-        } else {
-            format!("[execution.projects.{name}]")
-        };
+    {
+        let policy = config.execution.resolve();
+        let label = "[execution]";
         if policy.idle_timeout_s == 0 {
             bail!("{label} idle_timeout_s must be at least 1");
         }
@@ -679,11 +708,7 @@ pub fn validate_storage_execution(
         if policy.mode.is_dedicated() {
             // A dedicated override inherits nothing from a pooled deployment default's pool_size;
             // only a pool_size stated on this very policy is a contradiction.
-            let stated = match config.execution.projects.get(name) {
-                Some(project) => project.pool_size,
-                None => config.execution.defaults.pool_size,
-            };
-            if matches!(stated, Some(n) if n != 1) {
+            if matches!(config.execution.defaults.pool_size, Some(n) if n != 1) {
                 bail!(
                     "{label} pool_size applies to pooled execution only; mode is \"{}\"",
                     policy.mode.as_str()
@@ -717,10 +742,6 @@ pub fn validate_storage_execution(
     }
     Ok(())
 }
-
-/// The key `resolve` answers the deployment default under (no project has this name: it is not a
-/// DNS label).
-static DEFAULT_POLICY_NAME: String = String::new();
 
 /// One named remote launcher. The CLI reaches it through its authenticating edge with a bearer
 /// token, which is why the URL has to be `https://` unless the entry says `insecure = true`
@@ -1212,17 +1233,6 @@ pub const PROJECT_CONFIG_FILE: &str = "ragbits.toml";
 const IMPLICIT_MAIN_FILE: &str = "server.py";
 
 /// Validate the complete set, including declarations and persisted registrations, before writes.
-pub fn validate_project_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Result<()> {
-    let names: std::collections::BTreeSet<_> = names.into_iter().collect();
-    if names.len() > 1 {
-        bail!(
-            "a deployment serves only one project; use separate RAGBITS_HOME directories and \
-               server ports, and ragbits-hub to manage their servers centrally (found: {names:?})"
-        );
-    }
-    Ok(())
-}
-
 /// `RAGBITS_CONFIG` when set, else the project's own `ragbits.toml`, else `$RAGBITS_HOME/config.toml`.
 /// None of them has to exist (`load`).
 pub fn config_path() -> Result<PathBuf> {
@@ -1256,9 +1266,9 @@ pub fn agent_state_dir(name: &str) -> Result<PathBuf> {
     Ok(home_dir()?.join("state").join("agents").join(name))
 }
 
-/// Where the operator console's saved dashboard layouts live (`state/analytics-layouts.json`
-/// under the home). Console state, not operator-edited configuration, so it stays out of
-/// `config.toml` — see `analytics_layout`.
+/// Where earlier launchers kept the console's saved dashboard layouts
+/// (`state/analytics-layouts.json` under the home), imported into the store once — see
+/// `analytics_layout`.
 pub fn analytics_layouts_path() -> Result<PathBuf> {
     Ok(home_dir()?.join("state").join("analytics-layouts.json"))
 }
@@ -1309,9 +1319,9 @@ fn refuse_context_store(raw: &str) -> Result<()> {
 /// `[project]`, a project directory holding a `server.py` is the project (`implicit_project`).
 pub fn load() -> Result<Config> {
     let mut config = load_at(&config_path()?)?;
-    if config.projects.is_empty() && matches!(config.provider, ProviderConfig::Local) {
+    if config.project.is_none() && matches!(config.provider, ProviderConfig::Local) {
         if let Some((name, record)) = implicit_project(&project_dir()?)? {
-            config.projects.insert(name, record);
+            config.set_project(name, record);
         }
     }
     Ok(config)
@@ -1406,7 +1416,8 @@ fn load_at(path: &Path) -> Result<Config> {
     }
     if matches!(config.provider, ProviderConfig::Local) {
         let base = path.parent().context("config file has no parent")?;
-        for record in config.projects.values_mut() {
+        if let Some(project) = &mut config.project {
+            let record = &mut project.record;
             record.path =
                 base.join(&record.path).canonicalize().context("resolving project.path")?;
             if let Some(socket) = &record.socket {
@@ -1415,14 +1426,13 @@ fn load_at(path: &Path) -> Result<Config> {
                 record.socket = Some(socket);
             }
             complete_local_project(record);
+            if project.name.is_empty() {
+                project.name = infer_name(&project.record.path)?;
+            }
         }
-        if let Some(record) = config.projects.remove("") {
-            config.projects.insert(infer_name(&record.path)?, record);
-        }
-    } else if config.projects.contains_key("") {
+    } else if config.project_name() == Some("") {
         bail!("[project] name is required: a remote project has no directory to be named after");
     }
-    validate_project_names(config.projects.keys())?;
     validate_revisions(&config)?;
     validate_env(&config)?;
     validate_ports(&config)?;
@@ -1433,7 +1443,7 @@ fn load_at(path: &Path) -> Result<Config> {
 /// `validate_revisions`, so a hand-edit fails the next `ragbits` invocation with a message rather
 /// than handing a project a forged claim about its own deployment.
 pub fn validate_env(config: &Config) -> Result<()> {
-    for (name, record) in &config.projects {
+    if let Some(Project { name, record }) = &config.project {
         crate::provider::contract::reject_reserved_env(&record.env)
             .with_context(|| format!("project {name:?}"))?;
         crate::provider::contract::reject_addressing_env(&record.env)
@@ -1445,9 +1455,9 @@ pub fn validate_env(config: &Config) -> Result<()> {
 /// Refuse revision configurations that cannot route or would collide on disk. Checked at load,
 /// so a bad hand-edit fails the next `ragbits` invocation with a message, not a spawn later.
 pub fn validate_revisions(config: &Config) -> Result<()> {
-    for (name, record) in &config.projects {
+    if let Some(Project { name, record }) = &config.project {
         if record.revisions.is_empty() {
-            continue;
+            return Ok(());
         }
         if record.socket.is_some() {
             bail!(
@@ -1465,16 +1475,8 @@ pub fn validate_revisions(config: &Config) -> Result<()> {
             if revision.replicas == 0 {
                 bail!("project {name:?} revision {:?} has replicas = 0", revision.id);
             }
-            // An instance id doubles as a supervisor key and a state-dir name; another agent
-            // registered under that exact string would share both.
             for replica in 0..revision.replicas {
                 let id = instance_id(name, &revision.id, replica);
-                if config.projects.contains_key(&id) {
-                    bail!(
-                        "project {name:?} revision {:?} collides with registered project {id:?}",
-                        revision.id
-                    );
-                }
                 // The instance id, not the project name, is what a provider turns into a
                 // resource name, so capping the name alone would let a long project plus a long
                 // revision through.
@@ -1506,20 +1508,19 @@ pub fn instance_id(agent: &str, revision: &str, replica: u16) -> String {
 /// the registry, no silent reallocation" rule. Returns whether the config changed (caller saves).
 pub fn ensure_revision_ports(config: &mut Config) -> Result<bool> {
     let mut changed = false;
-    let names: Vec<String> = config.projects.keys().cloned().collect();
-    for name in names {
-        for index in 0..config.projects[&name].revisions.len() {
-            loop {
-                let revision = &config.projects[&name].revisions[index];
-                if revision.ports.len() >= revision.replicas as usize {
-                    break;
-                }
-                let port = allocate_port(config)?;
-                config.projects.get_mut(&name).expect("iterating existing keys").revisions[index]
-                    .ports
-                    .push(port);
-                changed = true;
+    let revisions = config.project.as_ref().map_or(0, |project| project.record.revisions.len());
+    for index in 0..revisions {
+        loop {
+            let record = &config.project.as_ref().expect("counted above").record;
+            let revision = &record.revisions[index];
+            if revision.ports.len() >= revision.replicas as usize {
+                break;
             }
+            let port = allocate_port(config)?;
+            config.project.as_mut().expect("counted above").record.revisions[index]
+                .ports
+                .push(port);
+            changed = true;
         }
     }
     Ok(changed)
@@ -1537,22 +1538,22 @@ pub fn reserved_ports(record: &ProjectRecord) -> impl Iterator<Item = u16> + '_ 
         .filter(|port| *port != 0)
 }
 
-/// Refuse a registry in which two projects reserve the same port.
+/// Refuse a project that reserves one port twice — its own and a revision replica's, or two
+/// replicas'.
 ///
 /// A collision does not announce itself. The second server to start cannot bind and exits, but the
-/// launcher's `/health` probe then reaches the *other* project's process on that port and reports the
-/// dead one healthy — so requests to one project are served from another project's database. Failing
-/// to boot is the mild outcome.
+/// launcher's `/health` probe then reaches the *other* process on that port and reports the dead
+/// one healthy — so its requests are served from another process. Failing to boot is the mild
+/// outcome.
 pub fn validate_ports(config: &Config) -> Result<()> {
-    let mut owner: std::collections::BTreeMap<u16, &str> = std::collections::BTreeMap::new();
-    for (name, record) in &config.projects {
-        for port in reserved_ports(record) {
-            if let Some(other) = owner.insert(port, name) {
-                bail!(
-                    "projects {other:?} and {name:?} both reserve port {port} — one of their \
-                     servers cannot bind, and the launcher would serve it from the other's process"
-                );
-            }
+    let Some(Project { name, record }) = &config.project else { return Ok(()) };
+    let mut seen = std::collections::BTreeSet::new();
+    for port in reserved_ports(record) {
+        if !seen.insert(port) {
+            bail!(
+                "project {name:?} reserves port {port} twice — one of its servers cannot bind, \
+                 and the launcher would serve it from the other's process"
+            );
         }
     }
     Ok(())
@@ -1560,8 +1561,9 @@ pub fn validate_ports(config: &Config) -> Result<()> {
 
 pub fn allocate_port(config: &Config) -> Result<u16> {
     let first = config
-        .projects
-        .values()
+        .project
+        .iter()
+        .map(|project| &project.record)
         .flat_map(|a| {
             std::iter::once(a.port).chain(a.revisions.iter().flat_map(|r| r.ports.iter().copied()))
         })
@@ -1605,9 +1607,9 @@ mod tests {
     #[test]
     fn storage_and_execution_tables_default_to_one_host_owned_file() {
         let config: Config = toml::from_str("").unwrap();
-        assert_eq!(config.storage.backend(), StorageBackend::Sqlite);
+        assert_eq!(config.storage.backend(), StorageBackend::Redb);
         assert_eq!(config.storage.pool_size(), DEFAULT_DB_POOL_SIZE);
-        let policy = config.execution.resolve("anything");
+        let policy = config.execution.resolve();
         assert_eq!(policy.mode, ExecutionMode::Pooled);
         assert_eq!(policy.idle_timeout_s, DEFAULT_IDLE_TIMEOUT_S);
         assert_eq!(policy.pool_size, Some(1));
@@ -1618,26 +1620,14 @@ mod tests {
     }
 
     #[test]
-    fn a_project_override_wins_over_the_deployment_default() {
+    fn a_per_project_execution_override_is_refused_with_the_fix() {
         let config = deployment(
-            "[storage]\nbackend = \"sqlite\"",
-            "[execution]\nmode = \"pooled\"\npool_size = 3\nmax_runtimes = 10\nmax_active_turns = 4\n\
-             [execution.projects.travel]\nmode = \"conversation\"\nidle_timeout_s = 120",
+            "",
+            "[execution]\nmode = \"pooled\"\n[execution.projects.travel]\nmode = \"conversation\"",
             "[project]\nname = \"travel\"\npath = \"/tmp/x\"",
         );
-        let travel = config.execution.resolve("travel");
-        assert_eq!(
-            (travel.mode, travel.idle_timeout_s, travel.pool_size),
-            (ExecutionMode::Conversation, 120, None)
-        );
-        assert_eq!((travel.max_runtimes, travel.max_active_turns), (Some(10), Some(4)));
-        let other = config.execution.resolve("other");
-        assert_eq!((other.mode, other.pool_size), (ExecutionMode::Pooled, Some(3)));
-        validate_storage_execution(&config, None).unwrap();
-        assert_eq!(
-            serde_json::to_value(&travel).unwrap(),
-            serde_json::json!({ "mode": "conversation", "idle_timeout_s": 120, "max_runtimes": 10, "max_active_turns": 4 })
-        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("move its settings into [execution]"), "{err}");
     }
 
     #[test]
@@ -1659,14 +1649,16 @@ mod tests {
     #[test]
     fn a_host_is_handed_the_store_the_deployment_names() {
         let storage = StorageConfig {
+            backend: Some(StorageBackend::Sqlite),
             path: Some(PathBuf::from("/srv/ragbits/record.sqlite")),
             ..StorageConfig::default()
         };
         assert_eq!(
-            storage.host_env("travel").unwrap(),
+            storage.host_env().unwrap(),
             vec![
                 (ENV_STORAGE_BACKEND, "sqlite".to_owned()),
-                (ENV_STORAGE_PATH, "/srv/ragbits/record.travel.sqlite".to_owned()),
+                (ENV_STORAGE_PATH, "/srv/ragbits/record.sqlite".to_owned()),
+                (ENV_STORAGE_AUTHORITY, "host".to_owned()),
             ]
         );
 
@@ -1677,33 +1669,11 @@ mod tests {
             pool_size: Some(16),
             ..StorageConfig::default()
         };
-        let env = storage.host_env("travel").unwrap();
+        let env = storage.host_env().unwrap();
         assert_eq!(env[0], (ENV_STORAGE_BACKEND, "postgres".to_owned()));
         assert!(env.contains(&(ENV_STORAGE_SCHEMA, "travel".to_owned())));
         assert!(env.contains(&(ENV_STORAGE_POOL_SIZE, "16".to_owned())));
         assert!(env.iter().any(|(key, _)| *key == ENV_STORAGE_DSN));
-    }
-
-    /// One host process owns one SQLite file (ADR 0127): two projects on one launcher must never
-    /// be handed the same one, or the second host is refused at boot.
-    #[test]
-    fn each_project_host_owns_its_own_sqlite_file() {
-        let storage = StorageConfig {
-            path: Some(PathBuf::from("/srv/ragbits.sqlite")),
-            ..StorageConfig::default()
-        };
-        let path_of = |project| {
-            let env = storage.host_env(project).unwrap();
-            env.into_iter().find(|(key, _)| *key == ENV_STORAGE_PATH).unwrap().1
-        };
-        assert_eq!(path_of("travel"), "/srv/rb2.travel.sqlite");
-        assert_eq!(path_of("desk"), "/srv/rb2.desk.sqlite");
-        let bare =
-            StorageConfig { path: Some(PathBuf::from("/srv/records")), ..StorageConfig::default() };
-        assert_eq!(
-            bare.project_file_path("desk").unwrap(),
-            Some(PathBuf::from("/srv/records.desk"))
-        );
     }
 
     /// A host runs in its own project directory, so a relative `[storage] path` handed over as
@@ -1711,15 +1681,12 @@ mod tests {
     #[test]
     fn a_host_is_handed_an_absolute_store_path() {
         let storage = StorageConfig {
-            path: Some(PathBuf::from("state/record.sqlite")),
+            path: Some(PathBuf::from("state/record.redb")),
             ..StorageConfig::default()
         };
-        let env = storage.host_env("travel").unwrap();
+        let env = storage.host_env().unwrap();
         let (_, path) = env.iter().find(|(key, _)| *key == ENV_STORAGE_PATH).unwrap();
-        assert_eq!(
-            PathBuf::from(path),
-            std::env::current_dir().unwrap().join("state/record.travel.sqlite")
-        );
+        assert_eq!(PathBuf::from(path), std::env::current_dir().unwrap().join("state/record.redb"));
     }
 
     #[test]
@@ -1746,18 +1713,17 @@ mod tests {
         validate_storage_execution(&config, None).unwrap();
     }
 
-    /// redb is not a serving backend, so naming it is not a configuration this launcher can run.
+    /// redb is the embedded default, and naming it says so explicitly.
     #[test]
-    fn redb_is_not_a_record_store_a_launcher_can_serve_from() {
-        let err =
-            toml::from_str::<Config>("[storage]\nbackend = \"redb\"").unwrap_err().to_string();
-        assert!(err.contains("redb"), "{err}");
+    fn redb_is_the_embedded_record_store() {
+        let config = toml::from_str::<Config>("[storage]\nbackend = \"redb\"").unwrap();
+        assert_eq!(config.storage.backend(), StorageBackend::Redb);
     }
 
-    /// An operator holding the old per-instance file is told what it is and what to do with it,
-    /// rather than having it opened or overwritten.
+    /// A file written by one engine is never opened by the other: the operator is told which
+    /// engine wrote it and what to do, rather than having it opened or overwritten.
     #[test]
-    fn an_existing_redb_file_is_something_to_import_from_never_to_serve() {
+    fn an_existing_redb_file_is_never_offered_to_sqlite() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ragbits.redb");
         fs::write(&path, b"redb0000000000000000").unwrap();
@@ -1767,8 +1733,8 @@ mod tests {
             "",
         );
         let err = validate_storage_execution(&config, None).unwrap_err().to_string();
-        assert!(err.contains("is a redb file"), "{err}");
-        assert!(err.contains("import it into a new sqlite"), "{err}");
+        assert!(err.contains("is an existing redb file offered to the sqlite backend"), "{err}");
+        assert!(err.contains("set backend = \"redb\""), "{err}");
     }
 
     #[test]
@@ -1789,21 +1755,6 @@ mod tests {
         assert!(err.contains("remote execution provider"), "{err}");
     }
 
-    /// The file a host will actually own is checked too, not only the name it is derived from.
-    #[test]
-    fn a_projects_own_sqlite_file_is_checked_before_its_host_opens_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().join("ragbits.sqlite");
-        fs::write(dir.path().join("rb2.travel.sqlite"), b"redb0000000000000000").unwrap();
-        let config = deployment(
-            &format!("[storage]\nbackend = \"sqlite\"\npath = {:?}", base.to_str().unwrap()),
-            "",
-            "[project]\nname = \"travel\"\npath = \"/tmp/x\"",
-        );
-        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
-        assert!(err.contains("rb2.travel.sqlite") && err.contains("is a redb file"), "{err}");
-    }
-
     #[test]
     fn an_existing_redb_file_is_never_opened_as_sqlite() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1816,7 +1767,7 @@ mod tests {
             "",
         );
         let err = validate_storage_execution(&config, None).unwrap_err().to_string();
-        assert!(err.contains("is a redb file"), "{err}");
+        assert!(err.contains("is an existing redb file"), "{err}");
         // A file neither engine wrote is refused too, rather than being overwritten.
         std::fs::write(&path, b"hello").unwrap();
         let config = deployment(
@@ -1894,7 +1845,7 @@ mod tests {
     }
 
     #[test]
-    fn budgets_are_explicit_off_loopback_and_unknown_projects_are_named() {
+    fn budgets_are_explicit_off_loopback_and_project_overrides_are_retired() {
         let config = deployment(
             "[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"\npool_size = 8",
             "[execution]\nmode = \"pooled\"",
@@ -1908,7 +1859,7 @@ mod tests {
             "",
         );
         let err = validate_storage_execution(&config, None).unwrap_err().to_string();
-        assert!(err.contains("ghost") && err.contains("not registered"), "{err}");
+        assert!(err.contains("move its settings into [execution]"), "{err}");
         let config = deployment(
             "[storage]\nbackend = \"sqlite\"",
             "[execution]\nmode = \"conversation\"\npool_size = 4",
@@ -1936,17 +1887,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn declaration_and_registry_must_identify_the_same_project() {
-        let one = "one".to_string();
-        let two = "two".to_string();
-        assert!(super::validate_project_names([&one, &one]).is_ok());
-        assert!(super::validate_project_names([&one, &two]).is_err());
-        assert!(super::validate_project_names(std::iter::empty()).is_ok());
-        let mut config = super::Config::default();
-        config.projects.insert(one.clone(), record_on_port(8101));
-    }
-
     use super::*;
 
     #[test]
@@ -1957,9 +1897,9 @@ mod tests {
             let raw = format!("[project]\nname = \"hostapp\"\npath = \".\"\nsocket = \"app.sock\"\n[project.env]\nAUTH = \"{auth}\"\n");
             std::fs::write(&path, &raw).unwrap();
             let config = load_at(&path).unwrap();
-            assert_eq!(config.projects["hostapp"].env["AUTH"], auth);
-            assert_eq!(config.projects["hostapp"].path, dir.path());
-            assert_eq!(config.projects["hostapp"].socket, Some(dir.path().join("app.sock")));
+            assert_eq!(config.record("hostapp").unwrap().env["AUTH"], auth);
+            assert_eq!(config.record("hostapp").unwrap().path, dir.path());
+            assert_eq!(config.record("hostapp").unwrap().socket, Some(dir.path().join("app.sock")));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
         }
         assert!(!dir.path().join("state/registry.redb").exists());
@@ -2003,22 +1943,11 @@ mod tests {
         }
     }
 
-    /// Two projects reserving one port is the collision nothing else catches: the second server
-    /// exits unable to bind, and the launcher's probe reaches the first one's process instead.
+    /// A revision replica's port is in the same pool as the project's own: reserving one twice is
+    /// the collision nothing else catches — the second server exits unable to bind, and the
+    /// launcher's probe reaches the first one's process instead.
     #[test]
-    fn two_projects_may_not_reserve_one_port() {
-        let mut config = Config::default();
-        config.projects.insert("travel".into(), record_on_port(8101));
-        assert!(validate_ports(&config).is_ok());
-
-        config.projects.insert("aaa".into(), record_on_port(8101));
-        let err = validate_ports(&config).unwrap_err().to_string();
-        assert!(err.contains("8101") && err.contains("travel") && err.contains("aaa"), "{err}");
-    }
-
-    /// A revision replica's port is in the same pool as a project's own.
-    #[test]
-    fn a_revision_port_collides_with_another_project_s_port() {
+    fn a_revision_port_collides_with_the_project_s_own_port() {
         let mut config = Config::default();
         let mut revisioned = record_on_port(8101);
         revisioned.revisions.push(RevisionRecord {
@@ -2031,9 +1960,12 @@ mod tests {
             command: None,
             env_file: None,
         });
-        config.projects.insert("travel".into(), revisioned);
-        config.projects.insert("other".into(), record_on_port(8102));
-        assert!(validate_ports(&config).unwrap_err().to_string().contains("8102"));
+        config.set_project("travel", revisioned.clone());
+        assert!(validate_ports(&config).is_ok());
+        revisioned.revisions[0].ports = vec![8101];
+        config.set_project("travel", revisioned);
+        let err = validate_ports(&config).unwrap_err().to_string();
+        assert!(err.contains("8101") && err.contains("travel"), "{err}");
     }
 
     /// The URL an instance dials for its own configuration, and the one its host dials for a
@@ -2145,11 +2077,11 @@ mod tests {
     #[test]
     fn a_legacy_record_serializes_without_a_revisions_key() {
         let mut config = Config::default();
-        config.projects.insert("travel".into(), record_on_port(8101));
+        config.set_project("travel", record_on_port(8101));
         let raw = toml::to_string_pretty(&config).unwrap();
         assert!(!raw.contains("revisions"), "unexpected revisions key in:\n{raw}");
         let parsed: Config = toml::from_str(&raw).unwrap();
-        assert!(parsed.projects["travel"].revisions.is_empty());
+        assert!(parsed.record("travel").unwrap().revisions.is_empty());
     }
 
     #[test]
@@ -2172,7 +2104,7 @@ mod tests {
             path = "/tmp/x-canary"
         "#;
         let config: Config = toml::from_str(raw).unwrap();
-        let revisions = &config.projects["travel"].revisions;
+        let revisions = &config.record("travel").unwrap().revisions;
         assert_eq!(revisions[0].ports, vec![8201, 8202]);
         assert_eq!((revisions[1].weight, revisions[1].replicas), (1, 1)); // the defaults
         assert!(validate_revisions(&config).is_ok());
@@ -2184,7 +2116,7 @@ mod tests {
             let mut config = Config::default();
             let mut record = record_on_port(8101);
             record.revisions = revisions;
-            config.projects.insert("travel".into(), record);
+            config.set_project("travel", record);
             config
         };
         let revision = |id: &str, weight: u32| RevisionRecord {
@@ -2205,7 +2137,7 @@ mod tests {
         assert!(validate_revisions(&all_zero).unwrap_err().to_string().contains("weight 0"));
 
         let mut on_socket = with(vec![revision("v1", 1)]);
-        on_socket.projects.get_mut("travel").unwrap().socket = Some(PathBuf::from("/tmp/x.sock"));
+        on_socket.project.as_mut().unwrap().record.socket = Some(PathBuf::from("/tmp/x.sock"));
         assert!(validate_revisions(&on_socket).unwrap_err().to_string().contains("TCP"));
     }
 
@@ -2225,15 +2157,15 @@ mod tests {
             command: None,
             env_file: None,
         }];
-        config.projects.insert("travel".into(), record);
+        config.set_project("travel", record);
 
         assert!(ensure_revision_ports(&mut config).unwrap());
-        let ports = config.projects["travel"].revisions[0].ports.clone();
+        let ports = config.record("travel").unwrap().revisions[0].ports.clone();
         assert_eq!(ports.len(), 2);
         assert!(ports.iter().all(|p| *p > 8101));
 
         assert!(!ensure_revision_ports(&mut config).unwrap());
-        assert_eq!(config.projects["travel"].revisions[0].ports, ports);
+        assert_eq!(config.record("travel").unwrap().revisions[0].ports, ports);
     }
 
     /// One project table preserves its stable name and settings.
@@ -2247,7 +2179,7 @@ mod tests {
             port = 8101
         "#;
         let config: Config = toml::from_str(raw).unwrap();
-        assert_eq!(config.projects["travel"].port, 8101);
+        assert_eq!(config.record("travel").unwrap().port, 8101);
 
         let written = toml::to_string_pretty(&config).unwrap();
         assert!(written.contains("[project]"), "expected the new key in:\n{written}");
@@ -2299,7 +2231,7 @@ mod tests {
             command: None,
             env_file: None,
         }];
-        config.projects.insert(name.clone(), record);
+        config.set_project(name.clone(), record);
 
         // Both parts are individually legal; only their combination breaks the limit.
         assert!(validate_name(&name).is_ok());

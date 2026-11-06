@@ -172,9 +172,9 @@ export function AccountsPage({ project, kind: initialKind, projects, self, provi
         [all],
     )
     const mayManageConsole = allows(held, CONSOLE_USERS_MANAGE)
-    const mayManageProject = allows(held, PROJECT_USERS_MANAGE, project)
-    const mayReadScopes = allows(held, PROJECT_SCOPES_READ, project)
-    const mayManageScopes = allows(held, PROJECT_SCOPES_MANAGE, project)
+    const mayManageProject = allows(held, PROJECT_USERS_MANAGE)
+    const mayReadScopes = allows(held, PROJECT_SCOPES_READ)
+    const mayManageScopes = allows(held, PROJECT_SCOPES_MANAGE)
     const heading = HEADINGS[kind]
 
     /** One account's change. Every outcome is re-read from the launcher afterwards, a refusal included. */
@@ -403,7 +403,6 @@ export function AccountsPage({ project, kind: initialKind, projects, self, provi
                                                 listing={listing}
                                                 roles={data?.roles ?? null}
                                                 catalogue={data?.catalogue ?? null}
-                                                projects={projects}
                                                 last={last}
                                                 isSelf={isSelf}
                                                 busy={busy}
@@ -477,14 +476,13 @@ function EffectiveScopes({ project, account, tenant, version }: { project: strin
 }
 
 /** The expanded row: each plane's controls, offered only to someone who may use them. */
-function AccountDetail({ account, project, tenant, listing, roles, catalogue, projects, last, isSelf, busy, mayManageConsole, mayManageProject, mayReadScopes, mayManageScopes, onEdit, onOverrides, onRemove, onNotice, onError, onSaved }: {
+function AccountDetail({ account, project, tenant, listing, roles, catalogue, last, isSelf, busy, mayManageConsole, mayManageProject, mayReadScopes, mayManageScopes, onEdit, onOverrides, onRemove, onNotice, onError, onSaved }: {
     account: Account
     project: string
     tenant: string | null
     listing: AccountsListing
     roles: RolesListing | null
     catalogue: Catalogue | null
-    projects: string[]
     last: boolean
     isSelf: boolean
     busy: boolean
@@ -588,7 +586,6 @@ function AccountDetail({ account, project, tenant, listing, roles, catalogue, pr
                             role={roleList.find((role) => role.id === consoleRow.role)}
                             overrides={consoleRow.overrides ?? []}
                             catalogue={catalogue}
-                            projects={projects}
                             onSave={(next) => void onOverrides(consoleRow.subject, next)}
                         />
                     )}

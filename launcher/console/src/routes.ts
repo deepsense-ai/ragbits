@@ -6,28 +6,26 @@
 export const BASE = '/admin'
 
 /**
- * The console is one project's console. Every route below is read against the current project —
- * the one the launcher was started for (`root_project`), or the only one registered, or the one
- * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
- * bookmark lands on the same page with that project selected; new links carry no project segment.
+ * The console is the launcher's one project's console (ADR 0240), so no route carries a project.
+ * `/projects/{name}/...` paths from when it fronted several still resolve to the same page, so an
+ * old bookmark keeps working; the name in it selects nothing.
  */
 export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'pets' | 'tools' | 'channels' | 'access-users' | 'access-service' | 'access-roles' | 'annotations' | 'plugins'
 export const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', pets: '/pets', tools: '/tools', channels: '/channels', 'access-users': '/access/users', 'access-service': '/access/service-accounts', 'access-roles': '/access/roles', annotations: '/annotations', plugins: '/plugins' }
 const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'access-users', users: 'access-users', access: 'access-users', roles: 'access-roles', scopes: 'access-roles' }
 
-/** The route and, for a legacy `/projects/{name}` path, the project it names. */
-export const parsePath = (pathname: string): { route: Route; project: string } => {
+/** The route a path names, legacy `/projects/{name}/...` paths included. */
+export const parsePath = (pathname: string): { route: Route } => {
     const segments = pathname.slice(BASE.length).split('/').filter(Boolean).map(decodeURIComponent)
     if (segments[0] === 'projects') {
-        const project = segments[1] ?? ''
         const tail = segments[2] ?? ''
         const route: Route = tail === 'annotations' ? tail : tail === 'access' ? 'access-users' : tail === 'scopes' ? 'access-roles' : 'overview'
-        return { route, project }
+        return { route }
     }
     const head = segments[0] ?? ''
     const path = `/${segments.join('/')}`
     const route = (Object.keys(ROUTE_PATHS) as Route[]).find((r) => ROUTE_PATHS[r] === path) ?? LEGACY[head] ?? (Object.keys(ROUTE_PATHS) as Route[]).find((r) => ROUTE_PATHS[r] === `/${head}`) ?? 'overview'
-    return { route, project: '' }
+    return { route }
 }
 
 /** Where an old Access address lives now, or `null` when `pathname` needs no moving. */

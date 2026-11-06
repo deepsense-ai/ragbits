@@ -26,8 +26,8 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 use std::sync::Mutex;
 
+use crate::store::{ReadableTable, TableDefinition};
 use anyhow::{Context, Result};
-use redb::{ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::config::ExecutionMode;
@@ -117,7 +117,7 @@ impl OwnershipStore for RegistryOwnership {
         let table = match txn.open_table(SCOPES) {
             Ok(table) => table,
             // No scope has ever been placed on this launcher.
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok(None),
             Err(err) => return Err(err.into()),
         };
         match table.get(scope_id)? {
@@ -163,7 +163,7 @@ impl OwnershipStore for RegistryOwnership {
         let txn = db.begin_read()?;
         let table = match txn.open_table(SCOPES) {
             Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
             Err(err) => return Err(err.into()),
         };
         let mut out = Vec::new();

@@ -47,17 +47,15 @@ const emptyDraft = () => emptyUserDraft('viewer')
 
 describe('what the console offers', () => {
     it('reads the resolved permission set, not the role name', () => {
-        const held = { allow: [{ permission: 'admin:projects:operate', projects: ['travel'] }], deny: [] }
-        expect(allows(held, 'admin:projects:operate', 'travel')).toBe(true)
-        expect(allows(held, 'admin:projects:operate', 'trip-concierge')).toBe(false)
-        // A grant narrowed to one project is not authority over the launcher.
-        expect(allows(held, 'admin:projects:operate', null)).toBe(false)
+        const held = { allow: [{ permission: 'admin:projects:operate' }], deny: [] }
+        expect(allows(held, 'admin:projects:operate')).toBe(true)
+        expect(allows(held, 'admin:projects:read')).toBe(false)
     })
 
     it('an unknown set offers nothing — it is the poll before /me lands, not a way in', () => {
         // Treating it as able flashed Start/Stop at a viewer on every page load; treating it as
         // unable costs an operator one poll.
-        expect(allows(undefined, 'admin:projects:operate', 'travel')).toBe(false)
+        expect(allows(undefined, 'admin:projects:operate')).toBe(false)
     })
 })
 

@@ -73,8 +73,8 @@ export function SimulationsPage({
   maxPolls?: number
 }) {
   const [refresh, setRefresh] = useState(0)
-  const canRead = allows(permissions, SIMULATIONS_READ, project)
-  const canRun = canRead && allows(permissions, SIMULATIONS_RUN, project)
+  const canRead = allows(permissions, SIMULATIONS_READ)
+  const canRun = canRead && allows(permissions, SIMULATIONS_RUN)
   return (
     <main className="simulationsPage">
       <header>

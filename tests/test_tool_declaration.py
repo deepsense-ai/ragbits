@@ -44,9 +44,12 @@ async def test_ragbits_adapter_validates_and_converts_nested_models() -> None:
     assert native.parameters == declaration.parameters
     assert await native.on_tool_call(items=[{"count": 3}]) == {"total": 3}
     result = await native.on_tool_call(items=[{"count": 0}])
-    assert isinstance(result, str) and "ValidationError" in result
+    assert (
+        result
+        == "Tool summarize was called with invalid arguments: items.0.count: Input should be greater than or equal to 1"
+    )
     result = await native.on_tool_call(items=[{"count": 3}], context="spoofed")
-    assert isinstance(result, str) and "ValidationError" in result
+    assert result == "Tool summarize was called with invalid arguments: context: Extra inputs are not permitted"
 
 
 @pytest.mark.asyncio

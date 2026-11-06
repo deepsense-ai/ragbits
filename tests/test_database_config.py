@@ -41,7 +41,6 @@ def test_default_remains_redb(tmp_path):
         {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_POSTGRES_DSN": "dsn"},
         {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_STORAGE_AUTHORITY": "instance"},
         {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_AGGREGATE_URL": "http://launcher"},
-        {"RAGBITS_DB_BACKEND": "redb", "RAGBITS_STORAGE_AUTHORITY": "host"},
     ],
 )
 def test_invalid_configuration_fails_before_open(config, monkeypatch):

@@ -24,8 +24,8 @@
 
 use std::collections::HashMap;
 
+use crate::store::{ReadableTable, TableDefinition};
 use anyhow::{bail, Result};
-use redb::{ReadableTable, TableDefinition};
 
 use crate::registry::Registry;
 
@@ -40,7 +40,7 @@ macro_rules! read_table {
     ($txn:expr, $def:expr, $absent:expr) => {
         match $txn.open_table($def) {
             Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok($absent),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok($absent),
             Err(err) => return Err(err.into()),
         }
     };

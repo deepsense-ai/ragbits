@@ -1,4 +1,4 @@
-"""Explicit, inspectable declarations of application-owned tools (ADR 0128, ADR 0169).
+"""Explicit, inspectable declarations of application-owned tools (ADR 0128, ADR 0169, ADR 0243).
 
 :func:`declare_tool` needs only a function or unbound method. Binding happens after the
 application has resolved dependencies and access. No SDK types or application policy live here.
@@ -12,11 +12,32 @@ import inspect
 import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from typing import Any, get_type_hints
+from typing import Any, Final, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model
 
-from .tools import ToolDescriptor, ToolSpec, _arg_docs, guarded, screened
+from .tools import ToolAnnotations, ToolDescriptor, ToolSpec, _arg_docs, guarded, screened, tool_annotations_of
+
+
+class _Unspecified:
+    """The type of :data:`UNSPECIFIED`; one instance, compared by identity."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "rb2.UNSPECIFIED"
+
+    def __reduce__(self) -> str:
+        return "UNSPECIFIED"
+
+
+UNSPECIFIED: Final = _Unspecified()
+"""``declare_tool(..., output_type=UNSPECIFIED)``: the tool declares no output schema (ADR 0243).
+
+For a handler whose return annotation is an SDK envelope (Pydantic AI's bare ``ToolReturn``)
+rather than the value the model sees: the declaration's ``output_schema`` is ``None``, "not
+declared", instead of the envelope's schema.
+"""
 
 
 @dataclass(frozen=True)
@@ -53,6 +74,7 @@ class ToolDeclaration(ToolDescriptor):
             description=self.description,
             parameters=self.parameters,
             output_schema=self.output_schema,
+            annotations=self.annotations,
             handler=guarded(raw, tool_name=self.name),
             raw_handler=raw,
         )
@@ -65,13 +87,16 @@ def declare_tool(
     description: str | None = None,
     hidden_parameters: Collection[str] = frozenset(),
     output_type: Any = inspect.Signature.empty,
+    annotations: ToolAnnotations | None = None,
 ) -> ToolDeclaration:
     """Declare a callable as a tool without invoking it or constructing its owner.
 
     Hidden parameters must be supplied by the application when binding; they never become model
     arguments. Unbound ``self`` is automatically hidden. Variadic and positional-only public
     arguments are rejected because invocation uses a JSON object. An explicit ``output_type``
-    describes the model-visible value when the handler returns an SDK-specific result envelope.
+    describes the model-visible value when the handler returns an SDK-specific result envelope;
+    :data:`UNSPECIFIED` declares none, and ``output_schema`` is then ``None``.
+    ``annotations`` (ADR 0241) default to those ``rb2.annotate_tool`` put on ``handler``.
     """
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
         raise ValueError(f"Invalid tool name: {name!r}")
@@ -103,11 +128,13 @@ def declare_tool(
     )
     if result_type is inspect.Signature.empty:
         raise TypeError(f"{name}: a return annotation or output_type is required")
+    output_schema = None if result_type is UNSPECIFIED else TypeAdapter(result_type).json_schema(mode="serialization")
     return ToolDeclaration(
         name=name,
         method_name=getattr(handler, "__name__", name),
         description=description if description is not None else doc.split("\n\n", 1)[0],
         parameters=model.model_json_schema(),
-        output_schema=TypeAdapter(result_type).json_schema(mode="serialization"),
+        output_schema=output_schema,
         input_model=model,
+        annotations=annotations if annotations is not None else tool_annotations_of(handler),
     )

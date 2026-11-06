@@ -8,7 +8,7 @@ const pets = [
   { id: 'whale', name: 'Whale', description: '', completed_turns: 10, unlocked: false, access: 'automatic' },
 ]
 const collection = { selected: 'rabbit', enabled: true, completed_turns: 2, pets }
-const permissions = { allow: [{ permission: PETS_READ, projects: ['demo'] }, { permission: PETS_MANAGE, projects: ['demo'] }], deny: [] }
+const permissions = { allow: [{ permission: PETS_READ }, { permission: PETS_MANAGE }], deny: [] }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); })
 
 it('previews every pet and changes animations without granting access', async () => {
@@ -34,10 +34,3 @@ it('loads a specific person and sends only the intended access change', async ()
   expect(JSON.parse(request.mock.calls[2][1]!.body as string)).toEqual({ user_id: 'alice@example.com', pet_id: 'whale', access: 'grant' })
 })
 
-it('does not load a collection for a project outside the reader grant', () => {
-  const request = vi.fn()
-  vi.stubGlobal('fetch', request)
-  render(<PetsPage project="other" permissions={permissions} />)
-  expect(screen.getByRole('alert')).toBeInTheDocument()
-  expect(request).not.toHaveBeenCalled()
-})

@@ -10,9 +10,9 @@ import { AccountsPage } from './AccountsPage'
 
 const CATALOGUE: Catalogue = {
     permissions: [
-        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
-        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '', scopable: false },
-        { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
+        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '' },
+        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '' },
+        { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '' },
     ],
     governing: ['admin:console:users:manage', 'admin:console:roles:manage'],
 }
@@ -21,7 +21,7 @@ const stamp = '2026-09-04T00:00:00Z'
 const ROLES: RolesListing = {
     roles: [
         { id: 'admin', display_name: 'Administrator', description: '', grants: [{ permission: 'admin:console:users:manage' }, { permission: 'admin:console:roles:manage' }], built_in: true, created_at: stamp, updated_at: stamp },
-        { id: 'viewer', display_name: 'Viewer', description: '', grants: [{ permission: 'admin:logs:read', projects: ['travel'] }], built_in: true, created_at: stamp, updated_at: stamp },
+        { id: 'viewer', display_name: 'Viewer', description: '', grants: [{ permission: 'admin:logs:read' }], built_in: true, created_at: stamp, updated_at: stamp },
     ],
     in_use: {},
 }

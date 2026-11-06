@@ -10,10 +10,10 @@ import type { Catalogue, RolesListing } from '../permissions'
 
 const CATALOGUE: Catalogue = {
     permissions: [
-        { id: 'admin:projects:read', group: 'Projects', label: 'Read projects', help: '', scopable: true },
-        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
-        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '', scopable: false },
-        { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
+        { id: 'admin:projects:read', group: 'Projects', label: 'Read projects', help: '' },
+        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '' },
+        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '' },
+        { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '' },
     ],
     governing: ['admin:console:users:manage', 'admin:console:roles:manage'],
 }
@@ -33,7 +33,7 @@ const ROLES: RolesListing = {
             id: 'log-reader',
             display_name: 'Log reader',
             description: 'reads logs',
-            grants: [{ permission: 'admin:logs:read', projects: ['travel'] }],
+            grants: [{ permission: 'admin:logs:read' }],
             built_in: false,
             created_at: '2026-09-04T00:00:00Z',
             updated_at: '2026-09-04T00:00:00Z',
@@ -74,7 +74,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const open = async (mayEdit = true) => {
-    render(<RolesPage projects={['travel', 'trip-concierge']} mayEdit={mayEdit} />)
+    render(<RolesPage mayEdit={mayEdit} />)
     await waitFor(() => expect(screen.getByText('Log reader')).toBeTruthy())
 }
 
@@ -90,9 +90,6 @@ describe('editing a role', () => {
         expect(screen.getByText('Edit log-reader')).toBeTruthy()
         const logs = screen.getByRole('checkbox', { name: /Read logs/ }) as HTMLInputElement
         expect(logs.checked).toBe(true)
-        // ...and the reach it was saved with, not a default of "all projects".
-        expect((screen.getByLabelText('Reach of Read logs') as HTMLSelectElement).value).toBe('some')
-        expect((screen.getByRole('button', { name: 'travel' }) as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true')
     })
 
     it('saves the edit as a PATCH on that role', async () => {
@@ -127,7 +124,7 @@ describe('a role with more grants than a card shows', () => {
     it('caps the chips and offers the rest, so one big role does not stretch its row', async () => {
         vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
             url === '/api/roles' ? { roles: [wide], in_use: {} } : CATALOGUE), { status: 200 })))
-        render(<RolesPage projects={[]} mayEdit />)
+        render(<RolesPage mayEdit />)
         await waitFor(() => expect(screen.getByText('Wide role')).toBeTruthy())
 
         const chips = () => cardOf('Wide role').querySelectorAll('.accessState')
@@ -181,7 +178,7 @@ describe('deleting a role', () => {
             url === '/api/roles'
                 ? { roles: [ROLES.roles[0]], in_use: { admin: 2 } }
                 : CATALOGUE), { status: 200 })))
-        render(<RolesPage projects={[]} mayEdit />)
+        render(<RolesPage mayEdit />)
         await waitFor(() => expect(screen.getByText('Administrator')).toBeTruthy())
         fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 

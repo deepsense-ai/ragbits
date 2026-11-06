@@ -39,6 +39,7 @@ mod scheduler;
 mod server;
 mod shared_auth;
 mod skills;
+mod store;
 mod upstream;
 mod wizard;
 

@@ -152,8 +152,8 @@ pub async fn proxy_to_agent(State(state): State<AppState>, request: Request) -> 
 
     // Clone the record out of the read lock: the proxied request (an SSE stream, a blob
     // download) can live for minutes, and must not hold the registry locked for its duration.
-    let Some((agent, record)) =
-        state.config.read().await.projects.iter().next().map(|(n, r)| (n.clone(), r.clone()))
+    let Some(crate::config::Project { name: agent, record }) =
+        state.config.read().await.project.clone()
     else {
         return (StatusCode::NOT_FOUND, "no project configured\n").into_response();
     };
@@ -194,7 +194,6 @@ pub async fn proxy_to_agent(State(state): State<AppState>, request: Request) -> 
     parts.headers.remove(crate::shared_auth::ASSERTION);
     if let Some(mut identity) = application_identity {
         state.withhold(&mut identity.permissions).await;
-        identity.permissions = identity.permissions.for_project(&agent);
         parts.headers.insert(
             crate::shared_auth::ASSERTION,
             state.identity.mint_user(&instance.id, &identity).parse().expect("signed assertion"),
@@ -356,14 +355,14 @@ mod tests {
             None,
             crate::config::StorageConfig::default(),
         );
-        for (name, record) in &config.projects {
+        if let Some(crate::config::Project { name, record }) = &config.project {
             for instance in crate::routing::instances(name, record) {
                 local.attach_test_process(&instance.id).await;
             }
         }
         AppState {
             scheduler: crate::scheduler::for_tests(registry.clone(), identity.clone()),
-            registry,
+            registry: registry.clone(),
             config: Arc::new(tokio::sync::RwLock::new(config)),
             server_port: 8000,
             public_url: None,
@@ -376,7 +375,7 @@ mod tests {
             admin_auth: None,
             identity,
             analytics_layouts: std::sync::Arc::new(crate::analytics_layout::Store::new(
-                std::env::temp_dir().join("ragbits-proxy-test-layouts.json"),
+                registry.clone(),
             )),
             console_throttles: std::sync::Arc::new(crate::admin_accounts::Throttles::default()),
             console_providers: std::sync::Arc::new(
@@ -464,8 +463,8 @@ mod tests {
         let (port_b, task_b) = backend("B").await;
 
         let mut config = Config::default();
-        config.projects.insert(
-            "travel".into(),
+        config.set_project(
+            "travel",
             crate::config::ProjectRecord {
                 config: serde_json::Value::Null,
                 path: std::path::PathBuf::from("/tmp/x"),
@@ -586,8 +585,8 @@ mod tests {
     async fn a_legacy_agent_gets_no_cohort_cookie() {
         let (port, _task) = backend("solo").await;
         let mut config = Config::default();
-        config.projects.insert(
-            "travel".into(),
+        config.set_project(
+            "travel",
             crate::config::ProjectRecord {
                 config: serde_json::Value::Null,
                 path: std::path::PathBuf::from("/tmp/x"),
@@ -611,7 +610,7 @@ mod tests {
 
         // The listener still answers, but after stopping our child it is no longer ours.
         // A cached routing view must not keep forwarding requests to that port.
-        let record = state.config.read().await.projects["travel"].clone();
+        let record = state.config.read().await.record("travel").unwrap().clone();
         state.provider.stop("travel", &record).await.unwrap();
         assert_eq!(
             state.provider.state("travel", &record).await,

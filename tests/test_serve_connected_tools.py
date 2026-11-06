@@ -136,12 +136,16 @@ def test_undocumented_method_has_empty_description():
 
 
 def test_json_schema_primitives_and_required_vs_default():
+    """The schema is `declare_tool`'s (ADR 0242): the same Pydantic derivation an application's own
+    tools take, closed to undeclared arguments."""
     assert _spec("create_event").parameters == {
         "type": "object",
+        "title": "cal__create_eventInput",
+        "additionalProperties": False,
         "properties": {
-            "summary": {"type": "string", "description": "Short title."},
-            "date": {"type": "string"},
-            "start_time": {"type": "string", "default": "09:00"},
+            "summary": {"type": "string", "title": "Summary", "description": "Short title."},
+            "date": {"type": "string", "title": "Date"},
+            "start_time": {"type": "string", "title": "Start Time", "default": "09:00"},
         },
         "required": ["summary", "date"],  # start_time has a default -> optional
     }
@@ -149,7 +153,8 @@ def test_json_schema_primitives_and_required_vs_default():
 
 def test_json_schema_maps_primitives_and_gives_arrays_an_item_type():
     """A bare {"type": "array"} tells the model nothing about the elements."""
-    assert _spec("counts").parameters["properties"] == {
+    props = _spec("counts").parameters["properties"]
+    assert {name: {k: v for k, v in schema.items() if k != "title"} for name, schema in props.items()} == {
         "days": {"type": "integer"},
         "ratio": {"type": "number"},
         "all_day": {"type": "boolean"},
@@ -157,12 +162,21 @@ def test_json_schema_maps_primitives_and_gives_arrays_an_item_type():
     }
 
 
-def test_json_schema_unwraps_optional_and_keeps_a_literal_as_an_enum():
+def test_json_schema_keeps_optional_nullable_and_a_literal_as_an_enum():
     """The old mapper collapsed both of these to a bare "string", losing the enum constraint entirely."""
     spec = _spec("maybe")
-    assert spec.parameters["properties"]["note"] == {"type": "string"}
-    assert spec.parameters["properties"]["kind"] == {"type": "string", "enum": ["a", "b"], "default": "a"}
-    assert spec.parameters["required"] == []
+    assert spec.parameters["properties"]["note"] == {
+        "anyOf": [{"type": "string"}, {"type": "null"}],
+        "default": None,
+        "title": "Note",
+    }
+    assert spec.parameters["properties"]["kind"] == {
+        "type": "string",
+        "enum": ["a", "b"],
+        "default": "a",
+        "title": "Kind",
+    }
+    assert spec.parameters.get("required", []) == []
 
 
 def test_arg_descriptions_and_defaults_reach_the_schema():
@@ -170,8 +184,53 @@ def test_arg_descriptions_and_defaults_reach_the_schema():
     schema; Claude reads it verbatim. Without them, the *same tool class* gives Claude's model
     materially less to work with — every "ask the user if unclear" hint would be invisible to one SDK."""
     props = _spec("create_event").parameters["properties"]
-    assert props["summary"] == {"type": "string", "description": "Short title."}
+    assert props["summary"]["description"] == "Short title."
     assert props["start_time"]["default"] == "09:00"  # the Python default, visible to the model
+
+
+def test_a_described_tool_is_a_declaration_with_an_unspecified_output():
+    """One schema path: a class's method is declared like an application tool, so it carries the input
+    model `bind` validates through — and, as before, no output schema."""
+    from rb2.core.tool_declaration import ToolDeclaration
+
+    spec = _spec("create_event")
+    assert isinstance(spec, ToolDeclaration)
+    assert spec.output_schema is None
+    assert spec.parameters == spec.input_model.model_json_schema()
+
+
+def test_each_describe_hands_out_its_own_schema():
+    """Declaring is memoized per method, because describe runs per connection per turn; the schema an
+    adapter receives must still be its own, so one turn mutating it cannot reach the next."""
+    first = _spec("create_event")
+    first.parameters["properties"].clear()
+    assert _spec("create_event").parameters["properties"]
+
+
+def test_an_aliased_method_binds_by_its_attribute_name():
+    async def _impl(self, x: str) -> str:
+        """Go."""
+        return x
+
+    class T:
+        def __init__(self, token: str) -> None: ...
+
+        go = _impl
+
+    (tool,) = describe_tools(T, "c")
+    assert (tool.name, tool.method_name) == ("c__go", "go")
+
+
+def test_variadic_parameters_stay_out_of_the_schema():
+    class T:
+        def __init__(self, token: str) -> None: ...
+
+        async def go(self, q: str, *args: str, **kwargs: str) -> str:
+            """Go."""
+            return q
+
+    (tool,) = describe_tools(T, "c")
+    assert list(tool.parameters["properties"]) == ["q"]
 
 
 def test_multiline_arg_description_is_folded():
@@ -195,15 +254,16 @@ def test_multiline_arg_description_is_folded():
     ("annotation", "reason"),
     [
         ("", "no type annotation"),
-        (": set[str]", "cannot be expressed"),
-        (": list", "parameterize it"),
+        (": set[str]", "uniqueItems"),
+        (": object", "no JSON type"),
+        (": list", "parameterize a bare container"),
         # A `dict` is describable — but the OpenAI adapter cannot *serve* it (strict mode rejects an
         # object schema without `additionalProperties: false`). What core accepts has to be the
         # intersection of what the adapters accept, or a class passes this gate and dies on one SDK.
         (": dict", "OpenAI adapter cannot serve"),
         (": dict[str, str]", "OpenAI adapter cannot serve"),
     ],
-    ids=["unannotated", "unsupported-type", "bare-list", "dict", "typed-dict"],
+    ids=["unannotated", "set", "object", "bare-list", "dict", "typed-dict"],
 )
 def test_untypeable_parameter_is_an_error_not_a_guess(annotation, reason):
     ns: dict = {}

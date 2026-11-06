@@ -79,7 +79,7 @@ pub async fn create_new() -> Result<()> {
     }
 
     let port = config::FIRST_PROJECT_PORT;
-    cfg.projects.insert(
+    cfg.set_project(
         name.clone(),
         ProjectRecord {
             config: serde_json::Value::Null,
@@ -151,7 +151,7 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
         bail!("uv sync failed in {}", dir.display());
     }
     let port = config::FIRST_PROJECT_PORT;
-    cfg.projects.insert(
+    cfg.set_project(
         name.to_string(),
         ProjectRecord {
             config: serde_json::Value::Null,

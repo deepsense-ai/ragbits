@@ -133,46 +133,33 @@ pub async fn cli_auth(State(state): State<AppState>) -> Response {
 /// was first written was that loopback admitted anyone without a token; ADR 0067 withdrew that,
 /// and the strip outlived it.) No caller of this route reads env values; `known()` deserializes
 /// records with `#[serde(default)]` on the field.
-/// The registry as `principal` may read it: every project when their `projects.read` is unscoped,
-/// only the named ones when it is narrowed.
-///
-/// The other half of the scoped-permission story. `require_permission` lets someone scoped to one
-/// project past a collection route — refusing it outright would lock them out of the console
-/// entirely — so the filtering has to happen here, or the answer would name every project on the
-/// launcher to somebody who may read one.
-fn readable_projects(
+/// The project, when `principal` holds `projects.read`.
+fn readable_project(
     principal: &crate::admin_auth::AdminPrincipal,
-    projects: std::collections::BTreeMap<String, crate::config::ProjectRecord>,
-) -> std::collections::BTreeMap<String, crate::config::ProjectRecord> {
-    projects
-        .into_iter()
-        .filter(|(name, _)| {
-            principal
-                .permissions
-                .allows(crate::admin_permissions::PROJECTS_READ, Some(name.as_str()))
-        })
-        .collect()
+    project: Option<crate::config::Project>,
+) -> Option<crate::config::Project> {
+    project.filter(|_| principal.permissions.allows(crate::admin_permissions::PROJECTS_READ))
 }
 
 pub async fn registry(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
 ) -> Json<serde_json::Value> {
-    let projects = readable_projects(&principal, state.config.read().await.projects.clone());
-    Json(registry_view(&projects))
+    let project = readable_project(&principal, state.config.read().await.project.clone());
+    Json(registry_view(project.as_ref()))
 }
 
-/// The registry as the API serves it: every record verbatim, minus `env`. Cleared rather than
-/// mapped to a second shape so the CLI keeps deserializing plain [`ProjectRecord`]s; an empty map
-/// is skipped by serde, so the key disappears from the JSON entirely.
-fn registry_view(
-    projects: &std::collections::BTreeMap<String, crate::config::ProjectRecord>,
-) -> serde_json::Value {
-    let mut projects = projects.clone();
-    for record in projects.values_mut() {
+/// The registry as the API serves it: `{name: record}`, the record verbatim minus `env`. Cleared
+/// rather than mapped to a second shape so the CLI keeps deserializing plain [`ProjectRecord`]s; an
+/// empty map is skipped by serde, so the key disappears from the JSON entirely.
+fn registry_view(project: Option<&crate::config::Project>) -> serde_json::Value {
+    let mut view = serde_json::Map::new();
+    if let Some(project) = project {
+        let mut record = project.record.clone();
         record.env.clear();
+        view.insert(project.name.clone(), serde_json::json!(record));
     }
-    serde_json::json!(projects)
+    serde_json::Value::Object(view)
 }
 
 /// What the active execution provider is and what it accepts: `get_info`, `get_capabilities` and
@@ -202,10 +189,12 @@ pub async fn overview(
 ) -> Json<serde_json::Value> {
     // Clone the registry out of the lock before the health probes — each probe can take up to
     // its 2s timeout, and a submission must not wait behind that.
-    let agents = readable_projects(&principal, state.config.read().await.projects.clone());
+    let project = readable_project(&principal, state.config.read().await.project.clone());
     let mut running = 0usize;
-    for (name, record) in &agents {
-        if state.provider.state(name, record).await == crate::provider::ProjectState::Healthy {
+    if let Some(project) = &project {
+        if state.provider.state(&project.name, &project.record).await
+            == crate::provider::ProjectState::Healthy
+        {
             running += 1;
         }
     }
@@ -214,7 +203,7 @@ pub async fn overview(
         crate::config::config_path().map(|p| p.display().to_string()).unwrap_or_default();
     Json(serde_json::json!({
         "stats": {
-            "agents": agents.len(),
+            "agents": usize::from(project.is_some()),
             "running": running,
             "uptime_secs": state.started.elapsed().as_secs(),
         },
@@ -227,7 +216,7 @@ pub async fn overview(
         "docs_url": brand::DOCS_URL,
         // The project this launcher fronts at `/` — its one configured project (ADR 0130), which
         // the console presents itself as the console of (ADR 0108).
-        "root_project": state.config.read().await.projects.keys().next(),
+        "root_project": state.config.read().await.project_name(),
     }))
 }
 
@@ -269,11 +258,11 @@ pub async fn list_agents(
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
 ) -> Json<serde_json::Value> {
     let config = state.config.read().await;
-    let registry = readable_projects(&principal, config.projects.clone());
+    let project = readable_project(&principal, config.project.clone());
     let public_url = config.server.public_url.clone();
     drop(config);
     let mut agents = Vec::new();
-    for (name, record) in &registry {
+    if let Some(crate::config::Project { name, record }) = &project {
         let agent_state = state.provider.state(name, record).await;
         agents.push(serde_json::json!({
             "name": name,
@@ -340,19 +329,22 @@ pub async fn plugins(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
 ) -> Json<serde_json::Value> {
-    let registry = readable_projects(&principal, state.config.read().await.projects.clone());
+    let project = readable_project(&principal, state.config.read().await.project.clone());
     let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool)> =
         std::collections::BTreeMap::new();
-    for (name, record) in &registry {
-        if state.provider.state(name, record).await != crate::provider::ProjectState::Healthy {
-            continue;
+    let live = match &project {
+        Some(crate::config::Project { name, record })
+            if state.provider.state(name, record).await
+                == crate::provider::ProjectState::Healthy =>
+        {
+            match state.provider.healthy_upstream(name, record).await {
+                Some(instance) => fetch_agent_live(&state, &instance).await.map(|c| (name, c)),
+                None => None,
+            }
         }
-        let Some(instance) = state.provider.healthy_upstream(name, record).await else {
-            continue;
-        };
-        let Some(config) = fetch_agent_live(&state, &instance).await else {
-            continue;
-        };
+        _ => None,
+    };
+    if let Some((name, config)) = live {
         let features = config.get("features").and_then(serde_json::Value::as_object);
         let ui_plugins =
             config.get("ui").and_then(|ui| ui.get("plugins")).and_then(serde_json::Value::as_array);
@@ -386,7 +378,7 @@ pub async fn plugins(
 /// `features`, whatever channels it serves, plus the web channel's `/api/config` verbatim where it
 /// serves one. A stopped or unreachable agent yields `live: null`.
 pub async fn agent_details(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+    let Some(record) = state.config.read().await.record(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     };
     let record = &record;
@@ -767,7 +759,7 @@ pub async fn agent_conversation(
         &name,
         &target.tenant_id,
         &target.conversation_id,
-        may_name_owners(&principal, &name),
+        may_name_owners(&principal),
     )
     .await
 }
@@ -778,8 +770,8 @@ pub async fn agent_conversation(
 /// which is `project_users.read`'s to give (ADR 0145). Checked in the handler rather than by a
 /// second `need(...)` layer because holding only the first permission must still answer the page —
 /// with ids — rather than 403: the transcripts are theirs to read, and who the people are is not.
-pub(crate) fn may_name_owners(principal: &AdminPrincipal, project: &str) -> bool {
-    principal.permissions.allows(crate::admin_permissions::PROJECT_USERS_READ, Some(project))
+pub(crate) fn may_name_owners(principal: &AdminPrincipal) -> bool {
+    principal.permissions.allows(crate::admin_permissions::PROJECT_USERS_READ)
 }
 
 /// Every project of this launcher whose conversations the operator may read.
@@ -796,12 +788,10 @@ pub async fn console_projects(
         .config
         .read()
         .await
-        .projects
-        .keys()
-        .filter(|name| {
-            principal.permissions.allows(crate::admin_permissions::CONVERSATIONS_READ, Some(name))
-        })
-        .cloned()
+        .project_name()
+        .filter(|_| principal.permissions.allows(crate::admin_permissions::CONVERSATIONS_READ))
+        .map(str::to_owned)
+        .into_iter()
         .collect();
     crate::console_source::projects(registered)
 }
@@ -848,7 +838,7 @@ pub async fn agent_conversations(
         tz_offset_minutes: query.tz,
         offset: query.offset,
         limit: if query.limit == 0 { crate::conversation::PAGE_DEFAULT } else { query.limit },
-        owners: may_name_owners(&principal, &name),
+        owners: may_name_owners(&principal),
     };
     crate::console_source::conversations(&state, &name, &listing).await
 }
@@ -901,17 +891,15 @@ pub async fn console_reports(
         offset: query.offset,
         limit: query.limit,
     };
-    // Every registered project whose reports the operator may read.
+    // The project, when the operator may read its reports.
     let projects: Vec<String> = state
         .config
         .read()
         .await
-        .projects
-        .keys()
-        .filter(|name| {
-            principal.permissions.allows(crate::admin_permissions::REPORTS_READ, Some(name))
-        })
-        .cloned()
+        .project_name()
+        .filter(|_| principal.permissions.allows(crate::admin_permissions::REPORTS_READ))
+        .map(str::to_owned)
+        .into_iter()
         .collect();
     crate::console_source::reports(&state, &projects, &request).await
 }
@@ -950,8 +938,7 @@ pub async fn set_report_triage(
     Extension(principal): Extension<AdminPrincipal>,
     Json(body): Json<TriageBody>,
 ) -> Response {
-    if !principal.permissions.allows(crate::admin_permissions::REPORTS_TRIAGE, Some(&body.project))
-    {
+    if !principal.permissions.allows(crate::admin_permissions::REPORTS_TRIAGE) {
         return (
             StatusCode::FORBIDDEN,
             format!(
@@ -1307,7 +1294,7 @@ pub(crate) async fn relay_raw(
 ) -> Result<Relayed, Box<Response>> {
     use http_body_util::BodyExt;
     let RelayTarget { project: name, instance } = target;
-    let Some(record) = state.config.read().await.projects.get(name).cloned() else {
+    let Some(record) = state.config.read().await.record(name).cloned() else {
         return Err(relay_error(StatusCode::NOT_FOUND, "unknown project\n"));
     };
     // A reachable instance's upstream, not the record's: a revisioned project has several. Its user
@@ -1516,7 +1503,7 @@ mod agent_live_tests {
                 local.attach_test_process(&instance.id).await;
             }
         }
-        state.config.write().await.projects.insert("shop".into(), record.clone());
+        state.config.write().await.set_project("shop", record.clone());
 
         let response =
             super::agent_details(State(state.clone()), axum::extract::Path("shop".into())).await;
@@ -1529,7 +1516,7 @@ mod agent_live_tests {
 }
 
 pub async fn start_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+    let Some(record) = state.config.read().await.record(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     };
     match state.provider.start(&name, &record).await {
@@ -1542,7 +1529,7 @@ pub async fn start_agent(State(state): State<AppState>, Path(name): Path<String>
 }
 
 pub async fn stop_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+    let Some(record) = state.config.read().await.record(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     };
     match state.provider.stop(&name, &record).await {
@@ -1710,7 +1697,7 @@ mod layout_scope_tests {
 /// Reject a project the launcher does not know, so the layout file cannot be grown by naming
 /// arbitrary strings.
 async fn known_project(state: &AppState, name: &str) -> bool {
-    state.config.read().await.projects.contains_key(name)
+    state.config.read().await.serves(name)
 }
 
 /// Adopt a project's `annotations.json`, if it ships one and its document is still empty. Shared by
@@ -1913,7 +1900,7 @@ pub async fn analytics_layouts(
     let Some(owner) = personal_owner(&principal) else {
         return reserved_subject();
     };
-    match state.analytics_layouts.get(&project, owner).await {
+    match state.analytics_layouts.get(owner).await {
         Ok(layouts) => Json(layouts).into_response(),
         Err(err) => {
             tracing::warn!(project = %project, "reading analytics layouts failed: {err:#}");
@@ -1940,7 +1927,7 @@ pub async fn save_analytics_layout(
     let Some(owner) = scope.owner(&principal) else {
         return reserved_subject();
     };
-    match state.analytics_layouts.put(&project, owner, layout, &principal.subject).await {
+    match state.analytics_layouts.put(owner, layout, &principal.subject).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => {
             tracing::warn!(project = %project, "saving an analytics layout failed: {err:#}");
@@ -1963,7 +1950,7 @@ pub async fn delete_analytics_layout(
     let Some(owner) = scope.owner(&principal) else {
         return reserved_subject();
     };
-    match state.analytics_layouts.delete(&project, owner).await {
+    match state.analytics_layouts.delete(owner).await {
         // Deleting what is not there is the state the caller asked for, so it is not an error —
         // the console disables these controls when there is nothing to forget anyway.
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
@@ -2032,9 +2019,9 @@ mod tests {
             withhold_conversations: false,
         };
         record.env.insert("OPENAI_API_KEY".into(), "sk-secret".into());
-        let projects = std::collections::BTreeMap::from([("travel".to_string(), record)]);
+        let project = crate::config::Project { name: "travel".to_string(), record };
 
-        let served = registry_view(&projects);
+        let served = registry_view(Some(&project));
 
         let raw = served.to_string();
         assert!(!raw.contains("sk-secret"), "a declared secret leaked into the registry route");
@@ -2064,7 +2051,7 @@ pub async fn agent_logs(
     Path(name): Path<String>,
     Query(query): Query<LogsQuery>,
 ) -> Response {
-    if !state.config.read().await.projects.contains_key(&name) {
+    if !state.config.read().await.serves(&name) {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     }
     let path = match agent_log_path(&name) {
@@ -3962,10 +3949,10 @@ mod cookie_tests {
         let state = crate::admin_auth::test_state();
         {
             let mut config = state.config.write().await;
-            config.projects =
+            config.project =
                 toml::from_str::<crate::config::Config>("[project]\nname = 'app'\npath = '.'\n")
                     .unwrap()
-                    .projects;
+                    .project;
             config.server.console_auth = Some(crate::config::ConsoleAuthConfig {
                 allowed_domains: vec![],
                 providers: vec![],
@@ -4250,7 +4237,7 @@ mod annotation_tests {
     /// because nothing else in this file needs it, and the 404 reads like a bug otherwise.
     async fn state_with_project(name: &str) -> crate::server::AppState {
         let state = crate::admin_auth::test_state();
-        state.config.write().await.projects.insert(name.to_string(), record());
+        state.config.write().await.set_project(name.to_string(), record());
         state
     }
 
@@ -5168,7 +5155,7 @@ pub async fn project_channel_action(
     }
     if let Some(missing) = channel_action_needs(&body)
         .into_iter()
-        .find(|permission| !principal.permissions.allows(permission, Some(&name)))
+        .find(|permission| !principal.permissions.allows(permission))
     {
         return (
             StatusCode::FORBIDDEN,
@@ -5236,7 +5223,7 @@ fn percent_encode_query(value: &str) -> String {
 /// A location read needs, beyond its route's own gate, `channels.read` on the same project: the location
 /// is reached through the channel's administration, which that permission opens (ADR 0209).
 fn location_read_refused(principal: &AdminPrincipal, project: &str) -> Option<Response> {
-    (!principal.permissions.allows(admin_permissions::CHANNELS_READ, Some(project))).then(|| {
+    (!principal.permissions.allows(admin_permissions::CHANNELS_READ)).then(|| {
         (
             StatusCode::FORBIDDEN,
             format!(
@@ -5364,7 +5351,7 @@ mod location_read_tests {
     fn holding(permissions: &[&str]) -> AdminPrincipal {
         let allow: Vec<_> = permissions
             .iter()
-            .map(|permission| serde_json::json!({"permission": permission, "projects": ["travel"]}))
+            .map(|permission| serde_json::json!({"permission": permission}))
             .collect();
         AdminPrincipal {
             subject: "ada@example.com".into(),
@@ -5378,21 +5365,18 @@ mod location_read_tests {
     }
 
     #[test]
-    fn a_location_read_also_needs_channels_read_on_that_project() {
+    fn a_location_read_also_needs_channels_read() {
         assert!(location_read_refused(&holding(&[CHANNELS_MEMORY_MANAGE]), "travel").is_some());
         assert!(location_read_refused(&holding(&[CHANNELS_READ]), "travel").is_none());
-        assert!(location_read_refused(&holding(&[CHANNELS_READ]), "other").is_some());
     }
 
     #[test]
     fn managing_a_location_does_not_open_its_memory() {
         let manager = holding(&[CHANNELS_READ, CHANNELS_MANAGE]);
-        assert!(!manager
-            .permissions
-            .allows(crate::admin_permissions::CHANNELS_MEMORY_READ, Some("travel")));
-        assert!(!manager.permissions.allows(CHANNELS_MEMORY_MANAGE, Some("travel")));
+        assert!(!manager.permissions.allows(crate::admin_permissions::CHANNELS_MEMORY_READ));
+        assert!(!manager.permissions.allows(CHANNELS_MEMORY_MANAGE));
         let wildcard = holding(&["admin:channels:*"]);
-        assert!(wildcard.permissions.allows(CHANNELS_MEMORY_MANAGE, Some("travel")));
+        assert!(wildcard.permissions.allows(CHANNELS_MEMORY_MANAGE));
     }
 
     #[test]
@@ -5472,7 +5456,7 @@ mod channel_action_tests {
         let holding = |permissions: &[&str]| -> Permissions {
             let allow: Vec<_> = permissions
                 .iter()
-                .map(|permission| serde_json::json!({"permission": permission, "projects": ["travel"]}))
+                .map(|permission| serde_json::json!({"permission": permission}))
                 .collect();
             serde_json::from_value(serde_json::json!({ "allow": allow })).unwrap()
         };
@@ -5480,11 +5464,10 @@ mod channel_action_tests {
         let needs = channel_action_needs(&body(
             serde_json::json!({"name": "set_access", "arguments": {"roles": ["admin"], "direct_scopes": []}}),
         ));
-        assert!(channels_only.allows(CHANNELS_MANAGE, Some("travel")));
-        assert!(needs.iter().all(|permission| !channels_only.allows(permission, Some("travel"))));
+        assert!(channels_only.allows(CHANNELS_MANAGE));
+        assert!(needs.iter().all(|permission| !channels_only.allows(permission)));
         let full = holding(&[CHANNELS_MANAGE, PROJECT_USERS_MANAGE, PROJECT_SCOPES_MANAGE]);
-        assert!(needs.iter().all(|permission| full.allows(permission, Some("travel"))));
-        assert!(needs.iter().all(|permission| !full.allows(permission, Some("other"))));
+        assert!(needs.iter().all(|permission| full.allows(permission)));
     }
 
     #[test]
@@ -5564,7 +5547,7 @@ pub(crate) fn permissions_path(resource: &str, query: Option<String>) -> String 
 /// (ADR 0167). Read through the same signed relay the console uses; a project without
 /// `rb2-permissions`, or one not answering yet, yields empty lists and the page takes free text.
 pub(crate) async fn developer_catalog(state: &AppState) -> serde_json::Value {
-    let Some(project) = state.config.read().await.projects.keys().next().cloned() else {
+    let Some(project) = state.config.read().await.project_name().map(str::to_owned) else {
         return serde_json::json!({"scopes": [], "roles": []});
     };
     let read = |resource: &'static str| {
@@ -5775,7 +5758,7 @@ pub async fn agent_analytics_table(
             _ => return (StatusCode::UNPROCESSABLE_ENTITY, "invalid cursor\n").into_response(),
         },
     };
-    if !state.config.read().await.projects.contains_key(&name) {
+    if !state.config.read().await.serves(&name) {
         return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
     }
     crate::console_source::browse_table(&state, &name, &table, after.as_deref(), limit).await
@@ -5934,7 +5917,7 @@ mod dataset_disconnect_tests {
                 local.attach_test_process(&instance.id).await;
             }
         }
-        state.config.write().await.projects.insert("shop".into(), record.clone());
+        state.config.write().await.set_project("shop", record.clone());
         let principal = crate::admin_auth::AdminPrincipal {
             subject: "operator@example.test".into(),
             display_name: "Operator".into(),

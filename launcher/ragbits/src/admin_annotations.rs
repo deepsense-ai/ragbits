@@ -26,8 +26,8 @@
 
 use std::path::Path;
 
+use crate::store::{ReadableTable, TableDefinition};
 use anyhow::{bail, Context, Result};
-use redb::{ReadableTable, TableDefinition};
 
 use crate::registry::Registry;
 
@@ -43,7 +43,7 @@ macro_rules! read_table {
     ($txn:expr, $def:expr, $absent:expr) => {
         match $txn.open_table($def) {
             Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok($absent),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok($absent),
             Err(err) => return Err(err.into()),
         }
     };
@@ -301,10 +301,7 @@ pub fn remove(registry: &Registry, agent: &str) -> Result<bool> {
     let txn = registry.database().begin_write()?;
     let removed = {
         let mut table = read_table!(txn, ANNOTATIONS, false);
-        // Bound to a name rather than left as the block's tail: the guard `remove` returns borrows
-        // the table, and a tail-expression temporary outlives the block it sits in.
-        let existed = table.remove(agent)?.is_some();
-        existed
+        table.remove(agent)?.is_some()
     };
     txn.commit()?;
     Ok(removed)

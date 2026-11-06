@@ -236,7 +236,7 @@ impl LocalProvider {
         }
         // The record store the deployment's `[storage]` names. Set before the env file merges, like
         // BASE_URL, so a project can still point its host elsewhere.
-        cmd.envs(self.storage.host_env(name)?);
+        cmd.envs(self.storage.host_env()?);
         if let Some(env_file) = env_file {
             for (key, value) in read_env_file(&run_path.join(env_file))? {
                 cmd.env(key, value);

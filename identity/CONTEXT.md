@@ -380,8 +380,8 @@ tier, launcher role, access level
 
 **Console permission**:
 One console action declared by the launcher or the extension that owns it, named hierarchically
-such as `admin:analytics:read`. A terminal wildcard grants descendants; a matching deny wins,
-and project reach can narrow the grant.
+such as `admin:analytics:read`. A terminal wildcard grants descendants and a matching deny wins.
+A launcher runs one project, so a grant is never narrowed to projects (ADR 0240).
 _Avoid_: permission (bare, across the two planes), share permission, capability, flat permission
 
 **Console permission wildcard**:
@@ -391,7 +391,7 @@ _Avoid_: role hierarchy, inherited role, glob
 
 **Console override**:
 One console permission granted to, or taken from, a single console user on top of their role,
-optionally narrowed to projects and optionally carrying an expiry. What answers "for this week
+optionally carrying an expiry. What answers "for this week
 only" without building a role for one person. Effective access is the role's permissions plus the
 allows minus the denies, expired entries ignored — a deny wins wherever it sits.
 _Avoid_: exception (the console's word for it on screen, not the code's), grant (that is a

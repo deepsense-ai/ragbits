@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::store::{ReadableTable, TableDefinition};
 use anyhow::Result;
 use axum::{
     extract::{Query, State},
@@ -25,7 +26,6 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use redb::{ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::server::AppState;
@@ -261,7 +261,7 @@ fn remembered(registry: &crate::registry::Registry) -> Result<Vec<DeveloperRecor
     let txn = registry.database().begin_read()?;
     let table = match txn.open_table(USERS) {
         Ok(table) => table,
-        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+        Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
     let mut users = Vec::new();
@@ -307,7 +307,7 @@ mod tests {
             Arc::new(crate::console_oidc::ConsoleProviders::build(&[developer()]).unwrap());
         let config: crate::config::Config =
             toml::from_str("[project]\nname = 'test'\npath = '.'\n").unwrap();
-        state.config.write().await.projects = config.projects;
+        state.config.write().await.project = config.project;
         state.config.write().await.server.console_auth = Some(crate::config::ConsoleAuthConfig {
             allowed_domains: vec![],
             providers: vec![developer()],

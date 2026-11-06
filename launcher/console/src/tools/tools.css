@@ -22,6 +22,7 @@
 .toolsPage .toolItem[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-line)}
 /* --- The selected tool. */
 .toolDescription{margin:0 0 20px;font-size:13.5px;line-height:1.6;color:var(--body);white-space:pre-line;max-width:80ch}
+.toolsPage .toolScope{margin:-8px 0 20px}
 .toolArgsHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .toolArgsHead h3{margin:0;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-dim)}
 .toolsPage .segments button{min-height:26px;height:26px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:var(--ink-dim);font-size:12px;font-weight:600;box-shadow:none}

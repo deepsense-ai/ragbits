@@ -83,7 +83,7 @@ impl HostConsole {
         project: &str,
         timeout: Duration,
     ) -> Result<Self, Box<Response>> {
-        let Some(record) = state.config.read().await.projects.get(project).cloned() else {
+        let Some(record) = state.config.read().await.record(project).cloned() else {
             return Err(refuse(StatusCode::NOT_FOUND, "unknown project\n".into()));
         };
         match state.provider.healthy_upstream(project, &record).await {
@@ -911,7 +911,7 @@ mod tests {
     #[tokio::test]
     async fn a_host_that_is_not_answering_is_a_different_answer_from_an_unknown_project() {
         let state = state();
-        state.config.write().await.projects.insert(PROJECT.to_string(), record());
+        state.config.write().await.set_project(PROJECT.to_string(), record());
 
         // Registered, but nothing is running: the record exists and is temporarily unreadable.
         let Err(down) = HostConsole::open(&state, PROJECT, Duration::from_secs(1)).await else {
@@ -1133,7 +1133,7 @@ mod tests {
                 backend: Some(crate::config::StorageBackend::Sqlite),
                 ..Default::default()
             };
-            config.projects.insert(PROJECT.to_string(), record());
+            config.set_project(PROJECT.to_string(), record());
         }
         state
     }

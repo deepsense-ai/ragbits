@@ -23,8 +23,8 @@ describe('the Access addresses', () => {
         expect(canonicalPath(old)).toBe(canonical)
     })
 
-    it('a project path keeps the project it names', () => {
-        expect(parsePath('/admin/projects/travel/scopes').project).toBe('travel')
+    it('a project path from when the console fronted several still resolves', () => {
+        expect(parsePath('/admin/projects/travel/scopes').route).toBe('access-roles')
     })
 
     it('leaves every other address alone', () => {

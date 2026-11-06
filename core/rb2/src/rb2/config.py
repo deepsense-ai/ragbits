@@ -340,11 +340,12 @@ def event_log_redaction_enabled() -> bool:
 # (`contract/execution-provider/v3.md`). Both sides refuse the same combinations, so a
 # deployment fails at the first process to boot rather than at the first turn.
 #
-# `redb` and `authority = "instance"` are the legacy mode — one embedded file per instance with
-# optional aggregate replication — and stay selectable until the plan's T31 retires them. What is
-# refused today is *mixing* the two worlds in one deployment: authoritative host storage with the
-# legacy replication switched on, a host role on the legacy backend, or a redb file offered to the
-# SQLite backend as if it could be converted in place.
+# redb is the embedded default and may be the host authority, like SQLite (ADR 0239): the launcher
+# hands its host `RAGBITS_DB_BACKEND=redb` with `RAGBITS_STORAGE_AUTHORITY=host`. A bare run with no
+# authority stated is still `authority = "instance"` — one embedded file per instance with optional
+# aggregate replication — until the plan's T31 retires it. What is refused is *mixing* the two
+# worlds in one deployment: authoritative host storage with the legacy replication switched on, or a
+# file one engine wrote offered to the other as if it could be converted in place.
 
 StorageBackend = Literal["redb", "sqlite", "postgres"]
 StorageAuthority = Literal["instance", "host"]
@@ -555,15 +556,6 @@ class StorageConfig:
                 "an agent runtime has no storage configuration; it reaches conversation state through its host"
             )
         if b == "redb":
-            if a == "host":
-                raise ConfigError(
-                    f"{ENV_DB_BACKEND}=redb is the legacy per-instance store and cannot be the host authority; "
-                    f"use {ENV_DB_BACKEND}=sqlite for one local host or postgres for a shared deployment"
-                )
-            if role == "host":
-                raise ConfigError(
-                    f"a host process cannot run {ENV_DB_BACKEND}=redb; the host authority is sqlite or postgres"
-                )
             if self.dsn is not None or self.schema != "ragbits":
                 raise ConfigError(f"PostgreSQL configuration requires {ENV_DB_BACKEND}=postgres")
         if b == "sqlite":

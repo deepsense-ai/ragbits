@@ -17,9 +17,10 @@ a :class:`~rb2.core.capability.CapabilityProvider`, per-channel surfaces — exc
 
 An extension's parts fall into three **spaces**, named by who consumes them (ADR 0020):
 *agent space* (``hooks``, ``schema``, ``on_erase``, ``capability`` — the turn lifecycle and the
-erase transaction), *core space* (``routers``, ``config``, ``configure``, ``lifespan``, ``identity`` — the
-HTTP API over the runtime, channel-neutral) and *channel space* (``surfaces``, ``channel`` — what the
-extension contributes to a surface users talk through, or the surface itself).
+erase transaction), *core space* (``routers``, ``config``, ``configure``, ``lifespan``, ``identity``,
+``console_tools`` — the HTTP API over the runtime, channel-neutral) and *channel space*
+(``surfaces``, ``channel`` — what the extension contributes to a surface users talk through, or the
+surface itself).
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
 under ``"<id>/<table>"`` in the server's one embedded database; it writes only its own
@@ -198,6 +199,11 @@ class Extension:
     lifespan_after: tuple[str, ...] = ()
     #: Console actions owned by this extension, published to the launcher's permission catalogue.
     console_permissions: tuple[ConsolePermission, ...] = ()
+    #: The tools this extension lets an operator list and call from the launcher console's Tools
+    #: page (ADR 0241): a ``rb2.ToolCatalog`` — ``tools()`` and ``bind(name, operator)``, often a
+    #: ``rb2.DeclaredToolCatalog``. ``rb2.tool_console()`` lists it after the application's own
+    #: catalog. **Core space**; ``None`` — the usual case — contributes nothing to the console.
+    console_tools: Any = None
 
 
 def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Extension]:

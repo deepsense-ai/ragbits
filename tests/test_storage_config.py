@@ -105,7 +105,6 @@ def test_legacy_postgres_as_instance_authority_stays_selectable() -> None:
     [
         ({"RAGBITS_DB_BACKEND": "mysql"}, "not a backend"),
         ({"RAGBITS_STORAGE_AUTHORITY": "cluster"}, "not an authority"),
-        ({"RAGBITS_DB_BACKEND": "redb", "RAGBITS_STORAGE_AUTHORITY": "host"}, "cannot be the host authority"),
         (
             {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_STORAGE_AUTHORITY": "instance"},
             "cannot run as RAGBITS_STORAGE_AUTHORITY=instance",
@@ -149,8 +148,9 @@ def test_conflicting_or_incomplete_storage_is_refused(env: dict[str, str], needl
 
 def test_the_roles_constrain_the_backend(tmp_path: Path) -> None:
     env = {"RAGBITS_STATE_DIR": str(tmp_path)}
-    with pytest.raises(ConfigError, match="host process cannot run RAGBITS_DB_BACKEND=redb"):
+    with pytest.raises(ConfigError, match="legacy mode"):
         StorageConfig.from_env(env).validate(role="host")
+    StorageConfig.from_env({**env, "RAGBITS_STORAGE_AUTHORITY": "host"}).validate(role="host")
     with pytest.raises(ConfigError, match="agent runtime has no storage"):
         StorageConfig.from_env({**env, "RAGBITS_DB_BACKEND": "sqlite"}).validate(role="agent")
     with pytest.raises(ConfigError, match="legacy mode"):

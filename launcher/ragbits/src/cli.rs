@@ -242,7 +242,7 @@ fn sign_in_hint() -> String {
 
 /// The launcher's one project, from configuration — authoritative even when it is stopped.
 fn project(cfg: &config::Config) -> Result<(&String, &config::ProjectRecord)> {
-    cfg.projects.first_key_value().with_context(|| {
+    cfg.project.as_ref().map(|project| (&project.name, &project.record)).with_context(|| {
         format!(
             "no project here — run `{}` in a directory with a server.py, or configure [project]",
             brand::BRAND
@@ -267,10 +267,10 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
     if let Some(remote) = remote.resolve(&cfg)? {
         return list_remote(RemoteClient::open(remote)?).await;
     }
-    if cfg.projects.is_empty() {
+    let Some(config::Project { name, record }) = &cfg.project else {
         println!("no project here — run `{}` in a directory with a server.py", brand::BRAND);
         return Ok(());
-    }
+    };
     // Only the deployment can attest to process ownership. An unrelated listener on a
     // stored port must not make a stopped project appear healthy in the CLI either.
     let live = match admin_call(&cfg, hyper::Method::GET, "/api/agents", None).await? {
@@ -281,25 +281,23 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
         None => serde_json::Value::Null,
     };
     println!("{:<20} {:<15} {:<6} {:<9} {:<40} path", "NAME", "FRAMEWORK", "PORT", "STATE", "URL");
-    for (name, record) in &cfg.projects {
-        let state = live["agents"]
-            .as_array()
-            .and_then(|agents| {
-                agents.iter().find(|agent| agent["name"].as_str() == Some(name.as_str()))
-            })
-            .and_then(|agent| agent["state"].as_str())
-            .unwrap_or("unknown");
-        println!(
-            "{:<20} {:<15} {:<6} {:<9} {:<40} {}",
-            name,
-            record.framework,
-            record.port,
-            state,
-            // `up` serves its one project at the launcher's root.
-            format!("{}/", cfg.browser_url()),
-            record.path.display()
-        );
-    }
+    let state = live["agents"]
+        .as_array()
+        .and_then(|agents| {
+            agents.iter().find(|agent| agent["name"].as_str() == Some(name.as_str()))
+        })
+        .and_then(|agent| agent["state"].as_str())
+        .unwrap_or("unknown");
+    println!(
+        "{:<20} {:<15} {:<6} {:<9} {:<40} {}",
+        name,
+        record.framework,
+        record.port,
+        state,
+        // `up` serves its one project at the launcher's root.
+        format!("{}/", cfg.browser_url()),
+        record.path.display()
+    );
     Ok(())
 }
 
@@ -729,14 +727,14 @@ fn announce_local(subject: &str, changed: bool, did: &str, already: &str) -> Res
         println!(
             "(no launcher answered on 127.0.0.1 — wrote {} directly. A launcher running \
              elsewhere, or on another port, is unaffected.)",
-            crate::registry::path()?.display()
+            crate::registry::location(&crate::config::load()?.storage)?
         );
     }
     Ok(())
 }
 
 fn open_registry() -> Result<crate::registry::Registry> {
-    crate::registry::Registry::open_existing()?
+    crate::registry::Registry::open_existing(&crate::config::load()?.storage)?
         .context("this launcher has no registry yet — nothing has ever run here")
 }
 

@@ -25,6 +25,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from rb2.core.tools import annotate_tool
+
 from .web_api import SlackCallError, SlackWebApi
 
 #: The widest window ``channel_messages`` reads in one call, in days.
@@ -62,6 +64,10 @@ _TEXT_MIME_EXACT = frozenset(
     }
 )
 _PERMALINK_MICROS = 6
+
+
+#: Every Slack tool reads, as the person, from a third party: tool annotations (ADR 0241).
+_READS = functools.partial(annotate_tool, read_only=True, destructive=False, open_world=True)
 
 
 def _slack_answer(method: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
@@ -119,6 +125,7 @@ class SlackUserTools:
 
     # --- the tools -----------------------------------------------------------------------------
 
+    @_READS(title="Search Slack messages")
     @_slack_answer
     async def search_messages(self, query: str, count: int = 20) -> str:
         """Search Slack messages across every conversation the person can see, newest first.
@@ -156,6 +163,7 @@ class SlackUserTools:
             lines.append(line)
         return "\n".join(lines)
 
+    @_READS(title="List Slack channels")
     @_slack_answer
     async def list_channels(self) -> str:
         """List the Slack conversations the person is a member of: channels (with topic and member
@@ -187,6 +195,7 @@ class SlackUserTools:
                 lines.extend(rows)
         return "\n".join(lines)
 
+    @_READS(title="List channel members")
     @_slack_answer
     async def channel_members(self, channel: str) -> str:
         """List who is in a Slack channel or group DM.
@@ -205,6 +214,7 @@ class SlackUserTools:
         names = sorted(await asyncio.gather(*(self._name(member) for member in members)))
         return f"{len(names)} members of {channel}:\n" + "\n".join(f"- {name}" for name in names)
 
+    @_READS(title="Read channel messages")
     @_slack_answer
     async def channel_messages(self, channel: str, oldest: str, latest: str) -> str:
         """Read the messages of one Slack conversation between two dates, oldest first.
@@ -252,6 +262,7 @@ class SlackUserTools:
             header += f" — the newest {MAX_MESSAGES}; narrow the dates for the rest"
         return header + ":\n" + "\n".join([await self._message_line(message) for message in messages])
 
+    @_READS(title="Read thread replies")
     @_slack_answer
     async def thread_replies(self, channel: str, thread_ts: str) -> str:
         """Read one Slack thread: its first message and every reply.
@@ -265,6 +276,7 @@ class SlackUserTools:
             return _not_found(channel)
         return await self._thread(conv_id, thread_ts, label=channel)
 
+    @_READS(title="Read message link")
     @_slack_answer
     async def read_message_link(self, link: str) -> str:
         """Read the Slack message a link points to, with its whole thread.
@@ -281,6 +293,7 @@ class SlackUserTools:
         conv_id, ts = parsed
         return await self._thread(conv_id, ts, label=await self._conversation_label(conv_id))
 
+    @_READS(title="Find Slack users")
     @_slack_answer
     async def find_users(self, query: str) -> str:
         """Find people in the Slack workspace by name, handle or e-mail address.
@@ -318,6 +331,7 @@ class SlackUserTools:
             return f"Nobody in the workspace matches {query!r}."
         return f"{len(found)} matches:\n" + "\n".join(_user_line(user) for user in found)
 
+    @_READS(title="Read Slack file")
     @_slack_answer
     async def read_file(self, file_id: str) -> str:
         """Read the text of a file shared in Slack, by the ``id=F…`` a message listing shows.

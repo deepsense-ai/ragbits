@@ -117,7 +117,7 @@ export const MIN_PASSWORD_LENGTH = 12
 // set — the poll cycle before `/me` lands, or the edge path — so the console offers nothing rather
 // than flashing controls at somebody for a second. The launcher enforces either way; this only
 // decides what is offered.
-export { allows, allowsAnywhere } from '../permissions'
+export { allows } from '../permissions'
 
 /**
  * How a project can take a person the console provisions into it — a fact about that project, read
@@ -332,7 +332,7 @@ export function accountCanGovern(
     const resolved = effectivePermissions(role, account.overrides ?? [], now)
     // Launcher-wide, and asked of the resolved set rather than the role's grants: a deny cancels
     // the governing permission it names, and an expired allow never counted in the first place.
-    return governing.every((permission) => holds(resolved, permission, null))
+    return governing.every((permission) => holds(resolved, permission))
 }
 
 /**

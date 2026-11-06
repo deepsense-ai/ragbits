@@ -1,8 +1,7 @@
 /**
  * Roles: the console's role configurator (ADR 0067).
  *
- * An operator names a role and ticks the permissions it grants, narrowing any scopable one to
- * chosen projects. The tick-boxes are rendered from `GET /api/permissions` — the launcher's
+ * An operator names a role and ticks the permissions it grants. The tick-boxes are rendered from `GET /api/permissions` — the launcher's
  * own catalogue — rather than from a list kept here, so the form can never offer a permission no
  * route checks, and a permission added in Rust appears without a second edit in TypeScript.
  *
@@ -29,8 +28,6 @@ import {
     roleBody,
     type RoleDraft,
     setPermission,
-    setReach,
-    toggleProject,
     validateRoleDraft,
     withRole,
 } from './rolesState'
@@ -46,7 +43,7 @@ async function send<T>(url: string, init: RequestInit): Promise<T> {
     return (text ? JSON.parse(text) : undefined) as T
 }
 
-export function RolesPage({ projects, mayEdit, children }: { projects: string[]; mayEdit: boolean; children?: ReactNode }) {
+export function RolesPage({ mayEdit, children }: { mayEdit: boolean; children?: ReactNode }) {
     const [listing, setListing] = useState<RolesListing | null>(null)
     const [catalogue, setCatalogue] = useState<Catalogue | null>(null)
     const [error, setError] = useState('')
@@ -217,7 +214,6 @@ export function RolesPage({ projects, mayEdit, children }: { projects: string[];
                         draft={draftFromRole(listing.roles.find((role) => role.id === editing)!)}
                         lockId
                         catalogue={catalogue}
-                        projects={projects}
                         taken={listing.roles.map((role) => role.id).filter((id) => id !== editing)}
                         onCancel={() => setEditing('')}
                         onError={setError}
@@ -231,7 +227,6 @@ export function RolesPage({ projects, mayEdit, children }: { projects: string[];
                             panel={form}
                             draft={emptyRoleDraft()}
                             catalogue={catalogue}
-                            projects={projects}
                             taken={listing.roles.map((role) => role.id)}
                             onCancel={() => setEditing('')}
                             onError={setError}
@@ -319,7 +314,7 @@ function ConfirmDelete({ role, holders, others, onConfirm, onCancel }: {
 const NEW = '+'
 
 function RoleForm({
-    heading, draft: initial, lockId, catalogue, projects, taken, submit, onSaved, onCancel, onError, panel,
+    heading, draft: initial, lockId, catalogue, taken, submit, onSaved, onCancel, onError, panel,
 }: {
     heading: string
     draft: RoleDraft
@@ -327,7 +322,6 @@ function RoleForm({
     /** Held by the page, which scrolls this into view when it opens. */
     panel?: React.Ref<HTMLElement>
     catalogue: Catalogue
-    projects: string[]
     taken: string[]
     submit: (body: Record<string, unknown>) => Promise<Role>
     onSaved: (role: Role) => void
@@ -349,7 +343,7 @@ function RoleForm({
         catch (e) { onError(String(e)) }
         finally { setBusy(false) }
     }
-    const ticked = catalogue.permissions.filter((entry) => draft.reach[entry.id]).length
+    const ticked = catalogue.permissions.filter((entry) => draft.granted[entry.id]).length
 
     return (
         <section className="panel" ref={panel}>
@@ -406,7 +400,7 @@ function RoleForm({
 
                 <div className="formStep"><span className="formStepNo">2</span><div>
                     <h4>Tick what it grants</h4>
-                    <p>Anything left unticked is refused. A permission marked <b>per project</b> can be narrowed to chosen projects; the rest apply console-wide.</p>
+                    <p>Anything left unticked is refused.</p>
                 </div></div>
                 <div className="permHead">
                     {errors.grants
@@ -416,12 +410,9 @@ function RoleForm({
                             : <p className="accessCreateNote">This role <b>governs</b>: its holders can manage console users and roles.</p>}
                     <span className="permCount">{ticked} of {catalogue.permissions.length} ticked</span>
                 </div>
-                {/* One row per permission, not a wrapping flex of labels: a ticked scopable one
-                    grows a reach control underneath it, and in a wrap the control landed beside
-                    whichever label happened to follow. */}
                 <div className="permGroups">
                     {groups.map(([group, entries]) => {
-                        const on = entries.filter((entry) => draft.reach[entry.id]).length
+                        const on = entries.filter((entry) => draft.granted[entry.id]).length
                         return <fieldset className="permGroup" key={group}>
                             <legend>{group}<span>{on ? `${on} of ${entries.length}` : 'none'}</span></legend>
                             {entries.map((entry) => (
@@ -429,7 +420,6 @@ function RoleForm({
                                     key={entry.id}
                                     entry={entry}
                                     draft={draft}
-                                    projects={projects}
                                     setDraft={setDraft}
                                 />
                             ))}
@@ -447,54 +437,24 @@ function RoleForm({
 }
 
 function PermissionRow({
-    entry, draft, projects, setDraft,
+    entry, draft, setDraft,
 }: {
     entry: PermissionInfo
     draft: RoleDraft
-    projects: string[]
     setDraft: (update: (draft: RoleDraft) => RoleDraft) => void
 }) {
-    const reach = draft.reach[entry.id]
+    const on = !!draft.granted[entry.id]
     return (
-        <div className={`permRow${reach ? ' isOn' : ''}`}>
+        <div className={`permRow${on ? ' isOn' : ''}`}>
             <label className="checkRow">
                 <input
                     type="checkbox"
-                    checked={!!reach}
+                    checked={on}
                     onChange={(e) => setDraft((d) => setPermission(d, entry.id, e.target.checked))}
                 />
-                <b>{entry.label}{entry.scopable && <span className="tag">per project</span>}</b>
+                <b>{entry.label}</b>
                 <small>{entry.help}</small>
             </label>
-            {reach && entry.scopable && (
-                <div className="permReach">
-                    <span>Reach</span>
-                    <select
-                        value={reach.all ? 'all' : 'some'}
-                        aria-label={`Reach of ${entry.label}`}
-                        onChange={(e) => setDraft((d) => setReach(d, entry.id, { all: e.target.value === 'all' }))}
-                    >
-                        <option value="all">all projects</option>
-                        <option value="some">chosen projects…</option>
-                    </select>
-                    {!reach.all && (
-                        projects.length === 0
-                            ? <em className="accessFieldHint">no projects are registered</em>
-                            : projects.map((project) => (
-                                <button
-                                    key={project}
-                                    type="button"
-                                    className="rolePill"
-                                    aria-pressed={reach.projects.includes(project)}
-                                    onClick={() => setDraft((d) => toggleProject(d, entry.id, project))}
-                                >{project}</button>
-                            ))
-                    )}
-                    {!reach.all && reach.projects.length === 0 && projects.length > 0 && (
-                        <em className="accessFieldError">pick at least one project, or choose all</em>
-                    )}
-                </div>
-            )}
         </div>
     )
 }

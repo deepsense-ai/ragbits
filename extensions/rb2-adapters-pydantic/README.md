@@ -13,6 +13,20 @@ Two shapes:
   event stream from `Agent.run_stream_events`. This package translates those events to AG-UI and
   harvests the new memory blob + usage from the terminal `AgentRunResultEvent`.
 
+## Turn tools and declared tools
+
+A turn's tools (`rb2.current_capabilities().tools`) render from their `ToolSpec` — name,
+description and `parameters` as the JSON schema, nothing re-inferred from the handler (ADR 0243):
+
+- **`build_tools()`** — the turn's tools as toolsets, for `run_stream_events(..., toolsets=build_tools() or None)`.
+- **`RagbitsTools()`** — the same tools as a capability, for an agent built once:
+  `Agent(model, capabilities=[RagbitsTools()])`. Use it or `build_tools()`, not both.
+
+An application's own `pydantic_ai.Tool`s become Ragbits declarations (for the console, ADR 0169) with
+**`declare_pydantic_tool(tool, **declare_kwargs)`** — the `RunContext` argument hidden, a bare
+`ToolReturn` return declared as no output — and are bound for one call outside a run with
+**`bind_pydantic_tool(tool, run_ctx)`**.
+
 ## Billing a product's own model calls
 
 `RecordingModel(model, purpose="title")` wraps a pydantic-ai model so every request it makes is

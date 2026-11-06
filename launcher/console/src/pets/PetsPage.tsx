@@ -28,8 +28,8 @@ export function PetsPage({
   project: string;
   permissions?: Permissions;
 }) {
-  const read = allows(permissions, PETS_READ, project);
-  const manage = allows(permissions, PETS_MANAGE, project);
+  const read = allows(permissions, PETS_READ);
+  const manage = allows(permissions, PETS_MANAGE);
   const base = `/api/agents/${encodeURIComponent(project)}/pets`;
   const [pets, setPets] = useState<Pet[]>([]);
   const [animation, setAnimation] = useState<PetAnimation>("visitor");

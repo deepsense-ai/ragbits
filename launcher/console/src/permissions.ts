@@ -7,12 +7,10 @@
  * a set of overrides would actually leave a person holding, all without a round trip per question.
  *
  * The resolution below is a faithful copy of `admin_roles::resolve` and `Permissions::allows`, and
- * is tested against the same cases in both languages. The two rules that are easy to get subtly
- * wrong, and that the tests pin:
- *
- * - **A deny wins wherever it sits in the list.** Overrides are not applied in sequence.
- * - **A grant narrowed to projects reaches those projects and nothing launcher-wide** — authority
- *   over one project is not authority over the launcher.
+ * is tested against the same cases in both languages. The rule that is easy to get subtly wrong,
+ * and that the tests pin: **a deny wins wherever it sits in the list** — overrides are not applied
+ * in sequence. A launcher runs one project (ADR 0240), so a grant names a permission and nothing
+ * narrower.
  *
  * The catalogue itself is *not* mirrored: it arrives from `GET /api/permissions`, so a
  * permission added in Rust reaches the role builder without a second edit here, and the console
@@ -45,10 +43,9 @@ export const PROJECT_USERS_MANAGE = 'admin:auth:users:manage'
 export const FEATURES_READ = 'admin:features:read'
 export const FEATURES_MANAGE = 'admin:features:manage'
 
-/** One permission and how far it reaches. `projects` absent means every project, and launcher-wide. */
+/** One permission a role or an override holds. */
 export interface Grant {
     permission: string
-    projects?: string[] | null
 }
 
 export type Effect = 'allow' | 'deny'
@@ -57,7 +54,6 @@ export type Effect = 'allow' | 'deny'
 export interface Override {
     effect: Effect
     permission: string
-    projects?: string[] | null
     /** RFC3339, canonicalized to UTC by the launcher. Absent means it stands until removed. */
     expires_at?: string | null
     note?: string | null
@@ -77,8 +73,6 @@ export interface PermissionInfo {
     group: string
     label: string
     help: string
-    /** Whether this permission may be narrowed to named projects. */
-    scopable: boolean
 }
 
 export interface Catalogue {
@@ -111,51 +105,15 @@ export function permissionMatches(grant: string, permission: string): boolean {
         (grant.endsWith(':*') && permission.startsWith(grant.slice(0, -1)))
 }
 
-const covers = (grant: Grant, project: string | null): boolean => {
-    const named = grant.projects
-    if (named === undefined || named === null) return true
-    // A scoped grant reaches its projects and reaches nothing launcher-wide.
-    return project !== null && named.includes(project)
-}
+const anyCovers = (grants: Grant[], permission: string): boolean =>
+    grants.some((grant) => permissionMatches(grant.permission, permission))
 
-const anyCovers = (grants: Grant[], permission: string, project: string | null): boolean =>
-    grants.some((grant) => permissionMatches(grant.permission, permission) && covers(grant, project))
-
-/** Whether `permissions` holds `permission` for `project` — or, with `null`, launcher-wide. */
-export function allows(
-    permissions: Permissions | undefined,
-    permission: string,
-    project: string | null = null,
-): boolean {
+/** Whether `permissions` holds `permission`. */
+export function allows(permissions: Permissions | undefined, permission: string): boolean {
     // An unknown set offers nothing rather than everything: the poll before `/me` lands must not
     // flash controls at somebody who will turn out not to hold them.
     if (!permissions) return false
-    return (
-        anyCovers(permissions.allow, permission, project) &&
-        !anyCovers(permissions.deny, permission, project)
-    )
-}
-
-/**
- * Whether `permission` is held for *some* project — what a nav item asks, since a collection page
- * is reachable by anyone scoped to even one project (the launcher's `allows_anywhere`).
- */
-export function allowsAnywhere(
-    permissions: Permissions | undefined,
-    permission: string,
-): boolean {
-    if (!permissions) return false
-    const deniedEverywhere = permissions.deny.some(
-        (grant) => permissionMatches(grant.permission, permission) && (grant.projects === undefined || grant.projects === null),
-    )
-    if (deniedEverywhere) return false
-    return permissions.allow
-        .filter((grant) => permissionMatches(grant.permission, permission))
-        .some((grant) =>
-            grant.projects === undefined || grant.projects === null
-                ? true
-                : grant.projects.some((project) => allows(permissions, permission, project)),
-        )
+    return anyCovers(permissions.allow, permission) && !anyCovers(permissions.deny, permission)
 }
 
 /** Whether an override still stands at `now`. An unreadable timestamp counts as expired, as the
@@ -180,7 +138,7 @@ export function effectivePermissions(
     const deny: Grant[] = []
     for (const entry of overrides) {
         if (!liveAt(entry, now)) continue
-        const grant: Grant = { permission: entry.permission, projects: entry.projects ?? null }
+        const grant: Grant = { permission: entry.permission }
         if (entry.effect === 'allow') allow.push(grant)
         else deny.push(grant)
     }
@@ -204,11 +162,7 @@ export function byGroup(catalogue: PermissionInfo[]): [string, PermissionInfo[]]
  */
 export function canGovern(grants: Grant[], governing: string[]): boolean {
     return governing.every((permission) =>
-        grants.some(
-            (grant) =>
-                permissionMatches(grant.permission, permission) &&
-                (grant.projects === undefined || grant.projects === null),
-        ),
+        grants.some((grant) => permissionMatches(grant.permission, permission)),
     )
 }
 
@@ -242,8 +196,8 @@ export const fromLocalInput = (value: string): string | null => {
 export const WORKFLOWS_READ = 'admin:workflows:read'
 export const WORKFLOWS_MANAGE = 'admin:workflows:manage'
 export const WORKFLOWS_RUN = 'admin:workflows:run'
-// Simulations: read shows the page and its run history; run adds starting and cancelling. Each is
-// project-scoped on its own — run without read offers nothing, since the page cannot be opened.
+// Simulations: read shows the page and its run history; run adds starting and cancelling — run
+// without read offers nothing, since the page cannot be opened.
 export const SIMULATIONS_READ = 'admin:simulations:read'
 export const SIMULATIONS_RUN = 'admin:simulations:run'
 // Tools (ADR 0169): read lists a project's declared tools; run calls one for real, as the operator.

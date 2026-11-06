@@ -266,7 +266,7 @@ export function ScopesPanel({ project, held }: {
     project: string
     held: Permissions | undefined
 }) {
-    const mayEdit = allows(held, PROJECT_SCOPES_MANAGE, project)
+    const mayEdit = allows(held, PROJECT_SCOPES_MANAGE)
     const [tenants, setTenants] = useState<TenantsPayload | null>(null)
     const [tenant, setTenant] = useState<string | undefined>(undefined)
     const [catalog, setCatalog] = useState<Scope[] | null>(null)

@@ -22,8 +22,9 @@ The runtime is **tools only** this phase (decision 6): a bundle's hooks, shell c
 scripts are kept and reported, never run.
 
 The extension declares: a schema (``skills/personal_skills``), the ``/api/skills`` router, the
-per-turn ``capability`` (ADR 0038), a web surface, a static feature config, and ``configure``,
-which fails the boot on a malformed shipped skill naming every problem at once.
+per-turn ``capability`` (ADR 0038), its two tools for the launcher console (``console_tools``,
+ADR 0241), a web surface, a static feature config, and ``configure``, which fails the boot on a
+malformed shipped skill naming every problem at once.
 """
 
 from __future__ import annotations
@@ -231,7 +232,9 @@ def skills(
         files_for=files_for,
         commands=frozenset(commands),
     )
-    ext.capability = SkillsCapability(loaded, qualifier=EXTENSION_ID, files_for=ext.files_for, commands=ext.commands)
+    capability = SkillsCapability(loaded, qualifier=EXTENSION_ID, files_for=ext.files_for, commands=ext.commands)
+    ext.capability = capability
+    ext.console_tools = capability.console_catalog()
     ext.configure = ext._configure
     return ext
 

@@ -32,9 +32,15 @@ An OCI image containing the project's code, dependencies, frontend and HTTP serv
 _Avoid_: registration image
 
 **Operator state store**:
-The existing `state/registry.redb` database holds accounts, sessions, signing keys and runtime
-metadata. Historical project rows are ignored; retaining the file preserves operator identity.
+The launcher's accounts, sessions, signing keys and runtime metadata, kept in the deployment's
+store (ADR 0239): `state/registry.redb` for a file backend, the `<schema>_launcher` schema for
+PostgreSQL. Historical project rows are ignored; retaining it preserves operator identity.
 _Avoid_: project registry
+
+**Deployment store**:
+What `[storage] backend` selects — `redb` (default), `sqlite` or `postgres` — holding both the
+project host's record and the operator state store. One per deployment.
+_Avoid_: aggregate, shared database
 
 **Image registry**:
 The OCI registry an agent image is pushed to and pulled from.

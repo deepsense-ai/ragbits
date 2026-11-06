@@ -56,7 +56,7 @@ export function ReportsPage({
     target: ConversationTarget,
   ) => void;
   /** Whether the operator may read this project's conversations — reading reports is not that. */
-  mayReadConversation: (project: string) => boolean;
+  mayReadConversation: () => boolean;
 }) {
   const [kinds, setKinds] = useState<ReadonlySet<ReportKind>>(ALL_KINDS);
   const [range, setRange] = useState<TimeRange>(EMPTY_RANGE);
@@ -237,7 +237,7 @@ export function ReportsPage({
                     setOpen(open === rowKey(report) ? "" : rowKey(report))
                   }
                   openConversation={
-                    mayReadConversation(report.project) ? openConversation : null
+                    mayReadConversation() ? openConversation : null
                   }
                   triage={moved[rowKey(report)] ?? report.triage ?? null}
                   onTriage={triage}

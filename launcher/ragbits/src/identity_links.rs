@@ -151,10 +151,8 @@ pub async fn complete(
             .config
             .read()
             .await
-            .projects
-            .keys()
-            .next()
-            .cloned()
+            .project_name()
+            .map(str::to_owned)
             .ok_or_else(|| anyhow::anyhow!("project unavailable"))?;
         let mut payload = shared_auth::hook_payload(provider, identity);
         payload["session_id"] = serde_json::json!(profile.session_id);
@@ -497,7 +495,7 @@ mod tests {
                     local.attach_test_process(&instance.id).await;
                 }
             }
-            state.config.write().await.projects.insert("travel".into(), record);
+            state.config.write().await.set_project("travel", record);
             let result =
                 complete(&state, &headers(&session), &session, "google", &identity()).await;
             assert_eq!(result.is_ok(), outcome == "accepted");

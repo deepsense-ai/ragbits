@@ -7,59 +7,36 @@ import {
     emptyRoleDraft,
     roleBody,
     setPermission,
-    setReach,
-    toggleProject,
     validateRoleDraft,
     withRole,
 } from './rolesState'
 
 const CATALOGUE: PermissionInfo[] = [
-    { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
-    { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
+    { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '' },
+    { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '' },
 ]
 
 const role = (id: string): Role => ({
     id,
     display_name: id,
     description: '',
-    grants: [{ permission: 'admin:logs:read', projects: ['travel'] }],
+    grants: [{ permission: 'admin:logs:read' }],
     built_in: false,
     created_at: '2026-09-04T00:00:00Z',
     updated_at: '2026-09-04T00:00:00Z',
 })
 
 describe('the draft', () => {
-    it('ticking a permission defaults it to every project', () => {
+    it('ticking a permission grants it', () => {
         const draft = setPermission(emptyRoleDraft(), 'admin:logs:read', true)
-        expect(draft.reach['admin:logs:read']).toEqual({ all: true, projects: [] })
+        expect(draft.granted['admin:logs:read']).toBe(true)
         expect(draftGrants(draft)).toEqual([{ permission: 'admin:logs:read' }])
     })
 
-    it('unticking removes it entirely rather than leaving an empty reach', () => {
+    it('unticking removes it entirely', () => {
         const draft = setPermission(setPermission(emptyRoleDraft(), 'admin:logs:read', true), 'admin:logs:read', false)
-        expect(draft.reach).toEqual({})
+        expect(draft.granted).toEqual({})
         expect(draftGrants(draft)).toEqual([])
-    })
-
-    // Toggling "all projects" on to compare, then back off, used to be a way to lose the list you
-    // had just built. The projects ride along.
-    it('narrowing and widening keeps the project list', () => {
-        let draft = setPermission(emptyRoleDraft(), 'admin:logs:read', true)
-        draft = setReach(draft, 'admin:logs:read', { all: false })
-        draft = toggleProject(draft, 'admin:logs:read', 'travel')
-        draft = setReach(draft, 'admin:logs:read', { all: true })
-        expect(draft.reach['admin:logs:read'].projects).toEqual(['travel'])
-        draft = setReach(draft, 'admin:logs:read', { all: false })
-        expect(draftGrants(draft)).toEqual([{ permission: 'admin:logs:read', projects: ['travel'] }])
-    })
-
-    it('toggling a project adds then removes it, sorted', () => {
-        let draft = setReach(setPermission(emptyRoleDraft(), 'admin:logs:read', true), 'admin:logs:read', { all: false })
-        draft = toggleProject(draft, 'admin:logs:read', 'zulu')
-        draft = toggleProject(draft, 'admin:logs:read', 'alpha')
-        expect(draft.reach['admin:logs:read'].projects).toEqual(['alpha', 'zulu'])
-        draft = toggleProject(draft, 'admin:logs:read', 'zulu')
-        expect(draft.reach['admin:logs:read'].projects).toEqual(['alpha'])
     })
 
     it('a role round-trips through its draft', () => {
@@ -82,20 +59,6 @@ describe('validateRoleDraft', () => {
     it('names a taken id rather than letting the launcher refuse it', () => {
         expect(validateRoleDraft(draft({ id: 'viewer' }), CATALOGUE, ['viewer']).id).toBeTruthy()
         expect(validateRoleDraft(draft({ id: 'viewer' }), CATALOGUE, []).id).toBeUndefined()
-    })
-
-    it('refuses a permission narrowed to no projects', () => {
-        let d = setPermission(draft({ id: 'log-reader' }), 'admin:logs:read', true)
-        d = setReach(d, 'admin:logs:read', { all: false })
-        expect(validateRoleDraft(d, CATALOGUE, []).grants).toBeTruthy()
-        d = toggleProject(d, 'admin:logs:read', 'travel')
-        expect(validateRoleDraft(d, CATALOGUE, []).grants).toBeUndefined()
-    })
-
-    it('refuses narrowing a launcher-wide permission', () => {
-        let d = setPermission(draft({ id: 'governor' }), 'admin:console:roles:manage', true)
-        d = setReach(d, 'admin:console:roles:manage', { all: false, projects: ['travel'] })
-        expect(validateRoleDraft(d, CATALOGUE, []).grants).toBeTruthy()
     })
 
     it('refuses a permission the launcher does not enforce', () => {
@@ -126,9 +89,8 @@ describe('withRole', () => {
 })
 
 describe('describeGrant', () => {
-    it('names the projects, or says nothing when it reaches all of them', () => {
+    it('reads as the permission\'s label', () => {
         expect(describeGrant({ permission: 'admin:logs:read' }, CATALOGUE[0])).toBe('Read logs')
-        expect(describeGrant({ permission: 'admin:logs:read', projects: ['a', 'b'] }, CATALOGUE[0])).toBe('Read logs · a, b')
         // A permission the catalogue does not carry still renders — as its id, never as blank.
         expect(describeGrant({ permission: 'x.y' }, undefined)).toBe('x.y')
     })

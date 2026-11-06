@@ -45,8 +45,40 @@ _Avoid_: channel parts (`mount` / `start`), a connection, settings (not a capabi
 
 **Tool spec**:
 One SDK-neutral tool a capability offers — a qualified name, a description, JSON-Schema
-parameters and a bound handler — rendered into each SDK's native tool by its adapter.
+parameters, its tool annotations and a bound handler — rendered into each SDK's native tool by its
+adapter.
 _Avoid_: function, tool (bare, for the spec), skill
+
+**Tool annotations**:
+What a tool's author claims about it for the surfaces that show it — a title, a group, whether it
+only reads, is destructive, idempotent or reaches an open world (MCP's vocabulary), and the scope
+it is gated on — each unclaimed unless said; claims a surface presents and confirms on, never
+enforced ([ADR 0241](../docs/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
+_Avoid_: annotations (bare — that is Analytics' word for a turn's labels), metadata, hints, tool display
+
+**Unspecified output**:
+A tool declaration that declares no output schema (`output_type=rb2.UNSPECIFIED`, so
+`output_schema` is `None`) — for a handler whose return annotation is an SDK envelope, such as
+Pydantic AI's bare `ToolReturn`, rather than the value the model sees, and for a tool class's
+methods, whose return was never part of their contract
+([ADR 0243](../docs/adr/0243-a-declaration-may-leave-its-output-unspecified-and-pydantic-ai-tools-are-declared-and-rendered-through-it.md)).
+_Avoid_: null output (that is a declared `None` return), untyped tool
+
+**Schema gate**:
+The one check, in core, that a tool's final input schema is one every adapter can serve —
+`rb2.validate_declarations`, run at boot on an application's declarations, by
+`rb2.tool_console` at server start on every console tool catalog, and, through
+`validation_errors`, on a producer's tool classes
+([ADR 0242](../docs/adr/0242-one-schema-path-and-one-gate-decide-what-a-tool-may-take.md)).
+_Avoid_: annotation check (it reads the schema, not the annotations), compatibility check (bare)
+
+**Console tool catalog**:
+The tools an application or an extension (`Extension.console_tools`) lets an operator list and call
+from the console's Tools page, each bound by its owner for that operator; the application's catalog
+lists first and owns a name it shares. `rb2.DeclaredToolCatalog` is the common one: fixed
+declarations and one bind function
+([ADR 0241](../docs/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
+_Avoid_: tool registry, tool list, console tools (bare, for the catalog)
 
 **Tool-result screen**:
 The pass over a tool's return value, taken in core when the handler is bound, that replaces a

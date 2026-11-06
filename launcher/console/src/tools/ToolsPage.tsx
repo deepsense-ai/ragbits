@@ -3,7 +3,8 @@
  *
  * Listing needs `tools.read` for the project; calling needs `tools.run`. A call runs the tool for
  * real, as the operator: a tool that sends, writes or buys does so. Those the application marks
- * `confirm` take a second click. Arguments are typed in a form drawn from the tool's input schema,
+ * `confirm` (or whose annotations claim `destructive`) take a second click; a tool that claims to be
+ * read-only says so, and one gated on a scope names it. Arguments are typed in a form drawn from the tool's input schema,
  * or as JSON for shapes a form draws poorly; the project validates them against the declaration
  * again either way.
  */
@@ -28,8 +29,8 @@ const hasArguments = (tool: ConsoleTool): boolean =>
   Object.keys((tool.input_schema.properties as Record<string, unknown> | undefined) ?? {}).length > 0
 
 export function ToolsPage({ project, permissions }: { project: string; permissions?: Permissions }) {
-  const read = allows(permissions, TOOLS_READ, project)
-  const run = allows(permissions, TOOLS_RUN, project)
+  const read = allows(permissions, TOOLS_READ)
+  const run = allows(permissions, TOOLS_RUN)
   const api = useMemo(() => toolApi(project), [project])
   const [tools, setTools] = useState<ConsoleTool[] | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -162,6 +163,7 @@ export function ToolsPage({ project, permissions }: { project: string; permissio
                     <span>
                       <b>{entry.title}</b>
                       {entry.confirm && <span className="pill warn">acts</span>}
+                      {entry.read_only && <span className="pill ok">reads</span>}
                     </span>
                     <code>{entry.name}</code>
                   </button>
@@ -182,8 +184,14 @@ export function ToolsPage({ project, permissions }: { project: string; permissio
                   <code className="mono">{tool.name}</code>
                 </div>
                 {tool.confirm && <span className="pill warn">Acts — asks before calling</span>}
+                {tool.read_only && !tool.confirm && <span className="pill ok">Read-only</span>}
               </div>
               <p className="toolDescription">{tool.description}</p>
+              {tool.scope && (
+                <p className="toolNote toolScope">
+                  Gated on the scope <code>{tool.scope}</code>
+                </p>
+              )}
               <div className="toolArgsHead">
                 <h3>Arguments</h3>
                 <div className="segments" role="group" aria-label="Argument editor">

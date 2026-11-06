@@ -191,14 +191,14 @@ function ChannelDetail({
 }
 
 export function ChannelsPage({ project, permissions }: { project: string; permissions?: Permissions }) {
-  const read = allows(permissions, CHANNELS_READ, project)
+  const read = allows(permissions, CHANNELS_READ)
   const rights: LocationRights = {
-    manage: allows(permissions, CHANNELS_MANAGE, project),
-    roles: allows(permissions, PROJECT_USERS_MANAGE, project),
-    scopes: allows(permissions, PROJECT_SCOPES_MANAGE, project),
-    conversations: allows(permissions, CONVERSATIONS_READ, project),
-    memoryRead: allows(permissions, CHANNELS_MEMORY_READ, project),
-    memoryManage: allows(permissions, CHANNELS_MEMORY_MANAGE, project),
+    manage: allows(permissions, CHANNELS_MANAGE),
+    roles: allows(permissions, PROJECT_USERS_MANAGE),
+    scopes: allows(permissions, PROJECT_SCOPES_MANAGE),
+    conversations: allows(permissions, CONVERSATIONS_READ),
+    memoryRead: allows(permissions, CHANNELS_MEMORY_READ),
+    memoryManage: allows(permissions, CHANNELS_MEMORY_MANAGE),
   }
   const [channels, setChannels] = useState<ConsoleChannel[] | null>(null)
   const [error, setError] = useState('')

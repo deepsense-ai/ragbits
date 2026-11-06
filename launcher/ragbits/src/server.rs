@@ -76,7 +76,6 @@ impl AppState {
 pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     // Validate the declarations first, so a bad hand-edit or a bad `values.yaml` fails with a
     // message about the file it came from.
-    crate::config::validate_project_names(config.projects.keys())?;
     crate::config::validate_revisions(&config)?;
     crate::config::validate_env(&config)?;
 
@@ -100,7 +99,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     })?;
 
     // Only operator/session state is durable here. Project settings always come from the file.
-    if config.projects.len() != 1 {
+    let Some(name) = config.project_name().map(str::to_owned) else {
         let file = crate::config::config_path()?;
         let file = if file.exists() {
             file
@@ -113,8 +112,26 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             brand::BRAND,
             file.display()
         );
+    };
+    config.storage.settle(&name)?;
+    let registry = Arc::new(Registry::open(&config.storage)?);
+    crate::analytics_layout::import_file(
+        &registry,
+        &crate::config::analytics_layouts_path()?,
+        &name,
+    )?;
+    tracing::info!(backend = config.storage.backend().as_str(), "launcher store opened");
+    // Before anything reads a role, an override or a link (ADR 0240): rows an earlier launcher
+    // narrowed to projects, or keyed by project, are rewritten for the one project here. First,
+    // because a role read and written back as a `RoleRow` would drop a `projects` key and widen it.
+    let retired = crate::admin_roles::retire_project_scopes(&registry, &name)?;
+    if retired > 0 {
+        info!("rewrote {retired} role or account row(s) whose grants were narrowed to projects");
     }
-    let registry = Arc::new(Registry::open()?);
+    let relinked = crate::admin_accounts::retire_project_account_keys(&registry, &name)?;
+    if relinked > 0 {
+        info!("rewrote {relinked} project account link(s) keyed by project");
+    }
     crate::config::validate_ports(&config)?;
     crate::config::validate_storage_execution(&config, None)?;
     crate::config::ensure_revision_ports(&mut config)?;
@@ -144,10 +161,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     }
     // Once: every existing account keeps its exact role and stops answering to a login hook
     // (ADR 0222), which is what makes the upgrade neither a promotion nor a demotion.
-    let migrated = crate::admin_accounts::migrate_to_one_account(
-        &registry,
-        config.projects.keys().next().map(String::as_str),
-    )?;
+    let migrated = crate::admin_accounts::migrate_to_one_account(&registry)?;
     if migrated > 0 {
         info!("recorded the console role decision of {migrated} existing account(s) as migrated");
     }
@@ -169,7 +183,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     // path-safe word, is a boot error rather than a login that silently reaches the wrong issuer.
     let mut provider_configs =
         config.server.console_auth.as_ref().map(|auth| auth.providers.clone()).unwrap_or_default();
-    if let Some(project) = config.projects.values().next() {
+    if let Some(crate::config::Project { record: project, .. }) = &config.project {
         let mut environment = std::collections::HashMap::new();
         if let Some(file) = &project.env_file {
             let path = std::path::Path::new(&project.path).join(file);
@@ -199,8 +213,11 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         let mut providers: Vec<_> = console_providers.describe().into_iter().map(|provider|
             serde_json::json!({"name": provider["name"], "display_name": provider["display_name"], "kind": provider["kind"]})).collect();
         providers.push(serde_json::json!({"name": "password", "display_name": "Email address and password", "kind": "credentials"}));
-        for project in config.projects.values_mut() {
-            project.env.insert("RAGBITS_AUTH_PROVIDERS".into(), serde_json::to_string(&providers)?);
+        if let Some(project) = &mut config.project {
+            project
+                .record
+                .env
+                .insert("RAGBITS_AUTH_PROVIDERS".into(), serde_json::to_string(&providers)?);
         }
     }
     let client = proxy::http_client();
@@ -233,7 +250,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         ),
     });
     // Refuse unsupported configuration before starting the project.
-    for (name, record) in &config.projects {
+    if let Some(crate::config::Project { name, record }) = &config.project {
         provider.check_supported(name, record)?;
     }
     let instances = InstanceView::default();
@@ -250,16 +267,15 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         crate::deployment::id()?,
         modes,
     ));
-    let autostart: Vec<(String, crate::config::ProjectRecord)> = config
-        .projects
-        .iter()
-        .filter(|(_, record)| record.autostart)
-        .map(|(name, record)| (name.clone(), record.clone()))
-        .collect();
+    let autostart: Option<(String, crate::config::ProjectRecord)> = config
+        .project
+        .clone()
+        .filter(|project| project.record.autostart)
+        .map(|project| (project.name, project.record));
     let public_url = config.server.public_url.clone();
     let state = AppState {
         config: Arc::new(RwLock::new(config)),
-        registry,
+        registry: registry.clone(),
         server_port,
         public_url,
         provider: provider.clone(),
@@ -268,9 +284,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         started: std::time::Instant::now(),
         admin_auth,
         identity,
-        analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
-            crate::config::analytics_layouts_path()?,
-        )),
+        analytics_layouts: Arc::new(crate::analytics_layout::Store::new(registry.clone())),
         console_throttles: Arc::new(crate::admin_accounts::Throttles::default()),
         scheduler,
         console_providers,
@@ -281,18 +295,18 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     // project, not just the autostart ones — a stopped project is configurable too, which is half
     // the point of the launcher owning the record (ADR 0078).
     {
-        let projects = state.config.read().await.projects.clone();
-        for (name, record) in &projects {
+        let project = state.config.read().await.project.clone();
+        if let Some(crate::config::Project { name, record }) = &project {
             crate::admin::seed_annotations(&state, name, record).await;
         }
     }
 
     if foreground && matches!(state.config.read().await.provider, ProviderConfig::Local) {
-        for (name, record) in &autostart {
+        if let Some((name, record)) = &autostart {
             mirror_project_log(name, record)?;
         }
     }
-    for (name, record) in &autostart {
+    if let Some((name, record)) = &autostart {
         match provider.start(name, record).await {
             Ok(()) => {
                 if let Err(err) = provider.await_healthy(name, record).await {
@@ -509,7 +523,7 @@ async fn follow_log(path: PathBuf, mut position: u64, prefix: String) {
 /// What a developer opens next: the chat, the console, and the log the terminal is echoing.
 fn print_addresses(config: &Config) -> Result<()> {
     println!();
-    for name in config.projects.keys() {
+    if let Some(name) = config.project_name() {
         let chat =
             crate::config::chat_url_at(config.server.port, config.server.public_url.as_deref());
         println!("  chat      {chat}");
@@ -542,7 +556,8 @@ async fn refresh_instances(state: AppState) {
 /// them is idle — its own active-turn accounting is empty at that moment, which would otherwise
 /// read as "everything is idle".
 async fn sweep_runtimes(state: AppState) {
-    for project in state.config.read().await.projects.keys().cloned().collect::<Vec<_>>() {
+    let project = state.config.read().await.project_name().map(str::to_owned);
+    if let Some(project) = project {
         let report = state.scheduler.reconcile(&project).await;
         if !report.is_quiet() {
             info!(project = %project, ?report, "reconciled runtimes");

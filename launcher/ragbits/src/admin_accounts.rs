@@ -27,11 +27,11 @@ use std::net::IpAddr;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::store::{ReadableTable, TableDefinition};
 use anyhow::{bail, Context, Result};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use base64::Engine;
-use redb::{ReadableTable, TableDefinition};
 
 use crate::admin_permissions;
 use crate::registry::Registry;
@@ -51,9 +51,11 @@ const IDENTITIES: TableDefinition<&str, &str> = TableDefinition::new("admin/iden
 /// A superseded row keeps pointing at its account: the address is not free for whoever the issuer
 /// recycles it to, and it does not resolve by address either.
 const ADDRESSES: TableDefinition<&str, &str> = TableDefinition::new("admin/addresses");
-/// Key `{project}\0{account_id}` -> `{subject, linked_at}` — which launcher account a project's
-/// account is (ADR 0222): the account id the application's own principals carry, recorded at
-/// sign-in, where the launcher saw both halves of one person. NUL-joined like `IDENTITIES`.
+/// Key `{account_id}` -> `{subject, linked_at}` — which launcher account the project's account is
+/// (ADR 0222): the account id the application's own principals carry, recorded at sign-in, where
+/// the launcher saw both halves of one person. A launcher runs one project (ADR 0240); keys an
+/// earlier launcher wrote as `{project}\0{account_id}` are rewritten by
+/// [`retire_project_account_keys`] at boot.
 const PROJECT_ACCOUNTS: TableDefinition<&str, &str> =
     TableDefinition::new("admin/project_accounts");
 /// Key: a one-time migration's name. A row means it ran.
@@ -428,7 +430,7 @@ macro_rules! read_table {
     ($txn:expr, $def:expr, $absent:expr) => {
         match $txn.open_table($def) {
             Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok($absent),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok($absent),
             Err(err) => return Err(err.into()),
         }
     };
@@ -455,7 +457,7 @@ pub fn get_account(registry: &Registry, subject: &str) -> Result<Option<Account>
 /// The account row inside a caller's transaction. Split out so a path needing several rows at
 /// once — [`resolve_cookie`], on every single request — reads them from one snapshot instead of
 /// opening a transaction per lookup.
-fn account_in(txn: &redb::ReadTransaction, subject: &str) -> Result<Option<Account>> {
+fn account_in(txn: &crate::store::ReadTransaction, subject: &str) -> Result<Option<Account>> {
     let table = read_table!(txn, ACCOUNTS, None);
     table
         .get(subject)?
@@ -471,7 +473,7 @@ fn get_credential(registry: &Registry, subject: &str) -> Result<Option<Credentia
     credential_in(&txn, subject)
 }
 
-fn credential_in(txn: &redb::ReadTransaction, subject: &str) -> Result<Option<Credential>> {
+fn credential_in(txn: &crate::store::ReadTransaction, subject: &str) -> Result<Option<Credential>> {
     let table = read_table!(txn, CREDENTIALS, None);
     table
         .get(subject)?
@@ -791,12 +793,7 @@ pub fn delete_account(registry: &Registry, subject: &str) -> Result<WriteOutcome
     Ok(outcome)
 }
 
-fn project_key(project: &str, account_id: &str) -> Option<String> {
-    (!project.contains('\0') && !account_id.contains('\0'))
-        .then(|| format!("{project}\0{account_id}"))
-}
-
-fn forget_links_in(txn: &redb::WriteTransaction, subject: &str) -> Result<()> {
+fn forget_links_in(txn: &crate::store::WriteTransaction, subject: &str) -> Result<()> {
     let mut links = txn.open_table(PROJECT_ACCOUNTS)?;
     let stale: Vec<String> = links
         .iter()?
@@ -813,13 +810,12 @@ fn forget_links_in(txn: &redb::WriteTransaction, subject: &str) -> Result<()> {
     Ok(())
 }
 
-/// Record that `account_id` in `project` is the person `session` belongs to, inside a caller's
+/// Record that the project's `account_id` is the person `session` belongs to, inside a caller's
 /// transaction. A session that is gone records nothing. The newest sign-in wins: the session proves
 /// this subject holds this account now.
 pub(crate) fn link_session_in(
-    txn: &redb::WriteTransaction,
+    txn: &crate::store::WriteTransaction,
     session: &str,
-    project: &str,
     account_id: &str,
 ) -> Result<()> {
     let subject = {
@@ -830,34 +826,60 @@ pub(crate) fn link_session_in(
             .transpose()?;
         row.map(|row| row.subject)
     };
-    let (Some(subject), Some(key)) = (subject, project_key(project, account_id)) else {
+    let Some(subject) = subject else {
         return Ok(());
     };
-    if account_id.is_empty() {
+    if account_id.is_empty() || account_id.contains('\0') {
         return Ok(());
     }
     txn.open_table(PROJECT_ACCOUNTS)?.insert(
-        key.as_str(),
+        account_id,
         serde_json::json!({"subject": subject, "linked_at": now_rfc3339()}).to_string().as_str(),
     )?;
     Ok(())
 }
 
-/// Every `account id -> subject` link of one project.
-pub fn project_links(registry: &Registry, project: &str) -> Result<HashMap<String, String>> {
+/// Every `account id -> subject` link of the project.
+pub fn project_links(registry: &Registry) -> Result<HashMap<String, String>> {
     let txn = registry.database().begin_read()?;
     let table = read_table!(txn, PROJECT_ACCOUNTS, HashMap::new());
-    let prefix = format!("{project}\0");
     let mut links = HashMap::new();
     for row in table.iter()? {
         let (key, json) = row?;
-        let Some(account_id) = key.value().strip_prefix(&prefix) else { continue };
         let value: serde_json::Value = serde_json::from_str(json.value())?;
         if let Some(subject) = value["subject"].as_str() {
-            links.insert(account_id.to_owned(), subject.to_owned());
+            links.insert(key.value().to_owned(), subject.to_owned());
         }
     }
     Ok(links)
+}
+
+/// Rewrite the links an earlier launcher keyed `{project}\0{account_id}` to the bare account id
+/// (ADR 0240), in one write transaction: `project`'s rows keep their link under the new key, any
+/// other project's rows are dropped — they named accounts of a project this launcher does not run.
+/// A key without the separator is already rewritten, so a second boot changes nothing. Returns how
+/// many rows were rewritten or dropped.
+pub fn retire_project_account_keys(registry: &Registry, project: &str) -> Result<usize> {
+    let txn = registry.database().begin_write()?;
+    let changed = {
+        let mut links = txn.open_table(PROJECT_ACCOUNTS)?;
+        let old: Vec<(String, String)> = links
+            .iter()?
+            .map(|row| row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned())))
+            .filter(|row| row.as_ref().map_or(true, |(key, _)| key.contains('\0')))
+            .collect::<Result<_>>()?;
+        for (key, value) in &old {
+            links.remove(key)?;
+            if let Some((owner, account_id)) = key.split_once('\0') {
+                if owner == project && !account_id.is_empty() && !account_id.contains('\0') {
+                    links.insert(account_id, value)?;
+                }
+            }
+        }
+        old.len()
+    };
+    txn.commit()?;
+    Ok(changed)
 }
 
 /// Every current address and the account holding it. A superseded address names nobody (ADR 0071).
@@ -883,7 +905,7 @@ pub fn current_addresses(registry: &Registry) -> Result<HashMap<String, String>>
 /// undecided for its application's first answer, and a later boot must not read it as an old one.
 /// Nobody's role is touched, an empty one included: stamping it is what stops a hook promoting a
 /// person after the upgrade. Returns how many accounts were stamped.
-pub fn migrate_to_one_account(registry: &Registry, project: Option<&str>) -> Result<usize> {
+pub fn migrate_to_one_account(registry: &Registry) -> Result<usize> {
     let txn = registry.database().begin_write()?;
     let stamped = {
         let mut marks = txn.open_table(MIGRATIONS)?;
@@ -905,10 +927,8 @@ pub fn migrate_to_one_account(registry: &Registry, project: Option<&str>) -> Res
             }
         }
         drop(accounts);
-        if let Some(project) = project {
-            for (session, account_id) in crate::shared_auth::application_accounts_in(&txn)? {
-                link_session_in(&txn, &session, project, &account_id)?;
-            }
+        for (session, account_id) in crate::shared_auth::application_accounts_in(&txn)? {
+            link_session_in(&txn, &session, &account_id)?;
         }
         marks.insert("one_account", now_rfc3339().as_str())?;
         stamped
@@ -922,7 +942,7 @@ pub fn migrate_to_one_account(registry: &Registry, project: Option<&str>) -> Res
 /// Shared by account deletion and password reset: "her session leaked — reset her password" is
 /// the canonical incident response, and a reset that leaves the intruder's cookie live for the
 /// rest of its TTL is a remediation that does not remediate.
-fn delete_sessions_for_in(txn: &redb::WriteTransaction, subject: &str) -> Result<()> {
+fn delete_sessions_for_in(txn: &crate::store::WriteTransaction, subject: &str) -> Result<()> {
     let mut sessions = txn.open_table(SESSIONS)?;
     let mut by_expiry = txn.open_table(SESSIONS_BY_EXPIRY)?;
     let stale: Vec<(String, u64)> = sessions
@@ -965,8 +985,8 @@ fn delete_sessions_for_in(txn: &redb::WriteTransaction, subject: &str) -> Result
 /// `besides` excludes a subject about to be deleted — a row still present in the table this
 /// transaction is examining, but not in the one it would commit.
 pub fn someone_can_still_govern(
-    accounts: &impl ReadableTable<&'static str, &'static str>,
-    roles: &impl ReadableTable<&'static str, &'static str>,
+    accounts: &impl ReadableTable,
+    roles: &impl ReadableTable,
     besides: Option<&str>,
 ) -> Result<bool> {
     let now = chrono::Utc::now();
@@ -1005,9 +1025,8 @@ pub fn someone_can_still_govern(
             .cloned()
             .collect();
         let permissions = crate::admin_roles::resolve(role.as_ref(), &durable, now);
-        let governs = admin_permissions::GOVERNING
-            .iter()
-            .all(|permission| permissions.allows(permission, None));
+        let governs =
+            admin_permissions::GOVERNING.iter().all(|permission| permissions.allows(permission));
         if account.overrides.is_empty() {
             resolved.insert(account.role.clone(), governs);
         }
@@ -1031,10 +1050,7 @@ pub fn guarded(before: bool, after: bool) -> bool {
 
 /// The subjects of every console user holding `role`, in table order — what a role delete is
 /// refused with, so the console can name who to move first.
-pub fn subjects_holding(
-    accounts: &impl ReadableTable<&'static str, &'static str>,
-    role: &str,
-) -> Result<Vec<String>> {
+pub fn subjects_holding(accounts: &impl ReadableTable, role: &str) -> Result<Vec<String>> {
     let mut holders = Vec::new();
     for row in accounts.iter()? {
         let (subject, json) = row?;
@@ -1049,8 +1065,8 @@ pub fn subjects_holding(
 /// Open the accounts table inside a write transaction, for a sibling module whose write has to ask
 /// a question about the accounts (`crate::admin_roles`).
 pub(crate) fn open_accounts(
-    txn: &redb::WriteTransaction,
-) -> Result<redb::Table<'_, &'static str, &'static str>> {
+    txn: &crate::store::WriteTransaction,
+) -> Result<crate::store::Table<'_>> {
     Ok(txn.open_table(ACCOUNTS)?)
 }
 
@@ -1102,7 +1118,9 @@ pub fn have_passwords(registry: &Registry, subjects: &[String]) -> Result<Vec<bo
     let txn = registry.database().begin_read()?;
     let table = match txn.open_table(CREDENTIALS) {
         Ok(table) => table,
-        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(vec![false; subjects.len()]),
+        Err(crate::store::TableError::TableDoesNotExist(_)) => {
+            return Ok(vec![false; subjects.len()])
+        }
         Err(err) => return Err(err.into()),
     };
     subjects.iter().map(|subject| Ok(table.get(subject.as_str())?.is_some())).collect()
@@ -1535,7 +1553,7 @@ pub fn unlink_identity(
 // --- sessions ----------------------------------------------------------------------------------
 
 /// Whether any identity already signs in to `subject` — what ends an address's claim on it.
-fn account_has_identity(identities: &redb::Table<&str, &str>, subject: &str) -> Result<bool> {
+fn account_has_identity(identities: &crate::store::Table<'_>, subject: &str) -> Result<bool> {
     for row in identities.iter()? {
         let (_, json) = row?;
         if serde_json::from_str::<serde_json::Value>(json.value())
@@ -1555,7 +1573,7 @@ fn account_has_identity(identities: &redb::Table<&str, &str>, subject: &str) -> 
 /// The test that retires the bare-subject fallback for one account: an account the address table
 /// knows about is resolved *only* through it, so an address its holder has left cannot reach it
 /// by happening to look like its key.
-fn account_holds_any_address(addresses: &redb::Table<&str, &str>, subject: &str) -> Result<bool> {
+fn account_holds_any_address(addresses: &crate::store::Table<'_>, subject: &str) -> Result<bool> {
     for row in addresses.iter()? {
         let (_, json) = row?;
         if serde_json::from_str::<serde_json::Value>(json.value())
@@ -1575,7 +1593,7 @@ fn account_holds_any_address(addresses: &redb::Table<&str, &str>, subject: &str)
 /// record) or one somebody else holds (a disagreement to refuse) — sends the caller to the write
 /// path, which is the only place either is handled.
 fn address_is_settled_in(
-    txn: &redb::ReadTransaction,
+    txn: &crate::store::ReadTransaction,
     email: &str,
     email_verified: bool,
     subject: &str,
@@ -1597,7 +1615,10 @@ fn address_is_settled_in(
 /// The account an identity key is already linked to, read from a caller's snapshot. `None` when
 /// the identity is unknown, or known but pointing at a row that no longer exists — both of which
 /// send the caller down the full write path rather than answering from half a state.
-fn linked_account_in(txn: &redb::ReadTransaction, identity_key: &str) -> Result<Option<Account>> {
+fn linked_account_in(
+    txn: &crate::store::ReadTransaction,
+    identity_key: &str,
+) -> Result<Option<Account>> {
     let identities = read_table!(txn, IDENTITIES, None);
     let Some(user_id) = identities
         .get(identity_key)?
@@ -1844,7 +1865,7 @@ pub fn create_first_account_from_hook(
             let permissions = crate::admin_roles::resolve(row.as_ref(), &[], chrono::Utc::now());
             crate::admin_permissions::GOVERNING
                 .iter()
-                .all(|permission| permissions.allows(permission, None))
+                .all(|permission| permissions.allows(permission))
         };
         if !governs || accounts.iter()?.next().is_some() {
             false
@@ -2032,10 +2053,10 @@ mod tests {
         let permissions =
             crate::admin_roles::resolve(role.as_ref(), &account.overrides, chrono::Utc::now());
         // The manager tier, exactly as it was: operates, does not govern.
-        assert!(permissions.allows(crate::admin_permissions::PROJECTS_OPERATE, None));
-        assert!(permissions.allows(crate::admin_permissions::PROJECT_USERS_MANAGE, None));
-        assert!(!permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE, None));
-        assert!(!permissions.allows(crate::admin_permissions::CONSOLE_ROLES_MANAGE, None));
+        assert!(permissions.allows(crate::admin_permissions::PROJECTS_OPERATE));
+        assert!(permissions.allows(crate::admin_permissions::PROJECT_USERS_MANAGE));
+        assert!(!permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE));
+        assert!(!permissions.allows(crate::admin_permissions::CONSOLE_ROLES_MANAGE));
     }
 
     /// The property the whole role model hangs off: the launcher can never be left with nobody

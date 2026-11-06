@@ -135,25 +135,19 @@ afterEach(() => {
 const mount = (...permissions: string[]) =>
   render(
     <WorkflowsPage
-      projects={['hostapp', 'secret']}
+      projects={['hostapp']}
       permissions={{
-        allow: permissions.map((permission) => ({
-          permission,
-          projects: ['hostapp'],
-        })),
+        allow: permissions.map((permission) => ({ permission })),
         deny: [],
       }}
     />,
   )
 
-it('restricts the project picker and actions independently', async () => {
+it('restricts the actions independently', async () => {
   mount('admin:workflows:read')
   expect(await screen.findByRole('button', { name: 'View Demo' })).toBeEnabled()
   expect(screen.getByRole('button', { name: 'Run Demo' })).toBeDisabled()
   expect(screen.getByRole('checkbox', { name: 'Enable Demo' })).toBeDisabled()
-  expect(
-    screen.queryByRole('option', { name: 'secret' }),
-  ).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'View Demo' }))
   expect(
     await screen.findByRole('button', { name: 'Save configuration' }),

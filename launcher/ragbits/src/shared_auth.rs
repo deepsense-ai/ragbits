@@ -1,5 +1,6 @@
 //! Shared browser authentication. The launcher retains session authority; Python hooks only
 //! admit application identities and store integration credentials.
+use crate::store::{ReadableTable, TableDefinition};
 use crate::{admin_accounts, server::AppState};
 use anyhow::{bail, Context, Result};
 use axum::{
@@ -10,7 +11,6 @@ use axum::{
     Json,
 };
 use http_body_util::BodyExt;
-use redb::{ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 pub const COOKIE: &str = "ragbits_session";
@@ -56,8 +56,7 @@ pub async fn prepare(
         .as_ref()
         .map(|auth| auth.allowed_domains.clone())
         .unwrap_or_default();
-    let project =
-        config.projects.iter().next().map(|(name, record)| (name.clone(), record.clone()));
+    let project = config.project.clone();
     drop(config);
     if provider != "password" && !identity.email_verified {
         bail!("verified email required");
@@ -69,7 +68,9 @@ pub async fn prepare(
         bail!("email domain is not admitted");
     }
     let instance = match project {
-        Some((project, record)) => state.provider.healthy_upstream(&project, &record).await,
+        Some(crate::config::Project { name, record }) => {
+            state.provider.healthy_upstream(&name, &record).await
+        }
         None => None,
     };
     let discovered = if let Some(instance) = &instance {
@@ -103,7 +104,7 @@ pub async fn prepare(
         let txn = registry.database().begin_read()?;
         let table = match txn.open_table(HOOK_POLICY) {
             Ok(table) => table,
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok(false),
             Err(error) => return Err(error.into()),
         };
         let required = table.get("required")?.is_some_and(|value| value.value() == "true");
@@ -199,15 +200,12 @@ pub async fn save(
     };
     let registry = state.registry.clone();
     let session = session.to_owned();
-    let project = state.config.read().await.projects.keys().next().cloned();
     tokio::task::spawn_blocking(move || {
         let txn = registry.database().begin_write()?;
         txn.open_table(APPLICATIONS)?
             .insert(session.as_str(), serde_json::to_string(&profile)?.as_str())?;
-        if let Some(project) = project {
-            let account = profile.account_id.as_deref().unwrap_or(&profile.user_id);
-            admin_accounts::link_session_in(&txn, &session, &project, account)?;
-        }
+        let account = profile.account_id.as_deref().unwrap_or(&profile.user_id);
+        admin_accounts::link_session_in(&txn, &session, account)?;
         txn.commit()?;
         Ok::<(), anyhow::Error>(())
     })
@@ -240,7 +238,7 @@ pub fn current(state: &AppState, headers: &HeaderMap) -> Result<Option<Applicati
     let txn = state.registry.database().begin_read()?;
     let table = match txn.open_table(APPLICATIONS) {
         Ok(table) => Some(table),
-        Err(redb::TableError::TableDoesNotExist(_)) => None,
+        Err(crate::store::TableError::TableDoesNotExist(_)) => None,
         Err(error) => return Err(error.into()),
     };
     let profile: Option<ApplicationIdentity> = match table {
@@ -327,7 +325,7 @@ pub async fn authorize(State(state): State<AppState>, Path(provider): Path<Strin
 
 /// Every live application session and the project account it names, for the one-time link backfill.
 pub(crate) fn application_accounts_in(
-    txn: &redb::WriteTransaction,
+    txn: &crate::store::WriteTransaction,
 ) -> Result<Vec<(String, String)>> {
     let table = txn.open_table(APPLICATIONS)?;
     let mut sessions = Vec::new();
@@ -340,7 +338,7 @@ pub(crate) fn application_accounts_in(
     Ok(sessions)
 }
 
-pub fn forget_in(txn: &redb::WriteTransaction, session: &str) -> Result<()> {
+pub fn forget_in(txn: &crate::store::WriteTransaction, session: &str) -> Result<()> {
     txn.open_table(APPLICATIONS)?.remove(session)?;
     Ok(())
 }
@@ -362,7 +360,7 @@ mod tests {
         let state = crate::admin_auth::test_state();
         let config: crate::config::Config =
             toml::from_str("[project]\nname = 'test'\npath = '.'\n").unwrap();
-        state.config.write().await.projects = config.projects;
+        state.config.write().await.project = config.project;
         state.config.write().await.server.console_auth = Some(crate::config::ConsoleAuthConfig {
             allowed_domains: vec![],
             providers: vec![],
@@ -420,7 +418,7 @@ mod tests {
         else {
             panic!("no console session")
         };
-        assert!(session.permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE, None));
+        assert!(session.permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE));
         let response = crate::admin::logout(State(state.clone()), request_headers.clone()).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         assert!(current(&state, &request_headers).unwrap().is_none());
@@ -470,7 +468,7 @@ mod tests {
         else {
             panic!("no session")
         };
-        assert!(!resolved.permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE, None));
+        assert!(!resolved.permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE));
         crate::revocation::revoke(&state.registry, &account.subject).unwrap();
         assert!(current(&state, &headers).unwrap().is_none());
     }
@@ -549,7 +547,7 @@ mod automatic_hook_tests {
                 local.attach_test_process(&instance.id).await;
             }
         }
-        state.config.write().await.projects.insert("travel".into(), record.clone());
+        state.config.write().await.set_project("travel", record.clone());
         let identity = crate::console_oidc::ExternalIdentity {
             subject: "issuer-subject".into(),
             email: "owner@example.com".into(),
@@ -571,7 +569,7 @@ mod automatic_hook_tests {
         let profile = current(&state, &headers).unwrap().unwrap();
         assert_eq!(profile.console_role.as_deref(), Some("admin"));
         assert_eq!(profile.user_id, "application-owner");
-        assert!(profile.permissions.allows("admin:future_extension:read", None));
+        assert!(profile.permissions.allows("admin:future_extension:read"));
         state.provider.stop("travel", &record).await.unwrap();
         task.abort();
         assert!(prepare(&state, "company", &identity).await.is_err());
@@ -608,7 +606,7 @@ mod automatic_hook_tests {
                 local.attach_test_process(&instance.id).await;
             }
         }
-        state.config.write().await.projects.insert("travel".into(), record);
+        state.config.write().await.set_project("travel", record);
         (state, task)
     }
 
@@ -705,10 +703,7 @@ mod automatic_hook_tests {
         {
             admin_accounts::create_account(&state.registry, &account(subject, role), None).unwrap();
         }
-        assert_eq!(
-            admin_accounts::migrate_to_one_account(&state.registry, Some("travel")).unwrap(),
-            3
-        );
+        assert_eq!(admin_accounts::migrate_to_one_account(&state.registry).unwrap(), 3);
 
         sign_in(&state).await;
         let ada = admin_accounts::get_account(&state.registry, "ada@example.com").unwrap().unwrap();
@@ -720,10 +715,7 @@ mod automatic_hook_tests {
         // Once: an account made afterwards stays undecided, and is not stamped as an old one.
         admin_accounts::create_account(&state.registry, &account("new@example.com", ""), None)
             .unwrap();
-        assert_eq!(
-            admin_accounts::migrate_to_one_account(&state.registry, Some("travel")).unwrap(),
-            0
-        );
+        assert_eq!(admin_accounts::migrate_to_one_account(&state.registry).unwrap(), 0);
         let fresh =
             admin_accounts::get_account(&state.registry, "new@example.com").unwrap().unwrap();
         assert_eq!(fresh.role_source, None);
@@ -771,8 +763,8 @@ mod automatic_hook_tests {
                 .unwrap();
         }
         txn.commit().unwrap();
-        admin_accounts::migrate_to_one_account(&state.registry, Some("travel")).unwrap();
-        let links = admin_accounts::project_links(&state.registry, "travel").unwrap();
+        admin_accounts::migrate_to_one_account(&state.registry).unwrap();
+        let links = admin_accounts::project_links(&state.registry).unwrap();
         assert_eq!(links.get("acct_old").map(String::as_str), Some("ada@example.com"));
         assert_eq!(links.len(), 1);
         task.abort();
@@ -790,12 +782,12 @@ mod automatic_hook_tests {
         )
         .unwrap();
         sign_in(&state).await;
-        let links = admin_accounts::project_links(&state.registry, "travel").unwrap();
+        let links = admin_accounts::project_links(&state.registry).unwrap();
         assert_eq!(links.get("google_1").map(String::as_str), Some("ada@example.com"));
         assert!(!links.contains_key("acct_1"), "the application's own key, not the auth store's");
 
         admin_accounts::delete_account(&state.registry, "ada@example.com").unwrap();
-        assert!(admin_accounts::project_links(&state.registry, "travel").unwrap().is_empty());
+        assert!(admin_accounts::project_links(&state.registry).unwrap().is_empty());
         task.abort();
     }
 
@@ -868,6 +860,6 @@ mod password_surface_tests {
         headers.insert(hyper::header::COOKIE, format!("{COOKIE}={session}").parse().unwrap());
         let profile = current(&state, &headers).unwrap().unwrap();
         assert_eq!(profile.user_id, account.subject);
-        assert!(profile.permissions.allows("admin:analytics:read", None));
+        assert!(profile.permissions.allows("admin:analytics:read"));
     }
 }

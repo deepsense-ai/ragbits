@@ -271,3 +271,13 @@ def test_the_connection_builds_the_tools_from_the_persons_token_and_only_when_co
     (listing,) = [spec for spec in connected.specs if spec.name == "slack__list_channels"]
     assert "#general" in asyncio.run(listing.handler())
     assert slack.routes[1].calls.last.request.headers["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_every_slack_tool_is_titled_and_claims_to_only_read():
+    """Tool annotations (ADR 0241): a surface can list them by name and never needs to confirm one."""
+    from rb2.core.tools import describe_tools
+
+    described = describe_tools(SlackUserTools, "slack")
+
+    assert all(tool.annotations.title for tool in described)
+    assert {(tool.annotations.read_only, tool.annotations.destructive) for tool in described} == {(True, False)}

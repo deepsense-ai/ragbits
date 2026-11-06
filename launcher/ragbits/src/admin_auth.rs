@@ -401,15 +401,6 @@ fn deny_revoked(state: &AppState, subject: &str) -> Option<Response> {
     }
 }
 
-/// Which project a request is about, for a permission that can be narrowed to projects.
-///
-/// Read from the matched route's own path parameters rather than by splitting the URI, so the
-/// answer is whatever axum bound and no percent-decoding is done twice. Both console shapes are
-/// covered: `/api/agents/{name}/…` and `/api/analytics/layouts/{project}/…`.
-fn project_of(params: &axum::extract::RawPathParams) -> Option<&str> {
-    params.iter().find(|(key, _)| *key == "name" || *key == "project").map(|(_, value)| value)
-}
-
 /// Route layer: refuse a principal who does not hold `permission` here.
 ///
 /// Curried through `middleware::from_fn_with_state(permission, require_permission)` — the state is
@@ -418,21 +409,10 @@ fn project_of(params: &axum::extract::RawPathParams) -> Option<&str> {
 /// principal is always present; a missing one is a wiring bug answered with 500, never an open
 /// door.
 ///
-/// Two questions, chosen by whether the matched route names a project:
-///
-/// - a route with a project in its path asks whether the principal holds `permission` **for that
-///   project**, which is what makes a scoped grant mean anything;
-/// - a collection route — `GET /api/agents`, the overview — asks only whether they hold it
-///   **somewhere**, and its handler then filters the answer down to what they may read
-///   (`crate::admin::readable_projects`). Refusing the collection outright would lock someone
-///   scoped to one project out of the console entirely, leaving them no way to reach the project
-///   they can read.
-///
-/// An unscopable permission is asked launcher-wide either way: no grant naming one may carry
-/// projects (`admin_roles::valid_grants` refuses that), so no route can bind a project to it.
+/// The question is whether the principal holds `permission` at all: a launcher runs one project
+/// (ADR 0240), so a route naming it in its path asks nothing a route without one does not.
 pub async fn require_permission(
     State(permission): State<&'static str>,
-    params: axum::extract::RawPathParams,
     request: Request<Body>,
     next: Next,
 ) -> Response {
@@ -443,33 +423,16 @@ pub async fn require_permission(
                 (StatusCode::INTERNAL_SERVER_ERROR, "permission gate misordered\n").into_response(),
             )
         }
-        Some(principal) => {
-            let project = project_of(&params);
-            let held = match project {
-                Some(project) => principal.permissions.allows(permission, Some(project)),
-                None if crate::admin_permissions::is_scopable(permission) => {
-                    principal.permissions.allows_anywhere(permission)
-                }
-                None => principal.permissions.allows(permission, None),
-            };
-            (!held).then(|| {
-                (
-                    StatusCode::FORBIDDEN,
-                    match project {
-                        Some(project) => format!(
-                            "this needs the {permission:?} permission for {project:?}, and {} \
-                             does not hold it there\n",
-                            principal.subject
-                        ),
-                        None => format!(
-                            "this needs the {permission:?} permission, and {} does not hold it\n",
-                            principal.subject
-                        ),
-                    },
-                )
-                    .into_response()
-            })
-        }
+        Some(principal) => (!principal.permissions.allows(permission)).then(|| {
+            (
+                StatusCode::FORBIDDEN,
+                format!(
+                    "this needs the {permission:?} permission, and {} does not hold it\n",
+                    principal.subject
+                ),
+            )
+                .into_response()
+        }),
     };
     match refusal {
         Some(response) => response,
@@ -481,7 +444,6 @@ pub async fn require_permission(
 /// `permissions` here. The handler then answers for each plane by what the caller holds (ADR 0222).
 pub async fn require_any_permission(
     State(permissions): State<&'static [&'static str]>,
-    params: axum::extract::RawPathParams,
     request: Request<Body>,
     next: Next,
 ) -> Response {
@@ -489,8 +451,7 @@ pub async fn require_any_permission(
         tracing::error!("a permission gate ran outside require_admin");
         return (StatusCode::INTERNAL_SERVER_ERROR, "permission gate misordered\n").into_response();
     };
-    let project = project_of(&params);
-    if permissions.iter().any(|permission| principal.permissions.allows(permission, project)) {
+    if permissions.iter().any(|permission| principal.permissions.allows(permission)) {
         next.run(request).await
     } else {
         (
@@ -572,7 +533,7 @@ mod tests {
         // rescued through.
         assert_eq!(principal.role, "edge");
         for entry in crate::admin_permissions::CATALOGUE {
-            assert!(principal.permissions.allows(entry.id, None), "edge lost {}", entry.id);
+            assert!(principal.permissions.allows(entry.id), "edge lost {}", entry.id);
         }
         assert!(plugin.authenticate(&headers, "192.0.2.4".parse().unwrap()).is_err());
 
@@ -622,7 +583,7 @@ mod gate {
         let client = crate::proxy::http_client();
         AppState {
             scheduler: crate::scheduler::for_tests(registry.clone(), identity.clone()),
-            registry,
+            registry: registry.clone(),
             config: Arc::new(tokio::sync::RwLock::new(Config::default())),
             server_port: 8000,
             public_url: None,
@@ -652,11 +613,7 @@ mod gate {
                 cli: None,
             }),
             identity,
-            // Per-test file: these tests never read layouts back, but a shared path would let
-            // two tests running in the same process scribble over each other.
-            analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
-                tempfile::tempdir().unwrap().keep().join("analytics-layouts.json"),
-            )),
+            analytics_layouts: Arc::new(crate::analytics_layout::Store::new(registry.clone())),
             console_throttles: Arc::new(admin_accounts::Throttles::default()),
             console_providers: Arc::new(crate::console_oidc::ConsoleProviders::build(&[]).unwrap()),
         }
@@ -1043,7 +1000,6 @@ mod gate {
                 &[crate::admin_roles::Override {
                     effect: crate::admin_roles::Effect::Allow,
                     permission: crate::admin_permissions::CONVERSATIONS_READ.into(),
-                    projects: None,
                     expires_at: None,
                     note: None,
                     granted_by: "root@corp".into(),
@@ -1057,8 +1013,8 @@ mod gate {
             ..reader.clone()
         };
 
-        assert!(!crate::admin::may_name_owners(&reader, "travel"));
-        assert!(crate::admin::may_name_owners(&operator, "travel"));
+        assert!(!crate::admin::may_name_owners(&reader));
+        assert!(crate::admin::may_name_owners(&operator));
     }
 
     /// Removing somebody from a project's directory is the sharpest of the directory writes, and
@@ -1180,16 +1136,11 @@ mod gate {
     async fn production_business_routes_enforce_action_and_project_permissions() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(
-            &state,
-            "workflow-reader",
-            crate::admin_permissions::WORKFLOWS_READ,
-            &["visible"],
-        );
+        scoped_role(&state, "workflow-reader", crate::admin_permissions::WORKFLOWS_READ);
         let session = settled_account(&state, "reader@corp", "workflow-reader");
         for (method, path, expected) in [
             ("GET", "/api/agents/visible/workflows", StatusCode::NOT_FOUND),
-            ("GET", "/api/agents/secret/workflows", StatusCode::FORBIDDEN),
+            ("GET", "/api/agents/secret/workflows", StatusCode::NOT_FOUND),
             ("GET", "/api/agents/visible/workflows/job/config", StatusCode::NOT_FOUND),
             ("PUT", "/api/agents/visible/workflows/job/config", StatusCode::FORBIDDEN),
             ("PUT", "/api/agents/visible/workflows/job/enabled", StatusCode::FORBIDDEN),
@@ -1224,30 +1175,20 @@ mod gate {
     async fn dataset_routes_enforce_the_analytics_permissions_per_project() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(
-            &state,
-            "analytics-reader",
-            crate::admin_permissions::ANALYTICS_READ,
-            &["visible"],
-        );
-        scoped_role(
-            &state,
-            "history-reader",
-            crate::admin_permissions::CONVERSATIONS_READ,
-            &["visible"],
-        );
+        scoped_role(&state, "analytics-reader", crate::admin_permissions::ANALYTICS_READ);
+        scoped_role(&state, "history-reader", crate::admin_permissions::CONVERSATIONS_READ);
         let analytics = settled_account(&state, "analyst@corp", "analytics-reader");
         let history = settled_account(&state, "historian@corp", "history-reader");
         let query = "/api/agents/visible/analytics/datasets/shop.orders/query";
         for (session, method, path, expected) in [
             (&analytics, "GET", "/api/agents/visible/analytics/datasets", StatusCode::NOT_FOUND),
-            (&analytics, "GET", "/api/agents/secret/analytics/datasets", StatusCode::FORBIDDEN),
+            (&analytics, "GET", "/api/agents/secret/analytics/datasets", StatusCode::NOT_FOUND),
             (&analytics, "POST", query, StatusCode::NOT_FOUND),
             (
                 &analytics,
                 "POST",
                 "/api/agents/secret/analytics/datasets/shop.orders/query",
-                StatusCode::FORBIDDEN,
+                StatusCode::NOT_FOUND,
             ),
             (
                 &analytics,
@@ -1268,7 +1209,7 @@ mod gate {
                 &analytics,
                 "GET",
                 "/api/agents/secret/analytics/datasets/imports",
-                StatusCode::FORBIDDEN,
+                StatusCode::NOT_FOUND,
             ),
             (
                 &history,
@@ -1304,19 +1245,14 @@ mod gate {
     async fn production_project_scope_routes_enforce_read_manage_and_project() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(
-            &state,
-            "scope-reader",
-            crate::admin_permissions::PROJECT_SCOPES_READ,
-            &["visible"],
-        );
+        scoped_role(&state, "scope-reader", crate::admin_permissions::PROJECT_SCOPES_READ);
         let session = settled_account(&state, "reader@corp", "scope-reader");
         for (method, path, expected) in [
             ("GET", "/api/agents/visible/permissions/tenants", StatusCode::NOT_FOUND),
             ("GET", "/api/agents/visible/permissions/scopes", StatusCode::NOT_FOUND),
             ("GET", "/api/agents/visible/permissions/roles", StatusCode::NOT_FOUND),
             ("GET", "/api/agents/visible/permissions/users?user_id=a", StatusCode::NOT_FOUND),
-            ("GET", "/api/agents/secret/permissions/scopes", StatusCode::FORBIDDEN),
+            ("GET", "/api/agents/secret/permissions/scopes", StatusCode::NOT_FOUND),
             ("PUT", "/api/agents/visible/permissions/roles", StatusCode::FORBIDDEN),
             ("DELETE", "/api/agents/visible/permissions/roles?role=x", StatusCode::FORBIDDEN),
             ("PUT", "/api/agents/visible/permissions/users", StatusCode::FORBIDDEN),
@@ -1379,7 +1315,6 @@ mod gate {
                     .iter()
                     .map(|permission| crate::admin_roles::Grant {
                         permission: (*permission).into(),
-                        projects: None,
                     })
                     .collect(),
                 built_in: false,
@@ -1393,8 +1328,8 @@ mod gate {
 
     async fn access_state() -> AppState {
         let state = state();
-        state.config.write().await.projects.insert(
-            "visible".into(),
+        state.config.write().await.set_project(
+            "visible",
             serde_json::from_value(serde_json::json!({"path": "/tmp/visible"})).unwrap(),
         );
         state
@@ -1430,12 +1365,7 @@ mod gate {
     async fn a_read_shows_only_the_planes_its_caller_holds_and_stops_at_the_project_boundary() {
         let state = access_state().await;
         settled_account(&state, "root@corp", "admin");
-        scoped_role(
-            &state,
-            "project-reader",
-            crate::admin_permissions::PROJECT_USERS_READ,
-            &["visible"],
-        );
+        scoped_role(&state, "project-reader", crate::admin_permissions::PROJECT_USERS_READ);
         let project = settled_account(&state, "project@corp", "project-reader");
         unscoped_role(&state, "console-reader", &[crate::admin_permissions::CONSOLE_USERS_READ]);
         let console = settled_account(&state, "console@corp", "console-reader");
@@ -1448,7 +1378,7 @@ mod gate {
 
         let other = "/api/agents/secret/access/accounts";
         let (status, _) = access_call(&state, &project, "GET", other, serde_json::json!({})).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(status, StatusCode::NOT_FOUND, "a project this launcher does not run");
 
         let (status, body) =
             access_call(&state, &console, "GET", ACCOUNTS, serde_json::json!({})).await;
@@ -1600,8 +1530,8 @@ mod gate {
     #[tokio::test]
     async fn production_transcript_routes_and_collections_enforce_project_scope() {
         let state = state();
-        state.config.write().await.projects.insert(
-            "visible".into(),
+        state.config.write().await.set_project(
+            "visible",
             serde_json::from_value(serde_json::json!({"path": "/tmp/visible"})).unwrap(),
         );
         settled_account(&state, "root@corp", "admin");
@@ -1619,7 +1549,6 @@ mod gate {
                     .map(|permission| crate::admin_roles::Override {
                         effect: crate::admin_roles::Effect::Allow,
                         permission: permission.into(),
-                        projects: Some(vec!["visible".into()]),
                         expires_at: None,
                         note: None,
                         granted_by: "root@corp".into(),
@@ -1652,7 +1581,8 @@ mod gate {
                 .await
                 .unwrap();
             if path.contains("/secret/") {
-                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+                // A project this launcher does not run serves nothing (ADR 0240).
+                assert!(!response.status().is_success(), "{path}: {}", response.status());
             } else {
                 assert_eq!(response.status(), StatusCode::OK, "{path}");
                 let bytes = axum::body::to_bytes(response.into_body(), 10000).await.unwrap();
@@ -1707,13 +1637,11 @@ mod gate {
     fn entry(
         effect: crate::admin_roles::Effect,
         permission: &str,
-        projects: Option<&[&str]>,
         expires_at: Option<String>,
     ) -> crate::admin_roles::Override {
         crate::admin_roles::Override {
             effect,
             permission: permission.into(),
-            projects: projects.map(|list| list.iter().map(|s| (*s).to_string()).collect()),
             expires_at,
             note: None,
             granted_by: "root@corp".into(),
@@ -1755,45 +1683,6 @@ mod gate {
         assert_eq!(call_role(state, &session, "/api/users").await, StatusCode::OK);
     }
 
-    /// What the whole feature is for: a permission narrowed to one project opens that project's
-    /// route and refuses the identical route for another.
-    #[tokio::test]
-    async fn a_scoped_grant_opens_one_project_and_refuses_its_neighbour() {
-        use crate::admin_roles::Effect;
-        let state = state();
-        settled_account(&state, "root@corp", "admin");
-        // A role that reads nothing, plus one override: the narrowest useful shape.
-        let session = settled_account(&state, "scout@corp", "viewer");
-        override_with(
-            &state,
-            "scout@corp",
-            vec![entry(Effect::Deny, crate::admin_permissions::LOGS_READ, None, None)],
-        );
-        assert_eq!(
-            call_role(state.clone(), &session, "/api/agents/travel/logs").await,
-            StatusCode::FORBIDDEN
-        );
-
-        override_with(
-            &state,
-            "scout@corp",
-            vec![entry(
-                Effect::Deny,
-                crate::admin_permissions::LOGS_READ,
-                Some(&["trip-concierge"]),
-                None,
-            )],
-        );
-        assert_eq!(
-            call_role(state.clone(), &session, "/api/agents/travel/logs").await,
-            StatusCode::OK
-        );
-        assert_eq!(
-            call_role(state, &session, "/api/agents/trip-concierge/logs").await,
-            StatusCode::FORBIDDEN
-        );
-    }
-
     /// "For one week" is enforced by the launcher, not by a reminder: the same session that
     /// reached the route a moment ago is refused once the override lapses, with nothing swept and
     /// nobody signed out.
@@ -1807,11 +1696,7 @@ mod gate {
 
         let ahead = (chrono::Utc::now() + chrono::Duration::hours(1))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        override_with(
-            &state,
-            "temp@corp",
-            vec![entry(Effect::Allow, permission, Some(&["travel"]), Some(ahead))],
-        );
+        override_with(&state, "temp@corp", vec![entry(Effect::Allow, permission, Some(ahead))]);
         assert_eq!(
             call_role(state.clone(), &session, "/api/agents/travel/start").await,
             StatusCode::OK
@@ -1819,28 +1704,21 @@ mod gate {
 
         let behind = (chrono::Utc::now() - chrono::Duration::seconds(1))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        override_with(
-            &state,
-            "temp@corp",
-            vec![entry(Effect::Allow, permission, Some(&["travel"]), Some(behind))],
-        );
+        override_with(&state, "temp@corp", vec![entry(Effect::Allow, permission, Some(behind))]);
         assert_eq!(
             call_role(state, &session, "/api/agents/travel/start").await,
             StatusCode::FORBIDDEN
         );
     }
 
-    /// A role built the way an operator would: one permission, narrowed to one project.
-    fn scoped_role(state: &AppState, id: &str, permission: &str, projects: &[&str]) {
+    /// A role built the way an operator would: one permission.
+    fn scoped_role(state: &AppState, id: &str, permission: &str) {
         let now = chrono::Utc::now().to_rfc3339();
         let role = crate::admin_roles::RoleRow {
             id: id.into(),
             display_name: id.into(),
             description: String::new(),
-            grants: vec![crate::admin_roles::Grant {
-                permission: permission.into(),
-                projects: Some(projects.iter().map(|p| (*p).to_string()).collect()),
-            }],
+            grants: vec![crate::admin_roles::Grant { permission: permission.into() }],
             built_in: false,
             edited: false,
             created_at: now.clone(),
@@ -1859,7 +1737,7 @@ mod gate {
     async fn a_collection_route_admits_someone_who_holds_the_permission_only_somewhere() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(&state, "travel-only", crate::admin_permissions::PROJECTS_READ, &["travel"]);
+        scoped_role(&state, "travel-only", crate::admin_permissions::PROJECTS_READ);
         let session = settled_account(&state, "scout@corp", "travel-only");
 
         assert_eq!(call_role(state.clone(), &session, "/api/overview").await, StatusCode::OK);
@@ -1882,8 +1760,8 @@ mod gate {
             &state,
             "scout@corp",
             vec![
-                entry(Effect::Allow, crate::admin_permissions::LOGS_READ, Some(&["travel"]), None),
-                entry(Effect::Deny, crate::admin_permissions::LOGS_READ, None, None),
+                entry(Effect::Allow, crate::admin_permissions::LOGS_READ, None),
+                entry(Effect::Deny, crate::admin_permissions::LOGS_READ, None),
             ],
         );
         assert_eq!(
@@ -2179,8 +2057,8 @@ mod gate {
     async fn workflow_run_status_and_cancel_routes_enforce_read_run_and_project() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(&state, "wf-reader", crate::admin_permissions::WORKFLOWS_READ, &["visible"]);
-        scoped_role(&state, "wf-runner", crate::admin_permissions::WORKFLOWS_RUN, &["visible"]);
+        scoped_role(&state, "wf-reader", crate::admin_permissions::WORKFLOWS_READ);
+        scoped_role(&state, "wf-runner", crate::admin_permissions::WORKFLOWS_RUN);
         let reader = settled_account(&state, "reader@corp", "wf-reader");
         let runner = settled_account(&state, "runner@corp", "wf-runner");
         let run = "/api/agents/visible/workflows/job/runs/0123abcd";
@@ -2191,7 +2069,7 @@ mod gate {
                 &reader,
                 "GET",
                 "/api/agents/secret/workflows/job/runs/0123abcd",
-                StatusCode::FORBIDDEN,
+                StatusCode::NOT_FOUND,
             ),
             (&reader, "POST", cancel, StatusCode::FORBIDDEN),
             (&runner, "POST", cancel, StatusCode::NOT_FOUND),
@@ -2225,18 +2103,8 @@ mod gate {
     async fn vector_routes_enforce_permissions_project_and_query_bounds() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(
-            &state,
-            "vector-reader",
-            crate::admin_permissions::VECTOR_STORE_READ,
-            &["visible"],
-        );
-        scoped_role(
-            &state,
-            "vector-manager",
-            crate::admin_permissions::VECTOR_STORE_MANAGE,
-            &["visible"],
-        );
+        scoped_role(&state, "vector-reader", crate::admin_permissions::VECTOR_STORE_READ);
+        scoped_role(&state, "vector-manager", crate::admin_permissions::VECTOR_STORE_MANAGE);
         let reader = settled_account(&state, "reader@corp", "vector-reader");
         let manager = settled_account(&state, "manager@corp", "vector-manager");
         let base = "/api/agents/visible/vector-store";
@@ -2251,7 +2119,7 @@ mod gate {
             (&reader, "GET", index.as_str(), StatusCode::NOT_FOUND),
             (&reader, "GET", records.as_str(), StatusCode::NOT_FOUND),
             (&reader, "POST", search.as_str(), StatusCode::NOT_FOUND),
-            (&reader, "GET", secret, StatusCode::FORBIDDEN),
+            (&reader, "GET", secret, StatusCode::NOT_FOUND),
             (&reader, "POST", index.as_str(), StatusCode::FORBIDDEN),
             (&reader, "PUT", records.as_str(), StatusCode::FORBIDDEN),
             (&reader, "DELETE", delete.as_str(), StatusCode::FORBIDDEN),
@@ -2312,8 +2180,8 @@ mod gate {
     async fn simulation_routes_enforce_read_run_project_and_shape() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(&state, "sim-reader", crate::admin_permissions::SIMULATIONS_READ, &["visible"]);
-        scoped_role(&state, "sim-runner", crate::admin_permissions::SIMULATIONS_RUN, &["visible"]);
+        scoped_role(&state, "sim-reader", crate::admin_permissions::SIMULATIONS_READ);
+        scoped_role(&state, "sim-runner", crate::admin_permissions::SIMULATIONS_RUN);
         let reader = settled_account(&state, "reader@corp", "sim-reader");
         let runner = settled_account(&state, "runner@corp", "sim-runner");
 
@@ -2355,8 +2223,8 @@ mod gate {
             (&reader, "GET", runs, "", StatusCode::NOT_FOUND),
             (&reader, "GET", limit_20, "", StatusCode::NOT_FOUND),
             (&reader, "GET", run, "", StatusCode::NOT_FOUND),
-            (&reader, "GET", secret_base, "", StatusCode::FORBIDDEN),
-            (&reader, "GET", secret_runs, "", StatusCode::FORBIDDEN),
+            (&reader, "GET", secret_base, "", StatusCode::NOT_FOUND),
+            (&reader, "GET", secret_runs, "", StatusCode::NOT_FOUND),
             // …and no mutation.
             (&reader, "POST", runs, body, StatusCode::FORBIDDEN),
             (&reader, "POST", cancel, "", StatusCode::FORBIDDEN),
@@ -2365,7 +2233,7 @@ mod gate {
             (&runner, "POST", cancel, "", StatusCode::NOT_FOUND),
             (&runner, "GET", base, "", StatusCode::FORBIDDEN),
             (&runner, "GET", run, "", StatusCode::FORBIDDEN),
-            (&runner, "POST", secret_runs, body, StatusCode::FORBIDDEN),
+            (&runner, "POST", secret_runs, body, StatusCode::NOT_FOUND),
             // Shape: refused by the launcher before anything is signed.
             (&runner, "POST", runs, with_key, StatusCode::UNPROCESSABLE_ENTITY),
             (&runner, "POST", runs, too_many_turns, StatusCode::UNPROCESSABLE_ENTITY),
@@ -2426,19 +2294,19 @@ mod gate {
     async fn pet_routes_enforce_scopes_project_and_operator_provenance() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(&state, "pet-reader", crate::admin_permissions::PETS_READ, &["visible"]);
-        scoped_role(&state, "pet-manager", crate::admin_permissions::PETS_MANAGE, &["visible"]);
+        scoped_role(&state, "pet-reader", crate::admin_permissions::PETS_READ);
+        scoped_role(&state, "pet-manager", crate::admin_permissions::PETS_MANAGE);
         let reader = settled_account(&state, "reader@corp", "pet-reader");
         let manager = settled_account(&state, "manager@corp", "pet-manager");
         let body = r#"{"user_id":"alice","pet_id":"whale","access":"grant"}"#;
         let forged = r#"{"user_id":"alice","pet_id":"whale","access":"grant","invoked_by":"root"}"#;
         for (session, method, path, payload, expected) in [
             (&reader, "GET", "/api/agents/visible/pets", "", StatusCode::NOT_FOUND),
-            (&reader, "GET", "/api/agents/secret/pets", "", StatusCode::FORBIDDEN),
+            (&reader, "GET", "/api/agents/secret/pets", "", StatusCode::NOT_FOUND),
             (&reader, "POST", "/api/agents/visible/pets/access", body, StatusCode::FORBIDDEN),
             (&manager, "POST", "/api/agents/visible/pets/access", body, StatusCode::NOT_FOUND),
             (&manager, "GET", "/api/agents/visible/pets", "", StatusCode::FORBIDDEN),
-            (&manager, "POST", "/api/agents/secret/pets/access", body, StatusCode::FORBIDDEN),
+            (&manager, "POST", "/api/agents/secret/pets/access", body, StatusCode::NOT_FOUND),
             (
                 &manager,
                 "POST",
@@ -2473,8 +2341,8 @@ mod gate {
     async fn tool_routes_enforce_read_run_project_and_shape() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(&state, "tool-reader", crate::admin_permissions::TOOLS_READ, &["visible"]);
-        scoped_role(&state, "tool-runner", crate::admin_permissions::TOOLS_RUN, &["visible"]);
+        scoped_role(&state, "tool-reader", crate::admin_permissions::TOOLS_READ);
+        scoped_role(&state, "tool-runner", crate::admin_permissions::TOOLS_RUN);
         let reader = settled_account(&state, "reader@corp", "tool-reader");
         let runner = settled_account(&state, "runner@corp", "tool-runner");
 
@@ -2488,7 +2356,7 @@ mod gate {
         );
         let cases: Vec<(&String, &str, &str, &str, StatusCode)> = vec![
             (&reader, "GET", list, "", StatusCode::NOT_FOUND),
-            (&reader, "GET", "/api/agents/secret/tools", "", StatusCode::FORBIDDEN),
+            (&reader, "GET", "/api/agents/secret/tools", "", StatusCode::NOT_FOUND),
             (&reader, "POST", call, body, StatusCode::FORBIDDEN),
             (&runner, "POST", call, body, StatusCode::NOT_FOUND),
             (&runner, "POST", call, "{}", StatusCode::NOT_FOUND),
@@ -2498,7 +2366,7 @@ mod gate {
                 "POST",
                 "/api/agents/secret/tools/search_drive/call",
                 body,
-                StatusCode::FORBIDDEN,
+                StatusCode::NOT_FOUND,
             ),
             (
                 &runner,
@@ -2539,18 +2407,13 @@ mod gate {
     async fn the_channel_route_enforces_read_and_project() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(
-            &state,
-            "channel-reader",
-            crate::admin_permissions::CHANNELS_READ,
-            &["visible"],
-        );
-        scoped_role(&state, "tool-reader", crate::admin_permissions::TOOLS_READ, &["visible"]);
+        scoped_role(&state, "channel-reader", crate::admin_permissions::CHANNELS_READ);
+        scoped_role(&state, "tool-reader", crate::admin_permissions::TOOLS_READ);
         let reader = settled_account(&state, "reader@corp", "channel-reader");
         let other = settled_account(&state, "other@corp", "tool-reader");
         let cases = [
             (&reader, "/api/agents/visible/channels", StatusCode::NOT_FOUND),
-            (&reader, "/api/agents/secret/channels", StatusCode::FORBIDDEN),
+            (&reader, "/api/agents/secret/channels", StatusCode::NOT_FOUND),
             (&other, "/api/agents/visible/channels", StatusCode::FORBIDDEN),
         ];
         for (session, path, expected) in cases {
@@ -2579,7 +2442,7 @@ mod gate {
             "[project]\nname = 'shop'\npath = '/tmp/shop'\nwithhold_conversations = {withhold}\n"
         ))
         .unwrap();
-        state.config.write().await.projects = config.projects;
+        state.config.write().await.project = config.project;
         state
     }
 
@@ -2643,8 +2506,8 @@ mod gate {
             let me: serde_json::Value = serde_json::from_str(&me).unwrap();
             let permissions: crate::admin_roles::Permissions =
                 serde_json::from_value(me["permissions"].clone()).unwrap();
-            assert!(!permissions.allows_anywhere(crate::admin_permissions::CONVERSATIONS_READ));
-            assert!(permissions.allows(crate::admin_permissions::REPORTS_READ, Some("shop")));
+            assert!(!permissions.allows(crate::admin_permissions::CONVERSATIONS_READ));
+            assert!(permissions.allows(crate::admin_permissions::REPORTS_READ));
         }
     }
 

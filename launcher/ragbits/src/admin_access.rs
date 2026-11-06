@@ -284,6 +284,13 @@ async fn project_listing(
     listing
 }
 
+/// 404 for a path naming a project this launcher does not run (ADR 0240). The permission gates no
+/// longer look at the project in the path, so the handlers that do not relay say so themselves.
+async fn not_this_project(state: &AppState, name: &str) -> Option<Response> {
+    (!state.config.read().await.serves(name))
+        .then(|| (StatusCode::NOT_FOUND, "no such project\n").into_response())
+}
+
 /// `GET /api/agents/{name}/access/accounts` — the one list behind Users and Service accounts.
 pub async fn list_accounts(
     State(state): State<AppState>,
@@ -291,8 +298,11 @@ pub async fn list_accounts(
     Extension(principal): Extension<AdminPrincipal>,
     Query(query): Query<AccessQuery>,
 ) -> Response {
-    let sees_console = principal.permissions.allows(perm::CONSOLE_USERS_READ, None);
-    let sees_project = principal.permissions.allows(perm::PROJECT_USERS_READ, Some(&name));
+    if let Some(missing) = not_this_project(&state, &name).await {
+        return missing;
+    }
+    let sees_console = principal.permissions.allows(perm::CONSOLE_USERS_READ);
+    let sees_project = principal.permissions.allows(perm::PROJECT_USERS_READ);
     let listing = if sees_project {
         project_listing(&state, &name, query.tenant.as_deref(), query.instance.as_deref()).await
     } else {
@@ -310,7 +320,7 @@ pub async fn list_accounts(
         Vec::new()
     };
     let (links, addresses) = match (
-        admin_accounts::project_links(&state.registry, &name),
+        admin_accounts::project_links(&state.registry),
         admin_accounts::current_addresses(&state.registry),
     ) {
         (Ok(links), Ok(addresses)) => (links, addresses),
@@ -407,8 +417,8 @@ impl Outcome {
 
 /// Fill in the half of a target the caller left out, from the links: a write to one person must
 /// reach both planes whether or not the client thought to name both.
-fn complete(state: &AppState, project: &str, target: Target) -> anyhow::Result<Target> {
-    let links = admin_accounts::project_links(&state.registry, project)?;
+fn complete(state: &AppState, target: Target) -> anyhow::Result<Target> {
+    let links = admin_accounts::project_links(&state.registry)?;
     let subject = match target.subject {
         Some(subject) => Some(admin_accounts::valid_subject(&subject)?),
         None => target.user_id.as_ref().and_then(|id| links.get(id)).cloned(),
@@ -657,7 +667,7 @@ async fn apply(
     target: Target,
     edit: &Edit,
 ) -> (StatusCode, Value) {
-    let target = match complete(state, project, target) {
+    let target = match complete(state, target) {
         Ok(target) => target,
         Err(err) => {
             return (StatusCode::UNPROCESSABLE_ENTITY, json!({ "detail": format!("{err:#}") }))
@@ -680,8 +690,8 @@ async fn apply(
         target.subject.is_some() && (edit.console_role.is_some() || edit.disabled.is_some());
     let wants_project = target.user_id.is_some()
         && (edit.project_roles.is_some() || edit.expires_at.is_some() || edit.disabled.is_some());
-    let may_console = principal.permissions.allows(perm::CONSOLE_USERS_MANAGE, None);
-    let may_project = principal.permissions.allows(perm::PROJECT_USERS_MANAGE, Some(project));
+    let may_console = principal.permissions.allows(perm::CONSOLE_USERS_MANAGE);
+    let may_project = principal.permissions.allows(perm::PROJECT_USERS_MANAGE);
     if (edit.console_role.is_some() && !may_console)
         || ((edit.project_roles.is_some() || edit.expires_at.is_some()) && !may_project)
     {
@@ -733,6 +743,9 @@ pub async fn edit_account(
     Extension(principal): Extension<AdminPrincipal>,
     Json(body): Json<EditBody>,
 ) -> Response {
+    if let Some(missing) = not_this_project(&state, &name).await {
+        return missing;
+    }
     let (status, value) =
         apply(&state, &principal, &name, body.tenant.as_deref(), body.target, &body.edit).await;
     (status, Json(value)).into_response()
@@ -754,6 +767,9 @@ pub async fn bulk_accounts(
     Extension(principal): Extension<AdminPrincipal>,
     Json(body): Json<BulkBody>,
 ) -> Response {
+    if let Some(missing) = not_this_project(&state, &name).await {
+        return missing;
+    }
     if body.accounts.is_empty() || body.accounts.len() > MAX_BULK {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -781,7 +797,10 @@ pub async fn remove_account(
     Extension(principal): Extension<AdminPrincipal>,
     Json(body): Json<EditBody>,
 ) -> Response {
-    let target = match complete(&state, &name, body.target) {
+    if let Some(missing) = not_this_project(&state, &name).await {
+        return missing;
+    }
+    let target = match complete(&state, body.target) {
         Ok(target) => target,
         Err(err) => {
             return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
@@ -789,7 +808,7 @@ pub async fn remove_account(
     };
     let console = match &target.subject {
         None => None,
-        Some(_) if !principal.permissions.allows(perm::CONSOLE_USERS_MANAGE, None) => {
+        Some(_) if !principal.permissions.allows(perm::CONSOLE_USERS_MANAGE) => {
             Some(Outcome::refused(StatusCode::FORBIDDEN, "needs Manage console users"))
         }
         Some(subject) => {
@@ -817,7 +836,7 @@ pub async fn remove_account(
     }
     let project = match &target.user_id {
         None => None,
-        Some(_) if !principal.permissions.allows(perm::PROJECT_USERS_MANAGE, Some(&name)) => {
+        Some(_) if !principal.permissions.allows(perm::PROJECT_USERS_MANAGE) => {
             Some(Outcome::refused(StatusCode::FORBIDDEN, "needs Manage project users"))
         }
         Some(user_id) if !is_relayable_user_id(user_id) => {
@@ -894,34 +913,30 @@ pub async fn effective(
     Extension(principal): Extension<AdminPrincipal>,
     Query(query): Query<EffectiveQuery>,
 ) -> Response {
-    let target =
-        match complete(&state, &name, Target { subject: query.subject, user_id: query.user_id }) {
-            Ok(target) => target,
-            Err(err) => {
-                return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+    if let Some(missing) = not_this_project(&state, &name).await {
+        return missing;
+    }
+    let target = match complete(&state, Target { subject: query.subject, user_id: query.user_id }) {
+        Ok(target) => target,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let console = match (&target.subject, principal.permissions.allows(perm::CONSOLE_USERS_READ)) {
+        (Some(subject), true) => match admin_accounts::get_account(&state.registry, subject) {
+            Ok(Some(account)) => {
+                let role = admin_roles::get_role(&state.registry, &account.role).ok().flatten();
+                Some(admin_roles::resolve(role.as_ref(), &account.overrides, chrono::Utc::now()))
             }
-        };
-    let console =
-        match (&target.subject, principal.permissions.allows(perm::CONSOLE_USERS_READ, None)) {
-            (Some(subject), true) => match admin_accounts::get_account(&state.registry, subject) {
-                Ok(Some(account)) => {
-                    let role = admin_roles::get_role(&state.registry, &account.role).ok().flatten();
-                    Some(admin_roles::resolve(
-                        role.as_ref(),
-                        &account.overrides,
-                        chrono::Utc::now(),
-                    ))
-                }
-                Ok(None) => None,
-                Err(err) => {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n"))
-                        .into_response()
-                }
-            },
-            _ => None,
-        };
+            Ok(None) => None,
+            Err(err) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+            }
+        },
+        _ => None,
+    };
     let project = match &target.user_id {
-        Some(user_id) if principal.permissions.allows(perm::PROJECT_SCOPES_READ, Some(&name)) => {
+        Some(user_id) if principal.permissions.allows(perm::PROJECT_SCOPES_READ) => {
             let mut parts = vec![format!("user_id={}", encoded(user_id))];
             parts.extend(tenant_query(query.tenant.as_deref()));
             if target.subject.is_some() {

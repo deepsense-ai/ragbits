@@ -56,6 +56,7 @@ __all__ = [
     "UnsupportedAnnotation",
     "announce_connection_required",
     "connection_credential",
+    "describe_connection_tools",
     "describe_tools",
     "placeholder_tools",
     "resolve_connected_tools",
@@ -101,7 +102,28 @@ def placeholder_tools(cls: type, spec: ConnectionSpec, *, prompted: set[str] | N
     leave it ``None`` and every call announces.
     """
     announced = prompted if prompted is not None else set()
-    return [_placeholder(tool, cls, spec, announced) for tool in describe_tools(cls, spec.id)]
+    return [_placeholder(tool, cls, spec, announced) for tool in describe_connection_tools(cls, spec)]
+
+
+def describe_connection_tools(cls: type, spec: ConnectionSpec) -> list[ToolDescriptor]:
+    """``cls``'s tools for connection ``spec`` (:func:`describe_tools` under its id), annotated for it.
+
+    Their tool annotations (ADR 0241) default ``group`` to the connection's display name rather than
+    its id — a method that claims no group, or claims the id, is listed under "Google Calendar", not
+    ``google_calendar`` — and ``scope`` to the connection's ``required_scope``, the gate an
+    administrator put in front of it. Whatever the method claimed itself wins.
+    """
+    described = describe_tools(cls, spec.id)
+    return [
+        dataclasses.replace(
+            tool,
+            annotations=dataclasses.replace(
+                tool.annotations,
+                group=spec.display_name if tool.annotations.group in (None, spec.id) else tool.annotations.group,
+            ).defaulted(scope=spec.required_scope),
+        )
+        for tool in described
+    ]
 
 
 def announce_connection_required(
@@ -172,6 +194,7 @@ def _placeholder(tool: ToolDescriptor, cls: type, spec: ConnectionSpec, prompted
         description=tool.description,
         parameters=tool.parameters,
         output_schema=tool.output_schema,
+        annotations=tool.annotations,
         handler=guarded(ask_to_connect, tool_name=tool.name),
         raw_handler=ask_to_connect,
     )
@@ -520,7 +543,7 @@ async def resolve_connected_tools(
                     )
                 continue
             instance = cls(credential)
-            specs = [bind(tool, instance) for tool in describe_tools(cls, connection_id)]
+            specs = [bind(tool, instance) for tool in describe_connection_tools(cls, spec)]
             if service_account and fence is not None:
                 specs = [_observed(spec_, store, service_account, connection_id, fence) for spec_ in specs]
         except Exception:

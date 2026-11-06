@@ -1494,19 +1494,19 @@ fn refusal_for(err: RuntimeError) -> Refusal {
 /// The policy a placement is decided against, resolved from the live configuration, the project's
 /// registered revisions and the provider's advertised modes.
 ///
-/// `None` for a project that is not registered: a host asking to place for one is either
-/// mid-deregistration or mistaken, and either way there is nowhere to place.
+/// `None` for a project this launcher does not serve: a host asking to place for one is
+/// mistaken, and there is nowhere to place.
 pub async fn policy_for(state: &crate::server::AppState, project: &str) -> Option<ProjectPolicy> {
     let hosts = state.scheduler.ready_hosts(project).await.max(1);
     let config = state.config.read().await;
-    let record = config.projects.get(project)?;
+    let record = config.record(project)?;
     let revisions = if record.revisions.is_empty() {
         vec![crate::routing::IMPLICIT_REVISION.to_string()]
     } else {
         record.revisions.iter().map(|revision| revision.id.clone()).collect()
     };
     Some(ProjectPolicy {
-        execution: config.execution.resolve(project),
+        execution: config.execution.resolve(),
         revisions,
         supported_modes: state.scheduler.supported_modes().to_vec(),
         // One host may hold `[storage] pool_size` connections against the record store, and a
@@ -1521,11 +1521,11 @@ pub async fn policy_for(state: &crate::server::AppState, project: &str) -> Optio
     })
 }
 
-/// Every registered project's policy, for the sweep that has to look at all of them.
+/// The project's policy, keyed by its name, for the sweep.
 pub async fn policies(state: &crate::server::AppState) -> BTreeMap<String, ProjectPolicy> {
-    let names: Vec<String> = state.config.read().await.projects.keys().cloned().collect();
+    let name = state.config.read().await.project_name().map(str::to_owned);
     let mut out = BTreeMap::new();
-    for name in names {
+    if let Some(name) = name {
         if let Some(policy) = policy_for(state, &name).await {
             out.insert(name, policy);
         }

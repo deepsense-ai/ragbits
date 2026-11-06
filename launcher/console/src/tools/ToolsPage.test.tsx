@@ -16,13 +16,16 @@ const tool = (name: string, extra: Partial<ConsoleTool> = {}): ConsoleTool => ({
   description: `${name} does things.`,
   group: null,
   confirm: false,
+  read_only: null,
+  destructive: null,
+  scope: null,
   input_schema: { type: 'object', properties: {} },
   output_schema: { type: 'string' },
   ...extra,
 })
 
 const TOOLS = [
-  tool('get_current_date', { title: 'Current date', group: 'Utility' }),
+  tool('get_current_date', { title: 'Current date', group: 'Utility', read_only: true, scope: 'calendar:read' }),
   tool('send_message', {
     title: 'Send message',
     group: 'Slack',
@@ -87,6 +90,17 @@ it('lists the declarations and calls a tool with JSON arguments', async () => {
     method: 'POST',
     body: { arguments: { tz: 'UTC' } },
   })
+})
+
+it('says which tools only read and the scope a tool is gated on', async () => {
+  render(<ToolsPage project="travel" permissions={permissions(TOOLS_READ, TOOLS_RUN)} />)
+  const item = await screen.findByRole('button', { name: /Current date/ })
+  expect(item.textContent).toContain('reads')
+  expect(screen.getByRole('button', { name: /Send message/ }).textContent).not.toContain('reads')
+
+  fireEvent.click(item)
+  expect(screen.getByText('Read-only')).toBeTruthy()
+  expect(screen.getByText('calendar:read')).toBeTruthy()
 })
 
 it('asks before calling a tool that acts', async () => {

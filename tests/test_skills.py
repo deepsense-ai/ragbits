@@ -328,7 +328,8 @@ async def test_the_read_tool_treats_its_argument_as_the_models_and_not_as_truth(
     read = capability.tools[0].handler
 
     assert (await read(name="  Refund_Policy ")).rstrip().endswith("1. Check the order.")
-    assert "must be a string" in await read(name=["refund_policy"])
+    # The declared input model refuses a non-string before the method runs, and says which argument.
+    assert "invalid arguments: name: Input should be a valid string" in await read(name=["refund_policy"])
     echoed = await read(name="x" * 500)
     assert "x" * 81 not in echoed and "…" in echoed
 
@@ -638,3 +639,34 @@ def test_a_malformed_skill_is_logged_even_where_nothing_calls_configure(
         ext = skills(root)
     assert ext.skill_set.names == ("refund_policy", "trip_briefing")
     assert any("never closed" in record.getMessage() for record in caplog.records)
+
+
+# --- the console's tools and the tools' annotations (ADR 0241) ---------------------------------
+
+
+def test_the_skill_tools_are_titled_read_only_and_grouped(tmp_path: Path) -> None:
+    capability = capability_for(two_skills(tmp_path / "skills"))
+
+    annotations = {tool.name: tool.annotations for tool in capability._descriptors}
+
+    assert {name: (a.title, a.group, a.read_only) for name, a in annotations.items()} == {
+        "skills__read_skill": ("Read skill", "Skills", True),
+        "skills__read_skill_file": ("Read skill file", "Skills", True),
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_console_lists_the_skill_tools_and_binds_them_over_the_open_shipped_skills(tmp_path: Path) -> None:
+    installed = skills(gated_skills(tmp_path / "skills"))
+    catalog = installed.console_tools
+
+    listed = [tool.wire() for tool in await catalog.tools()]
+    read = await catalog.bind("skills__read_skill", "op@example.com")
+
+    assert [(tool["name"], tool["title"], tool["read_only"], tool["confirm"]) for tool in listed] == [
+        ("skills__read_skill", "Read skill", True, False),
+        ("skills__read_skill_file", "Read skill file", True, False),
+    ]
+    assert "Check the order." in await read.raw_handler(name="refund_policy")
+    # The operator holds no skills:{name} scope here, so a restricted skill is not there for them.
+    assert "There is no skill named" in await read.raw_handler(name="booking_change")

@@ -83,6 +83,7 @@ def test_tool_schemas_carry_the_docstring_arg_descriptions():
     tools_by_name = {tool.name: tool for tool in describe_tools(GmailTools, "google-gmail")}
     draft = tools_by_name["google-gmail__create_email_draft"]
     assert draft.parameters["properties"]["to"] == {
+        "title": "To",
         "type": "array",
         "items": {"type": "string"},
         "description": "Recipient email addresses.",

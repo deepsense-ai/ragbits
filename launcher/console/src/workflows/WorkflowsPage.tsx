@@ -51,9 +51,7 @@ export function WorkflowsPage({
   permissions?: Permissions
   pollMs?: number
 }) {
-  const eligible = projects.filter((p) =>
-    allows(permissions, WORKFLOWS_READ, p),
-  )
+  const eligible = allows(permissions, WORKFLOWS_READ) ? projects : []
   const [selected, setSelected] = useState(
     () => new URLSearchParams(location.search).get('project') ?? '',
   )
@@ -92,8 +90,8 @@ export function WorkflowsPage({
           key={project}
           project={project}
           refresh={refresh}
-          manage={allows(permissions, WORKFLOWS_MANAGE, project)}
-          run={allows(permissions, WORKFLOWS_RUN, project)}
+          manage={allows(permissions, WORKFLOWS_MANAGE)}
+          run={allows(permissions, WORKFLOWS_RUN)}
           pollMs={pollMs}
         />
       ) : (

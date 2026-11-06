@@ -1,10 +1,17 @@
 //! Durable launcher state: operator accounts, sessions, signing keys and runtime metadata.
 //! Project configuration is never persisted here. Existing project rows are ignored.
+//!
+//! The rows live in the deployment's one store ([`crate::store`], ADR 0239): `state/registry.redb`
+//! for a file deployment, the launcher's schema of the record database for a PostgreSQL one. A
+//! PostgreSQL store that is still empty takes over an existing `registry.redb` once at boot, so a
+//! deployment moving off its volume keeps its operators, sessions and signing seed.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use redb::{Database, ReadableTable, TableDefinition};
+
+use crate::config::{StorageBackend, StorageConfig};
+use crate::store::{ReadableTable, Store, TableDefinition};
 
 const META: TableDefinition<&str, &str> = TableDefinition::new("registry/meta");
 
@@ -12,26 +19,41 @@ const SCHEMA_VERSION: &str = "1";
 const SCHEMA_KEY: &str = "schema_version";
 
 pub struct Registry {
-    db: Database,
+    db: Store,
 }
 
 pub fn path() -> Result<PathBuf> {
     Ok(crate::config::home_dir()?.join("state").join("registry.redb"))
 }
 
+/// Where `storage` keeps the launcher's state, for an operator to read.
+pub fn location(storage: &StorageConfig) -> Result<String> {
+    Ok(match storage.backend() {
+        StorageBackend::Postgres => {
+            format!("the launcher's PostgreSQL schema {:?}", storage.launcher_schema())
+        }
+        StorageBackend::Redb | StorageBackend::Sqlite => path()?.display().to_string(),
+    })
+}
+
 impl Registry {
-    /// Open the registry, creating it on first use.
-    pub fn open() -> Result<Self> {
-        Self::open_at(path()?)
+    /// Open the registry on the engine `[storage]` selects, creating it on first use.
+    pub fn open(storage: &StorageConfig) -> Result<Self> {
+        match storage.backend() {
+            StorageBackend::Postgres => {
+                Self::open_postgres(&storage.resolved_dsn()?, &storage.launcher_schema(), &path()?)
+            }
+            StorageBackend::Redb | StorageBackend::Sqlite => Self::open_at(path()?),
+        }
     }
 
     /// The registry if it exists, without bringing one into being. A read-only caller has no
-    /// business creating a database.
-    pub fn open_existing() -> Result<Option<Self>> {
-        if !path()?.exists() {
+    /// business creating a database. A PostgreSQL registry is a server's, and always reachable.
+    pub fn open_existing(storage: &StorageConfig) -> Result<Option<Self>> {
+        if storage.backend() != StorageBackend::Postgres && !path()?.exists() {
             return Ok(None);
         }
-        Ok(Some(Self::open()?))
+        Ok(Some(Self::open(storage)?))
     }
 
     pub fn open_at(path: PathBuf) -> Result<Self> {
@@ -39,7 +61,7 @@ impl Registry {
             crate::config::create_private_dir(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
         }
-        let db = match Database::create(&path) {
+        let db = match Store::open_redb(&path) {
             Ok(db) => db,
             Err(redb::DatabaseError::DatabaseAlreadyOpen) => bail!(
                 "the registry at {} is held by another process — a launcher is already running \
@@ -57,6 +79,37 @@ impl Registry {
         let registry = Self { db };
         registry.check_schema()?;
         Ok(registry)
+    }
+
+    /// The registry in `schema` of the PostgreSQL database `dsn` names, taking over `legacy_file`
+    /// first when the schema is empty and the file exists.
+    pub fn open_postgres(dsn: &str, schema: &str, legacy_file: &Path) -> Result<Self> {
+        let db = Store::open_postgres(dsn, schema).with_context(|| {
+            format!("opening the launcher store in PostgreSQL schema {schema:?}")
+        })?;
+        let registry = Self { db };
+        registry.import_file(legacy_file)?;
+        registry.check_schema()?;
+        Ok(registry)
+    }
+
+    /// Take over `file`, a redb registry from before the deployment moved to PostgreSQL: copied
+    /// once, into a store that holds no row yet, then renamed aside so a restart does not ask
+    /// again. A store that already has rows is never overwritten.
+    fn import_file(&self, file: &Path) -> Result<()> {
+        if !file.exists() || !self.db.is_empty()? {
+            return Ok(());
+        }
+        let source = Store::open_redb(file)
+            .with_context(|| format!("opening {} to import it", file.display()))?;
+        let copied = self.db.import_from(&source)?;
+        drop(source);
+        let aside = file.with_extension("redb.imported");
+        std::fs::rename(file, &aside)
+            .with_context(|| format!("moving the imported {} aside", file.display()))?;
+        tracing::info!(rows = copied, from = %file.display(), to = %aside.display(),
+            "imported the launcher registry into PostgreSQL");
+        Ok(())
     }
 
     /// Stamp the version on a fresh registry, and refuse one written by a newer launcher rather than
@@ -91,7 +144,7 @@ impl Registry {
         let table = match txn.open_table(META) {
             Ok(table) => table,
             // Nothing has ever written meta on this launcher.
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+            Err(crate::store::TableError::TableDoesNotExist(_)) => return Ok(None),
             Err(err) => return Err(err.into()),
         };
         Ok(table.get(key)?.map(|value| value.value().to_string()))
@@ -159,7 +212,7 @@ impl Registry {
     /// and follows the same rules this module does — module-prefixed table names (ADR 0014), JSON
     /// values, reads that tolerate a table never created. Handing out the database rather than
     /// growing this module keeps the registry about the project map.
-    pub(crate) fn database(&self) -> &redb::Database {
+    pub(crate) fn database(&self) -> &Store {
         &self.db
     }
 }
