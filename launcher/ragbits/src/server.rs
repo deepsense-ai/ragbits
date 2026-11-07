@@ -712,6 +712,45 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/vector-store/indexes/{id}/search",
             post(admin::vector_search.layer(need(perm::VECTOR_STORE_READ))),
         )
+        // Production content requires the conversation gate, including deployments withholding it.
+        .route(
+            "/api/agents/{name}/evaluations",
+            get(admin::evaluations_describe.layer(need(perm::EVALUATIONS_READ)))
+                .layer::<_, std::convert::Infallible>(need(perm::CONVERSATIONS_READ))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agents/{name}/evaluations/definitions",
+            get(admin::evaluation_definitions.layer(need(perm::EVALUATIONS_READ)))
+                .post(admin::evaluation_create.layer(need(perm::EVALUATIONS_MANAGE)))
+                .layer::<_, std::convert::Infallible>(need(perm::CONVERSATIONS_READ))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agents/{name}/evaluations/definitions/{id}",
+            axum::routing::put(admin::evaluation_update.layer(need(perm::EVALUATIONS_MANAGE)))
+                .layer::<_, std::convert::Infallible>(need(perm::CONVERSATIONS_READ))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agents/{name}/evaluations/runs",
+            get(admin::evaluation_runs.layer(need(perm::EVALUATIONS_READ)))
+                .post(admin::evaluation_start.layer(need(perm::EVALUATIONS_RUN)))
+                .layer::<_, std::convert::Infallible>(need(perm::CONVERSATIONS_READ))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agents/{name}/evaluations/runs/{id}",
+            get(admin::evaluation_status.layer(need(perm::EVALUATIONS_READ)))
+                .layer::<_, std::convert::Infallible>(need(perm::CONVERSATIONS_READ))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agents/{name}/evaluations/runs/{id}/cancel",
+            post(admin::evaluation_cancel.layer(need(perm::EVALUATIONS_RUN)))
+                .layer::<_, std::convert::Infallible>(need(perm::CONVERSATIONS_READ))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
         // A project's simulations (`ragbits.simulations.v1`): five fixed relays, reads under
         // `simulations.read` and every mutation — starting and cancelling — under `simulations.run`.
         .route(

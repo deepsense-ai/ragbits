@@ -2291,6 +2291,87 @@ mod gate {
     }
 
     #[tokio::test]
+    async fn evaluation_routes_require_content_and_operation_permissions() {
+        let state = state();
+        let admin = settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "eval-only", "admin:evaluations:*");
+        scoped_role(&state, "content-only", "admin:conversations:read");
+        let eval_only = settled_account(&state, "eval@corp", "eval-only");
+        let content_only = settled_account(&state, "content@corp", "content-only");
+        let base = "/api/agents/visible/evaluations";
+        let definition = r#"{"name":"Quality","filters":{"sample_percent":25},"metrics":[{"id":"count","metric":"message_count","minimum":2}]}"#;
+        let start = r#"{"definition_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#;
+        let routes = [
+            ("GET", "", ""),
+            ("GET", "/definitions", ""),
+            ("POST", "/definitions", definition),
+            ("PUT", "/definitions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", definition),
+            ("GET", "/runs", ""),
+            ("POST", "/runs", start),
+            ("GET", "/runs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ""),
+            ("POST", "/runs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/cancel", ""),
+        ];
+        for (session, expected) in [
+            (&eval_only, StatusCode::FORBIDDEN),
+            (&content_only, StatusCode::FORBIDDEN),
+            (&admin, StatusCode::NOT_FOUND),
+        ] {
+            let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
+            for (method, suffix, body) in routes {
+                let (status, _) = console_call(
+                    &state,
+                    method,
+                    &format!("{base}{suffix}"),
+                    &[("cookie", &cookie), ("content-type", "application/json")],
+                    [203, 0, 113, 9],
+                    body,
+                )
+                .await;
+                assert_eq!(status, expected, "{method} {suffix}");
+            }
+        }
+        let cookie = format!("{}={admin}", admin_accounts::SESSION_COOKIE);
+        for (path, body) in [
+            ("/definitions", r#"{"name":"x","metrics":[],"api_key":"secret"}"#),
+            (
+                "/definitions",
+                r#"{"name":"x","filters":{"url":"https://example.com"},"metrics":[]}"#,
+            ),
+            ("/runs", r#"{"definition_id":"../escape"}"#),
+        ] {
+            let (status, _) = console_call(
+                &state,
+                "POST",
+                &format!("{base}{path}"),
+                &[("cookie", &cookie), ("content-type", "application/json")],
+                [203, 0, 113, 9],
+                body,
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn evaluations_obey_deployment_conversation_withholding() {
+        let state = withholding_state(true).await;
+        let session = settled_account(&state, "root@corp", "admin");
+        let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
+        for path in ["", "/definitions", "/runs", "/runs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
+            let (status, _) = console_call(
+                &state,
+                "GET",
+                &format!("/api/agents/visible/evaluations{path}"),
+                &[("cookie", &cookie)],
+                [203, 0, 113, 9],
+                "",
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[tokio::test]
     async fn pet_routes_enforce_scopes_project_and_operator_provenance() {
         let state = state();
         settled_account(&state, "root@corp", "admin");

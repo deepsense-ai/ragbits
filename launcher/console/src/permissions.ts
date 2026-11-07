@@ -217,3 +217,7 @@ export const VECTOR_STORE_MANAGE = 'admin:vector_store:manage'
 
 export const PETS_READ = "admin:pets:read"
 export const PETS_MANAGE = "admin:pets:manage"
+
+export const EVALUATIONS_READ = "admin:evaluations:read"
+export const EVALUATIONS_MANAGE = "admin:evaluations:manage"
+export const EVALUATIONS_RUN = "admin:evaluations:run"

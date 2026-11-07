@@ -27,6 +27,7 @@ members = [
     "rb2-bugreports",
     "rb2-connections",
     "rb2-db",
+    "rb2-evaluations",
     "rb2-feedback",
     "rb2-files",
     "rb2-memory",
@@ -3694,6 +3695,7 @@ dependencies = [
     { name = "rb2-bugreports" },
     { name = "rb2-connections" },
     { name = "rb2-db" },
+    { name = "rb2-evaluations" },
     { name = "rb2-feedback" },
     { name = "rb2-files" },
     { name = "rb2-memory" },
@@ -3750,6 +3752,7 @@ requires-dist = [
     { name = "rb2-bugreports", editable = "extensions/rb2-bugreports" },
     { name = "rb2-connections", editable = "extensions/rb2-connections" },
     { name = "rb2-db", editable = "core/rb2-db" },
+    { name = "rb2-evaluations", editable = "extensions/rb2-evaluations" },
     { name = "rb2-feedback", editable = "extensions/rb2-feedback" },
     { name = "rb2-files", editable = "extensions/rb2-files" },
     { name = "rb2-memory", editable = "extensions/rb2-memory" },
@@ -4423,6 +4426,23 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2,<4" },
 ]
 provides-extras = ["postgres"]
+
+[[package]]
+name = "rb2-evaluations"
+version = "0.1.0"
+source = { editable = "extensions/rb2-evaluations" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "pydantic", specifier = ">=2.7" },
+    { name = "rb2", editable = "core/rb2" },
+]
 
 [[package]]
 name = "rb2-feedback"

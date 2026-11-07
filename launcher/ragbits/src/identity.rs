@@ -77,6 +77,9 @@ pub enum Scope {
     /// A project's simulation runs (`/api/console/simulations`): list targets and read runs, or
     /// start and cancel them. Two scopes, because starting a run spends the project's model budget
     /// against its targets, and observing one does not.
+    EvaluationsRead,
+    EvaluationsManage,
+    EvaluationsRun,
     SimulationsRead,
     SimulationsRun,
     /// A project's runtime feature flags (`/api/console/features`, ADR 0166): list the extensions
@@ -146,6 +149,9 @@ impl Scope {
             Self::WorkflowsRun => "workflows-run",
             Self::PermissionsRead => "permissions-read",
             Self::PermissionsManage => "permissions-manage",
+            Self::EvaluationsRead => "evaluations-read",
+            Self::EvaluationsManage => "evaluations-manage",
+            Self::EvaluationsRun => "evaluations-run",
             Self::SimulationsRead => "simulations-read",
             Self::SimulationsRun => "simulations-run",
             Self::FeaturesRead => "features-read",

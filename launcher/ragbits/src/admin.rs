@@ -6379,3 +6379,221 @@ pub async fn project_pet_access(
     )
     .await
 }
+
+// --- production evaluations ---------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvaluationDefinitionBody {
+    name: String,
+    #[serde(default)]
+    filters: EvaluationFilters,
+    metrics: Vec<EvaluationMetric>,
+}
+
+#[derive(Debug, Default, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct EvaluationFilters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    annotations: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user_properties: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_messages: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_messages: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sample_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sample_seed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_conversations: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct EvaluationMetric {
+    id: String,
+    metric: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimum: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    maximum: Option<f64>,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvaluationStartBody {
+    definition_id: String,
+}
+
+pub async fn evaluations_describe(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/evaluations",
+        None,
+        Scope::EvaluationsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn evaluation_definitions(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/evaluations/definitions",
+        None,
+        Scope::EvaluationsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn evaluation_create(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<EvaluationDefinitionBody>,
+) -> Response {
+    if body.name.trim().is_empty()
+        || body.name.chars().count() > 200
+        || body.metrics.is_empty()
+        || body.metrics.len() > 20
+    {
+        return simulation_refusal("Invalid evaluation definition");
+    }
+    let Ok(body) = serde_json::to_value(body) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        "/api/console/evaluations/definitions",
+        Some(body),
+        Scope::EvaluationsManage,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn evaluation_update(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Json(body): Json<EvaluationDefinitionBody>,
+) -> Response {
+    if !is_simulation_run_id(&id) {
+        return simulation_refusal("Invalid evaluation id");
+    }
+    if body.name.trim().is_empty()
+        || body.name.chars().count() > 200
+        || body.metrics.is_empty()
+        || body.metrics.len() > 20
+    {
+        return simulation_refusal("Invalid evaluation definition");
+    }
+    let Ok(body) = serde_json::to_value(body) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &format!("/api/console/evaluations/definitions/{id}"),
+        Some(body),
+        Scope::EvaluationsManage,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn evaluation_runs(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/evaluations/runs",
+        None,
+        Scope::EvaluationsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn evaluation_start(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<EvaluationStartBody>,
+) -> Response {
+    if !is_simulation_run_id(&body.definition_id) {
+        return simulation_refusal("Invalid evaluation definition id");
+    }
+    let Ok(body) = serde_json::to_value(body) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        "/api/console/evaluations/runs",
+        Some(body),
+        Scope::EvaluationsRun,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn evaluation_status(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+) -> Response {
+    if !is_simulation_run_id(&id) {
+        return simulation_refusal("Invalid evaluation id");
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &format!("/api/console/evaluations/runs/{id}"),
+        None,
+        Scope::EvaluationsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn evaluation_cancel(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+) -> Response {
+    if !is_simulation_run_id(&id) {
+        return simulation_refusal("Invalid evaluation id");
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &format!("/api/console/evaluations/runs/{id}/cancel"),
+        None,
+        Scope::EvaluationsRun,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}

@@ -248,6 +248,7 @@ nav:
       - "Console":
           - "Expose workflows": how-to/console/expose_workflows.md
           - "Run agent simulations": how-to/console/run_agent_simulations.md
+          - "Evaluate production conversations": how-to/console/evaluate_production_conversations.md
           - "Switch a feature at runtime": how-to/console/switch_a_feature_at_runtime.md
           - "List and call your tools": how-to/console/list_and_call_tools.md
   - CLI:

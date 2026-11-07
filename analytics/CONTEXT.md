@@ -127,3 +127,20 @@ The per-model, dated price rows spend is computed from: a snapshot of LiteLLM's 
 keyed by provider and bare model name, which both analytics readers share and an application
 can override.
 _Avoid_: rates, tariff, cost table
+
+### Production evaluations
+
+**Evaluation definition**:
+A named selection of recorded production conversations and the metric checks an operator wants
+to apply to them.
+_Avoid_: simulation scenario, dataset (an application's analytics table)
+
+**Evaluation metric**:
+A versioned numeric measurement of one recorded conversation, optionally judged against inclusive
+bounds to produce a pass or fail.
+_Avoid_: fact (the analytics read model's row), classifier (which selects annotation labels)
+
+**Evaluation run**:
+One queued execution of an evaluation definition, keeping the definition it used, selection
+coverage, progress and per-conversation scores.
+_Avoid_: turn, simulation (which generates new conversation traffic)

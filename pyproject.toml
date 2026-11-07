@@ -34,6 +34,7 @@ dependencies = [
     "rb2-workflows",
     "rb2-vector-store",
     "rb2-simulations",
+    "rb2-evaluations",
     "rb2-provider-kubernetes",
     "rb2-slack",
 ]
@@ -84,6 +85,7 @@ rb2-analytics = { workspace = true }
 rb2-workflows = { workspace = true }
 rb2-vector-store = { workspace = true }
 rb2-simulations = { workspace = true }
+rb2-evaluations = { workspace = true }
 rb2-provider-kubernetes = { workspace = true }
 
 [dependency-groups]
@@ -161,6 +163,7 @@ root_packages = [
     "rb2.onboarding",
     "rb2.shares",
     "rb2.simulations",
+    "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
     "rb2.workflows",
@@ -232,6 +235,7 @@ forbidden_modules = [
     "rb2.onboarding",
     "rb2.shares",
     "rb2.simulations",
+    "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
     "rb2.workflows",
@@ -271,6 +275,7 @@ forbidden_modules = [
     "rb2.settings",
     "rb2.onboarding",
     "rb2.simulations",
+    "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
     "rb2.workflows",

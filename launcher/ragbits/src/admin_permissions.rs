@@ -33,6 +33,9 @@ pub const VECTOR_STORE_MANAGE: &str = "admin:vector_store:manage";
 pub const WORKFLOWS_READ: &str = "admin:workflows:read";
 pub const WORKFLOWS_MANAGE: &str = "admin:workflows:manage";
 pub const WORKFLOWS_RUN: &str = "admin:workflows:run";
+pub const EVALUATIONS_READ: &str = "admin:evaluations:read";
+pub const EVALUATIONS_MANAGE: &str = "admin:evaluations:manage";
+pub const EVALUATIONS_RUN: &str = "admin:evaluations:run";
 pub const SIMULATIONS_READ: &str = "admin:simulations:read";
 pub const SIMULATIONS_RUN: &str = "admin:simulations:run";
 pub const PROJECTS_READ: &str = "admin:projects:read";
@@ -99,6 +102,24 @@ pub fn is_withheld(id: &str) -> bool {
 
 /// The whole catalogue, in the order the role builder renders it.
 pub const CATALOGUE: &[PermissionInfo] = &[
+    PermissionInfo {
+        id: EVALUATIONS_READ,
+        group: "Evaluations",
+        label: "Read production evaluations",
+        help: "Read definitions and scores. Also requires conversation read access.",
+    },
+    PermissionInfo {
+        id: EVALUATIONS_MANAGE,
+        group: "Evaluations",
+        label: "Configure production evaluations",
+        help: "Save selection filters and metric checks. Also requires conversation read access.",
+    },
+    PermissionInfo {
+        id: EVALUATIONS_RUN,
+        group: "Evaluations",
+        label: "Run production evaluations",
+        help: "Queue and cancel evaluations of production conversations. Also requires conversation read access.",
+    },
     PermissionInfo {
         id: VECTOR_STORE_READ,
         group: "Vector store",

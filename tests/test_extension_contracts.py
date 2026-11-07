@@ -9,6 +9,7 @@ from rb2.db import Database
 
 # Absence of a tenant hook is recorded as a limitation, never inferred to mean full erasure.
 CONTRACTS = {
+    "evaluations": StorageContract("host operator definitions and runs; conversation-scoped scores", True, True),
     "auth": StorageContract("tenant/user identities and login sessions", False, False),
     "bugreports": StorageContract("tenant/user reports, optionally conversation-associated", True, False),
     # A tenant erase reaches its location bindings and their lifecycle evidence (ADR 0210).

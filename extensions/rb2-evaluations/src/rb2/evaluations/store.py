@@ -1,0 +1,45 @@
+"""Definitions, durable queue and conversation-scoped scores in the host record database."""
+
+from rb2.db import Database
+from rb2.ext.record import CONVERSATIONS
+
+from .model import TERMINAL
+from .selection import readable
+
+MODULE = ModuleHandle("evaluations")
+DEFINITIONS = MODULE.table("definitions", key=("id",), replicate=False)
+RUNS = MODULE.table("runs", key=("id",), replicate=False)
+RESULTS = MODULE.table("results", key=("tenant", "conversation_id", "run_id"), replicate=False)
+# Operator definitions and jobs belong to this host; replaying them on replicas would execute work twice.
+SCHEMA = Schema(version=1, tables=[table.spec for table in (DEFINITIONS, RUNS, RESULTS) if table.spec is not None])
+
+
+def erase_conversation(txn, tenant, conversation_id):
+    return {RESULTS.name: txn.delete_prefix(RESULTS, tenant, conversation_id)}
+
+
+def erase_tenant(txn, tenant):
+    return {RESULTS.name: txn.delete_prefix(RESULTS, tenant)}
+
+
+def finish(txn, run_id, status, finished_at, error=None):
+    row = txn.get(RUNS, (run_id,))
+    if row and row["status"] not in TERMINAL:
+        row.update(status=status, finished_at=finished_at, error=error)
+        txn.put(RUNS, (run_id,), row)
+    return row
+
+
+def record_result(txn, run_id, conversation, revision, scores):
+    run = txn.get(RUNS, (run_id,))
+    if run is None or run["status"] != "running":
+        return
+    key = (conversation.tenant_id, conversation.conversation_id)
+    row = txn.get(CONVERSATIONS, key)
+    # Erasure and retention win even when a metric was already awaiting an external judge.
+    if readable(row) and row.get("updated_at") == revision:
+        txn.put(RESULTS, (*key, run_id), {"source_updated_at": revision, "scores": scores})
+    else:
+        run["skipped"] += 1
+    run["processed"] += 1
+    txn.put(RUNS, (run_id,), run)
