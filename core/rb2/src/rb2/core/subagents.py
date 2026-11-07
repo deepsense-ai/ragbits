@@ -40,6 +40,7 @@ import contextlib
 import contextvars
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -72,6 +73,13 @@ _ERROR_MAX = 500
 _JSON: TypeAdapter[Any] = TypeAdapter(Any)
 
 _LIFECYCLE = frozenset({EventType.RUN_STARTED, EventType.RUN_FINISHED, EventType.RUN_ERROR})
+
+
+def _now_ms() -> int:
+    """AG-UI's own ``timestamp``: epoch milliseconds. Stamped on a sub-run's lifecycle events, so the
+    run's duration can be read back from the event log, whose rows all carry their turn's write
+    time (ADR 0251)."""
+    return time.time_ns() // 1_000_000
 
 
 # --- the driver seam ----------------------------------------------------------------------------
@@ -153,18 +161,27 @@ def _deliver_to_turn(envelope: CustomEvent) -> None:
 
 
 @contextlib.contextmanager
-def capture_subagent_events() -> Iterator[list[dict[str, Any]]]:
-    """Collect the inner events of the sub-runs started inside, unwrapped, instead of streaming them.
+def forward_subagent_events(sink: Callable[[dict[str, Any]], None]) -> Iterator[None]:
+    """Hand the inner events of the sub-runs started inside, unwrapped, to ``sink`` instead of the turn.
 
-    For running a sub-agent where there is no turn to stream to — the console. A nested sub-run's
-    events stay wrapped inside its parent's stream, exactly as a turn would carry them.
+    For running a sub-agent where there is no turn to stream to — the console. ``sink`` is called
+    synchronously, in order, from wherever the sub-run emits (a sync tool's worker thread included),
+    and must not block. A nested sub-run's events stay wrapped inside its parent's stream, exactly as
+    a turn would carry them. A task started inside inherits the forwarding.
     """
-    events: list[dict[str, Any]] = []
-    token = _deliver.set(lambda envelope: events.append(envelope.value["event"]))
+    token = _deliver.set(lambda envelope: sink(envelope.value["event"]))
     try:
-        yield events
+        yield
     finally:
         _deliver.reset(token)
+
+
+@contextlib.contextmanager
+def capture_subagent_events() -> Iterator[list[dict[str, Any]]]:
+    """Collect the inner events of the sub-runs started inside, unwrapped, instead of streaming them."""
+    events: list[dict[str, Any]] = []
+    with forward_subagent_events(events.append):
+        yield events
 
 
 # --- the declaration ----------------------------------------------------------------------------
@@ -248,8 +265,9 @@ class SubagentDeclaration:
         """The sub-agent as a bound ``ToolSpec`` any adapter renders: it answers with its output as JSON.
 
         Guarded like any tool: a failed sub-run is a tool failure the calling model is told about,
-        not a failed turn. An adapter's ``subagent_tool`` does the same and also names the delegating
-        tool call on the sub-run, which this SDK-agnostic form cannot know.
+        not a failed turn. Which call delegated is not this SDK-agnostic form's to know: the adapter
+        edge that renders it sets ``tool_call_scope`` around the handler, and the sub-run names
+        that call (ADR 0244, ADR 0253).
         """
 
         async def delegate(**arguments: Any) -> Any:
@@ -350,7 +368,7 @@ async def _run(declaration: SubagentDeclaration, value: BaseModel) -> Any:
         )
 
     emit(
-        RunStartedEvent(thread_id=thread_id, run_id=run_id, parent_run_id=parent_run_id),
+        RunStartedEvent(thread_id=thread_id, run_id=run_id, parent_run_id=parent_run_id, timestamp=_now_ms()),
         label=declaration.label,
         framework=declaration.framework,
         parentToolCallId=current_tool_call_id(),
@@ -380,7 +398,7 @@ async def _run(declaration: SubagentDeclaration, value: BaseModel) -> Any:
             )
     except Exception as exc:
         logger.warning("sub-agent %s failed", declaration.name, exc_info=exc)
-        emit(RunErrorEvent(message=_error_text(exc)))
+        emit(RunErrorEvent(message=_error_text(exc), timestamp=_now_ms()))
         raise
     finally:
         _tools._tool_call_id.reset(call_token)
@@ -394,7 +412,10 @@ async def _run(declaration: SubagentDeclaration, value: BaseModel) -> Any:
     )
     emit(
         RunFinishedEvent(
-            thread_id=thread_id, run_id=run_id, result=_JSON.dump_python(outcome.output, mode="json", fallback=repr)
+            thread_id=thread_id,
+            run_id=run_id,
+            result=_JSON.dump_python(outcome.output, mode="json", fallback=repr),
+            timestamp=_now_ms(),
         )
     )
     return outcome.output
@@ -409,5 +430,6 @@ __all__ = [
     "SubagentTask",
     "capture_subagent_events",
     "declare_subagent",
+    "forward_subagent_events",
     "driver_for",
 ]

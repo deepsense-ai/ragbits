@@ -88,6 +88,14 @@ workflows, its configuration, and the launcher's own users and roles — served 
 gated by the administrator. It presents the one configured project (ADR 0130).
 _Avoid_: admin panel, dashboard (Analytics' word for a layout), admin UI, fleet view
 
+**Console relay**:
+The launcher's call into the project on the console's behalf: a fixed project route, a signed token
+for one scope, the operator stamped into the body where the route takes one. **Collected** by
+default — the project's answer is read whole and passed on (`relay_raw`); **streamed** for a
+sub-agent run — passed on frame by frame for at most its limit, ending with an `interrupted` frame
+when the launcher cuts it (`relay_stream`, ADR 0252).
+_Avoid_: proxy (that one forwards the browser's own request untouched), passthrough, tunnel
+
 **Triage status**:
 Where a filed report stands with the team — `new`, `accepted`, `in-progress`, `done` or `declined`.
 The launcher's own record beside its copy of the report

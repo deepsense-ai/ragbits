@@ -38,7 +38,7 @@ from rb2.ext.record import AGUI_EVENTS, CONVERSATIONS, LLM_CALLS, TURNS
 from ._bridge import decode_fact
 from .conversations import ConversationFact, label_column
 from .facts import Fact
-from .turns import SpendFact, SubagentFact, TurnFact
+from .turns import SpendFact, SubagentFact, SubagentRunFact, TurnFact
 
 SCAN_CHUNK_SIZE = 256
 
@@ -53,7 +53,7 @@ class ScanStats:
     scanned_conversations: int = 0
     #: Conversation rows retained for the response.
     returned_conversations: int = 0
-    #: Rows retained across conversations, turns, annotations, subagents and spend.
+    #: Rows retained across conversations, turns, annotations, subagents, sub-agent runs and spend.
     returned_rows: int = 0
     annotated_conversations: int = 0
     annotation_facts: int = 0
@@ -90,6 +90,8 @@ class ScanResult:
     turns: list[TurnFact] = field(default_factory=list)
     annotations: list[Fact] = field(default_factory=list)
     subagents: list[SubagentFact] = field(default_factory=list)
+    #: One row per declared sub-agent run, with its outcome and duration (ADR 0251).
+    subagent_runs: list[SubagentRunFact] = field(default_factory=list)
     spend: list[SpendFact] = field(default_factory=list)
     #: Every dimension seen anywhere in this scan, sorted. The conversation table's column set —
     #: passed to :meth:`ConversationFact.as_row` so every row carries every column.
@@ -141,6 +143,7 @@ def scan(
         turns=[decode_fact(TurnFact, row) for row in payload["turns"]],
         annotations=[decode_fact(Fact, row) for row in payload["annotations"]],
         subagents=[decode_fact(SubagentFact, row) for row in payload["subagents"]],
+        subagent_runs=[decode_fact(SubagentRunFact, row) for row in payload["subagent_runs"]],
         spend=[decode_fact(SpendFact, row) for row in payload["spend"]],
         dimensions=tuple(payload["dimensions"]),
         summary=payload["summary"],

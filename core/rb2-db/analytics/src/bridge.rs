@@ -47,17 +47,20 @@ pub fn calculate(operation: &str, data: Value) -> Result<Value> {
         "total_tokens" => json!(total_tokens(&data)),
         "labels" => json!(labels_with_roles(&data)),
         "turns" => {
+            let event_rows = rows(&data, "event_rows")?;
             let (turns, subagents, spend) = turn_facts(
                 &rows(&data, "turn_rows")?,
                 &rows(&data, "call_rows")?,
-                &rows(&data, "event_rows")?,
+                &event_rows,
                 &mut || Ok(false),
             )?;
+            let runs = subagent_runs(&event_rows, &turns, &mut || Ok(false))?;
             let tenant = string(&data, "tenant_id").unwrap_or("");
             let conversation = string(&data, "conversation_id").unwrap_or("");
             let agent = string(&data, "agent").unwrap_or("");
             json!({"turns": turns.iter().map(|turn| turn.row(tenant, conversation, agent)).collect::<Vec<_>>(),
                 "subagents": subagents.iter().map(|sub| sub.row(tenant, conversation, agent)).collect::<Vec<_>>(),
+                "subagent_runs": runs.iter().map(|run| run.row(tenant, conversation, agent)).collect::<Vec<_>>(),
                 "spend": spend.iter().map(|group| group.row(tenant, conversation, agent)).collect::<Vec<_>>()})
         }
         "conversation" => {

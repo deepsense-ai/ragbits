@@ -25,6 +25,9 @@ concurrent call shares, so each run is a shallow copy that keeps no history.
 from __future__ import annotations
 
 import copy
+import dataclasses
+import functools
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -140,10 +143,19 @@ def subagent_tool(subagent: SubagentDeclaration) -> Tool:
     its structured output as JSON. A sub-run that fails is a failed tool call the model is told
     about, not a failed turn.
 
-    v1 hands a tool its arguments (and an ``AgentRunContext``), never the id of the call it answers,
-    so the sub-run names no delegating call (``parentToolCallId`` is ``null``).
+    The sub-run names the call that delegated to it (``parentToolCallId``): v1 hands that call's id
+    only to its PRE_TOOL step, and ``to_tool`` picks it up from there (``tool_calls``, ADR 0253).
     """
-    return to_tool(subagent.tool_spec())
+    spec = subagent.tool_spec()
+    handler = spec.handler
+
+    @functools.wraps(handler)
+    async def answer(**arguments: Any) -> Any:
+        # v1 puts `str(result)` in the model's tool message: a dict would reach it as a Python repr.
+        result = await handler(**arguments)
+        return result if isinstance(result, str) else json.dumps(result)
+
+    return to_tool(dataclasses.replace(spec, handler=answer))
 
 
 __all__ = ["RagbitsSubagentDriver", "subagent_driver", "subagent_tool"]

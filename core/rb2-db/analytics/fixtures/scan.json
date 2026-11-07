@@ -734,6 +734,7 @@
             "at": "2026-08-01T12:00:00+00:00"
           }
         ],
+        "subagent_runs": [],
         "spend": [
           {
             "tenant_id": "a",
@@ -962,6 +963,7 @@
         "turns": [],
         "annotations": [],
         "subagents": [],
+        "subagent_runs": [],
         "spend": []
       },
       "pulse": {
@@ -1321,6 +1323,7 @@
             "at": "2026-08-01T12:00:00+00:00"
           }
         ],
+        "subagent_runs": [],
         "spend": [
           {
             "tenant_id": "a",

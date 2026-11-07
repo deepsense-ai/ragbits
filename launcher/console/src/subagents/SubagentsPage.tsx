@@ -4,13 +4,14 @@
  * Listing needs `subagents.read` for the project; running needs `subagents.run`. A run drives the
  * sub-agent for real, as the operator: it spends the project's model budget and reaches the tools the
  * sub-agent calls. The input is typed in a form drawn from the sub-agent's input schema, or as JSON
- * for shapes a form draws poorly; the project validates it again either way. A finished run shows the
- * structured output and the run's trace — its AG-UI events folded and drawn by the same
- * `ConversationView` the chat and the conversation page use, so a nested sub-agent shows as it does
- * there.
+ * for shapes a form draws poorly; the project validates it again either way. The run streams
+ * (ADR 0252): its trace — its AG-UI events folded and drawn by the same `ConversationView` the chat
+ * and the conversation page use, so a nested sub-agent shows as it does there — fills in while it
+ * runs, and the structured output follows when it ends. Stop, leaving the page or picking another
+ * sub-agent cancels the run.
  */
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { foldLog, replayEntries } from '@ragbits/agui'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { foldLog, replayEntries, type AguiEvent } from '@ragbits/agui'
 import { AguiProvider, ConversationView } from '@ragbits/agui-react'
 
 import { I } from '../console/Icons'
@@ -25,7 +26,8 @@ import {
   subagentApi,
   subagentTitle,
   type ConsoleSubagent,
-  type SubagentRunResult,
+  type SubagentOutcome,
+  type SubagentStreamEnd,
 } from './api'
 import './subagents.css'
 
@@ -48,6 +50,10 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const takesInput = (subagent: ConsoleSubagent): boolean =>
   Object.keys((subagent.input_schema.properties as Record<string, unknown> | undefined) ?? {}).length > 0
 
+/** A run that ended without its outcome, in a sentence. */
+const endedWithout = (end: Exclude<SubagentStreamEnd, { kind: 'outcome' }>): string =>
+  end.kind === 'interrupted' ? end.detail : "The run's stream ended before its result came."
+
 export function SubagentsPage({ project, permissions }: { project: string; permissions?: Permissions }) {
   const read = allows(permissions, SUBAGENTS_READ)
   const run = allows(permissions, SUBAGENTS_RUN)
@@ -60,8 +66,20 @@ export function SubagentsPage({ project, permissions }: { project: string; permi
   const [input, setInput] = useState<Record<string, unknown>>({})
   const [json, setJson] = useState('{}')
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<SubagentRunResult | null>(null)
+  /** The streamed run's events so far; `null` before the first run. */
+  const [events, setEvents] = useState<AguiEvent[] | null>(null)
+  const [outcome, setOutcome] = useState<SubagentOutcome | null>(null)
+  /** Why the run ended without an outcome: stopped, interrupted by the launcher, or cut short. */
+  const [ended, setEnded] = useState('')
   const [runError, setRunError] = useState('')
+  /** The run on screen. Stop aborts it and says so; leaving it (another sub-agent, another page) discards it too. */
+  const running = useRef<AbortController | null>(null)
+  const stop = () => running.current?.abort()
+  const discard = useCallback(() => {
+    running.current?.abort()
+    running.current = null
+  }, [])
+  useEffect(() => discard, [discard])
 
   const load = useCallback(async () => {
     setLoadError('')
@@ -82,13 +100,17 @@ export function SubagentsPage({ project, permissions }: { project: string; permi
 
   const subagent = subagents?.find((candidate) => candidate.name === selected) ?? null
   const shown = useMemo(() => filterSubagents(subagents ?? [], query), [subagents, query])
-  const trace = useMemo(() => (result ? foldLog(replayEntries([{ events: result.events }])).items : []), [result])
+  const trace = useMemo(() => (events ? foldLog(replayEntries([{ events }])).items : []), [events])
 
   const select = (name: string) => {
+    discard()
+    setBusy(false)
     setSelected(name)
     setInput({})
     setJson('{}')
-    setResult(null)
+    setEvents(null)
+    setOutcome(null)
+    setEnded('')
     setRunError('')
   }
   const switchMode = (next: Mode) => {
@@ -107,15 +129,39 @@ export function SubagentsPage({ project, permissions }: { project: string; permi
     if (!subagent || !run) return
     const payload = mode === 'json' ? parseInput(json) : input
     if (typeof payload === 'string') return setRunError(payload)
+    discard()
+    const controller = new AbortController()
+    running.current = controller
+    const shown = () => running.current === controller
     setRunError('')
     setBusy(true)
-    setResult(null)
+    setEvents([])
+    setOutcome(null)
+    setEnded('')
     try {
-      setResult(await api.run(subagent.name, payload))
+      const end = await api.stream(
+        subagent.name,
+        payload,
+        (arrived) => {
+          if (shown()) setEvents((current) => [...(current ?? []), ...arrived])
+        },
+        controller.signal,
+      )
+      if (!shown()) return
+      if (end.kind === 'outcome') setOutcome(end.outcome)
+      else setEnded(controller.signal.aborted ? 'Stopped. The run was cancelled.' : endedWithout(end))
     } catch (cause) {
-      setRunError(cause instanceof Error ? cause.message : String(cause))
+      if (!shown()) return
+      if (controller.signal.aborted) setEnded('Stopped. The run was cancelled.')
+      else {
+        setEvents(null)
+        setRunError(cause instanceof Error ? cause.message : String(cause))
+      }
     } finally {
-      setBusy(false)
+      if (shown()) {
+        running.current = null
+        setBusy(false)
+      }
     }
   }
 
@@ -261,6 +307,11 @@ export function SubagentsPage({ project, permissions }: { project: string; permi
               )}
               <div className="editorActions">
                 {!run && <span className="toolNote">Running needs the subagents.run permission.</span>}
+                {run && busy && (
+                  <button type="button" className="btn" onClick={stop}>
+                    Stop
+                  </button>
+                )}
                 {run && (
                   <button type="submit" form={FORM_ID} className="btn primary" disabled={busy}>
                     <I name="play" size={14} /> {busy ? 'Running…' : 'Run'}
@@ -268,32 +319,43 @@ export function SubagentsPage({ project, permissions }: { project: string; permi
                 )}
               </div>
             </section>
-            {result && (
+            {(busy || outcome || ended) && (
               <section className="panel" aria-live="polite" aria-label="Result">
                 <div className="panelHead">
                   <div>
                     <h2>Result</h2>
-                    <p>{result.duration_ms} ms</p>
+                    {outcome && <p>{outcome.duration_ms} ms</p>}
                   </div>
-                  <span className={`pill ${result.ok ? 'ok' : 'bad'}`}>{result.ok ? 'Succeeded' : 'Failed'}</span>
+                  {outcome ? (
+                    <span className={`pill ${outcome.ok ? 'ok' : 'bad'}`}>{outcome.ok ? 'Succeeded' : 'Failed'}</span>
+                  ) : (
+                    <span className={`pill ${busy ? '' : 'bad'}`}>{busy ? 'Running' : 'Ended'}</span>
+                  )}
                 </div>
-                {result.ok ? (
-                  <Output value={result.output} />
+                {outcome ? (
+                  outcome.ok ? (
+                    <Output value={outcome.output} />
+                  ) : (
+                    <p className="error">
+                      <b>{outcome.error.type}</b>
+                      {outcome.error.message ? `: ${outcome.error.message}` : ''}
+                    </p>
+                  )
+                ) : busy ? (
+                  <p className="toolNote">Running — the trace below fills in as the sub-agent works.</p>
                 ) : (
-                  <p className="error">
-                    <b>{result.error.type}</b>
-                    {result.error.message ? `: ${result.error.message}` : ''}
-                  </p>
+                  <p className="error">{ended}</p>
                 )}
               </section>
             )}
-            {result && (
+            {events && (
               <section className="panel" aria-label="Run trace">
                 <div className="panelHead">
                   <div>
                     <h2>Trace</h2>
                     <p>
-                      {result.events.length} event{result.events.length === 1 ? '' : 's'}
+                      {events.length} event{events.length === 1 ? '' : 's'}
+                      {busy ? ' so far' : ''}
                     </p>
                   </div>
                 </div>
@@ -304,7 +366,7 @@ export function SubagentsPage({ project, permissions }: { project: string; permi
                     </AguiProvider>
                   </div>
                 ) : (
-                  <p className="toolNote">The run left nothing to show.</p>
+                  <p className="toolNote">{busy ? 'Waiting for the first event…' : 'The run left nothing to show.'}</p>
                 )}
               </section>
             )}

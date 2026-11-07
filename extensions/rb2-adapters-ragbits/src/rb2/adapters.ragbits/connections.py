@@ -12,9 +12,17 @@ whose signature ragbits could not introspect still gets a correct schema.
 
 from __future__ import annotations
 
+from typing import Any
+
 from ragbits.agents.tool import Tool
 from rb2.core.capability import Placement, current_capabilities
-from rb2.core.tools import ToolSpec
+from rb2.core.tools import ToolSpec, tool_call_scope
+
+from .tool_calls import install, take
+
+# Installed with the edge that reads it: every v1 tool ragbits renders comes from `to_tool` below,
+# and `to_tool` takes the id the wrapped PRE_TOOL step records (ADR 0253).
+install()
 
 
 def build_tools() -> list[Tool]:
@@ -57,5 +65,15 @@ def build_context(placement: Placement | None = None) -> str:
 
 
 def to_tool(spec: ToolSpec) -> Tool:
-    """Render an application or capability spec without re-deriving its contract."""
-    return Tool(name=spec.name, description=spec.description, parameters=spec.parameters, on_tool_call=spec.handler)
+    """Render an application or capability spec without re-deriving its contract.
+
+    The handler runs under the id of the call v1 hands it (``tool_call_scope``, ADR 0253), so a
+    sub-agent it starts names the call that delegated to it.
+    """
+    name, handler = spec.name, spec.handler
+
+    async def on_tool_call(**arguments: Any) -> Any:
+        with tool_call_scope(take(name)):
+            return await handler(**arguments)
+
+    return Tool(name=name, description=spec.description, parameters=spec.parameters, on_tool_call=on_tool_call)

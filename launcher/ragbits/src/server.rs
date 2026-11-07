@@ -810,6 +810,12 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             post(admin::project_subagent_run.layer(need(perm::SUBAGENTS_RUN)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::SUBAGENT_RUN_BODY_LIMIT)),
         )
+        // The same run, streamed as it happens (ADR 0252).
+        .route(
+            "/api/agents/{name}/subagents/{subagent}/stream",
+            post(admin::project_subagent_stream.layer(need(perm::SUBAGENTS_RUN)))
+                .layer(axum::extract::DefaultBodyLimit::max(admin::SUBAGENT_RUN_BODY_LIMIT)),
+        )
         // The channels a project added, as each describes itself (ADR 0181).
         .route(
             "/api/agents/{name}/channels",

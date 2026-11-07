@@ -1311,6 +1311,34 @@ pub(crate) async fn relay_raw(
     timeout: std::time::Duration,
 ) -> Result<Relayed, Box<Response>> {
     use http_body_util::BodyExt;
+    let (request, instance) = relay_request(state, target, method, path, body, scope).await?;
+    let response = match tokio::time::timeout(timeout, state.client.request(request)).await {
+        Ok(Ok(response)) => response,
+        _ => {
+            return Err(relay_error(
+                StatusCode::BAD_GATEWAY,
+                "the project's endpoint did not answer\n",
+            ))
+        }
+    };
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = match response.into_body().collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return Err(relay_error(StatusCode::BAD_GATEWAY, "invalid project response\n")),
+    };
+    Ok(Relayed { status, bytes, instance, headers })
+}
+
+/// The signed request for one relayed call, and the id of the instance it is addressed to.
+async fn relay_request(
+    state: &AppState,
+    target: RelayTarget<'_>,
+    method: Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+    scope: Scope,
+) -> Result<(hyper::Request<axum::body::Body>, String), Box<Response>> {
     let RelayTarget { project: name, instance } = target;
     let Some(record) = state.config.read().await.record(name).cloned() else {
         return Err(relay_error(StatusCode::NOT_FOUND, "unknown project\n"));
@@ -1360,22 +1388,164 @@ pub(crate) async fn relay_raw(
             "cannot build project request\n",
         ));
     };
-    let response = match tokio::time::timeout(timeout, state.client.request(request)).await {
+    Ok((request, instance.id))
+}
+
+/// A relayed call whose answer is an SSE stream (ADR 0252): passed through frame by frame as the
+/// project writes it, never collected.
+///
+/// `answer` bounds the wait for the project's response head. A refusal — any answer that is not a
+/// `2xx` `text/event-stream` — is collected and relayed with its status, as [`relay_raw`] would.
+/// A stream is relayed for at most `limit`; one the launcher ends there, or that breaks off, gets a
+/// last `{"interrupted": {...}}` frame of the launcher's own, so the console can say why the run's
+/// result never came. Dropping the response — the operator went away — drops the upstream request,
+/// and the project cancels the run (ADR 0013's disconnect, one hop further). The body is pulled
+/// only as fast as the console reads it, so a slow reader holds the project's writes back rather
+/// than filling the launcher's memory.
+pub(crate) async fn relay_stream(
+    state: &AppState,
+    target: RelayTarget<'_>,
+    path: &str,
+    body: serde_json::Value,
+    scope: Scope,
+    answer: std::time::Duration,
+    limit: std::time::Duration,
+) -> Response {
+    use http_body_util::BodyExt;
+    let (request, instance) =
+        match relay_request(state, target, Method::POST, path, Some(body), scope).await {
+            Ok(prepared) => prepared,
+            Err(response) => return no_store(*response),
+        };
+    let response = match tokio::time::timeout(answer, state.client.request(request)).await {
         Ok(Ok(response)) => response,
         _ => {
-            return Err(relay_error(
-                StatusCode::BAD_GATEWAY,
-                "the project's endpoint did not answer\n",
-            ))
+            return no_store(
+                (StatusCode::BAD_GATEWAY, "the project's endpoint did not answer\n")
+                    .into_response(),
+            )
         }
     };
     let status = response.status();
-    let headers = response.headers().clone();
-    let bytes = match response.into_body().collect().await {
-        Ok(body) => body.to_bytes(),
-        Err(_) => return Err(relay_error(StatusCode::BAD_GATEWAY, "invalid project response\n")),
+    let streams = status.is_success()
+        && response
+            .headers()
+            .get(hyper::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream"));
+    if !streams {
+        let bytes = match tokio::time::timeout(answer, response.into_body().collect()).await {
+            Ok(Ok(body)) => body.to_bytes(),
+            _ => {
+                return no_store(
+                    (StatusCode::BAD_GATEWAY, "invalid project response\n").into_response(),
+                )
+            }
+        };
+        return no_store(
+            (
+                status,
+                [
+                    ("content-type", "application/json"),
+                    (crate::brand::INSTANCE_HEADER, instance.as_str()),
+                ],
+                bytes,
+            )
+                .into_response(),
+        );
+    }
+    let relayed = RelayedStream {
+        upstream: response.into_body(),
+        deadline: Box::pin(tokio::time::sleep(limit)),
+        limit,
+        ended: false,
     };
-    Ok(Relayed { status, bytes, instance: instance.id, headers })
+    no_store(
+        (
+            StatusCode::OK,
+            [
+                ("content-type", "text/event-stream"),
+                // No proxy in front of the launcher may hold frames back to batch them.
+                ("x-accel-buffering", "no"),
+                (crate::brand::INSTANCE_HEADER, instance.as_str()),
+            ],
+            axum::body::Body::new(relayed),
+        )
+            .into_response(),
+    )
+}
+
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(hyper::header::CACHE_CONTROL, hyper::header::HeaderValue::from_static("no-store"));
+    response
+}
+
+/// The project's SSE body, passed through until it ends, breaks off or outlives its limit.
+struct RelayedStream {
+    upstream: hyper::body::Incoming,
+    deadline: std::pin::Pin<Box<tokio::time::Sleep>>,
+    limit: std::time::Duration,
+    ended: bool,
+}
+
+impl RelayedStream {
+    /// The launcher's own last frame: why the stream stopped before the project ended it. It opens
+    /// with a blank line, so it is a frame of its own even after a frame the project left half-written.
+    fn interrupted(reason: &str, detail: String) -> hyper::body::Frame<axum::body::Bytes> {
+        let frame = serde_json::json!({"interrupted": {"reason": reason, "detail": detail}});
+        hyper::body::Frame::data(axum::body::Bytes::from(format!("\n\ndata: {frame}\n\n")))
+    }
+}
+
+impl hyper::body::Body for RelayedStream {
+    type Data = axum::body::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        use std::task::Poll;
+        let this = self.get_mut();
+        if this.ended {
+            return Poll::Ready(None);
+        }
+        // The deadline first: an upstream that never pauses must not outrun it.
+        if std::future::Future::poll(this.deadline.as_mut(), cx).is_ready() {
+            this.ended = true;
+            return Poll::Ready(Some(Ok(Self::interrupted(
+                "deadline",
+                format!(
+                    "The launcher relays a run for at most {} s; it stopped relaying this one, and \
+                     the project cancelled it.",
+                    this.limit.as_secs()
+                ),
+            ))));
+        }
+        loop {
+            match std::pin::Pin::new(&mut this.upstream).poll_frame(cx) {
+                Poll::Ready(Some(Ok(frame))) => match frame.into_data() {
+                    Ok(data) => return Poll::Ready(Some(Ok(hyper::body::Frame::data(data)))),
+                    Err(_) => continue, // trailers carry nothing the console reads
+                },
+                Poll::Ready(Some(Err(_))) => {
+                    this.ended = true;
+                    return Poll::Ready(Some(Ok(Self::interrupted(
+                        "broken",
+                        "The project's stream broke off before the run's result.".into(),
+                    ))));
+                }
+                Poll::Ready(None) => {
+                    this.ended = true;
+                    return Poll::Ready(None);
+                }
+                Poll::Pending => break,
+            }
+        }
+        Poll::Pending
+    }
 }
 
 /// The project's launcher-only feature config (ADR 0173): core's, served whatever channels the
@@ -5112,6 +5282,13 @@ const SUBAGENTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15
 /// A run drives the sub-agent's model and tools to its structured output, so it may take a while.
 const SUBAGENT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// A streamed run (ADR 0252) answers its head as soon as its input is validated.
+const SUBAGENT_STREAM_ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The longest a streamed run is relayed. The operator watches it the whole time and can stop it;
+/// past this the launcher ends the stream with an `interrupted` frame and the project cancels the run.
+pub const SUBAGENT_STREAM_LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
+
 /// The largest run body the console may send; the project bounds the same body again.
 pub const SUBAGENT_RUN_BODY_LIMIT: usize = 256 * 1024;
 
@@ -5161,6 +5338,30 @@ pub async fn project_subagent_run(
         Some(subagent_run_body(&principal, body)),
         Scope::SubagentsRun,
         SUBAGENT_RUN_TIMEOUT,
+    )
+    .await
+}
+
+/// Run one sub-agent and stream its run as it happens (ADR 0252): the same input, scope and stamped
+/// operator as [`project_subagent_run`], answered as the project's SSE frames — one per inner event,
+/// then the result — instead of one body at the end.
+pub async fn project_subagent_stream(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, subagent)): Path<(String, String)>,
+    Json(body): Json<SubagentRunBody>,
+) -> Response {
+    if !is_tool_name(&subagent) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    relay_stream(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        &format!("/api/console/subagents/{subagent}/stream"),
+        subagent_run_body(&principal, body),
+        Scope::SubagentsRun,
+        SUBAGENT_STREAM_ANSWER,
+        SUBAGENT_STREAM_LIMIT,
     )
     .await
 }
@@ -6031,6 +6232,258 @@ mod dataset_disconnect_tests {
             matches!(disconnected, Ok(Some(true))),
             "caller disconnect did not close dataset upstream"
         );
+    }
+}
+
+#[cfg(test)]
+mod subagent_stream_tests {
+    //! The streamed sub-agent run (ADR 0252) over real sockets: a fake project writes SSE frames on
+    //! its own schedule, and the console end reads what the relay passes on, and when.
+    use axum::{extract::Extension, extract::State, routing::post, Router};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::sync::{mpsc, oneshot};
+
+    const EVENT: &str = "data: {\"event\":{\"type\":\"TEXT_MESSAGE_CONTENT\",\"messageId\":\"m1\",\"delta\":\"hi\"}}\n\n";
+    const RESULT: &str = "data: {\"result\":{\"name\":\"writer\",\"ok\":true,\"output\":\"hi\",\"duration_ms\":3}}\n\n";
+
+    fn chunk(text: &str) -> Vec<u8> {
+        format!("{:x}\r\n{text}\r\n", text.len()).into_bytes()
+    }
+
+    /// A fake project: `/stream` answers one event, waits for `release`, then answers its result;
+    /// `/refused/stream` answers 422. `closed` hears whether a stream's caller hung up on it.
+    struct Project {
+        port: u16,
+        release: Option<oneshot::Sender<()>>,
+        closed: mpsc::Receiver<bool>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    async fn project() -> Project {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let release_rx = std::sync::Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+        let (closed_tx, closed) = mpsc::channel(1);
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let release = release_rx.clone();
+                let closed = closed_tx.clone();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 4096];
+                    while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+                        let n = stream.read(&mut buffer).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buffer[..n]);
+                    }
+                    let request = String::from_utf8_lossy(&request).to_string();
+                    if request.contains("/refused/stream") {
+                        let body = r#"{"detail":[{"loc":["task"],"msg":"Field required"}]}"#;
+                        let head = format!(
+                            "HTTP/1.1 422 Unprocessable Entity\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all((head + body).as_bytes()).await;
+                    } else if request.contains("/stream") {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n")
+                            .await;
+                        let _ = stream.write_all(&chunk(EVENT)).await;
+                        let gate = release.lock().await.take();
+                        let hung_up = async {
+                            loop {
+                                if stream.read(&mut buffer).await.unwrap_or(0) == 0 {
+                                    break;
+                                }
+                            }
+                        };
+                        tokio::select! {
+                            _ = async { if let Some(gate) = gate { let _ = gate.await; } else { std::future::pending::<()>().await } } => {
+                                let _ = stream.write_all(&chunk(RESULT)).await;
+                                let _ = stream.write_all(b"0\r\n\r\n").await;
+                            }
+                            _ = tokio::time::timeout(Duration::from_secs(5), hung_up) => {
+                                let _ = closed.send(true).await;
+                            }
+                        }
+                    } else {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
+                            .await;
+                    }
+                });
+            }
+        });
+        Project { port, release: Some(release_tx), closed, task }
+    }
+
+    /// A relay in front of `project`, its handler `route` mounted at `/{name}/{subagent}`.
+    async fn relay(
+        project: &Project,
+        route: axum::routing::MethodRouter<crate::server::AppState>,
+    ) -> (
+        std::net::SocketAddr,
+        tokio::task::JoinHandle<()>,
+        crate::server::AppState,
+        crate::config::ProjectRecord,
+    ) {
+        let state = crate::admin_auth::test_state();
+        let record: crate::config::ProjectRecord = serde_json::from_value(serde_json::json!({
+            "port": project.port, "path": ".", "framework": "pydantic_ai", "autostart": false
+        }))
+        .unwrap();
+        if let crate::provider::Provider::Local(local) = state.provider.as_ref() {
+            for instance in crate::routing::instances("shop", &record) {
+                local.attach_test_process(&instance.id).await;
+            }
+        }
+        state.config.write().await.set_project("shop", record.clone());
+        let principal = crate::admin_auth::AdminPrincipal {
+            subject: "operator@example.test".into(),
+            display_name: "Operator".into(),
+            role: "admin".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        };
+        let app = Router::new()
+            .route("/{name}/{subagent}", route)
+            .layer(Extension(principal))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (address, task, state, record)
+    }
+
+    async fn call(address: std::net::SocketAddr, path: &str) -> tokio::net::TcpStream {
+        let mut caller = tokio::net::TcpStream::connect(address).await.unwrap();
+        let body = r#"{"input":{"task":"hi"}}"#;
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        caller.write_all(request.as_bytes()).await.unwrap();
+        caller
+    }
+
+    /// Read into `seen` until `needle` appears; `false` when the stream ends or stalls first.
+    async fn read_until(
+        caller: &mut tokio::net::TcpStream,
+        seen: &mut String,
+        needle: &str,
+    ) -> bool {
+        let mut buffer = [0u8; 4096];
+        while !seen.contains(needle) {
+            match tokio::time::timeout(Duration::from_secs(3), caller.read(&mut buffer)).await {
+                Ok(Ok(n)) if n > 0 => seen.push_str(&String::from_utf8_lossy(&buffer[..n])),
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    #[tokio::test]
+    async fn a_streamed_run_reaches_the_console_while_it_runs() {
+        let mut project = project().await;
+        let (address, relay, state, record) =
+            relay(&project, post(super::project_subagent_stream)).await;
+        let mut caller = call(address, "/shop/writer").await;
+        let mut seen = String::new();
+
+        let early = read_until(&mut caller, &mut seen, "TEXT_MESSAGE_CONTENT").await;
+        let before_result = seen.clone();
+        project.release.take().unwrap().send(()).unwrap();
+        let late = read_until(&mut caller, &mut seen, "\"result\"").await;
+
+        relay.abort();
+        project.task.abort();
+        state.provider.stop("shop", &record).await.unwrap();
+        assert!(early, "the run's first event never arrived: {seen}");
+        assert!(!before_result.contains("\"result\""), "the result came with the first event");
+        let head = before_result.to_lowercase();
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("content-type: text/event-stream"), "{head}");
+        assert!(head.contains("cache-control: no-store"), "{head}");
+        assert!(late, "the run's result never arrived: {seen}");
+        assert!(!seen.contains("interrupted"), "{seen}");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_relayed_with_its_status() {
+        let project = project().await;
+        let (address, relay, state, record) =
+            relay(&project, post(super::project_subagent_stream)).await;
+        let mut caller = call(address, "/shop/refused").await;
+        let mut seen = String::new();
+
+        let answered = read_until(&mut caller, &mut seen, "Field required").await;
+
+        relay.abort();
+        project.task.abort();
+        state.provider.stop("shop", &record).await.unwrap();
+        assert!(answered, "{seen}");
+        let head = seen.to_lowercase();
+        assert!(head.starts_with("http/1.1 422"), "{head}");
+        assert!(head.contains("content-type: application/json"), "{head}");
+        assert!(head.contains("cache-control: no-store"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_leaves_closes_the_project_stream() {
+        let mut project = project().await;
+        let (address, relay, state, record) =
+            relay(&project, post(super::project_subagent_stream)).await;
+        let mut caller = call(address, "/shop/writer").await;
+        let mut seen = String::new();
+
+        let started = read_until(&mut caller, &mut seen, "TEXT_MESSAGE_CONTENT").await;
+        drop(caller);
+        let closed = tokio::time::timeout(Duration::from_secs(3), project.closed.recv()).await;
+
+        relay.abort();
+        project.task.abort();
+        state.provider.stop("shop", &record).await.unwrap();
+        assert!(started, "{seen}");
+        assert!(matches!(closed, Ok(Some(true))), "the project's stream outlived its caller");
+    }
+
+    #[tokio::test]
+    async fn a_run_past_its_limit_ends_with_an_interrupted_frame() {
+        let mut project = project().await;
+        let limited = post(
+            |State(state): State<crate::server::AppState>,
+             axum::extract::Path((name, subagent)): axum::extract::Path<(String, String)>| async move {
+                super::relay_stream(
+                    &state,
+                    super::RelayTarget { project: &name, instance: None },
+                    &format!("/api/console/subagents/{subagent}/stream"),
+                    serde_json::json!({"input": {}}),
+                    crate::identity::Scope::SubagentsRun,
+                    Duration::from_secs(5),
+                    Duration::from_millis(300),
+                )
+                .await
+            },
+        );
+        let (address, relay, state, record) = relay(&project, limited).await;
+        let mut caller = call(address, "/shop/writer").await;
+        let mut seen = String::new();
+
+        let interrupted = read_until(&mut caller, &mut seen, "\"reason\":\"deadline\"").await;
+        let closed = tokio::time::timeout(Duration::from_secs(3), project.closed.recv()).await;
+
+        relay.abort();
+        project.task.abort();
+        state.provider.stop("shop", &record).await.unwrap();
+        assert!(interrupted, "{seen}");
+        assert!(seen.contains("TEXT_MESSAGE_CONTENT"), "{seen}");
+        assert!(seen.contains("\n\ndata: {\"interrupted\""), "{seen}");
+        assert!(matches!(closed, Ok(Some(true))), "the project's stream outlived the deadline");
     }
 }
 

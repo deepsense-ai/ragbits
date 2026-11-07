@@ -51,8 +51,9 @@ _Avoid_: primary/secondary (the code says `main`/`additional`), permission, user
 
 **Fact**:
 One row of the read model at one of its grains — a **conversation fact** (tokens, spend, latency,
-turns, each dimension's main label), a **turn fact** (messages, duration, usage, cost) or a
-**subagent fact**; every measure on a row is additive at that grain and nowhere else.
+turns, each dimension's main label), a **turn fact** (messages, duration, usage, cost), a
+**subagent fact** or a **sub-agent run fact**; every measure on a row is additive at that grain and
+nowhere else.
 _Avoid_: metric, record, event
 
 **Subagent fact**:
@@ -62,6 +63,14 @@ declared *sub-agent run*'s start, nested runs included (ADR 0246); `subagent` is
 see, else the declared name. Says that a sub-agent worked in the turn, not how many times or how it
 ended.
 _Avoid_: subagent run (that is the core's one execution), delegation
+
+**Sub-agent run fact**:
+One row per declared *sub-agent run* (Conversation's word), nested runs included at their `depth`:
+`{run_id, subagent, depth, outcome, failed, cancelled, duration_ms, started_at, at}`. `subagent` is
+spelled as on the subagent fact; `outcome` is `completed`, `failed` or `cancelled` (the turn ended
+first); `duration_ms` comes from the run's own lifecycle timestamps and is `null` without them
+(ADR 0251). The grain failure rate and latency per sub-agent are read at.
+_Avoid_: subagent fact (the per-turn one, which carries no outcome), run (bare), invocation
 
 **Scan**:
 One full, index-free read of an agent's database across every tenant that produces the fact

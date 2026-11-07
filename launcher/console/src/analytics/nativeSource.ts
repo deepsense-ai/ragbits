@@ -4,20 +4,21 @@
  *
  * Its table names — `conversations`, `turns`, `annotations`, `subagents`, `spend` — are the ones every
  * saved layout already holds, and its panel ids are unchanged, so existing layouts restore exactly.
- * `spend` is newer than the rest: a host that predates it serves no such table, and its panel stays
- * dormant rather than failing the load.
+ * `spend` and `subagent_runs` are newer than the rest: a host that predates one serves no such table,
+ * and its panels stay dormant rather than failing the load.
  */
 import { analyticsPath } from '../launcherAnalytics'
 import { assertCurrentAnalyticsPayload } from './dashboardState'
 import type { AnalyticsSource, ColumnType, LoadedTable, PanelSpec, SourceLoad } from './sources'
 
-export type NativeTable = 'conversations' | 'turns' | 'annotations' | 'subagents' | 'spend'
+export type NativeTable = 'conversations' | 'turns' | 'annotations' | 'subagents' | 'subagent_runs' | 'spend'
 
 export const NATIVE_TABLE_TITLES: Record<NativeTable, string> = {
     conversations: 'Conversations',
     turns: 'Conversation turns',
     annotations: 'Annotations',
     subagents: 'Subagent activity',
+    subagent_runs: 'Sub-agent runs',
     spend: 'Spend by purpose',
 }
 
@@ -51,6 +52,9 @@ export interface FactsPayload {
     turns: Record<string, unknown>[]
     annotations: Record<string, unknown>[]
     subagents: Record<string, unknown>[]
+    /** One row per declared sub-agent run, with its outcome and duration (ADR 0251). Absent from a
+     *  host that predates the table. */
+    subagent_runs?: Record<string, unknown>[]
     /** Absent from a host that predates the table. */
     spend?: Record<string, unknown>[]
 }
@@ -153,6 +157,21 @@ export const NATIVE_SCHEMAS: Record<NativeTable, Record<string, ColumnType>> = {
         turn_index: 'integer',
         agent: 'string',
         subagent: 'string',
+        at: 'datetime',
+    },
+    subagent_runs: {
+        tenant_id: 'string',
+        conversation_id: 'string',
+        turn_index: 'integer',
+        agent: 'string',
+        run_id: 'string',
+        subagent: 'string',
+        depth: 'integer',
+        outcome: 'string',
+        failed: 'integer',
+        cancelled: 'integer',
+        duration_ms: 'integer',
+        started_at: 'datetime',
         at: 'datetime',
     },
     spend: {
@@ -293,6 +312,31 @@ export function nativePanels(payload: FactsPayload): PanelSpec[] {
                 // Sub-agent facts are already unique per (tenant, conversation, turn, sub-agent).
                 aggregates: { turn_index: 'count' },
                 plugin: 'Datagrid',
+            },
+        },
+        {
+            id: 'subagent-run-health',
+            title: 'sub-agent runs — failure rate and latency',
+            table: 'subagent_runs',
+            config: {
+                group_by: ['agent', 'subagent'],
+                columns: ['run_id', 'failed', 'cancelled', 'duration_ms'],
+                // One row per run: the row count is runs, and the mean of a 0/1 column is its rate.
+                // An unfinished or undated run has no duration and stays out of the mean.
+                aggregates: { run_id: 'count', failed: 'avg', cancelled: 'avg', duration_ms: 'avg' },
+                plugin: 'Datagrid',
+            },
+        },
+        {
+            id: 'subagent-run-outcomes',
+            title: 'sub-agent runs by outcome',
+            table: 'subagent_runs',
+            config: {
+                group_by: ['subagent'],
+                split_by: ['outcome'],
+                columns: ['run_id'],
+                aggregates: { run_id: 'count' },
+                plugin: 'Y Bar',
             },
         },
         {

@@ -31,6 +31,7 @@ from rb2.core.artifacts import (
     set_artifact_sink,
 )
 from rb2.core.events import last_user_message, usage_by_model_from_calls, usage_event
+from rb2.core.tools import ToolSpec
 
 # Shared with the history runner on purpose: per-(turn, model) usage normalisation must not fork.
 from rb2.history.runners._common import CLAUDE_SYSTEM_PROMPT
@@ -102,15 +103,33 @@ async def _stream_prompt(content: list[dict[str, Any]]) -> AsyncIterable[dict[st
 
 @dataclass
 class ClaudeAgentAdapter:
+    """Serves a Claude agent: ``query()`` per turn, resumed from the conversation's session.
+
+    ``tools`` are tools the application hands its agent itself, as ``ToolSpec``s — a declared
+    sub-agent's ``tool_spec()``, so the agent can delegate to it (ADR 0250). They ride the same
+    in-process MCP server as the turn's capability tools.
+    """
+
     model: str
     system_prompt: str = CLAUDE_SYSTEM_PROMPT
     allowed_tools: list[str] = field(default_factory=list)
     max_turns: int = 8
     permission_mode: str = "bypassPermissions"
+    tools: list[ToolSpec] = field(default_factory=list)
     sdk = "claude_agent"
     # The SDK writes its own transcript: the app hands it a database-backed SessionStore per run
     # (ctx.session_store) and materializes no memory journal for it.
     memory_policy = MemoryPolicy.SELF_MANAGED
+
+    def __post_init__(self) -> None:
+        for tool in self.tools:
+            if not isinstance(tool, ToolSpec):
+                hint = "; pass a sub-agent as its .tool_spec()" if hasattr(tool, "tool_spec") else ""
+                raise TypeError(f"ClaudeAgentAdapter.tools takes ToolSpecs, not {type(tool).__name__}{hint}")
+        names = [tool.name for tool in self.tools]
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        if duplicates:
+            raise ValueError(f"ClaudeAgentAdapter.tools has two tools named {', '.join(duplicates)}")
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -144,10 +163,10 @@ class ClaudeAgentAdapter:
         if ctx.session_id:
             options_kwargs["resume"] = ctx.session_id
 
-        # Capability tools: Claude's only Python-tool mechanism is an in-process MCP server, so
-        # (unlike Pydantic/OpenAI, whose agent function attaches tools itself) wrap this turn's
-        # resolved set here. No tools => no server, and the turn runs exactly as before.
-        server, allowed = build_tools(ctx.capabilities)
+        # The application's tools and the capability tools: Claude's only Python-tool mechanism is
+        # an in-process MCP server, so (unlike Pydantic/OpenAI, whose agent carries its own tools)
+        # wrap them here, per turn. No tools => no server, and the turn runs exactly as before.
+        server, allowed = build_tools(ctx.capabilities, self.tools)
         if server is not None:
             # Same constant the allow-list names are built from — see connected_tools.SERVER_NAME.
             options_kwargs["mcp_servers"] = {SERVER_NAME: server}

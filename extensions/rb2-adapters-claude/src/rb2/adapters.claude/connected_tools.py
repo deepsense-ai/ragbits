@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
 from rb2.core.capability import Capability, Placement, current_capabilities
@@ -102,16 +103,25 @@ def wire_name(claude_tool_name: str) -> str:
     return claude_tool_name
 
 
-def build_tools(capability: Capability | None = None) -> tuple[McpSdkServerConfig | None, list[str]]:
-    """One in-process MCP server for every tool in this turn's capability set.
+def build_tools(
+    capability: Capability | None = None, tools: Sequence[ToolSpec] = ()
+) -> tuple[McpSdkServerConfig | None, list[str]]:
+    """One in-process MCP server for the application's ``tools`` and every tool in this turn's capability set.
 
     Returns ``(server, allowed_tool_names)`` — or ``(None, [])`` when the turn has no tools, so the
     adapter can skip wiring ``mcp_servers`` entirely. Catalog-free: with no argument it reads the
     ambient ``rb2.current_capabilities()``; the class adapter passes ``ctx.capabilities``
     explicitly. Built per turn so each tool closes over that turn's state; construction is just
     in-process object assembly (no process, no startup), so the per-turn cost is negligible.
+
+    ``tools`` are the ones the application hands its agent itself — a sub-agent's ``tool_spec()``
+    (ADR 0250). They come first; a capability tool with the same name is refused, not shadowed.
     """
-    specs = (capability if capability is not None else current_capabilities()).tools
+    specs = [*tools, *(capability if capability is not None else current_capabilities()).tools]
+    names = [spec.name for spec in specs]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"two tools of this Claude turn share a name: {', '.join(duplicates)}")
     sdk_tools: list[SdkMcpTool] = []
     allowed: list[str] = []
     for spec in specs:
@@ -120,7 +130,7 @@ def build_tools(capability: Capability | None = None) -> tuple[McpSdkServerConfi
         allowed.append(allowed_name)
     if not sdk_tools:
         return None, []
-    logger.info("Attaching %d capability tool(s) to the Claude turn: %s", len(allowed), allowed)
+    logger.info("Attaching %d tool(s) to the Claude turn: %s", len(allowed), allowed)
     return create_sdk_mcp_server(name=SERVER_NAME, version="1.0.0", tools=sdk_tools), allowed
 
 

@@ -1,6 +1,6 @@
 # rb2-analytics
 
-Project analytics as a serve extension: five flat fact tables over records core already writes,
+Project analytics as a serve extension: six flat fact tables over records core already writes,
 one HTTP route, and a drag-and-drop pivot dashboard the launcher serves. **Per project** — a scan covers
 a project's whole database, every agent it registers included.
 
@@ -21,6 +21,7 @@ python -m rb2.analytics --db /tmp/analytics.redb seed --conversations 400 --days
 | `turns` | one row per turn | messages, duration, reported usage, billable usage and cost (every call of the turn, product calls included); `provider`/`model` from the agent's own calls only |
 | `annotations` | one row per `(conversation, dimension, label, role)` | multi-label detail, the sticky `seen` history, and the drift between them |
 | `subagents` | one row per `(conversation, turn, sub-agent)` | sub-agent activity without multiplying turn usage |
+| `subagent_runs` | one row per declared sub-agent run, nested runs included | its `outcome` (`completed`, `failed`, `cancelled`), `failed`/`cancelled` as 0/1, `duration_ms` from the run's own lifecycle timestamps, `depth` |
 | `spend` | one row per `(conversation, turn, purpose)` | billed calls, tokens and cost split by what each model call was for — `answer` for the agent's own run, `compaction`, or a product-defined purpose such as `title` |
 
 Spend lives at its natural additive grains: once per turn, split once per `(turn, purpose)`, and
@@ -83,7 +84,7 @@ patterns pay for their own index tables, and none exists yet.
 
 So the scan merge-reads the keyspaces in bounded chunks. A 10-second deadline and client
 disconnect are checked between chunks and rows; `limit` (default 10 000) caps total rows retained
-across the five response tables. Only whole conversations are retained, so their detail remains
+across the six response tables. Only whole conversations are retained, so their detail remains
 complete, while the streaming summary continues over the project. A stopped scan reports its reason
 and `summary.complete: false`; a capped payload reports `truncated: true` in the panel header.
 
@@ -128,7 +129,7 @@ may not. (The launcher's own API still calls its entries "agents".)
 mise run analytics:dashboard    # seed, build, serve, and print the URL
 ```
 
-The default ten panels — spend by purpose among them — are only a starting point. GridStack makes them movable and resizable; a
+The default twelve panels — spend by purpose and sub-agent failure rate and latency among them — are only a starting point. GridStack makes them movable and resizable; a
 panel can be removed, and `add panel` creates a fresh Perspective datagrid from any fact table.
 `save as default` stores the list, geometry and viewer configs per project in browser `localStorage`;
 `reset` returns to the shipped layout. None of this adds a backend write path.

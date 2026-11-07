@@ -56,24 +56,36 @@ def scan_pages(page, cancelled, *, options: dict) -> dict:
 SUBAGENT_EVENT = "ragbits.subagent"
 
 
-def _subagent_start(envelope: Any) -> dict | None:
-    """A sub-agent envelope cut to the run start it carries, at any depth; every other one to None.
+#: A sub-run's lifecycle: the start names it (ADR 0246); the start and its end time it and say how it
+#: ended (ADR 0251). Every other event of the run stays on this side of the seam.
+_LIFECYCLE = ("RUN_STARTED", "RUN_FINISHED", "RUN_ERROR")
 
-    The inner events — text, tool arguments, the input and the structured output — never cross the
-    seam: the calculation reads the start's ``label``/``name`` and nothing else (ADR 0246).
+
+def _subagent_lifecycle(envelope: Any) -> dict | None:
+    """A sub-agent envelope cut to the lifecycle event it carries, at any depth; every other one to None.
+
+    What crosses is the run's id, the start's ``label``/``name``, the event type and its own
+    ``timestamp`` — never the input, the text, tool arguments, the structured ``result`` or an
+    error's ``message`` (ADR 0246, ADR 0251).
     """
     depth = 0
     while isinstance(envelope, dict) and isinstance(inner := envelope.get("event"), dict):
-        if inner.get("type") == "RUN_STARTED":
-            start: dict = {
-                "label": envelope.get("label"),
-                "name": envelope.get("name"),
-                "event": {"type": "RUN_STARTED"},
-            }
+        kind = inner.get("type")
+        if kind in _LIFECYCLE:
+            event: dict = {"type": kind}
+            stamp = inner.get("timestamp")
+            if isinstance(stamp, int) and not isinstance(stamp, bool):
+                event["timestamp"] = stamp
+            run_id = envelope.get("runId")
+            cut: dict = {"runId": run_id if isinstance(run_id, str) else None, "event": event}
+            if kind == "RUN_STARTED":
+                for field in ("label", "name"):
+                    text = envelope.get(field)
+                    cut[field] = text if isinstance(text, str) else None
             for _ in range(depth):
-                start = {"event": {"type": "CUSTOM", "name": SUBAGENT_EVENT, "value": start}}
-            return start
-        if inner.get("type") != "CUSTOM" or inner.get("name") != SUBAGENT_EVENT:
+                cut = {"event": {"type": "CUSTOM", "name": SUBAGENT_EVENT, "value": cut}}
+            return cut
+        if kind != "CUSTOM" or inner.get("name") != SUBAGENT_EVENT:
             return None
         envelope = inner.get("value")
         depth += 1
@@ -129,7 +141,8 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
     if table == "agui_events" and isinstance(event, dict):
         # The fact counts only the start marker, custom-event name, or subagent labels: a SUBAGENTS
         # card's rows, a tool display that names the call it runs under (ADR 0174), or a declared
-        # sub-agent's run start, nested ones included (ADR 0246).
+        # sub-agent's run start, nested ones included (ADR 0246) — and, for the per-run grain, that
+        # run's end and the lifecycle events' own times (ADR 0251).
         projected = {}
         if row.get("event_type") == "CUSTOM":
             projected = {"name": event.get("name")}
@@ -138,7 +151,7 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
             if event.get("name") == "ragbits.tool_display" and parent:
                 projected["value"] = {"label": value.get("label"), "parentToolCallId": parent}
             elif event.get("name") == SUBAGENT_EVENT:
-                envelope = _subagent_start(value)
+                envelope = _subagent_lifecycle(value)
                 if envelope is not None:
                     projected["value"] = envelope
         elif row.get("event_type") == "ACTIVITY_SNAPSHOT":

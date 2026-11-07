@@ -58,7 +58,7 @@ logger = logging.getLogger("serve")
 #: Fact rows returned when the caller names no limit.
 DEFAULT_LIMIT = 10_000
 
-#: The most any one request may ask for across all five returned tables.
+#: The most any one request may ask for across all six returned tables.
 MAX_LIMIT = 100_000
 
 #: Wall-clock bound on the scan. redb has no ``statement_timeout``, and the constitution requires a
@@ -102,7 +102,10 @@ def _payload(result: ScanResult, agents: list[str], limit: int) -> dict[str, Any
         # One row per (conversation, dimension, label, role): multi-label, sticky history and drift.
         # Carries no money — see :mod:`.conversations` for why that would triple-count.
         "annotations": [fact.as_row() for fact in result.annotations],
+        # One row per sub-agent active in a turn: that it worked, not how often or how it ended.
         "subagents": [fact.as_row() for fact in result.subagents],
+        # One row per declared sub-agent run: its outcome and duration (ADR 0251).
+        "subagent_runs": [fact.as_row() for fact in result.subagent_runs],
         # One row per (conversation, turn, purpose): model spend split by what each call was for.
         "spend": [fact.as_row() for fact in result.spend],
     }

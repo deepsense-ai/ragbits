@@ -159,6 +159,13 @@ export function AnalyticsGuide({ open, onClose }: { open: boolean; onClose: () =
                         One row per sub-agent invoked in a turn, unique per conversation, turn and sub-agent.
                         Count rows to see which sub-agents do the work.
                     </Term>
+                    <Term name="Sub-agent runs">
+                        One row per run of a declared sub-agent, nested runs included (<code>depth</code> 1 and
+                        deeper). <code>outcome</code> is <code>completed</code>, <code>failed</code> or{' '}
+                        <code>cancelled</code> — the turn ended with the run still going. Average{' '}
+                        <code>failed</code> for a failure rate and <code>duration_ms</code> for latency; a
+                        cancelled run, or one recorded before runs were timed, has no duration.
+                    </Term>
                     <Term name="Spend by purpose">
                         One row per turn and call purpose: the model calls a turn made, split by what each was
                         for. <code>answer</code> is the agent's own run; <code>compaction</code>, a title or a

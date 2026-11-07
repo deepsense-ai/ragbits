@@ -400,7 +400,7 @@ def _validate(dataset: Dataset) -> None:
     if len(dataset.legacy_tables) > 16 or any(
         not isinstance(key, str)
         or not NAME.fullmatch(key)
-        or key in {"conversations", "turns", "annotations", "subagents", "spend"}
+        or key in {"conversations", "turns", "annotations", "subagents", "subagent_runs", "spend"}
         for key in dataset.legacy_tables
     ):
         raise _fail(ident, "legacy_tables must contain at most 16 simple table keys")

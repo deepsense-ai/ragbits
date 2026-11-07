@@ -12,9 +12,14 @@ from .adapter import ClaudeAgentAdapter
 from .connected_tools import build_context, build_tools
 from .mapper import ClaudeAguiMapper
 from .subagents import ClaudeSubagent, ClaudeSubagentDriver, subagent_driver, subagent_tool
+from .tool_calls import install as _link_tool_calls
 
 if TYPE_CHECKING:
     from rb2.core.registration import AgentRegistration
+
+# An in-process MCP tool handler runs under the id of the tool call it answers (ADR 0253), so a
+# sub-agent it starts names the call that delegated to it.
+_link_tool_calls()
 
 
 def build_adapter(registration: AgentRegistration):

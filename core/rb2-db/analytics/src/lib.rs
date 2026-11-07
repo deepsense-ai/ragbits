@@ -8,7 +8,9 @@ use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 mod bridge;
+mod runs;
 pub use bridge::calculate;
+use runs::{subagent_runs, SubagentRun};
 
 /// Storage adapters supply bounded pages in key order, scoped to their own snapshot.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1070,6 +1072,8 @@ pub struct ScanResult {
     turn_points: Vec<TurnPoint>,
     annotations: Vec<Value>,
     subagents: Vec<Value>,
+    /// One row per declared sub-agent run, with its outcome and duration (ADR 0251).
+    subagent_runs: Vec<Value>,
     spend: Vec<Value>,
     dimensions: Vec<String>,
     agents: Vec<String>,
@@ -1134,6 +1138,11 @@ pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
         if control.stopped()? {
             break;
         }
+        let runs: Vec<SubagentRun> =
+            subagent_runs(&event_rows, &turn_facts, &mut || control.stopped())?;
+        if control.stopped()? {
+            break;
+        }
         let mut times: BTreeMap<i64, DateTime<FixedOffset>> = BTreeMap::new();
         for turn in &turn_rows {
             if let Some(at) = datetime(&turn.value, "created_at") {
@@ -1158,7 +1167,7 @@ pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
         annotated += i64::from(!annotations.is_empty());
 
         let conversation_rows =
-            1 + turn_facts.len() + annotations.len() + subagents.len() + spend.len();
+            1 + turn_facts.len() + annotations.len() + subagents.len() + runs.len() + spend.len();
         let keep = retaining && returned_rows + conversation_rows <= limit;
         if retaining && !keep {
             retaining = false;
@@ -1181,6 +1190,7 @@ pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
                 }),
             );
             result.subagents.extend(subagents.iter().map(|sub| sub.row(&key.0, &key.1, agent)));
+            result.subagent_runs.extend(runs.iter().map(|run| run.row(&key.0, &key.1, agent)));
             result.spend.extend(spend.iter().map(|group| group.row(&key.0, &key.1, agent)));
             result.conversations.push((conversation_row, main_labels));
             returned_conversations += 1;
@@ -1253,6 +1263,7 @@ pub fn facts_payload(result: &ScanResult, limit: usize) -> Value {
         "turns": result.turns,
         "annotations": result.annotations,
         "subagents": result.subagents,
+        "subagent_runs": result.subagent_runs,
         "spend": result.spend,
     })
 }
@@ -1529,6 +1540,7 @@ impl ScanResult {
             turn_points: Vec::new(),
             annotations: Vec::new(),
             subagents: Vec::new(),
+            subagent_runs: Vec::new(),
             spend: Vec::new(),
             dimensions: Vec::new(),
             agents: Vec::new(),

@@ -135,8 +135,10 @@ One execution of a sub-agent inside a turn: a full AG-UI run, `RUN_STARTED` (nam
 as `parentRunId`) to `RUN_FINISHED` with the structured output as `result`, each event wrapped in a
 `ragbits.subagent` envelope that names the run, the sub-agent and, on its start, the input and the
 delegating tool call. Folded into a *sub-agent item* that holds the run's own conversation. Its
-model calls bill the turn as `purpose="subagent"`.
-_Avoid_: nested turn (it records nothing of its own), sub-turn, child run
+model calls bill the turn as `purpose="subagent"`. A **console run** is one an operator starts from
+the console, outside any turn: its events stream to the console unwrapped, then its result
+(ADR 0252), and it bills nothing.
+_Avoid_: nested turn (it records nothing of its own), sub-turn, child run; test run (for a console run)
 
 **Sub-agent driver**:
 An adapter's way to run its SDK's agent as a sub-agent: its events as AG-UI, then the structured

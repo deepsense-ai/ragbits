@@ -30,3 +30,7 @@ reference was frozen. Its expected rows were reviewed by hand against the `llm_c
 carries a `purpose`, so every group is `answer` — and because spend rows count toward the retained-row
 limit, `returned_rows` and the `limit: 10` case's retention moved with them: that case now keeps only
 the first conversation, so the second one's turns also leave the pulse.
+
+The `subagent_runs` table (one row per declared sub-agent run, ADR 0251) was added the same way. No
+input row carries a `ragbits.subagent` envelope, so every case expects it empty and no other number
+moved; its rules are tested beside the fold, in `../src/runs/tests.rs`.

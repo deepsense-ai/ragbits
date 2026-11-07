@@ -1,5 +1,7 @@
 use super::*;
 
+mod subagent_runs;
+
 fn scan_of(conversations: Vec<Value>, turns: Vec<Value>) -> ScanResult {
     ScanResult {
         conversations: conversations.into_iter().map(|c| (c, BTreeMap::new())).collect(),
@@ -7,6 +9,7 @@ fn scan_of(conversations: Vec<Value>, turns: Vec<Value>) -> ScanResult {
         turn_points: Vec::new(),
         annotations: Vec::new(),
         subagents: Vec::new(),
+        subagent_runs: Vec::new(),
         spend: Vec::new(),
         dimensions: Vec::new(),
         agents: Vec::new(),
