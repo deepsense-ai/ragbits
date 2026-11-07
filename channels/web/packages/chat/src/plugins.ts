@@ -10,7 +10,8 @@
  * the deploy-time build (`ragbits-ui build`) compiles exactly those into the
  * bundle — so the names here are generated wiring, not a hand-kept registry.
  * A host can additionally register its own (`registerChatPlugin`) or pass
- * implementations to `<ChatWidget plugins>` to enable them unconditionally.
+ * implementations to `<ChatWidget plugins>` to enable them unconditionally, or while the
+ * feature a plugin names in `feature` is on (ADR 0248).
  */
 import type { ComponentType } from 'react'
 import type {
@@ -273,6 +274,12 @@ export interface ChatPlugin {
     /** Shell side: mounted inside the widget root while the plugin is active; portals into
      *  `ctx.slots` for placed UI, or renders overlays (modals) directly. */
     Ui?: ComponentType<{ ctx: ChatPluginUiContext }>
+    /**
+     * The extension id this plugin follows: it is active only while `ui.plugins` lists that id
+     * (ADR 0248). For a host plugin that replaces an extension's UI (`name` and `feature` both its
+     * id) or depends on one; a host plugin without it is always on.
+     */
+    feature?: string
 }
 
 const REGISTRY = new Map<string, ChatPlugin>()
@@ -287,13 +294,17 @@ export function registerChatPlugin(plugin: ChatPlugin): void {
  * The plugins in force for the server's `ui.plugins` list. Unknown names keep
  * the visible fallback and warn once — the boot-time manifest check server-side
  * makes this a should-never-happen, not a supported path. Host `extra` plugins
- * are always on and win name collisions.
+ * are always on unless they name a `feature` the list leaves out, and an active
+ * one wins a name collision; one that is off displaces nothing.
  */
 export function activeChatPlugins(
     names: readonly string[],
     extra: ChatPlugin[] = []
 ): ChatPlugin[] {
+    const followed = (plugin: ChatPlugin) => plugin.feature === undefined || names.includes(plugin.feature)
+    const hosted = extra.filter(followed)
     const extraNames = new Set(extra.map((plugin) => plugin.name))
+    const hostedNames = new Set(hosted.map((plugin) => plugin.name))
     const named = names
         .map((name) => {
             const plugin = REGISTRY.get(name)
@@ -311,8 +322,8 @@ export function activeChatPlugins(
             return plugin
         })
         .filter((plugin): plugin is ChatPlugin => plugin !== undefined)
-        .filter((plugin) => !extraNames.has(plugin.name))
-    return [...named, ...extra]
+        .filter((plugin) => followed(plugin) && !hostedNames.has(plugin.name))
+    return [...named, ...hosted]
 }
 
 /** The fold half: fresh EventPlugins for a new store. */

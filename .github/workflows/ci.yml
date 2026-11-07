@@ -91,6 +91,7 @@ jobs:
           --cov=extensions/rb2-adapters-claude/src
           --cov=extensions/rb2-adapters-openai/src
           --cov=extensions/rb2-adapters-pydantic/src
+          --cov=extensions/rb2-adapters-pi/src
           --cov=extensions/rb2-analytics/src
           --cov=extensions/rb2-bugreports/src
           --cov=extensions/rb2-connections/src

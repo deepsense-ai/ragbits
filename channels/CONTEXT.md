@@ -231,9 +231,10 @@ can fix it (ADR 0208). Never a Slack admin, never a person's connections, never 
 _Avoid_: error message, Slack admin (a Slack channel manager cannot turn the bot on)
 
 **Task card**:
-A tool call's or a subagent's progress as Slack's own `task_update` in the reply's chunk stream —
-its label and status only, details only for a personal audience, arguments and results never
-(ADR 0201).
+A tool call's, a subagent's or a sub-agent run's progress as Slack's own `task_update` in the reply's
+chunk stream — its label and status only, details only for a personal audience, arguments and results
+never (ADR 0201). A sub-agent run takes over the card of the call that delegated to it, and in a
+person's own DM ends with one line of its output or its error (ADR 0247).
 _Avoid_: tool message, status line (the fallback without chunks), plan
 
 **Long answer**:
@@ -328,6 +329,13 @@ _Avoid_: header button, header action (the code name), toolbar item
 A control in the composer bar that shapes the next run — attach, send / stop, the slash menu; in
 time effort, a planning mode, the model (ADR 0142). Its value travels with the send.
 _Avoid_: composer button, run option, setting (what applies to every conversation)
+
+**Sub-agent tray**:
+The strip directly above the composer listing the latest turn's sub-agent runs with their status,
+live while they run and kept after the turn until the next one replaces it; a chip opens the
+*sub-agent panel*, which follows one run — its text, tool calls, input and structured output — and
+steps into a nested one (ADR 0244). Built into the widget, not a plugin's `composerAbove` notice.
+_Avoid_: agent bar, task tray, subagent card (that is the fold's status board)
 
 **Library build**:
 The `dist/` a web-channel package or a web surface ships for a host outside `ragbits-ui build`: ESM

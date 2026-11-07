@@ -14,7 +14,14 @@ import { petStage } from "./moments/stage";
 import { CollectionPanel } from "./CollectionPanel";
 import { readCollection, type Collection } from "./api";
 
-function PetsUi({ ctx, entry }: { ctx: ChatPluginUiContext; entry: boolean }) {
+/** `features.pets.workspace_entry`: on unless the server says false (ADR 0248). */
+export function workspaceEntry(featureConfig: unknown): boolean {
+  return (featureConfig as { workspace_entry?: unknown } | null | undefined)?.workspace_entry !== false;
+}
+
+function PetsUi({ ctx, entry: given }: { ctx: ChatPluginUiContext; entry: boolean | undefined }) {
+  // The host's own argument wins; otherwise the server's option decides.
+  const entry = given ?? workspaceEntry(ctx.featureConfig);
   const [collection, setCollection] = useState<Collection | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -107,9 +114,10 @@ function PetsUi({ ctx, entry }: { ctx: ChatPluginUiContext; entry: boolean }) {
 }
 /**
  * The pets plugin. `entry: false` leaves out the workspace's Pets entry and its dialog, for a host
- * that offers the collection in its own settings (with `PetPicker`); the pets still visit.
+ * that offers the collection in its own settings (with `PetPicker`); the pets still visit. Without
+ * `entry` the server's `workspace_entry` option decides (`ragbits_pets.extension`, ADR 0248).
  */
-export function petsPlugin({ entry = true }: { entry?: boolean } = {}): ChatPlugin {
+export function petsPlugin({ entry }: { entry?: boolean } = {}): ChatPlugin {
   return { name: "pets", Ui: ({ ctx }) => <PetsUi ctx={ctx} entry={entry} /> };
 }
 export default petsPlugin();

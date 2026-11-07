@@ -33,6 +33,11 @@ import { CONNECTION_REQUIRED_EVENT, CONNECTIONS_PANEL_ID, ConnectionRequiredCard
 const OPEN_PARAM = 'open'
 const CONNECTIONS_PARAM_VALUE = 'connections'
 
+/** `features.connections.workspace_entry`: on unless the server says false. */
+export function workspaceEntry(featureConfig: unknown): boolean {
+    return (featureConfig as { workspace_entry?: unknown } | null | undefined)?.workspace_entry !== false
+}
+
 function ConnectionsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const client = useMemo(
         () => new ConnectionsClient({ baseUrl: ctx.apiUrl, headers: ctx.authHeaders }),
@@ -42,9 +47,12 @@ function ConnectionsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     // While a consent popup is up the panel must stay: Escape or the backdrop would unmount the
     // list and with it the listener the popup reports back to.
     const [connecting, setConnecting] = useState(false)
-    // Offered only in the full variant (the popup OAuth flow needs the cookie session) and only
-    // when the server actually declares connections — an installed-but-empty catalog stays silent.
-    const offered = ctx.variant === 'full' && ctx.uiConfig.connections.length > 0
+    // Offered only in the full variant (the popup OAuth flow needs the cookie session), only
+    // when the server actually declares connections — an installed-but-empty catalog stays silent —
+    // and only while the application has not turned the entry off to offer the list itself (ADR
+    // 0248): then the panel, its open request and `?open=connections` are the application's too.
+    const offered =
+        ctx.variant === 'full' && ctx.uiConfig.connections.length > 0 && workspaceEntry(ctx.featureConfig)
     useOpenRequest(ctx.shell, offered ? CONNECTIONS_PANEL_ID : null, () => setOpen(true))
     // `?open=connections` (where the Slack bot's *Connect Slack* points) opens the panel once.
     useEffect(() => {

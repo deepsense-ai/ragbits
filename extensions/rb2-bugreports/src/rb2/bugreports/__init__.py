@@ -172,6 +172,7 @@ def bugreports(
     policy: ReportPolicy | None = None,
     excerpt_delete_hint: str = DELETE_HINT,
     reports_searchable: bool = False,
+    message_action: bool = True,
 ) -> Extension:
     """The bug-reports extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
 
@@ -201,6 +202,9 @@ def bugreports(
     section. ``reports_searchable`` lets conversation search reach that section's excerpts, by title
     and by content (ADR 0183); it is off by default, since an excerpt copies turns its source still
     holds and a search would match both.
+
+    ``message_action=False`` drops *Report this answer* under each answer; the header's Report and
+    its turn selection stay (ADR 0248).
     """
     for delivery in deliveries:
         if not callable(delivery):
@@ -237,6 +241,7 @@ def bugreports(
             # client offers a selection only where this is true (ADR 0180). Every shipped delivery can
             # deliver one — `ReviewerShare` as an excerpt (ADR 0185) — so it is true whatever is configured.
             "selection": True,
+            "message_action": bool(message_action),
         }
         if any(isinstance(delivery, ReviewerShare) for delivery in options.deliveries):
             # `POST /api/bug-reports/excerpt-preview` exists only where an excerpt is shared (ADR 0185).

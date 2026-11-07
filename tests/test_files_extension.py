@@ -371,3 +371,12 @@ async def test_a_renderer_that_fails_stores_the_file_without_a_preview(db_conn, 
     principal = Principal(user_id="alice", tenant_key=tenant)
     assert await service.download(principal, stored.file_id) == (stored, b"a")
     assert await service.page(principal, stored.file_id, 1) is None
+
+
+@pytest.mark.parametrize("conversation_action", [True, False])
+def test_the_files_action_is_published_as_the_application_set_it(conversation_action):
+    assert files(conversation_action=conversation_action).config() == {
+        "enabled": True,
+        "previews": False,
+        "conversation_action": conversation_action,
+    }

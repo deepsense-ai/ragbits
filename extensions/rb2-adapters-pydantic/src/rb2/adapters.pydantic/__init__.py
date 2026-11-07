@@ -13,10 +13,12 @@ from .adapter import (
 from .connected_tools import RagbitsTools, build_context, build_tools, render_tool
 from .declarations import bind_pydantic_tool, declare_pydantic_tool
 from .recording import RecordingModel, llm_call_rows
+from .subagents import PydanticSubagentDriver, subagent_driver, subagent_tool
 
 __all__ = [
     "PydanticAgentAdapter",
     "PydanticFunctionAdapter",
+    "PydanticSubagentDriver",
     "RecordingModel",
     "RagbitsTools",
     "bind_pydantic_tool",
@@ -27,4 +29,6 @@ __all__ = [
     "llm_call_rows",
     "build_pydantic_adapter",
     "render_tool",
+    "subagent_driver",
+    "subagent_tool",
 ]

@@ -79,11 +79,17 @@ const AssetBaseUrlContext = createContext<string | undefined>(undefined)
  */
 const AssetHeadersContext = createContext<Record<string, string> | undefined>(undefined)
 const DocumentSourceContext = createContext<((source: DocumentSourceItem) => void) | undefined>(undefined)
+const SubagentContext = createContext<((runId: string) => void) | undefined>(undefined)
 
 export interface AguiProviderProps {
     renderers?: AguiRenderers
     /** Open a cited document in the host's viewer. Omit to show sources as plain labels. */
     onOpenDocumentSource?: (source: DocumentSourceItem) => void
+    /**
+     * Open a sub-agent run (by its `runId`) in the host's own view — the chat's panel. Omit and a
+     * sub-agent card opens its run in place, below the card (a read-only render, the console).
+     */
+    onOpenSubagent?: (runId: string) => void
     /** Origin for server-relative asset URLs (see `AssetBaseUrlContext`). */
     assetBaseUrl?: string
     /** Auth headers for server asset fetches (see `AssetHeadersContext`). */
@@ -92,13 +98,17 @@ export interface AguiProviderProps {
 }
 
 /** Provides renderer overrides to every ConversationView/EventCard below it. */
-export function AguiProvider({ renderers, onOpenDocumentSource, assetBaseUrl, assetHeaders, children }: AguiProviderProps) {
+export function AguiProvider({
+    renderers, onOpenDocumentSource, onOpenSubagent, assetBaseUrl, assetHeaders, children,
+}: AguiProviderProps) {
     return (
         <AssetBaseUrlContext.Provider value={assetBaseUrl}>
             <AssetHeadersContext.Provider value={assetHeaders}>
                 <AguiRenderersContext.Provider value={renderers ?? {}}>
                     <DocumentSourceContext.Provider value={onOpenDocumentSource}>
-                        {children}
+                        <SubagentContext.Provider value={onOpenSubagent}>
+                            {children}
+                        </SubagentContext.Provider>
                     </DocumentSourceContext.Provider>
                 </AguiRenderersContext.Provider>
             </AssetHeadersContext.Provider>
@@ -108,6 +118,11 @@ export function AguiProvider({ renderers, onOpenDocumentSource, assetBaseUrl, as
 
 export function useOpenDocumentSource(): ((source: DocumentSourceItem) => void) | undefined {
     return useContext(DocumentSourceContext)
+}
+
+/** The host's way to open a sub-agent run, if it has one (see `onOpenSubagent`). */
+export function useOpenSubagent(): ((runId: string) => void) | undefined {
+    return useContext(SubagentContext)
 }
 
 export function useAguiRenderers(): AguiRenderers {

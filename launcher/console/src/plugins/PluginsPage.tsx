@@ -16,7 +16,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { FEATURES_MANAGE, FEATURES_READ, allows, type Permissions } from '../permissions'
 import './plugins.css'
 
-export type Plugin = { id: string; projects: string[]; ui_enabled: boolean }
+/** One extension the project announces; `enabled` is the availability rule of ADR 0104 (present and not switched off). */
+export type Plugin = { id: string; projects: string[]; ui_enabled: boolean; enabled?: boolean }
 
 /** One flagged extension as the project's `/api/console/features` lists it. */
 export type FeatureFlag = {

@@ -144,12 +144,16 @@ def permissions(
     roles: Mapping[str, Iterable[str]] | None = None,
     role_names: Iterable[str] = (),
     tenants: Iterable[str] = (),
+    workspace_entry: bool = True,
 ) -> Extension:
-    """Return a configured scope catalog for ``app.use()``."""
-    return extension(declarations=Declarations.build(scopes, roles, role_names, tenants))
+    """Return a configured scope catalog for ``app.use()``. ``workspace_entry=False`` drops the
+    *Admin console* entry, for an application that offers its own way there (ADR 0248)."""
+    return extension(
+        declarations=Declarations.build(scopes, roles, role_names, tenants), workspace_entry=workspace_entry
+    )
 
 
-def extension(*, declarations: Declarations | None = None) -> Extension:
+def extension(*, declarations: Declarations | None = None, workspace_entry: bool = True) -> Extension:
     from .router import console_router, router
 
     hooks = _PermissionHooks()
@@ -171,7 +175,7 @@ def extension(*, declarations: Declarations | None = None) -> Extension:
         # scope a scope-aware plugin asks `/me` about. The catalog itself is not published — it
         # would tell an anonymous visitor how this deployment's access is carved up (the reasoning
         # of ADR 0074).
-        return {"enabled": True, "admin_scope": ADMIN_SCOPE}
+        return {"enabled": True, "admin_scope": ADMIN_SCOPE, "workspace_entry": bool(workspace_entry)}
 
     return Extension(
         id=EXTENSION_ID,

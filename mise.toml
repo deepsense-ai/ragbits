@@ -278,6 +278,17 @@ trap 'kill "$server_pid" 2>/dev/null' EXIT
 cd channels/web && npm run dev:chat
 """
 
+[tasks."examples:pi-travel"]
+description = "Run the Pi coding agent travel agent: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/pi_travel/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd channels/web && npm run dev:chat
+"""
+
 [tasks."examples:trip-concierge"]
 description = "Run the trip-concierge master example (every framework feature on one Pydantic AI agent): one server, API + built chat UI"
 run = """

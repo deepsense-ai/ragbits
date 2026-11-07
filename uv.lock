@@ -17,6 +17,7 @@ members = [
     "rb2",
     "rb2-adapters-claude",
     "rb2-adapters-openai",
+    "rb2-adapters-pi",
     "rb2-adapters-pydantic",
     "rb2-adapters-ragbits",
     "rb2-analytics",
@@ -3685,6 +3686,7 @@ dependencies = [
     { name = "rb2" },
     { name = "rb2-adapters-claude" },
     { name = "rb2-adapters-openai" },
+    { name = "rb2-adapters-pi" },
     { name = "rb2-adapters-pydantic" },
     { name = "rb2-adapters-ragbits" },
     { name = "rb2-analytics" },
@@ -3742,6 +3744,7 @@ requires-dist = [
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-adapters-claude", editable = "extensions/rb2-adapters-claude" },
     { name = "rb2-adapters-openai", editable = "extensions/rb2-adapters-openai" },
+    { name = "rb2-adapters-pi", editable = "extensions/rb2-adapters-pi" },
     { name = "rb2-adapters-pydantic", editable = "extensions/rb2-adapters-pydantic" },
     { name = "rb2-adapters-ragbits", editable = "extensions/rb2-adapters-ragbits" },
     { name = "rb2-analytics", editable = "extensions/rb2-analytics" },
@@ -4208,6 +4211,21 @@ requires-dist = [
     { name = "openai-agents", specifier = ">=0.17.7" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-connections", editable = "extensions/rb2-connections" },
+]
+
+[[package]]
+name = "rb2-adapters-pi"
+version = "0.1.0"
+source = { editable = "extensions/rb2-adapters-pi" }
+dependencies = [
+    { name = "ag-ui-protocol" },
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ag-ui-protocol", specifier = ">=0.1.19" },
+    { name = "rb2", editable = "core/rb2" },
 ]
 
 [[package]]

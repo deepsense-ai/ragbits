@@ -330,8 +330,6 @@ pub async fn plugins(
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
 ) -> Json<serde_json::Value> {
     let project = readable_project(&principal, state.config.read().await.project.clone());
-    let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool)> =
-        std::collections::BTreeMap::new();
     let live = match &project {
         Some(crate::config::Project { name, record })
             if state.provider.state(name, record).await
@@ -344,33 +342,51 @@ pub async fn plugins(
         }
         _ => None,
     };
+    Json(plugins_listing(live.as_ref().map(|(name, config)| (name.as_str(), config))))
+}
+
+/// The `/api/plugins` body from the project's live config, or from none when it did not answer.
+///
+/// `live` says whether the list is the project's answer at all: an empty list from a project that
+/// answered is "nothing installed", one from a stopped project is "unknown", and the console hides
+/// an extension's pages only on the first. `enabled` is the availability rule of ADR 0104 — present
+/// in `features` and not `{"enabled": false}`, which is also how a feature flag that switched it
+/// off reads (ADR 0166).
+fn plugins_listing(live: Option<(&str, &serde_json::Value)>) -> serde_json::Value {
+    // id -> (projects, ui_enabled, enabled)
+    let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool, bool)> =
+        std::collections::BTreeMap::new();
     if let Some((name, config)) = live {
         let features = config.get("features").and_then(serde_json::Value::as_object);
         let ui_plugins =
             config.get("ui").and_then(|ui| ui.get("plugins")).and_then(serde_json::Value::as_array);
         if let Some(features) = features {
-            for id in features.keys() {
-                let entry = by_id.entry(id.clone()).or_insert_with(|| (Vec::new(), false));
-                entry.0.push(name.clone());
+            for (id, payload) in features {
+                let enabled = payload.is_object()
+                    && payload.get("enabled").and_then(serde_json::Value::as_bool) != Some(false);
+                let entry = by_id.entry(id.clone()).or_insert_with(|| (Vec::new(), false, false));
+                entry.0.push(name.to_owned());
+                entry.2 = enabled;
             }
         }
         if let Some(ui_plugins) = ui_plugins {
             for id in ui_plugins.iter().filter_map(serde_json::Value::as_str) {
-                let entry = by_id.entry(id.to_owned()).or_insert_with(|| (Vec::new(), false));
+                let entry =
+                    by_id.entry(id.to_owned()).or_insert_with(|| (Vec::new(), false, false));
                 entry.1 = true;
-                if !entry.0.contains(name) {
-                    entry.0.push(name.clone());
+                if !entry.0.iter().any(|project| project == name) {
+                    entry.0.push(name.to_owned());
                 }
             }
         }
     }
     let plugins = by_id
         .into_iter()
-        .map(|(id, (projects, ui_enabled))| {
-            serde_json::json!({ "id": id, "projects": projects, "ui_enabled": ui_enabled })
+        .map(|(id, (projects, ui_enabled, enabled))| {
+            serde_json::json!({ "id": id, "projects": projects, "ui_enabled": ui_enabled, "enabled": enabled })
         })
         .collect::<Vec<_>>();
-    Json(serde_json::json!({ "plugins": plugins, "source": "live-project-config" }))
+    serde_json::json!({ "plugins": plugins, "live": live.is_some(), "source": "live-project-config" })
 }
 
 /// One agent in full: the registry record, live state, and — when the agent answers — what it
@@ -1269,6 +1285,8 @@ async fn relay_to_project(
             | Scope::VectorStoreManage
             | Scope::ToolsRead
             | Scope::ToolsRun
+            | Scope::SubagentsRead
+            | Scope::SubagentsRun
             | Scope::ChannelsRead
             | Scope::ChannelsManage
             | Scope::ChannelsConversations
@@ -5078,6 +5096,71 @@ pub async fn project_tool_call(
         Some(tool_call_body(&principal, body)),
         Scope::ToolsRun,
         TOOL_CALL_TIMEOUT,
+    )
+    .await
+}
+
+/// A project's registered sub-agents, relayed — the tools relay (ADR 0169) for sub-agents.
+///
+/// The application registers a sub-agent (`app.subagent(...)`); the console lists the
+/// registrations and runs one through the project's launcher-only `/api/console/subagents` routes.
+/// The sub-agent name rides in the path and has a tool name's grammar, `[A-Za-z0-9_-]{1,64}`, so
+/// anything else is refused here before a token is minted. The browser sends only the input; who
+/// is running it is stamped from the operator's session.
+const SUBAGENTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A run drives the sub-agent's model and tools to its structured output, so it may take a while.
+const SUBAGENT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The largest run body the console may send; the project bounds the same body again.
+pub const SUBAGENT_RUN_BODY_LIMIT: usize = 256 * 1024;
+
+/// What the console sends to run one sub-agent: its input, which the sub-agent's input type
+/// validates. No `invoked_by` — that would be a claim about who is asking, and the session answers it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubagentRunBody {
+    input: serde_json::Value,
+}
+
+/// The body relayed to the project: the operator's input, stamped with the operator.
+fn subagent_run_body(principal: &AdminPrincipal, body: SubagentRunBody) -> serde_json::Value {
+    serde_json::json!({"input": body.input, "invoked_by": principal.subject})
+}
+
+pub async fn project_subagents(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/subagents",
+        None,
+        Scope::SubagentsRead,
+        SUBAGENTS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_subagent_run(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, subagent)): Path<(String, String)>,
+    Json(body): Json<SubagentRunBody>,
+) -> Response {
+    if !is_tool_name(&subagent) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &format!("/api/console/subagents/{subagent}/run"),
+        Some(subagent_run_body(&principal, body)),
+        Scope::SubagentsRun,
+        SUBAGENT_RUN_TIMEOUT,
     )
     .await
 }

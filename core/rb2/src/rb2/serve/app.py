@@ -90,6 +90,7 @@ from .lifecycle import ApplicationLifecycle
 from .mounts import Mount, attach_mounts
 from .observability import observability_router
 from .routes import api_endpoints, route_key
+from .subagent_console import subagent_console_router
 from .welcome import welcome_router
 
 if TYPE_CHECKING:
@@ -396,6 +397,8 @@ def build_fastapi_app(
     app.include_router(feature_config_router(withhold_conversations=withheld))
     # The channels the application added, as each describes itself, for the console (ADR 0181).
     app.include_router(channel_console_router(withhold_conversations=withheld))
+    # The sub-agents the application registered, listed and run from the console (ADR 0244).
+    app.include_router(subagent_console_router(_application.subagents() if _application is not None else []))
     # The AG-UI run endpoint: the common interface every client and channel consumes, served
     # whether or not any channel was added (ADR 0168).
     app.include_router(agui_router(runtime))

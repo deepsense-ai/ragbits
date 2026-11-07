@@ -29,13 +29,20 @@ function GeneratedFileBlock({ item }: { item: CustomItem }) {
     return <GeneratedFileCard file={file} access={{ baseUrl, headers }} />
 }
 
-function parseConfig(featureConfig: unknown): { enabled: boolean } {
-    const raw = (featureConfig ?? {}) as { enabled?: unknown }
-    return { enabled: raw.enabled === true }
+/** `features.files`: on, and whether the conversation's Files action is offered (ADR 0248). */
+export function parseConfig(featureConfig: unknown): { enabled: boolean; conversationAction: boolean } {
+    const raw = (featureConfig ?? {}) as { enabled?: unknown; conversation_action?: unknown }
+    return { enabled: raw.enabled === true, conversationAction: raw.conversation_action !== false }
 }
 
 function FilesUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const config = useMemo(() => parseConfig(ctx.featureConfig), [ctx.featureConfig])
+    // Without the action there is nothing to list the files in: the timeline card stays.
+    return config.conversationAction ? <FilesAction ctx={ctx} config={config} /> : null
+}
+
+/** The header's Files action and its panel: every file this conversation produced. */
+function FilesAction({ ctx, config }: { ctx: ChatPluginUiContext; config: { enabled: boolean } }) {
     const conversationId = useChatSelector(ctx.store, (state) => state.conversation.threadId)
     const [files, setFiles] = useState<GeneratedFile[]>([])
     const [open, setOpen] = useState(false)

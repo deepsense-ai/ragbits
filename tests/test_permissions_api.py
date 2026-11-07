@@ -82,7 +82,7 @@ PLAIN = {"x-test-user": "bob"}
 
 def test_the_feature_is_announced_without_the_catalog(client):
     features = client.get("/api/config").json()["features"]
-    assert features["permissions"] == {"enabled": True, "admin_scope": ADMIN_SCOPE}
+    assert features["permissions"] == {"enabled": True, "admin_scope": ADMIN_SCOPE, "workspace_entry": True}
     assert "permissions" in client.get("/api/config").json()["ui"]["plugins"]
 
 

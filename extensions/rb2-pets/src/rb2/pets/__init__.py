@@ -56,10 +56,13 @@ def extension(
     legacy_visibility: LegacyVisibility | None = None,
     achievements: Mapping[str, Achievement] | None = None,
     pets: Sequence[Pet] = (),
+    workspace_entry: bool = True,
 ) -> Extension:
     """The pets extension. ``pets`` are the application's own, after Ragbits's (each needs its frames
     in the web catalog, ``addPets``). ``achievements`` maps a pet id to how this application lets
-    people earn it in a turn; a pet with no rule at all is unlocked by an admin grant."""
+    people earn it in a turn; a pet with no rule at all is unlocked by an admin grant.
+    ``workspace_entry=False`` drops the Pets entry and its collection dialog, for an application
+    that offers the collection itself; the pets still visit (ADR 0248)."""
     catalog = collection(pets)
     rules = checked(achievements or {}, catalog)
     return Extension(
@@ -69,7 +72,7 @@ def extension(
         routers=[router(legacy_visibility, rules, catalog)],
         hooks=PetHooks(legacy_visibility, rules, catalog),
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=lambda: {"default": "rabbit"},
+        config=lambda: {"default": "rabbit", "workspace_entry": bool(workspace_entry)},
     )
 
 

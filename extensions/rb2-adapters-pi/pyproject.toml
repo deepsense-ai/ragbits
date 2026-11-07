@@ -1,0 +1,27 @@
+[project]
+name = "rb2-adapters-pi"
+version = "0.1.0"
+description = "Pi coding agent adapter for the ragbits AG-UI serving layer — imports as rb2.adapters.pi"
+readme = "README.md"
+requires-python = ">=3.10"
+# No Python SDK: Pi is driven as a subprocess (`pi --mode rpc`), so the only runtime requirement
+# beyond ragbits is the `pi` CLI on PATH (npm i -g @earendil-works/pi-coding-agent).
+dependencies = [
+    "rb2",
+    "ag-ui-protocol>=0.1.19",
+]
+
+[project.entry-points."rb2.adapters"]
+pi = "rb2.adapters.pi"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# The package directory ships whole, so `extension/ragbits_tools.ts` (the Pi extension the adapter
+# loads with `-e`) travels in the wheel beside the Python modules.
+packages = ["src/rb2.adapters.pi"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }

@@ -16,11 +16,14 @@
 import { useMemo } from 'react'
 import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 
-/** `features.permissions` — on, and which scope administration is. */
-export function parsePermissionsConfig(featureConfig: unknown): { enabled: boolean; adminScope: string } | null {
-    const raw = (featureConfig ?? {}) as { enabled?: unknown; admin_scope?: unknown }
+/** `features.permissions` — on, which scope administration is, and whether the *Admin console*
+ *  entry is offered (on unless the application turned it off, ADR 0248). */
+export function parsePermissionsConfig(
+    featureConfig: unknown
+): { enabled: boolean; adminScope: string; workspaceEntry: boolean } | null {
+    const raw = (featureConfig ?? {}) as { enabled?: unknown; admin_scope?: unknown; workspace_entry?: unknown }
     if (raw.enabled !== true || typeof raw.admin_scope !== 'string') return null
-    return { enabled: true, adminScope: raw.admin_scope }
+    return { enabled: true, adminScope: raw.admin_scope, workspaceEntry: raw.workspace_entry !== false }
 }
 
 function PermissionsUi({ ctx }: { ctx: ChatPluginUiContext }) {
@@ -30,7 +33,7 @@ function PermissionsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     // as not held — the link is a convenience, not the only way in.
     const admin = config !== null && (ctx.scopes?.includes(config.adminScope) ?? false)
 
-    if (!config || !consoleUrl || !admin) return null
+    if (!config || !config.workspaceEntry || !consoleUrl || !admin) return null
     // A relative `console_url` is relative to the launcher that serves the API, not to whatever
     // page embeds the widget. `apiUrl` itself may be relative — a same-origin host hands the
     // widget `''` — and a relative base is not a URL, so it is resolved against the page first.

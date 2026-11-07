@@ -134,10 +134,50 @@ def _relative_or_absolute(target: Path, start: Path) -> str:
         return target.resolve().as_posix()
 
 
+def host_dependencies(app_dir: Path) -> set[str]:
+    """The package names the host app's ``package.json`` depends on (runtime and dev)."""
+    manifest = json.loads((app_dir / "package.json").read_text())
+    return {name for key in ("dependencies", "devDependencies") for name in manifest.get(key) or {}}
+
+
+def installed_package_dir(app_dir: Path, name: str) -> Path:
+    """Where ``name`` resolves from the host app: the nearest ``node_modules/<name>`` up from it, as
+    Node looks; before an install, where the workspace root would put it."""
+    for base in (app_dir, *app_dir.parents):
+        candidate = base / "node_modules" / name
+        if candidate.is_dir():
+            return candidate
+    return workspace_root(app_dir) / "node_modules" / name
+
+
+def plugin_sources(app_dir: Path, ui_dirs: dict[str, Path]) -> dict[str, tuple[str, str]]:
+    """``{id: (import specifier, Tailwind source)}`` for each extension UI, as ``src/`` sees them;
+    the specifier is the package name exactly when the host app depends on it.
+
+    A host app that depends on an extension UI's package imports it by that name, and Tailwind reads
+    the installed package's ``dist``: a second import by path would load a second copy of every
+    module the host also imports by name (ADR 0248). Otherwise the source path, which an in-repo app
+    aliases to its sources."""
+    src_dir = app_dir / "src"
+    depends_on = host_dependencies(app_dir)
+    sources: dict[str, tuple[str, str]] = {}
+    for ext_id, ui_dir in ui_dirs.items():
+        name = json.loads((ui_dir / "package.json").read_text()).get("name")
+        if name in depends_on:
+            dist = installed_package_dir(app_dir, name) / "dist"
+            sources[ext_id] = (name, _relative_or_absolute(dist, src_dir))
+        else:
+            path = _relative_or_absolute(ui_dir, src_dir)
+            sources[ext_id] = (f"{path}/src/index", f"{path}/src")
+    return sources
+
+
 def write_composition(app_dir: Path, ui_dirs: dict[str, Path]) -> None:
     """Write the three generated files the app build reads (see module docstring)."""
     src_dir = app_dir / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
+    sources = plugin_sources(app_dir, ui_dirs)
+    by_name = host_dependencies(app_dir)
 
     spec = {
         "_comment": (
@@ -145,16 +185,18 @@ def write_composition(app_dir: Path, ui_dirs: dict[str, Path]) -> None:
             "from. The committed version matches the in-repo extensions; a deploy regenerates "
             "it from the installed set."
         ),
+        # A package imported by name is recorded by name: its source path is where this machine
+        # keeps the extension, which a host app that commits these files must not depend on.
         "plugins": [
-            {"id": ext_id, "path": _relative_or_absolute(ui_dir, app_dir)} for ext_id, ui_dir in ui_dirs.items()
+            {"id": ext_id, "package": module}
+            if module in by_name
+            else {"id": ext_id, "path": _relative_or_absolute(ui_dir, app_dir)}
+            for (ext_id, ui_dir), (module, _css) in zip(ui_dirs.items(), sources.values(), strict=True)
         ],
     }
     (app_dir / "ragbits-ui.plugins.json").write_text(json.dumps(spec, indent=4) + "\n")
 
-    imports = "\n".join(
-        f"import {ext_id} from '{_relative_or_absolute(ui_dir, src_dir)}/src/index'"
-        for ext_id, ui_dir in ui_dirs.items()
-    )
+    imports = "\n".join(f"import {ext_id} from '{module}'" for ext_id, (module, _css) in sources.items())
     names = ", ".join(ui_dirs) or ""
     body = f"for (const plugin of [{names}]) {{\n    registerChatPlugin(plugin)\n}}\n" if ui_dirs else ""
     (src_dir / "plugins.gen.ts").write_text(
@@ -166,11 +208,11 @@ def write_composition(app_dir: Path, ui_dirs: dict[str, Path]) -> None:
         "import { registerChatPlugin } from '@ragbits/chat'\n\n" + imports + ("\n\n" if imports else "") + body
     )
 
-    sources = "\n".join(f"@source '{_relative_or_absolute(ui_dir, src_dir)}/src';" for ui_dir in ui_dirs.values())
+    css = "\n".join(f"@source '{source}';" for _module, source in sources.values())
     (src_dir / "plugins.gen.css").write_text(
         f"/* {_GENERATED}\n"
         "   Tailwind sources for the extension UIs this bundle is composed from, so their\n"
-        "   utility classes make it into the generated stylesheet. */\n" + sources + ("\n" if sources else "")
+        "   utility classes make it into the generated stylesheet. */\n" + css + ("\n" if css else "")
     )
 
 

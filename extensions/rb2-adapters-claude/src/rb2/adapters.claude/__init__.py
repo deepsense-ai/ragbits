@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from .adapter import ClaudeAgentAdapter
 from .connected_tools import build_context, build_tools
 from .mapper import ClaudeAguiMapper
+from .subagents import ClaudeSubagent, ClaudeSubagentDriver, subagent_driver, subagent_tool
 
 if TYPE_CHECKING:
     from rb2.core.registration import AgentRegistration
@@ -29,4 +30,14 @@ def build_adapter(registration: AgentRegistration):
     )
 
 
-__all__ = ["ClaudeAgentAdapter", "ClaudeAguiMapper", "build_adapter", "build_context", "build_tools"]
+__all__ = [
+    "ClaudeAgentAdapter",
+    "ClaudeAguiMapper",
+    "ClaudeSubagent",
+    "ClaudeSubagentDriver",
+    "build_adapter",
+    "build_context",
+    "build_tools",
+    "subagent_driver",
+    "subagent_tool",
+]

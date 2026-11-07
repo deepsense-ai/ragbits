@@ -24,7 +24,7 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.tools import AgentDepsT
 from pydantic_ai.toolsets import AbstractToolset, DynamicToolset, FunctionToolset
 from rb2.core.capability import Placement, current_capabilities
-from rb2.core.tools import ToolSpec
+from rb2.core.tools import ToolSpec, tool_call_scope
 
 
 def render_tool(spec: ToolSpec) -> Tool[Any]:
@@ -38,7 +38,17 @@ def render_tool(spec: ToolSpec) -> Tool[Any]:
     tool from FunctionToolset``), so two producers each exposing e.g. ``list_events`` would take
     down the whole agent.
     """
-    return Tool.from_schema(spec.handler, name=spec.name, description=spec.description, json_schema=spec.parameters)
+    handler = spec.handler
+
+    async def call(ctx: RunContext[Any], **arguments: Any) -> Any:
+        # The SDK knows which call this is; code the tool runs (a sub-agent naming the call that
+        # delegated to it, ADR 0244) can read it as `rb2.current_tool_call_id()`.
+        with tool_call_scope(ctx.tool_call_id):
+            return await handler(**arguments)
+
+    return Tool.from_schema(
+        call, name=spec.name, description=spec.description, json_schema=spec.parameters, takes_ctx=True
+    )
 
 
 def _toolset(specs: Sequence[ToolSpec]) -> FunctionToolset[Any]:

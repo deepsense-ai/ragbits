@@ -55,6 +55,14 @@ turns, each dimension's main label), a **turn fact** (messages, duration, usage,
 **subagent fact**; every measure on a row is additive at that grain and nowhere else.
 _Avoid_: metric, record, event
 
+**Subagent fact**:
+One row per distinct sub-agent active in a turn — `{agent, subagent, at}`, no usage on it — taken
+from a *subagent card*'s rows, from a tool display that names a parent call (ADR 0174), and from a
+declared *sub-agent run*'s start, nested runs included (ADR 0246); `subagent` is the label people
+see, else the declared name. Says that a sub-agent worked in the turn, not how many times or how it
+ended.
+_Avoid_: subagent run (that is the core's one execution), delegation
+
 **Scan**:
 One full, index-free read of an agent's database across every tenant that produces the fact
 tables and a summary computed over the whole scan; bounded by a deadline and a row cap.

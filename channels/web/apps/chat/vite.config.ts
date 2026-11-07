@@ -15,7 +15,7 @@ const backend = process.env.VITE_BACKEND_URL ?? 'http://127.0.0.1:8100'
 // verifies at boot against its enabled extensions.
 const extensionPlugins = (
     JSON.parse(readFileSync(here('./ragbits-ui.plugins.json'), 'utf8')) as {
-        plugins: { id: string; path: string }[]
+        plugins: { id: string; path?: string; package?: string }[]
     }
 ).plugins
 

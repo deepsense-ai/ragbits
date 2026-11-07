@@ -228,3 +228,11 @@ async def test_erasure_forgets_the_counting_cursor_but_keeps_earned_pets(pets_db
     with pets_db.read() as view:
         assert list(view.prefix(PROGRESS, "a", "chat")) == []
     assert (await store.select("a", "person", "whale", True))["completed_turns"] == 10
+
+
+@pytest.mark.parametrize("workspace_entry", [True, False])
+def test_the_pets_entry_is_published_as_the_application_set_it(workspace_entry):
+    assert extension(workspace_entry=workspace_entry).config() == {
+        "default": "rabbit",
+        "workspace_entry": workspace_entry,
+    }

@@ -46,6 +46,8 @@ pub const PETS_READ: &str = "admin:pets:read";
 pub const PETS_MANAGE: &str = "admin:pets:manage";
 pub const TOOLS_READ: &str = "admin:tools:read";
 pub const TOOLS_RUN: &str = "admin:tools:run";
+pub const SUBAGENTS_READ: &str = "admin:subagents:read";
+pub const SUBAGENTS_RUN: &str = "admin:subagents:run";
 pub const CHANNELS_READ: &str = "admin:channels:read";
 pub const CHANNELS_MANAGE: &str = "admin:channels:manage";
 /// What a shared location remembers, and forgetting one entry of it (ADR 0209) — each its own gate,
@@ -189,6 +191,23 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Run tools",
         help: "Call a project's tools directly with chosen arguments, as yourself. A call reaches \
                the tool's live integrations and can send, write or spend.",
+    },
+    // A project's registered sub-agents: a run drives the sub-agent for real — its model and the
+    // tools it reaches — on the operator's behalf, so running is its own permission, as for tools.
+    PermissionInfo {
+        id: SUBAGENTS_READ,
+        group: "Sub-agents",
+        label: "Read sub-agents",
+        help: "See the sub-agents a project registers: what each one does, the input it takes and \
+               the output it returns.",
+    },
+    PermissionInfo {
+        id: SUBAGENTS_RUN,
+        group: "Sub-agents",
+        label: "Run sub-agents",
+        help: "Run a project's sub-agents directly with chosen input, as yourself. A run spends the \
+               project's model budget and reaches the sub-agent's tools, which can send, write or \
+               spend.",
     },
     // The channels a project added (ADR 0181): what each is configured with, never a credential.
     PermissionInfo {

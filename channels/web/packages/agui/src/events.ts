@@ -402,6 +402,9 @@ export const RAGBITS_CUSTOM = {
     /** How to show a tool call: a readable label, what it was asked, whether it failed — AG-UI
      *  names a call by its function and carries its result as a bare string. */
     toolDisplay: 'ragbits.tool_display',
+    /** One event of a sub-agent's run, nested in the turn's stream — AG-UI has no nested runs, and
+     *  an unwrapped inner `RUN_STARTED` / `RUN_FINISHED` would read as the turn's own lifecycle. */
+    subagent: 'ragbits.subagent',
 } as const
 
 export type RagbitsCustomName =
@@ -468,6 +471,30 @@ export interface ToolDisplayPayload {
     /** The call this one runs under (a sub-agent's call under its delegation); shown nested in it.
      *  Send it right after the call's `TOOL_CALL_START`: until it arrives the call shows on its own. */
     parentToolCallId?: string
+}
+
+/**
+ * `ragbits.subagent` — one event of a sub-agent run, wrapped so it never reads as the turn's own.
+ * Every envelope of one `runId` carries one inner event, serialized exactly as on the wire: first
+ * `RUN_STARTED`, then text, tool calls, reasoning and customs (a nested `ragbits.subagent` when the
+ * sub-agent calls one of its own), then one `RUN_FINISHED` (its `result` is the structured output)
+ * or `RUN_ERROR`. A run the turn ended before its terminal is ended by the turn's own.
+ */
+export interface SubagentPayload {
+    /** The sub-run's id, unique within the conversation. */
+    runId?: string
+    /** The registered sub-agent name, e.g. `researcher`. */
+    name?: string
+    /** One AG-UI event of the sub-run. */
+    event?: AguiEvent
+    /** Only with `RUN_STARTED`: a human title. */
+    label?: string | null
+    /** Only with `RUN_STARTED`: the SDK it runs on (`pydantic_ai`, `openai_agents`, …). */
+    framework?: string | null
+    /** Only with `RUN_STARTED`: the orchestrator's tool call that delegated to it. */
+    parentToolCallId?: string | null
+    /** Only with `RUN_STARTED`: the validated input it was given. */
+    input?: unknown
 }
 
 export interface ModelUsage {

@@ -67,14 +67,15 @@ _Avoid_: message, frame, packet
 **Custom event**:
 A `ragbits.*` CUSTOM wire event, reserved only where AG-UI has no native shape. The reserved
 names are `reference`, `usage`, `followup_messages`, `conversation_summary`, `image`,
-`artifact`, `document_source` and `annotations`; the namespace stays `ragbits` on the wire whatever the product
-is called.
+`artifact`, `document_source`, `annotations` and `subagent` (ADR 0244); the namespace stays `ragbits` on the wire
+whatever the product is called.
 _Avoid_: app event, signal
 
 **Turn event**:
 A CUSTOM wire event agent code adds to the turn it runs in with `rb2.emit_event`, named after
 the emitting extension's id (`connections.required`), never `ragbits.*`. The runtime
-streams and logs it ahead of the adapter's next event, so it lands before `RUN_FINISHED` and
+streams and logs it as soon as it is emitted — while the tool that emitted it is still running
+(ADR 0244) — and always ahead of the adapter's next event, so it lands before `RUN_FINISHED` and
 replays like any streamed event
 ([ADR 0176](../docs/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
 Not a custom event (those are core's reserved names), and not an `after_commit` emit, which is
@@ -118,8 +119,29 @@ _Avoid_: message (for a block), component
 
 **Subagent card**:
 The timeline item that makes a multi-agent fan-out visible, one row per subagent, folded from
-the activity events an agent emits about its own sub-runs.
+the activity events an agent emits about its own sub-runs. A status board the application writes
+by hand; a declared sub-agent's run is a *sub-agent item* instead.
 _Avoid_: agent tree, task list
+
+**Sub-agent**:
+An agent written in its own SDK and declared to ragbits (`app.subagent`, `rb2.declare_subagent`)
+with a name, a description, a typed input and the SDK agent's structured output, so another agent
+can call it — usually as a tool — and the console can list and run it (ADR 0244). Not the
+Conversation *agent*: a sub-agent has no conversation, memory or roster of its own.
+_Avoid_: child agent, worker, delegate (as a noun), subagent (in prose)
+
+**Sub-agent run**:
+One execution of a sub-agent inside a turn: a full AG-UI run, `RUN_STARTED` (naming the turn's run
+as `parentRunId`) to `RUN_FINISHED` with the structured output as `result`, each event wrapped in a
+`ragbits.subagent` envelope that names the run, the sub-agent and, on its start, the input and the
+delegating tool call. Folded into a *sub-agent item* that holds the run's own conversation. Its
+model calls bill the turn as `purpose="subagent"`.
+_Avoid_: nested turn (it records nothing of its own), sub-turn, child run
+
+**Sub-agent driver**:
+An adapter's way to run its SDK's agent as a sub-agent: its events as AG-UI, then the structured
+output and the model calls it made. Exposed as `subagent_driver` by the adapter module.
+_Avoid_: runner (that is the history path's), sub-agent adapter
 
 **Document source**:
 A document used to produce a particular assistant answer, cited beneath that answer and opened

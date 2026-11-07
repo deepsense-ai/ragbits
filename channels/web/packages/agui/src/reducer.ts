@@ -36,6 +36,7 @@ import type {
     TurnWaitingPayload,
     RunFinishedEvent,
     RunInterrupt,
+    SubagentPayload,
     SubagentRow,
     UsagePayload,
 } from './events'
@@ -175,6 +176,42 @@ export interface SubagentsItem {
     key: string
     activityId: string
     rows: SubagentRow[]
+}
+
+export type SubagentStatus = 'running' | 'completed' | 'failed' | 'cancelled'
+
+/**
+ * One sub-agent run the turn delegated to, folded from its `ragbits.subagent` envelopes. Its inner
+ * events fold with this same reducer into `conversation`, so what it did renders like any
+ * conversation — and a sub-agent it called is a `subagent` item in there, recursively.
+ *
+ * `running` from the first envelope until the inner `RUN_FINISHED` (`completed`, `output` its
+ * `result`) or `RUN_ERROR` (`failed`). A run the turn ended first — finished, failed or stopped
+ * while the sub-agent was still at work — is `cancelled`; a terminal that still arrives (a replayed
+ * log) settles it.
+ */
+export interface SubagentItem {
+    kind: 'subagent'
+    /** `subagent:${runId}` */
+    key: string
+    runId: string
+    /** The registered sub-agent name. */
+    name: string
+    /** Human title; show `label ?? name`. */
+    label: string | null
+    /** The SDK it runs on (`pydantic_ai`, `openai_agents`, …). */
+    framework: string | null
+    /** The orchestrator's tool call that delegated to it, when known. */
+    parentToolCallId: string | null
+    /** The validated input it was given; null until its `RUN_STARTED` says. */
+    input: unknown
+    status: SubagentStatus
+    /** The structured output (`RUN_FINISHED.result`); undefined until it finished. */
+    output: unknown
+    /** `RUN_ERROR.message` when it failed. */
+    error: string | null
+    /** The inner run, folded. */
+    conversation: Conversation
 }
 
 export interface ActivityItem {
@@ -323,6 +360,7 @@ export type TimelineItem =
     | ToolItem
     | PlanItem
     | SubagentsItem
+    | SubagentItem
     | ActivityItem
     | ImageItem
     | ArtifactItem
@@ -557,7 +595,8 @@ function fallback(conv: Conversation, event: AguiEvent): Conversation {
     })
 }
 
-/** Close all still-streaming items (end of run, error, cancel). */
+/** Close all still-streaming items (end of run, error, cancel). A sub-agent still at work is
+ *  cancelled with everything inside it: nothing streams into a run that has ended. */
 function finalizeStreaming(conv: Conversation): Conversation {
     let changed = false
     const items = conv.items.map((item): TimelineItem => {
@@ -575,6 +614,14 @@ function finalizeStreaming(conv: Conversation): Conversation {
         if (item.kind === 'compaction' && item.phase === 'running') {
             changed = true
             return { ...item, phase: 'interrupted' }
+        }
+        if (item.kind === 'subagent' && item.status === 'running') {
+            changed = true
+            return {
+                ...item,
+                status: 'cancelled',
+                conversation: reduceEntry(item.conversation, { type: 'RUN_CANCELLED' }),
+            }
         }
         return item
     })
@@ -596,6 +643,7 @@ const toolKey = (toolCallId: string) => `tool:${toolCallId}`
 const planKey = (activityId: string) => `plan:${activityId}`
 const subagentsKey = (activityId: string) => `subagents:${activityId}`
 const confirmationKey = (id: string) => `confirm:${id}`
+const subagentKey = (runId: string) => `subagent:${runId}`
 
 /** THINKING_* events carry no messageId; fall back to a per-run reasoning key. */
 function reasoningKey(conv: Conversation, messageId?: string): string {
@@ -923,7 +971,7 @@ export function reduceEntry(
 
         // ----- custom --------------------------------------------------------------
         case 'CUSTOM':
-            return applyCustom(conv, entry)
+            return applyCustom(conv, entry, plugins)
 
         default:
             // RAW and anything the protocol adds later: visible, never dropped.
@@ -1193,9 +1241,16 @@ function itemsOfMessage(message: AguiMessage, seq: number): TimelineItem[] {
     }
 }
 
-function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
+function applyCustom(
+    conv: Conversation,
+    event: CustomEvent,
+    plugins?: readonly EventPlugin[]
+): Conversation {
     const value = (event.value ?? {}) as Record<string, unknown>
     switch (event.name) {
+        case RAGBITS_CUSTOM.subagent:
+            return applySubagent(conv, value as SubagentPayload, event, plugins)
+
         case RAGBITS_CUSTOM.documentSource: {
             if (
                 typeof value.id !== 'string' || !value.id.trim() ||
@@ -1344,6 +1399,80 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
             // EventPlugin to fold application-specific names into richer items.
             return fallback(conv, event)
     }
+}
+
+/**
+ * Fold one `ragbits.subagent` envelope: the item for its run (appended where its first envelope
+ * landed), with the inner event folded into the run's own conversation by this same reducer and
+ * the same plugins — the inner run is a conversation like any other, so a nested envelope folds
+ * recursively. Start metadata comes from the `RUN_STARTED` envelope; the status follows the inner
+ * lifecycle. An envelope with no run id or no event, or one carrying a client-local entry type,
+ * stays visible as an event.
+ */
+function applySubagent(
+    conv: Conversation,
+    payload: SubagentPayload,
+    event: CustomEvent,
+    plugins?: readonly EventPlugin[]
+): Conversation {
+    const { runId, name } = payload
+    const inner = payload.event as unknown
+    if (
+        typeof runId !== 'string' || runId === '' ||
+        !isRecord(inner) || typeof inner.type !== 'string' || LOCAL_ENTRY_TYPES.has(inner.type)
+    ) {
+        return fallback(conv, event)
+    }
+    const innerEvent = inner as unknown as AguiEvent
+    const key = subagentKey(runId)
+    const named = typeof name === 'string' && name !== '' ? name : null
+    const text = (value: unknown): string | null =>
+        typeof value === 'string' && value !== '' ? value : null
+    return upsertItem<SubagentItem>(
+        conv,
+        key,
+        () => ({
+            kind: 'subagent',
+            key,
+            runId,
+            name: named ?? 'sub-agent',
+            label: null,
+            framework: null,
+            parentToolCallId: null,
+            input: null,
+            status: 'running',
+            output: undefined,
+            error: null,
+            conversation: emptyConversation(),
+        }),
+        (item) => {
+            const next: SubagentItem = {
+                ...item,
+                ...(named !== null && { name: named }),
+                conversation: reduceEntry(item.conversation, innerEvent, plugins),
+            }
+            switch (innerEvent.type) {
+                case 'RUN_STARTED':
+                    return {
+                        ...next,
+                        label: text(payload.label) ?? next.label,
+                        framework: text(payload.framework) ?? next.framework,
+                        parentToolCallId: text(payload.parentToolCallId) ?? next.parentToolCallId,
+                        input: payload.input !== undefined ? payload.input : next.input,
+                    }
+                case 'RUN_FINISHED':
+                    return { ...next, status: 'completed', output: innerEvent.result, error: null }
+                case 'RUN_ERROR':
+                    return {
+                        ...next,
+                        status: 'failed',
+                        error: text(innerEvent.message) ?? 'Sub-agent run failed',
+                    }
+                default:
+                    return next
+            }
+        }
+    )
 }
 
 const isCount = (value: unknown): value is number =>
@@ -1496,6 +1625,32 @@ function withPendingSkipped(conv: Conversation): Conversation {
     }
 }
 
+/**
+ * The sub-agent run `runId`, wherever it is: at the top of `items` or nested in the run of a
+ * sub-agent that called it. Null when none is.
+ */
+export function findSubagent(items: readonly TimelineItem[], runId: string): SubagentItem | null {
+    for (const item of items) {
+        if (item.kind !== 'subagent') continue
+        if (item.runId === runId) return item
+        const nested = findSubagent(item.conversation.items, runId)
+        if (nested) return nested
+    }
+    return null
+}
+
+/** The sub-agents the latest turn called directly: the top-level ones after the last user item. */
+export function subagentsOfLatestTurn(items: readonly TimelineItem[]): SubagentItem[] {
+    let start = 0
+    for (let i = items.length - 1; i >= 0; i--) {
+        if (items[i].kind === 'user') {
+            start = i + 1
+            break
+        }
+    }
+    return items.slice(start).filter((item): item is SubagentItem => item.kind === 'subagent')
+}
+
 /** Pending confirmations (the ones the user still has to answer). */
 export function pendingConfirmations(conv: Conversation): ConfirmationItem[] {
     return conv.items.filter(
@@ -1513,26 +1668,43 @@ export function coalesceEntries(entries: readonly LogEntry[]): LogEntry[] {
     const out: LogEntry[] = []
     for (const entry of entries) {
         const prev = out[out.length - 1]
-        if (
-            prev !== undefined &&
-            entry.type === prev.type &&
-            'delta' in entry &&
-            'delta' in prev &&
-            (entry.type === 'TEXT_MESSAGE_CONTENT' ||
-                entry.type === 'REASONING_MESSAGE_CONTENT' ||
-                entry.type === 'THINKING_TEXT_MESSAGE_CONTENT' ||
-                entry.type === 'TOOL_CALL_ARGS') &&
-            sameTarget(prev, entry)
-        ) {
-            out[out.length - 1] = {
-                ...prev,
-                delta: (prev.delta ?? '') + (entry.delta ?? ''),
-            } as LogEntry
+        const merged = prev !== undefined ? mergedDeltas(prev, entry) : null
+        if (merged !== null) {
+            out[out.length - 1] = merged
             continue
         }
         out.push(entry)
     }
     return out
+}
+
+/** `prev` and `entry` as one entry when they are deltas to the same item, else null. A sub-agent
+ *  streams its tokens inside envelopes, so two envelopes of one run merge when their inner events
+ *  would — otherwise every inner token would cost the whole fold a path copy. */
+function mergedDeltas(prev: LogEntry, entry: LogEntry): LogEntry | null {
+    if (
+        entry.type === prev.type &&
+        'delta' in entry &&
+        'delta' in prev &&
+        (entry.type === 'TEXT_MESSAGE_CONTENT' ||
+            entry.type === 'REASONING_MESSAGE_CONTENT' ||
+            entry.type === 'THINKING_TEXT_MESSAGE_CONTENT' ||
+            entry.type === 'TOOL_CALL_ARGS') &&
+        sameTarget(prev, entry)
+    ) {
+        return { ...prev, delta: (prev.delta ?? '') + (entry.delta ?? '') } as LogEntry
+    }
+    if (
+        prev.type === 'CUSTOM' && entry.type === 'CUSTOM' &&
+        prev.name === RAGBITS_CUSTOM.subagent && entry.name === RAGBITS_CUSTOM.subagent &&
+        isRecord(prev.value) && isRecord(entry.value) &&
+        typeof prev.value.runId === 'string' && prev.value.runId === entry.value.runId &&
+        isRecord(prev.value.event) && isRecord(entry.value.event)
+    ) {
+        const inner = mergedDeltas(prev.value.event as unknown as LogEntry, entry.value.event as unknown as LogEntry)
+        return inner === null ? null : { ...prev, value: { ...prev.value, event: inner } }
+    }
+    return null
 }
 
 function sameTarget(a: LogEntry, b: LogEntry): boolean {

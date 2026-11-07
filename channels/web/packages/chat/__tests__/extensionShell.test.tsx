@@ -58,7 +58,12 @@ describe('useAuthedFetch', () => {
         const c = ctx()
         const { result } = renderHook(() => useAuthedFetch(c))
         const attempt = result.current('/api/memory', { signal: new AbortController().signal, failure: 'Memory unavailable' })
-        await expect(attempt).rejects.toMatchObject({ name: 'AuthedFetchError', message: 'Memory unavailable', status: 401 })
+        await expect(attempt).rejects.toMatchObject({
+            name: 'AuthedFetchError',
+            message: 'Memory unavailable',
+            status: 401,
+            detail: 'expired',
+        })
         await expect(attempt).rejects.toBeInstanceOf(AuthedFetchError)
         expect(c.onAuthError).toHaveBeenCalledTimes(1)
     })
@@ -164,7 +169,7 @@ describe('workspace entries', () => {
             <>
                 <WorkspacePortal ctx={slots({ sidebar: rail })}>
                     <WorkspaceItem icon="compass" label="Docs" href="/mkdocs/" badge="new" />
-                    <WorkspaceItem icon="bookmark" label="Skills" onPress={onPress} />
+                    <WorkspaceItem icon="bookmark" label="Skills" tour="skills" onPress={onPress} />
                 </WorkspacePortal>
                 <HeaderActionPortal ctx={slots({})}>
                     <span>never</span>
@@ -175,6 +180,7 @@ describe('workspace entries', () => {
         expect(link).toHaveAttribute('href', '/mkdocs/')
         expect(link).toHaveAttribute('target', '_blank')
         expect(screen.getByText('new')).toHaveClass('agui-workspace-badge')
+        expect(screen.getByRole('button', { name: /skills/i })).toHaveAttribute('data-tour', 'skills')
         fireEvent.click(screen.getByRole('button', { name: /skills/i }))
         expect(onPress).toHaveBeenCalledTimes(1)
         expect(screen.queryByText('never')).toBeNull()
@@ -187,11 +193,12 @@ describe('workspace entries', () => {
         document.body.append(header)
         render(
             <HeaderActionPortal ctx={slots({ headerActions: header })}>
-                <HeaderAction icon="download" label="Files" badge={3} onPress={onPress} />
+                <HeaderAction icon="download" label="Files" badge={3} tour="files" onPress={onPress} />
             </HeaderActionPortal>
         )
         const action = screen.getByRole('button', { name: /files/i })
         expect(header.contains(action)).toBe(true)
+        expect(action).toHaveAttribute('data-tour', 'files')
         expect(screen.getByText('3')).toHaveClass('agui-header-badge')
         fireEvent.click(action)
         expect(onPress).toHaveBeenCalledTimes(1)

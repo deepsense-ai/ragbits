@@ -16,7 +16,11 @@ describe('parsePermissionsConfig', () => {
         expect(parsePermissionsConfig({ enabled: true, admin_scope: 'permissions:admin' })).toEqual({
             enabled: true,
             adminScope: 'permissions:admin',
+            workspaceEntry: true,
         })
+        expect(
+            parsePermissionsConfig({ enabled: true, admin_scope: 'permissions:admin', workspace_entry: false })?.workspaceEntry,
+        ).toBe(false)
     })
 })
 
@@ -77,11 +81,12 @@ describe('the plugin', () => {
         )
     })
 
-    it('offers nothing to a caller without the scope, while the scopes are unknown, or with no console published', () => {
+    it('offers nothing to a caller without the scope, while the scopes are unknown, with no console published, or with the entry turned off', () => {
         for (const over of [
             { scopes: ['reports:read'] },
             { scopes: null },
             { uiConfig: { consoleUrl: null } as unknown as ChatPluginUiContext['uiConfig'] },
+            { featureConfig: { enabled: true, admin_scope: 'permissions:admin', workspace_entry: false } },
         ] satisfies Partial<ChatPluginUiContext>[]) {
             const { ctx } = context(over)
             const view = render(<Ui ctx={ctx} />)

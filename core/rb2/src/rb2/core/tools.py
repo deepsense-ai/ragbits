@@ -34,13 +34,15 @@ is the code every producer and every adapter share.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import copy
 import functools
 import inspect
 import logging
 import re
 import weakref
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any, TypeVar, get_type_hints
 
@@ -57,6 +59,34 @@ if TYPE_CHECKING:
     from .tool_declaration import ToolDeclaration
 
 logger = logging.getLogger(__name__)
+
+#: The id of the tool call the running code serves, as the model's stream names it (ADR 0244).
+_tool_call_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("ragbits_tool_call_id", default=None)
+
+
+@contextlib.contextmanager
+def tool_call_scope(tool_call_id: str | None) -> Iterator[None]:
+    """Run the enclosed tool code as serving the call ``tool_call_id`` (an adapter edge's job).
+
+    A handler gets only the model's arguments; which call it answers is the SDK's to know, and only
+    some SDKs tell a tool (Pydantic AI's ``RunContext.tool_call_id``, the OpenAI Agents
+    ``ToolContext.tool_call_id``). An edge that knows sets it here, around the handler, so code the
+    tool runs — a sub-agent naming the call that delegated to it — can read it with
+    :func:`current_tool_call_id`. ``None`` leaves an outer call's id in force.
+    """
+    if tool_call_id is None:
+        yield
+        return
+    token = _tool_call_id.set(tool_call_id)
+    try:
+        yield
+    finally:
+        _tool_call_id.reset(token)
+
+
+def current_tool_call_id() -> str | None:
+    """The id of the tool call this code runs under, when the adapter edge said; else ``None``."""
+    return _tool_call_id.get()
 
 
 _F = TypeVar("_F", bound=Callable[..., Any])

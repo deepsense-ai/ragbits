@@ -108,8 +108,12 @@ async def test_the_hook_never_raises(db, tenant, caplog):
 def test_the_extension_declares_the_admin_scope_without_register():
     ext = permissions_extension()
     assert ext.hooks.declared.scopes.keys() == {ADMIN_SCOPE}
-    assert ext.config() == {"enabled": True, "admin_scope": ADMIN_SCOPE}
+    assert ext.config() == {"enabled": True, "admin_scope": ADMIN_SCOPE, "workspace_entry": True}
     assert ext.on_tenant_erase is not None
+
+
+def test_the_admin_console_entry_can_be_turned_off():
+    assert permissions_extension(workspace_entry=False).config()["workspace_entry"] is False
 
 
 # --- ScopedCapability ---------------------------------------------------------------------------------

@@ -367,6 +367,35 @@ export const CUSTOM_EXAMPLES: Record<string, AguiEvent[]> = {
             },
         },
     ],
+    [RAGBITS_CUSTOM.subagent]: [
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.subagent,
+            value: {
+                runId: 'sub-run-1',
+                name: 'researcher',
+                label: 'Researcher',
+                framework: 'pydantic_ai',
+                parentToolCallId: 'call-research-1',
+                input: { task: 'Find the best time of year to visit Lisbon' },
+                event: { type: 'RUN_STARTED', threadId: 'thread-demo', runId: 'sub-run-1' },
+            },
+        },
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.subagent,
+            value: {
+                runId: 'sub-run-1',
+                name: 'researcher',
+                event: {
+                    type: 'RUN_FINISHED',
+                    threadId: 'thread-demo',
+                    runId: 'sub-run-1',
+                    result: { headline: 'Late spring and early autumn are best' },
+                },
+            },
+        },
+    ],
     [RAGBITS_CUSTOM.annotations]: [
         {
             type: 'CUSTOM',

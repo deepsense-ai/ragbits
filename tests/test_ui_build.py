@@ -11,6 +11,7 @@ should ever silently get the other.
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import pytest
@@ -88,3 +89,31 @@ def test_with_no_app_anywhere_it_says_so_instead_of_guessing(monkeypatch):
     with pytest.raises(SystemExit) as failure:
         ui_build.resolve_app_dir(_args())
     assert "--app-dir" in str(failure.value)
+
+
+def _extension_ui(root: Path, ext_id: str) -> Path:
+    ui_dir = root / "extensions" / ext_id / "ui"
+    ui_dir.mkdir(parents=True)
+    (ui_dir / "package.json").write_text(f'{{"name": "@ragbits-ext/{ext_id}"}}')
+    return ui_dir
+
+
+def test_a_package_the_host_app_depends_on_is_imported_by_name(tmp_path):
+    app = _workspace(tmp_path / "ui", installed=True)
+    (app / "package.json").write_text('{"dependencies": {"@ragbits-ext/pets": "file:pets.tgz"}}')
+    (tmp_path / "ui" / "node_modules" / "@ragbits-ext" / "pets").mkdir(parents=True)
+    ui_build.write_composition(app, {"pets": _extension_ui(tmp_path, "pets")})
+    assert "import pets from '@ragbits-ext/pets'" in (app / "src" / "plugins.gen.ts").read_text()
+    assert "@source '../../../node_modules/@ragbits-ext/pets/dist';" in (app / "src" / "plugins.gen.css").read_text()
+    spec = json.loads((app / "ragbits-ui.plugins.json").read_text())
+    assert spec["plugins"] == [{"id": "pets", "package": "@ragbits-ext/pets"}]
+
+
+def test_a_package_the_host_app_does_not_depend_on_is_imported_by_source_path(tmp_path):
+    app = _workspace(tmp_path / "ui")
+    ui_build.write_composition(app, {"files": _extension_ui(tmp_path, "files")})
+    generated = (app / "src" / "plugins.gen.ts").read_text()
+    assert "import files from '../../../../extensions/files/ui/src/index'" in generated
+    assert "@source '../../../../extensions/files/ui/src';" in (app / "src" / "plugins.gen.css").read_text()
+    spec = json.loads((app / "ragbits-ui.plugins.json").read_text())
+    assert spec["plugins"] == [{"id": "files", "path": "../../../extensions/files/ui"}]

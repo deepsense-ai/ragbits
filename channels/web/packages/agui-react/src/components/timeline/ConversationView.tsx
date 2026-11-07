@@ -38,6 +38,7 @@ import { useAguiRenderers, type RespondToConfirmation } from '../../registry'
 import { EventCard } from '../events/EventCard'
 import { MessageActions } from './MessageActions'
 import { DocumentSourceBlock } from './DocumentSourceBlock'
+import { SubagentBlock } from './SubagentBlock'
 import {
     ActivityBlock,
     AnnotationsBlock,
@@ -147,6 +148,7 @@ const KIND_CATEGORY: Partial<Record<TimelineItem['kind'], string>> = {
     tool: 'tool',
     plan: 'state',
     subagents: 'state',
+    subagent: 'custom',
     activity: 'state',
     step: 'lifecycle',
     compaction: 'lifecycle',
@@ -170,7 +172,8 @@ function isLive(item: TimelineItem): boolean {
         ((item.kind === 'text' || item.kind === 'reasoning') &&
             item.streaming) ||
         (item.kind === 'tool' && item.phase !== 'complete') ||
-        (item.kind === 'compaction' && item.phase === 'running')
+        (item.kind === 'compaction' && item.phase === 'running') ||
+        (item.kind === 'subagent' && item.status === 'running')
     )
 }
 
@@ -236,6 +239,8 @@ function ItemBody({
             return <PlanBlock item={item} />
         case 'subagents':
             return <SubagentsBlock item={item} />
+        case 'subagent':
+            return <SubagentBlock item={item} />
         case 'activity':
             return <ActivityBlock item={item} />
         case 'step':

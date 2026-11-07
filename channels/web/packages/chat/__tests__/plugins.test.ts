@@ -39,6 +39,29 @@ describe('activeChatPlugins', () => {
         const active = activeChatPlugins(['test.dup'], [host])
         expect(active).toEqual([host])
     })
+
+    it('a host plugin that follows a feature is on only while the server enables it', () => {
+        const follower: ChatPlugin = { name: 'test.follower', feature: 'test.feature' }
+        expect(activeChatPlugins(['test.feature'], [follower])).toEqual([follower])
+        expect(activeChatPlugins([], [follower])).toEqual([])
+    })
+
+    it('a replacement that follows its feature displaces the registered plugin only while on', () => {
+        const registered: ChatPlugin = { name: 'test.replaced' }
+        registerChatPlugin(registered)
+        const replacement: ChatPlugin = { name: 'test.replaced', feature: 'test.replaced' }
+        expect(activeChatPlugins(['test.replaced'], [replacement])).toEqual([replacement])
+        expect(activeChatPlugins([], [replacement])).toEqual([])
+        const elsewhere: ChatPlugin = { name: 'test.replaced', feature: 'test.other' }
+        expect(activeChatPlugins(['test.replaced'], [elsewhere])).toEqual([registered])
+    })
+
+    it('a registered plugin that follows another feature waits for it', () => {
+        const dependent: ChatPlugin = { name: 'test.dependent', feature: 'test.base' }
+        registerChatPlugin(dependent)
+        expect(activeChatPlugins(['test.dependent'])).toEqual([])
+        expect(activeChatPlugins(['test.dependent', 'test.base'])).toEqual([dependent])
+    })
 })
 
 describe('the two halves', () => {

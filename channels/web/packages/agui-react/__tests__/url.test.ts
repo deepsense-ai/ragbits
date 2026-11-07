@@ -18,6 +18,8 @@ describe('safeHref allows only safe link schemes for agent-controlled URLs', () 
         expect(safeHref('data:text/html,<script>alert(1)</script>')).toBeNull()
         expect(safeHref('vbscript:msgbox(1)')).toBeNull()
         expect(safeHref('')).toBeNull()
+        expect(safeHref(null)).toBeNull()
+        expect(safeHref(undefined)).toBeNull()
     })
 })
 

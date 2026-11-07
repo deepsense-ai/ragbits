@@ -93,6 +93,16 @@ describe('files plugin', () => {
         expect(screen.queryByTestId('files-header-action')).toBeNull()
     })
 
+    it('offers no action and asks nothing when the application turned the action off', () => {
+        const fetchMock = vi.fn(async () => json({ files: [FILE] }))
+        vi.stubGlobal('fetch', fetchMock)
+        const { ctx } = context({ featureConfig: { enabled: true, conversation_action: false } })
+        render(<Ui ctx={ctx} />)
+        expect(fetchMock).not.toHaveBeenCalled()
+        expect(screen.queryByTestId('files-header-action')).toBeNull()
+        expect(plugin.renderers?.custom).toBeDefined()
+    })
+
     it('offers nothing for a conversation shared with the caller, and never asks the server', async () => {
         const fetchMock = vi.fn(async () => json({ files: [FILE] }))
         vi.stubGlobal('fetch', fetchMock)

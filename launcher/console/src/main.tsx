@@ -10,7 +10,7 @@ import { usePulses, type PulseState } from './console/pulse'
 import { I, type IconName } from './console/Icons'
 import type { Permissions } from './permissions'
 import { SignInGate } from './console/SignInGate'
-import { BASE, ROUTE_PATHS, type Route, canonicalPath, parsePath } from './routes'
+import { BASE, ROUTE_PATHS, type Route, canonicalPath, parsePath, routeAvailable, ROUTE_EXTENSIONS } from './routes'
 import type { Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
@@ -31,6 +31,7 @@ const EvaluationsPage = lazy(() => import('./evaluations/EvaluationsPage').then(
 const SimulationsPage = lazy(() => import('./simulations/SimulationsPage').then(module => ({ default: module.SimulationsPage })))
 const PetsPage = lazy(() => import('./pets/PetsPage').then(module => ({ default: module.PetsPage })))
 const ToolsPage = lazy(() => import('./tools/ToolsPage').then(module => ({ default: module.ToolsPage })))
+const SubagentsPage = lazy(() => import('./subagents/SubagentsPage').then(module => ({ default: module.SubagentsPage })))
 const ChannelsPage = lazy(() => import('./channels/ChannelsPage').then(module => ({ default: module.ChannelsPage })))
 const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({ default: module.PluginsPage })))
 
@@ -58,7 +59,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', evaluations:'Evaluations', simulations:'Simulations', pets:'Pets', tools:'Tools', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', evaluations:'Evaluations', simulations:'Simulations', pets:'Pets', tools:'Tools', subagents:'Sub-agents', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -145,8 +146,13 @@ function ProjectHome({project, pulse, overview, loadDetail, action, busy, operat
     </main>
 }
 
+/** A page opened by address whose extension the project does not have on. */
+function NotInstalled({route}:{route:Route}) {
+    return <main><div className="empty"><b>{BACK_LABEL[route]} is not enabled</b><p>This project does not have the extension behind this page installed, or a feature flag switched it off.</p><code>{(ROUTE_EXTENSIONS[route]??[]).join(' / ')}</code></div></main>
+}
+
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
-    const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[denied,setDenied]=useState(false),[route,setRoute]=useState<Route>(routeFromPath)
+    const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[pluginsLive,setPluginsLive]=useState(false),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[denied,setDenied]=useState(false),[route,setRoute]=useState<Route>(routeFromPath)
     const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))
     // Where opening a transcript came from, so leaving it goes back there rather than to a page the
     // operator never chose. A deep link has no origin; the overview is the honest default.
@@ -167,7 +173,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions, perm.CONVERSATIONS_READ)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
     // A 403 is a signed-in person without a console role, not a lost session: say so rather than
     // re-checking a session that is fine and rendering the empty project the reads never filled.
-    const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[]}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
+    const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[];live?:boolean}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setPluginsLive(p.live===true);setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
     useEffect(()=>{load();const timer=setInterval(load,5000);return()=>clearInterval(timer)},[])
     // Real usage per project, on its own slow cadence — a pulse costs the project a scan.
     const pulses=usePulses(agents)
@@ -192,8 +198,14 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const mayReadConversation=()=>allows(held, perm.CONVERSATIONS_READ)
     const seeSimulations=perm.allows(held, perm.SIMULATIONS_READ)
     const seeTools=perm.allows(held, perm.TOOLS_READ)
+    const seeSubagents=perm.allows(held, perm.SUBAGENTS_READ)
     const seeChannels=perm.allows(held, perm.CHANNELS_READ)
     const seeAnnotations=perm.allows(held, perm.ANNOTATIONS_READ)
+    // Which extensions the project has on, so a page whose extension is not installed — or a
+    // feature flag switched off — is not offered. Only from a project that answered: a stopped one
+    // says nothing about what it has, and hiding its pages then would make them flicker on restart.
+    const enabledExtensions=useMemo(()=>pluginsLive?new Set(plugins.filter(p=>p.enabled!==false).map(p=>p.id)):null,[plugins,pluginsLive])
+    const installed=(r:Route)=>routeAvailable(r, enabledExtensions)
     type Item = {route:Route;label:string;icon:IconName;show:boolean}
     const groups: {cap:string; items:Item[]}[] = [
         {cap:'Project', items:[
@@ -203,6 +215,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allows(held, perm.VECTOR_STORE_READ)},
             {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
             {route:'tools',label:'Tools',icon:'tool',show:seeTools},
+            {route:'subagents',label:'Sub-agents',icon:'subagent',show:seeSubagents},
         ]},
         {cap:'Insights', items:[
             {route:'analytics',label:'Analytics',icon:'chart',show:true},
@@ -224,6 +237,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const active = (r:Route) => route===r || (r==='conversations' && route==='conversation')
     const page = () => {
         if (denied) return <main><div className="empty"><b>No console access</b><p>{me?.subject ?? session?.subject ?? 'This account'} holds no console role. Ask a console administrator to grant one.</p><a className="btn" href="/">Open the chat</a></div></main>
+        if (!installed(route)) return <NotInstalled route={route}/>
         if (route==='vector-store') return <VectorStorePage project={project} permissions={held}/>
         if (route==='workflows') return <WorkflowsPage projects={agents.map(a=>a.name)} project={project} permissions={held}/>
         if (['conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations.</p></main>
@@ -244,6 +258,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
         if (route==='pets') return <PetsPage key={project} project={project} permissions={held}/>
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>
+        if (route==='subagents') return <SubagentsPage project={project} permissions={held}/>
         if (route==='channels') return <ChannelsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
         if (!selectedProject) return null
@@ -253,12 +268,12 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         <aside>
             <a className="brand" href={`${BASE}/`} onClick={e=>navigate(e,'overview')}><span className="brandMark">{initials(project||'ragbits')}</span><div><b>{project||'Console'}</b><small>Ragbits console</small></div></a>
             {selectedProject && <div className="projectCard"><i className={`dot ${selectedProject.state}`}/><div><b>{selectedProject.state}</b><small>{[selectedProject.framework, placement(selectedProject)].filter(Boolean).join(' · ')}</small></div>{selectedProject.state==='healthy' && <a className="chatLink" href={chatHref(selectedProject)} target="_blank" rel="noreferrer" title={selectedProject.chat_url}>Chat <I name="external" size={13}/></a>}</div>}
-            {!denied && groups.map(group => { const items=group.items.filter(i=>i.show); return items.length ? <nav key={group.cap} aria-label={group.cap}><p>{group.cap}</p>{items.map(item => <a key={item.route} className={active(item.route)?'active':''} href={`${BASE}${ROUTE_PATHS[item.route]}`} onClick={e=>navigate(e,item.route)}><I name={item.icon}/><span>{item.label}</span></a>)}</nav> : null })}
+            {!denied && groups.map(group => { const items=group.items.filter(i=>i.show&&installed(i.route)); return items.length ? <nav key={group.cap} aria-label={group.cap}><p>{group.cap}</p>{items.map(item => <a key={item.route} className={active(item.route)?'active':''} href={`${BASE}${ROUTE_PATHS[item.route]}`} onClick={e=>navigate(e,item.route)}><I name={item.icon}/><span>{item.label}</span></a>)}</nav> : null })}
             <div className="identity"><span className="avatar">{initials(me?.display_name??session?.display_name??'Administrator')}</span><div><b>{me?.display_name??session?.display_name??'Administrator'}</b><small>{me?.subject??session?.subject??'Local administrator'}</small></div>{signOut&&<button className="signOut" onClick={signOut}>Sign out</button>}</div>
         </aside>
         {error&&<div className="error toast">{error}</div>}
-        <Suspense fallback={null}>{(denied || route!=='analytics') && page()}</Suspense>
-        {analyticsMounted&&!denied&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)} browseHistory={seeConversations}/></Suspense></div>}
+        <Suspense fallback={null}>{(denied || route!=='analytics' || !installed('analytics')) && page()}</Suspense>
+        {analyticsMounted&&!denied&&installed('analytics')&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)} browseHistory={seeConversations}/></Suspense></div>}
     </div>
 }
 createRoot(document.getElementById('root')!).render(<SignInGate>{(session,signOut,recheck)=>location.pathname === '/admin/sign-ins' ? <SignInsPage /> : <App session={session} signOut={signOut} onAuthLost={recheck}/>}</SignInGate>)

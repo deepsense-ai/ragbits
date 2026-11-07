@@ -12,13 +12,17 @@ links and tables render. An answer past ``long_answer_chars`` keeps a lead in th
 whole uploaded as a ``.md`` file, or is cut with a note when the upload is refused (``long_answer.py``).
 
 **Progress** — tool calls (``TOOL_CALL_START`` / ``TOOL_CALL_RESULT``, the readable label and failure
-flag of ``ragbits.tool_display``) and a multi-agent turn's subagents (the native ``SUBAGENTS``
-``ACTIVITY_*`` card) — is shown as Slack's own task cards when the client can stream *chunks*
+flag of ``ragbits.tool_display``), a multi-agent turn's subagents (the native ``SUBAGENTS``
+``ACTIVITY_*`` card) and the runs of its declared sub-agents (``ragbits.subagent``, ADR 0244: one card
+per top-level run, taking over the card of the tool call that delegated to it, ADR 0247) — is shown
+as Slack's own task cards when the client can stream *chunks*
 (:class:`ChunkStream`): ``task_update`` chunks beside ``markdown_text`` ones in the same message.
 A stream cannot mix the two modes, so a reply is chunked from its first call or not at all; without
 chunks progress is the assistant status line ("is using lookup…") it always was. A task shows its
-label and status only; its details (what the call was asked, a subagent's summary) only in a
-person's own DM, and a tool's arguments or result never — the web UI is where a call is inspected.
+label and status only; its details (what the call was asked, a subagent's summary, one line of a
+sub-agent's output or its error) only in a person's own DM, and a tool's arguments or result — a
+sub-agent's input, its text, its own calls and the sub-agents it calls in turn — never: the web UI is
+where a call is inspected.
 
 **What follows the answer**, in the same message: a connection the turn needed and does not have
 (``connections.required``, ADR 0176) — in a person's DM, where to connect it; in a shared space,
@@ -46,6 +50,7 @@ agent goes on to say is lost.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -138,6 +143,10 @@ _MAX_TASKS = 50
 _MAX_TASK_TITLE = 200
 _MAX_TASK_TEXT = 1_000
 _SUBAGENTS = "SUBAGENTS"
+#: How much of a sub-agent's output, or its error, a finished card says (in a person's own DM).
+_MAX_RUN_OUTPUT = 200
+#: The fields of a sub-agent's structured output that read as its one-line summary, in preference order.
+_SUMMARY_FIELDS = ("summary", "headline", "title", "answer", "message", "text", "description", "result")
 #: The project's CUSTOM events the reply speaks for (``rb2.connections``, ``rb2.files``,
 #: ``rb2.core``, ``rb2.memory``) — by name, so the channel imports none of those packages.
 CONNECTION_REQUIRED_EVENT = "connections.required"
@@ -145,6 +154,9 @@ FILE_GENERATED_EVENT = "files.generated"
 ARTIFACT_EVENT = "ragbits.artifact"
 IMAGE_EVENT = "ragbits.image"
 TOOL_DISPLAY_EVENT = "ragbits.tool_display"
+#: One event of a declared sub-agent's run, wrapped (ADR 0244): ``{runId, name, event}``, and on its
+#: ``RUN_STARTED`` also ``label``, ``framework``, ``parentToolCallId`` and ``input``.
+SUBAGENT_EVENT = "ragbits.subagent"
 TURN_NOT_SAVED_EVENT = "ragbits.turn_not_saved"
 MEMORY_PROPOSED_EVENT = "memory.proposed"
 MEMORY_SAVED_EVENT = "memory.saved"
@@ -356,6 +368,8 @@ class _Task:
     count: int = 1
     #: How many of them are still running: the card is complete once none is.
     running: int = 1
+    #: The card stands for a declared sub-agent's run (ADR 0247): its status is the run's.
+    run: bool = False
 
     @property
     def title(self) -> str:
@@ -436,6 +450,8 @@ class SlackRenderer:
         self._aliases: dict[str, str] = {}
         self._dirty: dict[str, None] = {}  # task ids with an update not yet sent, in order
         self._subagents: dict[str, _Subagents] = {}
+        #: A declared sub-agent's run id → the card that shows it.
+        self._runs: dict[str, str] = {}
         #: How a shared reply names its location ("#travel", "this group DM") — never a person.
         self._location = location or tr(THIS_CHANNEL)
         # mrkdwn lines under the answer, in order — the location's context line first, when given.
@@ -608,6 +624,8 @@ class SlackRenderer:
                 detail=_str(value.get("detail")),
                 failed=value.get("failed") is True,
             )
+        elif name == SUBAGENT_EVENT:
+            await self._subagent_run(value)
         elif name == FOLLOW_UPS_EVENT:
             for message in value.get("messages") or []:
                 question = " ".join(str(message).split()) if isinstance(message, str) else ""
@@ -681,6 +699,7 @@ class SlackRenderer:
         task = self._tasks.get(task_id)
         if task is None:
             return
+        before = task.chunk()
         if label:
             task.name = label
         if detail and self._audience is Audience.PERSONAL:
@@ -691,6 +710,8 @@ class SlackRenderer:
             task.running = max(task.running - 1, 0)
             if not task.running:
                 task.status = "complete"
+        if task.chunk() == before:
+            return  # nothing Slack shows changed: a run's card already ended when its call returns
         self._dirty[task_id] = None
         await self._maybe_flush()
 
@@ -727,12 +748,92 @@ class SlackRenderer:
                 self._dirty[task_id] = None
         await self._maybe_flush()
 
+    async def _subagent_run(self, value: dict) -> None:
+        """A declared sub-agent's run (ADR 0244): one card from its ``RUN_STARTED`` to its
+        ``RUN_FINISHED`` or ``RUN_ERROR``. Only those three of its events change what Slack shows —
+        its text, its own tool calls and the sub-agents it calls in turn (nested inside its stream)
+        are its card's to stand for, so a run streaming its text sends nothing."""
+        run_id = _str(value.get("runId"))
+        inner = value.get("event")
+        if not run_id or not isinstance(inner, dict):
+            return
+        kind = inner.get("type")
+        if kind == "RUN_STARTED":
+            if run_id in self._runs:
+                return
+            title = _str(value.get("label")) or _str(value.get("name")) or "Sub-agent"
+            await self._status(f"is working on {title}…")
+            if self._mode is not _Mode.CHUNKS:
+                return
+            task = self._run_card(run_id, _str(value.get("parentToolCallId")))
+            if task is None:
+                return
+            task.name, task.run, task.status, task.failed = title, True, "in_progress", False
+            task.count, task.running, task.output = 1, 1, None
+            self._runs[run_id] = task.id
+        elif kind in ("RUN_FINISHED", "RUN_ERROR"):
+            task = self._tasks.get(self._runs.get(run_id, ""))
+            if task is None:
+                return
+            failed = kind == "RUN_ERROR"
+            said = _one_line(inner.get("message")) if failed else run_summary(inner.get("result"))
+            task.status, task.failed, task.running = ("error" if failed else "complete"), failed, 0
+            # What a run found, or why it failed, is the asker's data: said in their own DM only.
+            shown = said if said and self._audience is Audience.PERSONAL else None
+            task.output = defuse_broadcasts(_clip(shown, _MAX_RUN_OUTPUT)) if shown else None
+        else:
+            return
+        self._dirty[task.id] = None
+        await self._maybe_flush()
+
+    def _run_card(self, run_id: str, call: str | None) -> _Task | None:
+        """The card a run is shown on. The tool call that delegated to it (``parentToolCallId``)
+        already has one — Slack cannot take a card back — so the run takes that card over: one
+        thing, shown one way (ADR 0174). A call counted with other calls of its tool on one card
+        (ADR 0228) leaves it for a card of its own first. With no such call, the run opens a card."""
+        card = self._tasks.get(self._aliases.get(call, call)) if call else None
+        if call is None or card is None or card.run:
+            if len(self._tasks) >= _MAX_TASKS:
+                return None
+            card = self._tasks[f"subagent:{run_id}"] = _Task(id=f"subagent:{run_id}", name="")
+            return card
+        if card.count > 1:
+            if len(self._tasks) >= _MAX_TASKS:
+                return None  # the shared card goes on counting the call
+            card = self._split_off(card, call)
+        # A later call of the same tool opens a card of its own, not this run's.
+        self._by_tool = {tool: task_id for tool, task_id in self._by_tool.items() if task_id != card.id}
+        return card
+
+    def _split_off(self, card: _Task, call: str) -> _Task:
+        """``call``'s own card, out of ``card``, which counts it with other calls of its tool. A
+        later call leaves for a new card keyed by its id; the card's first call keeps the card, and
+        the others move to a new one, keyed by the first of them."""
+        others = [alias for alias, task_id in self._aliases.items() if task_id == card.id and alias != call]
+        if call != card.id:
+            del self._aliases[call]
+            own, rest = self._tasks.setdefault(call, _Task(id=call, name=card.name)), card
+        elif others:
+            rest = self._tasks[others[0]] = _Task(id=others[0], name=card.name, details=card.details)
+            del self._aliases[rest.id]
+            self._aliases.update(dict.fromkeys(others[1:], rest.id))
+            self._by_tool = {tool: rest.id if to == card.id else to for tool, to in self._by_tool.items()}
+            own = card
+        else:
+            return card
+        running = rest is not card or rest.status == "in_progress"
+        rest.count, rest.running = card.count - 1, max(card.running - 1, 0)
+        if running:
+            rest.status = "in_progress" if rest.running else ("error" if rest.failed else "complete")
+        self._dirty[rest.id] = None
+        return own
+
     def _close_tasks(self, status: str, *, output: str | None = None) -> None:
         """Nothing is left spinning when the reply ends: a task still under way is done — or failed,
-        when the turn did."""
+        when the turn did. A sub-agent's run the end finds unfinished was cancelled, never done."""
         for task in self._tasks.values():
             if task.status == "in_progress":
-                task.status = status
+                task.status = "error" if task.run else status
                 if output:
                     task.output = output
                 self._dirty[task.id] = None
@@ -1070,6 +1171,34 @@ def error_text(event: RunErrorEvent) -> str:
 
 
 _SUBAGENT_STATUS = {"in_progress": "in_progress", "completed": "complete", "failed": "error"}
+
+
+def run_summary(result: Any) -> str | None:
+    """One line saying what a sub-agent's run found, from its structured output (``RUN_FINISHED``
+    ``result``): the output when it is text or a number, else the first of its top-level fields
+    that reads as a summary (``summary``, ``headline``, ``title`` …) when it is text. Never the
+    structure itself — an output with no such field says nothing, and its card only that it is done."""
+    if isinstance(result, dict):
+        result = next((value for key in _SUMMARY_FIELDS if isinstance(value := result.get(key), str)), None)
+    elif isinstance(result, (int, float)) and not isinstance(result, bool):
+        result = str(result)
+    if not isinstance(result, str):
+        return None
+    try:
+        # A text output that is JSON after all (an agent answering with a serialised object): a blob.
+        if isinstance(json.loads(result), (dict, list)):
+            return None
+    except ValueError:
+        pass
+    line = _one_line(result)
+    return _clip(line, _MAX_RUN_OUTPUT) if line else None
+
+
+def _one_line(text: Any) -> str | None:
+    """The first non-blank line of ``text``, its whitespace collapsed."""
+    if not isinstance(text, str):
+        return None
+    return next((" ".join(line.split()) for line in text.splitlines() if line.strip()), None)
 
 
 def _apply_replace(rows: list[dict[str, Any]], op: Any) -> None:

@@ -108,6 +108,7 @@ plugins:
             - extensions/rb2-adapters-openai/src
             - extensions/rb2-adapters-claude/src
             - extensions/rb2-adapters-ragbits/src
+            - extensions/rb2-adapters-pi/src
             - extensions/rb2-connections/src
             - extensions/rb2-feedback/src
             - extensions/rb2-bugreports/src
@@ -177,6 +178,7 @@ nav:
           - "Add an after-reply producer": how-to/serving/add_an_after_reply_producer.md
           - "Run and deploy a server": how-to/serving/run_and_deploy_a_server.md
           - "Mount services next to the agents": how-to/serving/mount_services_next_to_the_agents.md
+          - "Delegate to sub-agents": how-to/serving/delegate_to_sub_agents.md
       - "Launcher":
           - "Configure the project": how-to/launcher/configure_the_project.md
           - "Serve projects behind the launcher": how-to/launcher/serve_projects_behind_the_launcher.md
@@ -279,6 +281,7 @@ nav:
           - api_reference/adapters/openai_agents.md
           - api_reference/adapters/claude_agent.md
           - api_reference/adapters/ragbits.md
+          - api_reference/adapters/pi.md
       - Extensions:
           - api_reference/extensions/connections.md
           - api_reference/extensions/feedback.md

@@ -53,6 +53,33 @@ def scan_pages(page, cancelled, *, options: dict) -> dict:
     return json.loads(analytics_scan(page, cancelled, dumps(options)))
 
 
+SUBAGENT_EVENT = "ragbits.subagent"
+
+
+def _subagent_start(envelope: Any) -> dict | None:
+    """A sub-agent envelope cut to the run start it carries, at any depth; every other one to None.
+
+    The inner events — text, tool arguments, the input and the structured output — never cross the
+    seam: the calculation reads the start's ``label``/``name`` and nothing else (ADR 0246).
+    """
+    depth = 0
+    while isinstance(envelope, dict) and isinstance(inner := envelope.get("event"), dict):
+        if inner.get("type") == "RUN_STARTED":
+            start: dict = {
+                "label": envelope.get("label"),
+                "name": envelope.get("name"),
+                "event": {"type": "RUN_STARTED"},
+            }
+            for _ in range(depth):
+                start = {"event": {"type": "CUSTOM", "name": SUBAGENT_EVENT, "value": start}}
+            return start
+        if inner.get("type") != "CUSTOM" or inner.get("name") != SUBAGENT_EVENT:
+            return None
+        envelope = inner.get("value")
+        depth += 1
+    return None
+
+
 def calculation_row(row: dict, *, table: str = "conversations") -> dict:
     """Project stored values onto calculation columns; opaque SDK payloads never cross the seam.
 
@@ -101,7 +128,8 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
     event = row.get("event")
     if table == "agui_events" and isinstance(event, dict):
         # The fact counts only the start marker, custom-event name, or subagent labels: a SUBAGENTS
-        # card's rows, or a tool display that names the call it runs under (ADR 0174).
+        # card's rows, a tool display that names the call it runs under (ADR 0174), or a declared
+        # sub-agent's run start, nested ones included (ADR 0246).
         projected = {}
         if row.get("event_type") == "CUSTOM":
             projected = {"name": event.get("name")}
@@ -109,6 +137,10 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
             parent = value.get("parentToolCallId") if isinstance(value, dict) else None
             if event.get("name") == "ragbits.tool_display" and parent:
                 projected["value"] = {"label": value.get("label"), "parentToolCallId": parent}
+            elif event.get("name") == SUBAGENT_EVENT:
+                envelope = _subagent_start(value)
+                if envelope is not None:
+                    projected["value"] = envelope
         elif row.get("event_type") == "ACTIVITY_SNAPSHOT":
             projected = {"activityType": event.get("activityType")}
             if event.get("activityType") == "SUBAGENTS":

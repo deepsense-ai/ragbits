@@ -405,6 +405,14 @@ async def test_static_api_key_resolver_reads_env(monkeypatch, db_conn, conn_user
     )
 
 
+@pytest.mark.parametrize("workspace_entry", [True, False])
+def test_the_workspace_entry_is_published_as_the_application_set_it(workspace_entry):
+    assert connections_catalog(workspace_entry=workspace_entry).config() == {
+        "available": [],
+        "workspace_entry": workspace_entry,
+    }
+
+
 def test_static_api_key_resolver_is_not_connectable():
     from rb2.connections import Connectable
 

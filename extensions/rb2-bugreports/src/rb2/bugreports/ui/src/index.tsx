@@ -26,6 +26,8 @@ export interface BugReportsConfig {
      *  excerpt is shared (a `ReviewerShare`). Without it a selection goes to the deliveries as the
      *  selected turns' text, and there is no server excerpt to preview. */
     excerptPreview: boolean
+    /** *Report this answer* under each answer; the application can turn it off (ADR 0248). */
+    messageAction: boolean
 }
 
 export function parseConfig(featureConfig: unknown): BugReportsConfig {
@@ -37,6 +39,7 @@ export function parseConfig(featureConfig: unknown): BugReportsConfig {
         default_include_conversation?: unknown
         selection?: unknown
         excerpt_preview?: unknown
+        message_action?: unknown
     }
     return {
         enabled: raw.enabled === true,
@@ -48,6 +51,7 @@ export function parseConfig(featureConfig: unknown): BugReportsConfig {
         defaultIncludeConversation: raw.default_include_conversation !== false,
         selection: raw.selection === true,
         excerptPreview: raw.excerpt_preview === true,
+        messageAction: raw.message_action !== false,
     }
 }
 

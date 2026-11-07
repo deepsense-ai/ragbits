@@ -57,6 +57,8 @@ import {
 } from '@ragbits/agui-react'
 import { ShareModal } from './components/ShareModal'
 import { DocumentSourcePanel, type DocumentSourceRenderer } from './components/DocumentSourcePanel'
+import { SubagentPanel } from './components/SubagentPanel'
+import { SubagentTray } from './components/SubagentTray'
 import {
     activeChatPlugins,
     mergeMessageActions,
@@ -874,6 +876,17 @@ function Chat({
         setDocumentSource({ source, store, threadId })
     }, [store, threadId])
     useEffect(() => { setDocumentSource(null) }, [store, threadId, openedConversation])
+    // The sub-agent run open in the panel, by run id, with the runs that called it before it (the
+    // panel's way back). Held for the conversation it was opened in, like a document source.
+    const [subagentPanel, setSubagentPanel] = useState<{
+        runIds: string[]
+        store: ChatStore
+        threadId: string | null
+    } | null>(null)
+    const openSubagent = useCallback((runId: string) => {
+        setSubagentPanel({ runIds: [runId], store, threadId })
+    }, [store, threadId])
+    useEffect(() => { setSubagentPanel(null) }, [store, threadId, openedConversation])
 
     // Whether a plugin's contribution still counts: given by an active plugin for the conversation on
     // screen. Both seams below (selection, message actions) remember who gave theirs and for which
@@ -1274,6 +1287,9 @@ function Chat({
     const composerBlock = (
         <div className="space-y-2.5">
             <div ref={setComposerSlot} data-chat-slot="composer-above" />
+            {/* The latest turn's sub-agents stay in sight on the input — in a read-only render
+                too, where they are part of the transcript. */}
+            <SubagentTray store={store} onOpen={openSubagent} />
             {readOnly ? (
                 // Held for viewing only: no composer at all. Sending would be refused
                 // server-side (someone else's conversation, or one the app made read-only
@@ -1545,6 +1561,7 @@ function Chat({
                                             <AguiProvider
                                                 renderers={pluginRenderers}
                                                 onOpenDocumentSource={renderDocumentSource ? openDocumentSource : undefined}
+                                                onOpenSubagent={openSubagent}
                                                 assetBaseUrl={apiUrl}
                                                 assetHeaders={authHeaders}
                                             >
@@ -1665,6 +1682,26 @@ function Chat({
                     authHeaders={authHeaders}
                     onClose={() => setDocumentSource(null)}
                 />
+            )}
+            {subagentPanel && subagentPanel.store === store && subagentPanel.threadId === threadId && (
+                <ChatPluginContext.Provider value={pluginCtx}>
+                    <SubagentPanel
+                        store={store}
+                        runIds={subagentPanel.runIds}
+                        shell={shell}
+                        renderers={pluginRenderers}
+                        onOpenDocumentSource={renderDocumentSource ? openDocumentSource : undefined}
+                        assetBaseUrl={apiUrl}
+                        assetHeaders={authHeaders}
+                        onOpenNested={(runId) =>
+                            setSubagentPanel((open) => open && { ...open, runIds: [...open.runIds, runId] })
+                        }
+                        onBack={() =>
+                            setSubagentPanel((open) => open && { ...open, runIds: open.runIds.slice(0, -1) })
+                        }
+                        onClose={() => setSubagentPanel(null)}
+                    />
+                </ChatPluginContext.Provider>
             )}
             {activePlugins.map((plugin) =>
                 plugin.Ui ? (

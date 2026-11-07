@@ -433,6 +433,13 @@ describe('report flow: selecting', () => {
         expect(turnBox(2)).toBeChecked()
         expect(turnBox(1)).not.toBeChecked()
     })
+
+    it('offers no per-answer action when the application turned it off', () => {
+        const onMessageActions = vi.fn()
+        setup({ config: { ...CONFIG, messageAction: false }, onMessageActions })
+        expect(onMessageActions).not.toHaveBeenCalled()
+        expect(screen.getByRole('button', { name: 'Report' })).toBeInTheDocument()
+    })
 })
 
 describe('report flow: focus and names', () => {

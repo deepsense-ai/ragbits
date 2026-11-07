@@ -50,6 +50,8 @@ pub const USER_MESSAGE_EVENT: &str = "ragbits.user_message";
 const SUBAGENTS_ACTIVITY: &str = "SUBAGENTS";
 /// A display naming the call it runs under is a sub-agent's call (ADR 0174).
 const TOOL_DISPLAY_EVENT: &str = "ragbits.tool_display";
+/// A declared sub-agent's run, each of its events wrapped in one envelope (ADR 0244, ADR 0246).
+const SUBAGENT_EVENT: &str = "ragbits.subagent";
 const LABEL_COLUMN_PREFIX: &str = "ann_";
 
 // ---------------------------------------------------------------------------------------------
@@ -507,6 +509,28 @@ fn call_purpose(call: &Value) -> &str {
     )
 }
 
+/// The sub-agent a `ragbits.subagent` envelope starts, if it starts one (ADR 0246): the label people
+/// see, else the declared name. Only the `RUN_STARTED` envelope names a run, so a run counts once
+/// however many events it streams. A sub-agent called by a sub-agent rides inside its parent's
+/// inner stream — an envelope whose event is itself an envelope — and is a use of its own.
+fn subagent_run_label(envelope: &Value) -> Option<&str> {
+    let mut envelope = envelope;
+    loop {
+        let inner = envelope.get("event")?;
+        match string(inner, "type") {
+            Some("RUN_STARTED") => {
+                return string(envelope, "label")
+                    .filter(|label| !label.is_empty())
+                    .or_else(|| string(envelope, "name").filter(|name| !name.is_empty()));
+            }
+            Some("CUSTOM") if string(inner, "name") == Some(SUBAGENT_EVENT) => {
+                envelope = inner.get("value")?;
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// `ragbits_analytics.turns.turn_facts`: join the three core grains once per conversation.
 fn turn_facts(
     turn_rows: &[RowRead],
@@ -622,6 +646,11 @@ fn turn_facts(
                         .get("value")
                         .filter(|value| string(value, "parentToolCallId").is_some());
                     if let Some(label) = nested.and_then(|value| string(value, "label")) {
+                        seen_subagents.insert(label.to_string());
+                    }
+                }
+                Some("CUSTOM") if string(event, "name") == Some(SUBAGENT_EVENT) => {
+                    if let Some(label) = event.get("value").and_then(subagent_run_label) {
                         seen_subagents.insert(label.to_string());
                     }
                 }

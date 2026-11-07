@@ -17,6 +17,11 @@ describe('parseConfig', () => {
         expect(parseConfig({ enabled: true, selection: 'yes' }).selection).toBe(false)
     })
 
+    it('reads the per-answer action as on unless the server turned it off', () => {
+        expect(parseConfig({ enabled: true }).messageAction).toBe(true)
+        expect(parseConfig({ enabled: true, message_action: false }).messageAction).toBe(false)
+    })
+
     it('reads the excerpt preview, published only where an excerpt is shared', () => {
         expect(parseConfig({ enabled: true, selection: true, excerpt_preview: true }).excerptPreview).toBe(true)
         expect(parseConfig({ enabled: true, selection: true }).excerptPreview).toBe(false)

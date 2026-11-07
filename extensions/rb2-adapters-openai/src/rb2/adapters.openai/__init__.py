@@ -18,13 +18,17 @@ from .adapter import (
 )
 from .connected_tools import build_context, build_tools
 from .mapper import OpenAIAguiMapper
+from .subagents import OpenAISubagentDriver, subagent_driver, subagent_tool
 
 __all__ = [
     "OpenAIAgentAdapter",
     "OpenAIAguiMapper",
     "OpenAIFunctionAdapter",
+    "OpenAISubagentDriver",
     "build_adapter",
     "build_context",
     "build_tools",
     "build_openai_adapter",
+    "subagent_driver",
+    "subagent_tool",
 ]

@@ -127,7 +127,7 @@ from .scopes import (
 )
 from .session_store import RedbSessionStore, delete_sessions
 from .store import UNSAVED_TURN_KEY, AguiStore, Permission, owned_by, redacted_events
-from .turn_events import TurnEvents, reset_turn_events, set_turn_events
+from .turn_events import TurnEvents, reset_turn_events, set_turn_events, wake_on_push
 from .usage import bind_llm_call_sink, reset_llm_call_sink
 
 logger = logging.getLogger("serve")
@@ -1585,10 +1585,15 @@ class AgentRuntime:
             context_token = set_turn_context(user_context_from(ctx))
             capabilities_token = set_turn_capabilities(ctx.capabilities)
             # What agent code emits mid-turn (rb2.emit_event, ADR 0176): streamed and logged by
-            # this loop ahead of the next adapter event, so it lands before RUN_FINISHED on every
-            # adapter without one of them knowing.
-            outbox = TurnEvents()
+            # this loop as soon as it is emitted — while the tool that emitted it is still running
+            # (ADR 0244) — and always ahead of the next adapter event, so it lands before
+            # RUN_FINISHED on every adapter without one of them knowing.
+            outbox = TurnEvents(thread_id=payload.thread_id, run_id=payload.run_id)
             outbox_token = set_turn_events(outbox)
+            outbox_ready = wake_on_push(outbox)
+            # The adapter loop and the outbox flusher below take turns on the stream: an event and
+            # what was emitted ahead of it are logged and streamed in one order.
+            emitting = asyncio.Lock()
             terminal_seen = False
 
             async def flush_outbox() -> None:
@@ -1601,56 +1606,68 @@ class AgentRuntime:
                     buffered.append(event_to_wire(emitted))
                     await emit(emitted)
 
+            async def stream_outbox() -> None:
+                # While the adapter is busy — a tool call in flight, a sub-agent running inside it —
+                # it yields nothing, and what its tools emit must still reach the user (ADR 0244).
+                while True:
+                    await outbox_ready.wait()
+                    outbox_ready.clear()
+                    async with emitting:
+                        await flush_outbox()
+
             # Extension turn scopes (e.g. an observability span) wrap the whole stream so their
             # duration is the turn's latency; ctx outputs (usage, model) are filled by exit time.
             with contextlib.ExitStack() as turn_scopes:
                 for _ext_id, hooks in space.turn_hooks:
                     turn_scopes.enter_context(hooks.turn_scope(ctx))
+                flusher = asyncio.ensure_future(stream_outbox())
                 try:
                     async for event in agen:
-                        # What a resume answered is the runtime's record, never an agent's: one
-                        # yielded under that name would mark cards the user never answered.
-                        if isinstance(event, CustomEvent) and event.name == RESUME_DECISIONS_EVENT:
-                            logger.warning(
-                                "dropped an agent-emitted %s event (conversation=%s)", event.name, conversation_id
-                            )
-                            continue
-                        await flush_outbox()
-                        # An adapter may *yield* a terminal RUN_ERROR instead of raising: the
-                        # Pydantic SDK swallows its run exception into an event, and the ragbits
-                        # ChatInterface path turns a v1 ``ErrorResponse`` into one. Either way the
-                        # turn failed, and without noticing here it would record as `active` and
-                        # collect post-commit hooks and an epilogue for a reply that never landed
-                        # (the error would be on the wire but nowhere else). The adapter's message is on the wire, so
-                        # this only classifies — it does not emit a second error event.
-                        if isinstance(event, RunErrorEvent) and error is None:
-                            error = AdapterReportedError(event.message or "the agent run failed")
-                            for _ext_id, hooks in space.turn_hooks:
-                                try:
-                                    hooks.on_turn_error(ctx, error)
-                                except Exception:
-                                    logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
-                        buffered.append(event_to_wire(event))
-                        # A terminal event can reach the browser before the adapter finishes and the
-                        # turn is written; a reload in between must wait for the write, not miss it.
-                        if saving is None and isinstance(event, RunFinishedEvent | RunErrorEvent):
-                            saving = self._begin_save(tenant_id, conversation_id)
-                        if isinstance(event, RunFinishedEvent | RunErrorEvent):
-                            terminal_seen = True
-                        await emit(event)  # backpressure: a slow consumer paces the run
-                        if isinstance(event, RunFinishedEvent) and error is None:
-                            # From the moment the consumer takes this, the reply is whole and the
-                            # rest of the turn is its commit (ADR 0164).
-                            delivery.finished_at = streamed
-                        elif isinstance(event, RunStartedEvent) and unsaved_notice and not notice_sent:
-                            # The previous turn's commit failed after its writer had gone (ADR 0164).
-                            # Logged like any streamed event, so a delivered prefix stays aligned.
-                            notice_sent = True
-                            notice = CustomEvent(
-                                name=TURN_NOT_SAVED_EVENT, value={"message": PREVIOUS_TURN_NOT_SAVED_MESSAGE}
-                            )
-                            buffered.append(event_to_wire(notice))
-                            await emit(notice)
+                        async with emitting:
+                            # What a resume answered is the runtime's record, never an agent's: one
+                            # yielded under that name would mark cards the user never answered.
+                            if isinstance(event, CustomEvent) and event.name == RESUME_DECISIONS_EVENT:
+                                logger.warning(
+                                    "dropped an agent-emitted %s event (conversation=%s)", event.name, conversation_id
+                                )
+                                continue
+                            await flush_outbox()
+                            # An adapter may *yield* a terminal RUN_ERROR instead of raising: the
+                            # Pydantic SDK swallows its run exception into an event, and the ragbits
+                            # ChatInterface path turns a v1 ``ErrorResponse`` into one. Either way the
+                            # turn failed, and without noticing here it would record as `active` and
+                            # collect post-commit hooks and an epilogue for a reply that never landed
+                            # (the error would be on the wire but nowhere else). The adapter's message
+                            # is on the wire, so this only classifies — it does not emit a second error
+                            # event.
+                            if isinstance(event, RunErrorEvent) and error is None:
+                                error = AdapterReportedError(event.message or "the agent run failed")
+                                for _ext_id, hooks in space.turn_hooks:
+                                    try:
+                                        hooks.on_turn_error(ctx, error)
+                                    except Exception:
+                                        logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
+                            buffered.append(event_to_wire(event))
+                            # A terminal event can reach the browser before the adapter finishes and the
+                            # turn is written; a reload in between must wait for the write, not miss it.
+                            if saving is None and isinstance(event, RunFinishedEvent | RunErrorEvent):
+                                saving = self._begin_save(tenant_id, conversation_id)
+                            if isinstance(event, RunFinishedEvent | RunErrorEvent):
+                                terminal_seen = True
+                            await emit(event)  # backpressure: a slow consumer paces the run
+                            if isinstance(event, RunFinishedEvent) and error is None:
+                                # From the moment the consumer takes this, the reply is whole and the
+                                # rest of the turn is its commit (ADR 0164).
+                                delivery.finished_at = streamed
+                            elif isinstance(event, RunStartedEvent) and unsaved_notice and not notice_sent:
+                                # The previous turn's commit failed after its writer had gone (ADR 0164).
+                                # Logged like any streamed event, so a delivered prefix stays aligned.
+                                notice_sent = True
+                                notice = CustomEvent(
+                                    name=TURN_NOT_SAVED_EVENT, value={"message": PREVIOUS_TURN_NOT_SAVED_MESSAGE}
+                                )
+                                buffered.append(event_to_wire(notice))
+                                await emit(notice)
                 except asyncio.CancelledError:
                     # The consumer cancelled us. Fall through to the aclose below (deterministic
                     # teardown — e.g. the Claude subprocess is terminated) and record the
@@ -1683,6 +1700,9 @@ class AgentRuntime:
                         buffered.append(event_to_wire(error_event))
                         await emit(error_event)
                 finally:
+                    # Not awaited: a cancelled flusher stops at its next await, so it adds nothing
+                    # to the log past this point, and waiting here could itself be cancelled.
+                    flusher.cancel()
                     if saving is None:
                         saving = self._begin_save(tenant_id, conversation_id)
                     reset_turn_capabilities(capabilities_token)

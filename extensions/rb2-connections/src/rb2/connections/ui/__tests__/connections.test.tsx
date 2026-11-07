@@ -134,6 +134,19 @@ describe('connections plugin', () => {
         expect(await screen.findByTestId('connections-panel')).toBeInTheDocument()
     })
 
+    it('leaves the entry, the panel and its open request to an application that turned the entry off', () => {
+        const fetchMock = vi.fn(async () => json({ connections: STATUS }))
+        vi.stubGlobal('fetch', fetchMock)
+        window.history.replaceState(null, '', '/app?open=connections')
+        const { ctx } = context({ featureConfig: { workspace_entry: false } })
+        render(<Ui ctx={ctx} />)
+        expect(screen.queryByTestId('connections-workspace-item')).toBeNull()
+        expect(ctx.shell.canOpen('connections.panel')).toBe(false)
+        expect(window.location.search).toBe('?open=connections')
+        expect(fetchMock).not.toHaveBeenCalled()
+        window.history.replaceState(null, '', '/')
+    })
+
     it('registers the connect card for the connections.required event', () => {
         expect(plugin.renderers?.custom?.['connections.required']).toBe(ConnectionRequiredCard)
     })

@@ -799,6 +799,17 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             post(admin::project_tool_call.layer(need(perm::TOOLS_RUN)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
         )
+        // A project's registered sub-agents (ADR 0244), relayed as its tools are (ADR 0169): listed under
+        // `subagents.read`, run under `subagents.run` with the operator stamped as the caller.
+        .route(
+            "/api/agents/{name}/subagents",
+            get(admin::project_subagents.layer(need(perm::SUBAGENTS_READ))),
+        )
+        .route(
+            "/api/agents/{name}/subagents/{subagent}/run",
+            post(admin::project_subagent_run.layer(need(perm::SUBAGENTS_RUN)))
+                .layer(axum::extract::DefaultBodyLimit::max(admin::SUBAGENT_RUN_BODY_LIMIT)),
+        )
         // The channels a project added, as each describes itself (ADR 0181).
         .route(
             "/api/agents/{name}/channels",

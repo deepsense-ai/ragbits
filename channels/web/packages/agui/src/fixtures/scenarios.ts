@@ -4,6 +4,7 @@
  * USER_MESSAGE / CONFIRMATION_RESPONSE entries the client adds), so
  * `foldLog(scenario.log)` renders the same conversation the live demo does.
  */
+import type { AguiEvent } from '../events'
 import type { LogEntry } from '../reducer'
 import { RAGBITS_CUSTOM } from '../events'
 import { DEMO_IMAGE_URL } from './examples'
@@ -238,6 +239,139 @@ function escalationFinish(runId: string): LogEntry {
             ],
         },
     }
+}
+
+/** One inner event of sub-run `runId`, wrapped as the wire carries it (`ragbits.subagent`). */
+function envelope(
+    runId: string,
+    event: AguiEvent,
+    start?: { label: string; framework: string; parentToolCallId: string; input: unknown }
+): LogEntry {
+    return {
+        type: 'CUSTOM',
+        name: RAGBITS_CUSTOM.subagent,
+        value: { runId, name: 'researcher', event, ...start },
+    }
+}
+
+/** A researcher sub-run delegated to by tool call `parentToolCallId`: it says what it is doing,
+ *  searches the web once, and ends with `terminal`. Its events, already wrapped. */
+function researcherRun(
+    runId: string,
+    parentToolCallId: string,
+    task: string,
+    note: string,
+    search: { query: string; result: string },
+    terminal: AguiEvent
+): LogEntry[] {
+    const searchId = `${runId}-search`
+    const inner: AguiEvent[] = [
+        { type: 'RUN_STARTED', threadId: 'thread-demo', runId },
+        ...(streamed(`${runId}-msg`, note, 16) as AguiEvent[]),
+        { type: 'TOOL_CALL_START', toolCallId: searchId, toolCallName: 'web_search' },
+        { type: 'TOOL_CALL_ARGS', toolCallId: searchId, delta: JSON.stringify({ query: search.query }) },
+        { type: 'TOOL_CALL_END', toolCallId: searchId },
+        {
+            type: 'TOOL_CALL_RESULT',
+            messageId: `${searchId}-result`,
+            toolCallId: searchId,
+            content: search.result,
+        },
+        terminal,
+    ]
+    return inner.map((event, index) =>
+        envelope(
+            runId,
+            event,
+            index === 0
+                ? { label: 'Researcher', framework: 'pydantic_ai', parentToolCallId, input: { task } }
+                : undefined
+        )
+    )
+}
+
+/** Two runs' entries taken in turn, as two sub-agents working in parallel stream them. */
+function interleaved(a: LogEntry[], b: LogEntry[]): LogEntry[] {
+    const out: LogEntry[] = []
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if (i < a.length) out.push(a[i])
+        if (i < b.length) out.push(b[i])
+    }
+    return out
+}
+
+const SEASON_FINDINGS = {
+    headline: 'Late spring and early autumn are the best time to visit Lisbon',
+    highlights: [
+        'May–June and September–October: 22–26 °C, fewer crowds than July–August',
+        'Santo António festival fills the city in mid-June',
+        'Winter is mild but rainy; many miradouros are best in clear spring light',
+    ],
+    sources: ['https://www.visitlisboa.com/en', 'https://www.ipma.pt/en/'],
+}
+
+function subagentsBlock(): LogEntry[] {
+    const tasks = {
+        season: 'Find the best time of year to visit Lisbon',
+        hotels: 'Find well-reviewed budget hotels in Alfama',
+    }
+    const hotelsError = 'The hotel search provider returned 503 Service Unavailable.'
+    return [
+        ...streamed(
+            'msg-sub-intro',
+            "I'll research this along two lines at once: when to go, and where to stay."
+        ),
+        { type: 'TOOL_CALL_START', toolCallId: 'call-research-1', toolCallName: 'researcher' },
+        { type: 'TOOL_CALL_ARGS', toolCallId: 'call-research-1', delta: JSON.stringify({ task: tasks.season }) },
+        { type: 'TOOL_CALL_END', toolCallId: 'call-research-1' },
+        { type: 'TOOL_CALL_START', toolCallId: 'call-research-2', toolCallName: 'researcher' },
+        { type: 'TOOL_CALL_ARGS', toolCallId: 'call-research-2', delta: JSON.stringify({ task: tasks.hotels }) },
+        { type: 'TOOL_CALL_END', toolCallId: 'call-research-2' },
+        ...interleaved(
+            researcherRun(
+                'sub-season',
+                'call-research-1',
+                tasks.season,
+                'Checking seasonal weather and crowd levels.',
+                {
+                    query: 'Lisbon best month to visit weather crowds',
+                    result: 'Visit Lisboa: spring and autumn bring mild weather and thinner crowds…',
+                },
+                { type: 'RUN_FINISHED', threadId: 'thread-demo', runId: 'sub-season', result: SEASON_FINDINGS }
+            ),
+            researcherRun(
+                'sub-hotels',
+                'call-research-2',
+                tasks.hotels,
+                'Searching hotel listings in Alfama.',
+                { query: 'Alfama budget hotel reviews', result: 'Error: upstream returned 503' },
+                { type: 'RUN_ERROR', message: hotelsError, code: 'tool_error' }
+            )
+        ),
+        {
+            type: 'TOOL_CALL_RESULT',
+            messageId: 'call-research-1-result',
+            toolCallId: 'call-research-1',
+            content: JSON.stringify(SEASON_FINDINGS),
+        },
+        {
+            type: 'TOOL_CALL_RESULT',
+            messageId: 'call-research-2-result',
+            toolCallId: 'call-research-2',
+            content: `Sub-agent researcher failed: ${hotelsError}`,
+        },
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.toolDisplay,
+            value: { toolCallId: 'call-research-2', failed: true },
+        },
+        ...streamed(
+            'msg-sub-answer',
+            'Go in late spring (May–June) or early autumn (September–October): warm, and calmer than ' +
+                "high summer. I couldn't check Alfama hotels — the search provider was down — so ask " +
+                'me again in a bit for those.'
+        ),
+    ]
 }
 
 export const SCENARIOS: ScenarioFixture[] = [
@@ -487,6 +621,14 @@ export const SCENARIOS: ScenarioFixture[] = [
             ),
             escalationFinish('run-demo'),
         ],
+    },
+    {
+        key: 'subagents',
+        title: 'Sub-agents',
+        prompt: 'Plan a trip to Lisbon',
+        description:
+            'The orchestrator delegates to two researcher sub-agents through parallel tool calls. Each sub-run is a whole AG-UI run nested in the turn, every inner event wrapped in CUSTOM ragbits.subagent; one returns structured findings in its RUN_FINISHED result, the other ends in RUN_ERROR.',
+        log: runFrame('subagents', 'Plan a trip to Lisbon', subagentsBlock(), 'run-subagents'),
     },
     {
         key: 'error',

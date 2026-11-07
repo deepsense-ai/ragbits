@@ -144,6 +144,16 @@ export function CustomEventBody({ event }: { event: CustomEvent }) {
                 <Line>Not a gauge reading: kept visible as an event.</Line>
             )
         }
+        case RAGBITS_CUSTOM.subagent: {
+            const inner = value.event as { type?: unknown } | undefined
+            return (
+                <Line>
+                    Sub-agent <Mono>{String(value.name ?? '?')}</Mono> run{' '}
+                    <Mono>{String(value.runId ?? '?')}</Mono>:{' '}
+                    <Mono>{typeof inner?.type === 'string' ? inner.type : 'no event'}</Mono>
+                </Line>
+            )
+        }
         case RAGBITS_CUSTOM.compaction: {
             const item = reduceEntry(emptyConversation(), event).items.find(
                 (entry): entry is CompactionItem => entry.kind === 'compaction'

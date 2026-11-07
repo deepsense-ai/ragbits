@@ -203,6 +203,10 @@ export const SIMULATIONS_RUN = 'admin:simulations:run'
 // Tools (ADR 0169): read lists a project's declared tools; run calls one for real, as the operator.
 export const TOOLS_READ = 'admin:tools:read'
 export const TOOLS_RUN = 'admin:tools:run'
+// Sub-agents: read lists a project's registered sub-agents; run drives one for real, as the operator —
+// its model and the tools it reaches — mirroring tools.
+export const SUBAGENTS_READ = 'admin:subagents:read'
+export const SUBAGENTS_RUN = 'admin:subagents:run'
 // Channels (ADR 0181): read lists the channels a project added, as each describes itself; manage
 // changes which shared locations a channel answers in, as whom and with what (ADR 0198).
 export const CHANNELS_READ = 'admin:channels:read'

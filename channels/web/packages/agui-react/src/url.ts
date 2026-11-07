@@ -20,8 +20,8 @@ const RESOLUTION_BASE = 'https://ragbits.invalid/'
  * The URL to use as an `href`, or `null` if it isn't a safe link target. Returns the *original*
  * string (relative URLs stay relative) — resolution against the base is only used to read the scheme.
  */
-export function safeHref(raw: string): string | null {
-    const url = raw.trim()
+export function safeHref(raw: string | null | undefined): string | null {
+    const url = raw?.trim()
     if (!url) return null
     let protocol: string
     try {

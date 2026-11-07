@@ -97,6 +97,11 @@ pub enum Scope {
     /// integrations — it can send, write or spend — and reading its declaration does not.
     ToolsRead,
     ToolsRun,
+    /// A project's registered sub-agents (`/api/console/subagents`): list them, or run one with
+    /// typed input. Two scopes, as for tools, because a run spends model budget and reaches the
+    /// sub-agent's tools — and reading its registration does not.
+    SubagentsRead,
+    SubagentsRun,
     /// The channels a project added, as each describes itself (`/api/console/channels`, ADR 0181).
     ChannelsRead,
     /// An operator's change to a channel's administration — enable a shared location, set its access,
@@ -160,6 +165,8 @@ impl Scope {
             Self::PetsManage => "pets-manage",
             Self::ToolsRead => "tools-read",
             Self::ToolsRun => "tools-run",
+            Self::SubagentsRead => "subagents-read",
+            Self::SubagentsRun => "subagents-run",
             Self::ChannelsRead => "channels-read",
             Self::ChannelsManage => "channels-manage",
             Self::ChannelsConversations => "channels-conversations",

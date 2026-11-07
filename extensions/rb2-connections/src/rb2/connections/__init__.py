@@ -153,6 +153,9 @@ class ConnectionsExtension(Extension):
     #: The app's own page for the consent popup (ADR 0224): the callback sends the popup there with
     #: a one-time result id, and the connecting step opens it first. ``None`` keeps the plain page.
     result_page: str | None = None
+    #: The Connections workspace entry and its panel (ADR 0248). Off, the app offers the list
+    #: itself and answers ``requestOpen('connections.panel')``; the connection card stays.
+    workspace_entry: bool = True
 
     # --- the app-author surface (was RagbitsApp.add_connection / connection_tools) -------------
 
@@ -455,7 +458,8 @@ class ConnectionsExtension(Extension):
             "available": [
                 {"id": spec.id, "display_name": spec.display_name, "description": spec.description}
                 for spec in self._specs.values()
-            ]
+            ],
+            "workspace_entry": self.workspace_entry,
         }
 
     @asynccontextmanager
@@ -490,12 +494,16 @@ class ConnectionsExtension(Extension):
                 pass
 
 
-def connections(*, result_page: str | None = None) -> ConnectionsExtension:
+def connections(*, result_page: str | None = None, workspace_entry: bool = True) -> ConnectionsExtension:
     """The connections extension with an empty catalog — declare on it, then ``app.use(...)`` it.
 
     ``result_page`` is a path on this server, such as ``"/connections/result"``, where the app
     renders the consent popup itself (ADR 0224). It must be a plain path: the popup is sent there
     after a provider redirect, so anything that could point elsewhere is refused at declaration.
+
+    ``workspace_entry=False`` drops the Connections entry, its panel, ``?open=connections`` and the
+    answer to ``requestOpen('connections.panel')``, for an app that offers the list itself; the
+    connection card stays (ADR 0248).
     """
     _check_result_page(result_page)
     ext = ConnectionsExtension(
@@ -504,6 +512,7 @@ def connections(*, result_page: str | None = None) -> ConnectionsExtension:
         on_tenant_erase=erase_tenant,
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         result_page=result_page,
+        workspace_entry=bool(workspace_entry),
     )
     from .router import router
 

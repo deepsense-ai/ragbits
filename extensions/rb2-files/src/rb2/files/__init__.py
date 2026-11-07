@@ -61,6 +61,7 @@ def files(
     render_pages: PageRenderer | None = None,
     retention_days: int | None = None,
     cleanup_interval_hours: float = 6.0,
+    conversation_action: bool = True,
 ) -> Extension:
     """The generated-files extension, configured — what a host hands to ``app.use()`` (ADR 0098).
 
@@ -70,7 +71,8 @@ def files(
     tool registers without pages have no preview. ``retention_days`` deletes files older than that
     on a sweep every ``cleanup_interval_hours`` (``None`` keeps them until their conversation is
     erased); the sweep also frees the bytes of every erased file, so it runs whether or not
-    retention is set.
+    retention is set. ``conversation_action=False`` drops the header's Files action and its panel;
+    the file card in the timeline stays (ADR 0248).
     """
     if retention_days is not None and (
         isinstance(retention_days, bool) or not isinstance(retention_days, int) or retention_days < 1
@@ -131,7 +133,11 @@ def files(
         routers=[files_router(_service_of)],
         hooks=hooks,
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=lambda: {"enabled": True, "previews": render_pages is not None},
+        config=lambda: {
+            "enabled": True,
+            "previews": render_pages is not None,
+            "conversation_action": bool(conversation_action),
+        },
         lifespan=_lifespan,
     )
 

@@ -37,6 +37,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 
+from pydantic import BaseModel
+
 from rb2.core.after_reply import AfterReplyProducer
 from rb2.core.artifacts import UploadLimits
 from rb2.core.config import BackgroundTask, BackgroundTasks, TaskWork
@@ -44,6 +46,7 @@ from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement
 from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
+from rb2.core.subagents import SubagentDeclaration, SubagentDriver, declare_subagent
 
 # The web channel's UI payload, defined beside it and re-exported here (ADR 0168).
 from rb2.web.ui import UIConfig as UIConfig
@@ -128,6 +131,7 @@ class RagbitsApp:
 
     def __init__(self) -> None:
         self._registry: dict[str, AgentRegistration] = {}
+        self._subagents: dict[str, SubagentDeclaration] = {}
         self._epilogue: list[EpilogueProducer] = []
         self._epilogue_classify_inline: bool = False
         self._epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S
@@ -278,6 +282,54 @@ class RagbitsApp:
 
     def agents(self) -> dict[str, AgentRegistration]:
         return dict(self._registry)
+
+    # --- sub-agents (ADR 0244) ---------------------------------------------------------------
+
+    def subagent(
+        self,
+        agent: Any,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        label: str | None = None,
+        input_type: type[BaseModel] | None = None,
+        prompt: Callable[[Any], str] | None = None,
+        framework: str | None = None,
+        driver: SubagentDriver | None = None,
+    ) -> SubagentDeclaration:
+        """Register a sub-agent: an SDK agent another agent calls, listed in the launcher console.
+
+        ``agent`` is the SDK's own agent object (a Pydantic AI or OpenAI Agents ``Agent``) — the
+        keywords are :func:`rb2.declare_subagent`'s, and ``name`` and ``description`` are required
+        for one — or a declaration already made with it. Returns the declaration: ``await
+        decl.run(...)`` runs it, and ``decl.tool_spec()`` or an adapter's ``subagent_tool(decl)``
+        hands it to the orchestrating agent as a tool. A second sub-agent of the same name is refused.
+        """
+        if isinstance(agent, SubagentDeclaration):
+            if any(value is not None for value in (name, description, label, input_type, prompt, framework, driver)):
+                raise TypeError("subagent() takes a declaration as it is; declare it with those options instead")
+            declaration = agent
+        else:
+            if name is None or description is None:
+                raise TypeError("subagent() needs name= and description= to declare an agent")
+            declaration = declare_subagent(
+                agent,
+                name=name,
+                description=description,
+                label=label,
+                input_type=input_type,
+                prompt=prompt,
+                framework=framework,
+                driver=driver,
+            )
+        if declaration.name in self._subagents:
+            raise ValueError(f"a sub-agent named {declaration.name!r} is already registered")
+        self._subagents[declaration.name] = declaration
+        return declaration
+
+    def subagents(self) -> list[SubagentDeclaration]:
+        """Every registered sub-agent, in registration order."""
+        return list(self._subagents.values())
 
     # --- background tasks (ADR 0170) ----------------------------------------------------------
 

@@ -412,6 +412,8 @@
     --agui-node-offset-card: 0.84rem;
     /* the pending row's padding */
     --agui-node-offset-pending: 0.25rem;
+    /* sub-agent card padding + half its head line (as tall as its small Open button) */
+    --agui-node-offset-subagent: 0.5rem;
 }
 .agui-row[data-kind='user'] {
     --agui-node-offset: var(--agui-node-offset-user);
@@ -471,6 +473,9 @@
 }
 .agui-row[data-kind='pending'] {
     --agui-node-offset: var(--agui-node-offset-pending);
+}
+.agui-row[data-kind='subagent'] {
+    --agui-node-offset: var(--agui-node-offset-subagent);
 }
 
 /* The event-category icon at the margin. `data-category` selects the hue;
@@ -609,6 +614,8 @@
 @media (prefers-reduced-motion: reduce) {
     .agui-caret,
     .agui-tick-live,
+    .agui-subagent-run-glyph,
+    .agui-subagent-run[data-live] .agui-subagent-run-title,
     .agui-spine-icon-live,
     .agui-chips,
     .agui-pending-dots > span {
@@ -1419,6 +1426,300 @@ summary.agui-tools-call-head {
 .agui-subagent-source {
     color: var(--agui-accent);
     word-break: break-all;
+}
+
+/* A sub-agent run (SubagentBlock): one compact card per run — its status, name, what it did, a line
+   of what it returned — opened into SubagentDetail in the host's panel or in place. */
+.agui-subagent-run {
+    padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+}
+.agui-subagent-run-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    min-height: 1.75rem;
+    font-size: 14px;
+}
+.agui-subagent-run-glyph {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--agui-success);
+}
+.agui-subagent-run-glyph[data-status='running'] {
+    color: var(--agui-accent);
+    animation: agui-tick 1.6s ease-in-out infinite;
+}
+.agui-subagent-run-glyph[data-status='failed'] {
+    color: var(--agui-alert);
+}
+.agui-subagent-run-glyph[data-status='cancelled'] {
+    color: var(--agui-ink-faint);
+}
+.agui-subagent-run-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+}
+.agui-subagent-run[data-live] .agui-subagent-run-title {
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 38%, rgb(0 0 0 / 0.35) 50%, #000 62%, #000 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 38%, rgb(0 0 0 / 0.35) 50%, #000 62%, #000 100%);
+    -webkit-mask-size: 250% 100%;
+    mask-size: 250% 100%;
+    animation: agui-sweep 2.2s linear infinite;
+}
+.agui-subagent-run-facts {
+    flex: 0 0 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agui-ink-muted);
+    font-size: 13px;
+}
+.agui-subagent-run[data-status='failed'] .agui-subagent-run-facts {
+    color: var(--agui-alert);
+}
+.agui-subagent-run-brief {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agui-ink-faint);
+    font-size: 13px;
+}
+.agui-subagent-run-open {
+    flex-shrink: 0;
+    margin-left: auto;
+}
+.agui-subagent-run-preview {
+    margin: 0 0 0.125rem 1.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agui-ink-muted);
+    font-size: 13px;
+    line-height: 1.25rem;
+}
+.agui-subagent-run-preview[data-tone='failed'] {
+    color: var(--agui-alert);
+}
+.agui-subagent-run-inline {
+    margin: 0.5rem 0.25rem 0.375rem 0;
+    border-top: 1px solid var(--agui-line);
+    padding-top: 0.625rem;
+}
+
+/* SubagentDetail: header, then Input / Activity / Output sections. The activity is the inner run's
+   own timeline, so it keeps the rail; nested deeper it only indents. */
+.agui-subagent-detail {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: minmax(0, 1fr);
+    font-family: var(--agui-font-sans);
+    color: var(--agui-ink);
+}
+.agui-subagent-detail-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+.agui-subagent-detail-head > .agui-subagent-run-glyph {
+    margin-top: 0.1875rem;
+}
+.agui-subagent-detail-title {
+    display: grid;
+    gap: 0.125rem;
+    min-width: 0;
+}
+.agui-subagent-detail-name {
+    font-size: 15px;
+    font-weight: 600;
+}
+.agui-subagent-detail-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.375rem;
+    color: var(--agui-ink-muted);
+    font-size: 13px;
+}
+.agui-subagent-detail-section {
+    display: grid;
+    gap: 0.375rem;
+    grid-template-columns: minmax(0, 1fr);
+}
+.agui-subagent-detail-label {
+    margin: 0;
+    font-family: var(--agui-font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--agui-ink-faint);
+}
+.agui-subagent-detail-empty {
+    margin: 0;
+    color: var(--agui-ink-faint);
+    font-size: 13px;
+}
+.agui-subagent-detail-error {
+    margin: 0;
+    border-radius: var(--agui-radius-sm);
+    background: var(--agui-alert-bg);
+    padding: 0.5rem 0.625rem;
+    color: var(--agui-alert);
+    font-size: 13px;
+    white-space: pre-wrap;
+}
+.agui-subagent-detail-activity {
+    border-left: 2px solid var(--agui-line);
+    padding-left: 0.75rem;
+}
+.agui-subagent-output {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+}
+.agui-subagent-output-field {
+    display: grid;
+    gap: 0.125rem;
+    grid-template-columns: minmax(0, 1fr);
+}
+.agui-subagent-output-field > dt {
+    color: var(--agui-ink-muted);
+    font-family: var(--agui-font-mono);
+    font-size: 12px;
+}
+.agui-subagent-output-field > dd {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.375rem;
+}
+.agui-subagent-output-list {
+    margin: 0;
+    padding-left: 1.125rem;
+    list-style: disc;
+}
+/* Opened in place, the card above already names the run, and in the chat's panel its title does:
+   the detail keeps its meta line (and, in the panel, its status mark). */
+.agui-subagent-run-inline .agui-subagent-detail-head > .agui-subagent-run-glyph,
+.agui-subagent-run-inline .agui-subagent-detail-name,
+.agui-subagent-panel > .agui-subagent-detail > .agui-subagent-detail-head .agui-subagent-detail-name {
+    display: none;
+}
+.agui-subagent-panel > .agui-subagent-detail > .agui-subagent-detail-head > .agui-subagent-run-glyph {
+    margin-top: 0;
+}
+
+/* The chat's sub-agent tray (SubagentTray): above the composer, the latest turn's sub-agents as
+   chips. Compact — it sits on the input — and the chips scroll sideways rather than grow it. */
+.agui-subagent-tray {
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius-lg);
+    background: var(--agui-surface);
+    padding: 0.25rem 0.375rem 0.25rem 0.625rem;
+    font-family: var(--agui-font-sans);
+    color: var(--agui-ink);
+}
+.agui-subagent-tray-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 1.5rem;
+    border: none;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+.agui-subagent-tray-title {
+    font-weight: 500;
+}
+.agui-subagent-tray-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agui-ink-muted);
+}
+.agui-subagent-tray-summary [data-tone='failed'] {
+    color: var(--agui-alert);
+}
+.agui-subagent-tray-chevron {
+    display: inline-flex;
+    color: var(--agui-ink-faint);
+    transition: transform 120ms ease;
+}
+.agui-subagent-tray-chevron[data-open] {
+    transform: rotate(90deg);
+}
+.agui-subagent-tray-chips {
+    display: flex;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0.25rem 0 0.25rem;
+    list-style: none;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+.agui-subagent-tray-chips[hidden] {
+    display: none;
+}
+.agui-subagent-chip {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: 20rem;
+    border: 1px solid var(--agui-line);
+    border-radius: 999px;
+    padding: 0.125rem 0.625rem 0.125rem 0.375rem;
+    background: var(--agui-surface-sunken);
+    color: var(--agui-ink);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.25rem;
+    cursor: pointer;
+}
+.agui-subagent-chip:hover {
+    border-color: var(--agui-ink-faint);
+}
+.agui-subagent-chip:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}
+.agui-subagent-chip > .agui-subagent-chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.agui-subagent-chip-brief {
+    min-width: 0;
+    max-width: 8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agui-ink-faint);
+}
+.agui-subagent-chip .agui-icon {
+    font-size: 0.875rem;
+}
+
+/* The chat's sub-agent panel: a back link above the detail when it shows a nested run. */
+.agui-subagent-panel-back {
+    justify-self: start;
+    margin-bottom: 0.75rem;
 }
 
 /* Step */

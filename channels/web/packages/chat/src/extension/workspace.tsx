@@ -42,12 +42,14 @@ export interface WorkspaceItemProps {
     disabled?: boolean
     /** Given `href` the row is a real link opening in a new tab (a documentation site), not a button. */
     href?: string
+    /** An onboarding tour's anchor, rendered as `data-tour` for its steps to select. */
+    tour?: string
     testId?: string
     onPress?: () => void
 }
 
 /** One row in the workspace list: icon, label, optional trailing badge. */
-export function WorkspaceItem({ icon, label, badge, disabled, href, testId, onPress }: WorkspaceItemProps) {
+export function WorkspaceItem({ icon, label, badge, disabled, href, tour, testId, onPress }: WorkspaceItemProps) {
     const content = (
         <>
             <Icon name={icon} />
@@ -63,6 +65,7 @@ export function WorkspaceItem({ icon, label, badge, disabled, href, testId, onPr
                 target="_blank"
                 rel="noopener noreferrer"
                 title={label}
+                data-tour={tour}
                 data-testid={testId}
             >
                 {content}
@@ -74,6 +77,7 @@ export function WorkspaceItem({ icon, label, badge, disabled, href, testId, onPr
             className="agui-workspace-item"
             // The rail's icon strip shows the icon alone; the label stays one hover away.
             title={label}
+            data-tour={tour}
             data-testid={testId}
             disabled={disabled}
             onClick={onPress}
@@ -91,18 +95,21 @@ export interface HeaderActionProps {
     disabled?: boolean
     /** A danger-toned action (report a problem) — the button's tone, not its behaviour. */
     tone?: 'danger'
+    /** An onboarding tour's anchor, rendered as `data-tour` for its steps to select. */
+    tour?: string
     testId?: string
     onPress: () => void
 }
 
 /** A conversation action in the header's button row: the widget's own button style, light variant. */
-export function HeaderAction({ icon, label, badge, disabled, tone, testId, onPress }: HeaderActionProps) {
+export function HeaderAction({ icon, label, badge, disabled, tone, tour, testId, onPress }: HeaderActionProps) {
     return (
         <button
             type="button"
             className="agui-button"
             data-variant="light"
             data-tone={tone}
+            data-tour={tour}
             data-testid={testId}
             disabled={disabled}
             onClick={onPress}

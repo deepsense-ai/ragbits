@@ -39,6 +39,8 @@ export interface ReportFlowConfig {
     consentLabel: string | undefined
     /** The server previews the excerpt a selection would share (`features.bugreports.excerpt_preview`). */
     excerptPreview: boolean
+    /** *Report this answer* under each answer (`features.bugreports.message_action`); on unless false. */
+    messageAction?: boolean
 }
 
 export interface ReportFlowProps {
@@ -152,9 +154,12 @@ export function ReportFlow({ ctx, config, previewSource }: ReportFlowProps) {
         [available, streaming, ctx.store, selection.order, items, emptyDraft]
     )
 
-    // "Report this answer" beside each answer, where the widget offers per-message actions.
+    // "Report this answer" beside each answer, where the widget offers per-message actions and the
+    // application has not turned it off.
     const { setMessageActions } = ctx
+    const messageAction = config.messageAction !== false
     useEffect(() => {
+        if (!messageAction) return
         setMessageActions([
             {
                 id: MESSAGE_ACTION_ID,
@@ -165,7 +170,7 @@ export function ReportFlow({ ctx, config, previewSource }: ReportFlowProps) {
             },
         ])
         return () => setMessageActions(undefined)
-    }, [setMessageActions, start, available, streaming])
+    }, [messageAction, setMessageActions, start, available, streaming])
 
     const end = useCallback(() => setStarted(IDLE), [])
     const discard = useCallback(() => {

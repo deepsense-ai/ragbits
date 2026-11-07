@@ -412,7 +412,15 @@ def test_the_default_extension_has_no_delivery_and_publishes_its_wording(db_conn
     assert config["max_chars"] == 10_000
     assert config["kinds"] == ["bug", "feedback"]
     assert config["selection"] is True
+    assert config["message_action"] is True
     assert "excerpt_preview" not in config
+
+
+def test_the_per_answer_action_can_be_turned_off(db_conn, tenant, anon_env):
+    app = _app(db_conn, {"stub": StubAdapter()}, message_action=False)
+    with TestClient(app) as client:
+        config = client.get("/api/config").json()["features"]["bugreports"]
+    assert config["message_action"] is False
 
 
 def test_the_excerpt_preview_is_published_only_where_a_reviewer_share_makes_excerpts(db_conn, tenant, anon_env):
