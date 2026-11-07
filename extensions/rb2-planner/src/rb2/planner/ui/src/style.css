@@ -1,0 +1,249 @@
+/* The plan canvas. Everything follows the chat's tokens (--agui-*), so a theme and dark mode carry
+   over; the shell (a docked column with a header bar) matches the document canvas's. */
+.planner-canvas {
+    display: flex;
+    flex-direction: column;
+    width: min(44vw, 680px);
+    min-width: 380px;
+    height: 100%;
+    border-left: 1px solid var(--agui-line, #e7e7ee);
+    background: var(--agui-surface-sunken, var(--agui-bg, #f7f7f7));
+    color: var(--agui-ink, #17171e);
+    font-family: var(--agui-font-sans, system-ui, sans-serif);
+}
+.planner-canvas.is-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    width: 100%;
+    min-width: 0;
+    border-left: 0;
+}
+.planner-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    padding: 6px 12px 6px 16px;
+    background: var(--agui-surface, #fff);
+    border-bottom: 1px solid var(--agui-line, #e7e7ee);
+}
+.planner-head-mark,
+.planner-card-mark {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    border-radius: var(--agui-radius, 4px);
+    background: var(--agui-accent-soft, #eef1ff);
+    color: var(--agui-accent, #1b54ff);
+}
+.planner-head-text,
+.planner-card-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.planner-title,
+.planner-card-title {
+    font-weight: 500;
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.planner-muted,
+.planner-card-meta {
+    color: var(--agui-ink-muted, #55555f);
+    font-size: 12px;
+    margin: 0;
+}
+.planner-spacer {
+    flex: 1;
+}
+.planner-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--agui-ink, #17171e);
+    background: var(--agui-surface, #fff);
+    border: 1px solid var(--agui-line, #e7e7ee);
+    border-radius: var(--agui-radius, 4px);
+    padding: 5px 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+.planner-button:hover:not(:disabled) {
+    border-color: var(--agui-accent, #1b54ff);
+}
+.planner-button:disabled {
+    color: var(--agui-ink-faint, #9e9e9e);
+    cursor: default;
+}
+.planner-button.is-primary {
+    background: var(--agui-accent, #1b54ff);
+    border-color: var(--agui-accent, #1b54ff);
+    color: var(--agui-accent-contrast, #fff);
+}
+.planner-button.is-primary:disabled {
+    opacity: 0.55;
+    color: var(--agui-accent-contrast, #fff);
+}
+.planner-icon {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    color: var(--agui-ink-muted, #55555f);
+    border-radius: var(--agui-radius, 4px);
+    cursor: pointer;
+}
+.planner-icon:hover {
+    background: var(--agui-surface-sunken, #f2f2f5);
+}
+.planner-link {
+    font: inherit;
+    font-size: 12px;
+    color: var(--agui-accent, #1b54ff);
+    background: none;
+    border: 0;
+    padding: 2px 0;
+    cursor: pointer;
+}
+.planner-progress {
+    height: 3px;
+    background: var(--agui-line, #e7e7ee);
+}
+.planner-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--agui-success, #067647);
+    transition: width var(--agui-duration-base, 200ms) var(--agui-ease-out, ease-out);
+}
+.planner-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+.planner-goal {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+}
+.planner-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.planner-section > .planner-md,
+.planner-section > .planner-muted {
+    background: var(--agui-surface, #fff);
+    border: 1px solid var(--agui-line, #e7e7ee);
+    border-radius: var(--agui-radius, 4px);
+    padding: 12px 14px;
+}
+.planner-section-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--agui-ink-muted, #55555f);
+}
+.planner-md {
+    font-size: 13px;
+}
+.planner-workstreams {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.planner-workstream {
+    background: var(--agui-surface, #fff);
+    border: 1px solid var(--agui-line, #e7e7ee);
+    border-left: 3px solid var(--agui-line, #e7e7ee);
+    border-radius: var(--agui-radius, 4px);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.planner-workstream[data-status='in_progress'] {
+    border-left-color: var(--agui-accent, #1b54ff);
+}
+.planner-workstream[data-status='blocked'] {
+    border-left-color: var(--agui-warning, #b54708);
+}
+.planner-workstream[data-status='done'] {
+    border-left-color: var(--agui-success, #067647);
+}
+.planner-workstream.is-current {
+    box-shadow: 0 0 0 2px var(--agui-accent-soft, #dce3ff);
+}
+.planner-workstream-head,
+.planner-workstream-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.planner-workstream-title {
+    font-weight: 500;
+    font-size: 14px;
+}
+.planner-chip {
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--agui-accent-soft, #eef1ff);
+    color: var(--agui-accent, #1b54ff);
+}
+.planner-status {
+    font: inherit;
+    font-size: 12px;
+    color: var(--agui-ink, #17171e);
+    background: var(--agui-surface, #fff);
+    border: 1px solid var(--agui-line, #e7e7ee);
+    border-radius: 999px;
+    padding: 2px 8px;
+}
+.planner-findings {
+    max-height: 260px;
+    overflow-y: auto;
+}
+.planner-brief {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    color: var(--agui-ink-muted, #55555f);
+    border-left: 2px solid var(--agui-line, #e7e7ee);
+    padding-left: 8px;
+}
+/* The transcript card for a turn that changed a plan. */
+.planner-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 520px;
+    padding: 10px 12px;
+    border: 1px solid var(--agui-line, #e7e7ee);
+    border-radius: var(--agui-radius, 4px);
+    background: var(--agui-surface, #fff);
+    color: var(--agui-ink, #17171e);
+}
+.planner-card-body {
+    flex: 1;
+}

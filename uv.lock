@@ -36,6 +36,7 @@ members = [
     "rb2-otel",
     "rb2-permissions",
     "rb2-pets",
+    "rb2-planner",
     "rb2-provider-kubernetes",
     "rb2-search",
     "rb2-settings",
@@ -3705,6 +3706,7 @@ dependencies = [
     { name = "rb2-otel" },
     { name = "rb2-permissions" },
     { name = "rb2-pets" },
+    { name = "rb2-planner" },
     { name = "rb2-provider-kubernetes" },
     { name = "rb2-search" },
     { name = "rb2-settings" },
@@ -3763,6 +3765,7 @@ requires-dist = [
     { name = "rb2-otel", editable = "extensions/rb2-otel" },
     { name = "rb2-permissions", editable = "extensions/rb2-permissions" },
     { name = "rb2-pets", editable = "extensions/rb2-pets" },
+    { name = "rb2-planner", editable = "extensions/rb2-planner" },
     { name = "rb2-provider-kubernetes", editable = "launcher/provider-kubernetes" },
     { name = "rb2-search", editable = "extensions/rb2-search" },
     { name = "rb2-settings", editable = "extensions/rb2-settings" },
@@ -4570,6 +4573,23 @@ requires-dist = [
 name = "rb2-pets"
 version = "0.1.0"
 source = { editable = "extensions/rb2-pets" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-planner"
+version = "0.1.0"
+source = { editable = "extensions/rb2-planner" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },

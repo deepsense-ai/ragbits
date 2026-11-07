@@ -983,6 +983,15 @@
     max-width: 100%;
     border-radius: var(--agui-radius);
 }
+/* Slack custom emoji arrive as markdown images (a tool quoting a Slack message); they sit in the
+   line at text height instead of breaking it as a picture. */
+.agui-md img[src^='https://emoji.slack-edge.com/'] {
+    display: inline;
+    height: 1.2em;
+    width: auto;
+    vertical-align: middle;
+    border-radius: 0;
+}
 
 /* Reasoning: a collapsible left-ruled aside. */
 .agui-reasoning {
@@ -1328,6 +1337,11 @@ summary.agui-tools-call-head {
 }
 .agui-plan-task[data-status='completed'] .agui-plan-desc {
     color: var(--agui-ink-muted);
+}
+/* A task the server cancelled keeps the pending glyph (TASK_GLYPH has none of its own), struck through. */
+.agui-plan-task[data-status='cancelled'] .agui-plan-desc {
+    color: var(--agui-ink-faint);
+    text-decoration: line-through;
 }
 
 /* Subagents: a fan-out's live research card — one collapsible row per subagent. */

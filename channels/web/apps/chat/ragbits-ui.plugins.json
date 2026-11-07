@@ -34,6 +34,10 @@
             "path": "../../../../extensions/rb2-pets/src/rb2.pets/ui"
         },
         {
+            "id": "planner",
+            "path": "../../../../extensions/rb2-planner/src/ragbits_planner/ui"
+        },
+        {
             "id": "search",
             "path": "../../../../extensions/rb2-search/src/rb2.search/ui"
         },

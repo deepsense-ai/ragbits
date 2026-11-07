@@ -24,6 +24,7 @@ dependencies = [
     "rb2-shares",
     "rb2-settings",
     "rb2-pets",
+    "rb2-planner",
     "rb2-onboarding",
     "rb2-skills",
     "rb2-bugreports",
@@ -76,6 +77,7 @@ rb2-feedback = { workspace = true }
 rb2-shares = { workspace = true }
 rb2-settings = { workspace = true }
 rb2-pets = { workspace = true }
+rb2-planner = { workspace = true }
 rb2-onboarding = { workspace = true }
 rb2-skills = { workspace = true }
 rb2-bugreports = { workspace = true }

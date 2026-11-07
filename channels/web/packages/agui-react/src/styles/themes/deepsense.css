@@ -1,17 +1,17 @@
 /*
- * The "deepsense" theme — the product look: violet accent, near-black ink, sharp
- * corners, geometric sans.
+ * The "deepsense" theme — the product look: the deepsense.ai blue accent (the launcher
+ * console's and the docs site's), near-black ink, sharp corners, geometric sans.
  *
  * Five anchor colors, everything else derived from them:
  *
- *   #17171E  ink on light / page on dark      #6E40FF  accent on light
- *   #FFFFFF  page on light / ink on dark      #8673FE  accent on dark
+ *   #17171E  ink on light / page on dark      #1B54FF  accent on light
+ *   #FFFFFF  page on light / ink on dark      #6B90FF  accent on dark
  *
- * Two accents rather than one because a single violet cannot serve both ends:
- * #6E40FF carries white text at 5.5:1 but is too dark to read against #17171E,
- * and #8673FE is the reverse — light enough on the dark page (5.0:1), too light
- * to hold white text (3.6:1). So the dark half also flips `--agui-accent-contrast`
- * to the near-black: an accent button in dark mode is dark-on-violet.
+ * Two accents rather than one because a single blue cannot serve both ends:
+ * #1B54FF carries white text at 5.6:1 but sinks into the near-black #17171E,
+ * and #6B90FF is the reverse — light enough on the dark page (6.0:1), too light
+ * to hold white text (3.0:1). So the dark half also flips `--agui-accent-contrast`
+ * to the near-black: an accent button in dark mode is dark-on-blue.
  *
  * Corners are 2/4/6px. That sharpness is doing most of the work of making this
  * read as a tool rather than a toy — resist rounding it back up.
@@ -39,20 +39,20 @@
     --agui-ink-faint: #78788a; /* 4.3:1 — metadata tier, still legible at 11px */
     --agui-line: #e7e7ee;
 
-    --agui-accent: #6e40ff;
+    --agui-accent: #1b54ff;
     --agui-accent-contrast: #ffffff;
-    --agui-accent-soft: #f0ebff;
+    --agui-accent-soft: #e8eeff;
     --agui-alert: #dc2626;
     --agui-alert-bg: #feecec;
     --agui-success: #16a34a;
     --agui-warning: #d97706;
 
     /* Event-family hues. `text` is the accent by convention (it is the primary
-       content stream); the other five are pulled clear of violet so none of them
+       content stream); the other five are pulled clear of the blue so none of them
        can be mistaken for it — which is why reasoning is cyan here rather than the
        purple it is in the other themes. */
     --agui-cat-lifecycle: #78788a;
-    --agui-cat-text: #6e40ff;
+    --agui-cat-text: #1b54ff;
     --agui-cat-reasoning: #0891b2;
     --agui-cat-tool: #c2410c;
     --agui-cat-state: #15803d;
@@ -70,9 +70,9 @@
     --agui-radius: 4px;
     --agui-radius-lg: 6px;
 
-    /* The user-message bubble fill (see the overrides below). Public token: a host retints it
-       in both halves or not at all. */
-    --agui-user-bubble: #f3f3f7;
+    /* The user-message bubble fill (see the overrides below), a wash of the accent. Public token:
+       a host retints it in both halves or not at all. */
+    --agui-user-bubble: #eef2ff;
     /* The composer's lift, shared by its resting and focused states. */
     --agui-composer-shadow: 0 1px 2px rgba(23, 23, 30, 0.04), 0 8px 24px rgba(23, 23, 30, 0.05);
     --agui-focus-halo: 0 0 0 4px color-mix(in srgb, var(--agui-accent) 10%, transparent);
@@ -88,22 +88,22 @@
     --agui-ink-faint: #7a7a8f; /* 4.3:1 */
     --agui-line: #2e2e3c;
 
-    --agui-accent: #8673fe;
-    --agui-accent-contrast: #17171e; /* dark-on-violet — see the header note */
-    --agui-accent-soft: #2a2350;
+    --agui-accent: #6b90ff;
+    --agui-accent-contrast: #17171e; /* dark-on-blue — see the header note */
+    --agui-accent-soft: #1a2a5c;
     --agui-alert: #f87171;
     --agui-alert-bg: #3a1618;
     --agui-success: #4ade80;
     --agui-warning: #fb923c;
 
     --agui-cat-lifecycle: #8e8ea0;
-    --agui-cat-text: #8673fe;
+    --agui-cat-text: #6b90ff;
     --agui-cat-reasoning: #22d3ee;
     --agui-cat-tool: #fb923c;
     --agui-cat-state: #4ade80;
     --agui-cat-custom: #f472b6;
 
-    --agui-user-bubble: #262633;
+    --agui-user-bubble: #1c2540;
     --agui-composer-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
     --agui-focus-halo: 0 0 0 4px color-mix(in srgb, var(--agui-accent) 14%, transparent);
 }
@@ -377,13 +377,18 @@
     }
 }
 
-/* Phone widths: the header keeps the glyphs and drops the words — five labelled actions do not
-   fit beside the brand at 400px, and the glyph plus tooltip is enough at that size. */
-@media (max-width: 639px) {
+/* A narrow header keeps the actions' glyphs and drops their words. Measured on the header, not
+   the viewport: a small laptop or a docked panel leaves it too little room for every label, not
+   only a phone. The words stay as the buttons' names (visually hidden, not removed), each action
+   has a tooltip, and a trailing count (`.agui-header-badge`) stays in view. */
+[data-agui-theme='deepsense'] .agui-header {
+    container: agui-header / inline-size;
+}
+@container agui-header (max-width: 1000px) {
     [data-agui-theme='deepsense'] .agui-header-actions .agui-button {
         padding: 0 0.5rem;
     }
-    [data-agui-theme='deepsense'] .agui-header-label,
+    [data-agui-theme='deepsense'] .agui-header-actions .agui-button > span:not(.agui-header-badge),
     [data-agui-theme='deepsense'] .agui-status {
         position: absolute;
         width: 1px;
@@ -391,6 +396,196 @@
         overflow: hidden;
         clip: rect(0 0 0 0);
         white-space: nowrap;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Home page reveal
+ *
+ * A fresh chat is one composed prompt — greeting, composer, starters. Each block rises into
+ * place in turn and the starter cards cascade after them, over a soft accent aurora that keeps
+ * drifting behind the greeting. The empty state remounts on every new conversation, so the
+ * reveal plays again each time the page is truly empty and never over a transcript.
+ * ------------------------------------------------------------------------ */
+
+[data-agui-theme='deepsense'] .agui-empty {
+    position: relative;
+    isolation: isolate;
+}
+[data-agui-theme='deepsense'] .agui-empty::before {
+    content: '';
+    position: absolute;
+    inset: -20% -10% auto;
+    height: 70%;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        radial-gradient(
+            36% 55% at 18% 30%,
+            color-mix(in srgb, var(--agui-accent) 22%, transparent),
+            transparent 70%
+        ),
+        radial-gradient(
+            30% 45% at 78% 20%,
+            color-mix(in srgb, var(--agui-cat-reasoning) 14%, transparent),
+            transparent 70%
+        ),
+        radial-gradient(
+            40% 50% at 55% 70%,
+            color-mix(in srgb, var(--agui-accent-soft) 60%, transparent),
+            transparent 70%
+        );
+    filter: blur(28px);
+    opacity: 0;
+    animation:
+        agui-aurora-in 1.6s ease-out forwards,
+        agui-aurora-drift 18s ease-in-out 1.6s infinite alternate;
+}
+
+/* The aurora answers the composer: clicking into it gathers a second glow behind it and lifts it. */
+[data-agui-theme='deepsense'] .agui-empty::after {
+    content: '';
+    position: absolute;
+    /* Ends at the page's bottom edge: reaching past it would make a fresh chat scroll. The blur
+       still softens it beyond the box without adding scroll. */
+    inset: 30% -10% 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(
+        45% 60% at 50% 60%,
+        color-mix(in srgb, var(--agui-accent) 20%, transparent),
+        transparent 72%
+    );
+    filter: blur(28px);
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+    /* Slower than the widget's own motion on purpose: a glow gathering, not a control answering. */
+    transition:
+        opacity 0.9s var(--agui-ease-out),
+        transform 1.2s var(--agui-ease-out);
+}
+[data-agui-theme='deepsense'] .agui-empty:has(.agui-composer:focus-within)::after {
+    opacity: 1;
+    transform: none;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-composer:focus-within {
+    box-shadow:
+        var(--agui-focus-halo),
+        0 12px 32px -18px color-mix(in srgb, var(--agui-accent) 55%, transparent);
+}
+
+[data-agui-theme='deepsense'] .agui-empty > * {
+    animation: agui-home-rise 0.7s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+[data-agui-theme='deepsense'] .agui-empty > :nth-child(2) {
+    animation-delay: 0.16s;
+}
+[data-agui-theme='deepsense'] .agui-empty > :nth-child(3) {
+    animation-delay: 0.3s;
+}
+[data-agui-theme='deepsense'] .agui-empty > :nth-child(n + 4) {
+    animation-delay: 0.4s;
+}
+
+/* The greeting: a single sheen of the accent passes across it once. */
+[data-agui-theme='deepsense'] .agui-empty h1 {
+    background-image: linear-gradient(
+        100deg,
+        var(--agui-ink) 0%,
+        var(--agui-ink) 42%,
+        var(--agui-accent) 50%,
+        var(--agui-ink) 58%,
+        var(--agui-ink) 100%
+    );
+    background-size: 300% 100%;
+    background-position: 100% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: agui-title-sheen 2.4s ease-in-out 0.5s 1 both;
+}
+
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter {
+    opacity: 0;
+    animation: agui-home-rise 0.6s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+    transition:
+        transform 0.25s ease,
+        box-shadow 0.25s ease,
+        border-color 0.25s ease;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter:nth-child(1) {
+    animation-delay: 0.45s;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter:nth-child(2) {
+    animation-delay: 0.53s;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter:nth-child(3) {
+    animation-delay: 0.61s;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter:nth-child(4) {
+    animation-delay: 0.69s;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter:nth-child(5) {
+    animation-delay: 0.77s;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter:nth-child(n + 6) {
+    animation-delay: 0.85s;
+}
+[data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -14px color-mix(in srgb, var(--agui-accent) 45%, transparent);
+}
+
+@keyframes agui-home-rise {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+        filter: blur(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+        filter: blur(0);
+    }
+}
+@keyframes agui-aurora-in {
+    to {
+        opacity: 1;
+    }
+}
+@keyframes agui-aurora-drift {
+    from {
+        transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+        transform: translate3d(4%, 6%, 0) scale(1.08);
+    }
+}
+@keyframes agui-title-sheen {
+    from {
+        background-position: 100% 0;
+    }
+    to {
+        background-position: 0 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-agui-theme='deepsense'] .agui-empty::before,
+    [data-agui-theme='deepsense'] .agui-empty > *,
+    [data-agui-theme='deepsense'] .agui-empty h1,
+    [data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter {
+        animation: none;
+    }
+    [data-agui-theme='deepsense'] .agui-empty::before {
+        opacity: 1;
+    }
+    [data-agui-theme='deepsense'] .agui-empty h1 {
+        background-image: none;
+        color: inherit;
+    }
+    [data-agui-theme='deepsense'] .agui-empty .agui-starters > .agui-starter {
+        opacity: 1;
     }
 }
 

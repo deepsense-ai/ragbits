@@ -568,3 +568,36 @@ _Avoid_: scope, permission (pet unlocks grant no application authority)
 **Pet achievement**:
 How a pet is earned in a successful turn: a turn count, a count of active days, or an
 application's rule over the person's message words and the tools the turn called.
+
+### planner
+
+**Plan**:
+A person's canvas for a larger piece of work with several distinct parts — a title, a goal, a
+running summary and its workstreams — made by the model, shown docked beside the chat, and anchored
+to the conversation it was made in.
+_Avoid_: workflow (that is the operator's automation), project, board, canvas (bare — that is the panel)
+
+**Home conversation**:
+The conversation a plan was made in: where the person steers the whole and the summary is kept.
+Erasing it erases the plan.
+_Avoid_: parent conversation, planning chat
+
+**Workstream**:
+One bigger chunk of a plan's work (flights, hotels, visas), with a brief, a status and its
+findings, worked in conversations of its own.
+_Avoid_: task, step, sub-plan, item
+
+**Workstream conversation**:
+A conversation bound to one workstream by its first message, `/workstream <id>`, in that turn's
+commit; served from then on with the workstream's brief, findings and specialist.
+_Avoid_: child conversation, sub-conversation, sub-agent (that is ADR 0244's nested run)
+
+**Findings**:
+What a workstream has established, in markdown, written back to the plan by the conversation working
+it; the canvas shows them, and the home conversation's summary draws on them.
+_Avoid_: notes, results (bare), output
+
+**Specialist**:
+An expert the application declares for running a workstream conversation — an id, a title, when it
+applies and the instructions its turns are given.
+_Avoid_: persona, agent (that is a registered agent), sub-agent, role
