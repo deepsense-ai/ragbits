@@ -247,3 +247,66 @@
 .planner-card-body {
     flex: 1;
 }
+/* Editing on the canvas. */
+.planner-section-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.planner-add {
+    align-self: flex-start;
+}
+.planner-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.planner-section > .planner-edit {
+    background: var(--agui-surface, #fff);
+    border: 1px solid var(--agui-line, #e7e7ee);
+    border-radius: var(--agui-radius, 4px);
+    padding: 12px 14px;
+}
+.planner-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.planner-field-label {
+    font-size: 12px;
+    color: var(--agui-ink-muted, #55555f);
+}
+.planner-input {
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--agui-ink, #17171e);
+    background: var(--agui-surface, #fff);
+    border: 1px solid var(--agui-line, #e7e7ee);
+    border-radius: var(--agui-radius, 4px);
+    padding: 6px 8px;
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+}
+.planner-input:focus {
+    outline: 2px solid var(--agui-accent-soft, #dce3ff);
+    border-color: var(--agui-accent, #1b54ff);
+}
+.planner-input.is-content {
+    font-family: var(--agui-font-mono, ui-monospace, monospace);
+    font-size: 12px;
+}
+.planner-edit-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.planner-link.is-danger {
+    color: var(--agui-danger, #b42318);
+}
+.planner-notice {
+    margin: 0;
+    font-size: 12px;
+    color: var(--agui-warning, #b54708);
+}

@@ -4,10 +4,11 @@
  * and a header action to bring a closed canvas back.
  *
  * The canvas shows the plan the open conversation is tied to — the plan it is home to, or the plan
- * whose workstream it works — so it follows the person from the plan into each workstream
- * conversation and back. "Start" on a workstream opens a fresh conversation and sends the launch
- * message the server wrote for it (`/workstream <id>` and the brief); that turn binds the
- * conversation to the workstream on the server.
+ * whose section it deep-dives — so it follows the person from the plan into each deep dive and back.
+ * The plan's conversation fills the sections; the person edits any of them on the canvas (every
+ * edit carries the revision it was made against, so it never silently overwrites a newer version).
+ * "Deep dive" on a section opens a fresh conversation and sends the launch message the server wrote
+ * for it (`/workstream <id>` and the brief); that turn binds the conversation to the section.
  */
 import './style.css'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -17,16 +18,22 @@ import { useChatSelector } from '@ragbits/agui-react'
 import { HeaderActionPortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import {
     PLAN_EVENT,
+    PlanConflict,
+    addSection,
+    editPlan,
+    editSection,
     launchMessage,
     readConversationPlan,
+    removeSection,
     setStatus as putStatus,
     type ConversationPlan,
+    type Plan,
     type Status,
     type Workstream,
 } from './api'
 import { getCanvasState, openCanvas, setCanvasState, useCanvasState } from './canvasState'
 import { plannerEvents } from './events'
-import { PlanCanvas, type CanvasActions } from './PlanCanvas'
+import { PlanCanvas, type CanvasActions, type SaveResult } from './PlanCanvas'
 import { PlanCard, PlanIcon } from './PlanCard'
 
 const WIDE = '(min-width: 1024px)'
@@ -148,19 +155,43 @@ function PlannerCanvasUi({ ctx }: { ctx: ChatPluginUiContext }) {
         [api, ctx, shown]
     )
 
+    const show = useCallback((plan: Plan) => {
+        setData((current) => (current ? { ...current, plan } : current))
+        setLaunched((current) => (current ? { ...current, plan } : current))
+    }, [])
+
+    /** One edit against the plan as shown: the server's plan on success; on a conflict, read it again. */
+    const save = useCallback(
+        async (edit: (plan: Plan) => Promise<Plan>): Promise<SaveResult> => {
+            if (!shown) return 'failed'
+            try {
+                show(await edit(shown.plan))
+                return 'saved'
+            } catch (error) {
+                setCanvasState({ tick: getCanvasState().tick + 1 })
+                return error instanceof PlanConflict ? 'conflict' : 'failed'
+            }
+        },
+        [shown, show]
+    )
+
     const actions: CanvasActions = useMemo(
         () => ({
-            start: (workstream) => void start(workstream),
+            deepDive: (workstream) => void start(workstream),
             openConversation: (conversationId) => void ctx.openConversation(conversationId),
             setStatus: (workstream: Workstream, status: Status) => {
                 if (!shown) return
                 void putStatus(api, shown.plan.plan_id, workstream.id, status)
-                    .then((plan) => setData((current) => (current ? { ...current, plan } : current)))
+                    .then(show)
                     .catch(() => setCanvasState({ tick: getCanvasState().tick + 1 }))
             },
+            editPlan: (fields) => save((plan) => editPlan(api, plan, fields)),
+            editSection: (workstream, fields) => save((plan) => editSection(api, plan, workstream.id, fields)),
+            addSection: (title, brief) => save((plan) => addSection(api, plan, title, brief)),
+            removeSection: (workstream) => save((plan) => removeSection(api, plan, workstream.id)),
             close: () => setCanvasState({ closedIn: threadId ?? '' }),
         }),
-        [api, ctx, shown, start, threadId]
+        [api, ctx, save, show, shown, start, threadId]
     )
 
     if (!shown) return null

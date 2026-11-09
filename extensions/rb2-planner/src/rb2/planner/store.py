@@ -22,7 +22,7 @@ from rb2.history.retention import DependentConversation
 from rb2.history.tables import now_utc
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
-from .model import MAX_BRIEF, MAX_TITLE, MAX_WORKSTREAMS, STATUSES, WorkstreamDraft, workstream
+from .model import MAX_BRIEF, MAX_FINDINGS, MAX_TITLE, MAX_WORKSTREAMS, STATUSES, WorkstreamDraft, workstream
 
 #: The extension id, spelled once: entry point, ``Extension.id`` and storage namespace (ADR 0020).
 EXTENSION_ID = "planner"
@@ -36,6 +36,10 @@ SCHEMA = Schema(version=1, tables=[PLANS, CONVERSATIONS, WORKSTREAMS])
 
 class PlanError(ValueError):
     """A change the plan refuses; the message is written for the model that asked for it."""
+
+
+class StaleRevision(PlanError):
+    """The plan changed since the editor read it (the canvas sent an older ``revision``)."""
 
 
 def _now() -> str:
@@ -163,13 +167,26 @@ class PlanStore:
 
         return await self._write(save)
 
-    async def change(self, plan_id: str, edit: Callable[[dict[str, Any], WriteView], None]) -> dict[str, Any]:
-        """Apply ``edit(row, txn)`` to the user's plan and store it as the next revision."""
+    async def change(
+        self,
+        plan_id: str,
+        edit: Callable[[dict[str, Any], WriteView], None],
+        *,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Apply ``edit(row, txn)`` to the user's plan and store it as the next revision.
+
+        With ``expected_revision`` (a person editing on the canvas) the change is refused with
+        :class:`StaleRevision` when the plan moved on since they read it — the model may have
+        rewritten what they were editing.
+        """
 
         def save(txn: WriteView) -> dict[str, Any]:
             row = owned_plan(txn, self.tenant, self.user, plan_id)
             if row is None:
                 raise PlanError(f"There is no plan {plan_id!r}.")
+            if expected_revision is not None and row.get("revision", 1) != expected_revision:
+                raise StaleRevision("The plan changed since it was read; read it again.")
             edit(row, txn)
             row["revision"] = row.get("revision", 1) + 1
             row["updated_at"] = _now()
@@ -178,31 +195,63 @@ class PlanStore:
 
         return await self._write(save)
 
-    async def add_workstream(self, plan_id: str, draft: WorkstreamDraft, specialists: frozenset[str]) -> dict[str, Any]:
+    async def add_workstream(
+        self,
+        plan_id: str,
+        draft: WorkstreamDraft,
+        specialists: frozenset[str],
+        *,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
         _check_specialists([draft], specialists)
 
         def edit(row: dict[str, Any], txn: WriteView) -> None:
             if len(row["workstreams"]) >= MAX_WORKSTREAMS:
-                raise PlanError(f"A plan holds at most {MAX_WORKSTREAMS} workstreams.")
+                raise PlanError(f"A plan holds at most {MAX_WORKSTREAMS} sections.")
             item = _workstream_row(draft, _now())
             row["workstreams"].append(item)
             txn.put(WORKSTREAMS, (self.tenant, item["id"]), {"plan_id": plan_id})
 
-        return await self.change(plan_id, edit)
+        return await self.change(plan_id, edit, expected_revision=expected_revision)
 
-    async def edit_workstream(self, plan_id: str, workstream_id: str, **fields: Any) -> dict[str, Any]:
-        """Set the given fields (``title``, ``brief``, ``status``, ``findings``) of one workstream."""
+    async def edit_workstream(
+        self, plan_id: str, workstream_id: str, *, expected_revision: int | None = None, **fields: Any
+    ) -> dict[str, Any]:
+        """Set the given fields (``title``, ``brief``, ``status``, ``findings``, ``edited_by``) of one workstream.
+
+        ``edited_by`` says who wrote the findings last (``"user"`` or ``"assistant"``); it is kept
+        only alongside a change to the findings.
+        """
         if (status := fields.get("status")) is not None and status not in STATUSES:
             raise PlanError(f"Status must be one of {', '.join(STATUSES)}.")
+        if fields.get("findings") is None:
+            fields.pop("edited_by", None)
 
         def edit(row: dict[str, Any], txn: WriteView) -> None:
             item = workstream(row, workstream_id)
             if item is None:
-                raise PlanError(f"Plan {plan_id!r} has no workstream {workstream_id!r}.")
+                raise PlanError(f"Plan {plan_id!r} has no section {workstream_id!r}.")
             item.update({key: value for key, value in fields.items() if value is not None})
             item["updated_at"] = _now()
 
-        return await self.change(plan_id, edit)
+        return await self.change(plan_id, edit, expected_revision=expected_revision)
+
+    async def remove_workstream(
+        self, plan_id: str, workstream_id: str, *, expected_revision: int | None = None
+    ) -> dict[str, Any]:
+        """Take a workstream off the plan; its deep-dive conversations stay, no longer tied to the plan."""
+
+        def edit(row: dict[str, Any], txn: WriteView) -> None:
+            item = workstream(row, workstream_id)
+            if item is None:
+                raise PlanError(f"Plan {plan_id!r} has no section {workstream_id!r}.")
+            row["workstreams"].remove(item)
+            txn.delete(WORKSTREAMS, (self.tenant, workstream_id))
+            for cid in item.get("conversations", []):
+                if (bound := link_of(txn, self.tenant, cid)) and bound.get("workstream_id") == workstream_id:
+                    txn.delete(CONVERSATIONS, (self.tenant, cid))
+
+        return await self.change(plan_id, edit, expected_revision=expected_revision)
 
     async def bind(self, conversation_id: str, workstream_id: str) -> bool:
         return await self._write(
@@ -217,7 +266,8 @@ def _workstream_row(draft: WorkstreamDraft, now: str) -> dict[str, Any]:
         "brief": draft.brief.strip()[:MAX_BRIEF],
         "specialist": draft.specialist or None,
         "status": "todo",
-        "findings": "",
+        "findings": (content := draft.content.strip()[:MAX_FINDINGS]),
+        "edited_by": "assistant" if content else None,
         "conversations": [],
         "updated_at": now,
     }
@@ -292,6 +342,7 @@ __all__ = [
     "WORKSTREAMS",
     "PlanError",
     "PlanStore",
+    "StaleRevision",
     "bind_workstream_in",
     "dependents",
     "erase_conversation",

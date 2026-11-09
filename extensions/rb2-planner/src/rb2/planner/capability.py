@@ -4,10 +4,11 @@ What the model gets depends on what the conversation is to a plan:
 
 * **Not tied to one** — ``create_plan`` and a short note on when a plan is worth making, with the
   specialists the application offers. Most conversations never use it.
-* **A plan's home** — the plan's overview (every workstream's status and a taste of its findings)
-  and the tools to keep it: the summary, workstreams, findings.
-* **A workstream conversation** — the specialist's instructions, the workstream's brief and
-  findings, the rest of the plan for context, and ``record_findings`` to write results back.
+* **A plan's home** — the plan with every section's content, and the tools to keep it: the model
+  fills the sections itself as the person talks with it, keeps the summary, adds and edits sections.
+* **A workstream conversation** — a *deep dive* into one section: the specialist's instructions, the
+  section's brief and content, the rest of the plan for context, and ``record_findings`` to write
+  results back.
 
 A conversation becomes a workstream conversation through its first message, ``/workstream <id>``,
 which the canvas sends when the person starts a workstream (:data:`LAUNCH_RE`); the turn binds it in
@@ -57,6 +58,8 @@ HOME_BLOCK = f"{EXTENSION_ID}.home"
 WORKSTREAM_BLOCK = f"{EXTENSION_ID}.workstream"
 #: The heading the tools are listed under (their tool annotations, ADR 0241).
 TOOL_GROUP = "Planner"
+#: How much of each section's content the home conversation sees every turn, as written.
+HOME_FINDINGS_CHARS = 3_000
 
 #: The first line of a message that starts a workstream conversation: ``/workstream <id>``.
 LAUNCH_RE = re.compile(r"\A\s*/workstream\s+(?P<id>[0-9a-f]{8})\b")
@@ -72,7 +75,7 @@ def launch_message(row: dict[str, Any], workstream_id: str) -> str:
     """The first message of a workstream conversation: the launch line, then the brief in the person's voice."""
     item = workstream(row, workstream_id) or {}
     title, brief = item.get("title", ""), item.get("brief", "")
-    return f"/workstream {workstream_id}\n\n**{title}** — part of “{row['title']}”.\n\n{brief}"
+    return f"/workstream {workstream_id}\n\nDeep dive: **{title}** — part of “{row['title']}”.\n\n{brief}"
 
 
 def _clip(text: str | None, limit: int) -> str | None:
@@ -121,13 +124,15 @@ class PlannerTools:
         """Create the plan canvas for a larger piece of work, shown to the user beside this chat.
 
         Use it when the user wants to plan or research something with several distinct parts (a trip:
-        flights, hotels, transport, visas, attractions). Make one workstream per bigger chunk of work;
-        the user starts a dedicated conversation for each from the canvas, and its findings come back here.
+        flights, hotels, transport, visas, attractions). Make one section (workstream) per bigger
+        chunk of work, and start each one's content with whatever the conversation already settled
+        for it. You then fill the sections yourself as you talk with the user; a section that needs
+        focused research can get a deep dive, a conversation of its own started from the canvas.
 
         Args:
             title: A short name for the plan, e.g. "Japan, two weeks in April".
             goal: One or two sentences: what the plan is for and the constraints known so far.
-            workstreams: The chunks of work, in the order they should be tackled.
+            workstreams: The sections, in the order they should be tackled.
         """
         try:
             row = await self._scope.store.create(
@@ -149,7 +154,8 @@ class PlannerTools:
 
         Args:
             summary: The whole summary, in markdown, replacing the previous one: the decisions made and
-                the best options found across every workstream — what the user reads first on the canvas.
+                the best options found across every section — what the user reads first on the canvas.
+                Keep what the user wrote there themselves.
             title: A new title.
             goal: A new goal.
         """
@@ -162,6 +168,8 @@ class PlannerTools:
 
             def edit(row: dict[str, Any], _txn: Any) -> None:
                 row.update({key: value for key, value in fields.items() if value is not None})
+                if fields["summary"] is not None:
+                    row["summary_edited_by"] = "assistant"
 
             row = await self._scope.store.change(self._plan_id(), edit)
         except PlanError as exc:
@@ -171,12 +179,12 @@ class PlannerTools:
 
     @annotate_tool(title="Add workstream", group=TOOL_GROUP, open_world=False)
     async def add_workstream(self, title: str, brief: str, specialist: str | None = None) -> str:
-        """Add a workstream to the plan.
+        """Add a section (workstream) to the plan.
 
         Args:
-            title: A short name for this chunk of work.
+            title: A short name for this section.
             brief: What it must find out or decide, with every constraint known.
-            specialist: The id of the specialist to run it, from the listed ones; null for none.
+            specialist: The id of the specialist to run its deep dive, from the listed ones; null for none.
         """
         try:
             draft = WorkstreamDraft(title=title[:MAX_TITLE], brief=brief[:MAX_BRIEF], specialist=specialist)
@@ -194,10 +202,10 @@ class PlannerTools:
         title: str | None = None,
         brief: str | None = None,
     ) -> str:
-        """Change one workstream's status, title or brief. Fields left null stay as they are.
+        """Change one section's status, title or brief. Fields left null stay as they are.
 
         Args:
-            workstream_id: The workstream's id, as the plan lists it.
+            workstream_id: The section's workstream id, as the plan lists it.
             status: todo, in_progress, blocked or done.
             title: A new title.
             brief: A new brief.
@@ -222,40 +230,41 @@ class PlannerTools:
     async def record_findings(
         self, findings: str, workstream_id: str | None = None, status: Status | None = None
     ) -> str:
-        """Write a workstream's findings to the plan canvas, replacing what it held.
+        """Write a section's content on the plan canvas, replacing what it held.
 
-        Call it whenever there are concrete results worth keeping — options compared, prices, links,
-        a decision and why — so the canvas stays the one summary of the work. Write the whole
-        findings each time (in markdown), not just what is new.
+        Call it whenever the conversation settles something worth keeping — what the user told you,
+        options compared, prices, links, a decision and why — so the canvas stays the one record of
+        the plan. Write the whole content each time (in markdown), not just what is new, and keep
+        what the user wrote there themselves.
 
         Args:
-            findings: The workstream's findings in markdown.
-            workstream_id: Which workstream; leave null in a workstream's own conversation.
-            status: Optionally the workstream's new status, e.g. done once it is decided.
+            findings: The section's whole content, in markdown.
+            workstream_id: Which section; leave null in a section's own deep dive.
+            status: Optionally the section's new status, e.g. done once it is decided.
         """
         target = workstream_id or self._scope.workstream_id
         if target is None:
-            return "Name the workstream these findings belong to (workstream_id)."
+            return "Name the section this content belongs to (workstream_id)."
         try:
             row = await self._scope.store.edit_workstream(
-                self._plan_id(), target, findings=findings[:MAX_FINDINGS], status=status
+                self._plan_id(), target, findings=findings[:MAX_FINDINGS], status=status, edited_by="assistant"
             )
         except PlanError as exc:
             return str(exc)
         item = workstream(row, target) or {}
-        self._emit(row, f"Findings for “{item.get('title')}”")
-        return "Findings recorded on the canvas."
+        self._emit(row, f"Updated “{item.get('title')}”")
+        return "Section updated on the canvas."
 
     @annotate_tool(title="Read plan", group=TOOL_GROUP, read_only=True, idempotent=True, open_world=False)
     async def read_plan(self) -> str:
-        """Read the whole plan as it stands, with every workstream's full findings."""
+        """Read the whole plan as it stands, with every section's full content."""
         try:
             row = await self._scope.store.plan(self._plan_id())
         except PlanError as exc:
             return str(exc)
         if row is None:
             return "The plan no longer exists."
-        return render_overview(row, findings_chars=20_000)
+        return render_overview(row, findings_chars=MAX_FINDINGS)
 
 
 #: Which tools each role binds, by method name.
@@ -271,13 +280,13 @@ def _render_offer(specialists: tuple[Specialist, ...]) -> str:
         "## Plan canvas\n\n"
         "When the user wants to plan or research a larger piece of work with several distinct parts "
         "(a trip, a move, a launch), offer a plan, and make it with the tool whose name ends in "
-        "`create_plan`: a goal and one workstream per bigger chunk of work, each with a brief that "
-        "carries every constraint already known. The plan opens as a canvas beside the chat; from it the "
-        "user starts a dedicated conversation per workstream, whose findings come back to the canvas. "
+        "`create_plan`: a goal and one section per bigger chunk of work, each with a brief that "
+        "carries every constraint already known. The plan opens as a canvas beside the chat, and you "
+        "then fill its sections here as you talk with the user — they can edit any of it on the canvas. "
         "Do not make a plan for a quick question."
     )
     if specialists:
-        text += "\n\nSpecialists that can run a workstream (give the id):\n" + "\n".join(
+        text += "\n\nSpecialists that can run a section's deep dive (give the id):\n" + "\n".join(
             f"- {s.id}: {s.title} — {s.description}" for s in specialists
         )
     return text
@@ -287,31 +296,42 @@ def _render_home(row: dict[str, Any]) -> str:
     return (
         "## Plan canvas\n\n"
         "This conversation is the home of the plan below, which the user sees as a canvas beside the "
-        "chat. Each workstream is worked in its own conversation, started from the canvas, and writes "
-        "its findings back. Here, help the user steer the whole: keep the summary current with the "
-        "tool ending in `update_plan` (decisions and the best options across workstreams), add or "
-        "adjust workstreams, and tell the user which workstream to start next.\n\n" + render_overview(row)
+        "chat. Work the plan here, with the user:\n"
+        "- Fill the sections yourself as the conversation goes. Whenever the user tells you something, "
+        "decides something, or you work something out, write it into the matching section with the tool "
+        "ending in `record_findings` (its workstream_id), and set its status. Ask the questions that fill "
+        "the emptiest sections next.\n"
+        "- A section's content replaces what was there: write it whole, and keep what the user wrote "
+        "there themselves — they edit the canvas directly, so the plan below is always current.\n"
+        "- Keep the summary current with the tool ending in `update_plan` (decisions made, best options).\n"
+        "- Add, retitle or refocus sections when the plan's shape changes.\n"
+        "- When a section needs more than this conversation can give it (long research, many options to "
+        "compare), suggest its **Deep dive** button on the canvas: a conversation of its own, by a "
+        "specialist, that writes back into the same section.\n\n"
+        + render_overview(row, findings_chars=HOME_FINDINGS_CHARS)
     )
 
 
 def _render_workstream(data: tuple[dict[str, Any], str, Specialist | None]) -> str:
     row, workstream_id, specialist = data
     item = workstream(row, workstream_id) or {}
-    parts = ["## Workstream\n"]
+    parts = ["## Deep dive\n"]
     if specialist is not None:
         parts.append(f"You are working as: {specialist.title}.\n\n{specialist.instructions}\n")
     parts.append(
-        f"This conversation works one workstream of a larger plan: “{item.get('title')}” "
+        f"This conversation is a deep dive into one section of a larger plan: “{item.get('title')}” "
         f"(workstream id {workstream_id}). Its first message starts with `/workstream {workstream_id}` — "
         "that is how the plan canvas started it; the rest of that message is the brief.\n\n"
         f"Brief: {item.get('brief', '')}\n\n"
-        "Research and decide what the brief asks, together with the user. Whenever you have concrete "
-        "results — options compared, prices, links, a decision and why — write the whole findings to the "
-        "canvas with the tool ending in `record_findings`, and mark the workstream done once it is settled. "
-        "Stay within this workstream; mention what you learn that matters to another one in the findings."
+        "Research and decide what the brief asks, together with the user, going deeper than the plan's "
+        "main conversation could. Whenever you have concrete results — options compared, prices, links, "
+        "a decision and why — write the section's whole content to the canvas with the tool ending in "
+        "`record_findings`, building on what it already holds, and mark it done once it is settled. "
+        "Stay within this section; mention what you learn that matters to another one in its content."
     )
     if item.get("findings"):
-        parts.append(f"\nFindings recorded so far:\n{item['findings']}")
+        by_user = " (the user edited it last — keep their words)" if item.get("edited_by") == "user" else ""
+        parts.append(f"\nThe section's content so far{by_user}:\n{item['findings']}")
     parts.append("\nThe whole plan, for context:\n" + render_overview(row, findings_chars=200))
     return "\n".join(parts)
 
