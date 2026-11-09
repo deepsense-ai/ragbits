@@ -254,6 +254,9 @@ impl LocalProvider {
         // the security property itself: a project that could set it would be a project choosing
         // which launcher to trust, and could then mint its own administration calls.
         cmd.env(brand::ENV_LAUNCHER, "1");
+        // The key that opens the launcher's signing seed is the launcher's alone; a project that
+        // inherited it could read the seed from a copy of the store and sign as the launcher.
+        cmd.env_remove(crate::identity::ENV_STATE_KEY);
         cmd.env(brand::ENV_REVISION, &instance.revision);
         cmd.env(brand::ENV_REPLICA, instance.replica.to_string());
         cmd.env(brand::ENV_INSTANCE_ID, &instance.id);

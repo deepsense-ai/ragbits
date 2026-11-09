@@ -17,7 +17,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
+use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use chacha20poly1305::XChaCha20Poly1305;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier};
+use sha2::{Digest, Sha256};
 
 use crate::registry::Registry;
 
@@ -27,6 +30,19 @@ const PREFIX: &str = "ragbits1";
 /// Where the private key lives: the launcher's own registry database, which only the running
 /// launcher can open (ADR 0014).
 const SEED_KEY: &str = "launcher_signing_seed";
+
+/// The secret the signing seed is encrypted with at rest. Unset, the seed is stored as it always
+/// was — a file install keeps needing nothing — but a deployment whose store is a shared database
+/// should set it: the store is copied into every dump and backup, and a plaintext seed there is a
+/// key anyone holding the copy can sign as the launcher with. The launcher never passes it on to
+/// the instances it starts.
+pub const ENV_STATE_KEY: &str = "RAGBITS_STATE_KEY";
+
+/// The shortest `RAGBITS_STATE_KEY` accepted: a 32-byte key in base64 is 43 or 44 characters.
+const STATE_KEY_MIN_LEN: usize = 32;
+
+/// Marks a sealed seed: `sealed1:` + base64url(24-byte nonce ‖ XChaCha20-Poly1305 ciphertext).
+const SEALED_PREFIX: &str = "sealed1:";
 
 /// How long a minted token stays valid: long enough for one call to complete on a slow environment,
 /// short enough that capturing one buys little. Launcher and project need only agree on the clock
@@ -193,10 +209,36 @@ impl LauncherIdentity {
     /// Persisted rather than minted per boot because the public key travels *into* running
     /// instances. A fresh key on restart would leave every surviving project holding one that
     /// verifies nothing, with no channel to be handed the replacement.
+    ///
+    /// With `RAGBITS_STATE_KEY` set the seed is stored sealed, and a plaintext seed an earlier boot
+    /// wrote is sealed in place. A sealed seed without the key, or with another one, refuses to
+    /// boot: minting a new key would silently orphan every running instance.
     pub fn load_or_create(registry: &Registry) -> Result<Self> {
-        let seed = registry.meta_or_insert_with(SEED_KEY, || {
-            B64.encode(std::array::from_fn::<u8, 32, _>(|_| rand::random::<u8>()))
+        Self::load_or_create_with(registry, state_cipher(std::env::var(ENV_STATE_KEY).ok())?)
+    }
+
+    fn load_or_create_with(registry: &Registry, cipher: Option<XChaCha20Poly1305>) -> Result<Self> {
+        let stored = registry.meta_or_insert_with(SEED_KEY, || {
+            let fresh = B64.encode(std::array::from_fn::<u8, 32, _>(|_| rand::random::<u8>()));
+            match &cipher {
+                Some(cipher) => seal(cipher, &fresh),
+                None => fresh,
+            }
         })?;
+        let seed = match (stored.strip_prefix(SEALED_PREFIX), &cipher) {
+            (Some(sealed), Some(cipher)) => unseal(cipher, sealed)?,
+            (Some(_), None) => anyhow::bail!(
+                "the launcher signing key is encrypted at rest; set {ENV_STATE_KEY} to the key it \
+                 was sealed with"
+            ),
+            (None, Some(cipher)) => {
+                registry.update_meta(SEED_KEY, |current| {
+                    Ok(current.filter(|value| *value == stored).map(|_| seal(cipher, &stored)))
+                })?;
+                stored
+            }
+            (None, None) => stored,
+        };
         let bytes: [u8; 32] =
             B64.decode(&seed).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok()).context(
                 "the launcher signing key in the registry is not a 32-byte base64url value",
@@ -335,6 +377,51 @@ impl LauncherIdentity {
         });
         self.sign_payload(&payload)
     }
+}
+
+/// The cipher for `RAGBITS_STATE_KEY`, or `None` when it is unset or empty. The key is
+/// domain-separated through SHA-256, so the secret may be one the deployment already holds for
+/// another purpose (HostApp passes its database field-encryption key) without the two uses meeting.
+fn state_cipher(secret: Option<String>) -> Result<Option<XChaCha20Poly1305>> {
+    let Some(secret) = secret.filter(|secret| !secret.is_empty()) else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        secret.len() >= STATE_KEY_MIN_LEN,
+        "{ENV_STATE_KEY} must be at least {STATE_KEY_MIN_LEN} characters"
+    );
+    let key = Sha256::new()
+        .chain_update(b"ragbits launcher state key v1\0")
+        .chain_update(secret.as_bytes())
+        .finalize();
+    Ok(Some(XChaCha20Poly1305::new(&key)))
+}
+
+/// Seal `seed` for the `launcher_signing_seed` row; the row's name is the associated data, so a
+/// sealed value moved under another key does not open.
+fn seal(cipher: &XChaCha20Poly1305, seed: &str) -> String {
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+    let ciphertext = cipher
+        .encrypt(&nonce, Payload { msg: seed.as_bytes(), aad: SEED_KEY.as_bytes() })
+        .expect("a 43-byte seed is far below the cipher's message limit");
+    let mut sealed = nonce.to_vec();
+    sealed.extend_from_slice(&ciphertext);
+    format!("{SEALED_PREFIX}{}", B64.encode(sealed))
+}
+
+fn unseal(cipher: &XChaCha20Poly1305, sealed: &str) -> Result<String> {
+    let bytes = B64.decode(sealed).context("the sealed launcher signing key is not base64url")?;
+    anyhow::ensure!(bytes.len() > 24, "the sealed launcher signing key is truncated");
+    let (nonce, ciphertext) = bytes.split_at(24);
+    let seed = cipher
+        .decrypt(nonce.into(), Payload { msg: ciphertext, aad: SEED_KEY.as_bytes() })
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "the launcher signing key does not open with {ENV_STATE_KEY}; set the key it was \
+                 sealed with"
+            )
+        })?;
+    String::from_utf8(seed).context("the launcher signing key is not text")
 }
 
 #[cfg(test)]
@@ -492,5 +579,55 @@ mod tests {
         let second = LauncherIdentity::load_or_create(&registry).unwrap();
         assert_eq!(first, second.public_key());
         assert!(verify(&second.mint("travel", Scope::Admin), &first).is_some());
+    }
+
+    fn cipher(secret: &str) -> Option<XChaCha20Poly1305> {
+        state_cipher(Some(secret.to_owned())).unwrap()
+    }
+
+    const STATE_KEY: &str = "a-state-key-of-at-least-thirty-two-characters";
+
+    /// With a state key, the stored row is ciphertext, and the key it holds is the same one on
+    /// every boot.
+    #[test]
+    fn a_state_key_stores_the_seed_sealed() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open_at(dir.path().join("registry.redb")).unwrap();
+        let first = LauncherIdentity::load_or_create_with(&registry, cipher(STATE_KEY)).unwrap();
+        assert!(registry.meta(SEED_KEY).unwrap().unwrap().starts_with(SEALED_PREFIX));
+        let second = LauncherIdentity::load_or_create_with(&registry, cipher(STATE_KEY)).unwrap();
+        assert_eq!(first.public_key(), second.public_key());
+    }
+
+    /// An upgrade seals the seed an earlier boot stored in plaintext, keeping the key every running
+    /// instance already holds.
+    #[test]
+    fn a_plaintext_seed_is_sealed_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open_at(dir.path().join("registry.redb")).unwrap();
+        let before = LauncherIdentity::load_or_create_with(&registry, None).unwrap().public_key();
+        assert!(!registry.meta(SEED_KEY).unwrap().unwrap().starts_with(SEALED_PREFIX));
+        let after = LauncherIdentity::load_or_create_with(&registry, cipher(STATE_KEY)).unwrap();
+        assert_eq!(before, after.public_key());
+        assert!(registry.meta(SEED_KEY).unwrap().unwrap().starts_with(SEALED_PREFIX));
+    }
+
+    /// A sealed seed never opens without its key, and is never replaced by a fresh one.
+    #[test]
+    fn a_sealed_seed_without_its_key_refuses_to_boot() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open_at(dir.path().join("registry.redb")).unwrap();
+        LauncherIdentity::load_or_create_with(&registry, cipher(STATE_KEY)).unwrap();
+        let sealed = registry.meta(SEED_KEY).unwrap();
+        assert!(LauncherIdentity::load_or_create_with(&registry, None).is_err());
+        let other = cipher("another-state-key-of-thirty-two-characters!");
+        assert!(LauncherIdentity::load_or_create_with(&registry, other).is_err());
+        assert_eq!(registry.meta(SEED_KEY).unwrap(), sealed);
+    }
+
+    #[test]
+    fn a_short_state_key_is_refused_and_an_empty_one_is_unset() {
+        assert!(state_cipher(Some("short".into())).is_err());
+        assert!(state_cipher(Some(String::new())).unwrap().is_none());
     }
 }

@@ -19,7 +19,17 @@ from rb2.core.principal import Principal
 from rb2.serve.identity import get_principal
 
 from .capability import launch_message
-from .model import MAX_BRIEF, MAX_FINDINGS, MAX_SUMMARY, MAX_TITLE, Specialist, Status, WorkstreamDraft, wire, workstream
+from .model import (
+    MAX_BRIEF,
+    MAX_FINDINGS,
+    MAX_SUMMARY,
+    MAX_TITLE,
+    Specialist,
+    Status,
+    WorkstreamDraft,
+    wire,
+    workstream,
+)
 from .store import PlanError, PlanStore, StaleRevision
 
 

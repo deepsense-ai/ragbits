@@ -146,8 +146,10 @@ async def test_someone_elses_plan_is_not_found(client, db):
 
 
 async def test_a_plan_starts_with_what_the_conversation_already_settled(store):
-    drafts = [WorkstreamDraft(title="Flights", brief="KRK to LIS", content="- From Kraków, no points"),
-              WorkstreamDraft(title="Stays", brief="Lisbon")]
+    drafts = [
+        WorkstreamDraft(title="Flights", brief="KRK to LIS", content="- From Kraków, no points"),
+        WorkstreamDraft(title="Stays", brief="Lisbon"),
+    ]
     plan = await store.create("home-2", "Portugal", "Ten days", drafts, frozenset())
     flights, stays = plan["workstreams"]
     assert (flights["findings"], flights["edited_by"]) == ("- From Kraków, no points", "assistant")

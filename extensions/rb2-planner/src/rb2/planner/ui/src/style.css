@@ -6,9 +6,9 @@
     width: min(44vw, 680px);
     min-width: 380px;
     height: 100%;
-    border-left: 1px solid var(--agui-line, #e7e7ee);
-    background: var(--agui-surface-sunken, var(--agui-bg, #f7f7f7));
-    color: var(--agui-ink, #17171e);
+    border-left: 1px solid var(--agui-line);
+    background: var(--agui-surface-sunken, var(--agui-bg));
+    color: var(--agui-ink);
     font-family: var(--agui-font-sans, system-ui, sans-serif);
 }
 .planner-canvas.is-overlay {
@@ -25,8 +25,8 @@
     gap: 10px;
     min-height: 52px;
     padding: 6px 12px 6px 16px;
-    background: var(--agui-surface, #fff);
-    border-bottom: 1px solid var(--agui-line, #e7e7ee);
+    background: var(--agui-surface);
+    border-bottom: 1px solid var(--agui-line);
 }
 .planner-head-mark,
 .planner-card-mark {
@@ -36,8 +36,8 @@
     place-items: center;
     flex-shrink: 0;
     border-radius: var(--agui-radius, 4px);
-    background: var(--agui-accent-soft, #eef1ff);
-    color: var(--agui-accent, #1b54ff);
+    background: var(--agui-accent-soft);
+    color: var(--agui-accent);
 }
 .planner-head-text,
 .planner-card-body {
@@ -55,7 +55,7 @@
 }
 .planner-muted,
 .planner-card-meta {
-    color: var(--agui-ink-muted, #55555f);
+    color: var(--agui-ink-muted);
     font-size: 12px;
     margin: 0;
 }
@@ -68,9 +68,9 @@
     gap: 6px;
     font: inherit;
     font-size: 13px;
-    color: var(--agui-ink, #17171e);
-    background: var(--agui-surface, #fff);
-    border: 1px solid var(--agui-line, #e7e7ee);
+    color: var(--agui-ink);
+    background: var(--agui-surface);
+    border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
     padding: 5px 10px;
     white-space: nowrap;
@@ -78,20 +78,20 @@
     cursor: pointer;
 }
 .planner-button:hover:not(:disabled) {
-    border-color: var(--agui-accent, #1b54ff);
+    border-color: var(--agui-accent);
 }
 .planner-button:disabled {
-    color: var(--agui-ink-faint, #9e9e9e);
+    color: var(--agui-ink-faint);
     cursor: default;
 }
 .planner-button.is-primary {
-    background: var(--agui-accent, #1b54ff);
-    border-color: var(--agui-accent, #1b54ff);
-    color: var(--agui-accent-contrast, #fff);
+    background: var(--agui-accent);
+    border-color: var(--agui-accent);
+    color: var(--agui-accent-contrast);
 }
 .planner-button.is-primary:disabled {
     opacity: 0.55;
-    color: var(--agui-accent-contrast, #fff);
+    color: var(--agui-accent-contrast);
 }
 .planner-icon {
     width: 32px;
@@ -100,17 +100,17 @@
     place-items: center;
     border: 0;
     background: transparent;
-    color: var(--agui-ink-muted, #55555f);
+    color: var(--agui-ink-muted);
     border-radius: var(--agui-radius, 4px);
     cursor: pointer;
 }
 .planner-icon:hover {
-    background: var(--agui-surface-sunken, #f2f2f5);
+    background: var(--agui-surface-sunken);
 }
 .planner-link {
     font: inherit;
     font-size: 12px;
-    color: var(--agui-accent, #1b54ff);
+    color: var(--agui-accent);
     background: none;
     border: 0;
     padding: 2px 0;
@@ -118,12 +118,12 @@
 }
 .planner-progress {
     height: 3px;
-    background: var(--agui-line, #e7e7ee);
+    background: var(--agui-line);
 }
 .planner-progress > span {
     display: block;
     height: 100%;
-    background: var(--agui-success, #067647);
+    background: var(--agui-success);
     transition: width var(--agui-duration-base, 200ms) var(--agui-ease-out, ease-out);
 }
 .planner-body {
@@ -146,8 +146,8 @@
 }
 .planner-section > .planner-md,
 .planner-section > .planner-muted {
-    background: var(--agui-surface, #fff);
-    border: 1px solid var(--agui-line, #e7e7ee);
+    background: var(--agui-surface);
+    border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
     padding: 12px 14px;
 }
@@ -157,7 +157,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--agui-ink-muted, #55555f);
+    color: var(--agui-ink-muted);
 }
 .planner-md {
     font-size: 13px;
@@ -171,9 +171,9 @@
     gap: 10px;
 }
 .planner-workstream {
-    background: var(--agui-surface, #fff);
-    border: 1px solid var(--agui-line, #e7e7ee);
-    border-left: 3px solid var(--agui-line, #e7e7ee);
+    background: var(--agui-surface);
+    border: 1px solid var(--agui-line);
+    border-left: 3px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
     padding: 10px 12px;
     display: flex;
@@ -181,16 +181,16 @@
     gap: 8px;
 }
 .planner-workstream[data-status='in_progress'] {
-    border-left-color: var(--agui-accent, #1b54ff);
+    border-left-color: var(--agui-accent);
 }
 .planner-workstream[data-status='blocked'] {
-    border-left-color: var(--agui-warning, #b54708);
+    border-left-color: var(--agui-warning);
 }
 .planner-workstream[data-status='done'] {
-    border-left-color: var(--agui-success, #067647);
+    border-left-color: var(--agui-success);
 }
 .planner-workstream.is-current {
-    box-shadow: 0 0 0 2px var(--agui-accent-soft, #dce3ff);
+    box-shadow: 0 0 0 2px var(--agui-accent-soft);
 }
 .planner-workstream-head,
 .planner-workstream-actions {
@@ -207,15 +207,15 @@
     font-size: 11px;
     padding: 1px 8px;
     border-radius: 999px;
-    background: var(--agui-accent-soft, #eef1ff);
-    color: var(--agui-accent, #1b54ff);
+    background: var(--agui-accent-soft);
+    color: var(--agui-accent);
 }
 .planner-status {
     font: inherit;
     font-size: 12px;
-    color: var(--agui-ink, #17171e);
-    background: var(--agui-surface, #fff);
-    border: 1px solid var(--agui-line, #e7e7ee);
+    color: var(--agui-ink);
+    background: var(--agui-surface);
+    border: 1px solid var(--agui-line);
     border-radius: 999px;
     padding: 2px 8px;
 }
@@ -228,8 +228,8 @@
     font-size: 12px;
     line-height: 1.5;
     white-space: pre-wrap;
-    color: var(--agui-ink-muted, #55555f);
-    border-left: 2px solid var(--agui-line, #e7e7ee);
+    color: var(--agui-ink-muted);
+    border-left: 2px solid var(--agui-line);
     padding-left: 8px;
 }
 /* The transcript card for a turn that changed a plan. */
@@ -239,10 +239,10 @@
     gap: 12px;
     max-width: 520px;
     padding: 10px 12px;
-    border: 1px solid var(--agui-line, #e7e7ee);
+    border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
-    background: var(--agui-surface, #fff);
-    color: var(--agui-ink, #17171e);
+    background: var(--agui-surface);
+    color: var(--agui-ink);
 }
 .planner-card-body {
     flex: 1;
@@ -262,8 +262,8 @@
     gap: 10px;
 }
 .planner-section > .planner-edit {
-    background: var(--agui-surface, #fff);
-    border: 1px solid var(--agui-line, #e7e7ee);
+    background: var(--agui-surface);
+    border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
     padding: 12px 14px;
 }
@@ -274,15 +274,15 @@
 }
 .planner-field-label {
     font-size: 12px;
-    color: var(--agui-ink-muted, #55555f);
+    color: var(--agui-ink-muted);
 }
 .planner-input {
     font: inherit;
     font-size: 13px;
     line-height: 1.5;
-    color: var(--agui-ink, #17171e);
-    background: var(--agui-surface, #fff);
-    border: 1px solid var(--agui-line, #e7e7ee);
+    color: var(--agui-ink);
+    background: var(--agui-surface);
+    border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
     padding: 6px 8px;
     width: 100%;
@@ -290,8 +290,8 @@
     resize: vertical;
 }
 .planner-input:focus {
-    outline: 2px solid var(--agui-accent-soft, #dce3ff);
-    border-color: var(--agui-accent, #1b54ff);
+    outline: 2px solid var(--agui-accent-soft);
+    border-color: var(--agui-accent);
 }
 .planner-input.is-content {
     font-family: var(--agui-font-mono, ui-monospace, monospace);
@@ -303,10 +303,10 @@
     gap: 8px;
 }
 .planner-link.is-danger {
-    color: var(--agui-danger, #b42318);
+    color: var(--agui-danger);
 }
 .planner-notice {
     margin: 0;
     font-size: 12px;
-    color: var(--agui-warning, #b54708);
+    color: var(--agui-warning);
 }

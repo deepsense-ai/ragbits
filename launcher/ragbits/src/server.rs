@@ -128,6 +128,12 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     if retired > 0 {
         info!("rewrote {retired} role or account row(s) whose grants were narrowed to projects");
     }
+    // Before any session is read or minted: rows an earlier launcher keyed by the raw cookie id
+    // are rekeyed to its digest, so a copy of the store holds no usable session.
+    let hashed = crate::admin_accounts::hash_session_keys(&registry)?;
+    if hashed > 0 {
+        info!("rekeyed {hashed} session(s) by digest");
+    }
     let relinked = crate::admin_accounts::retire_project_account_keys(&registry, &name)?;
     if relinked > 0 {
         info!("rewrote {relinked} project account link(s) keyed by project");

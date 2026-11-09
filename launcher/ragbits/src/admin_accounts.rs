@@ -39,6 +39,7 @@ use crate::registry::Registry;
 /// Table names carry their module, as every ragbits redb table does (ADR 0014). Values are JSON.
 const ACCOUNTS: TableDefinition<&str, &str> = TableDefinition::new("admin/accounts");
 const CREDENTIALS: TableDefinition<&str, &str> = TableDefinition::new("admin/credentials");
+/// Keyed by [`session_key`], the digest of the cookie's id — never the id itself.
 const SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("admin/sessions");
 /// Key `{provider}\0{subject}` -> `{user_id, linked_at}` — one row per way a person can prove they
 /// are `user_id` (ADR 0069). NUL-joined: neither half can contain it, so no pair can straddle.
@@ -60,9 +61,20 @@ const PROJECT_ACCOUNTS: TableDefinition<&str, &str> =
     TableDefinition::new("admin/project_accounts");
 /// Key: a one-time migration's name. A row means it ran.
 const MIGRATIONS: TableDefinition<&str, &str> = TableDefinition::new("admin/migrations");
-/// Key `{expires_at_ms:020}\t{session_id}` so the sweeper's range scan is ordered by expiry.
+/// Key `{expires_at_ms:020}\t{session_key}` so the sweeper's range scan is ordered by expiry.
 const SESSIONS_BY_EXPIRY: TableDefinition<&str, &str> =
     TableDefinition::new("admin/sessions_by_expiry");
+
+/// The key a session is stored under: a SHA-256 digest of the id the cookie carries, never the id.
+///
+/// A session id is a bearer credential, and the store is copied wherever its database is — dumps,
+/// backups, a replica. Keyed by digest, a copy of `admin/sessions`, `admin/sessions_by_expiry` or
+/// `auth/application_sessions` signs nobody in; the cookie is the only place the id exists. The id
+/// is 32 random bytes, so an unsalted digest is enough: there is nothing to guess.
+pub(crate) fn session_key(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(session_id.as_bytes()))
+}
 
 /// The console session cookie, root-scoped because the console's API (`/api`) and the routes it
 /// still calls under `/ragbits` share no narrower path (ADR 0148). Every agent lives beside them on the same origin, so the
@@ -810,18 +822,18 @@ fn forget_links_in(txn: &crate::store::WriteTransaction, subject: &str) -> Resul
     Ok(())
 }
 
-/// Record that the project's `account_id` is the person `session` belongs to, inside a caller's
-/// transaction. A session that is gone records nothing. The newest sign-in wins: the session proves
+/// Record that the project's `account_id` is the person the session stored under `session_key`
+/// belongs to, inside a caller's transaction. A session that is gone records nothing. The newest sign-in wins: the session proves
 /// this subject holds this account now.
 pub(crate) fn link_session_in(
     txn: &crate::store::WriteTransaction,
-    session: &str,
+    session_key: &str,
     account_id: &str,
 ) -> Result<()> {
     let subject = {
         let sessions = txn.open_table(SESSIONS)?;
         let row = sessions
-            .get(session)?
+            .get(session_key)?
             .map(|json| serde_json::from_str::<SessionRow>(json.value()))
             .transpose()?;
         row.map(|row| row.subject)
@@ -880,6 +892,48 @@ pub fn retire_project_account_keys(registry: &Registry, project: &str) -> Result
     };
     txn.commit()?;
     Ok(changed)
+}
+
+/// Rewrite every session row an earlier launcher keyed by its raw id to [`session_key`], once, in
+/// one write transaction: `admin/sessions`, `admin/sessions_by_expiry` and
+/// `auth/application_sessions`. A digest looks like an id (both are 43 base64url characters), so
+/// only the `hashed_session_keys` marker says whether a row was rewritten; a store created by this
+/// launcher is marked on its first boot with nothing to rewrite. Live sessions survive: the cookie
+/// still carries the id, and the id now hashes to the row. Returns how many sessions were rewritten.
+pub fn hash_session_keys(registry: &Registry) -> Result<usize> {
+    const MARK: &str = "hashed_session_keys";
+    let txn = registry.database().begin_write()?;
+    let rewritten = {
+        let mut marks = txn.open_table(MIGRATIONS)?;
+        if marks.get(MARK)?.is_some() {
+            return Ok(0);
+        }
+        let mut sessions = txn.open_table(SESSIONS)?;
+        let rows: Vec<(String, String)> = sessions
+            .iter()?
+            .map(|row| row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned())))
+            .collect::<Result<_>>()?;
+        for (id, value) in &rows {
+            sessions.remove(id.as_str())?;
+            sessions.insert(session_key(id).as_str(), value.as_str())?;
+        }
+        let mut by_expiry = txn.open_table(SESSIONS_BY_EXPIRY)?;
+        let index: Vec<String> = by_expiry
+            .iter()?
+            .map(|row| row.map(|(key, _)| key.value().to_owned()))
+            .collect::<Result<_>>()?;
+        for key in &index {
+            by_expiry.remove(key.as_str())?;
+            if let Some((expiry, id)) = key.split_once('\t') {
+                by_expiry.insert(format!("{expiry}\t{}", session_key(id)).as_str(), "")?;
+            }
+        }
+        crate::shared_auth::rekey_in(&txn, session_key)?;
+        marks.insert(MARK, now_rfc3339().as_str())?;
+        rows.len()
+    };
+    txn.commit()?;
+    Ok(rewritten)
 }
 
 /// Every current address and the account holding it. A superseded address names nobody (ADR 0071).
@@ -1452,7 +1506,7 @@ pub fn link_identity(
         if let Some(session) = session {
             let sessions = txn.open_table(SESSIONS)?;
             let held: SessionRow = sessions
-                .get(session)?
+                .get(session_key(session).as_str())?
                 .map(|row| serde_json::from_str(row.value()))
                 .transpose()?
                 .ok_or_else(|| anyhow::anyhow!("session ended"))?;
@@ -1649,26 +1703,28 @@ pub fn new_session(
         expires_at_ms,
         origin,
     };
+    let key = session_key(&id);
     let txn = registry.database().begin_write()?;
-    txn.open_table(SESSIONS)?.insert(id.as_str(), serde_json::to_string(&row)?.as_str())?;
-    txn.open_table(SESSIONS_BY_EXPIRY)?.insert(expiry_key(expires_at_ms, &id).as_str(), "")?;
+    txn.open_table(SESSIONS)?.insert(key.as_str(), serde_json::to_string(&row)?.as_str())?;
+    txn.open_table(SESSIONS_BY_EXPIRY)?.insert(expiry_key(expires_at_ms, &key).as_str(), "")?;
     txn.commit()?;
     Ok(id)
 }
 
 pub fn delete_session(registry: &Registry, session_id: &str) -> Result<()> {
+    let key = session_key(session_id);
     let txn = registry.database().begin_write()?;
-    crate::shared_auth::forget_in(&txn, session_id)?;
+    crate::shared_auth::forget_in(&txn, &key)?;
     {
         let mut sessions = txn.open_table(SESSIONS)?;
         // Owned before the index write: the removal's access guard borrows the table.
         let removed: Option<SessionRow> = {
-            let guard = sessions.remove(session_id)?;
+            let guard = sessions.remove(key.as_str())?;
             guard.map(|json| serde_json::from_str(json.value())).transpose()?
         };
         if let Some(row) = removed {
             txn.open_table(SESSIONS_BY_EXPIRY)?
-                .remove(expiry_key(row.expires_at_ms, session_id).as_str())?;
+                .remove(expiry_key(row.expires_at_ms, &key).as_str())?;
         }
     }
     txn.commit()?;
@@ -1731,7 +1787,7 @@ pub fn resolve_cookie(
     let row = {
         let sessions = read_table!(txn, SESSIONS, SessionOutcome::Absent);
         sessions
-            .get(session_id.as_str())?
+            .get(session_key(&session_id).as_str())?
             .map(|json| serde_json::from_str::<SessionRow>(json.value()))
             .transpose()?
     };
@@ -2139,12 +2195,88 @@ mod tests {
         let after = now_ms();
         let txn = registry.database().begin_read().unwrap();
         let row: SessionRow = serde_json::from_str(
-            txn.open_table(SESSIONS).unwrap().get(session.as_str()).unwrap().unwrap().value(),
+            txn.open_table(SESSIONS)
+                .unwrap()
+                .get(session_key(&session).as_str())
+                .unwrap()
+                .unwrap()
+                .value(),
         )
         .unwrap();
         let ttl_ms = u64::try_from(ttl.as_millis()).unwrap();
         assert!((before + ttl_ms..=after + ttl_ms).contains(&row.expires_at_ms));
         assert_eq!(max_age_secs(ttl), 720 * 60 * 60);
+    }
+
+    /// A copy of the store signs nobody in: the cookie's id is stored nowhere, only its digest.
+    #[test]
+    fn a_session_is_stored_under_its_digest_and_still_resolves() {
+        let (_dir, registry) = registry();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
+        let session =
+            new_session(&registry, "ada@corp", SessionOrigin::Password, DEFAULT_SESSION_TTL)
+                .unwrap();
+        let txn = registry.database().begin_read().unwrap();
+        let sessions = txn.open_table(SESSIONS).unwrap();
+        assert!(sessions.get(session.as_str()).unwrap().is_none());
+        assert!(sessions.get(session_key(&session).as_str()).unwrap().is_some());
+        let index: Vec<String> = txn
+            .open_table(SESSIONS_BY_EXPIRY)
+            .unwrap()
+            .iter()
+            .unwrap()
+            .map(|row| row.unwrap().0.value().to_owned())
+            .collect();
+        assert!(index.iter().all(|key| !key.contains(&session)));
+        drop(sessions);
+        drop(txn);
+        let headers = cookie_headers(&session);
+        assert!(matches!(
+            resolve_cookie(&registry, &headers).unwrap(),
+            SessionOutcome::Resolved(_)
+        ));
+        delete_session(&registry, &session).unwrap();
+        assert!(matches!(resolve_cookie(&registry, &headers).unwrap(), SessionOutcome::Absent));
+    }
+
+    /// An upgrade keeps everyone signed in: rows keyed by the raw id are rekeyed once, and the
+    /// marker stops a second boot hashing a digest again.
+    #[test]
+    fn sessions_an_earlier_launcher_keyed_by_id_are_rekeyed_once() {
+        let (_dir, registry) = registry();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
+        let id = "an-id-an-earlier-launcher-stored-as-the-key";
+        let row = SessionRow {
+            subject: "ada@corp".into(),
+            created_at: now_rfc3339(),
+            expires_at_ms: now_ms() + 60_000,
+            origin: SessionOrigin::Password,
+        };
+        let txn = registry.database().begin_write().unwrap();
+        txn.open_table(SESSIONS)
+            .unwrap()
+            .insert(id, serde_json::to_string(&row).unwrap().as_str())
+            .unwrap();
+        txn.open_table(SESSIONS_BY_EXPIRY)
+            .unwrap()
+            .insert(expiry_key(row.expires_at_ms, id).as_str(), "")
+            .unwrap();
+        txn.commit().unwrap();
+        let headers = cookie_headers(id);
+        assert!(matches!(resolve_cookie(&registry, &headers).unwrap(), SessionOutcome::Absent));
+        assert_eq!(hash_session_keys(&registry).unwrap(), 1);
+        assert!(matches!(
+            resolve_cookie(&registry, &headers).unwrap(),
+            SessionOutcome::Resolved(_)
+        ));
+        assert_eq!(hash_session_keys(&registry).unwrap(), 0);
+        assert!(matches!(
+            resolve_cookie(&registry, &headers).unwrap(),
+            SessionOutcome::Resolved(_)
+        ));
+        delete_session(&registry, id).unwrap();
+        let txn = registry.database().begin_read().unwrap();
+        assert!(txn.open_table(SESSIONS_BY_EXPIRY).unwrap().iter().unwrap().next().is_none());
     }
 
     #[test]

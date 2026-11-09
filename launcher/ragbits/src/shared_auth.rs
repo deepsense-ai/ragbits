@@ -199,13 +199,14 @@ pub async fn save(
         return Ok(());
     };
     let registry = state.registry.clone();
-    let session = session.to_owned();
+    // Keyed like the session itself: by digest, never by the cookie's id.
+    let key = admin_accounts::session_key(session);
     tokio::task::spawn_blocking(move || {
         let txn = registry.database().begin_write()?;
         txn.open_table(APPLICATIONS)?
-            .insert(session.as_str(), serde_json::to_string(&profile)?.as_str())?;
+            .insert(key.as_str(), serde_json::to_string(&profile)?.as_str())?;
         let account = profile.account_id.as_deref().unwrap_or(&profile.user_id);
-        admin_accounts::link_session_in(&txn, &session, account)?;
+        admin_accounts::link_session_in(&txn, &key, account)?;
         txn.commit()?;
         Ok::<(), anyhow::Error>(())
     })
@@ -242,9 +243,10 @@ pub fn current(state: &AppState, headers: &HeaderMap) -> Result<Option<Applicati
         Err(error) => return Err(error.into()),
     };
     let profile: Option<ApplicationIdentity> = match table {
-        Some(table) => {
-            table.get(id.as_str())?.map(|row| serde_json::from_str(row.value())).transpose()?
-        }
+        Some(table) => table
+            .get(admin_accounts::session_key(&id).as_str())?
+            .map(|row| serde_json::from_str(row.value()))
+            .transpose()?,
         None => None,
     };
     let mut profile = profile.unwrap_or_else(|| ApplicationIdentity {
@@ -323,7 +325,8 @@ pub async fn authorize(State(state): State<AppState>, Path(provider): Path<Strin
     Json(serde_json::json!({"authorize_url": format!("/api/auth/login/{provider}?application=true")})).into_response()
 }
 
-/// Every live application session and the project account it names, for the one-time link backfill.
+/// Every live application session's stored key and the project account it names, for the one-time
+/// link backfill.
 pub(crate) fn application_accounts_in(
     txn: &crate::store::WriteTransaction,
 ) -> Result<Vec<(String, String)>> {
@@ -338,8 +341,27 @@ pub(crate) fn application_accounts_in(
     Ok(sessions)
 }
 
-pub fn forget_in(txn: &crate::store::WriteTransaction, session: &str) -> Result<()> {
-    txn.open_table(APPLICATIONS)?.remove(session)?;
+/// Rewrite every row's key through `rekey`, inside the caller's transaction — the one-time move
+/// from raw session ids to their digests (`admin_accounts::hash_session_keys`).
+pub(crate) fn rekey_in(
+    txn: &crate::store::WriteTransaction,
+    rekey: impl Fn(&str) -> String,
+) -> Result<()> {
+    let mut table = txn.open_table(APPLICATIONS)?;
+    let rows: Vec<(String, String)> = table
+        .iter()?
+        .map(|row| row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned())))
+        .collect::<Result<_, _>>()?;
+    for (key, value) in &rows {
+        table.remove(key.as_str())?;
+        table.insert(rekey(key).as_str(), value.as_str())?;
+    }
+    Ok(())
+}
+
+/// Forget the application identity stored under `session_key` (see `admin_accounts::session_key`).
+pub fn forget_in(txn: &crate::store::WriteTransaction, session_key: &str) -> Result<()> {
+    txn.open_table(APPLICATIONS)?.remove(session_key)?;
     Ok(())
 }
 
@@ -755,7 +777,10 @@ mod automatic_hook_tests {
             };
             txn.open_table(APPLICATIONS)
                 .unwrap()
-                .insert(session.as_str(), serde_json::to_string(&profile).unwrap().as_str())
+                .insert(
+                    admin_accounts::session_key(&session).as_str(),
+                    serde_json::to_string(&profile).unwrap().as_str(),
+                )
                 .unwrap();
             txn.open_table(APPLICATIONS)
                 .unwrap()

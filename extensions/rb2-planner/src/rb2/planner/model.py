@@ -148,6 +148,8 @@ def render_overview(row: dict[str, Any], *, findings_chars: int = 400) -> str:
             body = "\n".join("    " + line for line in findings.splitlines())
             lines.append(f"  Content{by_user}:\n{body}")
         else:
-            lines.append(f"  Content{by_user} (clipped — read the whole plan before rewriting it): "
-                         f"{_clip(findings, findings_chars)}")
+            lines.append(
+                f"  Content{by_user} (clipped — read the whole plan before rewriting it): "
+                f"{_clip(findings, findings_chars)}"
+            )
     return "\n".join(lines)
