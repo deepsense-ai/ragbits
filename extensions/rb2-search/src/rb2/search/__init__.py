@@ -16,12 +16,13 @@ can say how far back a search reaches.
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from rb2.core.extension import Extension
-from rb2.history.config import load_env
-from rb2.web.surface import WebSurface
+from rb2.ext import WEB_CHANNEL_ID, Extension, Server, ServerContext, WebSurface
+from rb2.ext.config import load_env
 
 from .search import (
     DEFAULT_CONVERSATION_LIMIT,
@@ -38,31 +39,40 @@ CONVERSATION_LIMIT_ENV = "RAGBITS_SEARCH_CONVERSATION_LIMIT"
 RESULT_LIMIT_ENV = "RAGBITS_SEARCH_RESULT_LIMIT"
 
 
-@dataclass
-class SearchExtension(Extension):
+@dataclass(frozen=True)
+class SearchLimits:
+    """How far one search reaches — the search extension's state (ADR 0256)."""
+
     conversation_limit: int = DEFAULT_CONVERSATION_LIMIT
     result_limit: int = DEFAULT_RESULT_LIMIT
 
 
-def search(*, conversation_limit: int | None = None, result_limit: int | None = None) -> SearchExtension:
-    """The app's declaration, for limits other than the defaults or the environment's."""
+def search(*, conversation_limit: int | None = None, result_limit: int | None = None) -> Extension:
+    """The app's configuration, for limits other than the defaults or the environment's."""
     from .router import router
 
-    conversation_limit = _limit(conversation_limit, CONVERSATION_LIMIT_ENV, DEFAULT_CONVERSATION_LIMIT)
-    result_limit = _limit(result_limit, RESULT_LIMIT_ENV, DEFAULT_RESULT_LIMIT)
-    ext = SearchExtension(
-        id=EXTENSION_ID,
-        routers=[router],
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        conversation_limit=conversation_limit,
-        result_limit=result_limit,
+    limits = SearchLimits(
+        conversation_limit=_limit(conversation_limit, CONVERSATION_LIMIT_ENV, DEFAULT_CONVERSATION_LIMIT),
+        result_limit=_limit(result_limit, RESULT_LIMIT_ENV, DEFAULT_RESULT_LIMIT),
     )
-    ext.config = lambda: {
-        "enabled": True,
-        "conversation_limit": ext.conversation_limit,
-        "result_limit": ext.result_limit,
-    }
-    return ext
+
+    @asynccontextmanager
+    async def lifespan(ctx: ServerContext) -> AsyncIterator[SearchLimits]:
+        yield limits
+
+    return Extension(
+        EXTENSION_ID,
+        server=Server(
+            routers=[router],
+            lifespan=lifespan,
+            config=lambda: {
+                "enabled": True,
+                "conversation_limit": limits.conversation_limit,
+                "result_limit": limits.result_limit,
+            },
+        ),
+        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
+    )
 
 
 def _limit(explicit: int | None, env: str, default: int) -> int:
@@ -80,7 +90,7 @@ def _limit(explicit: int | None, env: str, default: int) -> int:
     return explicit
 
 
-def extension() -> SearchExtension:
+def extension() -> Extension:
     """The zero-config entry point: the defaults, or the environment's limits."""
     return search()
 
@@ -92,7 +102,7 @@ __all__ = [
     "EXTENSION_ID",
     "RESULT_LIMIT_ENV",
     "ConversationSearch",
-    "SearchExtension",
+    "SearchLimits",
     "SearchHit",
     "extension",
     "first_match",

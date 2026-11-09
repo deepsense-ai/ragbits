@@ -22,8 +22,7 @@ from rb2.history.retention import (
 from .access import AccessPolicy
 from .artifacts import blob_ref
 from .events import USER_MESSAGE_EVENT, read_turn
-from .extension import Extension
-from .hooks import TurnHooks
+from .extension import ConversationReads, Extension
 from .principal import Principal
 from .store import AguiStore, Permission, owned_by
 
@@ -60,7 +59,7 @@ async def list_conversations(
     db: Database,
     principal: Principal,
     *,
-    hooks: Sequence[tuple[str, TurnHooks]],
+    hooks: Sequence[tuple[str, ConversationReads]],
     read_only_sdks: frozenset[str] = frozenset(),
 ) -> dict:
     tenant_id = principal.tenant_key
@@ -169,7 +168,7 @@ async def read_conversation(
     conversation_id: str,
     *,
     access: AccessPolicy,
-    hooks: Sequence[tuple[str, TurnHooks]],
+    hooks: Sequence[tuple[str, ConversationReads]],
     read_only_sdks: frozenset[str] = frozenset(),
 ) -> dict | None:
     if (readable := await _readable(db, principal, conversation_id, access=access)) is None:

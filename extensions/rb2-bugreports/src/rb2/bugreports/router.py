@@ -7,7 +7,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.serve.identity import Principal, get_principal
+from rb2.ext import Principal
+from rb2.ext.http import database, get_principal
 
 # Module level, not inside the factory: FastAPI resolves the route's string annotations against
 # this module's globals, and a name imported inside the closure is invisible to it — the body would
@@ -57,7 +58,7 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
         if excerpt_policy is None:
             raise HTTPException(status_code=404, detail="this application shares no excerpts")
         turns = await ExcerptEvents.preview(
-            request.app.state.db,
+            database(request),
             principal.tenant_key,
             body.conversation_id,
             principal.user_id,
@@ -89,7 +90,7 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
         names the conversation a delivery shared for the report (the source after a whole-conversation
         share, a copy an application made of a selection), ``null`` when none did.
         """
-        db = request.app.state.db
+        db = database(request)
         if options.policy is not None:
             await options.policy.validate(db, principal, body)
         # The transcript exists for a delivery only under consent — the same flag the row records.

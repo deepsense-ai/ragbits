@@ -3,8 +3,9 @@
 Module id ``auth`` is the deliberate tenant-exception module: identity precedes tenancy, so none
 of these tables are keyed by tenant — exactly as the SQL schema keyed them globally (a session
 cookie or an OAuth state arrives before any tenant is known, and ``auth_users`` is what tenant
-membership is *derived from*, via the provider's ``tenant_key_for``). Tenant erasure therefore never sweeps
-this namespace.
+membership is *derived from*, via the provider's ``tenant_key_for``). Tenant erasure therefore cannot
+prefix-sweep this namespace: ``session_store.erase_tenant`` finds a tenant's accounts by the
+``tenant_key`` on their ``users`` row and removes every row naming them.
 
 Keys are order-preserving tuples (see ``rb2.db.keys``); each table declares its key columns in
 key order (``key=``), and the comments give the value shape and what each table replaces.

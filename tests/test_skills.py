@@ -609,9 +609,11 @@ def test_an_app_that_declares_skills_beats_the_entry_point(tmp_path: Path, monke
     write_skill(tmp_path / "own", "trip_briefing", skill_text("The app's own skill.", "Body."))
 
     app = rb2.create_app()
-    app.use(skills(tmp_path / "own"))
+    own = skills(tmp_path / "own")
+    app.use(own)
     resolved = app._resolve_extensions()[EXTENSION_ID]
-    assert resolved.skill_set.names == ("trip_briefing",)
+    assert resolved is own.as_extension()
+    assert own.skill_set.names == ("trip_briefing",)
 
 
 def test_a_configured_directory_with_no_skills_warns_rather_than_refuses(

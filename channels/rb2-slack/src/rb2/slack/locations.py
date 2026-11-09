@@ -32,8 +32,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from rb2.auth import auth
-from rb2.auth.tables import AUTH_SCHEMA
+from rb2.ext import Principal
+from rb2.ext.identity import SERVICE_ACCOUNT, Absent, LinkRefused, Rejected, Resolved, Speaker
 
 from .account_link import PROVIDER, slack_subject
 from .config import NewLocation, default_service_account_for

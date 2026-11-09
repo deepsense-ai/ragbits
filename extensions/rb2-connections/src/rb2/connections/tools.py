@@ -26,24 +26,23 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from rb2.core.context import current_context
-from rb2.core.tools import (
+from rb2.ext import WEB_CHANNEL_ID, ToolSpec
+from rb2.ext.tools import (
     ToolDescriptor,
-    ToolSpec,
     UnsupportedAnnotation,
     bind,
+    current_context,
     describe_tools,
+    emit_event,
     guarded,
     validation_errors,
 )
-from rb2.core.turn_events import emit_event
-from rb2.web.surface import WEB_CHANNEL_ID
 
 from .base import Connectable, ConnectionCatalog, ConnectionSpec, credential_scope, service_account_resolver
 from .store import ConnectionGrantStore
 
 if TYPE_CHECKING:
-    from rb2.core.registration import UserContext
+    from rb2.ext.tools import UserContext
 
 logger = logging.getLogger(__name__)
 
@@ -486,7 +485,7 @@ async def resolve_connected_tools(
 
     declared = catalog.connections()
     resolved: list[ConnectedTool] = []
-    # The grant store rides the catalog's own Database handle (captured from ``app.state.db`` by
+    # The grant store rides the catalog's own Database handle (captured from the server's database by
     # the extension lifespan) — no per-turn connection to open; the store's coroutines run their
     # transactions on a worker thread themselves. It carries this turn's tenant, so a refresh
     # written mid-turn names its scope (ADR 0033) — but never the conversation: a grant outlives

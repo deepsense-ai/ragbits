@@ -8,9 +8,11 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from rb2.serve.identity import Principal, get_principal
+from rb2.ext import Principal
+from rb2.ext.http import extension_state, get_principal
 
 from .service import FilesService
+from .store import EXTENSION_ID
 
 
 def _content_disposition(filename: str) -> str:
@@ -20,12 +22,13 @@ def _content_disposition(filename: str) -> str:
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
 
 
-def files_router(service_of) -> APIRouter:
-    """One router per extension object; ``service_of(app)`` resolves the service the lifespan built."""
+def files_router() -> APIRouter:
+    """One router per extension object; the service is the extension's state, built by its
+    lifespan (ADR 0256)."""
     router = APIRouter(tags=["files"])
 
     def _service(request: Request) -> FilesService:
-        service = service_of(request.app)
+        service = extension_state(request, EXTENSION_ID, required=False)
         if service is None:
             raise HTTPException(status_code=503, detail="generated files are not available")
         return service

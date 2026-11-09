@@ -83,8 +83,8 @@ async def test_feedback_factory_and_register_deliver_each_sink_once() -> None:
     rb2.feedback.register(app, sink=sink)
     extension = resolve(app)["feedback"]
     host = SimpleNamespace(state=SimpleNamespace())
-    async with extension.lifespan(host):
-        assert host.state.feedback_sinks == [sink]
+    async with extension.lifespan(host) as state:
+        assert list(state.sinks) == [sink]
 
 
 def test_settings_factory_owns_its_form_snapshot() -> None:

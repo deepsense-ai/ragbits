@@ -15,9 +15,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from rb2.core.events import USER_MESSAGE_EVENT, assistant_text_from_events
-from rb2.core.store import owned_by
-from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS
+from rb2.db import Database, ReadView
 from rb2.ext.record import AGUI_EVENTS, CONVERSATIONS, USER_MESSAGE_EVENT, assistant_text_from_events, owned_by
 
 from .delivery import Transcript, TranscriptTurn

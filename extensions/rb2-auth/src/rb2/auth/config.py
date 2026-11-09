@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import os
 
-from rb2.config import (
+from rb2.ext.config import (
     allowed_origins,
     base_url,
     base_url_is_insecure,
@@ -25,11 +25,11 @@ from rb2.config import (
     cookies_secure,
     default_tenant,
     default_user,
+    hourly_cap,
     load_env,
     validate_return_to,
 )
-from rb2.core.config import hourly_cap
-from rb2.core.identity import no_auth_enabled
+from rb2.ext.identity import no_auth_enabled
 
 from .id_token import DEFAULT_CLOCK_SKEW_S, DEFAULT_JWKS_MIN_REFETCH_S, DEFAULT_JWKS_TTL_S
 

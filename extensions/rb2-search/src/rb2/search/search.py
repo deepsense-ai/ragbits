@@ -30,8 +30,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from rb2.auth.tables import AUTH_SCHEMA, USERS
-from rb2.history.tables import AGUI_EVENTS
+from rb2.db import Database, ReadView
 from rb2.ext.record import AGUI_EVENTS, USER_MESSAGE_EVENT
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id`` and

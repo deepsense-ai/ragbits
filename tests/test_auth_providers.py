@@ -119,9 +119,9 @@ def test_an_explicit_provider_list_is_served_verbatim(_clean_env, db_conn):
     with TestClient(app) as client:
         names = [p["name"] for p in client.get("/api/config").json()["authentication"]["providers"]]
         assert names == []
-        assert app.state.sign_in_providers.names() == ("password", "google")
+        assert app.state.extension_states["auth"].registry.names() == ("password", "google")
         # `auth_config` is a view of the registry, so it names the client the registry actually uses.
-        assert app.state.auth_config.client_id == "test-client-id"
+        assert app.state.extension_states["auth"].config.client_id == "test-client-id"
 
 
 def test_mixing_an_explicit_list_with_the_config_switches_is_refused():
@@ -144,7 +144,7 @@ def test_google_oauth_still_works_and_says_it_is_deprecated(_clean_env, db_conn)
     with TestClient(app) as client:
         names = [p["name"] for p in client.get("/api/config").json()["authentication"]["providers"]]
         assert names == []
-        assert app.state.sign_in_providers.names() == ("google", "password")
+        assert app.state.extension_states["auth"].registry.names() == ("google", "password")
 
 
 # -- what the routes do with it ------------------------------------------------------------------

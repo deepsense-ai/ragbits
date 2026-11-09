@@ -30,14 +30,13 @@ malformed shipped skill naming every problem at once.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Callable, Iterable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from rb2.core.extension import Extension
-from rb2.core.files import DatabaseFileStorage, FileStorage, LocalDirectoryFileStorage
-from rb2.web.surface import WebSurface
+from rb2.db import Database
+from rb2.ext import WEB_CHANNEL_ID, Console, Data, Erasure, Extension, Server, ServerContext, Turn, WebSurface
 from rb2.ext.files import DatabaseFileStorage, FileStorage, LocalDirectoryFileStorage
 
 from .bundle import (
@@ -93,6 +92,7 @@ __all__ = [
     "SkillSet",
     "SkillStore",
     "SkillsCapability",
+    "Skills",
     "SkillsExtension",
     "UnavailableBehaviour",
     "extension",
@@ -115,18 +115,49 @@ def _default_files(db: Database) -> FileStorage:
     return LocalDirectoryFileStorage(directory) if directory is not None else DatabaseFileStorage(db)
 
 
-@dataclass
-class SkillsExtension(Extension):
-    """The skills extension, carrying the shipped set it loaded and the file-storage seam.
+class Skills:
+    """The shipped skill set and the file-storage seam — an :class:`~rb2.ext.ExtensionSource`
+    (ADR 0257) and the skills extension's state (ADR 0256).
 
     The set is reachable rather than buried in the capability provider because two callers need
     it: :meth:`_configure`, which turns its errors into a boot failure, and the router, which
-    lists it beside the caller's personal skills.
+    lists it beside the caller's personal skills. Reading a part (``.capability``, ``.configure``)
+    falls through to the extension this object produces.
     """
 
-    skill_set: SkillSet = field(default_factory=SkillSet)
-    files_for: FilesFactory = _default_files
-    commands: frozenset[str] = frozenset()
+    def __init__(self, skill_set: SkillSet, files_for: FilesFactory, commands: frozenset[str]) -> None:
+        self.skill_set = skill_set
+        self.files_for = files_for
+        self.commands = commands
+        self._extension: Extension | None = None
+
+    def as_extension(self) -> Extension:
+        """The extension this skill set produces — built once."""
+        if self._extension is None:
+            from .router import router
+
+            capability = SkillsCapability(
+                self.skill_set, qualifier=EXTENSION_ID, files_for=self.files_for, commands=self.commands
+            )
+
+            @asynccontextmanager
+            async def lifespan(ctx: ServerContext) -> AsyncIterator[Skills]:
+                yield self
+
+            self._extension = Extension(
+                EXTENSION_ID,
+                data=Data(schema=SCHEMA, erasure=Erasure(tenant=on_tenant_erase)),
+                turn=Turn(capability=capability),
+                server=Server(routers=[router], lifespan=lifespan, config=_feature_config, configure=self._configure),
+                console=Console(tools=capability.console_catalog()),
+                surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
+            )
+        return self._extension
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.as_extension(), name)
 
     def scopes(self) -> list[tuple[str, str]]:
         """Every scope a restricted shipped skill gates on, as ``(id, description)`` pairs.
@@ -194,8 +225,8 @@ def skills(
     *,
     files: FileStorage | FilesFactory | None = None,
     commands: Iterable[str] = (),
-) -> SkillsExtension:
-    """The app's declaration: ``app.use(skills(Path(__file__).parent / "skills"))``.
+) -> Skills:
+    """The app's configuration: ``app.configure([skills(Path(__file__).parent / "skills")])``.
 
     ``directory`` omitted falls back to ``RAGBITS_SKILLS_DIR``; ``files`` is the storage personal
     bundles' bytes go to — a :class:`FileStorage`, a ``db -> FileStorage`` factory, or ``None``
@@ -203,8 +234,6 @@ def skills(
     commands the application's server runs itself (``/compact``): no skill may take one's name,
     and a skill that already has one is never invoked by it.
     """
-    from .router import router
-
     root = Path(directory) if directory is not None else skills_dir()
     loaded = load_skills(root)
     # Logged as well as raised in `configure`: core calls `configure` only for an app built through
@@ -221,24 +250,13 @@ def skills(
         def files_for(db: Database) -> FileStorage:
             return storage  # type: ignore[return-value]
 
-    ext = SkillsExtension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        routers=[router],
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=_feature_config,
-        on_tenant_erase=on_tenant_erase,
-        skill_set=loaded,
-        files_for=files_for,
-        commands=frozenset(commands),
-    )
-    capability = SkillsCapability(loaded, qualifier=EXTENSION_ID, files_for=ext.files_for, commands=ext.commands)
-    ext.capability = capability
-    ext.console_tools = capability.console_catalog()
-    ext.configure = ext._configure
-    return ext
+    return Skills(loaded, files_for, frozenset(commands))
 
 
-def extension() -> SkillsExtension:
+def extension() -> Skills:
     """The zero-config entry point: whatever the environment names, personal skills always."""
     return skills()
+
+
+#: The name the skill set had while it subclassed ``Extension`` (before ADR 0257).
+SkillsExtension = Skills

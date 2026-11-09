@@ -9,7 +9,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
-from rb2.db import Database
+from rb2.ext.record import CONVERSATIONS
 
 from .model import CONTRACT, TERMINAL, Definition, Metric, Score
 from .selection import readable, select, snapshot

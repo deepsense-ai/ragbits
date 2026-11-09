@@ -16,8 +16,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from rb2.core.capability import ContextBlock
-from rb2.history.tables import now_utc
+from rb2.ext import ContextBlock
+from rb2.ext.record import now_utc
 
 from .guard import withheld
 from .model import (

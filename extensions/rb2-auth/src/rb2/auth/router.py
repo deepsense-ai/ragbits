@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from rb2.serve.launcher import SCOPE_ADMIN, require_launcher
+from rb2.ext.http import SCOPE_ADMIN, database, require_launcher
 
 from .config import (
     declared_roles,
@@ -34,6 +34,7 @@ from .session_store import (
     IdentityLinkRefused,
     LinkTargetMissing,
 )
+from .state import auth_state
 
 logger = logging.getLogger(__name__)
 
@@ -189,8 +190,8 @@ def _role_vocabulary(request: Request) -> tuple[str, ...]:
     admin routes serve a project whose sign-in is not configured too — its directory still lists and
     still edits.
     """
-    auth_config = getattr(request.app.state, "auth_config", None)
-    return auth_config.roles if auth_config is not None else declared_roles()
+    state = auth_state(request)
+    return state.config.roles if state is not None and state.config is not None else declared_roles()
 
 
 def _sign_in_providers(request: Request) -> tuple[str, ...]:
@@ -201,7 +202,7 @@ def _sign_in_providers(request: Request) -> tuple[str, ...]:
     advertises it" cannot disagree — they used to be three derivations of the same pair of
     app-state sentinels.
     """
-    return registry_of(request.app).names()
+    return registry_of(request).names()
 
 
 def _validated_roles(request: Request, roles: list[str], *, already_held: Sequence[str] = ()) -> list[str]:
@@ -232,7 +233,7 @@ async def list_admin_users(request: Request, response: Response) -> list[dict]:
     and a header still lets a caller tell a whole directory from the front of one.
     """
     _require_launcher(request)
-    users, truncated = await AuthSessionStore(request.app.state.db).list_users()
+    users, truncated = await AuthSessionStore(database(request)).list_users()
     if truncated:
         response.headers[DIRECTORY_TRUNCATED_HEADER] = "true"
     response.headers[DIRECTORY_ROLES_HEADER] = ",".join(_role_vocabulary(request))
@@ -243,7 +244,7 @@ async def list_admin_users(request: Request, response: Response) -> list[dict]:
 @admin_router.patch("/users/{user_id}", response_model=AdminUserResponse)
 async def update_admin_user(user_id: str, body: AdminUserAccess, request: Request) -> dict:
     _require_launcher(request)
-    store = AuthSessionStore(request.app.state.db)
+    store = AuthSessionStore(database(request))
     held, _ = await store.get_user_access(user_id)
     roles = _validated_roles(request, body.roles, already_held=held)
     updated = await store.update_user_access(user_id, roles=roles, disabled=body.disabled)
@@ -266,7 +267,7 @@ async def delete_admin_user(user_id: str, request: Request) -> dict:
     operation under its own contract (ADR 0063). Deleting from a user list must not imply it.
     """
     _require_launcher(request)
-    deleted = await AuthSessionStore(request.app.state.db).delete_user(user_id)
+    deleted = await AuthSessionStore(database(request)).delete_user(user_id)
     if deleted is None:
         raise HTTPException(status_code=404, detail="Unknown user")
     logger.info("Account '%s' deleted from the project directory", user_id)
@@ -285,7 +286,7 @@ async def release_admin_address(address: str, request: Request) -> dict:
     effect, which made "fix a mistaken lock" and "hand over an address" the same button.
     """
     _require_launcher(request)
-    released = await AuthSessionStore(request.app.state.db).release_address(address)
+    released = await AuthSessionStore(database(request)).release_address(address)
     if released is None:
         raise HTTPException(status_code=404, detail="No account holds that address")
     logger.info("Address %s released from account '%s'", mask_email(address), released)
@@ -318,7 +319,7 @@ async def set_admin_user_password(user_id: str, body: SetPasswordRequest, reques
     the one response in the package shaped like a password record.
     """
     _require_launcher(request)
-    store = AuthSessionStore(request.app.state.db)
+    store = AuthSessionStore(database(request))
     # The console holds account ids (they are what `list_users` returns), while provisioning a
     # brand-new account can only name an address — nobody can know an id that has not been
     # allocated yet. So this segment is whichever of the two it turns out to be: an id we already
@@ -365,14 +366,14 @@ async def create_admin_user(body: AdminUserCreate, request: Request) -> dict:
     reach, and for the redirect half a grant nothing will ever adopt.
     """
     _require_launcher(request)
-    provider = registry_of(request.app).by_name(body.provider)
+    provider = registry_of(request).by_name(body.provider)
     if provider is None:
         served = ", ".join(_sign_in_providers(request)) or "none"
         raise HTTPException(
             status_code=422, detail=f"Unsupported provider: {body.provider} (this project serves: {served})"
         )
     roles = _validated_roles(request, body.roles)
-    store = AuthSessionStore(request.app.state.db)
+    store = AuthSessionStore(database(request))
 
     if provider.kind == "credentials":
         return await _create_local_user(store, body, roles)
@@ -435,7 +436,7 @@ async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, r
 
 async def identity_account(request: Request, key: str) -> str:
     try:
-        return await AuthSessionStore(request.app.state.db).resolve_account_key(key)
+        return await AuthSessionStore(database(request)).resolve_account_key(key)
     except IdentityLinkRefused as exc:
         raise HTTPException(status_code=404 if isinstance(exc, LinkTargetMissing) else 409, detail=str(exc)) from exc
 
@@ -445,7 +446,7 @@ async def list_account_identities(user_id: str, request: Request) -> dict:
     """Every identity that proves an account, and the unspent link grants naming it."""
     _require_launcher(request)
     user_id = await identity_account(request, user_id)
-    store = AuthSessionStore(request.app.state.db)
+    store = AuthSessionStore(database(request))
     if await store.get_account(user_id) is None:
         raise HTTPException(status_code=404, detail="Unknown user")
     return {"identities": await store.identities_of(user_id), "link_grants": await store.link_grants_of(user_id)}
@@ -462,7 +463,7 @@ async def link_account_identity(user_id: str, body: IdentityLink, request: Reque
     _require_launcher(request)
     user_id = await identity_account(request, user_id)
     try:
-        linked = await AuthSessionStore(request.app.state.db).link_identity(
+        linked = await AuthSessionStore(database(request)).link_identity(
             user_id,
             provider=body.provider,
             subject=body.subject,
@@ -483,7 +484,7 @@ async def unlink_account_identity(user_id: str, body: IdentityRef, request: Requ
     way in. The account, its history and its other identities stay."""
     _require_launcher(request)
     user_id = await identity_account(request, user_id)
-    unlinked = await AuthSessionStore(request.app.state.db).unlink_identity(
+    unlinked = await AuthSessionStore(database(request)).unlink_identity(
         user_id, provider=body.provider, subject=body.subject
     )
     if not unlinked:
@@ -503,7 +504,7 @@ async def grant_account_link(user_id: str, body: LinkGrantCreate, request: Reque
     _require_launcher(request)
     user_id = await identity_account(request, user_id)
     try:
-        grant = await AuthSessionStore(request.app.state.db).grant_link(
+        grant = await AuthSessionStore(database(request)).grant_link(
             user_id,
             provider=body.provider,
             address=body.address,
@@ -522,7 +523,7 @@ async def withdraw_account_link_grant(user_id: str, body: LinkGrantRef, request:
     """Withdraw an unspent link grant naming this account."""
     _require_launcher(request)
     user_id = await identity_account(request, user_id)
-    store = AuthSessionStore(request.app.state.db)
+    store = AuthSessionStore(database(request))
     normalized = normalize_email(body.address)
     if not any(
         grant["provider"] == body.provider and grant["address"] == normalized

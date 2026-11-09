@@ -34,8 +34,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Final
 
-from rb2.core.store import owned_by
-from rb2.history.tables import CONVERSATIONS, now_utc
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 from rb2.ext.record import CONVERSATIONS, now_utc, owned_by
 
 from .cipher import MemoryCipher

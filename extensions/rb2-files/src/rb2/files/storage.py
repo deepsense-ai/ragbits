@@ -11,7 +11,7 @@ contract, not a shortcoming; dedup is the blob store's property, for blobs.
 
 from __future__ import annotations
 
-from rb2.core.files import FileRef
+from rb2.db import Database, ReadView, WriteView
 from rb2.ext.files import FileRef
 
 from .store import BYTES, FILES_MODULE

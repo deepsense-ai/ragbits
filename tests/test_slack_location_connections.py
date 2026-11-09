@@ -84,7 +84,7 @@ def locations(world, monkeypatch):
     of them, so whatever a location reaches it reaches by binding alone."""
     monkeypatch.setenv("BASE_URL", "https://ragbits.example.com/travel")
     monkeypatch.setenv(WEATHER_ENV, "project-weather-key")
-    conns = world["runtime"].extensions["connections"]
+    conns = world["runtime"].extensions["connections"].source
     conns.add("drive", display_name="Drive", resolver=_oauth(DRIVE_SCOPE, "tenant"))
     conns.tools("drive")(DriveTools)
     conns.add("calendar", display_name="Calendar", resolver=_oauth(CAL_SCOPE, "user"))
@@ -99,7 +99,7 @@ def _store(world) -> ConnectionGrantStore:
 
 
 def _key(world, connection_id: str, account_id: str) -> str:
-    spec = world["runtime"].extensions["connections"].connections()[connection_id]
+    spec = world["runtime"].extensions["connections"].source.connections()[connection_id]
     return spec.resolver.scope_key_for(user_id=account_id, tenant_id=world["tenant"])
 
 
@@ -176,7 +176,7 @@ async def test_a_tenant_grant_reaches_only_the_location_it_was_bound_to_and_an_u
     await _handle(world, _msg(world, alice, "hi", channel=f"D{world['tag']}", ts="7.0", kind="im"))
     assert world["agent"].turns[-1]["held"].get("drive") == "tenant-drive-token"
     # And the escape hatch for an app's own client answers by the same rule.
-    catalog = world["runtime"].extensions["connections"]
+    catalog = world["runtime"].extensions["connections"].source
     assert await connection_credential(catalog, "drive", _location_context(world, location_one)) is None
     await _act(world, "bind_connection", two, connection="drive")
     assert await connection_credential(catalog, "drive", _location_context(world, location_two)) == "tenant-drive-token"
@@ -186,7 +186,7 @@ async def test_a_static_project_key_reaches_a_location_only_while_bound(location
     world = locations
     one = _channel(world, "A")
     location = await _enable(world, one)
-    catalog = world["runtime"].extensions["connections"]
+    catalog = world["runtime"].extensions["connections"].source
 
     assert "weather" not in await _reached(world, one, "1.0")
     assert await connection_credential(catalog, "weather", _location_context(world, location)) is None
@@ -223,7 +223,7 @@ async def _exchange(world, consumed, token: str) -> bool:
                 200, json={"access_token": token, "refresh_token": f"r-{token}", "expires_in": 3600, "scope": CAL_SCOPE}
             )
         )
-        resolver = world["runtime"].extensions["connections"].connections()["calendar"].resolver
+        resolver = world["runtime"].extensions["connections"].source.connections()["calendar"].resolver
         return await resolver.handle_callback(
             code="code", error=None, scope_key=consumed.scope_key, connection_id="calendar", store=store
         )
@@ -293,7 +293,7 @@ async def test_a_refresh_running_across_an_unbind_writes_nothing_back(locations)
     location = await _enable(world, one)
     await _seed(world, "calendar", location.user_id, "old-calendar", scope=CAL_SCOPE, expired=True)
     key = _key(world, "calendar", location.user_id)
-    resolver = world["runtime"].extensions["connections"].connections()["calendar"].resolver
+    resolver = world["runtime"].extensions["connections"].source.connections()["calendar"].resolver
 
     # A turn's store reads the expired grant; the operator unbinds while its refresh is at Google.
     turn_store = ConnectionGrantStore(world["runtime"].db, tenant_id=world["tenant"], refresh_only=True)
@@ -375,7 +375,7 @@ async def test_a_consent_whose_authorize_url_a_revocation_overtakes_is_never_min
     world = locations
     one = _channel(world, "A")
     await _enable(world, one)
-    resolver = world["runtime"].extensions["connections"].connections()["calendar"].resolver
+    resolver = world["runtime"].extensions["connections"].source.connections()["calendar"].resolver
     original = type(resolver).begin_authorize
 
     async def begin_while_revoked(self, *, scope_key, connection_id, store):
@@ -468,7 +468,7 @@ async def test_a_refresh_running_across_a_disable_is_refused_and_one_after_reena
     location = await _enable(world, one)
     await _seed(world, "calendar", location.user_id, "old-calendar", scope=CAL_SCOPE, expired=True)
     key = _key(world, "calendar", location.user_id)
-    resolver = world["runtime"].extensions["connections"].connections()["calendar"].resolver
+    resolver = world["runtime"].extensions["connections"].source.connections()["calendar"].resolver
     refreshed = httpx.Response(
         200, json={"access_token": "refreshed", "refresh_token": "r2", "expires_in": 3600, "scope": CAL_SCOPE}
     )
@@ -524,7 +524,7 @@ class StrictIds(PooledResolver):
 async def test_an_undeclared_resolver_is_held_by_no_location_whatever_its_keys_look_like(locations):
     """[review] Behaviour cannot prove a key is one account's: an undeclared resolver fails closed."""
     world = locations
-    conns = world["runtime"].extensions["connections"]
+    conns = world["runtime"].extensions["connections"].source
     conns.add("pool", display_name="Pool", resolver=PooledResolver())
     one = _channel(world, "P")
     location = await _enable(world, one)
@@ -543,7 +543,7 @@ async def test_an_undeclared_resolver_is_held_by_no_location_whatever_its_keys_l
 
 async def test_a_resolver_that_refuses_an_id_does_not_take_the_listing_down(locations):
     world = locations
-    conns = world["runtime"].extensions["connections"]
+    conns = world["runtime"].extensions["connections"].source
     conns.add("strict", display_name="Strict", resolver=StrictIds())
     one = _channel(world, "Q")
     await _enable(world, one)

@@ -90,7 +90,7 @@ from .events import (
     tool_names_from_events,
     user_message_event,
 )
-from .extension import Extension, ExtensionRoster, resolve_identity
+from .extension import ConversationReads, Extension, ExtensionRoster, as_extension, resolve_identity
 from .feature_flags import FeatureFlags, FeatureFlagState, refuse_unflaggable
 from .hooks import TurnHooks
 from .identity import (
@@ -514,7 +514,8 @@ class AgentRuntime:
         self._erase_usage = erase_usage
         self._db: Database | None = None
         self._adapters: dict[str, AgentAdapter] | None = None
-        self.extensions: dict[str, Extension] = dict(extensions or {})
+        # A configured catalog (an ExtensionSource, ADR 0257) is produced into its extension here.
+        self.extensions: dict[str, Extension] = {key: as_extension(ext) for key, ext in (extensions or {}).items()}
         # The extensions the application put behind a feature flag (ADR 0166), checked here so a
         # flag on an extension that is not served, or on one that cannot be switched, fails the boot.
         for ext_id in feature_flags or {}:
@@ -525,6 +526,9 @@ class AgentRuntime:
                 )
             refuse_unflaggable(self.extensions[ext_id])
         self.feature_flags = FeatureFlags(feature_flags)
+        # What each extension's lifespan yielded (ADR 0256), filled while the server runs: how a
+        # channel or another extension reaches a feature's service without importing it.
+        self.extension_states: dict[str, Any] = {}
         # The sdks no agent may serve (`Extension.reserved_sdks`, ADR 0185): a conversation pinned to
         # one is read-only for everyone, and no adapter may ever be registered under one.
         self._reserved_sdks: frozenset[str] = frozenset(
@@ -813,15 +817,26 @@ class AgentRuntime:
         application did not put behind a flag."""
         return await self.feature_flags.set(self.db, extension_id, enabled, by=by)
 
+    def extension_state(self, extension_id: str) -> Any:
+        """What ``extension_id``'s lifespan yielded (ADR 0256) — ``None`` while the server is not
+        running or that extension yields no state."""
+        return self.extension_states.get(extension_id)
+
     @property
     def turn_hooks(self) -> list[tuple[str, TurnHooks]]:
         """Every installed extension's hooks, in id order — the read paths' set (a conversation
         read has no agent). A turn's set is :meth:`agent_space`'s."""
         return self._every_extension.turn_hooks
 
-    async def _read_hooks(self) -> list[tuple[str, TurnHooks]]:
-        """The read paths' hooks without the extensions a feature flag switched off (ADR 0166)."""
-        return self._every_extension.without(await self.switched_off()).turn_hooks
+    async def _read_hooks(self) -> list[tuple[str, ConversationReads]]:
+        """The read paths' hooks — every installed extension's ``Server.conversation_reads``, in id
+        order (ADR 0257) — without the extensions a feature flag switched off (ADR 0166)."""
+        off = await self.switched_off()
+        return [
+            (ext_id, reads)
+            for ext_id, ext in sorted(self.extensions.items())
+            if ext_id not in off and (reads := ext.conversation_reads) is not None
+        ]
 
     def agent_space(self, agent_name: str | None) -> AgentSpace:
         """The hooks and capability providers ``agent_name``'s turns run, in its declared order;

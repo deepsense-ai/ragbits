@@ -14,8 +14,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
-from rb2.core.extension import Extension
-from rb2.core.hooks import TurnHooks
+from rb2.ext import Extension, Server, ServerContext, Turn, TurnHooks
 
 from . import record_error, setup_otel, shutdown_otel, turn_span
 from .config import otel_enabled, otlp_endpoint
@@ -23,7 +22,10 @@ from .langfuse import langfuse_configured, setup_langfuse
 
 logger = logging.getLogger(__name__)
 
-_EXTRAS_KEY = "otel"  # ctx.extras slot holding the live turn span
+#: The extension id — durable, spelled once (ADR 0020). It is also the ``ctx.extras`` slot
+#: holding the live turn span.
+EXTENSION_ID = "otel"
+_EXTRAS_KEY = EXTENSION_ID
 
 
 class _OtelTurnHooks(TurnHooks):
@@ -43,7 +45,7 @@ class _OtelTurnHooks(TurnHooks):
 
 
 @asynccontextmanager
-async def _lifespan(app: Any) -> AsyncIterator[None]:
+async def _lifespan(ctx: ServerContext) -> AsyncIterator[None]:
     if otel_enabled():
         if langfuse_configured():
             setup_langfuse()
@@ -58,4 +60,4 @@ async def _lifespan(app: Any) -> AsyncIterator[None]:
 
 
 def extension() -> Extension:
-    return Extension(id="otel", hooks=_OtelTurnHooks(), lifespan=_lifespan)
+    return Extension(EXTENSION_ID, turn=Turn(hooks=_OtelTurnHooks()), server=Server(lifespan=_lifespan))

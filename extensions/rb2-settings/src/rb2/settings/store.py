@@ -8,15 +8,16 @@ user is what matches v1's behaviour — the same answers apply to every conversa
 The consequence worth stating: there is deliberately **no** ``on_erase`` hook. Erasing a
 conversation must not silently reset a user's preferences; they were never part of that
 conversation's content. (Contrast ``rb2-feedback``, whose rows *are* conversation content and go
-with the replay they rated.)
+with the replay they rated.) A *tenant* erase is different — the preferences are the tenant's, so
+``erase_tenant`` sweeps them.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from rb2.core.registration import SETTINGS_EXTRA_KEY
-from rb2.history.tables import now_utc
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
+from rb2.ext.record import now_utc
 from rb2.ext.turn import SETTINGS_EXTRA_KEY
 
 #: The extension id — durable, spelled once (ADR 0020): core names it (the ``ctx.extras`` key
@@ -46,6 +47,12 @@ def save_values(txn: WriteView, tenant_id: str, user_id: str, values: dict[str, 
     way to unset anything.
     """
     txn.put(SETTINGS, (tenant_id, user_id), {"values": dict(values), "updated_at": now_utc()})
+
+
+def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
+    """The extension's ``on_tenant_erase`` hook: every user's answers in one tenant. The table is
+    led by tenant, so one prefix sweep."""
+    return {SETTINGS.name: view.delete_prefix(SETTINGS, tenant_id)}
 
 
 class SettingsStore:

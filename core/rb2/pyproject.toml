@@ -17,12 +17,15 @@ dependencies = [
     "httpx>=0.27",
 ]
 
-# No `rb2.extensions` entry point: the web channel ships in the wheel but is off until an
-# application adds it (`RagbitsApp.add_channel(WebChannel()...)`, ADR 0168).
 
 [project.scripts]
 ragbits-ui = "rb2.ui_build:main"
 ragbits-conform = "rb2.conform:main"
+ragbits-extension = "rb2.ext.scaffold:main"
+
+# The web channel is installed with ragbits (ADR 0168, ADR 0259): available, off until added.
+[project.entry-points."rb2.channels"]
+web = "rb2.web:WebChannel"
 
 [build-system]
 requires = ["hatchling"]

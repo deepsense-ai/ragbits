@@ -20,7 +20,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from rb2.serve.identity import Principal, get_principal
+from rb2.ext import Principal
+from rb2.ext.http import get_principal
 
 #: The application's answer: a JSON object the browser reads (``{"offline_access": false}``, say),
 #: or ``None`` when this application holds no credential of that provider's for anyone.

@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from rb2.adapters.pydantic import build_context, build_tools
+from rb2.ext.config import configured, load_env
 from rb2.auth import AuthConfig, OAuth2Provider, OAuth2SignInProvider, SignInRefused, User, claim_is_true
 from rb2.auth.config import (
     base_url,

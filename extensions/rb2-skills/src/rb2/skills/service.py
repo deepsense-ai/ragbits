@@ -13,7 +13,7 @@ import builtins
 from collections.abc import Mapping
 from typing import Any
 
-from rb2.core.files import FileStorage
+from rb2.db import Database
 from rb2.ext.files import FileStorage
 
 from .bundle import SKILL_FILE, SkillBundle, SkillError, bundle_files, parse_bundle, read_zip, validate_name, write_zip

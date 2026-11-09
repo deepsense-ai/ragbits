@@ -8,11 +8,12 @@ conversation's live org link (ADR 0017). Only *who owns the question* moved.
 Two things ride here rather than in the policy's own methods, because they are not access
 decisions:
 
-* **The "Shared with you" section** is an ``augment_conversation_list`` hook. Core lists what the
+* **The "Shared with you" section** is an ``augment_conversation_list`` read hook
+  (``Server.conversation_reads``, ADR 0257). Core lists what the
   caller owns; this appends what was shared with them. It is enrichment, not authorization — and
-  an additive, ordered, per-agent hook is the right shape for enrichment in a way it is emphatically
-  not for an access decision.
-* **The new-share badge** is an ``augment_conversation`` hook: first open stamps ``seen_at``.
+  an additive, ordered hook is the right shape for enrichment in a way it is emphatically not for an
+  access decision.
+* **The new-share badge** is an ``augment_conversation`` read hook: first open stamps ``seen_at``.
 
 The pending-share claim (:func:`_claim_pending`) runs lazily from **both** enrichment hooks a
 recipient can arrive through — the conversation list (the ordinary case — the share is simply
@@ -30,16 +31,15 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-from rb2.core.hooks import TurnHooks
-from rb2.core.identity import Principal
-from rb2.core.store import Permission, highest, parse_permission
+from rb2.db import Database
+from rb2.ext import ConversationReads, Principal
 from rb2.ext.record import Permission, highest, parse_permission
 
 from .options import SharingOptions
 from .store import ConversationShareStore
 
 if TYPE_CHECKING:
-    from rb2.core.identity import UserDirectory
+    from rb2.ext.identity import UserDirectory
 
 
 def _claim_pending(db: Database, principal: Principal) -> None:
@@ -100,12 +100,9 @@ class SharesAccess:
         )
 
 
-class SharesHooks(TurnHooks):
-    """The conversation-list and replay enrichment.
-
-    Subclasses :class:`rb2.core.hooks.TurnHooks` rather than matching it structurally: the
-    runtime drives the *whole* lifecycle on every registered hook object — ``turn_scope`` included
-    — so a duck-typed object with only the two ``augment_*`` methods breaks the first turn it sees.
+class SharesReads(ConversationReads):
+    """The conversation-list and replay enrichment — the extension's read hooks (ADR 0257), run on
+    the conversation read paths and never in a turn.
 
     ``directory`` is resolved by the extension's own lifespan, not handed in by core: shares
     already talks to the identity seam for every one of its routes, so naming the people it
@@ -225,4 +222,8 @@ class SharesHooks(TurnHooks):
         return payload
 
 
-__all__ = ["SharesAccess", "SharesHooks"]
+#: The name the read hooks had while they rode on a ``TurnHooks`` (before ADR 0257).
+SharesHooks = SharesReads
+
+
+__all__ = ["SharesAccess", "SharesHooks", "SharesReads"]

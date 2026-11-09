@@ -16,8 +16,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.history.tables import now_utc
-from rb2.serve.identity import Principal, get_principal
+from rb2.ext import Principal
+from rb2.ext.http import database, extension_state, get_principal
+from rb2.ext.record import now_utc
 
 from .model import (
     MAX_CONTENT_CHARS,
@@ -88,10 +89,10 @@ class ConversationSwitch(BaseModel):
 
 
 def _service(request: Request) -> MemoryService:
-    extension = getattr(request.app.state, "extensions", {}).get(EXTENSION_ID)
-    if extension is None or not getattr(extension, "enabled", False):
+    feature = extension_state(request, EXTENSION_ID, required=False)
+    if feature is None or not getattr(feature, "enabled", False):
         raise HTTPException(status_code=404, detail="memory is not enabled on this server")
-    return extension.service_for(request.app.state.db)
+    return feature.service_for(database(request))
 
 
 def _identified(principal: Principal) -> str:

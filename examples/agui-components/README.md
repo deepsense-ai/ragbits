@@ -64,7 +64,7 @@ curl -N -X POST http://localhost:8100/agui \
 
 You'll see `data: {...}` SSE frames: `RUN_STARTED`, `ACTIVITY_SNAPSHOT`, `TOOL_CALL_*`,
 `TEXT_MESSAGE_*`, `RUN_FINISHED`. How the wire and the browser-side fold work is described in
-[Serving core and the turn record](../../docs/concepts/serving-core-and-turn-record.md).
+[Serving core and the turn record](../../docs.old/concepts/serving-core-and-turn-record.md).
 
 ## Frontend
 

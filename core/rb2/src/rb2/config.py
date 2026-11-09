@@ -763,3 +763,10 @@ def execution_policy(
             require_budgets=require_budgets,
         )
     )
+
+
+def pydantic_ai_model() -> str:
+    """The ``<provider>:<model>`` a Pydantic AI agent built by ragbits itself runs on — the demo agent,
+    and an extension's own model call (an annotation classifier) when the app names none."""
+    load_env()
+    return os.getenv("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini")

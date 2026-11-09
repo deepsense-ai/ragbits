@@ -8,15 +8,15 @@ UI renders it as a panel; the user's answers are stored per user and handed to e
 
 The feature is **off until an application declares a form**::
 
-    import rb2.settings
+    from rb2.settings import settings
 
-    rb2.settings.register(app, form=MyPreferences.model_json_schema())
+    app.configure([settings(form=MyPreferences.model_json_schema())])
 
-Without that call the announcement is empty, the panel never mounts, and no per-turn read happens —
+Without that the announcement is empty, the panel never mounts, and no per-turn read happens —
 an app that never asked for settings pays nothing for the extension being installed. Adapters read
 the published answers through one seam, ``rb2.core.registration.settings_for``, so a compatibility
-layer that already owns a form declaration can mirror it through :func:`register` and change nothing
-else.
+layer that already owns a form declaration can mirror it through ``_register`` and change nothing
+else. The public :func:`register` is deprecated (ADR 0258).
 
 **Scope: per user, not per conversation** (see ``store``). v1 kept these values in the client and
 resent them each request, so the browser was their scope; per user is what reproduces that.
@@ -25,18 +25,17 @@ resent them each request, so the browser was their scope; per user is what repro
 from __future__ import annotations
 
 import logging
+import warnings
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from rb2.core.extension import Extension
-from rb2.core.hooks import TurnHooks
-from rb2.core.registration import user_settings
-from rb2.web.surface import WebSurface
+from rb2.db import Database
+from rb2.ext import Data, Erasure, Extension, Server, Turn, TurnHooks, WebSurface
 from rb2.ext.turn import user_settings
 
 from .schema import SettingsValidationError, salvage_values, supported_fields, unsupported_fields
-from .store import EXTENSION_ID, SCHEMA, SettingsStore
+from .store import EXTENSION_ID, SCHEMA, SettingsStore, erase_tenant
 
 logger = logging.getLogger("serve")
 
@@ -47,11 +46,21 @@ _REGISTRY_ATTR = "_ragbits_settings_registration"
 
 
 def register(app: Any, *, form: dict[str, Any] | None) -> None:
+    """Deprecated (ADR 0258): configure ``settings(form=...)`` in ``app.configure([...])`` instead."""
+    warnings.warn(
+        "rb2.settings.register(app, ...) is deprecated — configure settings(...) in app.configure([...]) (ADR 0258)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    _register(app, form=form)
+
+
+def _register(app: Any, *, form: dict[str, Any] | None) -> None:
     """Declare the settings form this app serves.
 
     Call before ``app.fastapi()``: the extension reads it in its ``configure`` hook, which the
     application runs at build time. Registration-time and order-independent, like
-    ``rb2.feedback.register`` — an extension must not depend on running before another
+    ``rb2.feedback.feedback(...)`` — an extension must not depend on running before another
     (``rb2.core.extension``).
 
     ``form=None`` declares nothing, which leaves the feature off.
@@ -114,7 +123,8 @@ class _SettingsHooks(TurnHooks):
 
 
 def settings(*, form: dict[str, Any] | None) -> Extension:
-    """Return a configured settings feature for ``app.use()``."""
+    """The settings feature serving ``form`` — hand it to ``app.configure([...])`` (ADR 0131, ADR 0258).
+    ``form=None`` leaves the feature installed but off."""
     if form is not None and not isinstance(form, dict):
         raise TypeError("settings form must be a JSON Schema object")
     return extension(form=deepcopy(form))
@@ -153,13 +163,11 @@ def extension(*, form: dict[str, Any] | None = None) -> Extension:
         }
 
     return Extension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        routers=[router],
-        hooks=hooks,
+        EXTENSION_ID,
+        turn=Turn(hooks=hooks),
+        data=Data(schema=SCHEMA, erasure=Erasure(tenant=erase_tenant)),
+        server=Server(routers=[router], config=_config, configure=_configure),
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=_config,
-        configure=_configure,
     )
 
 

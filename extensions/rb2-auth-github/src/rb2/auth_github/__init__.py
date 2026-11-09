@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 
-from rb2.adapters.pydantic import build_context, build_tools
+from rb2.auth.config import base_url, declared_roles
 from rb2.ext.config import configured, load_env
 
 from .provider import GitHubIdentityError, GitHubSignInProvider, github_user_factory

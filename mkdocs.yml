@@ -5,24 +5,16 @@ repo_name: deepsense-ai/ragbits
 site_dir: site
 docs_dir: docs
 
-# The contributor register (docs/README.md, the ADR inventory, migration notes, plans, research) and
-# the hand-written stakeholder site stay out of the generated one; see docs/migration/site-rulings.md §8.
+# The documentation is being rebuilt around the five integration kinds. Everything written before
+# the rebuild is kept, unbuilt, in docs.old/ (its decision record included: ADR 0001-0254 live in
+# docs.old/adr/ and keep their numbers; new records continue the sequence in docs/adr/).
 exclude_docs: |
   /README.md
-  adr/inventory.md
-  migration/
-  plans/
-  research/
-  *.html
-  site.css
-  nginx.conf
-  Dockerfile
 
-# Every page is reachable from the nav except the decision record, which is reached from the
-# index and from the concept pages that cite it.
+# Every page is reachable from the nav except the decision record, which is reached from its index
+# and from the concept pages that cite it.
 not_in_nav: |
   adr/0*.md
-  adr/renumbered-duplicate-records.md
 
 validation:
   nav:
@@ -104,11 +96,11 @@ plugins:
           paths:
             - core/rb2/src
             - core/rb2-db/python
-            - extensions/rb2-adapters-pydantic/src
-            - extensions/rb2-adapters-openai/src
-            - extensions/rb2-adapters-claude/src
-            - extensions/rb2-adapters-ragbits/src
-            - extensions/rb2-adapters-pi/src
+            - adapters/rb2-adapters-pydantic/src
+            - adapters/rb2-adapters-openai/src
+            - adapters/rb2-adapters-claude/src
+            - adapters/rb2-adapters-ragbits/src
+            - adapters/rb2-adapters-pi/src
             - extensions/rb2-connections/src
             - extensions/rb2-feedback/src
             - extensions/rb2-bugreports/src
@@ -127,6 +119,7 @@ plugins:
             - extensions/rb2-auth-slack/src
             - extensions/rb2-auth-github/src
             - extensions/rb2-analytics/src
+            - extensions/rb2-annotations/src
           options:
             docstring_style: google
             show_root_heading: true
@@ -152,154 +145,25 @@ extra:
 
 nav:
   - Ragbits: index.md
-  - Feature overviews:
-      - "Overview": features/index.md
-      - "Serving agents": features/serving-agents.md
-      - "Conversation history and sharing": features/conversation-history.md
-      - "Chat UI": features/chat-ui.md
-      - "Connected tools": features/connected-tools.md
-      - "Extensions and personalization": features/extensions.md
-      - "Files and artifacts": features/files.md
-      - "Identity and access": features/identity.md
-      - "Quality and analytics": features/quality-and-analytics.md
-      - "Running and operating agents": features/operations.md
   - Tutorials:
-      - "Getting started": tutorials/getting-started.md
-      - "One agent on three SDKs": tutorials/multi-sdk-agent.md
-      - "Connected tools": tutorials/connected-tools.md
-      - "The trip concierge": tutorials/trip-concierge.md
-      - "Embed the widget": tutorials/embed-the-widget.md
-      - "The launcher end to end": tutorials/launcher-end-to-end.md
-  - How-to:
-      - "Serving agents":
-          - "Create an app": how-to/serving/create_an_app.md
-          - "Write an agent function": how-to/serving/write_an_agent_function.md
-          - "Add a turn epilogue": how-to/serving/add_a_turn_epilogue.md
-          - "Add an after-reply producer": how-to/serving/add_an_after_reply_producer.md
-          - "Run and deploy a server": how-to/serving/run_and_deploy_a_server.md
-          - "Mount services next to the agents": how-to/serving/mount_services_next_to_the_agents.md
-          - "Delegate to sub-agents": how-to/serving/delegate_to_sub_agents.md
-      - "Launcher":
-          - "Configure the project": how-to/launcher/configure_the_project.md
-          - "Serve projects behind the launcher": how-to/launcher/serve_projects_behind_the_launcher.md
-          - "Roll out a revision": how-to/launcher/roll_out_a_revision.md
-          - "Run the launcher as a daemon": how-to/launcher/run_the_launcher_as_a_daemon.md
-          - "Scaffold an agent": how-to/launcher/scaffold_an_agent.md
-          - "Use the CLI against a remote launcher": how-to/launcher/use_the_cli_against_a_remote_launcher.md
-          - "Lock an operator out": how-to/launcher/lock_an_operator_out.md
-          - "Run projects on an execution provider": how-to/launcher/run_projects_on_an_execution_provider.md
-      - "Extensions":
-          - "Write a serve extension": how-to/extensions/write_a_serve_extension.md
-          - "Activate and configure an extension": how-to/extensions/activate_and_configure_an_extension.md
-          - "Hook into the turn": how-to/extensions/hook_into_the_turn.md
-          - "Ship plugin UI": how-to/extensions/ship_plugin_ui.md
-          - "Compose the frontend at deploy time": how-to/extensions/compose_the_frontend_at_deploy_time.md
-          - "Add skills": how-to/extensions/add_skills.md
-          - "Declare a user settings form": how-to/extensions/declare_a_user_settings_form.md
-          - "Remember facts about a user": how-to/extensions/remember_facts_about_a_user.md
-          - "Collect message feedback": how-to/extensions/collect_message_feedback.md
-          - "Accept bug reports": how-to/extensions/accept_bug_reports.md
-      - "Frontend":
-          - "Embed the chat widget": how-to/frontend/embed_the_chat_widget.md
-          - "Add a chat popup": how-to/frontend/add_a_chat_popup.md
-          - "Drive the UI from the server": how-to/frontend/drive_the_ui_from_the_server.md
-          - "Extend the widget with host plugins": how-to/frontend/extend_the_widget_with_host_plugins.md
-      - "Channels":
-          - "Answer in Slack": how-to/channels/answer_in_slack.md
-      - "Authentication":
-          - "Sign users in": how-to/auth/sign_users_in.md
-          - "Sign in as a developer": how-to/auth/sign_in_as_a_developer.md
-          - "Trust an OpenID Connect issuer": how-to/auth/trust_an_openid_connect_issuer.md
-          - "Sign users in with Microsoft 365": how-to/auth/sign_in_with_microsoft_365.md
-          - "Authenticate an embedded widget": how-to/auth/authenticate_an_embedded_widget.md
-          - "Isolate tenants and owners": how-to/auth/isolate_tenants_and_owners.md
-          - "Read the user context": how-to/auth/read_the_user_context.md
-          - "Gate routes and tools on scopes": how-to/auth/gate_routes_and_tools_on_scopes.md
-      - "Connections and tools":
-          - "Declare a connection": how-to/connections/declare_a_connection.md
-          - "Connect with OAuth 2.0": how-to/connections/connect_with_oauth2.md
-          - "Use a static API key": how-to/connections/use_a_static_api_key.md
-          - "Build connected tools": how-to/connections/build_connected_tools.md
-          - "Share tools across agent SDKs": how-to/connections/share_tools_across_agent_sdks.md
-          - "Keep credentials out of the model": how-to/connections/keep_credentials_out_of_the_model.md
-      - "Conversation history":
-          - "Understand the two histories": how-to/history/understand_the_two_histories.md
-          - "Persist and resume conversations": how-to/history/persist_and_resume_conversations.md
-          - "Replay a conversation": how-to/history/replay_a_conversation.md
-          - "Handle context limits": how-to/history/handle_context_limits.md
-          - "Rename and delete conversations": how-to/history/rename_and_delete_conversations.md
-          - "Search conversations": how-to/history/search_conversations.md
-          - "Configure retention and erasure": how-to/history/configure_retention_and_erasure.md
-          - "Store the record in PostgreSQL": how-to/history/store_the_record_in_postgresql.md
-      - "Files":
-          - "Accept uploads and emit artifacts": how-to/files/accept_uploads_and_emit_artifacts.md
-          - "Store a feature's bytes": how-to/files/store_a_features_bytes.md
-          - "Deliver generated files": how-to/files/deliver_generated_files.md
-      - "Sharing":
-          - "Share a conversation with the organization": how-to/sharing/share_a_conversation_with_the_organization.md
-          - "Grant access by email": how-to/sharing/grant_access_by_email.md
-      - "Observability":
-          - "Trace turns with OpenTelemetry": how-to/observability/trace_turns_with_opentelemetry.md
-          - "Read lifecycle and persistence metrics": how-to/observability/read_lifecycle_and_persistence_metrics.md
-      - "Annotations and analytics":
-          - "Annotate turns at write time": how-to/analytics/annotate_turns_at_write_time.md
-          - "Configure dimensions from the console": how-to/analytics/configure_dimensions_from_the_console.md
-          - "Read conversation analytics": how-to/analytics/read_conversation_analytics.md
-          - "Show your own datasets": how-to/analytics/show_your_own_datasets.md
-          - "Use the unified analytics page": how-to/analytics/use_the_unified_analytics_page.md
-      - "Console":
-          - "Expose workflows": how-to/console/expose_workflows.md
-          - "Run agent simulations": how-to/console/run_agent_simulations.md
-          - "Evaluate production conversations": how-to/console/evaluate_production_conversations.md
-          - "Switch a feature at runtime": how-to/console/switch_a_feature_at_runtime.md
-          - "List and call your tools": how-to/console/list_and_call_tools.md
-  - CLI:
-      - cli/main.md
+      - "Build an extension": tutorials/build-an-extension.md
   - Concepts:
-      - "Constitution": concepts/constitution.md
-      - "Serving core and the turn record": concepts/serving-core-and-turn-record.md
-      - "Extensions and channels": concepts/extensions-and-channels.md
-      - "Launcher, providers and deployment": concepts/launcher-providers-and-deployment.md
-      - "Aggregate and replication": concepts/aggregate-and-replication.md
-      - "Identity and isolation": concepts/identity-and-isolation.md
-      - "Analytics and annotations": concepts/analytics-and-annotations.md
-      - "Where next": concepts/where-next.md
-  - Decisions:
-      - "Decision record": adr/README.md
-  - API Reference:
-      - Core:
-          - api_reference/core/app.md
-          - api_reference/core/registration.md
-          - api_reference/core/capabilities_and_tools.md
-          - api_reference/core/events_and_artifacts.md
-          - api_reference/core/epilogue.md
-          - api_reference/core/extensions.md
-          - api_reference/core/identity.md
-          - api_reference/core/history.md
-      - Adapters:
-          - api_reference/adapters/pydantic_ai.md
-          - api_reference/adapters/openai_agents.md
-          - api_reference/adapters/claude_agent.md
-          - api_reference/adapters/ragbits.md
-          - api_reference/adapters/pi.md
-      - Extensions:
-          - api_reference/extensions/connections.md
-          - api_reference/extensions/feedback.md
-          - api_reference/extensions/bugreports.md
-          - api_reference/extensions/settings.md
-          - api_reference/extensions/skills.md
-          - api_reference/extensions/memory.md
-          - api_reference/extensions/search.md
-          - api_reference/extensions/files.md
-          - api_reference/extensions/shares.md
-          - api_reference/extensions/permissions.md
-          - api_reference/extensions/workflows.md
-          - api_reference/extensions/simulations.md
-          - api_reference/extensions/otel.md
-      - Identity:
-          - api_reference/identity/auth.md
-      - Analytics:
-          - api_reference/analytics/annotations.md
-          - api_reference/analytics/analytics.md
-      - Database:
-          - api_reference/db/database.md
+      - "Integration kinds": concepts/integration-kinds.md
+      - "Extensions": concepts/extensions.md
+      - "Channels": concepts/channels.md
+  - How-to:
+      - "Extensions":
+          - "Write an extension": how-to/extensions/write_an_extension.md
+          - "Configure extensions in your app": how-to/extensions/configure_extensions.md
+          - "Store data and erase it": how-to/extensions/store_data_and_erase_it.md
+          - "Give the model a tool": how-to/extensions/give_the_model_a_tool.md
+          - "Hook into the turn": how-to/extensions/hook_into_the_turn.md
+          - "Ship UI into the chat": how-to/extensions/ship_ui_into_the_chat.md
+          - "Add console actions and tools": how-to/extensions/add_console_actions_and_tools.md
+          - "Write a provider": how-to/extensions/write_a_provider.md
+      - "Adapters":
+          - "Write an adapter": how-to/adapters/write_an_adapter.md
+  - Reference:
+      - "What ships": features/extensions.md
+      - "Extension parts": reference/extension-parts.md
+  - Decisions: adr/README.md

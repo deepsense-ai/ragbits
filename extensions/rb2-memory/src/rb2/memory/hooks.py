@@ -41,9 +41,8 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from ag_ui.core import CustomEvent
-from rb2.core.capability import Capability
-from rb2.core.hooks import TurnHooks
-from rb2.core.usage import bind_llm_call_sink, record_llm_calls, reset_llm_call_sink
+from rb2.ext import Capability, TurnHooks
+from rb2.ext.turn import bind_llm_call_sink, record_llm_calls, reset_llm_call_sink
 
 from .model import MemoryCandidate, MemoryEntry, MemoryProposal, MemoryTurn
 from .service import MemoryService, PreparedMemory
@@ -52,7 +51,7 @@ from .store import EXTENSION_ID
 if TYPE_CHECKING:
     from rb2.db import Database, WriteView
 
-    from . import MemoryExtension
+    from . import Memory
 
 #: The CUSTOM event a turn emits per stored entry: ``{"memory_id", "summary", "action"}``.
 MEMORY_SAVED_EVENT = "memory.saved"
@@ -120,7 +119,7 @@ class MemoryHooks(TurnHooks):
     """Built when the extension is declared, before any database exists; the service is resolved
     from the database ``before_turn`` is handed and carried on the stash for the later phases."""
 
-    def __init__(self, extension: MemoryExtension) -> None:
+    def __init__(self, extension: Memory) -> None:
         self.extension = extension
         # Each conversation's extraction in flight, from before_turn to after_commit or abandonment.
         self._extractions: dict[tuple[str, str], _Extraction] = {}

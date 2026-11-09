@@ -1005,7 +1005,7 @@ def test_the_delete_hint_of_the_reports_section_is_the_apps_to_word(hooks: Repor
 
 @pytest.mark.parametrize(("options", "searchable"), [({}, False), ({"reports_searchable": True}, True)])
 def test_search_reaches_the_reports_section_only_when_the_app_says_so(options: dict, searchable: bool):
-    hooks = bugreports(**options).hooks
+    hooks = bugreports(**options).conversation_reads
     row = {"conversation_id": "x", "owned": True, "sdk": EXCERPT_SDK}
 
     payload = asyncio.run(hooks.augment_conversation_list(None, None, {"conversations": [row]}))

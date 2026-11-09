@@ -8,16 +8,17 @@ routes, the launcher-only ``/api/console/permissions`` routes the launcher conso
 the catalog through (ADR 0107), a ``before_turn`` hook that publishes the caller's scopes to the
 turn, and the ``features.permissions`` announcement scope-aware chat plugins read.
 
-An application declares its catalog and its defaults once, before ``app.fastapi()``::
+An application declares its catalog and its defaults once, in ``app.configure`` (ADR 0258)::
 
-    import rb2.permissions
+    from rb2.permissions import permissions
 
-    rb2.permissions.register(
-        app,
-        scopes=[("reports:read", "Read the reporting dashboards"), ("tools:hubspot", "Use HubSpot tools")],
-        roles={"manager": ["reports:read"]},
-        tenants=["acme"],
-    )
+    app.configure([
+        permissions(
+            scopes=[("reports:read", "Read the reporting dashboards"), ("tools:hubspot", "Use HubSpot tools")],
+            roles={"manager": ["reports:read"]},
+            tenants=["acme"],
+        )
+    ])
 
 and gates with the evaluation API::
 
@@ -38,21 +39,19 @@ dev principal holds every scope. The launcher console reaches the same catalog t
 signed relay and needs no project principal at all: an operator holding the launcher's
 ``project_scopes.manage`` permission edits mappings and assignments from there.
 
-Without ``register()`` the extension still runs: the catalog is the admin scope alone, and the
+Without that declaration the extension still runs: the catalog is the admin scope alone, and the
 routes accept custom scopes an administrator adds by hand.
 """
 
 from __future__ import annotations
 
 import logging
+import warnings
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from rb2.core.console_permissions import ConsolePermission
-from rb2.core.extension import Extension
-from rb2.core.hooks import TurnHooks
-from rb2.web.surface import WebSurface
+from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Policy, Server, Turn, TurnHooks, WebSurface
 from rb2.db import Database
 
 from .evaluate import (
@@ -64,6 +63,7 @@ from .evaluate import (
     has_scope,
     permissions_for,
     permissions_of,
+    permissions_of_request,
     permitted_tools,
     require_scope,
     scopes_of,
@@ -93,6 +93,24 @@ def register(
     role_names: Iterable[str] = (),
     tenants: Iterable[str] = (),
 ) -> None:
+    """Deprecated (ADR 0258): configure ``permissions(...)`` in ``app.configure([...])`` instead."""
+    warnings.warn(
+        "rb2.permissions.register(app, ...) is deprecated — configure permissions(...) in "
+        "app.configure([...]) (ADR 0258)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    _register(app, scopes=scopes, roles=roles, role_names=role_names, tenants=tenants)
+
+
+def _register(
+    app: Any,
+    *,
+    scopes: Iterable[tuple[str, str] | Scope | str] = (),
+    roles: Mapping[str, Iterable[str]] | None = None,
+    role_names: Iterable[str] = (),
+    tenants: Iterable[str] = (),
+) -> None:
     """Declare this app's scope catalog, default role mappings and console tenants.
 
     ``scopes`` are ``(id, description)`` pairs (or :class:`Scope` objects, or bare ids); ``roles``
@@ -104,7 +122,7 @@ def register(
     administers the deployment's default tenant (``RAGBITS_TENANT_ID``).
 
     Call before ``app.fastapi()``: the extension reads it in its ``configure`` hook. Registration-time
-    and order-independent, like ``rb2.settings.register``. Raises :class:`PermissionsError` at the
+    and order-independent, like ``rb2.settings._register``. Raises :class:`PermissionsError` at the
     call for a malformed id or a mapping naming an undeclared scope.
     """
     declared = Declarations.build(scopes, roles, role_names, tenants)
@@ -146,7 +164,8 @@ def permissions(
     tenants: Iterable[str] = (),
     workspace_entry: bool = True,
 ) -> Extension:
-    """Return a configured scope catalog for ``app.use()``. ``workspace_entry=False`` drops the
+    """The scope catalog, configured — hand it to ``app.configure([...])`` (ADR 0131, ADR 0258). The
+    keywords are :func:`register`'s. ``workspace_entry=False`` drops the
     *Admin console* entry, for an application that offers its own way there (ADR 0248)."""
     return extension(
         declarations=Declarations.build(scopes, roles, role_names, tenants), workspace_entry=workspace_entry
@@ -178,23 +197,22 @@ def extension(*, declarations: Declarations | None = None, workspace_entry: bool
         return {"enabled": True, "admin_scope": ADMIN_SCOPE, "workspace_entry": bool(workspace_entry)}
 
     return Extension(
-        id=EXTENSION_ID,
-        console_permissions=(
-            ConsolePermission("admin:permissions:read", "Read project scopes"),
-            ConsolePermission("admin:permissions:manage", "Manage project scopes"),
+        EXTENSION_ID,
+        turn=Turn(hooks=hooks),
+        data=Data(schema=SCHEMA, erasure=Erasure(tenant=erase_tenant)),
+        server=Server(routers=[router, console_router], config=_config, configure=_configure),
+        console=Console(
+            permissions=(
+                ConsolePermission("admin:permissions:read", "Read project scopes"),
+                ConsolePermission("admin:permissions:manage", "Manage project scopes"),
+            )
         ),
-        schema=SCHEMA,
         # Who answers "what may this caller reach" for a route (ADR 0103, ADR 0143). The per-turn
         # half is the hook above; this is the same rule for code that holds a request rather than a
         # turn — a gated connection's Connect button, which must refuse before the third party is
         # touched rather than after the grant is stored.
-        scope_source=lambda: DeclaredScopeSource(hooks),
-        on_tenant_erase=erase_tenant,
-        routers=[router, console_router],
-        hooks=hooks,
+        policy=Policy(scope_source=lambda: DeclaredScopeSource(hooks)),
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=_config,
-        configure=_configure,
     )
 
 
@@ -217,6 +235,7 @@ __all__ = [
     "permissions",
     "permissions_for",
     "permissions_of",
+    "permissions_of_request",
     "permitted_tools",
     "register",
     "require_scope",

@@ -10,10 +10,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
-from rb2.core.principal import Principal
-from rb2.serve.identity import get_principal
+from rb2.ext import Principal
+from rb2.ext.http import Db, get_principal
 
 from .release_notes import latest_release_note
 from .store import MilestoneStore
@@ -58,14 +58,14 @@ def build_router(declared: Callable[[], Declared | None]) -> APIRouter:
         return JSONResponse(note.to_payload(), headers=_NO_STORE)
 
     @router.get("/tour", dependencies=[Depends(_require_tour)])
-    async def tour(request: Request, principal: Principal = Depends(get_principal)) -> dict[str, bool]:
+    async def tour(db: Db, principal: Principal = Depends(get_principal)) -> dict[str, bool]:
         user_id = _identified(principal)
-        return {"completed": await MilestoneStore(request.app.state.db).tour_completed(principal.tenant_key, user_id)}
+        return {"completed": await MilestoneStore(db).tour_completed(principal.tenant_key, user_id)}
 
     @router.post("/tour/completed", status_code=204, response_class=Response, dependencies=[Depends(_require_tour)])
-    async def complete_tour(request: Request, principal: Principal = Depends(get_principal)) -> Response:
+    async def complete_tour(db: Db, principal: Principal = Depends(get_principal)) -> Response:
         user_id = _identified(principal)
-        await MilestoneStore(request.app.state.db).complete_tour(principal.tenant_key, user_id)
+        await MilestoneStore(db).complete_tour(principal.tenant_key, user_id)
         return Response(status_code=204)
 
     return router

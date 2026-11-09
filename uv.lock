@@ -21,6 +21,7 @@ members = [
     "rb2-adapters-pydantic",
     "rb2-adapters-ragbits",
     "rb2-analytics",
+    "rb2-annotations",
     "rb2-auth",
     "rb2-auth-github",
     "rb2-auth-google",
@@ -3691,6 +3692,7 @@ dependencies = [
     { name = "rb2-adapters-pydantic" },
     { name = "rb2-adapters-ragbits" },
     { name = "rb2-analytics" },
+    { name = "rb2-annotations" },
     { name = "rb2-auth" },
     { name = "rb2-auth-github" },
     { name = "rb2-auth-google" },
@@ -3744,12 +3746,13 @@ docs = [
 [package.metadata]
 requires-dist = [
     { name = "rb2", editable = "core/rb2" },
-    { name = "rb2-adapters-claude", editable = "extensions/rb2-adapters-claude" },
-    { name = "rb2-adapters-openai", editable = "extensions/rb2-adapters-openai" },
-    { name = "rb2-adapters-pi", editable = "extensions/rb2-adapters-pi" },
-    { name = "rb2-adapters-pydantic", editable = "extensions/rb2-adapters-pydantic" },
-    { name = "rb2-adapters-ragbits", editable = "extensions/rb2-adapters-ragbits" },
+    { name = "rb2-adapters-claude", editable = "adapters/rb2-adapters-claude" },
+    { name = "rb2-adapters-openai", editable = "adapters/rb2-adapters-openai" },
+    { name = "rb2-adapters-pi", editable = "adapters/rb2-adapters-pi" },
+    { name = "rb2-adapters-pydantic", editable = "adapters/rb2-adapters-pydantic" },
+    { name = "rb2-adapters-ragbits", editable = "adapters/rb2-adapters-ragbits" },
     { name = "rb2-analytics", editable = "extensions/rb2-analytics" },
+    { name = "rb2-annotations", editable = "extensions/rb2-annotations" },
     { name = "rb2-auth", editable = "extensions/rb2-auth" },
     { name = "rb2-auth-github", editable = "extensions/rb2-auth-github" },
     { name = "rb2-auth-google", editable = "extensions/rb2-auth-google" },
@@ -4181,7 +4184,7 @@ requires-dist = [
 [[package]]
 name = "rb2-adapters-claude"
 version = "0.1.0"
-source = { editable = "extensions/rb2-adapters-claude" }
+source = { editable = "adapters/rb2-adapters-claude" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "claude-agent-sdk" },
@@ -4200,7 +4203,7 @@ requires-dist = [
 [[package]]
 name = "rb2-adapters-openai"
 version = "0.1.0"
-source = { editable = "extensions/rb2-adapters-openai" }
+source = { editable = "adapters/rb2-adapters-openai" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "openai-agents" },
@@ -4219,7 +4222,7 @@ requires-dist = [
 [[package]]
 name = "rb2-adapters-pi"
 version = "0.1.0"
-source = { editable = "extensions/rb2-adapters-pi" }
+source = { editable = "adapters/rb2-adapters-pi" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "rb2" },
@@ -4234,7 +4237,7 @@ requires-dist = [
 [[package]]
 name = "rb2-adapters-pydantic"
 version = "0.1.0"
-source = { editable = "extensions/rb2-adapters-pydantic" }
+source = { editable = "adapters/rb2-adapters-pydantic" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "pydantic-ai-harness" },
@@ -4255,7 +4258,7 @@ requires-dist = [
 [[package]]
 name = "rb2-adapters-ragbits"
 version = "0.1.0"
-source = { editable = "extensions/rb2-adapters-ragbits" }
+source = { editable = "adapters/rb2-adapters-ragbits" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "ragbits-agents" },
@@ -4290,6 +4293,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "rb2" },
+    { name = "rb2-annotations" },
     { name = "rb2-db" },
 ]
 
@@ -4297,6 +4301,34 @@ dependencies = [
 agent = [
     { name = "pydantic-ai-slim", extra = ["openai"] },
 ]
+llm = [
+    { name = "rb2-annotations", extra = ["llm"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "pydantic", specifier = ">=2" },
+    { name = "pydantic-ai-slim", extras = ["openai"], marker = "extra == 'agent'", specifier = ">=2.1.0,<3" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-annotations", editable = "extensions/rb2-annotations" },
+    { name = "rb2-annotations", extras = ["llm"], marker = "extra == 'llm'", editable = "extensions/rb2-annotations" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+provides-extras = ["llm", "agent"]
+
+[[package]]
+name = "rb2-annotations"
+version = "0.1.0"
+source = { editable = "extensions/rb2-annotations" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.optional-dependencies]
 llm = [
     { name = "pydantic-ai-slim" },
 ]
@@ -4306,11 +4338,10 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pydantic-ai-slim", marker = "extra == 'llm'", specifier = ">=2.1.0,<3" },
-    { name = "pydantic-ai-slim", extras = ["openai"], marker = "extra == 'agent'", specifier = ">=2.1.0,<3" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },
 ]
-provides-extras = ["llm", "agent"]
+provides-extras = ["llm"]
 
 [[package]]
 name = "rb2-auth"
@@ -4681,6 +4712,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "rb2" },
+    { name = "rb2-db" },
 ]
 
 [package.optional-dependencies]
@@ -4694,6 +4726,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-ai-slim", marker = "extra == 'pydantic-ai'", specifier = ">=2.1.0,<3" },
     { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 provides-extras = ["pydantic-ai"]
 

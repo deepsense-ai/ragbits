@@ -33,11 +33,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server, ServerContext
 from rb2.core.redaction import redact_value
 from rb2.core.tool_declaration import ToolDeclaration
 from rb2.core.tool_schema import validate_declarations
@@ -337,8 +337,12 @@ def tool_console(catalog: ToolCatalog | None = None, *, include_extensions: bool
     """
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        extensions = getattr(app.state, "extensions", None) or {}
+    async def lifespan(ctx: ServerContext) -> AsyncIterator[None]:
+        # The runtime's resolved set; an app-only call (``ext.lifespan(app)``, ADR 0256) has none.
+        if ctx.runtime is not None:
+            extensions = ctx.runtime.extensions
+        else:
+            extensions = getattr(getattr(ctx.app, "state", None), "extensions", None) or {}
         problems = await check_catalogs(catalog, extensions, include_extensions=include_extensions)
         if problems:
             listed = "\n  - ".join(problems)
@@ -346,7 +350,6 @@ def tool_console(catalog: ToolCatalog | None = None, *, include_extensions: bool
         yield
 
     return Extension(
-        id=EXTENSION_ID,
-        routers=[tool_console_router(catalog, include_extensions=include_extensions)],
-        lifespan=lifespan,
+        EXTENSION_ID,
+        server=Server(routers=[tool_console_router(catalog, include_extensions=include_extensions)], lifespan=lifespan),
     )

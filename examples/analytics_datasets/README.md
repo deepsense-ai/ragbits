@@ -9,7 +9,7 @@ Analytics page renders both without code changes.
 | [`shop_orders.py`](shop_orders.py) | orders: region, category, money, refunds | `analytics(datasets=[ORDERS], native=False)`: dataset only, a synchronous provider, and an application access-rule seam |
 
 Each file is only a descriptor plus a provider. There is no launcher, console or frontend code.
-See [Application analytics datasets](../../docs/how-to/analytics/show_your_own_datasets.md).
+See [Application analytics datasets](../../docs.old/how-to/analytics/show_your_own_datasets.md).
 
 ## Run under a launcher
 

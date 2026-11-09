@@ -408,7 +408,7 @@ class OAuth2AuthenticationBackend:
 
 @dataclass
 class AuthConfig:
-    """The backend's static configuration, held on ``app.state.auth_config`` for the app's lifetime.
+    """The backend's static configuration, held on the auth extension's state for the app's lifetime.
 
     Deliberately holds no :class:`~rb2.db.Database` of its own: every request builds a
     short-lived ``OAuth2AuthenticationBackend`` (via :meth:`backend`) over the process-wide

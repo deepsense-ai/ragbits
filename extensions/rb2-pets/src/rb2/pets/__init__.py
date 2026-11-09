@@ -3,16 +3,13 @@
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from rb2.core.adapter import TurnContext
-from rb2.core.extension import Extension
-from rb2.core.hooks import TurnHooks
-from rb2.db import Database
-from rb2.web.surface import WebSurface
+from rb2.db import Database, WriteView
+from rb2.ext import WEB_CHANNEL_ID, Data, Erasure, Extension, Server, Turn, TurnContext, TurnHooks, WebSurface
 from rb2.ext.record import CONVERSATIONS
 
 from .catalog import PETS, Achievement, Pet, checked, collection
 from .router import LegacyVisibility, router
-from .store import SCHEMA, PetStore, erase_conversation
+from .store import SCHEMA, PetStore, erase_conversation, erase_tenant
 
 
 class PetHooks(TurnHooks):
@@ -66,13 +63,14 @@ def extension(
     catalog = collection(pets)
     rules = checked(achievements or {}, catalog)
     return Extension(
-        id="pets",
-        schema=SCHEMA,
-        on_erase=erase_conversation,
-        routers=[router(legacy_visibility, rules, catalog)],
-        hooks=PetHooks(legacy_visibility, rules, catalog),
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=lambda: {"default": "rabbit", "workspace_entry": bool(workspace_entry)},
+        "pets",
+        turn=Turn(hooks=PetHooks(legacy_visibility, rules, catalog)),
+        data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
+        server=Server(
+            routers=[router(legacy_visibility, rules, catalog)],
+            config=lambda: {"default": "rabbit", "workspace_entry": bool(workspace_entry)},
+        ),
+        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
 
 

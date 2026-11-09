@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 import rb2
-from rb2.web import WebChannel
-from rb2.simulations import SqliteSimulationStore, simulations
+from rb2 import WebChannel
+from rb2.simulations import simulations
 
 sys.path.insert(0, str(Path(__file__).parent))
 from targets import registrations  # noqa: E402
@@ -16,15 +16,17 @@ from targets import registrations  # noqa: E402
 
 def build() -> rb2.RagbitsApp:
     app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Agent simulation lab"))
-    app.use(
-        simulations(
-            *registrations(os.getenv("SIMULATION_MODEL")),
-            store=SqliteSimulationStore(os.getenv("SIMULATION_DB", ".ragbits/simulations.sqlite3")),
-            max_concurrent=2,
-            max_queued=2,
-            callback_timeout=30,
-            run_timeout=120,
-        )
+    # Runs, transcripts and metrics are kept in the server's own database (the default store).
+    app.configure(
+        [
+            simulations(
+                *registrations(os.getenv("SIMULATION_MODEL")),
+                max_concurrent=2,
+                max_queued=2,
+                callback_timeout=30,
+                run_timeout=120,
+            )
+        ]
     )
     return app
 

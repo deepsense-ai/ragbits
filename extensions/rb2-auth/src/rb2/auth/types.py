@@ -26,12 +26,12 @@ from datetime import datetime, timedelta
 from typing import Any, ClassVar, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
+from rb2.ext import Principal
 
 # Re-exported, not defined: this package *supplies* an identity, core says what one is. Taken from
 # `rb2.core.*` rather than the `rb2.serve.identity` bundle every other consumer uses, because
 # this module is deliberately framework-agnostic and that bundle imports FastAPI.
-from rb2.core.identity import DirectoryUser
-from rb2.core.principal import Principal
+from rb2.ext.identity import DirectoryUser
 
 
 class User(BaseModel):

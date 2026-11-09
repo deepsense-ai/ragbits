@@ -19,8 +19,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rb2.core.identity import Absent, Rejected, Resolved
-from rb2.core.runtime import AgentRuntime
+from rb2.ext.channel import AgentRuntime
+from rb2.ext.identity import Absent, Rejected, Resolved
 
 from .account_link import PROVIDER, slack_subject
 from .blocks import escape_mrkdwn
@@ -157,7 +157,14 @@ async def _locations(
 async def _reach(runtime: AgentRuntime, principal: Any) -> list[str]:
     """The display names of the connections a location's next turn reaches — nothing else about them."""
     catalog = next(
-        (ext for ext in runtime.extensions.values() if callable(getattr(ext, "service_account_connections", None))),
+        (
+            candidate
+            for candidate in [
+                *getattr(runtime, "extension_states", {}).values(),
+                *(getattr(extension, "source", None) for extension in runtime.extensions.values()),
+            ]
+            if callable(getattr(candidate, "service_account_connections", None))
+        ),
         None,
     )
     if catalog is None:

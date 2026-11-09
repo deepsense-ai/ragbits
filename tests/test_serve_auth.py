@@ -760,8 +760,8 @@ def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenan
             "account_links_url": "/admin/sign-ins",
         }
         # ...and the config that reached app.state is the one handed over, not one from the env.
-        assert app.state.auth_config.client_id == "explicit-client-id"
-        assert app.state.auth_requires_hook is True
+        assert app.state.extension_states["auth"].config.client_id == "explicit-client-id"
+        assert app.state.extension_states["auth"].requires_hook is True
         assert client.get("/api/auth/authorize/google").status_code == 404
 
 
@@ -780,7 +780,7 @@ def test_without_an_explicit_config_the_extension_reads_the_environment(monkeypa
     )
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is True
-        assert app.state.auth_config.client_id == "from-the-environment"
+        assert app.state.extension_states["auth"].config.client_id == "from-the-environment"
 
 
 def test_a_second_identity_extension_describes_its_own_sign_in(monkeypatch, db_conn, tenant):

@@ -37,7 +37,8 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any, Generic, Literal, Protocol, runtime_checkable
 
-from rb2.core.limits import FixedWindowLimit
+from fastapi import Request
+from rb2.db import Database
 from rb2.ext.http import FixedWindowLimit
 
 from .backends import AuthConfig
@@ -55,6 +56,7 @@ from .id_token import (
 )
 from .password import LoginOutcome, PasswordAuthenticationBackend
 from .session_store import AuthSessionStore
+from .state import auth_state
 from .throttle import LoginThrottles
 from .types import AuthenticationResponse, TUser, User
 
@@ -430,12 +432,11 @@ class SignInRegistry:
         ]
 
 
-def registry_of(app: object) -> SignInRegistry:
-    """This app's providers, empty when the auth extension never published any.
+def registry_of(request: Request) -> SignInRegistry:
+    """This app's providers, empty when the auth extension has no state.
 
-    A getattr rather than a direct read because the routes serve apps whose lifespan has not run
-    (a schema probe, a test building the router alone), and "no providers" is the right answer
-    there rather than an AttributeError.
+    Empty rather than an error because the routes serve apps whose lifespan has not run (a schema
+    probe, a test building the router alone), and "no providers" is the right answer there.
     """
-    state = getattr(app, "state", None)
-    return getattr(state, "sign_in_providers", None) or SignInRegistry()
+    state = auth_state(request)
+    return state.registry if state is not None else SignInRegistry()

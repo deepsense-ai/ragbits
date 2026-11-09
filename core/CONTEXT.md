@@ -2,7 +2,7 @@
 
 The turn record and everything derived from it: how a served conversation is run, recorded,
 remembered, replayed and deleted. Home of `core/rb2` and `core/rb2-db`; also speaks for the
-fold in `channels/web/packages/agui*` and the adapters under `extensions/rb2-adapters-*`.
+fold in `channels/web/packages/agui*` and the adapters under `adapters/rb2-adapters-*`.
 
 ## Language
 
@@ -77,7 +77,7 @@ the emitting extension's id (`connections.required`), never `ragbits.*`. The run
 streams and logs it as soon as it is emitted — while the tool that emitted it is still running
 (ADR 0244) — and always ahead of the adapter's next event, so it lands before `RUN_FINISHED` and
 replays like any streamed event
-([ADR 0176](../docs/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
+([ADR 0176](../docs.old/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
 Not a custom event (those are core's reserved names), and not an `after_commit` emit, which is
 live only.
 _Avoid_: side event, notification, artifact (that carries bytes)
@@ -367,7 +367,7 @@ _Avoid_: rate limit (as a noun for the knob), quota (that is exact and project-w
 
 ### The host and its runtimes
 
-Terms of the host-owned storage migration ([ADR 0127](../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)); they describe the new
+Terms of the host-owned storage migration ([ADR 0127](../docs.old/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)); they describe the new
 serving authority and coexist with the instance vocabulary until the legacy path retires.
 
 **Host**:

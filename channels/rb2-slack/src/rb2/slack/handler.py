@@ -45,12 +45,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ag_ui.core import ResumeEntry, RunAgentInput, TextInputContent, UserMessage
-from rb2.core.config import turns_per_hour
-from rb2.core.events import new_id
-from rb2.core.identity import Absent, Rejected, Resolved
-from rb2.core.limits import FixedWindowLimit
-from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.core.runtime import AgentRuntime, ConversationBusy, RuntimeClosing
+from rb2.ext import Principal
+from rb2.ext.channel import AgentRuntime, ConversationBusy, FixedWindowLimit, RuntimeClosing, new_id
+from rb2.ext.config import turns_per_hour
+from rb2.ext.identity import Absent, Rejected, Resolved, Speaker
 from slack_sdk.errors import SlackApiError
 
 from .account_link import PROVIDER, slack_subject

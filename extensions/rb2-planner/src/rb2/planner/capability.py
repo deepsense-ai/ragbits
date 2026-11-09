@@ -26,9 +26,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from rb2.adapters.pi.connected_tools import EXTENSION_PATH
-from rb2.core.tools import annotate_tool, bind, describe_tools
-from rb2.core.turn_events import emit_event
+from rb2.ext import Capability, ContextBlock
+from rb2.ext.tools import annotate_tool, bind, describe_tools, emit_event
 
 from .model import (
     MAX_BRIEF,
@@ -45,7 +44,7 @@ from .model import (
 from .store import EXTENSION_ID, PlanError, PlanStore
 
 if TYPE_CHECKING:
-    from rb2.core.adapter import TurnContext
+    from rb2.ext import TurnContext
     from rb2.db import Database
 
 logger = logging.getLogger("serve")

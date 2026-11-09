@@ -1,7 +1,7 @@
 """Release notes for the widget's *What's new* (ADR 0149).
 
 An application keeps one Markdown file per release in a directory it names with
-``rb2.onboarding.register(app, release_notes=...)``: ``YYYY-MM-DD.md`` or
+``onboarding(release_notes=...)``: ``YYYY-MM-DD.md`` or
 ``YYYY-MM-DD-some-slug.md``, optionally opening with a ``title:`` frontmatter block. The newest
 released file is the one shown — an ISO date sorts as text — and its stem is the id the widget
 remembers as seen. A note dated in the future is written ahead of its release and waits for it.

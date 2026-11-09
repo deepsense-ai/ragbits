@@ -225,7 +225,9 @@ def test_add_channel_refuses_what_is_not_a_channel_or_already_added():
     with pytest.raises(ValueError, match="contributes no channel"):
         rb2.create_app().add_channel(Extension(id="plain"))
     with pytest.raises(TypeError, match="WebChannel or a serve Extension"):
-        rb2.create_app().add_channel("web")  # type: ignore[arg-type]
+        rb2.create_app().add_channel(object())  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="no installed channel 'nope'"):
+        rb2.create_app().add_channel("nope")
     with pytest.raises(KeyError, match="no channel 'slack'"):
         rb2.create_app().channel("slack")
     with pytest.raises(ValueError, match=r"already added.*app.channel\('web'\)"):

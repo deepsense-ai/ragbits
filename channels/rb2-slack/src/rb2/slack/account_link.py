@@ -51,9 +51,9 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlencode
 
 import httpx
-from rb2.core.extension import Extension
-from rb2.core.identity import Absent, LinkRefused
-from rb2.core.runtime import AgentRuntime
+from rb2.connections.base import ConnectionGrant, ConnectionSpec, GrantRefused
+from rb2.connections.store import ConnectionGrantStore, GrantRevoked
+from rb2.ext import Extension, Server, ServerContext
 from rb2.ext.channel import AgentRuntime
 from rb2.ext.identity import Absent, LinkRefused
 
@@ -63,8 +63,7 @@ from .user_tools import SlackUserTools
 from .web_api import SlackCallError, SlackWebApi
 
 if TYPE_CHECKING:
-    from fastapi import FastAPI
-    from rb2.connections import ConnectionsExtension
+    from rb2.connections import Connections
 
 logger = logging.getLogger("serve")
 
@@ -708,15 +707,15 @@ def _expires_at(expires_in: int | None) -> datetime | None:
 def declared_links(runtime: AgentRuntime) -> list[ConnectionSpec]:
     """The connection specs of every account link declared on this server's connection catalog.
 
-    Found through the runtime's own extension set — the connections extension *is* the catalog —
-    rather than through a registry: the main file declares the connection and adds the channel, and
-    nothing but the extension set they both end up in ties the two together. Two apps in one process
-    (every test that builds two) therefore cannot cross-wire. An empty list means nobody can link
-    from the panel here.
+    Found through the runtime's own extension set — the connections extension is produced from the
+    catalog, its ``source`` (ADR 0257) — rather than through a registry: the main file declares the
+    connection and adds the channel, and nothing but the extension set they both end up in ties the
+    two together. Two apps in one process (every test that builds two) therefore cannot cross-wire.
+    An empty list means nobody can link from the panel here.
     """
     declared: list[ConnectionSpec] = []
     for extension in runtime.extensions.values():
-        catalog = getattr(extension, "connections", None)
+        catalog = getattr(getattr(extension, "source", None), "connections", None)
         if not callable(catalog):
             continue
         declared.extend(spec for spec in catalog().values() if isinstance(spec.resolver, SlackAccountLink))
@@ -734,7 +733,7 @@ def attach_runtime(runtime: AgentRuntime, settings: LinkWorkspace) -> list[Conne
 
 
 def declare_connection(
-    conns: ConnectionsExtension,
+    conns: Connections,
     *,
     client_id: str | None = None,
     client_secret: str | None = None,
@@ -814,8 +813,8 @@ def account_link(workspace: SlackWorkspace) -> Extension:
         raise TypeError("account_link() takes a SlackWorkspace(team_id=...)")
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        runtime = getattr(app.state, "runtime", None)
+    async def lifespan(ctx: ServerContext) -> AsyncIterator[None]:
+        runtime = ctx.runtime
         if not isinstance(runtime, AgentRuntime):
             raise RuntimeError("account_link() needs a Ragbits runtime on the app")
         links = [spec.resolver for spec in declared_links(runtime) if isinstance(spec.resolver, SlackAccountLink)]
@@ -834,4 +833,4 @@ def account_link(workspace: SlackWorkspace) -> Extension:
                 )
         yield
 
-    return Extension(id=ACCOUNT_LINK_EXTENSION_ID, lifespan=lifespan)
+    return Extension(ACCOUNT_LINK_EXTENSION_ID, server=Server(lifespan=lifespan))

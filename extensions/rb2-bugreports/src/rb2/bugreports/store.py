@@ -16,9 +16,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from rb2.core.store import owned_by
-from rb2.history.retention import DependentConversation, Erased
-from rb2.history.tables import CONVERSATIONS, now_utc, to_us
+from rb2.ext.record import CONVERSATIONS, DependentConversation, Erased, now_utc, owned_by, to_us
 from rb2.db import (
     Context,
     Database,
@@ -160,6 +158,21 @@ def unlink_excerpt(view: WriteView, tenant_id: str, conversation_id: str) -> Era
     view.delete(EXCERPTS, (tenant_id, link["source_conversation_id"], conversation_id))
     view.delete(EXCERPTS_BY_ID, (tenant_id, conversation_id))
     return Erased(counts={EXCERPTS.name: 1, EXCERPTS_BY_ID.name: 1}, survivors=survivors)
+
+
+def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
+    """The extension's ``on_tenant_erase`` hook: every report of one tenant and its index rows,
+    deleted outright.
+
+    Not the scrub :func:`erase_conversation` does. A report survives its source conversation
+    because it was filed *to* the tenant's team (ADR 0064); a tenant erase removes that team's
+    tenant, so there is nobody left to triage it. The excerpt conversations themselves are core
+    conversations of the tenant and go with core's sweep. Every table is led by tenant — one prefix
+    sweep each."""
+    return {
+        table.name: view.delete_prefix(table, tenant_id)
+        for table in (REPORTS, BY_USER, BY_CONV, EXCERPTS, EXCERPTS_BY_ID)
+    }
 
 
 #: The ``kind`` an excerpt has in :class:`~rb2.history.retention.DependentConversation`.

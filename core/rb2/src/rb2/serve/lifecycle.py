@@ -24,7 +24,7 @@ from rb2.core import background
 from rb2.core.background import BackgroundTask
 from rb2.core.config import shutdown_budget_s
 from rb2.core.extension import Extension, ServerContext
-from rb2.core.extension import Extension
+from rb2.core.identity import UserDirectory
 from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs
 from rb2.core.scopes import resolve_scopes
 from rb2.db import Database, apply_schemas
@@ -314,8 +314,25 @@ class ApplicationLifecycle:
                 resources.callback(_cancel_inflight_runs_on_sigterm(asyncio.get_running_loop()))
                 async with AsyncExitStack() as extensions:
                     try:
+                        # Each lifespan is handed the server's resources and what it yields is that
+                        # extension's state (ADR 0256), reachable from its routes by
+                        # `rb2.ext.http.ExtensionState` and from later lifespans by `state_of`.
+                        states = self.runtime.extension_states
+                        states.clear()
+                        extensions.callback(states.clear)
+                        app.state.extension_states = states
                         for extension in lifespans:
-                            await extensions.enter_async_context(extension.lifespan(app))
+                            ctx = ServerContext(
+                                extension_id=extension.id,
+                                db=database,
+                                runtime=self.runtime,
+                                background_tasks=app.state.background_tasks,
+                                app=app,
+                                _states=states,
+                            )
+                            state = await extensions.enter_async_context(extension.lifespan(ctx))
+                            if state is not None:
+                                states[extension.id] = state
                         # The application's mounts (ADR 0111), after the extensions they may
                         # depend on and in declaration order; the same stack unwinds them in
                         # reverse, before any extension and while the database is still open.

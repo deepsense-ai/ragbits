@@ -3,7 +3,7 @@
 The [Pi coding agent](https://pi.dev) counterpart of [`../pydantic_travel/`](../pydantic_travel/README.md),
 [`../openai_travel/`](../openai_travel/README.md) and [`../claude_travel/`](../claude_travel/README.md)
 — the same trip-planning agent, the same connections and skills, served by
-[`rb2-adapters-pi`](../../extensions/rb2-adapters-pi/README.md). Pi has no Python SDK: the adapter
+[`rb2-adapters-pi`](../../adapters/rb2-adapters-pi/README.md). Pi has no Python SDK: the adapter
 drives the `pi` CLI headlessly over `pi --mode rpc`, one process per turn, and keeps Pi's session in
 the server's memory journal, so a conversation resumes after the server restarts.
 
@@ -21,7 +21,7 @@ How the tools reach Pi: Pi has no MCP and no Python tool API, so the adapter loa
 Pi extension (`rb2.adapters.pi/extension/ragbits_tools.ts`) into every Pi it starts. The extension
 registers the turn's tools from a manifest; when the model calls one, the extension asks the ragbits
 process over Pi's extension UI sub-protocol, and the tool runs here, with the user's identity and
-credentials ([ADR 0249](../../docs/adr/0249-the-pi-adapter-drives-one-rpc-process-per-turn.md)).
+credentials ([ADR 0249](../../docs.old/adr/0249-the-pi-adapter-drives-one-rpc-process-per-turn.md)).
 
 ## Run it
 

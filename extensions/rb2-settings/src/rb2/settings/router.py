@@ -10,7 +10,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
-from rb2.serve.identity import Principal, get_principal
+from rb2.ext import Principal
+from rb2.ext.http import Db, get_principal, runtime
 
 from . import EXTENSION_ID
 from .schema import SettingsValidationError, coerce_values, salvage_values
@@ -49,16 +50,16 @@ def _declared_form(request: Request) -> dict[str, Any] | None:
     """The form this app declared, read off the extension the app resolved at build time.
 
     The resolved extension is the single source of truth — the same object whose ``configure`` hook
-    read the application's ``register()`` call — so the write path validates against exactly the
-    form the panel was rendered from.
+    read the application's ``settings(form=...)`` (or deprecated ``register()``) — so the write path
+    validates against exactly the form the panel was rendered from.
     """
-    extension = getattr(request.app.state, "extensions", {}).get(EXTENSION_ID)
-    hooks = getattr(extension, "hooks", None)
+    extension = runtime(request).extensions.get(EXTENSION_ID)
+    hooks = extension.turn.hooks if extension is not None else None
     return getattr(hooks, "form", None)
 
 
 @router.get("/api/settings")
-async def api_get_settings(request: Request, principal: Principal = Depends(get_principal)) -> dict:
+async def api_get_settings(request: Request, db: Db, principal: Principal = Depends(get_principal)) -> dict:
     """This user's stored answers. ``{}`` when they have saved none — never a 404: "no answers yet"
     is a normal state the panel renders as the form's defaults.
 
@@ -70,13 +71,13 @@ async def api_get_settings(request: Request, principal: Principal = Depends(get_
     down with it, leaving the user no way in to correct it. Dropping it here hands them back a form
     they can save over.
     """
-    values = await SettingsStore(request.app.state.db).aload(principal.tenant_key, _identified(principal))
+    values = await SettingsStore(db).aload(principal.tenant_key, _identified(principal))
     return {"values": salvage_values(_declared_form(request), values)}
 
 
 @router.put("/api/settings")
 async def api_put_settings(
-    body: SettingsRequest, request: Request, principal: Principal = Depends(get_principal)
+    body: SettingsRequest, request: Request, db: Db, principal: Principal = Depends(get_principal)
 ) -> dict:
     """Replace this user's answers.
 
@@ -93,13 +94,13 @@ async def api_put_settings(
     except SettingsValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    await SettingsStore(request.app.state.db).asave(principal.tenant_key, user_id, values)
+    await SettingsStore(db).asave(principal.tenant_key, user_id, values)
     return {"values": values}
 
 
 @router.patch("/api/settings")
 async def api_patch_settings(
-    body: SettingsRequest, request: Request, principal: Principal = Depends(get_principal)
+    body: SettingsRequest, request: Request, db: Db, principal: Principal = Depends(get_principal)
 ) -> dict:
     """Atomically update supplied fields, preserving settings owned by other UI surfaces."""
     user_id = _identified(principal)
@@ -110,5 +111,5 @@ async def api_patch_settings(
         values = coerce_values(form, body.values)
     except SettingsValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await SettingsStore(request.app.state.db).apatch(principal.tenant_key, user_id, values)
+    await SettingsStore(db).apatch(principal.tenant_key, user_id, values)
     return {"values": values}

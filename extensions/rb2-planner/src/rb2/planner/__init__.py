@@ -15,11 +15,10 @@ tools, so installing it changes no application's turns. An application turns it 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from rb2.core.extension import Extension
-from rb2.web.surface import WEB_CHANNEL_ID, WebSurface
+from rb2.ext import WEB_CHANNEL_ID, Data, Erasure, Extension, Server, Turn, WebSurface
 
 from .capability import PLAN_EVENT, PlannerCapability, PlannerTools
 from .hooks import PlannerHooks
@@ -50,11 +49,14 @@ def planner(
         if specialist.id in seen:
             raise ValueError(f"planner: duplicate specialist {specialist.id!r}")
         seen.add(specialist.id)
-    ext = _base({s.id: s for s in offered})
-    ext.hooks = PlannerHooks()
-    ext.capability = PlannerCapability(offered, channels=None if channels is None else frozenset(channels))
-    ext.config = lambda: {"enabled": True, "specialists": [s.wire() for s in offered]}
-    return ext
+    return _build(
+        {s.id: s for s in offered},
+        turn=Turn(
+            hooks=PlannerHooks(),
+            capability=PlannerCapability(offered, channels=None if channels is None else frozenset(channels)),
+        ),
+        config=lambda: {"enabled": True, "specialists": [s.wire() for s in offered]},
+    )
 
 
 def extension() -> Extension:
@@ -63,19 +65,19 @@ def extension() -> Extension:
     The tables, erasure and web plugin stay, so plans an application made before it turned the
     planner off are still erased with their conversations.
     """
-    return _base({})
+    return _build({}, turn=None, config=lambda: {"enabled": False, "specialists": []})
 
 
-def _base(specialists: dict[str, Specialist]) -> Extension:
+def _build(specialists: dict[str, Specialist], *, turn: Turn | None, config: Callable[[], dict]) -> Extension:
     return Extension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        on_erase=erase_conversation,
-        on_tenant_erase=erase_tenant,
-        dependents=dependents,
-        routers=[router(specialists)],
+        EXTENSION_ID,
+        turn=turn,
+        data=Data(
+            schema=SCHEMA,
+            erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant, dependents=dependents),
+        ),
+        server=Server(routers=[router(specialists)], config=config),
         surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=lambda: {"enabled": False, "specialists": []},
     )
 
 

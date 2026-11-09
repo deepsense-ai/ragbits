@@ -26,9 +26,16 @@ from datetime import datetime, timedelta
 
 # Share-specific, but still core's: `tests/test_history_config.py` pins it to
 # `rb2.core.config`, so moving the knob here is a separate change (ADR 0059 follow-up).
-from rb2.core.config import pending_share_ttl_days
-from rb2.core.store import Permission, highest, parse_permission
-from rb2.history.tables import BLOB_REFS, CONVERSATION_BLOBS, CONVERSATIONS, now_utc
+from rb2.ext.config import pending_share_ttl_days
+from rb2.ext.record import (
+    BLOB_REFS,
+    CONVERSATION_BLOBS,
+    CONVERSATIONS,
+    Permission,
+    highest,
+    now_utc,
+    parse_permission,
+)
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
 from .options import SharingOptions

@@ -10,9 +10,10 @@ file-storage seam (decision 2), on the embedded database by default.
 
 Installing this distribution turns the feature on. The entry point contributes the ``files/*``
 tables, ``GET /api/files`` (list), ``GET /api/files/{id}`` (download) and
-``GET /api/files/{id}/pages/{n}`` (preview), the ``on_erase`` / ``on_tenant_erase`` sweeps, the
-turn hooks that let a tool register a file and announce it on the wire, and the chat plugin that
-renders the card. An application configures it with ``app.use(files(...))``::
+``GET /api/files/{id}/pages/{n}`` (preview), the conversation and tenant erasure sweeps, the
+turn hooks that let a tool register a file and announce it on the wire, the read hook that lists a
+conversation's files on its replay, and the chat plugin that renders the card. An application
+configures it with ``app.use(files(...))``::
 
     from rb2.files import files
     app.use(files(storage=my_bucket, render_pages=my_renderer, retention_days=30))
@@ -30,15 +31,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from rb2.core.extension import Extension
-from rb2.core.files import FileRef, FileStorage
-from rb2.web.surface import WebSurface
+from rb2.ext import WEB_CHANNEL_ID, Data, Erasure, Extension, Server, ServerContext, Turn, WebSurface
+from rb2.ext.files import FileRef, FileStorage
 
 from .router import files_router
 from .service import (
     GENERATED_EVENT,
     FileNotOwned,
     FilesHooks,
+    FilesReads,
     FilesService,
     PageRenderer,
     TurnFiles,
@@ -50,9 +51,6 @@ from .storage import TableFileStorage
 from .store import EXTENSION_ID, SCHEMA, GeneratedFile, GeneratedFileStore, erase_conversation, erase_tenant
 
 logger = logging.getLogger("serve")
-
-#: Attribute the lifespan parks the service on — per app, like every other request-scoped state.
-_STATE_ATTR = "files_service"
 
 
 def files(
@@ -84,21 +82,19 @@ def files(
         raise TypeError("render_pages must be an async callable (see rb2.files.PageRenderer)")
 
     hooks = FilesHooks()
-
-    def _service_of(app: Any) -> FilesService | None:
-        return getattr(app.state, _STATE_ATTR, None)
+    reads = FilesReads()
 
     @asynccontextmanager
-    async def _lifespan(fastapi_app: Any) -> AsyncIterator[None]:
-        db = fastapi_app.state.db
+    async def _lifespan(ctx: ServerContext) -> AsyncIterator[FilesService]:
+        db = ctx.db
         service = FilesService(
             db=db,
             storage=storage if storage is not None else TableFileStorage(db),
             render_pages=render_pages,
             retention_days=retention_days,
         )
-        setattr(fastapi_app.state, _STATE_ATTR, service)
         hooks.service = service
+        reads.service = service
 
         async def _loop() -> None:
             interval = cleanup_interval_hours * 3600
@@ -118,27 +114,30 @@ def files(
 
         task = asyncio.create_task(_loop(), name="generated-files-cleanup")
         try:
-            yield
+            # The service is the extension's state (ADR 0256): what the routes and `service_of` read.
+            yield service
         finally:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
             hooks.service = None
+            reads.service = None
 
     return Extension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        on_erase=erase_conversation,
-        on_tenant_erase=erase_tenant,
-        routers=[files_router(_service_of)],
-        hooks=hooks,
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=lambda: {
-            "enabled": True,
-            "previews": render_pages is not None,
-            "conversation_action": bool(conversation_action),
-        },
-        lifespan=_lifespan,
+        EXTENSION_ID,
+        turn=Turn(hooks=hooks),
+        data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
+        server=Server(
+            routers=[files_router()],
+            config=lambda: {
+                "enabled": True,
+                "previews": render_pages is not None,
+                "conversation_action": bool(conversation_action),
+            },
+            lifespan=_lifespan,
+            conversation_reads=reads,
+        ),
+        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
 
 
@@ -150,8 +149,9 @@ def extension() -> Extension:
 
 def service_of(app: Any) -> FilesService | None:
     """This app's :class:`FilesService`, once its lifespan has run — for an application route or
-    a test that registers a file outside a turn."""
-    return getattr(app.state, _STATE_ATTR, None)
+    a test that registers a file outside a turn. Read from the app's extension-state registry
+    (ADR 0256); a route reaches it as ``ExtensionState("files")``."""
+    return (getattr(app.state, "extension_states", None) or {}).get(EXTENSION_ID)
 
 
 __all__ = [

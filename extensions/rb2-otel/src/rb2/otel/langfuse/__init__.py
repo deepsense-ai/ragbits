@@ -12,7 +12,7 @@ import base64
 import os
 
 from opentelemetry.sdk.trace import TracerProvider
-from rb2.history.config import load_env
+from rb2.ext.config import load_env
 
 from rb2.otel import setup_otel
 

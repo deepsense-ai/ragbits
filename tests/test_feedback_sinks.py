@@ -14,6 +14,7 @@ from typing import Any
 
 from rb2.feedback import (
     FeedbackRequest,
+    FeedbackState,
     _run_sinks,  # the swallow itself lives here
     extension,
     notify_sinks,
@@ -61,8 +62,10 @@ async def test_notify_sinks_never_raises_through_the_caller():
     async def broken(request: FeedbackRequest, principal: Any) -> None:
         raise RuntimeError("boom")
 
-    app.state.feedback_sinks = [broken]
     app.state.background_tasks = set()
+    app.state.extension_states = {
+        "feedback": FeedbackState(sinks=(broken,), background_tasks=app.state.background_tasks)
+    }
     notify_sinks(app, _request(), principal=None)  # must not raise
     (task,) = app.state.background_tasks
     await task
@@ -76,8 +79,8 @@ async def test_notify_sinks_tracks_task_on_app_state():
     async def sink(request: FeedbackRequest, principal: Any) -> None:
         done.set()
 
-    app.state.feedback_sinks = [sink]
     app.state.background_tasks = set()
+    app.state.extension_states = {"feedback": FeedbackState(sinks=(sink,), background_tasks=app.state.background_tasks)}
     notify_sinks(app, _request(), principal=None)
     assert len(app.state.background_tasks) == 1  # held strongly until completion
     await asyncio.wait_for(done.wait(), timeout=2)
@@ -127,11 +130,11 @@ async def test_each_apps_lifespan_publishes_only_its_own_sinks():
     for app in (app_a, app_b):
         app.state.background_tasks = set()
         ext = _configured_extension(app)
-        async with ext.lifespan(app):
-            pass  # feedback_sinks is published on entry and read later by the router
+        async with ext.lifespan(app) as state:
+            app.state.extension_states = {"feedback": state}  # the registry core fills from the lifespan
 
-    assert list(app_a.state.feedback_sinks) == [sink_a]
-    assert list(app_b.state.feedback_sinks) == []
+    assert list(app_a.state.extension_states["feedback"].sinks) == [sink_a]
+    assert list(app_b.state.extension_states["feedback"].sinks) == []
 
     notify_sinks(app_b, _request(), principal=None)
     assert not app_b.state.background_tasks  # nothing to fan out

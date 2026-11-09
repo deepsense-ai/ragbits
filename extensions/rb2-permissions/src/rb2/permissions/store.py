@@ -22,7 +22,7 @@ A **deny wins** over anything a role or a grant confers, and a scope that is not
 never held — removing a scope from the catalog is the one revocation that reaches every mapping
 and every grant at once, and it does so without touching their rows.
 
-Declared scopes and declared role mappings — the ones ``register()`` hands over from code — are
+Declared scopes and declared role mappings — the ones ``permissions(...)`` hands over from code — are
 *not* rows. They are the application's, live only as long as the code declares them, and are read
 straight off :class:`Declarations`. A stored role mapping **replaces** the declared default for
 that role rather than adding to it, so the panel shows one list per role and what it shows is what
@@ -36,9 +36,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from rb2.core.principal import Principal
-from rb2.core.scopes import SCOPE_ID_MAX_CHARS, SCOPE_ID_PATTERN, AccountAccess
-from rb2.history.tables import now_utc
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
+from rb2.ext import Principal
+from rb2.ext.identity import SCOPE_ID_MAX_CHARS, SCOPE_ID_PATTERN, AccountAccess
 from rb2.ext.record import now_utc
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the
@@ -53,7 +53,7 @@ ADMIN_SCOPE = "permissions:admin"
 #: The role that holds :data:`ADMIN_SCOPE` by default. It is ``rb2-auth``'s administrator role by
 #: name — the one an operator assigns from the launcher console — which is what makes the bootstrap
 #: an administrator-assigned decision rather than a magic first user. An application may declare a
-#: different default with ``register(app, roles=...)``.
+#: different default with ``permissions(roles=...)``.
 ADMIN_ROLE = "admin"
 
 #: What a scope id may look like: a lower-case dotted-or-colon-qualified name (``reports:read``,
@@ -106,7 +106,7 @@ class LockoutError(PermissionsError):
 
 @dataclass(frozen=True)
 class Scope:
-    """One entry of the catalog. ``declared`` says it comes from code (``register()``) rather than
+    """One entry of the catalog. ``declared`` says it comes from code (``permissions(...)``) rather than
     from a row, which is what decides whether the routes may delete it."""
 
     id: str
@@ -116,7 +116,7 @@ class Scope:
 
 @dataclass(frozen=True)
 class Declarations:
-    """What the application handed ``register()``: its scopes, its default role mappings, the
+    """What the application handed ``permissions(...)``: its scopes, its default role mappings, the
     role names it wants the console to offer, and the tenants the console administers.
     :data:`ADMIN_SCOPE` and the :data:`ADMIN_ROLE` default are always present, whatever the
     application declared.
@@ -139,7 +139,7 @@ class Declarations:
         role_names: Iterable[str] = (),
         tenants: Iterable[str] = (),
     ) -> Declarations:
-        """Validate and normalise what ``register()`` was given. Raises :class:`PermissionsError`
+        """Validate and normalise what ``permissions(...)`` was given. Raises :class:`PermissionsError`
         on a malformed id, a duplicate, a role mapping naming an undeclared scope or a blank
         tenant — at registration, where the application author is, rather than at the first
         request."""
@@ -188,7 +188,7 @@ class Declarations:
         ones, or the deployment's default tenant when the application declared none."""
         if self.tenants:
             return self.tenants
-        from rb2.config import default_tenant
+        from rb2.ext.config import default_tenant
 
         return (default_tenant(),)
 
@@ -281,7 +281,7 @@ def stored_roles_in(view: ReadView, tenant_id: str) -> set[str]:
 
 def known_roles_in(view: ReadView, declared: Declarations, tenant_id: str) -> frozenset[str]:
     """Every role name this tenant knows: the declared ones (``admin`` among them, and whatever
-    ``register(app, role_names=...)`` listed) and every role the tenant mapped — the console's role
+    ``permissions(role_names=...)`` listed) and every role the tenant mapped — the console's role
     picker's list, as one set."""
     return frozenset(declared.role_names) | frozenset(role_scopes_in(view, declared, tenant_id))
 

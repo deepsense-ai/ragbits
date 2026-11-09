@@ -387,7 +387,7 @@ def test_the_screen_is_shown_only_new_text_that_ragbits_itself_would_keep(screen
 def test_an_edit_that_keeps_the_text_is_not_screened_again_and_keeps_its_author(
     screened_client, screening_policy, db_conn, tenant
 ):
-    service = screened_client.app.state.extensions["memory"].service_for(db_conn)
+    service = screened_client.app.state.extension_states["memory"].service_for(db_conn)
 
     async def learned():
         return await service.store.acreate(
@@ -454,7 +454,7 @@ def test_a_turn_whose_screen_cannot_judge_keeps_nothing_and_says_so(screened_ask
 
 
 def test_a_restatement_reinforces_without_being_screened(screened_client, screening_policy, db_conn, tenant):
-    service = screened_client.app.state.extensions["memory"].service_for(db_conn)
+    service = screened_client.app.state.extension_states["memory"].service_for(db_conn)
 
     async def learned():
         return await service.store.acreate(
@@ -665,7 +665,7 @@ def test_saving_while_memory_is_off_is_refused_and_the_proposal_waits(ask_client
 
 def test_an_update_whose_entry_was_deleted_is_dropped_on_save(ask_client, db_conn, tenant):
     entry = ask_client.post("/api/memory", json={"content": "Likes tea"}).json()
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
     turn = MemoryTurn(tenant, "alice", "conv-u", "I like coffee now")
     candidate = MemoryCandidate(
         content="Likes coffee", type=MemoryType.PREFERENCE, action="update", target_id=entry["id"]
@@ -739,7 +739,7 @@ def test_the_listing_reports_the_consent_mode_that_applies_while_memory_is_off(a
 
 def test_saving_into_a_full_memory_is_refused_and_the_proposal_keeps_waiting(ask_client):
     [proposed] = _proposed(ask_client.post("/agui", json=_run("conv-full", "Remember that I like tea.")))
-    ask_client.app.state.extensions["memory"].policy.max_entries_per_user = 0
+    ask_client.app.state.extension_states["memory"].policy.max_entries_per_user = 0
 
     refused = ask_client.post("/api/memory/proposals/accept", json={"proposal_id": proposed["proposal_id"]})
 
@@ -778,7 +778,7 @@ def test_another_tenant_can_neither_see_nor_answer_a_proposal(ask_client, monkey
 
 
 def _held(ask_client, db_conn, tenant, candidate: MemoryCandidate) -> MemoryProposal:
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
 
     async def hold():
         return await service.hold(MemoryTurn(tenant, "alice", "conv-h", "said"), [candidate])
@@ -831,7 +831,7 @@ def _leaking(create, leaked: str):
 
 
 def test_persist_refuses_withheld_text_alike_for_a_new_entry_and_an_update(client, db_conn, tenant):
-    service = client.app.state.extensions["memory"].service_for(db_conn)
+    service = client.app.state.extension_states["memory"].service_for(db_conn)
     entry = client.post("/api/memory", json={"content": "Likes tea"}).json()
     turn = MemoryTurn(tenant, "alice", "conv-w", "said")
 
@@ -849,7 +849,7 @@ def test_persist_refuses_withheld_text_alike_for_a_new_entry_and_an_update(clien
 
 
 def test_a_turn_drops_only_the_candidate_whose_written_text_is_withheld(client, db_conn, tenant, monkeypatch):
-    service = client.app.state.extensions["memory"].service_for(db_conn)
+    service = client.app.state.extension_states["memory"].service_for(db_conn)
     monkeypatch.setattr(service.policy, "create", _leaking(service.policy.create, "Likes tea"))
     candidates = [MemoryCandidate(content="Likes tea"), MemoryCandidate(content="Likes coffee")]
 
@@ -864,7 +864,7 @@ def test_a_turn_drops_only_the_candidate_whose_written_text_is_withheld(client, 
 
 def test_a_proposal_whose_written_text_is_withheld_is_closed_when_saved(ask_client, db_conn, tenant, monkeypatch):
     proposal = _held(ask_client, db_conn, tenant, MemoryCandidate(content="Likes tea"))
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
     monkeypatch.setattr(service.policy, "create", _leaking(service.policy.create, "Likes tea"))
 
     refused = ask_client.post("/api/memory/proposals/accept", json={"proposal_id": proposal.id})
@@ -876,7 +876,7 @@ def test_a_proposal_whose_written_text_is_withheld_is_closed_when_saved(ask_clie
 
 def test_a_save_that_fails_keeps_the_proposal_waiting(ask_client, db_conn, tenant, monkeypatch):
     proposal = _held(ask_client, db_conn, tenant, MemoryCandidate(content="Likes tea"))
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
 
     async def broken_write(*args, **kwargs):
         raise OSError("disk full")
@@ -893,7 +893,7 @@ def test_a_save_that_fails_keeps_the_proposal_waiting(ask_client, db_conn, tenan
 
 def test_a_proposal_cleared_while_its_save_is_refused_stays_cleared(ask_client, db_conn, tenant, monkeypatch):
     proposal = _held(ask_client, db_conn, tenant, MemoryCandidate(content="Likes tea"))
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
     service.policy.max_entries_per_user = 0
     listed = service.store.alist
 
@@ -913,7 +913,7 @@ def test_a_proposal_cleared_while_its_save_is_refused_stays_cleared(ask_client, 
 
 def test_a_proposal_being_saved_answers_409_to_a_second_save_and_a_dismissal(ask_client, db_conn, tenant):
     proposal = _held(ask_client, db_conn, tenant, MemoryCandidate(content="Likes tea"))
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
 
     async def claim():
         return await service.store.aclaim_proposal(tenant, "alice", proposal.id)
@@ -929,7 +929,7 @@ def test_an_update_whose_entry_goes_during_the_save_is_dropped_with_410(ask_clie
     entry = ask_client.post("/api/memory", json={"content": "Likes tea"}).json()
     update = MemoryCandidate(content="Likes coffee", type=MemoryType.PREFERENCE, action="update", target_id=entry["id"])
     proposal = _held(ask_client, db_conn, tenant, update)
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
 
     async def target_deleted_meanwhile(*args, **kwargs):
         return None
@@ -944,7 +944,7 @@ def test_an_update_whose_entry_goes_during_the_save_is_dropped_with_410(ask_clie
 
 def test_two_saves_of_one_proposal_store_one_entry(ask_client, db_conn, tenant):
     proposal = _held(ask_client, db_conn, tenant, MemoryCandidate(content="Likes tea"))
-    service = ask_client.app.state.extensions["memory"].service_for(db_conn)
+    service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
 
     async def accept_twice():
         return await asyncio.gather(

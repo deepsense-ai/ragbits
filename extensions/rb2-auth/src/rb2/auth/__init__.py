@@ -18,9 +18,8 @@ from importlib.metadata import entry_points
 from typing import Any
 
 from pydantic import ValidationError
-from rb2.core.console_permissions import ConsolePermission
-from rb2.core.extension import Extension
-from rb2.serve.identity import IdentityContribution
+from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Policy, Server, ServerContext
+from rb2.ext.identity import IdentityContribution
 
 from .backends import AuthConfig, GroupResolver, OAuth2AuthenticationBackend, new_session
 from .config import (
@@ -74,7 +73,13 @@ from .registry import (
     outcome_of,
 )
 from .router import admin_router
-from .session_store import AuthSessionStore, session_store, user_model_of  # noqa: F401 — re-exported for apps
+from .session_store import (  # noqa: F401 — re-exported for apps
+    AuthSessionStore,
+    erase_tenant,
+    session_store,
+    user_model_of,
+)
+from .state import EXTENSION_ID, AuthState, auth_state
 from .tables import AUTH_SCHEMA
 from .throttle import LoginThrottles
 from .types import (  # noqa: F401 — Principal is re-exported for the dependency's callers
@@ -90,13 +95,17 @@ from .types import (  # noqa: F401 — Principal is re-exported for the dependen
 
 logger = logging.getLogger("serve")
 
-#: The extension id, which doubles as its database module namespace (``auth/*``).
-EXTENSION_ID = "auth"
 
 #: The entry-point group a provider distribution registers under: each value is a zero-argument
 #: callable returning the :class:`~rb2.auth.registry.SignInProvider` its environment configures, or
-#: ``None`` when that issuer is not configured here (ADR 0165).
+#: ``None`` when that issuer is not configured here (ADR 0165). Named ``rb2.<extension id>.<kind>``,
+#: like every provider group (ADR 0260).
 PROVIDERS_ENTRY_POINT = "rb2.auth.providers"
+
+#: The group's spelling before ADR 0260, still read for one release: an issuer found only here is
+#: loaded with a deprecation warning naming :data:`PROVIDERS_ENTRY_POINT`; the same name in both is
+#: the new group's.
+LEGACY_PROVIDERS_ENTRY_POINT = "rb2.auth.providers"
 
 #: How often the sweep below runs. Sessions and OAuth2 states are only ever filtered at read time,
 #: so without it those tables grow without bound.
@@ -110,9 +119,21 @@ def installed_providers_from_env() -> list[SignInProvider]:
     another order states the list itself. An issuer that is installed but not configured answers
     ``None`` and is left out — installing ``rb2-auth-github`` alone offers nobody GitHub.
     """
+    found = {entry.name: entry for entry in entry_points(group=PROVIDERS_ENTRY_POINT)}
+    for entry in entry_points(group=LEGACY_PROVIDERS_ENTRY_POINT):
+        if entry.name in found:
+            continue
+        logger.warning(
+            "sign-in provider %r is registered under the deprecated %r entry-point group, which is read "
+            "for one more release — declare it under %r instead (ADR 0260).",
+            entry.name,
+            LEGACY_PROVIDERS_ENTRY_POINT,
+            PROVIDERS_ENTRY_POINT,
+        )
+        found[entry.name] = entry
     providers: list[SignInProvider] = []
-    for entry in sorted(entry_points(group=PROVIDERS_ENTRY_POINT), key=lambda entry: entry.name):
-        provider = entry.load()()
+    for name in sorted(found):
+        provider = found[name].load()()
         if provider is not None:
             providers.append(provider)
     return providers
@@ -295,28 +316,43 @@ def auth(
                 mapping.check_vocabulary(vocabulary)
             except ValueError as exc:
                 raise ValueError(f"auth(): provider {provider.name!r}: {exc}") from exc
+
+    def _identity() -> IdentityContribution:
+        return IdentityContribution(
+            providers=(LauncherSessionProvider(),),
+            # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
+            # methods, already returning DirectoryUser. No adapter needed.
+            directory=AuthSessionStore,
+            # The request-free half (ADR 0186): who a linked subject is, for a channel with no
+            # request from the person, and the recording of one for a caller who already proved
+            # themselves the ordinary way.
+            linked_identities=LinkedIdentityDirectory,
+        )
+
     login_hook = providers is not None or console_role is not None or on_login is not None or auth_config is not None
     admit_launcher_identity = providers is None and auth_config is None
 
     @asynccontextmanager
-    async def _lifespan(app: Any) -> AsyncIterator[None]:
+    async def _lifespan(ctx: ServerContext) -> AsyncIterator[AuthState]:
         # The providers this project serves, built once and held for the app's lifetime — the one
         # place the rest of the package asks "which providers are there?". It replaces a pair of
         # sentinels (`auth_config is not None`, `password_throttles is not None`) that six call
         # sites were each re-deriving that answer from. The password provider owns its own
         # failed-login windows now, for the reason `PasswordSignInProvider` records.
         registry = declared if declared is not None else _registry_from_env(auth_config, password_auth)
-        app.state.sign_in_providers = registry
-        # The type every session read on a request path restores (`session_store(app)`), published
-        # beside the registry for the same reason: one place answers "what is a user here?".
-        app.state.auth_user_model = user_model
-        app.state.auth_requires_hook = login_hook
-
         # A *view* of the registry, not a second source of truth: the routes that still need a whole
         # OAuth2 configuration (the project's declared `roles`) read it, and it must name the same
         # client the OAuth2 provider in the registry actually uses.
         oauth = next((p for p in registry if isinstance(p, OAuth2SignInProvider)), None)
-        app.state.auth_config = oauth.config if oauth is not None else None
+        # The extension's state (ADR 0256): the registry, the type every session read on a request
+        # path restores (`session_store(request)`) — one place answers "what is a user here?" — and
+        # whether a login hook is required.
+        state = AuthState(
+            registry=registry,
+            user_model=user_model,
+            requires_hook=login_hook,
+            config=oauth.config if oauth is not None else None,
+        )
 
         # What `/api/config` reports to a browser, published rather than left for core to derive:
         # core has no business knowing what an AuthConfig is or that an OAuth2 provider carries a
@@ -341,53 +377,45 @@ def auth(
                 or isinstance(registry.by_name(provider["name"]), PasswordSignInProvider)
             )
         ]
-        app.state.authentication = launcher_sign_in_description(
+        # Core reads this slot itself (`rb2.core.identity.sign_in_description`, for `/api/config`).
+        ctx.app.state.authentication = launcher_sign_in_description(
             offered,
-            roles=list(app.state.auth_config.roles if app.state.auth_config is not None else declared_roles()),
+            roles=list(state.config.roles if state.config is not None else declared_roles()),
         )
-        task = asyncio.create_task(_cleanup_loop(app.state.db))
+        task = asyncio.create_task(_cleanup_loop(ctx.db))
         try:
-            yield
+            yield state
         finally:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
     return Extension(
-        id=EXTENSION_ID,
-        console_permissions=(
-            ConsolePermission("admin:auth:users:read", "Read project users"),
-            ConsolePermission("admin:auth:users:manage", "Manage project users"),
-        ),
-        schema=AUTH_SCHEMA,
-        config=lambda: {"login_hook": login_hook},
-        routers=[
-            # Browser authentication belongs to the launcher; only its private hook and directory stay.
-            admin_router,
-            launcher_login_router(
-                console_role=console_role,
-                on_login=on_login,
-                admit_launcher_identity=admit_launcher_identity,
-                account_id=account_id,
+        EXTENSION_ID,
+        data=Data(schema=AUTH_SCHEMA, erasure=Erasure(tenant=erase_tenant)),
+        server=Server(
+            routers=(
+                # Browser authentication belongs to the launcher; only its private hook and directory stay.
+                admin_router,
+                launcher_login_router(
+                    console_role=console_role,
+                    on_login=on_login,
+                    admit_launcher_identity=admit_launcher_identity,
+                    account_id=account_id,
+                ),
+                credential_status_router(credential_status),
             ),
-            credential_status_router(credential_status),
-        ],
-        lifespan=_lifespan,
-        # The launcher's assertion is the sole browser credential (ADR 0195).
-        identity=(
-            lambda: IdentityContribution(
-                providers=(LauncherSessionProvider(),),
-                # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
-                # methods, already returning DirectoryUser. No adapter needed.
-                directory=AuthSessionStore,
-                # The request-free half (ADR 0186): who a linked subject is, for a channel with no
-                # request from the person, and the recording of one for a caller who already proved
-                # themselves the ordinary way.
-                linked_identities=LinkedIdentityDirectory,
+            lifespan=_lifespan,
+            config=lambda: {"login_hook": login_hook},
+        ),
+        console=Console(
+            permissions=(
+                ConsolePermission("admin:auth:users:read", "Read project users"),
+                ConsolePermission("admin:auth:users:manage", "Manage project users"),
             )
-        )
-        if contribute_identity
-        else None,
+        ),
+        # The launcher's assertion is the sole browser credential (ADR 0195).
+        policy=Policy(identity=_identity) if contribute_identity else None,
     )
 
 
@@ -419,6 +447,7 @@ __all__ = [
     "PROVIDERS_ENTRY_POINT",
     "AuthConfig",
     "AuthSessionStore",
+    "AuthState",
     "AuthenticationResponse",
     "Credential",
     "DEVELOPER_PROVIDER",
@@ -430,6 +459,7 @@ __all__ = [
     "GroupResolver",
     "GroupRoleMapping",
     "InvalidCredentialError",
+    "LEGACY_PROVIDERS_ENTRY_POINT",
     "LauncherSignInProvider",
     "LinkedIdentityDirectory",
     "LoginThrottles",
@@ -453,6 +483,7 @@ __all__ = [
     "SignInUnavailableError",
     "User",
     "auth",
+    "auth_state",
     "claim_is_true",
     "developer_user",
     "entra_id_provider",

@@ -1,7 +1,7 @@
 # `ragbits` — conversation history + unified AG-UI serving layer (ragbits v2 PoC)
 
 One package, two subpackages sharing a single persistence layer — an embedded redb database file
-per agent server, accessed through the `rb2-db` wheel (see [ADR 0014](../../docs/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md)):
+per agent server, accessed through the `rb2-db` wheel (see [ADR 0014](../../docs.old/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md)):
 
 - **`rb2.history`** — wraps three agent SDKs (OpenAI Agents SDK, Claude Agent SDK, Pydantic AI)
   and persists every SDK's native message format losslessly into one shared hybrid schema.
@@ -25,7 +25,7 @@ Storage is one embedded redb file per agent server (`$RAGBITS_STATE_DIR/ragbits.
 (the PyO3 binding + Python layer: `Database`/`ReadView`/`WriteView`, module-namespaced
 `<module>/<table>` tables, write-own/read-all). Multimodal bytes go to `core/blobs`,
 content-addressed by sha256 per tenant; no object-store backend sits behind it, and tiering the
-bytes to a bucket is not built ([where next](../../docs/concepts/where-next.md)).
+bytes to a bucket is not built ([where next](../../docs.old/concepts/where-next.md)).
 
 ### Design under test
 
@@ -131,7 +131,7 @@ Bytes never go inline in the log. Each runner replaces image/file bytes with a c
 `blob://<sha256>` reference (dedup for free) and stores the bytes via `BlobStore`; they are rehydrated
 right before a model call. `RecordBlobStore` is the one implementation of the core `BlobStore`
 seam — it stores blobs in the record backend, whichever one that is, and was called
-`RedbBlobStore` before [ADR 0127](../../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md);
+`RedbBlobStore` before [ADR 0127](../../docs.old/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md);
 the old name still imports and warns. No second backing store is built. Behind the host, a
 conversation's files are reached through `rb2.host.files` and the session's `files.*`
 operations, in chunks, and a runtime never learns where the bytes are.
@@ -232,11 +232,11 @@ store = OpenAIAgentsStore(db)
    the producing agent yet (SDKs don't expose it directly). Next: correlate `RunItem.agent` spans with
    `raw_responses` order for OpenAI Agents.
 6. **Deployment** — the Cloud SQL plans this section used to carry are superseded by the embedded
-   model ([ADR 0014](../../docs/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md)): one server process per database file, the launcher exports the state dir,
+   model ([ADR 0014](../../docs.old/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md)): one server process per database file, the launcher exports the state dir,
    backup = copy the file while the server is down. What remains cloud-shaped: API keys → Secret
    Manager (not env); metrics API/UI as a separate service; access via least-privilege service
    accounts. Tiering blobs to a bucket is direction, not a decision taken here — it is recorded in
-   [where next](../../docs/concepts/where-next.md).
+   [where next](../../docs.old/concepts/where-next.md).
 7. **Security** — secrets in a secret manager (never in the database file / log); tenant isolation is
    enforced in the store layer (every key leads with `tenant_id`) — plus OS-level file permissions on
    the state dir; PII handling (we store full transcripts, so hash / pseudonymise `user_id` and redact
@@ -308,8 +308,8 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
 - **Blob tiering is not built:** the blob store as built is `core/blobs` — content-addressed by
   sha256 per tenant (`RecordBlobStore`, insert-only, get-before-put). No object-store backend sits
   behind it; tiering the bytes to a bucket is direction, not a decision
-  ([ADR 0011](../../docs/adr/0011-artifacts-and-blobs.md)), and it is recorded in
-  [where next](../../docs/concepts/where-next.md).
+  ([ADR 0011](../../docs.old/adr/0011-artifacts-and-blobs.md)), and it is recorded in
+  [where next](../../docs.old/concepts/where-next.md).
 - **Per-conversation erasure is implemented** (`erase_conversation` +
   `DELETE /api/conversations?conversation_id=…`): everything retention spares goes too — annotations, the
   attachment blobs the transcript references (shared uploads survive via the
@@ -394,7 +394,7 @@ persistence layer (`rb2.history`, this same package).
                     agui_events  +  turns / llm_calls  +  memory  +  title/status
 ```
 
-Two records per conversation — see [ADR 0002](../../docs/adr/0002-two-histories-per-conversation.md):
+Two records per conversation — see [ADR 0002](../../docs.old/adr/0002-two-histories-per-conversation.md):
 
 - **`agui_events`** — every AG-UI event streamed to the client (wire format), plus a log-only
   `ragbits.user_message` CUSTOM event per turn. This is what the user saw; the
@@ -428,7 +428,7 @@ shared `turns`/`llm_calls` tables, so `python -m rb2.history report` covers serv
 #### Your own endpoints
 
 An app that needs a route of its own — a webhook, an export, an ops status page — mounts a plain
-FastAPI `APIRouter` alongside the table above ([ADR 0019](../../docs/adr/0019-custom-endpoints-are-an-application-owned-apirouter.md)):
+FastAPI `APIRouter` alongside the table above ([ADR 0019](../../docs.old/adr/0019-custom-endpoints-are-an-application-owned-apirouter.md)):
 
 ```python
 from fastapi import APIRouter, Depends

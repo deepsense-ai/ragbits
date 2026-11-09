@@ -1,12 +1,14 @@
 """Definitions, durable queue and conversation-scoped scores in the host record database."""
 
-from rb2.db import Database
+from rb2.db import ModuleHandle, Schema
 from rb2.ext.record import CONVERSATIONS
 
 from .model import TERMINAL
 from .selection import readable
 
-MODULE = ModuleHandle("evaluations")
+#: The extension id — its database module id and the id its state is published under (ADR 0256).
+EXTENSION_ID = "evaluations"
+MODULE = ModuleHandle(EXTENSION_ID)
 DEFINITIONS = MODULE.table("definitions", key=("id",), replicate=False)
 RUNS = MODULE.table("runs", key=("id",), replicate=False)
 RESULTS = MODULE.table("results", key=("tenant", "conversation_id", "run_id"), replicate=False)

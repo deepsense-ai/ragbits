@@ -1,4 +1,4 @@
-"""The reference Slack app manifest in the how-to (``docs/how-to/channels/slack-app-manifest.yaml``)
+"""The reference Slack app manifest in the how-to (``docs.old/how-to/channels/slack-app-manifest.yaml``)
 is what ``rb2.slack.app_manifest()`` generates for the default app — the drift check: a change to
 the generated manifest (an event subscribed, a scope, the agent view) fails here until the copy a
 project without the console starts from says the same."""
@@ -11,7 +11,7 @@ import yaml
 from rb2.slack.account_link import DEFAULT_USER_SCOPES
 from rb2.slack.manifest import DEFAULT_APP_NAME, app_manifest
 
-REFERENCE = Path(__file__).resolve().parents[1] / "docs" / "how-to" / "channels" / "slack-app-manifest.yaml"
+REFERENCE = Path(__file__).resolve().parents[1] / "docs.old" / "how-to" / "channels" / "slack-app-manifest.yaml"
 BASE = "https://ragbits.example.com/travel"
 
 

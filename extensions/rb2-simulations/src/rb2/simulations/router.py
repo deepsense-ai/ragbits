@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from rb2.serve.launcher import launcher_only
+from rb2.ext.http import launcher_only
 
 from .model import BODY_MAX, RunRequest
 from .service import SimulationError, SimulationService

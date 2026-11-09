@@ -414,7 +414,7 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     store.create_share(tenant, "configured", "bob", "alice", Permission.READ)
     assert policy.permission(db_conn, reader, "configured", is_owner=False) == Permission.READ
     assert policy.blob_is_visible(db_conn, reader, ref)
-    listed = await configured.hooks.augment_conversation_list(reader, db_conn, {"conversations": []})
+    listed = await configured.conversation_reads.augment_conversation_list(reader, db_conn, {"conversations": []})
     assert listed["conversations"][0]["permission"] == "read"
     default = rb2.shares.extension()
     assert default.config() == {

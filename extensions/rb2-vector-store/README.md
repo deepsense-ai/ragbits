@@ -16,25 +16,35 @@ conversations. Deleting a conversation does not delete an index. The default con
 The extension borrows the backend and database; the application owns external client startup,
 shutdown and erasure. Installing the package alone does not expose its routes.
 
-Application code can use the same interface, available during the host lifespan as
-`fastapi_app.state.vector_store`:
+Application code can use the same interface. The store is the extension's **state**, available
+during the host lifespan: in a route, take it as `store: VectorStore = ExtensionState("vector_store")`
+(from `rb2.ext.http`); elsewhere, read `runtime.extension_state("vector_store")` off the agent
+runtime. `fastapi_app.state.vector_store` still holds the same object for one release, and is
+deprecated in favour of those two.
 
 ```python
-from rb2.vector_store import IndexSpec, SearchQuery, VectorRecord
+from fastapi import Depends
+from rb2.ext.http import ExtensionState, get_principal
+from rb2.vector_store import IndexSpec, SearchQuery, VectorRecord, VectorStore
 
-store = fastapi_app.state.vector_store
-# For end-user actions, tenant must come from the authenticated principal.
-tenant = principal.tenant_key
-await store.create_index(tenant, IndexSpec(id="knowledge", dimensions=3))
-await store.upsert(
-    tenant,
-    "knowledge",
-    [
-        VectorRecord(id="guide", vector=[1, 0, 0], text="Getting started", metadata={"kind": "guide"}),
-    ],
-)
-page = await store.browse(tenant, "knowledge", limit=50)
-hits = await store.search(tenant, "knowledge", SearchQuery(vector=[0.9, 0.1, 0], metadata={"kind": "guide"}))
+
+@router.post("/knowledge/search")
+async def search_knowledge(
+    store: VectorStore = ExtensionState("vector_store"),
+    principal=Depends(get_principal),
+):
+    # For end-user actions, tenant must come from the authenticated principal.
+    tenant = principal.tenant_key
+    await store.create_index(tenant, IndexSpec(id="knowledge", dimensions=3))
+    await store.upsert(
+        tenant,
+        "knowledge",
+        [
+            VectorRecord(id="guide", vector=[1, 0, 0], text="Getting started", metadata={"kind": "guide"}),
+        ],
+    )
+    page = await store.browse(tenant, "knowledge", limit=50)
+    return await store.search(tenant, "knowledge", SearchQuery(vector=[0.9, 0.1, 0], metadata={"kind": "guide"}))
 ```
 
 `VectorStore` is the protocol for external adapters: list/create/delete indexes, atomically upsert
@@ -85,7 +95,7 @@ app.use(vector_store(embedding_strategy=MyEmbeddings()))
 # Also works with store=my_external_backend.
 
 # During the host lifespan, using the authenticated principal's tenant:
-store = fastapi_app.state.vector_store
+store = runtime.extension_state("vector_store")  # or ExtensionState("vector_store") in a route
 await store.upsert_text(tenant, "knowledge", [TextRecord(id="guide", text="Getting started")])
 hits = await store.search_text(tenant, "knowledge", TextSearchQuery(text="How do I start?"))
 ```

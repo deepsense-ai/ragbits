@@ -14,6 +14,10 @@ dependencies = [
     "cryptography>=42",
 ]
 
+# Discovered as a channel (ADR 0259): available once installed, served once an app adds it.
+[project.entry-points."rb2.channels"]
+slack = "rb2.slack:slack"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

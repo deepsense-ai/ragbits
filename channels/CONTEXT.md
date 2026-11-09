@@ -17,6 +17,13 @@ never vouches for a principal. None is on by default: an application adds its ch
 channel is allowed and serves the welcome screen.
 _Avoid_: endpoint, transport (bare), adapter (how an agent runs), frontend
 
+**Installed channel**:
+A channel whose distribution declares it under the `rb2.channels` entry-point group — available,
+not served: `add_channel("<id>")` adds it as its factory builds it from the environment
+(ADR 0259). `web` ships with ragbits and is declared the same way. A channel is never declared under
+`rb2.extensions`, whose rule is that installed is on.
+_Avoid_: enabled channel (only an added channel serves), registered channel
+
 **Channel handler**:
 An agent function that serves only the turns one channel admits — `app.agent(name=..., channel=id,
 handler=...)`, added to an agent already registered, whose first registration serves every other

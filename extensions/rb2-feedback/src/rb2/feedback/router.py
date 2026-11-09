@@ -1,11 +1,12 @@
 """The ``/api/feedback`` routes, moved verbatim from the core server when feedback became an
 extension. Identity comes from the ``Principal`` dependency; the database is the app's one
-embedded :class:`rb2.db.Database` (``app.state.db``)."""
+embedded :class:`rb2.db.Database` (``database(request)``)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from rb2.serve.identity import Principal, get_principal
+from rb2.ext import Principal
+from rb2.ext.http import database, get_principal
 
 from . import FeedbackRequest, notify_sinks
 from .store import FeedbackStore
@@ -20,7 +21,7 @@ async def api_feedback(body: FeedbackRequest, request: Request, principal: Princ
     the message and leaves any note the user already wrote alone — see ``FeedbackRequest``.
 
     404 when the conversation isn't this tenant's, or isn't this caller's — and only then."""
-    recorded = await FeedbackStore(request.app.state.db).aupsert_feedback(
+    recorded = await FeedbackStore(database(request)).aupsert_feedback(
         principal.tenant_key,
         body.conversation_id,
         body.message_id,
@@ -54,7 +55,7 @@ async def api_clear_feedback(
     conversation — is a 204, not a 404 or 403; the caller's intent (``no rating on this message``)
     is satisfied either way, and a non-owner's request must not even reveal whether a rating
     exists."""
-    await FeedbackStore(request.app.state.db).adelete_feedback(
+    await FeedbackStore(database(request)).adelete_feedback(
         principal.tenant_key,
         conversation_id,
         message_id,

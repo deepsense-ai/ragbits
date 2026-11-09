@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
-from rb2.core.identity import Principal
+from rb2.ext import Principal
 
 logger = logging.getLogger("serve")
 

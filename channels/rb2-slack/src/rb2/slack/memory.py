@@ -5,7 +5,8 @@ default) it stores nothing after the turn and emits ``memory.proposed`` instead,
 no memory panel to undo a write in. The renderer reads that event off the turn's stream, the channel
 keeps the candidates under an opaque token (``slack/pending``) and asks the asker alone —
 *Remember this* / *No thanks* — and an accepted proposal is stored through
-``MemoryExtension.accept_proposal``, validated against the corpus as it stands then. A channel without
+``Memory.accept_proposal`` (the memory extension's state), validated against the corpus as it
+stands then. A channel without
 rb2-memory never sees the event, and on one whose policy stores directly the ``memory.saved``
 events become a notice instead.
 
@@ -19,7 +20,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rb2.core.runtime import AgentRuntime
+from rb2.ext.channel import AgentRuntime
 
 from .store import EXTENSION_ID, Pending
 
@@ -35,7 +36,8 @@ SAVED_EVENT = "memory.saved"
 async def accept(runtime: AgentRuntime, pending: Pending) -> list[str] | None:
     """Store the memories ``pending`` proposed; what landed, by content — or ``None`` when memory is
     not there to store them (uninstalled, off, switched off by its flag)."""
-    extension: Any = runtime.extensions.get(MEMORY_EXTENSION)
+    # The feature object is the memory extension's state (ADR 0256): present only while it runs, on.
+    extension: Any = _memory_feature(runtime)
     accept_proposal = getattr(extension, "accept_proposal", None)
     if not callable(accept_proposal) or not getattr(extension, "enabled", False):
         return None
@@ -53,3 +55,12 @@ async def accept(runtime: AgentRuntime, pending: Pending) -> list[str] | None:
 
 
 __all__ = ["PROPOSED_EVENT", "SAVED_EVENT", "accept"]
+
+
+def _memory_feature(runtime: Any) -> Any:
+    """The memory feature object: the extension's state while the server runs (ADR 0256), else the
+    configured object the extension was produced from (ADR 0257)."""
+    state = runtime.extension_state(MEMORY_EXTENSION)
+    if state is not None:
+        return state
+    return getattr(runtime.extensions.get(MEMORY_EXTENSION), "source", None)

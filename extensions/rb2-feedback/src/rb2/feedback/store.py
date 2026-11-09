@@ -15,9 +15,7 @@ without it an erase of that conversation leaves the rating's queued envelope in 
 
 from __future__ import annotations
 
-from rb2.core.store import owned_by
-from rb2.history.retention import Erased
-from rb2.history.tables import CONVERSATIONS, now_utc
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 from rb2.ext.record import CONVERSATIONS, Erased, now_utc, owned_by
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
@@ -63,6 +61,16 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
         view.put(FEEDBACK, key, row)
         scrubbed.append({"table": FEEDBACK.name, "key": list(key), "value": row})
     return Erased(counts={FEEDBACK.name: len(scrubbed)}, survivors=scrubbed)
+
+
+def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
+    """The extension's ``on_tenant_erase`` hook: every rating of one tenant, deleted outright.
+
+    Not the scrub :func:`erase_conversation` does. A rating survives the conversation it rated so
+    the *tenant's* operator keeps stable thumbs rates (ADR 0064); a tenant erase removes that
+    operator's tenant, gravestones and all, so there is no aggregate left for a scrubbed row to
+    count towards and nothing for it to point at. The table is led by tenant — one prefix sweep."""
+    return {FEEDBACK.name: view.delete_prefix(FEEDBACK, tenant_id)}
 
 
 class FeedbackStore:

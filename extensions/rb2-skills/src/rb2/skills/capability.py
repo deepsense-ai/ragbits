@@ -21,11 +21,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from rb2.adapters.pi.connected_tools import EXTENSION_PATH
-from rb2.core.files import FileStorage
-from rb2.core.scopes import scopes_of
-from rb2.core.tool_declaration import ToolDeclaration, declare_tool
-from rb2.core.tools import ToolDescriptor, annotate_tool, bind, describe_tools
+from rb2.ext import Capability, ContextBlock
+from rb2.ext.files import FileStorage
+from rb2.ext.identity import scopes_of
+from rb2.ext.tools import ToolDeclaration, ToolDescriptor, annotate_tool, bind, declare_tool, describe_tools
 
 from .catalog import ResolvedSkill, SkillCatalog
 from .invocation import parse_slash, render_invocation, render_user_invocation
@@ -33,8 +32,8 @@ from .loader import SkillSet
 from .service import SkillService
 
 if TYPE_CHECKING:
-    from rb2.core.adapter import TurnContext
-    from rb2.serve.tool_console import DeclaredToolCatalog
+    from rb2.db import Database
+    from rb2.ext import TurnContext
     from rb2.ext.tools import DeclaredToolCatalog
 
 logger = logging.getLogger("serve")
@@ -209,7 +208,7 @@ class SkillsCapability:
         ``rb2.declare_tool`` under the model-facing names, so the console refuses bad arguments
         before a call. Imported here, not at the top, so the turn path never loads the HTTP layer.
         """
-        from rb2.serve.tool_console import DeclaredToolCatalog
+        from rb2.ext.tools import DeclaredToolCatalog
 
         declarations = [
             declare_tool(getattr(SkillTools, tool.method_name), name=tool.name, description=tool.description)

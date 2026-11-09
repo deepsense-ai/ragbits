@@ -32,7 +32,7 @@ from ag_ui.core import (
     InputContentDataSource,
     VideoInputContent,
 )
-from rb2.core.artifacts import UploadLimits
+from rb2.ext.files import UploadLimits
 
 from .client import DownloadTooLarge, SlackClient
 from .events import SlackFile

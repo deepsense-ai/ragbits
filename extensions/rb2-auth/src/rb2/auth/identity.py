@@ -31,22 +31,20 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from rb2.core.identity import (
+from rb2.ext import Principal
+from rb2.ext.http import LauncherIdentityProvider, database
+from rb2.ext.identity import (
     ORIGIN_AUTOMATIC,
     ORIGIN_MANUAL,
     ORIGIN_UNKNOWN,
-    AccountRecord,
-    LocationCreated,
-    ServiceAccount,
-)
-from rb2.serve.identity import (
     Absent,
+    AccountRecord,
     IdentityOutcome,
-    LauncherIdentityProvider,
     LinkRefused,
-    Principal,
+    LocationCreated,
     Rejected,
     Resolved,
+    ServiceAccount,
 )
 
 from .config import embed_signing_secret
@@ -64,6 +62,7 @@ from .session_store import (
     new_account_id,
     session_store,
 )
+from .state import auth_state
 from .tables import AUTH, IDENTITIES, USERS, now_utc
 
 if TYPE_CHECKING:
@@ -82,7 +81,7 @@ LAUNCHER_USER_SCOPE = "application-user"
 async def _with_project_access(request: Request, principal: Principal) -> IdentityOutcome:
     """The request-shaped entry to :func:`_project_access` — the only thing it takes off the request
     is the app's database. Both HTTP providers end here; the request-free path ends in the body."""
-    return await _project_access(AuthSessionStore(request.app.state.db), principal)
+    return await _project_access(AuthSessionStore(database(request)), principal)
 
 
 async def _project_access(
@@ -211,7 +210,8 @@ class LauncherSessionProvider:
             if principal.user_id != assertion.user_id:
                 return Rejected("Launcher application account mismatch")
         else:
-            if getattr(request.app.state, "auth_requires_hook", False):
+            state = auth_state(request)
+            if state is not None and state.requires_hook:
                 return Rejected("This application requires its launcher login hook")
             outcome = await _with_project_access(request, assertion)
             if not isinstance(outcome, Resolved):
@@ -236,7 +236,7 @@ async def _session_principal(request: Request, session_id: str) -> IdentityOutco
     only in how they decided to write it.
     """
     try:
-        session = await session_store(request.app).get_session(session_id)
+        session = await session_store(request).get_session(session_id)
     except Exception:
         # Reported as unavailable rather than as a bad session, which is what the OAuth2
         # backend's `validate_session` used to fold this into. A storage blip is not a reason

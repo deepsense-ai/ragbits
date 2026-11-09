@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from rb2.core.events import new_id
+from rb2.db import Context, Database, ModuleHandle, Schema, WriteView
 from rb2.ext.channel import new_id
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the

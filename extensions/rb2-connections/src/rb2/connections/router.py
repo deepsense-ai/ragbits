@@ -47,12 +47,13 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from rb2.config import allowed_origins, base_url, validate_return_to
-from rb2.core.scopes import held_scopes
-from rb2.serve.identity import Principal, get_principal, no_auth_installed
+from rb2.ext import Principal
+from rb2.ext.config import allowed_origins, base_url, validate_return_to
+from rb2.ext.http import database, extension_state, get_principal
+from rb2.ext.identity import held_scopes, no_auth_installed
 
 from .base import BundleConnectable, Connectable, ConnectionSpec, Disconnectable, GrantRefused
-from .store import STATE_SHAPE, ConnectionGrantStore, GrantRevoked, PendingAuthorization
+from .store import EXTENSION_ID, STATE_SHAPE, ConnectionGrantStore, GrantRevoked, PendingAuthorization
 from .tools import authorized_for
 
 logger = logging.getLogger(__name__)
@@ -88,8 +89,14 @@ router = APIRouter(
 )
 
 
+def _state(request: Request) -> Any:
+    """The connections catalog — this extension's state (ADR 0256); ``None`` before it starts."""
+    return extension_state(request, EXTENSION_ID, required=False)
+
+
 def _catalog(request: Request) -> dict[str, ConnectionSpec]:
-    return getattr(request.app.state, "connections", None) or {}
+    state = _state(request)
+    return state.connections() if state is not None else {}
 
 
 def _connection_or_404(request: Request, connection_id: str) -> ConnectionSpec:
@@ -202,7 +209,7 @@ async def read_popup_result(request: Request, response: Response, result_id: str
     response.headers.update(_CALLBACK_HEADERS)
     if result_id == UNVERIFIED_RESULT:
         return PopupResultResponse(ok=False, connection_id=None, reason=_EXPIRED_LINK, origin=None, return_to=None)
-    result = await ConnectionGrantStore(request.app.state.db).read_popup_result(result_id)
+    result = await ConnectionGrantStore(database(request)).read_popup_result(result_id)
     if result is None:
         raise HTTPException(
             status_code=404,
@@ -245,7 +252,7 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
     """
     catalog = _catalog(request)
     # Refresh-only: a status read may rotate a token, never write back one revoked meanwhile (ADR 0202).
-    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key, refresh_only=True)
+    store = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key, refresh_only=True)
     # Raised, not gathered: an unidentified caller is a 401 for the whole request, not a per-
     # connection degradation — and it must not be swallowed by the per-connection guard below.
     scope_keys = {spec.id: _scope_key(spec, principal) for spec in catalog.values()}
@@ -343,9 +350,9 @@ async def authorize_connection(
     scope_key = _scope_key(spec, principal)
     # Fenced on the generation read before the provider's URL is built (ADR 0202): a Disconnect landing
     # while this authorize runs refuses the state instead of minting it at the new generation.
-    reader = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    reader = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key)
     fence = {(scope_key, connection_id): await reader.generation(scope_key, connection_id)}
-    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key, fence=fence)
+    store = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key, fence=fence)
     try:
         authorize_url, state = await spec.resolver.begin_authorize(
             scope_key=scope_key, connection_id=connection_id, store=store
@@ -380,7 +387,7 @@ async def authorize_all_connections(
     have. The state row records the whole set, so the callback knows which grants to write.
     """
     catalog = _catalog(request)
-    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    store = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key)
     connected = await list_connections(request, principal)
     pending_ids = {status.id for status in connected.connections if not status.connected}
     held = await held_scopes(request.app, principal)
@@ -394,7 +401,7 @@ async def authorize_all_connections(
     leader = next(iter(resolvers.values()))
     # Fenced like a single Connect: a Disconnect of any member during this authorize refuses the state.
     fence = {(scope_key, id_): await store.generation(scope_key, id_) for id_ in members}
-    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key, fence=fence)
+    store = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key, fence=fence)
     try:
         authorize_url, state = await leader.begin_bundle_authorize(members=resolvers, scope_key=scope_key, store=store)
     except Exception as exc:
@@ -459,7 +466,7 @@ async def _callback(request: Request, *, code: str | None, state: str | None, er
         # Tenant-less on purpose for the state read: this route has no principal, and the state row
         # is what says which tenant the round trip belongs to. The store that writes the grant is
         # rebuilt from it below, so the write can name its scope (ADR 0033).
-        consumed = await ConnectionGrantStore(request.app.state.db).consume_oauth_state(state)
+        consumed = await ConnectionGrantStore(database(request)).consume_oauth_state(state)
         if consumed is None:
             # Single-use and short-lived: already consumed, or the consent screen took longer than
             # the state's TTL. Both are retryable, and saying so is the whole point of the message.
@@ -470,7 +477,7 @@ async def _callback(request: Request, *, code: str | None, state: str | None, er
         return_to = consumed.return_to
         # Fenced on the generation the state was minted at (ADR 0202): a Disconnect, or an operator
         # unbinding a place, since then means this consent is not kept, whatever the provider says.
-        store = ConnectionGrantStore(request.app.state.db, tenant_id=consumed.tenant_id, fence=consumed.fence())
+        store = ConnectionGrantStore(database(request), tenant_id=consumed.tenant_id, fence=consumed.fence())
 
         if not scope_key:
             # Defence in depth on the one route that *writes* a grant. `_scope_key` refuses an
@@ -616,7 +623,7 @@ async def disconnect_connection(
     if not isinstance(spec.resolver, Connectable):
         raise HTTPException(status_code=404, detail=f"Connection {connection_id!r} has nothing to disconnect")
     scope_key = _scope_key(spec, principal)
-    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    store = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key)
     deleted = await store.delete_grant(scope_key, connection_id)
     if isinstance(spec.resolver, Disconnectable):
         try:
@@ -688,7 +695,8 @@ def _result_page(request: Request) -> str | None:
     under a path prefix), where the app's pages, its assets and the person's session are not
     served. ``BASE_URL`` is where they are, and where the opener lives.
     """
-    page = getattr(request.app.state, "connections_result_page", None)
+    state = _state(request)
+    page = state.result_page if state is not None else None
     return f"{base_url().rstrip('/')}{page}" if page else None
 
 
@@ -705,7 +713,7 @@ async def _popup_result(
     outcome kept under a one-time id so no reason text reaches a URL; else on the plain page."""
     if page := _result_page(request):
         try:
-            result_id = await ConnectionGrantStore(request.app.state.db).save_popup_result(
+            result_id = await ConnectionGrantStore(database(request)).save_popup_result(
                 ok=ok, connection_id=connection_id, reason=reason, origin=origin, return_to=return_to
             )
         except Exception:

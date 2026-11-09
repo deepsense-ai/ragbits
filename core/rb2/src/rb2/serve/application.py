@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import copy
 import re
+import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,7 +44,7 @@ from rb2.core.after_reply import AfterReplyProducer
 from rb2.core.artifacts import UploadLimits
 from rb2.core.config import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from rb2.core.extension import Extension, RestPlacement
+from rb2.core.extension import Extension, ExtensionSource, RestPlacement, as_extension, load_channel
 from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
 from rb2.core.subagents import SubagentDeclaration, SubagentDriver, declare_subagent
@@ -99,7 +100,7 @@ class InDebug:
 
 
 #: One entry of the list :meth:`RagbitsApp.configure` takes.
-FeatureEntry = Extension | Disabled | FeatureFlagged | InDebug
+FeatureEntry = Extension | ExtensionSource | Disabled | FeatureFlagged | InDebug
 
 
 def disabled(extension_id: str) -> Disabled:
@@ -107,7 +108,7 @@ def disabled(extension_id: str) -> Disabled:
     return Disabled(extension_id)
 
 
-def behind_feature_flag(extension: Extension, *, default: bool = True) -> FeatureFlagged:
+def behind_feature_flag(extension: Extension | ExtensionSource, *, default: bool = True) -> FeatureFlagged:
     """Use ``extension`` from a ``configure`` list behind a feature flag an operator can switch from
     the launcher console at runtime (ADR 0166); ``default`` is its state until someone does.
 
@@ -116,8 +117,10 @@ def behind_feature_flag(extension: Extension, *, default: bool = True) -> Featur
     ``configure`` and lifespan keep running. An extension contributing ``identity``, ``access``,
     ``scope_source`` or a channel cannot be flagged — ``configure`` refuses it.
     """
-    if not isinstance(extension, Extension):
-        raise TypeError(f"behind_feature_flag() takes a serve Extension, got {type(extension).__name__}")
+    try:
+        extension = as_extension(extension)
+    except TypeError:
+        raise TypeError(f"behind_feature_flag() takes a serve Extension, got {type(extension).__name__}") from None
     return FeatureFlagged(extension, default)
 
 
@@ -364,7 +367,7 @@ class RagbitsApp:
 
     # --- channels (ADR 0168) -----------------------------------------------------------------
 
-    def add_channel(self, channel: WebChannel | Extension) -> RagbitsApp:
+    def add_channel(self, channel: WebChannel | Extension | str) -> RagbitsApp:
         """Serve one more way for a user to reach the agents: a **channel** (ADR 0034, ADR 0168).
 
         ``channel`` is the web channel's configuration (:class:`rb2.web.WebChannel` — the host
@@ -381,11 +384,18 @@ class RagbitsApp:
                 .add_channel(chat_bot_channel(token=token))
             )
 
+        ``channel`` may also be an installed channel's id (ADR 0259): ``add_channel("slack")`` adds
+        that channel as its ``rb2.channels`` entry point builds it, configured from the
+        environment.
+
         One channel per id: adding a second under an id already added is refused — configure the
         first through :meth:`channel` instead. A :class:`WebChannel` stays live after it is added:
         a setter called on it later is what the server serves.
         """
         from rb2.web import WebChannel
+
+        if isinstance(channel, str):
+            channel = load_channel(channel)
 
         if isinstance(channel, WebChannel):
             extension = channel.extension()
@@ -572,21 +582,18 @@ class RagbitsApp:
 
     # --- serve extensions --------------------------------------------------------------------
 
-    def use(self, extension: Extension) -> RagbitsApp:
-        """Register (or override) a serve extension explicitly.
+    def use(self, extension: Extension | ExtensionSource) -> RagbitsApp:
+        """Register (or override) one configured extension — the primitive :meth:`configure` is
+        built on; an application states its features with :meth:`configure` (ADR 0258).
 
-        Zero-config features turn on simply by being installed (``rb2.extensions`` entry-point
-        discovery at :meth:`fastapi` build time) — this is for the parameterized ones: a feature
-        package exports a config helper returning an :class:`~rb2.core.extension.Extension`,
-        which the app hands over generically::
-
-            from rb2.feedback import feedback
-            app.use(feedback(categories=[...]))
-
-        A ``use()``-provided extension beats the entry-point default with the same id.
+        ``extension`` is an :class:`~rb2.core.extension.Extension` or an
+        :class:`~rb2.core.extension.ExtensionSource` (a catalog such as ``connections()``), whose
+        extension is produced here. It beats the entry-point default with the same id.
         """
-        if not isinstance(extension, Extension):
-            raise TypeError(f"use() takes a serve Extension, got {type(extension).__name__}")
+        try:
+            extension = as_extension(extension)
+        except TypeError:
+            raise TypeError(f"use() takes a serve Extension, got {type(extension).__name__}") from None
         self._extension_overrides[extension.id] = extension
         # An extension with a channel part is a channel of this app (ADR 0168): `channel(id)`
         # reads back what will be served, whichever of `use` and `add_channel` installed it.
@@ -597,7 +604,9 @@ class RagbitsApp:
         return self
 
     def declare(self, extension_id: str, **options: Any) -> RagbitsApp:
-        """Supply options to an extension that consumes ``declaration()`` in ``configure``.
+        """**Deprecated** (ADR 0258): a feature's options are its typed factory's keywords, handed
+        over in :meth:`configure`. Supply options to an extension that consumes ``declaration()``
+        in ``configure``.
 
         This records application configuration; it does not itself enable a feature, remove its
         routes, or apply the options. The extension owns those decisions. Extensions may instead
@@ -608,6 +617,12 @@ class RagbitsApp:
         A declaration for an extension that is not installed, or that this app disabled, fails
         the build naming it: a main file that declares a feature means to configure it.
         """
+        warnings.warn(
+            f"app.declare({extension_id!r}, ...) is deprecated — configure the feature with its typed "
+            f"factory in app.configure([...]) instead (ADR 0258)",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if not _EXTENSION_ID.fullmatch(extension_id):
             raise ValueError(f"invalid extension id {extension_id!r}: expected [a-z][a-z0-9_]*")
         self._declarations[extension_id] = copy.deepcopy(options)

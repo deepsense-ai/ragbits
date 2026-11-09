@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from rb2.history.config import load_env
+from rb2.ext.config import load_env
 
 
 def otel_enabled() -> bool:

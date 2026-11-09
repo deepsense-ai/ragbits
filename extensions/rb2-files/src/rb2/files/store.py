@@ -22,8 +22,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
-from rb2.core.files import FileRef
-from rb2.history.tables import now_utc, to_us
+from rb2.db import Context, Database, KeyColumn, ModuleHandle, ReadView, Schema, WriteView, pack_key
+from rb2.ext.record import now_utc, to_us
 from rb2.ext.record import CONVERSATIONS, now_utc, to_us
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the

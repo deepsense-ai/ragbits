@@ -5,7 +5,7 @@
 The application composes the generic feature with its own registrations and storage adapters —
 this is the whole integration::
 
-    app.use(workflows(*registrations(), configs=..., history=...))
+    app.configure([workflows(*registrations(), configs=..., history=...)])
 
 The in-memory adapters keep the example self-contained; they forget everything on restart and are
 per process, so a real deployment passes adapters over its own database. The routes are
@@ -33,7 +33,7 @@ from ops import registrations  # noqa: E402
 
 def build() -> rb2.RagbitsApp:
     app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Workflow ops"))
-    app.use(workflows(*registrations(), configs=MemoryConfigStore(), history=MemoryRunHistory()))
+    app.configure([workflows(*registrations(), configs=MemoryConfigStore(), history=MemoryRunHistory())])
     return app
 
 

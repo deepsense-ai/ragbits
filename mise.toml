@@ -113,7 +113,7 @@ description = "Rebuild the rb2-db native extension into the venv after Rust chan
 run = "uv sync --reinstall-package rb2-db"
 
 [tasks."ragbits:wheelhouse"]
-description = "Build the ragbits, rb2-auth (and its issuer distributions), rb2-db, rb2-analytics, rb2-connections and rb2-slack wheels into target/wheelhouse (native rb2-db: linux/amd64 — build on x86_64 Linux/Debian for an image-compatible wheel)"
+description = "Build the ragbits, rb2-auth (and its issuer distributions), rb2-db, rb2-analytics, rb2-annotations, rb2-connections and rb2-slack wheels into target/wheelhouse (native rb2-db: linux/amd64 — build on x86_64 Linux/Debian for an image-compatible wheel)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -128,6 +128,7 @@ uv build --wheel --package rb2-db --out-dir "$wheels"
 # Configured annotation dimensions (ADR 0078) are read by the extension in this wheel; without it
 # an operator can save dimensions in the console that no instance will ever run.
 uv build --wheel --package rb2-analytics --out-dir "$wheels"
+uv build --wheel --package rb2-annotations --out-dir "$wheels"
 # The Slack channel (ADR 0175) and the connections extension its account link is built on; a
 # submitted project that adds the channel lists rb2-slack in its requirements.
 uv build --wheel --package rb2-connections --out-dir "$wheels"
@@ -174,11 +175,7 @@ RAGBITS_E2E_AGENT_IMAGE=ragbits-reference-agent:e2e uv run pytest tests/e2e -q
 
 [tasks."docs:check"]
 description = "Check the docs tree: relative markdown links, ADR NNNN mentions, no leftover noboard references"
-run = "python3 bin/check_docs_refs.py"
-
-[tasks.docs]
-description = "Serve the stakeholder site (the six hand-written pages in docs/)"
-run = "python -m http.server 8200 --directory docs"
+run = "python3 bin/check_docs_refs.py && python3 bin/extension_matrix.py --check"
 
 [tasks."docs:build"]
 description = "Build the generated documentation site into site/ (mkdocs, strict: a warning fails)"

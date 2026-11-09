@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["rb2", "rb2-db", "fastapi>=0.115", "pydantic>=2.7"]
 
+[project.entry-points."rb2.extensions"]
+vector_store = "rb2.vector_store:extension"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

@@ -1,7 +1,7 @@
 """The simulation service: accepting runs, playing them in the background, and ending them once.
 
 The router is a thin HTTP face over :class:`SimulationService`; an application may also hold the
-service (``app.state.simulations``) and call :meth:`SimulationService.submit` itself.
+service (the extension's state, ADR 0256) and call :meth:`SimulationService.submit` itself.
 
 Execution model:
 

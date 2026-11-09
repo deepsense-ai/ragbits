@@ -42,7 +42,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from rb2.config import base_url
 from rb2.core.artifacts import UploadLimits
 from rb2.core.channel import Channel, ChannelDescription, ChannelEndpoint, ChannelFact, ChannelLink
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server
 from rb2.core.registration import CONNECTIONS_FEATURE_KEY
 from rb2.core.runtime import AgentRuntime
 from rb2.serve.identity import sign_in_description
@@ -248,7 +248,7 @@ class WebChannel:
         """This channel as the extension ``web`` — what :meth:`RagbitsApp.add_channel` installs, and
         what a bare ``build_fastapi_app`` caller passes. Built over this object, so a setter called
         after it is added still takes effect."""
-        return Extension(id=WEB_CHANNEL_ID, configure=self.configure, channel=self.channel())
+        return Extension(WEB_CHANNEL_ID, server=Server(configure=self.configure), channel=self.channel())
 
     # --- the channel part ------------------------------------------------------------------------
 

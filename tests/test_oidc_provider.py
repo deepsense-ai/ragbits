@@ -558,7 +558,7 @@ def test_an_oidc_only_server_has_no_auth_config_and_still_declares_its_roles(_oi
     not Google's."""
     app = _oidc_app(db_conn)
     with TestClient(app) as client:
-        assert app.state.auth_config is None
+        assert app.state.extension_states["auth"].config is None
         assert client.get("/api/config").json()["authentication"]["roles"] == ["admin", "reviewer"]
 
 

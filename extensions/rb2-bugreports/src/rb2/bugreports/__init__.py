@@ -26,9 +26,8 @@ from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from rb2.core.extension import Extension
-from rb2.history.config import load_env
-from rb2.web.surface import WebSurface
+from rb2.ext import WEB_CHANNEL_ID, Data, Erasure, Extension, Server, ServerContext, WebSurface
+from rb2.ext.config import load_env
 
 from .deliveries import GitHubIssue, IssueDraft, IssueDrafter, ReviewerShare, SlackMessage, TokenProvider
 from .delivery import (
@@ -48,6 +47,7 @@ from .store import (
     BugReportStore,
     BugReportThrottled,
     erase_conversation,
+    erase_tenant,
     excerpt_dependents,
 )
 from .transcript import DEFAULT_MAX_TRANSCRIPT_CHARS, DEFAULT_MAX_TURNS, TurnSelection
@@ -251,26 +251,31 @@ def bugreports(
         return payload
 
     @asynccontextmanager
-    async def _lifespan(fastapi_app: Any):
+    async def _lifespan(ctx: ServerContext):
         # A delivery that needs the database says so with a ``bind(db)`` (``ReviewerShare``): the
         # app configured it in `main`, before any database existed, so the binding is ours to do.
         for delivery in options.deliveries:
             bind = getattr(delivery, "bind", None)
             if callable(bind):
-                bind(fastapi_app.state.db)
+                bind(ctx.db)
         yield
 
     return Extension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        on_erase=erase_conversation,
-        dependents=excerpt_dependents,
-        reserved_sdks=(EXCERPT_SDK,),
-        hooks=ReportsSectionHooks(delete_hint=excerpt_delete_hint, searchable=bool(reports_searchable)),
-        routers=[bugreports_router(options)],
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=_config,
-        lifespan=_lifespan,
+        EXTENSION_ID,
+        data=Data(
+            schema=SCHEMA,
+            erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant, dependents=excerpt_dependents),
+            reserved_sdks=(EXCERPT_SDK,),
+        ),
+        server=Server(
+            routers=[bugreports_router(options)],
+            config=_config,
+            lifespan=_lifespan,
+            conversation_reads=ReportsSectionHooks(
+                delete_hint=excerpt_delete_hint, searchable=bool(reports_searchable)
+            ),
+        ),
+        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
 
 

@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.serve.launcher import launcher_only
+from rb2.ext.http import launcher_only
 
 from .catalog import WorkflowCatalog, WorkflowError
 

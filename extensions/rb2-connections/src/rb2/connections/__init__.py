@@ -51,20 +51,27 @@ import asyncio
 import logging
 import re
 import warnings
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from rb2.core.capability import Capability
-from rb2.core.extension import Extension
-from rb2.core.registration import user_context_from
-from rb2.core.scopes import valid_scope_id
-from rb2.web.surface import WebSurface
+from rb2.ext import (
+    WEB_CHANNEL_ID,
+    Capability,
+    Data,
+    Erasure,
+    Extension,
+    Server,
+    ServerContext,
+    Turn,
+    WebSurface,
+)
+from rb2.ext.identity import valid_scope_id
+from rb2.ext.tools import user_context_from
 
 if TYPE_CHECKING:
-    from rb2.core.adapter import TurnContext
+    from rb2.db import Database
     from rb2.ext import TurnContext
 
 from . import service_accounts
@@ -136,26 +143,29 @@ class _ConnectionsCapability:
         return Capability(tools=[spec for connected in resolved for spec in connected.specs])
 
 
-@dataclass
-class ConnectionsExtension(Extension):
-    """The connections extension *and* the app's connection catalog, one object.
-
-    Being the catalog is what lets :attr:`capability` resolve the turn's tools from it — the tool
-    builder only ever calls :meth:`connections` and :meth:`connection_tool_classes` on it.
+class Connections:
+    """The app's connection catalog — an :class:`~rb2.ext.ExtensionSource` (ADR 0257): the app
+    declares on it, hands it to ``app.configure([...])``, and the extension it produces resolves
+    each turn's tools from it. The tool builder only ever calls :meth:`connections` and
+    :meth:`connection_tool_classes`; the extension's state is this object, so a route or a channel
+    reaches the catalog as ``ExtensionState("connections")`` / ``runtime.extension_state(...)``.
     """
 
-    _specs: dict[str, ConnectionSpec] = field(default_factory=dict)
-    _tool_classes: dict[str, type] = field(default_factory=dict)
-    #: The app's embedded database, captured by the extension lifespan (``app.state.db``) — what
-    #: :func:`resolve_connected_tools` reads through :meth:`database` on the turn path, where no
-    #: request object is in scope.
-    _db: Any = None
-    #: The app's own page for the consent popup (ADR 0224): the callback sends the popup there with
-    #: a one-time result id, and the connecting step opens it first. ``None`` keeps the plain page.
-    result_page: str | None = None
-    #: The Connections workspace entry and its panel (ADR 0248). Off, the app offers the list
-    #: itself and answers ``requestOpen('connections.panel')``; the connection card stays.
-    workspace_entry: bool = True
+    def __init__(self, *, result_page: str | None = None, workspace_entry: bool = True) -> None:
+        self._specs: dict[str, ConnectionSpec] = {}
+        self._tool_classes: dict[str, type] = {}
+        #: The app's embedded database, captured by the extension lifespan — what
+        #: :func:`resolve_connected_tools` reads through :meth:`database` on the turn path, where no
+        #: request object is in scope.
+        self._db: Any = None
+        #: The app's own page for the consent popup (ADR 0224): the callback sends the popup there
+        #: with a one-time result id, and the connecting step opens it first. ``None`` keeps the
+        #: plain page.
+        self.result_page = result_page
+        #: The Connections workspace entry and its panel (ADR 0248). Off, the app offers the list
+        #: itself and answers ``requestOpen('connections.panel')``; the connection card stays.
+        self.workspace_entry = workspace_entry
+        self._extension: Extension | None = None
 
     # --- the app-author surface (was RagbitsApp.add_connection / connection_tools) -------------
 
@@ -171,7 +181,7 @@ class ConnectionsExtension(Extension):
         required_role: str | None = None,
         prompt_to_connect: bool = True,
         shared_credentials: Mapping[str, SharedCredential] | None = None,
-    ) -> ConnectionsExtension:
+    ) -> Connections:
         """Declare an optional capability a signed-in user (or their tenant) can opt into later
         from the widget.
 
@@ -319,7 +329,7 @@ class ConnectionsExtension(Extension):
         ``rb2.permissions.register(app, scopes=...)``.
         """
         warnings.warn(
-            "ConnectionsExtension.required_roles() is deprecated — use scopes() with "
+            "Connections.required_roles() is deprecated — use scopes() with "
             "rb2.permissions.register(app, scopes=...) (ADR 0143).",
             DeprecationWarning,
             stacklevel=2,
@@ -400,12 +410,35 @@ class ConnectionsExtension(Extension):
         how the tool builder reaches the grant store from a turn (no request in scope there)."""
         if self._db is None:
             raise RuntimeError(
-                "the connections catalog has no database yet — it is captured from app.state.db "
+                "the connections catalog has no database yet — it is captured from the server's database "
                 "when the app lifespan starts; app.use(connections()) it into a running app"
             )
         return self._db
 
     # --- extension wiring --------------------------------------------------------------------
+
+    def as_extension(self) -> Extension:
+        """The extension this catalog produces — built once; its parts read the catalog live, so a
+        connection added after ``configure`` is still served."""
+        if self._extension is None:
+            from .router import router
+
+            self._extension = Extension(
+                EXTENSION_ID,
+                data=Data(schema=SCHEMA, erasure=Erasure(tenant=erase_tenant)),
+                turn=Turn(capability=_ConnectionsCapability(self)),
+                server=Server(
+                    routers=[router], config=self._config, configure=self._configure, lifespan=self._lifespan
+                ),
+                surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
+            )
+        return self._extension
+
+    def __getattr__(self, name: str) -> Any:
+        # Reading a part (``conns.lifespan``, ``conns.routers``) falls through to the extension.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.as_extension(), name)
 
     def _configure(self, app: Any) -> None:
         """Boot-time validation (was ``RagbitsApp.fastapi()``): a broken tool class or resolver
@@ -463,20 +496,18 @@ class ConnectionsExtension(Extension):
         }
 
     @asynccontextmanager
-    async def _lifespan(self, app: Any):
-        # The catalog the routes and /api/config read; the database handle the turn-path tool
-        # builder reads back off this object; the sweep keeps abandoned authorize flows from
-        # accumulating expired CSRF state rows.
-        app.state.connections = dict(self._specs)
-        app.state.connections_result_page = self.result_page
-        self._db = app.state.db
+    async def _lifespan(self, ctx: ServerContext) -> AsyncIterator[Connections]:
+        # The catalog itself is the extension's state — what the routes and a channel read; the
+        # database handle the turn-path tool builder reads back off this object; the sweep keeps
+        # abandoned authorize flows from accumulating expired CSRF state rows.
+        self._db = ctx.db
 
         async def sweep() -> None:
             # The first sweep runs immediately, not an interval in: a server that restarts more
             # often than the interval would otherwise never sweep at all.
             while True:
                 try:
-                    await sweep_expired_states(app.state.db)
+                    await sweep_expired_states(ctx.db)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
@@ -485,7 +516,7 @@ class ConnectionsExtension(Extension):
 
         task = asyncio.create_task(sweep())
         try:
-            yield
+            yield self
         finally:
             task.cancel()
             try:
@@ -494,8 +525,8 @@ class ConnectionsExtension(Extension):
                 pass
 
 
-def connections(*, result_page: str | None = None, workspace_entry: bool = True) -> ConnectionsExtension:
-    """The connections extension with an empty catalog — declare on it, then ``app.use(...)`` it.
+def connections(*, result_page: str | None = None, workspace_entry: bool = True) -> Connections:
+    """An empty connection catalog — declare on it, then hand it to ``app.configure([...])``.
 
     ``result_page`` is a path on this server, such as ``"/connections/result"``, where the app
     renders the consent popup itself (ADR 0224). It must be a plain path: the popup is sent there
@@ -506,22 +537,11 @@ def connections(*, result_page: str | None = None, workspace_entry: bool = True)
     connection card stays (ADR 0248).
     """
     _check_result_page(result_page)
-    ext = ConnectionsExtension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        on_tenant_erase=erase_tenant,
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        result_page=result_page,
-        workspace_entry=bool(workspace_entry),
-    )
-    from .router import router
+    return Connections(result_page=result_page, workspace_entry=bool(workspace_entry))
 
-    ext.routers = [router]
-    ext.capability = _ConnectionsCapability(ext)
-    ext.config = ext._config
-    ext.configure = ext._configure
-    ext.lifespan = ext._lifespan
-    return ext
+
+#: The name the catalog had while it subclassed ``Extension`` (before ADR 0257).
+ConnectionsExtension = Connections
 
 
 def _check_result_page(path: str | None) -> None:
@@ -531,9 +551,9 @@ def _check_result_page(path: str | None) -> None:
         raise ValueError(f"result_page must be a plain path on this server, such as '/connections/result': {path!r}")
 
 
-def extension() -> Extension:
+def extension() -> Connections:
     """The zero-config entry point: installed with no declared connections, the routes exist and
-    answer with an empty catalog, and ``app.use(connections())`` overrides this by id."""
+    answer with an empty catalog; a configured ``connections()`` overrides this by id."""
     return connections()
 
 
@@ -546,6 +566,7 @@ __all__ = [
     "ConnectionGrant",
     "ConnectionGrantStore",
     "ConnectionSpec",
+    "Connections",
     "ConnectionsExtension",
     "CredentialResolver",
     "Disconnectable",

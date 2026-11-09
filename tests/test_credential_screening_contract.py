@@ -377,7 +377,7 @@ def test_no_adapter_package_carries_its_own_screening_logic():
     per-adapter logic. Four adapters that each redact are four chances to diverge — and the file
     that forgets is the one nobody notices."""
     offenders = []
-    for adapter_dir in sorted((REPO_ROOT / "extensions").glob("rb2-adapters-*")):
+    for adapter_dir in sorted((REPO_ROOT / "adapters").glob("rb2-adapters-*")):
         for source in adapter_dir.rglob("*.py"):
             text = source.read_text(encoding="utf-8")
             if "rb2.core.redaction" in text or "redact_value(" in text or "redact_text(" in text:

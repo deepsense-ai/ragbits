@@ -30,14 +30,13 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from rb2.core.extension import Extension
-from rb2.history.config import load_env
-from rb2.web.surface import WebSurface
+from rb2.ext import WEB_CHANNEL_ID, Data, Erasure, Extension, Server, ServerContext, Turn, WebSurface
+from rb2.ext.config import load_env
 
 from .cipher import FernetMemoryCipher, MemoryCipher, MemoryCipherError, NoMemoryCipher
 from .hooks import (
@@ -95,20 +94,64 @@ KEY_ENV = "RAGBITS_MEMORY_KEY"
 ENABLED_ENV = "RAGBITS_MEMORY_ENABLED"
 
 
-@dataclass
-class MemoryExtension(Extension):
-    """The memory extension, carrying the cipher and policy its routes and hooks share.
+class Memory:
+    """The memory feature's live object: the cipher and policy its routes, hooks and channels
+    share, and the extension's state (ADR 0256) — what a route reaches as
+    ``ExtensionState("memory")`` and a channel as ``runtime.extension_state("memory")``.
 
-    The service is built lazily from whichever database a hook or a route is handed, because the
-    extension object exists before the server opens its database (and the runtime snapshots
-    ``hooks`` and ``capability`` when it is constructed, so they must exist then too). ``cipher``
-    is ``None`` while the feature is off — the one fact every part checks.
+    The service is built lazily from whichever database a hook or a route is handed, because this
+    object exists before the server opens its database. ``cipher`` is ``None`` while the feature is
+    off — the one fact every part checks.
     """
 
-    cipher: MemoryCipher | None = None
-    policy: MemoryPolicy = field(default_factory=MemoryPolicy)
-    consent: MemoryConsent = field(default_factory=MemoryConsent)
-    _service: MemoryService | None = field(default=None, repr=False)
+    def __init__(
+        self,
+        *,
+        cipher: MemoryCipher | None = None,
+        policy: MemoryPolicy | None = None,
+        consent: MemoryConsent | None = None,
+    ) -> None:
+        self.cipher = cipher
+        self.policy = policy or MemoryPolicy()
+        self.consent = consent or MemoryConsent()
+        self._service: MemoryService | None = None
+        self._extension: Extension | None = None
+
+    def as_extension(self) -> Extension:
+        """The extension this feature produces — built once (ADR 0257)."""
+        if self._extension is None:
+            from .router import router
+
+            feature = self
+
+            @asynccontextmanager
+            async def lifespan(ctx: ServerContext) -> AsyncIterator[Memory | None]:
+                # Off, the feature has no state: its routes 404 and a channel finds nothing to call.
+                yield feature if feature.enabled else None
+
+            def configure(app: Any) -> None:
+                if not feature.enabled:
+                    logger.info(
+                        "[memory] installed but off: no cipher configured (set %s or configure memory(cipher=...))",
+                        KEY_ENV,
+                    )
+
+            self._extension = Extension(
+                EXTENSION_ID,
+                data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
+                turn=Turn(hooks=MemoryHooks(feature), capability=MemoryCapability()) if feature.enabled else Turn(),
+                server=Server(
+                    routers=[router], lifespan=lifespan, config=lambda: _config(feature), configure=configure
+                ),
+                surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
+            )
+        return self._extension
+
+    def __getattr__(self, name: str) -> Any:
+        # Reading a part (``.hooks``, ``.routers``) falls through to the extension.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.as_extension(), name)
 
     @property
     def enabled(self) -> bool:
@@ -175,48 +218,26 @@ class MemoryExtension(Extension):
         return await self.service_for(db).store.adelete(tenant_id, user_id, memory_id)
 
 
-def _config(ext: MemoryExtension) -> dict:
-    if not ext.enabled:
+def _config(feature: Memory) -> dict:
+    if not feature.enabled:
         return {}
     return {
         "enabled": True,
-        "max_content_chars": ext.policy.max_content_chars,
+        "max_content_chars": feature.policy.max_content_chars,
         "types": [t.value for t in MemoryType],
         "panel_types": [t.value for t in PANEL_TYPES],
         "type_lifetimes": {t.value: None if ttl is None else ttl.days for t, ttl in MEMORY_TTL.items()},
-        "inactive_after_days": ext.policy.inactive_after_days,
-        "consent": {"default": ext.consent.default.value, "allowed": [mode.value for mode in ext.consent.allowed]},
-        "proposal_ttl_days": ext.policy.proposal_ttl_days,
+        "inactive_after_days": feature.policy.inactive_after_days,
+        "consent": {
+            "default": feature.consent.default.value,
+            "allowed": [mode.value for mode in feature.consent.allowed],
+        },
+        "proposal_ttl_days": feature.policy.proposal_ttl_days,
     }
 
 
-def _build(
-    *, cipher: MemoryCipher | None, policy: MemoryPolicy | None, consent: MemoryConsent | None = None
-) -> MemoryExtension:
-    from .router import router
-
-    ext = MemoryExtension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        on_erase=erase_conversation,
-        on_tenant_erase=erase_tenant,
-        routers=[router],
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        cipher=cipher,
-        policy=policy or MemoryPolicy(),
-        consent=consent or MemoryConsent(),
-    )
-    ext.config = lambda: _config(ext)
-    ext.configure = lambda app: _configure(ext)
-    if cipher is not None:
-        ext.hooks = MemoryHooks(ext)
-        ext.capability = MemoryCapability()
-    return ext
-
-
-def _configure(ext: MemoryExtension) -> None:
-    if not ext.enabled:
-        logger.info("[memory] installed but off: no cipher configured (set %s or app.use(memory(cipher=...)))", KEY_ENV)
+def _build(*, cipher: MemoryCipher | None, policy: MemoryPolicy | None, consent: MemoryConsent | None = None) -> Memory:
+    return Memory(cipher=cipher, policy=policy, consent=consent)
 
 
 def memory(
@@ -225,8 +246,8 @@ def memory(
     policy: MemoryPolicy | None = None,
     consent_default: ConsentMode = ConsentMode.AUTO,
     consent_allowed: Sequence[ConsentMode] | None = None,
-) -> MemoryExtension:
-    """The app's declaration: ``app.use(memory(cipher=..., policy=...))``.
+) -> Memory:
+    """The app's configuration: ``app.configure([memory(cipher=..., policy=...)])``.
 
     The cipher is required by signature and checked by type: an application cannot enable
     memory and forget encryption, which is the guarantee the old startup assertion gave.
@@ -245,7 +266,7 @@ def memory(
     return _build(cipher=cipher, policy=policy, consent=MemoryConsent(default=consent_default, allowed=allowed))
 
 
-def extension() -> MemoryExtension:
+def extension() -> Memory:
     """The zero-config entry point: on with ``RAGBITS_MEMORY_KEY``, off without one, and a boot
     error for ``RAGBITS_MEMORY_ENABLED`` set with no key."""
     load_env()
@@ -259,6 +280,10 @@ def extension() -> MemoryExtension:
             "Configure the key or unset the flag."
         )
     return _build(cipher=None, policy=None)
+
+
+#: The name the feature object had while it subclassed ``Extension`` (before ADR 0257).
+MemoryExtension = Memory
 
 
 __all__ = [
@@ -283,6 +308,7 @@ __all__ = [
     "MemoryCipherError",
     "MemoryConsent",
     "MemoryEntry",
+    "Memory",
     "MemoryExtension",
     "MemoryExtractor",
     "MemoryHooks",

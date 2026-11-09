@@ -116,11 +116,13 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     # be answered and be read as (ADR 0143), so the invitation link's shared guest reaches none of it.
     slack_conns = conns if conns is not None else connections()
     if conns is None:
-        app.use(slack_conns)
+        app.configure([slack_conns])
     declare_slack_link(
         slack_conns, client_id=SLACK["SLACK_CLIENT_ID"] or "", client_secret=SLACK["SLACK_CLIENT_SECRET"] or ""
     )
-    rb2.permissions.register(app, scopes=[*slack_conns.scopes()], role_names=[SLACK_SERVICE_ACCOUNT_ROLE])
+    app.configure(
+        [rb2.permissions.permissions(scopes=[*slack_conns.scopes()], role_names=[SLACK_SERVICE_ACCOUNT_ROLE])]
+    )
 
 
 def _print_invitation_link() -> None:

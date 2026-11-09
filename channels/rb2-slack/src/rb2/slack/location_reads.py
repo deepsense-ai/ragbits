@@ -24,9 +24,9 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from rb2.core.channel import ChannelActionRefused, LocationPage
-from rb2.core.principal import SERVICE_ACCOUNT, Principal
-from rb2.core.runtime import AgentRuntime
+from rb2.ext import Principal
+from rb2.ext.channel import AgentRuntime, ChannelActionRefused, LocationPage
+from rb2.ext.identity import SERVICE_ACCOUNT
 
 from .admin import _location_id, service_account_principal
 from .config import SlackSettings
@@ -127,7 +127,7 @@ def _speaker(turn: dict) -> str | None:
 
 
 def _memory(runtime: AgentRuntime) -> Any | None:
-    extension = runtime.extensions.get(MEMORY_EXTENSION)
+    extension = _memory_feature(runtime)
     if not callable(getattr(extension, "account_entries", None)) or not getattr(extension, "enabled", False):
         return None
     return extension
@@ -170,3 +170,12 @@ async def forget_memory(
 
 
 __all__ = ["conversations", "forget_memory", "memory"]
+
+
+def _memory_feature(runtime: Any) -> Any:
+    """The memory feature object: the extension's state while the server runs (ADR 0256), else the
+    configured object the extension was produced from (ADR 0257)."""
+    state = runtime.extension_state(MEMORY_EXTENSION)
+    if state is not None:
+        return state
+    return getattr(runtime.extensions.get(MEMORY_EXTENSION), "source", None)

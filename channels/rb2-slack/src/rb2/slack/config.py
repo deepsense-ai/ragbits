@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from rb2.config import base_url
+from rb2.ext.config import base_url
 
 from .chunks import TASK_DISPLAY_MODES, TaskDisplayMode
 from .tokens import TokenProvider, as_provider

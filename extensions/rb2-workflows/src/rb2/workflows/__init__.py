@@ -18,13 +18,12 @@ See ``docs/how-to/console/expose_workflows.md``.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from rb2.core.console_permissions import ConsolePermission
-from rb2.core.extension import Extension
+from rb2.ext import Console, ConsolePermission, Extension, Server, ServerContext, inert
 
 from .catalog import CONTRACT, TIMESERIES_RANGES, WorkflowCatalog, WorkflowError
 from .model import (
@@ -60,29 +59,46 @@ def workflows(
 
     Registrations are validated here, at build: a duplicate id, a malformed id, a schema that is
     not a pydantic model or an executor of neither shape fails the app before it serves.
-    The built :class:`WorkflowCatalog` is reachable as ``app.state.workflows`` for the
-    application's own triggers.
+    The built :class:`WorkflowCatalog` is the extension's state (ADR 0256): the application's
+    own triggers reach it with ``ExtensionState("workflows")`` in a route or
+    ``runtime.extension_state("workflows")``.
     """
     catalog = WorkflowCatalog(registrations, configs=configs, history=history, clock=clock, source=source)
 
     @asynccontextmanager
-    async def _lifespan(fastapi_app: Any):
-        fastapi_app.state.workflows = catalog
-        yield
+    async def _lifespan(ctx: ServerContext) -> AsyncIterator[WorkflowCatalog]:
+        # Deprecated alias, kept for one release: application code that still reads
+        # `app.state.workflows` should move to `ExtensionState("workflows")` /
+        # `runtime.extension_state("workflows")` — the state this lifespan yields (ADR 0256).
+        if ctx.app is not None:
+            ctx.app.state.workflows = catalog
+        try:
+            yield catalog
+        finally:
+            if ctx.app is not None and getattr(ctx.app.state, "workflows", None) is catalog:
+                del ctx.app.state.workflows
 
     return Extension(
-        id=EXTENSION_ID,
-        console_permissions=(
-            ConsolePermission("admin:workflows:read", "Read workflows"),
-            ConsolePermission("admin:workflows:manage", "Configure workflows"),
-            ConsolePermission("admin:workflows:run", "Run workflows"),
+        EXTENSION_ID,
+        server=Server(routers=[workflows_router(catalog)], lifespan=_lifespan),
+        console=Console(
+            permissions=(
+                ConsolePermission("admin:workflows:read", "Read workflows"),
+                ConsolePermission("admin:workflows:manage", "Configure workflows"),
+                ConsolePermission("admin:workflows:run", "Run workflows"),
+            )
         ),
-        routers=[workflows_router(catalog)],
-        lifespan=_lifespan,
     )
 
 
+def extension() -> Extension:
+    """The entry point: installed, ``workflows`` is inert until the application configures it with
+    ``workflows(...)`` (ADR 0104) — it serves nothing without that configuration."""
+    return inert(EXTENSION_ID)
+
+
 __all__ = [
+    "extension",
     "CONTRACT",
     "EXTENSION_ID",
     "SCOPE_MANAGE",

@@ -50,7 +50,9 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from rb2.core.channel import (
+from rb2.ext import Data, Erasure, Extension, Principal, Server
+from rb2.ext.channel import (
+    AgentRuntime,
     Channel,
     ChannelAction,
     ChannelActionRefused,
@@ -62,11 +64,8 @@ from rb2.core.channel import (
     LocationPage,
     LocationReads,
 )
-from rb2.core.config import max_request_bytes
-from rb2.core.extension import Extension
-from rb2.core.identity import Resolved
-from rb2.core.principal import Principal
-from rb2.core.runtime import AgentRuntime
+from rb2.ext.config import max_request_bytes
+from rb2.ext.identity import Resolved
 from starlette.background import BackgroundTask
 
 from . import location_reads
@@ -311,12 +310,10 @@ class SlackChannel:
         """The channel as the extension ``add_channel`` installs: its part, its tables, and the erase
         hooks that keep a Slack thread from outliving its conversation."""
         return Extension(
-            id=EXTENSION_ID,
-            schema=SCHEMA,
-            on_erase=erase_conversation,
-            on_tenant_erase=erase_tenant,
+            EXTENSION_ID,
+            data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
+            server=Server(configure=self.configure),
             channel=self.channel(),
-            configure=self.configure,
         )
 
     def configure(self, ragbits_app: Any) -> None:

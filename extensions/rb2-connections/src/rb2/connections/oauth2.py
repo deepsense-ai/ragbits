@@ -22,7 +22,7 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
-from rb2.config import base_url
+from rb2.ext.config import base_url
 
 from .base import BundleConnectable, ConnectionGrant, GrantRefused
 from .config import google_client_id, google_client_secret

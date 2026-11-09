@@ -20,11 +20,10 @@ from typing import Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
-from rb2.config import default_tenant
-from rb2.core.identity import Rejected, Resolved
-from rb2.core.principal import Principal
-from rb2.core.scopes import apply_account_authority
-from rb2.serve.launcher import launcher_only
+from rb2.db import Database
+from rb2.ext import Principal
+from rb2.ext.config import default_tenant
+from rb2.ext.http import database, launcher_only
 from rb2.ext.identity import Rejected, Resolved, apply_account_authority
 
 from .backends import new_session
@@ -196,8 +195,8 @@ def launcher_login_router(
     async def link(request: Request, identity: VerifiedLink) -> dict:
         if not identity.email_verified or identity.developer is not None:
             raise HTTPException(status_code=403, detail="A verified sign-in provider is required")
-        provider = registry_of(request.app).by_name(identity.provider)
-        store = session_store(request.app)
+        provider = registry_of(request).by_name(identity.provider)
+        store = session_store(request)
         session = await store.get_session(identity.session_id)
         if session is None:
             raise HTTPException(status_code=401, detail="Sign in again before linking an account")
@@ -208,15 +207,15 @@ def launcher_login_router(
         access = await apply_account_authority(
             getattr(request.app.state, "scope_source", None),
             Resolved(principal),
-            request.app.state.db,
+            database(request),
         )
         if isinstance(access, Rejected):
             raise HTTPException(status_code=access.status_code, detail=access.detail)
         try:
             if isinstance(provider, LinkProvider):
-                user = await provider.prepare_link(request.app.state.db, identity.claims())
+                user = await provider.prepare_link(database(request), identity.claims())
             elif provider is None and admit_launcher_identity:
-                user = user_model_of(request.app)(
+                user = user_model_of(request)(
                     user_id=session.user.user_id,
                     subject=identity.subject,
                     username=identity.email,
@@ -249,7 +248,7 @@ def launcher_login_router(
         # an address nobody vouched for reaches no application account (ADR 0069).
         if not identity.email_verified:
             raise HTTPException(status_code=403, detail="This application admits verified addresses only")
-        provider = registry_of(request.app).by_name(identity.provider)
+        provider = registry_of(request).by_name(identity.provider)
         default_identity = (provider is None and admit_launcher_identity) or isinstance(
             provider, PasswordSignInProvider
         )
@@ -263,7 +262,7 @@ def launcher_login_router(
         try:
             if identity.previous_subject is not None:
                 try:
-                    await session_store(request.app).rekey_identity(
+                    await session_store(request).rekey_identity(
                         provider=identity.provider,
                         previous_subject=identity.previous_subject,
                         subject=identity.subject,
@@ -272,7 +271,7 @@ def launcher_login_router(
                 except IdentityLinkRefused as exc:
                     raise HTTPException(status_code=409, detail=str(exc)) from exc
             if default_identity:
-                store = session_store(request.app)
+                store = session_store(request)
                 try:
                     account = await store.upsert_user(
                         email=identity.email,
@@ -292,7 +291,7 @@ def launcher_login_router(
                 _, disabled = await store.get_user_access(account.user_id)
                 if disabled:
                     raise HTTPException(status_code=403, detail="User access is disabled")
-                user = user_model_of(request.app)(
+                user = user_model_of(request)(
                     user_id=account.user_id,
                     username=identity.email,
                     email=identity.email,
@@ -303,7 +302,7 @@ def launcher_login_router(
                 await store.create_session(session)
                 outcome = SignInCompleted(user=user, session_id=session.session_id)
             else:
-                outcome = await provider.sign_in_with_claims(request.app.state.db, identity.claims())
+                outcome = await provider.sign_in_with_claims(database(request), identity.claims())
         except SignInUnavailableError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         match outcome:
@@ -327,9 +326,9 @@ def launcher_login_router(
             "account_id": account_id(user) if account_id is not None else user.user_id,
         }
         try:
-            await session_store(request.app).bind_application_account(user.user_id, profile["account_id"])
+            await session_store(request).bind_application_account(user.user_id, profile["account_id"])
             if isinstance(provider, DeveloperSignInProvider):
-                await provider.apply_record(request.app, user, identity.claims())
+                await provider.apply_record(request, user, identity.claims())
             if console_role is not None:
                 role = console_role(user)
                 if role is not None:
@@ -352,7 +351,7 @@ def launcher_login_router(
         # The application's part failed after the session was written. A sign-in is all or nothing:
         # the launcher hears a failure, so no row may linger in `auth/sessions` for a session nobody
         # was told about.
-        await AuthSessionStore(request.app.state.db).delete_session(session_id)
+        await AuthSessionStore(database(request)).delete_session(session_id)
         logger.warning("Took back session '%s': the application's login callback failed", session_id)
 
     return hook

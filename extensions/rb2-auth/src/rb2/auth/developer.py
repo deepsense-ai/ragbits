@@ -21,9 +21,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from fastapi import Request
 from pydantic import BaseModel, Field
-from rb2.config import base_url, base_url_is_local
-from rb2.core.scopes import grant_user_scopes
+from rb2.db import Database
+from rb2.ext.config import base_url, base_url_is_local
+from rb2.ext.http import database
 from rb2.ext.identity import grant_user_scopes
 
 from .launcher_provider import LauncherSignInProvider
@@ -123,15 +125,17 @@ class DeveloperSignInProvider(LauncherSignInProvider[TUser]):
             return SignInFailed("refused", "Developer sign-in is served on localhost only", status_code=403)
         return await super().sign_in_with_claims(db, claims)
 
-    async def apply_record(self, app: Any, user: User, claims: dict[str, Any]) -> None:
+    async def apply_record(self, request: Request, user: User, claims: dict[str, Any]) -> None:
         """Make the record true for the account ``user`` resolved to: its roles in the access
         directory, its scopes as direct grants. Raises :class:`~rb2.auth.types.SignInRefused`
         when the scopes cannot be recorded, so the hook takes the session back."""
         record = DeveloperRecord.of(claims)
-        await AuthSessionStore(app.state.db).update_user_access(user.user_id, roles=record.roles, disabled=False)
+        await AuthSessionStore(database(request)).update_user_access(user.user_id, roles=record.roles, disabled=False)
         tenant = str(user.metadata.get("tenant_key") or user.user_id)
         try:
-            granted = await grant_user_scopes(app, tenant_key=tenant, user_id=user.user_id, scopes=record.scopes)
+            granted = await grant_user_scopes(
+                request.app, tenant_key=tenant, user_id=user.user_id, scopes=record.scopes
+            )
         except ValueError as exc:
             raise SignInRefused(f"The picked scopes cannot be granted: {exc}") from exc
         if record.scopes and not granted:

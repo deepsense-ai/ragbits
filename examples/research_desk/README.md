@@ -1,6 +1,6 @@
 # Research desk
 
-One orchestrator delegating to **sub-agents** written in two SDKs ([ADR 0244](../../docs/adr/0244-a-sub-agent-is-a-declared-agent-whose-run-streams-nested-in-the-turn.md)).
+One orchestrator delegating to **sub-agents** written in two SDKs ([ADR 0244](../../docs.old/adr/0244-a-sub-agent-is-a-declared-agent-whose-run-streams-nested-in-the-turn.md)).
 
 | Agent | SDK | Takes | Returns |
 | --- | --- | --- | --- |

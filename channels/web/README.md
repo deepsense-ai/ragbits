@@ -2,7 +2,7 @@
 
 An AG-UI-native React frontend: the UI renders protocol events directly — there is no
 `ChatResponse` mapping layer. A conversation is a pure fold over an event log (see
-[ADR 0003](../../docs/adr/0003-the-browser-is-a-pure-fold-of-the-event-log.md)).
+[ADR 0003](../../docs.old/adr/0003-the-browser-is-a-pure-fold-of-the-event-log.md)).
 
 ## Layout
 
@@ -42,7 +42,7 @@ npm run smoke         # a throwaway project outside the repo imports the built o
 
 Every package and every extension web surface ships a `dist/` — ESM with source maps, a `.d.ts`
 per module, and (for `@ragbits/agui-react`) the stylesheets — and its `package.json` `main`,
-`types` and `exports` point there ([ADR 0099](../../docs/adr/0099-packages-and-web-surfaces-ship-a-library-build.md)).
+`types` and `exports` point there ([ADR 0099](../../docs.old/adr/0099-packages-and-web-surfaces-ship-a-library-build.md)).
 
 ```bash
 npm run build:lib                         # all seven: packages first, then the web surfaces

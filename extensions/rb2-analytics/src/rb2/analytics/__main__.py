@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
-    from rb2.history.tables import CORE_SCHEMA
+    from rb2.db import apply_schemas
     from rb2.ext.record import CORE_SCHEMA
 
     # No explicit close: the handle has no `close()` — redb releases the file lock when the object is

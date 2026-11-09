@@ -31,7 +31,7 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, LLM_CALLS, TURNS
+from rb2.db import Database, pack_key, prefix_range
 from rb2.db.analytics import dumps, raw_rows, scan_pages
 from rb2.ext.record import AGUI_EVENTS, CONVERSATIONS, LLM_CALLS, TURNS
 

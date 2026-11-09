@@ -13,7 +13,7 @@ The ``/api/console/permissions`` routes are launcher-only (:func:`rb2.serve.laun
 they answer a token the launcher signed for this instance with the ``permissions-read`` or
 ``permissions-manage`` scope, and nothing else — not a session, not a bearer. A launcher call
 carries no principal and so no tenant; it names one in ``?tenant=``, checked against the tenants
-the application declared (``register(app, tenants=...)``), and administers that one. The console
+the application declared (``permissions(tenants=...)``), and administers that one. The console
 never reaches these routes directly: the launcher gates them on its own ``project_scopes.read`` /
 ``project_scopes.manage`` permissions and relays. Both routers run the same bodies, so what the
 console shows is what a signed-in administrator would see.
@@ -29,13 +29,19 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.core.identity import AccountRecord, ServiceAccounts, account_inventory, linked_identities
-from rb2.core.principal import PERSON, SERVICE_ACCOUNT
-from rb2.core.scopes import AccountAccess
-from rb2.serve.identity import Principal, get_principal
-from rb2.serve.launcher import launcher_only
+from rb2.ext import Principal
+from rb2.ext.http import database, get_principal, launcher_only
+from rb2.ext.identity import (
+    PERSON,
+    SERVICE_ACCOUNT,
+    AccountAccess,
+    AccountRecord,
+    ServiceAccounts,
+    account_inventory,
+    linked_identities,
+)
 
-from .evaluate import PermissionEvaluator, explain_in, permissions_of, require_scope
+from .evaluate import PermissionEvaluator, explain_in, permissions_of_request, require_scope
 from .store import (
     ADMIN_SCOPE,
     KEEP,
@@ -84,7 +90,7 @@ class NewScope(BaseModel):
 class RoleMappingOut(BaseModel):
     role: str
     scopes: list[str]
-    #: Code declares a default for this role (``register(app, roles=...)`` or the admin role).
+    #: Code declares a default for this role (``permissions(roles=...)`` or the admin role).
     declared: bool
     #: A stored row replaces the declared default; deleting it restores the default.
     stored: bool
@@ -149,7 +155,7 @@ async def api_my_permissions(request: Request, principal: Principal = Depends(ge
     """What *this* caller holds — the roles the identity seam resolved and the scopes they come to.
     Any signed-in caller may ask; it is what the panel reads to decide whether to offer itself, and
     what an application UI reads to hide an affordance the server would refuse anyway."""
-    scopes = await permissions_of(request.app).scopes_for(principal)
+    scopes = await permissions_of_request(request).scopes_for(principal)
     return {"scopes": sorted(scopes), "roles": sorted(principal.roles), "admin": ADMIN_SCOPE in scopes}
 
 
@@ -163,7 +169,7 @@ async def _list_scopes(evaluator: PermissionEvaluator, tenant: str) -> dict:
 
 async def _list_role_mappings(evaluator: PermissionEvaluator, tenant: str) -> dict:
     """Every mapping in force, plus the role names the console should offer: the declared ones,
-    the mapped ones, and whatever the application listed in ``register(app, role_names=...)``."""
+    the mapped ones, and whatever the application listed in ``permissions(role_names=...)``."""
     mappings = await evaluator.store.arole_scopes(tenant)
     stored = await evaluator.store.astored_roles(tenant)
     declared = evaluator.declared
@@ -241,14 +247,14 @@ async def _set_user_assignment(
 
 @router.get("/scopes")
 async def api_list_scopes(request: Request, principal: Principal = Depends(_admin)) -> dict:
-    return await _list_scopes(permissions_of(request.app), principal.tenant_key)
+    return await _list_scopes(permissions_of_request(request), principal.tenant_key)
 
 
 @router.post("/scopes", status_code=201)
 async def api_add_scope(body: NewScope, request: Request, principal: Principal = Depends(_admin)) -> dict:
     """Add a custom scope to this tenant's catalog. 409 when the id is taken — by a row or by a
     declared scope, which the panel shows alike."""
-    store = permissions_of(request.app).store
+    store = permissions_of_request(request).store
     try:
         scope = await store.aadd_scope(principal.tenant_key, body.id, body.description)
     except PermissionsError as exc:
@@ -266,7 +272,7 @@ async def api_remove_scope(
 ) -> Response:
     """Delete a custom scope and every mapping or assignment that named it, in one transaction.
     A declared scope is code's and answers 409; an id nobody knows answers 404."""
-    store = permissions_of(request.app).store
+    store = permissions_of_request(request).store
     try:
         removed = await store.aremove_scope(principal.tenant_key, scope_id)
     except PermissionsError as exc:
@@ -281,12 +287,12 @@ async def api_remove_scope(
 
 @router.get("/roles")
 async def api_list_role_mappings(request: Request, principal: Principal = Depends(_admin)) -> dict:
-    return await _list_role_mappings(permissions_of(request.app), principal.tenant_key)
+    return await _list_role_mappings(permissions_of_request(request), principal.tenant_key)
 
 
 @router.put("/roles")
 async def api_set_role_mapping(body: RoleMappingIn, request: Request, principal: Principal = Depends(_admin)) -> dict:
-    return await _set_role_mapping(permissions_of(request.app), principal.tenant_key, body, principal)
+    return await _set_role_mapping(permissions_of_request(request), principal.tenant_key, body, principal)
 
 
 @router.delete("/roles", status_code=204, response_class=Response)
@@ -295,7 +301,7 @@ async def api_clear_role_mapping(
     role: str = Query(min_length=1, max_length=ROLE_MAX_CHARS),
     principal: Principal = Depends(_admin),
 ) -> Response:
-    return await _clear_role_mapping(permissions_of(request.app), principal.tenant_key, role, principal)
+    return await _clear_role_mapping(permissions_of_request(request), principal.tenant_key, role, principal)
 
 
 # --- user assignments ---------------------------------------------------------------------------------------
@@ -307,14 +313,14 @@ async def api_list_user_assignments(
     user_id: str | None = Query(default=None, min_length=1, max_length=USER_ID_MAX_CHARS),
     principal: Principal = Depends(_admin),
 ) -> dict:
-    return await _list_user_assignments(permissions_of(request.app), principal.tenant_key, user_id)
+    return await _list_user_assignments(permissions_of_request(request), principal.tenant_key, user_id)
 
 
 @router.put("/users")
 async def api_set_user_assignment(
     body: UserAssignmentIn, request: Request, principal: Principal = Depends(_admin)
 ) -> dict:
-    return await _set_user_assignment(permissions_of(request.app), principal.tenant_key, body, principal)
+    return await _set_user_assignment(permissions_of_request(request), principal.tenant_key, body, principal)
 
 
 # --- the launcher console's face -------------------------------------------------------------------------
@@ -331,7 +337,7 @@ def _console_tenant(request: Request, tenant: str | None) -> str:
     Only a declared tenant (or the deployment default when none is declared) is accepted. The
     launcher is trusted, but a typo would otherwise write rows for a tenant nobody signs in under,
     and the console would show them as if they applied to someone."""
-    known = permissions_of(request.app).declared.console_tenants()
+    known = permissions_of_request(request).declared.console_tenants()
     if tenant is None:
         return known[0]
     if tenant not in known:
@@ -386,7 +392,7 @@ async def _record(request: Request, tenant: str, user_id: str) -> AccountRecord 
 @console_router.get("/tenants", dependencies=[Depends(_console_read)])
 async def console_tenants(request: Request) -> dict:
     """The tenants the console may administer, the default first — what its picker offers."""
-    known = permissions_of(request.app).declared.console_tenants()
+    known = permissions_of_request(request).declared.console_tenants()
     return {"tenants": list(known), "default": known[0]}
 
 
@@ -394,17 +400,17 @@ async def console_tenants(request: Request) -> dict:
 async def console_list_scopes(request: Request, tenant: str | None = _TENANT_QUERY) -> dict:
     """The catalog as the console shows it — read-only there: a declared scope is the
     application's code, and a custom one is added from the chat side's own routes, if at all."""
-    return await _list_scopes(permissions_of(request.app), _console_tenant(request, tenant))
+    return await _list_scopes(permissions_of_request(request), _console_tenant(request, tenant))
 
 
 @console_router.get("/roles", dependencies=[Depends(_console_read)])
 async def console_list_role_mappings(request: Request, tenant: str | None = _TENANT_QUERY) -> dict:
-    return await _list_role_mappings(permissions_of(request.app), _console_tenant(request, tenant))
+    return await _list_role_mappings(permissions_of_request(request), _console_tenant(request, tenant))
 
 
 @console_router.put("/roles", dependencies=[Depends(_console_manage)])
 async def console_set_role_mapping(body: RoleMappingIn, request: Request, tenant: str | None = _TENANT_QUERY) -> dict:
-    return await _set_role_mapping(permissions_of(request.app), _console_tenant(request, tenant), body, None)
+    return await _set_role_mapping(permissions_of_request(request), _console_tenant(request, tenant), body, None)
 
 
 @console_router.delete("/roles", status_code=204, response_class=Response, dependencies=[Depends(_console_manage)])
@@ -413,7 +419,7 @@ async def console_clear_role_mapping(
     role: str = Query(min_length=1, max_length=ROLE_MAX_CHARS),
     tenant: str | None = _TENANT_QUERY,
 ) -> Response:
-    return await _clear_role_mapping(permissions_of(request.app), _console_tenant(request, tenant), role, None)
+    return await _clear_role_mapping(permissions_of_request(request), _console_tenant(request, tenant), role, None)
 
 
 @console_router.get("/users", dependencies=[Depends(_console_read)])
@@ -422,14 +428,14 @@ async def console_list_user_assignments(
     user_id: str | None = Query(default=None, min_length=1, max_length=USER_ID_MAX_CHARS),
     tenant: str | None = _TENANT_QUERY,
 ) -> dict:
-    return await _list_user_assignments(permissions_of(request.app), _console_tenant(request, tenant), user_id)
+    return await _list_user_assignments(permissions_of_request(request), _console_tenant(request, tenant), user_id)
 
 
 @console_router.put("/users", dependencies=[Depends(_console_manage)])
 async def console_set_user_assignment(
     body: UserAssignmentIn, request: Request, tenant: str | None = _TENANT_QUERY
 ) -> dict:
-    return await _set_user_assignment(permissions_of(request.app), _console_tenant(request, tenant), body, None)
+    return await _set_user_assignment(permissions_of_request(request), _console_tenant(request, tenant), body, None)
 
 
 @console_router.get("/accounts", dependencies=[Depends(_console_read)])
@@ -437,7 +443,7 @@ async def console_list_accounts(request: Request, tenant: str | None = _TENANT_Q
     """Every account of a tenant with what is recorded for it: the one read behind the console's
     Users and Service accounts lists. ``inventory`` false means the identity contributor keeps no
     inventory, and the launcher falls back to the project's plain directory."""
-    evaluator = permissions_of(request.app)
+    evaluator = permissions_of_request(request)
     resolved = _console_tenant(request, tenant)
     records = await _inventory(request, resolved)
     known = await evaluator.store.aknown_roles(resolved)
@@ -478,7 +484,7 @@ async def console_account_effective(
 ) -> dict:
     """What one account holds in this project and why, by the evaluator's own rule — never rebuilt
     by the console. Held to a disabled or expired row, like the account itself."""
-    evaluator = permissions_of(request.app)
+    evaluator = permissions_of_request(request)
     resolved = _console_tenant(request, tenant)
     record = await _record(request, resolved, user_id)
     if record is None and linked:
@@ -493,7 +499,7 @@ async def console_account_effective(
         kind=record.kind,
     )
     declared = evaluator.declared
-    explained = await request.app.state.db.aread(lambda view: explain_in(view, declared, principal))
+    explained = await database(request).aread(lambda view: explain_in(view, declared, principal))
     held = await evaluator.scopes_for(principal)
     return {
         "user_id": record.user_id,
@@ -510,7 +516,7 @@ async def console_set_account(body: AccountAccessIn, request: Request, tenant: s
     """The console's one write to an account. A person's goes to ``account_access``; a service
     account's roles and disabled bit stay its identity contributor's (ADR 0220), so its write goes
     there. Which it is comes from the inventory's ``kind`` and nowhere else."""
-    evaluator = permissions_of(request.app)
+    evaluator = permissions_of_request(request)
     resolved = _console_tenant(request, tenant)
     inventory = account_inventory(request.app)
     record = await _record(request, resolved, body.user_id) if inventory is not None else None
@@ -561,5 +567,5 @@ async def console_forget_account(
     tenant: str | None = _TENANT_QUERY,
 ) -> Response:
     """Forget what is recorded about an account removed from the directory (ADR 0147). Idempotent."""
-    await permissions_of(request.app).store.aforget_account(_console_tenant(request, tenant), user_id)
+    await permissions_of_request(request).store.aforget_account(_console_tenant(request, tenant), user_id)
     return Response(status_code=204)

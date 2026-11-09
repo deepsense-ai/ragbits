@@ -45,6 +45,10 @@ jobs:
       - name: Docs references (links, ADR mentions)
         run: python3 bin/check_docs_refs.py
 
+      # The extension parts table is generated from the source (ADR 0257); a stale one fails.
+      - name: Extension parts table
+        run: python3 bin/extension_matrix.py --check
+
       # Same command as `mise run docs:build`: a warning (broken link, page missing from the nav,
       # unresolved API cross-reference) fails the build.
       - name: Docs site (strict build)
@@ -88,11 +92,12 @@ jobs:
           --cov=extensions/rb2-auth-slack/src
           --cov=extensions/rb2-auth-github/src
           --cov=extensions/rb2-otel/src
-          --cov=extensions/rb2-adapters-claude/src
-          --cov=extensions/rb2-adapters-openai/src
-          --cov=extensions/rb2-adapters-pydantic/src
-          --cov=extensions/rb2-adapters-pi/src
+          --cov=adapters/rb2-adapters-claude/src
+          --cov=adapters/rb2-adapters-openai/src
+          --cov=adapters/rb2-adapters-pydantic/src
+          --cov=adapters/rb2-adapters-pi/src
           --cov=extensions/rb2-analytics/src
+          --cov=extensions/rb2-annotations/src
           --cov=extensions/rb2-bugreports/src
           --cov=extensions/rb2-connections/src
           --cov=extensions/rb2-feedback/src

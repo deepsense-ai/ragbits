@@ -18,8 +18,7 @@ import secrets
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from rb2.history.retention import DependentConversation
-from rb2.history.tables import now_utc
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
 from .model import MAX_BRIEF, MAX_FINDINGS, MAX_TITLE, MAX_WORKSTREAMS, STATUSES, WorkstreamDraft, workstream

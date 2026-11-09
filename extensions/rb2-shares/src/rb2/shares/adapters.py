@@ -27,13 +27,14 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from rb2.core.identity import Principal
+from rb2.ext import Principal
 
 logger = logging.getLogger("serve")
 
 __all__ = [
     "ShareEvent",
     "ShareNotifier",
+    "SharesState",
     "SuggestedUser",
     "UserSuggester",
     "notify_share",
@@ -131,17 +132,25 @@ async def _run_notifier(notifier: ShareNotifier, event: ShareEvent) -> None:
         )
 
 
-def notify_share(app: Any, notifier: ShareNotifier | None, event: ShareEvent) -> None:
+@dataclass(frozen=True)
+class SharesState:
+    """The extension's state (ADR 0256): what its lifespan yields — the server's tracked background
+    tasks, which a notification runs on."""
+
+    background_tasks: set[asyncio.Task] | None = None
+
+
+def notify_share(tracked: set[asyncio.Task] | None, notifier: ShareNotifier | None, event: ShareEvent) -> None:
     """Tell the notifier, off the request path.
 
     The grant is already stored by the time this runs, so the owner never waits on a chat API. The
-    task is tracked on ``app.state.background_tasks`` so shutdown gives it a bounded grace and it
-    cannot be garbage-collected mid-flight — the idiom ``rb2-feedback`` and the annotations
-    extension share.
+    task is tracked on ``tracked`` — the server's background tasks, from :class:`SharesState` — so
+    shutdown gives it a bounded grace and it cannot be garbage-collected mid-flight — the idiom
+    ``rb2-feedback`` and the annotations extension share. ``None`` (no serve lifespan) holds it
+    on a module-level fallback.
     """
     if notifier is None:
         return
-    tracked = getattr(app.state, "background_tasks", None)
     if tracked is None:
         tracked = _orphan_tasks
     task = asyncio.create_task(_run_notifier(notifier, event))

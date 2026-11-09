@@ -118,7 +118,7 @@ if GOOGLE_CONFIGURED:
         ),
     )
     conns.tools("google-drive")(GoogleDriveTools)
-    app.use(conns)
+    app.configure([conns])
 else:
     conns = None
     print(
@@ -137,7 +137,7 @@ else:
 #
 # Sign-in: who the caller is. What they may *reach* is the scope catalog registered below — two
 # questions, two extensions, and this one no longer carries a vocabulary for the other (ADR 0143).
-app.use(auth(sign_in_providers(declared_roles())))
+app.configure([auth(sign_in_providers(declared_roles()))])
 
 # What an operator may grant, and therefore what a role can be built out of: every gated connection
 # and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
@@ -145,7 +145,7 @@ app.use(auth(sign_in_providers(declared_roles())))
 # also mean typing its name into a second place — and so a role builder cannot offer a tick no gate
 # reads. Composed by the app rather than discovered: an extension reaching into another's catalog
 # would be a dependency the packaging refuses, and two method calls are the smaller thing.
-rb2.permissions.register(app, scopes=[*(conns.scopes() if conns else [])])
+app.configure([rb2.permissions.permissions(scopes=[*(conns.scopes() if conns else [])])])
 
 
 @app.agent(name="flight_search", framework="openai_agents")

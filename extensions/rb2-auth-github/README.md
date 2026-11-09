@@ -1,7 +1,7 @@
 # rb2-auth-github
 
 Sign in with GitHub for [`rb2-auth`](../rb2-auth/README.md). Imports as `rb2.auth_github`
-([ADR 0165](../../docs/adr/0165-sign-in-issuers-are-distributions-of-their-own.md)).
+([ADR 0165](../../docs.old/adr/0165-sign-in-issuers-are-distributions-of-their-own.md)).
 
 ```bash
 GITHUB_CLIENT_ID=...

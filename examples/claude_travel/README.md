@@ -22,7 +22,7 @@ to the server's embedded database), so this example only exists in its `ragbits`
   All three tool classes are shared verbatim with the Pydantic and Claude travel examples, and all
   three connections declare a `required_role`, so an administrator grants `google-calendar`,
   `google-gmail` or `google-drive` in the console's Access tab before the Connect button appears
-  ([ADR 0074](../../docs/adr/0074-a-connection-may-be-gated-on-an-administrator-assigned-role.md)). They share one OAuth2 client
+  ([ADR 0074](../../docs.old/adr/0074-a-connection-may-be-gated-on-an-administrator-assigned-role.md)). They share one OAuth2 client
   and one callback route (`/api/connections/callback`), so adding one needs no second redirect URI.
 
   The Claude wiring is the part built **from scratch** for this SDK: its only Python-tool mechanism
@@ -34,7 +34,7 @@ to the server's embedded database), so this example only exists in its `ragbits`
 ## Skills
 
 Four house procedures, written as files rather than paragraphs bolted onto `SYSTEM_PROMPT`
-([Skills](../../docs/how-to/extensions/add_skills.md)). They live in
+([Skills](../../docs.old/how-to/extensions/add_skills.md)). They live in
 [`../_shared/skills/`](../_shared/skills/), beside the connected tool classes and shared with
 [`../pydantic_travel/`](../pydantic_travel/README.md) for the same reason: a house procedure is a
 property of the travel desk, not of the SDK serving it.
@@ -96,8 +96,8 @@ button. Redirect URIs are built from `BASE_URL`, so they follow wherever the app
 `{BASE_URL}/api/connections/callback` for every tool connection. Under the launcher that prefix is
 the agent's own (`http://localhost:8000/<name>/…`), and a `.env` change needs the **launcher**
 restarted, not just the agent. See
-[Browser authentication](../../docs/how-to/auth/sign_users_in.md)
-and [ADR 0049](../../docs/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md).
+[Browser authentication](../../docs.old/how-to/auth/sign_users_in.md)
+and [ADR 0049](../../docs.old/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md).
 
 ## `server.py`
 
@@ -113,7 +113,7 @@ Claude's adapter is a *class* adapter (`ClaudeAgentAdapter`), served via
 the Pydantic and OpenAI examples use. Its session-resume orchestration (mirrored to an
 embedded-database `SessionStore`) lives inside the adapter itself, so a `@app.agent(framework="claude_agent")` function
 would have nowhere to plug into that state; `build_adapter` for that framework is a deliberate
-`NotImplementedError` (see [ADR 0007](../../docs/adr/0007-the-adapter-seam.md)).
+`NotImplementedError` (see [ADR 0007](../../docs.old/adr/0007-the-adapter-seam.md)).
 
 Nothing is handed to the adapter: the connections extension is the turn's capability provider
 (ADR 0038), so each turn the runtime resolves the current user's Google Calendar grant into

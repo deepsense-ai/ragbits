@@ -1,10 +1,10 @@
 # Extensions
 
-The mechanism an installed feature plugs in through: one extension, its declared parts in three
-spaces, the roster, the per-turn capability, slots, surfaces and hooks — and, under their own
-headings, the words each shipped extension brings. Home of `extensions/`; also speaks for
-`rb2.core.extension`, `capability`, `hooks`, `registration` and `epilogue`. Adapters live here
-by packaging; their words are Conversation's.
+The mechanism an installed feature plugs in through: the five integration kinds, one extension and
+its parts grouped by who consumes them, its state, the roster, the per-turn capability, slots,
+surfaces and hooks — and, under their own headings, the words each shipped extension brings. Home
+of `extensions/`; also speaks for `rb2.ext` (the SDK), `rb2.core.extension`, `capability`,
+`hooks`, `registration` and `epilogue`. Adapters' words are Conversation's.
 
 ## Language
 
@@ -25,6 +25,64 @@ _Avoid_: name, key, slug
 An administrative action contributed by an extension, named by a console permission in that
 extension's branch of the permission hierarchy.
 _Avoid_: capability (that is what reaches the model), console role
+
+**Integration kind**:
+What a piece of code plugging into ragbits is, by what it plugs into — an *adapter* (the turn, from
+below), an *extension* (the core), a *channel* (the core, as a transport), a *provider* (one
+extension) or an *app hook* (the application) — each with one contract, one discovery and one home
+([ADR 0260](../docs/adr/0260-five-integration-kinds.md)).
+_Avoid_: plugin (bare), integration type, extension (for an adapter or a provider)
+
+**Provider**:
+An integration that fills a slot one extension defines — an identity provider for `auth`'s sign-in,
+a feedback sink, a vector backend — found by the host's `rb2.<id>.<kind>` entry-point group or
+handed to the host's factory; never seen by core.
+_Avoid_: plugin, sub-extension, backend (bare)
+
+**App hook**:
+The application's own code against `RagbitsApp` — `app.agent`, `use_router`, `mount`, `set_epilogue`,
+`set_after_reply`, a host `ChatPlugin` — never discovered; promoted to an extension once a second
+application would reuse it.
+_Avoid_: app extension, local plugin
+
+**Extension SDK**:
+`rb2.ext` and its submodules (`http`, `record`, `tools`, `turn`, `identity`, `files`, `config`,
+`channel`) — the only part of ragbits an extension, channel or provider imports; `rb2.adapter` is
+the adapters' ([ADR 0255](../docs/adr/0255-extensions-and-adapters-build-against-one-sdk.md)).
+_Avoid_: ragbits internals, core API (for what an extension may import)
+
+**Part group**:
+One of `Turn`, `Data`, `Server`, `Console`, `Policy` — the frozen values an `Extension` is built
+from, each with one consumer, one ordering rule and one failure contract
+([ADR 0257](../docs/adr/0257-extension-parts-are-grouped-by-who-consumes-them.md)).
+_Avoid_: flat parts, extension fields
+
+**Erasure**:
+How an extension's rows follow an erase — `conversation`, `tenant`, `dependents`, or
+`Erasure.retained(reason)` when rows deliberately outlive a tenant erase.
+_Avoid_: erase hooks (bare), cleanup
+
+**Extension source**:
+A configured feature object with an API of its own (a connection catalog, a skill set, the memory
+feature) that produces its extension with `as_extension()` and is accepted wherever an extension
+is; the extension's `source` points back at it.
+_Avoid_: extension subclass, configured extension (for the object)
+
+**Extension state**:
+What an extension's lifespan yields — its service object — reached by routes as
+`ExtensionState(id)`, elsewhere as `runtime.extension_state(id)`
+([ADR 0256](../docs/adr/0256-an-extensions-state-comes-from-its-lifespan.md)).
+_Avoid_: app.state slot, service locator, global
+
+**Server context**:
+What a lifespan is handed: the extension id, the database, the runtime, the background tasks and
+`state_of(id)` for an extension named in `lifespan_after`.
+_Avoid_: the app (for what a lifespan receives)
+
+**Conversation reads**:
+The core-space hooks on the conversation list and replay (`Server.conversation_reads`), run for
+every installed extension in id order; the list hook may add sidebar sections.
+_Avoid_: augment hooks on TurnHooks (their old home)
 
 **Extension space**:
 The classification of an extension's parts by who consumes them — *agent space* (what it adds to
@@ -53,7 +111,7 @@ _Avoid_: function, tool (bare, for the spec), skill
 What a tool's author claims about it for the surfaces that show it — a title, a group, whether it
 only reads, is destructive, idempotent or reaches an open world (MCP's vocabulary), and the scope
 it is gated on — each unclaimed unless said; claims a surface presents and confirms on, never
-enforced ([ADR 0241](../docs/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
+enforced ([ADR 0241](../docs.old/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
 _Avoid_: annotations (bare — that is Analytics' word for a turn's labels), metadata, hints, tool display
 
 **Unspecified output**:
@@ -61,7 +119,7 @@ A tool declaration that declares no output schema (`output_type=rb2.UNSPECIFIED`
 `output_schema` is `None`) — for a handler whose return annotation is an SDK envelope, such as
 Pydantic AI's bare `ToolReturn`, rather than the value the model sees, and for a tool class's
 methods, whose return was never part of their contract
-([ADR 0243](../docs/adr/0243-a-declaration-may-leave-its-output-unspecified-and-pydantic-ai-tools-are-declared-and-rendered-through-it.md)).
+([ADR 0243](../docs.old/adr/0243-a-declaration-may-leave-its-output-unspecified-and-pydantic-ai-tools-are-declared-and-rendered-through-it.md)).
 _Avoid_: null output (that is a declared `None` return), untyped tool
 
 **Schema gate**:
@@ -69,7 +127,7 @@ The one check, in core, that a tool's final input schema is one every adapter ca
 `rb2.validate_declarations`, run at boot on an application's declarations, by
 `rb2.tool_console` at server start on every console tool catalog, and, through
 `validation_errors`, on a producer's tool classes
-([ADR 0242](../docs/adr/0242-one-schema-path-and-one-gate-decide-what-a-tool-may-take.md)).
+([ADR 0242](../docs.old/adr/0242-one-schema-path-and-one-gate-decide-what-a-tool-may-take.md)).
 _Avoid_: annotation check (it reads the schema, not the annotations), compatibility check (bare)
 
 **Console tool catalog**:
@@ -77,7 +135,7 @@ The tools an application or an extension (`Extension.console_tools`) lets an ope
 from the console's Tools page, each bound by its owner for that operator; the application's catalog
 lists first and owns a name it shares. `rb2.DeclaredToolCatalog` is the common one: fixed
 declarations and one bind function
-([ADR 0241](../docs/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
+([ADR 0241](../docs.old/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
 _Avoid_: tool registry, tool list, console tools (bare, for the catalog)
 
 **Tool-result screen**:
@@ -130,18 +188,18 @@ An adapter's optional, guarded dependency on a feature extension (`rb2-adapters-
 on feedback and settings); a missing extra never stops an app from serving.
 _Avoid_: plugin dependency, requirement
 
-**Register / use**:
-`register(app, …)` configures an installed-is-on extension with optional parameters; `app.use(obj)`
-replaces one wholesale — a fork, a test double. Two paths, one meaning each.
-_Avoid_: install (that is pip), enable (installed is on; a feature flag switches)
+**Configure**:
+`app.configure([...])` — the application's one place to state its features: typed factory results
+or extension sources, `disabled(id)`, `behind_feature_flag(...)`, `in_debug(...)`. `use()` and
+`disable()` are the primitives under it ([ADR 0258](../docs/adr/0258-an-application-configures-its-features-in-one-place.md)).
+_Avoid_: install (that is pip), enable (installed is available; configuring or a flag switches),
+register (the deprecated helpers), declare (deprecated)
 
-**Declaration**:
-What the application's main file says about a declared-only feature — `app.declare(id, …)`, or the
-`register` a feature package wraps it in — read back by the extension's `configure` through
-`app.declaration(id)`. Without one the feature is *inert*: installed, its tables kept, its routes
-and UI absent, `features[id].enabled` false (ADR 0104).
-_Avoid_: enablement, opt-in (the mechanism's word is installed-is-on), feature flag (that is the
-runtime switch)
+**Inert**:
+Installed but not configured: the entry point answers `rb2.ext.inert(id)` or its own off state —
+no routes, no hooks, `features[id]` as `{"enabled": false}` — until the application configures it
+(ADR 0104).
+_Avoid_: disabled (that is the application's or the operator's switch), off (bare)
 
 ### connections
 
@@ -227,7 +285,7 @@ deliberately does not use)
 A tool of a connection this user may use but has not connected, offered to the model under the
 real tool's name and schema: calling it runs nothing, puts a *connection prompt* in the turn and
 tells the model the user must connect first
-([ADR 0176](../docs/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
+([ADR 0176](../docs.old/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
 _Avoid_: stub tool, fake tool, disabled tool
 
 **Connection prompt**:
@@ -241,7 +299,7 @@ _Avoid_: connect popup (the popup is the consent window), connection error
 **Result page**:
 The app's own page the consent popup is sent to, named by `connections(result_page=...)`: it shows
 the connecting step and then the outcome, which it reads once under a one-time id
-([ADR 0224](../docs/adr/0224-an-app-may-render-the-connection-popup-on-its-own-page.md)). Without
+([ADR 0224](../docs.old/adr/0224-an-app-may-render-the-connection-popup-on-its-own-page.md)). Without
 one, the connections router renders a plain page.
 _Avoid_: callback page (the callback is the provider's redirect target), error page
 
@@ -249,7 +307,7 @@ _Avoid_: callback page (the callback is the provider's redirect target), error p
 Declared by `restricted=True` on a connection, or `metadata: {restricted: true}` in a skill's
 `SKILL.md`: the thing is offered only to a caller holding the scope it derives from its own id
 (`connections:{id}`, `skills:{name}`), and to nobody at all where no extension decides scopes
-([ADR 0143](../docs/adr/0143-a-connection-or-a-skill-gates-on-a-scope-it-derives.md)). The app
+([ADR 0143](../docs.old/adr/0143-a-connection-or-a-skill-gates-on-a-scope-it-derives.md)). The app
 unions those scopes into the catalog it registers.
 _Avoid_: private, gated on a role, required_role (the retired spelling), hidden
 

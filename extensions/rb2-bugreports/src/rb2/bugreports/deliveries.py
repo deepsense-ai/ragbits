@@ -118,7 +118,7 @@ class ReviewerShare:
             logger.warning("report %s: ReviewerShare was never bound to a database (see bind())", report.report_id)
             return None
         try:
-            from rb2.core.store import Permission
+            from rb2.ext.record import Permission
             from rb2.shares.store import ConversationShareStore
         except ImportError:
             logger.warning("report %s: ReviewerShare is configured but rb2-shares is not installed", report.report_id)

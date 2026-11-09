@@ -9,23 +9,26 @@ dependencies = [
     "fastapi>=0.115",
     "pydantic>=2",
     "rb2-db",
+    # One distribution ships one extension (ADR 0260): annotations moved to its own distribution.
+    # Kept as a dependency for one release so a deployment installing rb2-analytics keeps it.
+    "rb2-annotations",
 ]
 
 [project.optional-dependencies]
-llm = ["pydantic-ai-slim>=2.1.0,<3"]
+llm = ["rb2-annotations[llm]"]
 agent = ["pydantic-ai-slim[openai]>=2.1.0,<3"]
 
 [project.entry-points."rb2.extensions"]
 analytics = "rb2.analytics:extension"
-annotations = "rb2.annotations.serve:extension"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rb2.analytics", "src/rb2.annotations"]
+packages = ["src/rb2.analytics"]
 
 [tool.uv.sources]
 rb2 = { workspace = true }
 rb2-db = { workspace = true }
+rb2-annotations = { workspace = true }

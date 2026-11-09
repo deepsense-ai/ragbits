@@ -4,7 +4,7 @@ The application's identity and login hook under launcher-owned browser authentic
 The launcher signs users in once for both the application and the admin console, resolves their
 current console grants on every request, and forwards an instance-bound signed assertion.
 The application does not host a separate browser login, callback, logout or embed-token endpoint.
-See [ADR 0195](../../docs/adr/0195-console-permissions-are-hierarchical-and-browser-authentication-is-always-launcher-owned.md).
+See [ADR 0195](../../docs.old/adr/0195-console-permissions-are-hierarchical-and-browser-authentication-is-always-launcher-owned.md).
 
 ## Default authentication
 
@@ -64,7 +64,7 @@ assertion through their own identity extension; the signed hook and private dire
 `Extension.console_permissions` declares the console actions an extension contributes, under
 `admin:<extension-id>:`. Its routes use `require_console_permission` over the authenticated
 principal. The launcher publishes both literal actions and wildcard branches in its Roles and
-Users permission editors. See the [permissions API](../../docs/api_reference/extensions/permissions.md).
+Users permission editors. See the [permissions API](../../docs.old/api_reference/extensions/permissions.md).
 
 ## Storage and administration
 

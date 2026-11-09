@@ -19,7 +19,7 @@ from rb2.core.adapter import AgentAdapter
 from rb2.core.extension import (
     Extension,
     discover_extensions,
-    installed_extension_ids,
+    installed_channel_ids,
     normalize_extensions,
     resolve_identity,
     warn_unknown_surfaces,
@@ -98,11 +98,8 @@ class ApplicationConfig:
             for extension in resolved.values():
                 if extension.configure is not None:
                     extension.configure(application)
-        from rb2.web.surface import WEB_CHANNEL_ID
-
-        # The web channel ships in the wheel without an entry point (ADR 0168): a surface keyed
-        # `web` names an installed channel even when this app did not add it.
-        warn_unknown_surfaces(resolved, installed_extension_ids() | {WEB_CHANNEL_ID})
+        # A surface names a channel, installed (ADR 0259) whether or not this app added it.
+        warn_unknown_surfaces(resolved, installed_channel_ids())
         identity = resolve_identity(resolved)
         providers = list(identity.providers if identity is not None else ())
         no_auth = no_auth_enabled()

@@ -1,10 +1,10 @@
 # rb2-skills
 
 **Skills** for a served agent — a serve extension
-([ADR 0075](../../docs/adr/0075-a-skill-is-a-file-on-disk-the-model-opens-by-name.md),
-[ADR 0118](../../docs/adr/0118-a-personal-skill-is-an-imported-bundle-revision.md),
-[ADR 0119](../../docs/adr/0119-a-skill-runs-with-the-agents-tools-only.md),
-[ADR 0110](../../docs/adr/0110-a-personal-skill-is-edited-as-its-skill-md-text.md)).
+([ADR 0075](../../docs.old/adr/0075-a-skill-is-a-file-on-disk-the-model-opens-by-name.md),
+[ADR 0118](../../docs.old/adr/0118-a-personal-skill-is-an-imported-bundle-revision.md),
+[ADR 0119](../../docs.old/adr/0119-a-skill-runs-with-the-agents-tools-only.md),
+[ADR 0110](../../docs.old/adr/0110-a-personal-skill-is-edited-as-its-skill-md-text.md)).
 
 A skill is a **bundle** in the Claude Code `SKILL.md` format — frontmatter, a body, and the files
 beside it — in one of two namespaces:
@@ -57,8 +57,8 @@ feature page for the full list of what is not applied.
 
 ## Where the rest is
 
-- [Skills](../../docs/how-to/extensions/add_skills.md) — the feature page: the format, invocation
+- [Skills](../../docs.old/how-to/extensions/add_skills.md) — the feature page: the format, invocation
   modes, the API, converting saved questions.
-- [File storage](../../docs/how-to/files/store_a_features_bytes.md) — where bundle bytes go.
+- [File storage](../../docs.old/how-to/files/store_a_features_bytes.md) — where bundle bytes go.
 - `python -m rb2.skills.saved_questions --help` — the saved-question converter
-  ([ADR 0106](../../docs/adr/0106-a-saved-question-becomes-a-user-only-skill.md)).
+  ([ADR 0106](../../docs.old/adr/0106-a-saved-question-becomes-a-user-only-skill.md)).

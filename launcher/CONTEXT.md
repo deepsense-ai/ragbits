@@ -99,7 +99,7 @@ _Avoid_: proxy (that one forwards the browser's own request untouched), passthro
 **Triage status**:
 Where a filed report stands with the team — `new`, `accepted`, `in-progress`, `done` or `declined`.
 The launcher's own record beside its copy of the report
-([ADR 0146](../docs/adr/0146-report-triage-is-the-launchers-record-beside-the-projects-report.md)),
+([ADR 0146](../docs.old/adr/0146-report-triage-is-the-launchers-record-beside-the-projects-report.md)),
 moved by an operator holding `reports.triage`; a rated message has none, because a thumb is nothing
 to accept or decline.
 _Avoid_: report state, ticket status, workflow state
@@ -149,7 +149,7 @@ _Avoid_: grace period (the granting side of the same duration), timeout, shutdow
 
 ### Runtime scheduling
 
-The vocabulary of execution-provider contract version 3 and [ADR 0127](../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md),
+The vocabulary of execution-provider contract version 3 and [ADR 0127](../docs.old/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md),
 as `launcher/ragbits/src/scheduler` uses it.
 
 **Host**:

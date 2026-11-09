@@ -8,8 +8,8 @@ triage lifecycle.
 Installing this distribution turns the feature on: the ``rb2.extensions`` entry point below
 contributes the ``feedback/message_feedback`` table (a :class:`rb2.db.Schema`), the
 ``/api/feedback`` routes, the ``features.feedback`` announcement the widget renders its thumbs
-from, the ``augment_conversation`` hook that seeds those thumbs on replay, and the ``on_erase``
-hook that deletes a conversation's ratings inside core's erase transaction.
+from, the ``augment_conversation`` read hook that seeds those thumbs on replay, and the erasure
+that deletes a conversation's ratings inside core's erase transaction.
 
 Everything a client sends crosses a trust boundary here: ``extra="forbid"`` on the request body —
 a client cannot smuggle a ``tenant_id``/``user_id`` past the endpoint (identity comes from the
@@ -21,18 +21,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import warnings
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from rb2.core.extension import Extension
-from rb2.core.hooks import TurnHooks
-from rb2.web.surface import WebSurface
+from rb2.ext import (
+    WEB_CHANNEL_ID,
+    ConversationReads,
+    Data,
+    Erasure,
+    Extension,
+    Server,
+    ServerContext,
+    WebSurface,
+)
 
-from .store import EXTENSION_ID, SCHEMA, FeedbackStore, erase_conversation
+from .store import EXTENSION_ID, SCHEMA, FeedbackStore, erase_conversation, erase_tenant
 
 logger = logging.getLogger("serve")
 
@@ -87,7 +96,7 @@ class FeedbackRequest(BaseModel):
         return bool({"category", "comment"} & self.model_fields_set)
 
 
-class _FeedbackHooks(TurnHooks):
+class _FeedbackReads(ConversationReads):
     async def augment_conversation(self, principal: Any, db: Any, payload: dict) -> dict:
         """Merge the owner's stored ratings into the replay payload (keyed by message id), so a
         reloaded conversation shows the thumbs the user already gave. Owner-private: a share
@@ -123,6 +132,18 @@ _REGISTRY_ATTR = "_ragbits_feedback_registrations"
 
 
 def register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None = None) -> None:
+    """Deprecated (ADR 0258): configure ``feedback(sinks=[...], config=...)`` in
+    ``app.configure([...])`` instead. Warns, then does what :func:`_register` does."""
+    warnings.warn(
+        "rb2.feedback.register(app, ...) is deprecated — configure feedback(sinks=[...], config=...) "
+        "in app.configure([...]) (ADR 0258)",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    _register(app, sink=sink, config=config)
+
+
+def _register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None = None) -> None:
     """Attach a downstream sink and/or a config override to ``app``'s feedback feature.
 
     Call before ``app.fastapi()``: the extension reads these in its ``configure`` hook, which the
@@ -132,7 +153,8 @@ def register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None 
     rest. The merged result is served verbatim in the public, unauthenticated ``/api/config``
     payload: never put secrets (tokens, keys, internal URLs) in ``config``.
 
-    This is the one seam another feature uses to reach feedback. It is deliberately
+    What the deprecated :func:`register` does, without the warning — for a bridge inside the
+    framework that still registers on the application's behalf. It is deliberately
     registration-time and order-independent — an extension must not depend on running before
     another (``rb2.core.extension``).
     """
@@ -170,6 +192,18 @@ def _defaults() -> dict:
     }
 
 
+@dataclass(frozen=True)
+class FeedbackState:
+    """The extension's state (ADR 0256): what its lifespan yields and :func:`notify_sinks` reads.
+
+    ``sinks`` are this app's — the factory's plus any registered — so two apps in one process never
+    hear each other's ratings. ``background_tasks`` is the server's tracked task set the lifespan
+    was handed; ``None`` for an app built without the serve lifespan."""
+
+    sinks: tuple[FeedbackSink, ...] = ()
+    background_tasks: set[asyncio.Task] | None = None
+
+
 #: Fallback strong references for an app built outside the serve lifespan (nothing to hand them to).
 _orphan_tasks: set[asyncio.Task] = set()
 
@@ -187,20 +221,23 @@ def notify_sinks(app: Any, request: FeedbackRequest, principal: Any) -> None:
 
     A sink is someone else's downstream (a v1 ``save_feedback`` implementation, an analytics
     pipeline) and can be arbitrarily slow. The rating is already stored by the time this is called,
-    so making the user wait on it would add latency to a thumbs-up for no benefit to them. Tracked
-    on ``app.state.background_tasks`` so shutdown gives it a bounded grace and the task is not
-    garbage-collected mid-flight — the same idiom the annotations extension uses.
+    so making the user wait on it would add latency to a thumbs-up for no benefit to them. The sinks
+    and the task set are the extension's :class:`FeedbackState`, read from the app's extension-state
+    registry (ADR 0256); the task is tracked on the server's background tasks so shutdown gives it a
+    bounded grace and it is not garbage-collected mid-flight — the same idiom the annotations
+    extension uses.
     """
-    sinks = list(getattr(app.state, "feedback_sinks", ()))
-    if not sinks:
+    states = getattr(app.state, "extension_states", None) or {}
+    state = states.get(EXTENSION_ID)
+    if state is None or not state.sinks:
         return
-    # The app's set when there is one (shutdown then waits on it); a module-level fallback for an
+    # The server's set when there is one (shutdown then waits on it); a module-level fallback for an
     # app built without the serve lifespan. Either way the reference is held — an unreferenced
     # `create_task` can be garbage-collected mid-flight.
-    tracked = getattr(app.state, "background_tasks", None)
+    tracked = state.background_tasks
     if tracked is None:
         tracked = _orphan_tasks
-    task = asyncio.create_task(_run_sinks(sinks, request, principal))
+    task = asyncio.create_task(_run_sinks(list(state.sinks), request, principal))
     tracked.add(task)
     task.add_done_callback(tracked.discard)
 
@@ -238,22 +275,22 @@ def extension(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None)
         return _merge_over(_defaults(), registrations["config"])
 
     @asynccontextmanager
-    async def _lifespan(fastapi_app: Any) -> AsyncIterator[None]:
-        # The router reaches sinks through app.state; publishing here (rather than at import) keeps
-        # them per-app, like every other piece of request-scoped server state.
-        fastapi_app.state.feedback_sinks = list(registrations["sinks"])
-        yield
+    async def _lifespan(ctx: ServerContext) -> AsyncIterator[FeedbackState]:
+        # The sinks are the extension's state, built on entry (rather than at import) so they are
+        # per-app; the router reaches them through the state registry (ADR 0256).
+        yield FeedbackState(sinks=tuple(registrations["sinks"]), background_tasks=ctx.background_tasks)
 
     return Extension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        on_erase=erase_conversation,
-        routers=[router],
-        hooks=_FeedbackHooks(),
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        config=_config,
-        configure=_configure,
-        lifespan=_lifespan,
+        EXTENSION_ID,
+        data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
+        server=Server(
+            routers=[router],
+            config=_config,
+            configure=_configure,
+            lifespan=_lifespan,
+            conversation_reads=_FeedbackReads(),
+        ),
+        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
 
 
@@ -261,6 +298,7 @@ __all__ = [
     "FeedbackCategory",
     "FeedbackRequest",
     "FeedbackSink",
+    "FeedbackState",
     "FeedbackStore",
     "Rating",
     "extension",

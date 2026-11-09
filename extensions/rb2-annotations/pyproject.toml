@@ -1,0 +1,29 @@
+[project]
+name = "rb2-annotations"
+version = "0.1.0"
+description = "Write-time conversation annotations — closed-label classification on every turn, as a serve extension"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2",
+    "fastapi>=0.115",
+    "pydantic>=2",
+    "rb2-db",
+]
+
+[project.optional-dependencies]
+llm = ["pydantic-ai-slim>=2.1.0,<3"]
+
+[project.entry-points."rb2.extensions"]
+annotations = "rb2.annotations.serve:extension"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.annotations"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }
+rb2-db = { workspace = true }

@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from rb2.core.capability import ContextBlock
+from rb2.db import Context
 from rb2.ext import ContextBlock
 
 from .messages import (

@@ -19,10 +19,13 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
-from rb2.core.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
+from fastapi import Request
+from rb2.db import Database, ReadView, WriteView, pack_key
+from rb2.ext.http import database
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 
 from .credentials import PASSWORD_PROVIDER, Credential, mask_email, normalize_email
+from .state import auth_state
 from .tables import (
     ADDRESSES,
     AUTH,
@@ -1625,16 +1628,67 @@ class AuthSessionStore(SessionStore):
                 txn.delete(LINK_GRANTS, key)
 
 
-def user_model_of(app: Any) -> type[User]:
-    """The user model ``auth(user_model=...)`` declared for ``app``; :class:`User` before the extension starts."""
-    return getattr(app.state, "auth_user_model", User)
+def _session_tenant(row: dict) -> str | None:
+    """The tenant a stored session's principal carries — read the way the identity provider reads
+    it at request time (``metadata.tenant_key``, else the user id)."""
+    user_data = row.get("user_data") or {}
+    metadata = user_data.get("metadata") or {}
+    return metadata.get("tenant_key") or row.get("user_id")
 
 
-def session_store(app: Any) -> AuthSessionStore:
-    """The store over ``app``'s database that restores sessions as the app's own user model.
+def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
+    """The extension's ``on_tenant_erase`` hook: every account of one tenant, with every row that
+    names it — :meth:`AuthSessionStore.delete_user` applied to the whole tenant in one sweep.
 
-    The one way a request-path read should build the store: every ``AuthSessionStore(app.state.db)``
+    None of these tables is keyed by tenant (identity precedes tenancy — see ``tables``), so the
+    tenant's accounts are found by scanning ``users`` for the account tenant, read exactly as the
+    account inventory reads it (``tenant_key``, else the account id), and every other table is
+    scanned once for rows naming one of them. A session goes when its account goes *or* when its
+    own snapshot carries the tenant, because the snapshot — not the row — is what a request's
+    principal is built from.
+
+    Kept on purpose:
+
+    * a **pending** grant (``tenant_key: None``) belongs to no tenant until its first sign-in claims
+      it, so no tenant's erase takes it;
+    * ``oauth_states`` is a redirect in flight before any account or tenant is known — it names
+      neither, and expires within minutes.
+    """
+    accounts = {
+        user_id
+        for (user_id,), row in view.prefix(USERS)
+        if (row.get("tenant_key") or (None if row.get("pending") else user_id)) == tenant_id
+    }
+    # Collected before deleting, so nothing is removed out from under a scan of the same table.
+    grants = [key for key, row in view.prefix(LINK_GRANTS) if row.get("user_id") in accounts]
+    addresses = [key for key, row in view.prefix(ADDRESSES) if row.get("user_id") in accounts]
+    identities = [key for key, row in view.prefix(IDENTITIES) if row.get("user_id") in accounts]
+    sessions = [
+        key for key, row in view.prefix(SESSIONS) if row.get("user_id") in accounts or _session_tenant(row) == tenant_id
+    ]
+    return {
+        LINK_GRANTS.name: sum(view.delete(LINK_GRANTS, key) for key in grants),
+        ADDRESSES.name: sum(view.delete(ADDRESSES, key) for key in addresses),
+        IDENTITIES.name: sum(view.delete(IDENTITIES, key) for key in identities),
+        # Through the session's own deleter, so the by-expiry index goes with each session.
+        SESSIONS.name: sum(AuthSessionStore._delete_session_in(view, session_id) for (session_id,) in sessions),
+        CREDENTIALS.name: sum(view.delete(CREDENTIALS, (user_id,)) for user_id in accounts),
+        USERS.name: sum(view.delete(USERS, (user_id,)) for user_id in accounts),
+    }
+
+
+def user_model_of(request: Request) -> type[User]:
+    """The user model ``auth(user_model=...)`` declared for the app serving ``request``; :class:`User`
+    before the extension starts."""
+    state = auth_state(request)
+    return state.user_model if state is not None else User
+
+
+def session_store(request: Request) -> AuthSessionStore:
+    """The store over the server's database that restores sessions as the app's own user model.
+
+    The one way a request-path read should build the store: every ``AuthSessionStore(database(request))``
     that then calls ``get_session`` would hand back a plain ``User`` and silently drop the fields the
     app's factory put there.
     """
-    return AuthSessionStore(app.state.db, user_model=user_model_of(app))
+    return AuthSessionStore(database(request), user_model=user_model_of(request))

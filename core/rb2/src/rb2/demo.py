@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 
-from rb2.config import load_env
+from rb2.config import load_env, pydantic_ai_model
 from rb2.core.adapter import AgentAdapter
 
 logger = logging.getLogger("serve")
@@ -26,12 +26,6 @@ def claude_agent_model() -> str:
     load_env()
     # Claude Agent SDK accepts full model ids or short aliases (e.g. "haiku"); overridable via env.
     return os.getenv("CLAUDE_AGENT_MODEL", "claude-haiku-4-5")
-
-
-def pydantic_ai_model() -> str:
-    load_env()
-    # Pydantic AI routes by "<provider>:<model>" prefix.
-    return os.getenv("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini")
 
 
 def build_adapters() -> dict[str, AgentAdapter]:

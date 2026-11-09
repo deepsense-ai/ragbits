@@ -7,8 +7,7 @@ import json
 import threading
 import time
 
-from rb2.auth.tables import AUTH_SCHEMA, USERS
-from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS
+from rb2.db import keys
 from rb2.ext.record import AGUI_EVENTS, CONVERSATIONS, USER_MESSAGE_EVENT
 
 from .model import Conversation, Filters, Message

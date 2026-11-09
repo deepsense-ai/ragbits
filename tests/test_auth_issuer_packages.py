@@ -59,13 +59,13 @@ def test_every_installed_and_configured_issuer_is_offered_in_entry_point_order(_
         monkeypatch.setenv(f"{prefix}_CLIENT_ID", f"{prefix.lower()}-id")
         monkeypatch.setenv(f"{prefix}_CLIENT_SECRET", f"{prefix.lower()}-secret")
     with _client(db_conn) as client:
-        assert client.app.state.sign_in_providers.names() == ("github", "google", "slack")
+        assert client.app.state.extension_states["auth"].registry.names() == ("github", "google", "slack")
 
 
 def test_an_installed_but_unconfigured_issuer_is_not_offered(_clean_env, db_conn, monkeypatch):
     monkeypatch.setenv("SLACK_CLIENT_ID", "slack-id")  # no secret: not configured
     with _client(db_conn) as client:
-        assert client.app.state.sign_in_providers.names() == ()
+        assert client.app.state.extension_states["auth"].registry.names() == ()
 
 
 def test_the_id_token_seat_refuses_an_issuer_that_mints_none():

@@ -41,7 +41,7 @@ ragbits up
 
 Anything else — another `command`, a socket, console sign-in — goes in a checked-in `ragbits.toml`
 beside the code, found without `RAGBITS_CONFIG`
-([ADR 0194](docs/adr/0194-a-project-directory-runs-without-configuration.md)):
+([ADR 0194](docs.old/adr/0194-a-project-directory-runs-without-configuration.md)):
 
 ```toml
 [project]
@@ -106,7 +106,7 @@ include per-project user and role management.
 
 If an operator's credentials are stolen, you do not have to wait for the identity provider. From a
 shell on the launcher's own host, `ragbits revoke <subject>` denies that subject immediately —
-every session they hold, on every device ([ADR 0036](docs/adr/0036-an-operator-can-be-locked-out-without-waiting-for-the-idp.md)). Deliberately unavailable through the
+every session they hold, on every device ([ADR 0036](docs.old/adr/0036-an-operator-can-be-locked-out-without-waiting-for-the-idp.md)). Deliberately unavailable through the
 remote API, because a remote administrator is exactly who might be holding the stolen credential.
 
 Projects run through one **execution provider** (`contract/execution-provider/v1.md`). The default
@@ -140,24 +140,23 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 | `launcher/ragbits/` | The launcher (Rust). `launcher/console/` is its operator console (own npm workspace, compiled into the binary); `launcher/provider-kubernetes/` the Kubernetes execution provider. |
 | `core/rb2/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `ragbits.identity` (who a request is for, behind a provider seam). |
 | `core/rb2-db/` | The core's storage seam: the `rb2-db` wheel (redb behind PyO3). |
-| `extensions/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`). |
-| `extensions/ragbits-*/` | Installable serve extensions, one directory per distribution — `rb2-auth` (Google OAuth2 sign-in) among them, not beside them: core owns the identity *seam* (`ragbits.identity`) and depends on no auth package ([ADR 0039](docs/adr/0039-identity-is-a-core-seam-with-a-three-valued-provider-chain.md)). UI-shipping ones carry their frontend plugin under `src/*/ui/`. |
-| `channels/web/` | The web channel: the AG-UI-native frontend workspace ([channels/web/README.md](channels/web/README.md)). |
-| `examples/` | Runnable agents: the travel agent on three SDKs, classification demos, a multi-agent concierge. |
-| `docs/how-to/`, `docs/tutorials/` | **User documentation** — one how-to guide per task, grouped by topic, and the tutorials ([docs/README.md](docs/README.md)). |
-| `docs/concepts/`, `docs/adr/` | **Design record** — the constitution, one concept page per area, and the decision record ([docs/README.md](docs/README.md)). |
+| `adapters/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`, `ragbits`, `pi`). |
+| `extensions/rb2-*/` | Installable extensions, one per distribution, and the providers that plug into them (`rb2-auth-github` beside `rb2-auth`). UI-shipping ones carry their frontend plugin under `src/rb2/*/ui/`. See [Integration kinds](docs/concepts/integration-kinds.md). |
+| `channels/` | Channels: `channels/web/` is the web channel's frontend workspace ([channels/web/README.md](channels/web/README.md)), `channels/rb2-slack/` the Slack channel. |
+| `examples/` | Runnable agents: the travel agent on several SDKs, classification demos, a multi-agent concierge. |
+| `docs/` | **The documentation, being rebuilt** — integration kinds, extensions, channels, the how-tos for writing each, and new decision records (0255 onward). |
+| `docs.old/` | **The documentation from before the rebuild**, kept as-is: the constitution, concept pages, how-tos, tutorials, decision records 0001–0254, and the hand-written stakeholder site (`mise run docs`, `mise run docs:deploy`). |
 | `CONTEXT-MAP.md`, `*/CONTEXT.md` | **Vocabulary** — the six bounded contexts and one glossary per context, next to its code. |
-| `docs/*.html` | The hand-written stakeholder site (`mise run docs`, `mise run docs:deploy`). |
 
 ## Documentation
 
-- **[docs/README.md](docs/README.md)** — the documentation index: the how-to guides by topic (serving
+- **[docs/README.md](docs.old/README.md)** — the documentation index: the how-to guides by topic (serving
   agents, the launcher, extensions, the frontend, auth, connections, history, files, sharing,
   observability, analytics, the console) and the tutorials.
-- **[docs/concepts/](docs/README.md)** — how ragbits is shaped and why: the constitution, one
+- **[docs/concepts/](docs.old/README.md)** — how ragbits is shaped and why: the constitution, one
   document per area as built (the turn record and the AG-UI wire, extensions and channels, the
   launcher, storage and replication, identity, analytics) and where next.
-- **[docs/adr/README.md](docs/adr/README.md)** — why things are the way they are: the decision
+- **[docs/adr/README.md](docs.old/adr/README.md)** — why things are the way they are: the decision
   record, indexed by bounded context.
 - **[CONTEXT-MAP.md](CONTEXT-MAP.md)** — the bounded contexts and the words that change meaning
   across a line; each context's `CONTEXT.md` is its glossary.

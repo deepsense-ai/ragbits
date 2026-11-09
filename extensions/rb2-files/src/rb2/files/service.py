@@ -29,17 +29,15 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ag_ui.core import CustomEvent
-from rb2.core.files import FileRef, FileStorage
-from rb2.core.hooks import TurnHooks
-from rb2.core.store import owned_by
-from rb2.history.tables import now_utc
+from rb2.db import Database
+from rb2.ext import ConversationReads, TurnHooks
+from rb2.ext.files import FileRef, FileStorage
 from rb2.ext.record import now_utc, owned_by
 
 from .store import EXTENSION_ID, GeneratedFile, GeneratedFileStore
 
 if TYPE_CHECKING:
-    from rb2.core.adapter import TurnContext
-    from rb2.core.identity import Principal
+    from rb2.ext import Principal, TurnContext
 
 logger = logging.getLogger("serve")
 
@@ -355,6 +353,15 @@ class FilesHooks(TurnHooks):
         for file in turn.registered:
             await emit(generated_event(file))
 
+
+class FilesReads(ConversationReads):
+    """Lists the owner's generated files on the replay payload — the extension's read hook
+    (``Server.conversation_reads``, ADR 0257). ``service`` is set by the lifespan, like
+    :attr:`FilesHooks.service`."""
+
+    def __init__(self) -> None:
+        self.service: FilesService | None = None
+
     async def augment_conversation(self, principal: Any, db: Database, payload: dict) -> dict:
         """List the owner's generated files on the replay payload (``files``), for channels that
         read it. The chat plugin fetches the same list through the route."""
@@ -370,6 +377,7 @@ __all__ = [
     "GENERATED_EVENT",
     "FileNotOwned",
     "FilesHooks",
+    "FilesReads",
     "FilesService",
     "PageRenderer",
     "TurnFiles",

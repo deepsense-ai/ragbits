@@ -15,8 +15,8 @@ from collections.abc import Mapping
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.core.principal import Principal
-from rb2.serve.identity import get_principal
+from rb2.ext import Principal
+from rb2.ext.http import database, get_principal
 
 from .capability import launch_message
 from .model import (
@@ -90,7 +90,7 @@ def router(specialists: Mapping[str, Specialist]) -> APIRouter:
     routes = APIRouter(prefix="/api/planner")
 
     def store(request: Request, principal: Principal) -> PlanStore:
-        return PlanStore(request.app.state.db, principal.tenant_key, principal.user_id)
+        return PlanStore(database(request), principal.tenant_key, principal.user_id)
 
     def answer(plan: dict) -> JSONResponse:
         return _private({"plan": wire(plan, dict(specialists))})

@@ -3,7 +3,7 @@
 ragbits's ubiquitous language is split across six bounded contexts. Each context owns its words in
 a `CONTEXT.md` at its home directory, next to the code it names; this map says which context owns
 which words, which other directories each speaks for, and how the contexts touch. The
-[constitution](docs/concepts/constitution.md) is the frame every context is written under.
+[constitution](docs.old/concepts/constitution.md) is the frame every context is written under.
 
 *ragbits* is a working name; the tree is written so a rename is a search-and-replace.
 
@@ -31,7 +31,7 @@ agent editing one of these paths reads the context named here.
 
 | Context | Home | Also covers |
 | --- | --- | --- |
-| Conversation | `core/` | `channels/web/packages/agui`, `channels/web/packages/agui-react` (the fold, timeline items, scenarios); `extensions/rb2-adapters-*` |
+| Conversation | `core/` | `channels/web/packages/agui`, `channels/web/packages/agui-react` (the fold, timeline items, scenarios); `adapters/rb2-adapters-*` |
 | Serving & Ops | `launcher/` | `core/rb2/src/rb2/serve/launcher.py`; `infra/`, `docker/`, `contract/` |
 | Identity | `identity/` | `core/rb2/src/rb2/core/{identity,principal}.py`, `core/rb2/src/rb2/serve/{identity,shares}.py`; `launcher/ragbits/src/{admin_auth,identity,revocation}.rs` |
 | Extensions | `extensions/` | `core/rb2/src/rb2/core/{extension,capability,hooks,registration,epilogue}.py` |

@@ -33,6 +33,7 @@ dependencies = [
     "rb2-search",
     "rb2-files",
     "rb2-analytics",
+    "rb2-annotations",
     "rb2-workflows",
     "rb2-vector-store",
     "rb2-simulations",
@@ -53,6 +54,7 @@ override-dependencies = ["griffelib ; sys_platform == 'never'"]
 [tool.uv.workspace]
 members = [
     "core/*",
+    "adapters/*",
     "extensions/*",
     "launcher/provider-kubernetes",
     "channels/rb2-slack",  # the Slack channel; not `channels/*` — `channels/web` is the TypeScript workspace
@@ -86,6 +88,7 @@ rb2-memory = { workspace = true }
 rb2-search = { workspace = true }
 rb2-files = { workspace = true }
 rb2-analytics = { workspace = true }
+rb2-annotations = { workspace = true }
 rb2-workflows = { workspace = true }
 rb2-vector-store = { workspace = true }
 rb2-simulations = { workspace = true }
@@ -133,7 +136,7 @@ quote-style = "double"
 # ruff formats the python fences in markdown too. This page's fences are `--8<--` snippet
 # directives (pymdownx.snippets), not python: formatting turns them into `--8 < --"..."` and the
 # site build then embeds nothing.
-exclude = ["docs/tutorials/trip-concierge.md"]
+exclude = ["docs.old/tutorials/trip-concierge.md"]
 
 # ---- import-linter (ADR 0037) ----
 # The core/serve boundary is a module split inside the one `rb2` wheel, so packaging cannot
@@ -162,6 +165,8 @@ root_packages = [
     "rb2.files",
     "rb2.otel",
     "rb2.permissions",
+    "rb2.pets",
+    "rb2.planner",
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
@@ -206,7 +211,6 @@ ignore_imports = [
     "rb2.serve.application -> rb2.web",
     "rb2.serve.application -> rb2.web.ui",
     "rb2.serve.app -> rb2.web",
-    "rb2.serve.configuration -> rb2.web.surface",
 ]
 
 [[tool.importlinter.contracts]]
@@ -235,6 +239,8 @@ forbidden_modules = [
     "rb2.files",
     "rb2.otel",
     "rb2.permissions",
+    "rb2.pets",
+    "rb2.planner",
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
@@ -276,6 +282,8 @@ forbidden_modules = [
     "rb2.files",
     "rb2.otel",
     "rb2.permissions",
+    "rb2.pets",
+    "rb2.planner",
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
@@ -302,6 +310,57 @@ name = "core does not reach the network"
 type = "forbidden"
 source_modules = ["rb2.core"]
 forbidden_modules = ["httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+# ADR 0255: an integration builds against rb2.ext / rb2.adapter (and the lazy `rb2`),
+# never against ragbits's internals. A name it needs and the SDK lacks is added to the SDK.
+name = "integrations build against the ragbits SDK only"
+type = "forbidden"
+source_modules = [
+    "rb2.auth",
+    "rb2.auth_github",
+    "rb2.auth_google",
+    "rb2.auth_slack",
+    "rb2.adapters.claude",
+    "rb2.adapters.openai",
+    "rb2.adapters.pydantic",
+    "rb2.adapters.ragbits",
+    "rb2.adapters.pi",
+    "rb2.analytics",
+    "rb2.annotations",
+    "rb2.bugreports",
+    "rb2.connections",
+    "rb2.feedback",
+    "rb2.memory",
+    "rb2.files",
+    "rb2.otel",
+    "rb2.permissions",
+    "rb2.pets",
+    "rb2.planner",
+    "rb2.provider_kubernetes",
+    "rb2.search",
+    "rb2.settings",
+    "rb2.onboarding",
+    "rb2.shares",
+    "rb2.simulations",
+    "rb2.evaluations",
+    "rb2.skills",
+    "rb2.slack",
+    "rb2.workflows",
+    "rb2.vector_store",
+]
+forbidden_modules = [
+    "rb2.core",
+    "rb2.serve",
+    "rb2.history",
+    "rb2.web",
+    "rb2.host",
+    "rb2.config",
+    "rb2.demo",
+    "rb2.ui_build",
+    "rb2.conform",
+]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

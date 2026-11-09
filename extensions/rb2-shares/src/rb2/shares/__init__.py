@@ -7,8 +7,8 @@ here rather than in core. Installing this distribution is what turns sharing on;
 
 The entry point below contributes core-space **routers** (share management and the share-link
 lookup), the ``shares/*`` **schema**, the ``on_erase`` sweep so access dies with the conversation
-it belonged to, an ``augment_conversation_list`` hook for the "Shared with you" section, and the
-one **access policy** core asks about a conversation the caller does not own.
+it belonged to, the ``augment_conversation_list`` read hook for the "Shared with you" section, and
+the one **access policy** core asks about a conversation the caller does not own.
 
 Sharing needs a real, named principal and a user directory to name other people with. Both arrive
 through :mod:`rb2.serve.identity` — this package imports nothing from ``rb2-auth``, so any
@@ -19,14 +19,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
 
-from rb2.core.extension import Extension
-from rb2.serve.identity import user_directory
-from rb2.web.surface import WebSurface
+from rb2.ext import WEB_CHANNEL_ID, Data, Erasure, Extension, Policy, Server, ServerContext, WebSurface
+from rb2.ext.identity import user_directory
 
-from .access import SharesAccess, SharesHooks
-from .adapters import ShareEvent, ShareNotifier, SuggestedUser, UserSuggester
+from .access import SharesAccess, SharesReads
+from .adapters import ShareEvent, ShareNotifier, SharesState, SuggestedUser, UserSuggester
 from .options import SharingOptions
 from .router import shares_router
 from .store import EXTENSION_ID, SCHEMA, ConversationShareStore, erase_conversation, erase_tenant
@@ -101,36 +99,36 @@ def shares(
         recipient_domains=recipient_domains,
         recipient_note=recipient_note.strip() if recipient_note else None,
     )
-    hooks = SharesHooks(options)
+    reads = SharesReads(options)
 
     @asynccontextmanager
-    async def _lifespan(fastapi_app: Any):
+    async def _lifespan(ctx: ServerContext):
         # Resolved here rather than handed in by core: the app has its identity contribution by
         # the time extension lifespans are entered, and naming the people shares already deals in
         # is this extension's own business. `None` — no identity extension — is coherent: raw ids
-        # show where a display name would go.
-        hooks.bind_directory(user_directory(fastapi_app))
-        yield
+        # show where a display name would go. `user_directory` reads core's own slot off the host.
+        reads.bind_directory(user_directory(ctx.app))
+        yield SharesState(background_tasks=ctx.background_tasks)
 
     return Extension(
-        id=EXTENSION_ID,
-        schema=SCHEMA,
-        on_erase=erase_conversation,
-        on_tenant_erase=erase_tenant,
-        # Called here, not at module scope: the caps live in the router's closure (ADR 0049 /
-        # ADR 0058), so each app build — each `extension()` call — gets its own counters.
-        routers=[shares_router(options)],
-        config=lambda: {
-            "org_links": options.org_links,
-            "allow_reply_grants": options.allow_reply_grants,
-            "user_suggest": options.user_suggest,
-            "notifies": options.notify is not None,
-            "recipient_note": options.recipient_note,
-        },
-        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
-        hooks=hooks,
-        access=lambda: SharesAccess(options),
-        lifespan=_lifespan,
+        EXTENSION_ID,
+        data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
+        server=Server(
+            # Called here, not at module scope: the caps live in the router's closure (ADR 0049 /
+            # ADR 0058), so each app build — each `extension()` call — gets its own counters.
+            routers=[shares_router(options)],
+            config=lambda: {
+                "org_links": options.org_links,
+                "allow_reply_grants": options.allow_reply_grants,
+                "user_suggest": options.user_suggest,
+                "notifies": options.notify is not None,
+                "recipient_note": options.recipient_note,
+            },
+            lifespan=_lifespan,
+            conversation_reads=reads,
+        ),
+        policy=Policy(access=lambda: SharesAccess(options)),
+        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
 
 
@@ -145,6 +143,7 @@ __all__ = [
     "ConversationShareStore",
     "ShareEvent",
     "ShareNotifier",
+    "SharesState",
     "SuggestedUser",
     "UserSuggester",
     "erase_conversation",

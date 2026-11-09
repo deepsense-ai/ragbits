@@ -72,7 +72,7 @@ app = rb2.create_app()
 # username/password — is stated as a list in `../_shared/sign_in.py`, shared verbatim with the
 # OpenAI and Claude travel examples so all three offer the same ways in and build the same
 # redirect_uri from BASE_URL. Read that file to see what adding or deleting a provider costs; the
-# whole of using it is the one `app.use(auth(...))` line below.
+# whole of using it is the one `app.configure([auth(...)])` line below.
 
 # Three optional capabilities the user opts into from the widget, one Connect button each:
 # connecting one grants that connection's Google scopes — those and no others — and unlocks that
@@ -155,7 +155,7 @@ if GOOGLE_CONFIGURED:
         ),
     )
     conns.tools("google-drive")(GoogleDriveTools)
-    app.use(conns)
+    app.configure([conns])
 else:
     conns = None
     print(
@@ -205,14 +205,14 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     )
     if conns is None:
         conns = connections()
-        app.use(conns)
+        app.configure([conns])
     declare_slack_link(
         conns, client_id=SLACK["SLACK_CLIENT_ID"] or "", client_secret=SLACK["SLACK_CLIENT_SECRET"] or ""
     )
 
 # Sign-in: who the caller is. What they may *reach* is the scope catalog registered below — two
 # questions, two extensions, and this one no longer carries a vocabulary for the other (ADR 0143).
-app.use(auth(sign_in_providers(declared_roles())))
+app.configure([auth(sign_in_providers(declared_roles()))])
 
 
 # The house procedures this agent follows, kept as files rather than pasted into `agent.py`'s
@@ -222,7 +222,7 @@ app.use(auth(sign_in_providers(declared_roles())))
 # procedure applies, so the prompt does not grow by a procedure per skill (ADR 0075). Adding a skill
 # is a new directory and no code.
 procedures = skills(Path(__file__).resolve().parent.parent / "_shared" / "skills")
-app.use(procedures)
+app.configure([procedures])
 
 
 class Preferences(BaseModel):
@@ -234,7 +234,7 @@ class Preferences(BaseModel):
     cite_sources: bool = True
 
 
-rb2.settings.register(app, form=Preferences.model_json_schema())
+app.configure([rb2.settings.settings(form=Preferences.model_json_schema())])
 
 # What an operator may grant, and therefore what a role can be built out of: every gated connection
 # and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
@@ -310,7 +310,7 @@ app.add_channel(
 app.set_uploads(True)  # the composer's Attach — uploads ride the trailing user message (ADR 0011)
 # First-run guidance (ADR 0149): the tour for a newcomer, and *What's new* — the newest note in this
 # directory, one Markdown file per release — for a reader coming back after a release.
-rb2.onboarding.register(app, tour=True, release_notes=Path(__file__).resolve().parent / "release_notes")
+app.configure([rb2.onboarding.onboarding(tour=True, release_notes=Path(__file__).resolve().parent / "release_notes")])
 
 
 if __name__ == "__main__":

@@ -24,12 +24,10 @@ import logging
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from rb2.core.capability import Capability, CapabilityProvider
-from rb2.core.principal import Principal
-from rb2.core.runtime import AgentRuntime
-from rb2.core.scopes import AccountAccess, DirectScopes, ScopeProvenance
-from rb2.core.scopes import scopes_of as core_scopes_of
-from rb2.core.tools import ToolSpec
+from rb2.db import Database
+from rb2.ext import Capability, CapabilityProvider, Principal, ToolSpec
+from rb2.ext.channel import AgentRuntime
+from rb2.ext.identity import AccountAccess, DirectScopes, ScopeProvenance
 from rb2.ext.identity import scopes_of as core_scopes_of
 
 from .store import (
@@ -47,7 +45,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("serve")
 
-#: Attribute the declarations are parked on by ``register()``. Not a module global: two apps in one
+#: Attribute the declarations are parked on by the deprecated ``register()``. Not a module global: two apps in one
 #: process (tests, an embedding host) must not see each other's catalogs.
 REGISTRY_ATTR = "_ragbits_permissions_registration"
 
@@ -178,14 +176,18 @@ class DeclaredScopeSource:
         return declared if isinstance(declared, Declarations) else Declarations.build()
 
 
+def _declared_in(extensions: Mapping[str, Any]) -> Declarations:
+    extension = extensions.get(EXTENSION_ID)
+    declared = getattr(extension.turn.hooks, "declared", None) if extension is not None else None
+    return declared if isinstance(declared, Declarations) else Declarations.build()
+
+
 def declarations_of(app: Any) -> Declarations:
     """The declarations in force for a built app, read off the extension the app resolved at build
-    time — the same object whose ``configure`` hook read the application's ``register()`` call.
-    Empty declarations (the admin scope alone) for an app that never registered any."""
-    extension = getattr(app.state, "extensions", {}).get(EXTENSION_ID)
-    hooks = getattr(extension, "hooks", None)
-    declared = getattr(hooks, "declared", None)
-    return declared if isinstance(declared, Declarations) else Declarations.build()
+    time — the same object whose ``configure`` hook read the application's ``permissions(...)`` (or
+    deprecated ``register()``). Empty declarations (the admin scope alone) for an app that never
+    declared any."""
+    return _declared_in(getattr(app.state, "extensions", None) or {})
 
 
 def permissions_for(runtime: AgentRuntime) -> PermissionEvaluator:
@@ -203,9 +205,17 @@ def permissions_of(app: Any) -> PermissionEvaluator:
     return PermissionEvaluator(app.state.db, declarations_of(app))
 
 
+def permissions_of_request(request: Request) -> PermissionEvaluator:
+    """The evaluator for the server a request reached — what a route asks (ADR 0256: the database
+    and the resolved extensions through ``rb2.ext.http``, not ``app.state``)."""
+    from rb2.ext.http import database, runtime
+
+    return PermissionEvaluator(database(request), _declared_in(runtime(request).extensions))
+
+
 async def has_scope(request: Request, principal: Principal, scope: str) -> bool:
-    """Module-level convenience over :func:`permissions_of` for code that holds a request."""
-    return await permissions_of(request.app).has_scope(principal, scope)
+    """Module-level convenience over :func:`permissions_of_request` for code that holds a request."""
+    return await permissions_of_request(request).has_scope(principal, scope)
 
 
 def require_scope(scope: str) -> Callable[..., Awaitable[Principal]]:
@@ -215,10 +225,10 @@ def require_scope(scope: str) -> Callable[..., Awaitable[Principal]]:
     administrator for X" is what they need to hear."""
     from fastapi import Depends, HTTPException
     from fastapi import Request as _Request
-    from rb2.serve.identity import get_principal
+    from rb2.ext.http import get_principal
 
     async def dependency(request, principal=Depends(get_principal)):  # type: ignore[no-untyped-def]
-        if not await permissions_of(request.app).has_scope(principal, scope):
+        if not await permissions_of_request(request).has_scope(principal, scope):
             raise HTTPException(status_code=403, detail=f"scope {scope!r} required")
         return principal
 

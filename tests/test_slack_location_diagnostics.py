@@ -68,7 +68,7 @@ async def test_present_is_connected_and_a_tool_call_is_evidence_not_health(locat
 
 async def test_a_raising_tool_is_recorded_by_type_and_changes_no_state(locations):
     state = locations
-    conns = state["runtime"].extensions["connections"]
+    conns = state["runtime"].extensions["connections"].source
     weather = conns.connections()["weather"]
     conns.add("flaky", display_name="Flaky", resolver=type(weather.resolver)(env_var="RAGBITS_TEST_WEATHER_KEY"))
     conns.tools("flaky")(FlakyTools)

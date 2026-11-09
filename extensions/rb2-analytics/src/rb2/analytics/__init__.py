@@ -34,8 +34,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from rb2.core.console_permissions import ConsolePermission
-from rb2.core.extension import Extension
+from rb2.ext import Console, ConsolePermission, Extension, Server
 
 from .access import launcher_supervised
 from .conversations import ConversationFact, conversation_fact, label_column
@@ -115,15 +114,19 @@ def analytics(
         raise DatasetDefinitionError("layout_import must be a callable, and needs at least one dataset to import onto")
     scope = AgentScope()
     return Extension(
-        id="analytics",
-        console_permissions=(
-            ConsolePermission("admin:analytics:read", "Read analytics"),
-            ConsolePermission("admin:analytics:query", "Ask the analytics agent"),
-            ConsolePermission("admin:analytics:layouts:write", "Save dashboard layouts"),
+        "analytics",
+        server=Server(
+            routers=[build_router(scope, native=native, datasets=checked, layout_import=layout_import)],
+            config=lambda: _config(native=native, datasets=checked),
+            configure=scope.adopt,
         ),
-        routers=[build_router(scope, native=native, datasets=checked, layout_import=layout_import)],
-        config=lambda: _config(native=native, datasets=checked),
-        configure=scope.adopt,
+        console=Console(
+            permissions=(
+                ConsolePermission("admin:analytics:read", "Read analytics"),
+                ConsolePermission("admin:analytics:query", "Ask the analytics agent"),
+                ConsolePermission("admin:analytics:layouts:write", "Save dashboard layouts"),
+            )
+        ),
         # No `ui_dir`, deliberately. The dashboard is not a chat plugin: it is an operator surface —
         # the Analytics page of the launcher's console (`launcher/console`), reached beside the
         # project list rather than from inside a conversation. What this extension contributes is

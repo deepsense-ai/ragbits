@@ -32,9 +32,10 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from rb2.ext.http import database
 
 from .access import require_launcher_read
 from .datasets import (
@@ -67,6 +68,15 @@ class QueryBody(BaseModel):
 
 def _error(status: int, error: str, detail: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": error, "detail": detail})
+
+
+def _database_or_none(request: Request) -> Any:
+    """The server's database, or ``None`` while it is not open — a provider over its own data needs
+    none, so a dataset read never fails for want of it."""
+    try:
+        return database(request)
+    except HTTPException:
+        return None
 
 
 async def run_dataset(
@@ -184,7 +194,7 @@ def dataset_router(datasets: Sequence[Dataset], layout_import: LayoutImport | No
         return await run_dataset(
             dataset,
             body,
-            db=getattr(request.app.state, "db", None),
+            db=_database_or_none(request),
             operator=operator,
             disconnected=request.is_disconnected,
         )

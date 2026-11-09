@@ -38,8 +38,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from rb2.history.pricing import price_calls
-from rb2.history.tables import CONVERSATIONS, CONVERSATIONS_BY_UPDATED, LLM_CALLS, TURNS, to_us
+from rb2.ext.record import CONVERSATIONS, CONVERSATIONS_BY_UPDATED, LLM_CALLS, TURNS, to_us
+from rb2.ext.turn import price_calls
 
 #: ``(label, weight)`` — weights are relative, and deliberately lopsided.
 TOPICS = [

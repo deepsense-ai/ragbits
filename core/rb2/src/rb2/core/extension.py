@@ -1,50 +1,46 @@
-"""The serve-extension seam: how an installed feature distribution plugs into the core server.
+"""The extension seam: how an installed feature plugs into the core server (ADR 0020, ADR 0257).
 
-A feature (feedback, shares, auth, observability, ...) ships as its own distribution and declares
-one entry point in the ``rb2.extensions`` group::
+A feature ships as its own distribution and declares one entry point in the ``rb2.extensions``
+group::
 
     [project.entry-points."rb2.extensions"]
     feedback = "rb2.feedback:extension"
 
-The value is a **zero-argument factory** returning an :class:`Extension`. Installing the
-distribution makes it discoverable: ``build_fastapi_app`` resolves installed factories, app
-overrides and disable switches, then configures and wires their parts. An extension may enable
-itself by default or require feature-specific configuration before it offers usable behavior.
-Everything an extension contributes is declarative — routers, a storage :class:`rb2.db.Schema`,
-config, a :class:`~rb2.core.channel.Channel`,
-a :class:`~rb2.core.capability.CapabilityProvider`, per-channel surfaces — except
-:class:`~rb2.core.hooks.TurnHooks`, the one deep seam into the turn lifecycle.
+The value is a **zero-argument factory** returning an :class:`Extension` (or an
+:class:`ExtensionSource` that produces one). An extension is an id and its parts, grouped by who
+consumes them — the three spaces of ADR 0020 as types:
 
-An extension's parts fall into three **spaces**, named by who consumes them (ADR 0020):
-*agent space* (``hooks``, ``schema``, ``on_erase``, ``capability`` — the turn lifecycle and the
-erase transaction), *core space* (``routers``, ``config``, ``configure``, ``lifespan``, ``identity``,
-``console_tools`` — the HTTP API over the runtime, channel-neutral) and *channel space*
-(``surfaces``, ``channel`` — what the extension contributes to a surface users talk through, or the
-surface itself).
+- :class:`Turn` (agent space) — ``hooks`` and ``capability``, run in the agent's roster order;
+- :class:`Data` (the record) — ``schema``, its :class:`Erasure` and ``reserved_sdks``;
+- :class:`Server` (core space) — ``routers``, ``lifespan`` (handed a :class:`ServerContext`; what it
+  yields is the extension's state, ADR 0256), ``config``, ``configure``, ``conversation_reads``;
+- :class:`Console` (core space, launcher-facing) — console ``permissions`` and ``tools``;
+- :class:`Policy` (core space, one contributor per slot) — ``identity``, ``access``, ``scope_source``;
+- ``surfaces`` and ``channel`` (channel space).
+
+A channel is declared under ``rb2.channels`` instead (ADR 0259): available once installed, served
+once an application adds it.
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
 under ``"<id>/<table>"`` in the server's one embedded database; it writes only its own
 namespace and may read every module's tables (``core/*`` included — never the reverse: core
-never reads extension tables except through the :attr:`Extension.on_erase` seam).
+never reads extension tables except through the :class:`Erasure` seam).
 
 **The extension id is a durable identifier; renames are unsupported** (ADR 0020). It is the
 feature's only name everywhere — the entry-point name, the ``features[id]`` config key, the
 ``ui.plugins`` entry, the disable/override key — and it is *persisted*: every row the extension
 ever wrote lives under ``"<id>/..."``, replication envelopes carry that name, and the frontend
-plugin is registered under it. Changing an id is a data migration nothing in the tree provides.
-Spell the id **once** per distribution, as one constant the entry point, the ``Extension.id`` and
-the ``rb2.db.ModuleHandle`` all read; ``apply_schemas`` stamps the distribution owning each
-module id and refuses a changed owner at boot. Custom event naming is not the id's business:
-``ragbits.*`` events are governed by ADR 0001, and an extension may prefix its own or not.
+plugin is registered under it. Spell the id **once** per distribution, as one constant the entry
+point, the ``Extension.id`` and the ``rb2.db.ModuleHandle`` all read; ``apply_schemas`` stamps
+the distribution owning each module id and refuses a changed owner at boot.
 
 Ordering: core-space and channel-space parts are applied in extension-id order (stable,
 alphabetical); that order is not observable, and one server serves every agent. Agent-space parts
-run in the **agent's declared order** — each agent may pin an :class:`ExtensionRoster` on
-``init_agent`` (ADR 0038); an agent that declares nothing gets every installed extension,
-alphabetically. An extension must not depend on running before another: the turn's phase
-boundaries (all ``before_turn``, then capabilities, the stream, ``in_commit``, ``after_commit``)
-are the guarantees. Resource lifespans are the explicit exception: ``lifespan_after`` orders
-resource acquisition and reverse cleanup only (ADR 0137), without changing turn-hook order.
+run in the **agent's declared order** — each agent may pin an :class:`ExtensionRoster` (ADR 0038);
+an agent that declares nothing gets every installed extension, alphabetically. An extension must
+not depend on running before another: the turn's phase boundaries are the guarantees. Resource
+lifespans are the explicit exception: ``lifespan_after`` orders resource acquisition and reverse
+cleanup only (ADR 0137), without changing turn-hook order.
 """
 
 from __future__ import annotations
@@ -52,9 +48,11 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+import warnings
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from .capability import CapabilityProvider
 from .channel import Channel
@@ -62,8 +60,8 @@ from .console_permissions import ConsolePermission
 from .hooks import TurnHooks
 
 if TYPE_CHECKING:
-    from fastapi import APIRouter, FastAPI
-    from rb2.db import ReadView, Schema, WriteView
+    from fastapi import APIRouter
+    from rb2.db import Database, ReadView, Schema, WriteView
 
     from rb2.history.retention import DependentConversation, Erased
 
@@ -76,134 +74,457 @@ logger = logging.getLogger("serve")
 #: Entry-point group a feature distribution declares its extension factory under.
 EXTENSION_GROUP = "rb2.extensions"
 
+#: Entry-point group a channel distribution declares its channel factory under (ADR 0259). A
+#: channel is discovered here, never under :data:`EXTENSION_GROUP`: installing it makes it
+#: *available* — ``app.add_channel("<id>")`` — and nothing is served until an application adds it.
+CHANNEL_GROUP = "rb2.channels"
+
 #: The one shape an extension id may take. It doubles as a Python identifier, a JSON key, a
 #: table-namespace prefix and a filename stem — the strictest of those wins.
 EXTENSION_ID_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 
-@dataclass
-class Extension:
-    """Everything one installed feature contributes to the server. See the module docstring."""
+# --- the parts, grouped by who consumes them (ADR 0020, ADR 0257) ------------------------------
 
-    #: The durable identifier (module docstring): persisted in storage, never renamed.
-    id: str
-    #: The extension's storage declaration: its tables (created at boot under the
-    #: ``"<id>/..."`` namespace) and data-format version, reconciled by
-    #: :func:`rb2.db.apply_schemas` in the app lifespan. Replaces the old ``sql_dir`` of
-    #: ``.sql`` migrations. Extension code may read core tables; never the reverse.
-    schema: Schema | None = None
-    #: Called inside the erase transaction when a conversation's content is erased, with a
-    #: :class:`rb2.db.WriteView` scoped to this extension: delete/scrub every row the
-    #: extension keeps about ``(tenant_id, conversation_id)``. Returns ``{table: rows}`` counts
-    #: for the erase report (or an :class:`~rb2.history.retention.Erased`, when it also *kept*
-    #: rows — ADR 0063). This is how core erases data it is not allowed to touch directly.
-    on_erase: Callable[[WriteView, str, str], dict[str, int] | Erased | None] | None = None
-    #: Names the conversations this extension derived from a source conversation, so a person
-    #: erasing the source can be asked whether to erase them too (ADR 0184). Called as
-    #: ``dependents(view, tenant_id, conversation_id)`` with a **read-only** :class:`rb2.db.ReadView`
-    #: (inside the erase too): answer from the extension's own index. Return only conversations of this tenant
-    #: that the same user owns; core drops the ones that are gone and refuses an erase naming a
-    #: stranger's. Runs in the listing route and again, under the exclusive writer, inside the erase
-    #: transaction the person opted in to, so the answer is never stale. ``None`` — the usual
-    #: case — means the extension derives no conversations.
-    dependents: Callable[[ReadView, str, str], list[DependentConversation]] | None = None
-    #: The ``sdk`` values this extension writes on conversations that no agent may continue — a
-    #: read-only copy such as a report excerpt (ADR 0185). The runtime refuses a turn on a
-    #: conversation pinned to one of them (``read_only``) before it looks up an adapter, and refuses
-    #: to open with an agent registered under one, so a reserved name can never become servable.
-    #: Spell them under ``ragbits.``, a namespace an application's own agents do not use.
-    reserved_sdks: tuple[str, ...] = ()
-    #: Called inside the **tenant** erase transaction, with a :class:`rb2.db.WriteView` scoped to
-    #: this extension: delete every row the extension keeps about ``tenant_id``. Returns
-    #: ``{table: rows}`` for the erase report, like :attr:`on_erase`.
-    #:
-    #: **Optional, and its absence is the status quo.** An extension that does not declare it keeps
-    #: today's behaviour — its rows survive a tenant erase, because ``delete_tenant`` sweeps core's
-    #: tables and cannot know an extension's (ADR 0059). Declaring it is how a namespace opts into
-    #: being reachable by a tenant deletion; ``feedback``, ``bugreports``, ``connections`` and
-    #: ``settings`` have not yet, and each is its own change.
-    on_tenant_erase: Callable[[WriteView, str], dict[str, int]] | None = None
-    routers: list[APIRouter] = field(default_factory=list)
+
+class ConversationReads:
+    """Core-space hooks on the conversation read paths (ADR 0257). A read has no turn and no agent,
+    so these run for every installed extension in id order — never the agent roster.
+
+    - ``augment_conversation_list`` — awaited on ``GET /api/conversations`` with the
+      :class:`rb2.db.Database`; returns the (possibly modified) payload. It may add
+      ``payload["sections"]`` (ADR 0183): a list of ``{"id", "title", "conversations", "actions"?,
+      "delete_hint"?, "placement"?, "collapsible"?, "collapsed"?, "searchable"?}`` — a named group
+      the sidebar renders after the owned list (``placement: "after_owned"``, the default) or after
+      the shared block (``"after_shared"``). Its ``conversations`` rows have core's row shape and
+      are **moved**, not copied: remove them from ``payload["conversations"]``. ``actions`` narrows
+      what the sidebar offers on the section's owned rows (any of ``"delete"``, ``"rename"``,
+      ``"share"``; default ``["delete"]``); ``delete_hint`` is extra text in the delete
+      confirmation; ``collapsible``/``collapsed`` make the heading a disclosure (the reader's own
+      choice is remembered per section ``id``); ``searchable`` lets conversation search reach the
+      rows. Append to an existing ``payload.get("sections", [])`` rather than replacing it.
+    - ``augment_conversation`` — awaited on the single-conversation read with the database;
+      returns the (possibly modified) payload.
+    """
+
+    async def augment_conversation_list(self, principal: Any, db: Database, payload: dict) -> dict:
+        return payload
+
+    async def augment_conversation(self, principal: Any, db: Database, payload: dict) -> dict:
+        return payload
+
+
+@dataclass(frozen=True)
+class Turn:
+    """Agent space: what an extension does around a turn and hands its model. Run in the agent's
+    roster order (ADR 0038); a feature flag switched off takes both out of every turn."""
+
+    #: The turn lifecycle (:class:`~rb2.core.hooks.TurnHooks`).
     hooks: TurnHooks | None = None
-    #: What this extension hands the *model* each turn — tool specs and context blocks
-    #: (ADR 0038). Resolved by the runtime after every ``before_turn``, in the agent's
-    #: extension order (ADR 0038), and merged into ``TurnContext.capabilities`` for every
-    #: adapter to read. Not a hook: hooks are lifecycle, a capability is what the model gets.
-    #: ``None`` for an extension the model never sees.
+    #: What the model gets each turn — tool specs and context blocks (ADR 0038).
     capability: CapabilityProvider | None = None
-    #: Channel-space contributions, keyed by the **channel's** extension id (ADR 0020). The
-    #: value type is the channel's to define, not core's — ``surfaces={"web":
-    #: WebSurface(ui_dir=...)}`` (:mod:`rb2.web.surface`) is a frontend plugin compiled into the
-    #: chat SPA at deploy time. Only an enabled channel reads its key; a key naming a channel this
-    #: deployment does not run is ignored (the normal state of a multi-channel extension), and a
-    #: key matching no installed extension at all is a boot warning (almost certainly a typo).
-    surfaces: dict[str, Any] = field(default_factory=dict)
-    #: Feature-config payload served under ``/api/config["features"][id]`` (``None`` -> ``{}``).
-    #: Key presence is how the frontend learns the feature is on. Evaluated once at app build —
-    #: this is a public, unauthenticated payload; only static capability data belongs here.
-    config: Callable[[], dict] | None = None
-    #: Boot-time validation / app introspection, called with the :class:`RagbitsApp` when the app
-    #: is built through one (``RagbitsApp.fastapi()``); not called for a bare ``build_fastapi_app``.
-    configure: Callable[[Any], None] | None = None
-    #: Optional lifespan context entered inside the FastAPI lifespan (cleanup loops etc.).
-    lifespan: Callable[[FastAPI], Any] | None = None
-    #: How this extension recognizes callers: a zero-argument factory returning an
-    #: :class:`rb2.core.identity.IdentityContribution` (its ordered identity providers, and
-    #: optionally the user directory core renders shares from). ``None`` — the usual case — means
-    #: the extension has nothing to say about who is calling.
-    #:
-    #: **Core space** (ADR 0020): it produces the principal ``/api/conversations``, ``/blobs``
-    #: and shares authorize against — ``rb2.serve`` routes over the runtime, channel-neutral —
-    #: which is precisely what that ADR meant by naming ``rb2-auth`` the HTTP API's principal
-    #: producer. ADR 0039 makes it a slot rather than a direct import.
-    #:
-    #: **At most one installed extension may set this** (see :func:`resolve_identity`). Every
-    #: other core-space part is applied in alphabetical id order precisely because an extension
-    #: must not depend on running before another; identity providers are the exception that proves
-    #: it, since their order *is* a security property. Rather than invent a priority scheme for the
-    #: single implementation that exists, two contributors is a boot error, and the one contributor
-    #: states its own precedence by the order of the sequence it returns.
-    identity: Callable[[], IdentityContribution] | None = None
-    #: How this extension decides who may reach a conversation it does not own: a zero-argument
-    #: factory returning an :class:`rb2.core.access.AccessPolicy`. ``None`` — the usual case —
-    #: means the extension has nothing to say about access, and core's owner-only default stands.
-    #:
-    #: **Core space** (ADR 0020, ADR 0059): it answers for ``/api/conversations``, ``/blobs`` and
-    #: the write gate on a turn — the routes over the runtime, channel-neutral. Deliberately not a
-    #: :class:`~rb2.core.hooks.TurnHooks` method: hooks are many, ordered and per agent, and an
-    #: agent's roster could drop one with ``rest="skip"``, silently disabling authorization for
-    #: that agent's turns while the routes kept serving.
-    #:
-    #: **At most one installed extension may set this** (see
-    #: :func:`~rb2.core.access.resolve_access`) — the same rule, for the same reason, as
-    #: :attr:`identity`.
-    access: Callable[[], AccessPolicy] | None = None
-    #: How this extension decides what a caller may reach: a zero-argument factory returning a
-    #: :class:`rb2.core.scopes.ScopeSource`. ``None`` — the usual case — means the extension has
-    #: nothing to say about scopes, and every gate reading them withholds (fail closed).
-    #:
-    #: **Core space** (ADR 0020, ADR 0103): the answer serves a route of any extension and the
-    #: per-turn capability filter alike, which is why it is a slot rather than an import — a
-    #: connection or a skill knows it is gated without knowing who decides.
-    #:
-    #: **At most one installed extension may set this** (see
-    #: :func:`~rb2.core.scopes.resolve_scopes`) — the same rule, for the same reason, as
-    #: :attr:`identity`.
-    scope_source: Callable[[], ScopeSource] | None = None
-    #: The surface this extension lets users talk through (ADR 0034) — at most one per
-    #: extension, identified by the extension's own id. ``None`` for a feature that is not a
-    #: channel (most of them).
-    channel: Channel | None = None
-    #: Lifespans that must start before this one (ADR 0137). Dependencies must be enabled
-    #: extensions with lifespans. This affects resource ownership only, never turn-hook order.
+
+
+@dataclass(frozen=True)
+class Erasure:
+    """How an extension's rows follow an erase (ADR 0041, ADR 0257). Each callable runs inside the
+    erase transaction with a :class:`rb2.db.WriteView` scoped to the extension.
+
+    An extension that declares a ``schema`` declares an erasure, or says with
+    :meth:`retained` why its rows outlive a tenant erase — never silently.
+    """
+
+    #: ``conversation(view, tenant_id, conversation_id)`` — delete or scrub every row about that
+    #: conversation. Returns ``{table: rows}`` for the erase report, or an
+    #: :class:`~rb2.history.retention.Erased` when it also *kept* rows (ADR 0063).
+    conversation: Callable[[WriteView, str, str], dict[str, int] | Erased | None] | None = None
+    #: ``tenant(view, tenant_id)`` — delete every row about that tenant; returns ``{table: rows}``.
+    tenant: Callable[[WriteView, str], dict[str, int]] | None = None
+    #: ``dependents(view, tenant_id, conversation_id)`` with a **read-only** view: the
+    #: conversations this extension derived from that one, so a person erasing the source can be
+    #: asked whether to erase them too (ADR 0184). Only conversations of this tenant the same user
+    #: owns.
+    dependents: Callable[[ReadView, str, str], list[DependentConversation]] | None = None
+    #: Why this extension's rows deliberately survive a tenant erase, when ``tenant`` is ``None``.
+    retains: str | None = None
+
+    @classmethod
+    def retained(cls, reason: str, **parts: Any) -> Erasure:
+        """An erasure that keeps the extension's rows on a tenant erase, for the stated reason."""
+        if not reason.strip():
+            raise ValueError("Erasure.retained() needs the reason the rows are kept")
+        return cls(retains=reason, **parts)
+
+
+@dataclass(frozen=True)
+class Data:
+    """The record: the extension's tables and how they follow an erase. Applied in id order."""
+
+    #: Its tables under ``"<id>/..."`` and data-format version, reconciled at boot by
+    #: :func:`rb2.db.apply_schemas`. Extension code may read core tables; never the reverse.
+    schema: Schema | None = None
+    erasure: Erasure | None = None
+    #: The ``sdk`` values this extension writes on conversations no agent may continue — a
+    #: read-only copy such as a report excerpt (ADR 0185). Spell them under ``ragbits.``.
+    reserved_sdks: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ServerContext:
+    """What an extension's lifespan is handed (ADR 0256): the server's resources, framework-free.
+    Whatever the lifespan yields becomes the extension's **state** — what its routes reach with
+    ``rb2.ext.http.ExtensionState`` and other lifespans with :meth:`state_of`."""
+
+    #: The extension this lifespan belongs to.
+    extension_id: str
+    #: The server's one embedded :class:`rb2.db.Database`.
+    db: Database
+    #: The :class:`~rb2.core.runtime.AgentRuntime` serving every agent.
+    runtime: Any
+    #: The server's tracked background tasks (``.spawn(coro)``), joined at shutdown.
+    background_tasks: Any
+    #: The host's ASGI application — the escape hatch for a part that still needs it. New code
+    #: reaches its own state through :attr:`ServerContext` and ``ExtensionState`` instead.
+    app: Any = None
+    _states: Mapping[str, Any] = field(default_factory=dict, repr=False)
+
+    def state_of(self, extension_id: str) -> Any:
+        """The state another extension's lifespan yielded. Only an extension this one names in
+        ``Server.lifespan_after`` is guaranteed to have started; anything else raises."""
+        try:
+            return self._states[extension_id]
+        except KeyError:
+            raise LookupError(
+                f"extension {extension_id!r} has no state yet — name it in lifespan_after, or it yields none"
+            ) from None
+
+
+#: ``lifespan(ctx)`` — an async context manager factory; what it yields is the extension's state.
+Lifespan = Callable[[ServerContext], AbstractAsyncContextManager[Any]]
+
+
+@dataclass(frozen=True)
+class Server:
+    """Core space: the channel-neutral HTTP API over the runtime and the server's lifetime.
+    Applied in extension-id order."""
+
+    routers: tuple[APIRouter, ...] = ()
+    #: Entered inside the server's lifespan, after the database opens (ADR 0137, ADR 0256).
+    lifespan: Lifespan | None = None
+    #: Lifespans that must start before this one (ADR 0137) — resource ownership only.
     lifespan_after: tuple[str, ...] = ()
-    #: Console actions owned by this extension, published to the launcher's permission catalogue.
-    console_permissions: tuple[ConsolePermission, ...] = ()
-    #: The tools this extension lets an operator list and call from the launcher console's Tools
-    #: page (ADR 0241): a ``rb2.ToolCatalog`` — ``tools()`` and ``bind(name, operator)``, often a
-    #: ``rb2.DeclaredToolCatalog``. ``rb2.tool_console()`` lists it after the application's own
-    #: catalog. **Core space**; ``None`` — the usual case — contributes nothing to the console.
-    console_tools: Any = None
+    #: Feature-config payload served under ``features[id]`` (``None`` → ``{}``); evaluated once at
+    #: build and public — only static capability data belongs here.
+    config: Callable[[], dict] | None = None
+    #: Boot-time validation / app introspection, called with the :class:`RagbitsApp` when the app is
+    #: built through one.
+    configure: Callable[[Any], None] | None = None
+    #: Hooks on the conversation read paths.
+    conversation_reads: ConversationReads | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "routers", tuple(self.routers))
+        object.__setattr__(self, "lifespan_after", tuple(self.lifespan_after))
+
+
+@dataclass(frozen=True)
+class Console:
+    """Core space, launcher-facing: administrative actions and operator tools (ADR 0241)."""
+
+    #: Console actions, each ``admin:<id>:<action>``, published to the launcher's catalogue.
+    permissions: tuple[ConsolePermission, ...] = ()
+    #: A ``rb2.ToolCatalog`` the console's Tools page lists after the application's own.
+    tools: Any = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "permissions", tuple(self.permissions))
+
+
+@dataclass(frozen=True)
+class Policy:
+    """Core space, at most one per slot across the installed set: who is calling, who may reach a
+    conversation they do not own, and which scopes a caller holds (ADR 0039, ADR 0059, ADR 0103).
+    Two contributors to one slot is a boot error; a policy part cannot be feature-flagged."""
+
+    identity: Callable[[], IdentityContribution] | None = None
+    access: Callable[[], AccessPolicy] | None = None
+    scope_source: Callable[[], ScopeSource] | None = None
+
+
+@runtime_checkable
+class ExtensionSource(Protocol):
+    """A configured object that is not itself an :class:`Extension` but produces one — a catalog an
+    application keeps adding to (``conns = connections(); conns.add(...)``). ``use`` and
+    ``configure`` accept it and call :meth:`as_extension` once, at build."""
+
+    def as_extension(self) -> Extension: ...
+
+
+#: Flat keyword (deprecated) → (group, field). The flat spelling predates ADR 0257.
+_LEGACY: dict[str, tuple[str, str]] = {
+    "hooks": ("turn", "hooks"),
+    "capability": ("turn", "capability"),
+    "schema": ("data", "schema"),
+    "reserved_sdks": ("data", "reserved_sdks"),
+    "on_erase": ("erasure", "conversation"),
+    "on_tenant_erase": ("erasure", "tenant"),
+    "dependents": ("erasure", "dependents"),
+    "routers": ("server", "routers"),
+    "lifespan": ("server", "lifespan"),
+    "lifespan_after": ("server", "lifespan_after"),
+    "config": ("server", "config"),
+    "configure": ("server", "configure"),
+    "console_permissions": ("console", "permissions"),
+    "console_tools": ("console", "tools"),
+    "identity": ("policy", "identity"),
+    "access": ("policy", "access"),
+    "scope_source": ("policy", "scope_source"),
+}
+
+
+def _legacy_app_lifespan(lifespan: Callable[[Any], Any]) -> Lifespan:
+    """A pre-ADR-0256 ``lifespan(fastapi_app)`` as a ``lifespan(ctx)`` that yields no state."""
+
+    @asynccontextmanager
+    async def adapted(ctx: ServerContext) -> AsyncIterator[None]:
+        async with lifespan(ctx.app):
+            yield None
+
+    adapted.__wrapped__ = lifespan  # type: ignore[attr-defined]
+    return adapted
+
+
+class Extension:
+    """Everything one installed feature contributes to the server: an id and its parts, grouped by
+    who consumes them (ADR 0020, ADR 0257). See the module docstring.
+
+    ``Extension(id, turn=Turn(...), data=Data(...), server=Server(...), console=Console(...),
+    policy=Policy(...), surfaces={...}, channel=...)``. Every flat attribute of the earlier
+    dataclass (``ext.hooks``, ``ext.routers``, ``ext.on_erase``, …) stays readable; passing or
+    assigning one is deprecated and names the group it belongs to.
+    """
+
+    __slots__ = ("id", "turn", "data", "server", "console", "policy", "surfaces", "channel", "source")
+
+    def __init__(
+        self,
+        id: str,
+        *,
+        turn: Turn | None = None,
+        data: Data | None = None,
+        server: Server | None = None,
+        console: Console | None = None,
+        policy: Policy | None = None,
+        surfaces: Mapping[str, Any] | None = None,
+        channel: Channel | None = None,
+        **legacy: Any,
+    ) -> None:
+        unknown = sorted(set(legacy) - set(_LEGACY))
+        if unknown:
+            raise TypeError(f"Extension() got unexpected keyword argument(s): {', '.join(unknown)}")
+        _set = object.__setattr__
+        _set(self, "id", id)
+        _set(self, "turn", turn or Turn())
+        _set(self, "data", data or Data())
+        _set(self, "server", server or Server())
+        _set(self, "console", console or Console())
+        _set(self, "policy", policy or Policy())
+        _set(self, "surfaces", dict(surfaces or {}))
+        _set(self, "channel", channel)
+        #: The configured object this extension was produced from — an :class:`ExtensionSource`
+        #: such as a connection catalog — set by core; ``None`` for an extension built directly.
+        _set(self, "source", None)
+        if self.turn.hooks is not None and self.server.conversation_reads is None and _overrides_reads(self.turn.hooks):
+            warnings.warn(
+                f"extension {id!r}: augment_conversation* on TurnHooks is deprecated — a read has no turn; "
+                "move them to a ConversationReads passed as Server(conversation_reads=...) (ADR 0257)",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        if legacy:
+            warnings.warn(
+                f"Extension({id!r}, {', '.join(sorted(legacy))}=...): flat parts are deprecated — "
+                "group them as turn=Turn(...), data=Data(erasure=Erasure(...)), server=Server(...), "
+                "console=Console(...), policy=Policy(...) (ADR 0257)",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            for name, value in legacy.items():
+                self._assign(name, value)
+
+    # --- the flat view: read for compatibility, assignment deprecated --------------------------
+
+    def _assign(self, name: str, value: Any) -> None:
+        group, part = _LEGACY[name]
+        if name == "lifespan" and value is not None:
+            value = _legacy_app_lifespan(value)
+        if name == "routers":
+            value = tuple(value or ())
+        if group == "erasure":
+            erasure = self.data.erasure or Erasure()
+            object.__setattr__(self, "data", replace(self.data, erasure=replace(erasure, **{part: value})))
+            return
+        object.__setattr__(self, group, replace(getattr(self, group), **{part: value}))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _LEGACY:
+            group, part = _LEGACY[name]
+            warnings.warn(
+                f"assigning Extension.{name} is deprecated — build the extension with "
+                f"{group}=...({part}=...) instead (ADR 0257)",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            self._assign(name, value)
+            return
+        if name in self.__slots__:
+            object.__setattr__(self, name, value)
+            return
+        raise AttributeError(f"Extension has no part {name!r}")
+
+    @property
+    def hooks(self) -> TurnHooks | None:
+        return self.turn.hooks
+
+    @property
+    def capability(self) -> CapabilityProvider | None:
+        return self.turn.capability
+
+    @property
+    def schema(self) -> Schema | None:
+        return self.data.schema
+
+    @property
+    def reserved_sdks(self) -> tuple[str, ...]:
+        return self.data.reserved_sdks
+
+    @property
+    def on_erase(self) -> Callable[[WriteView, str, str], dict[str, int] | Erased | None] | None:
+        return self.data.erasure.conversation if self.data.erasure else None
+
+    @property
+    def on_tenant_erase(self) -> Callable[[WriteView, str], dict[str, int]] | None:
+        return self.data.erasure.tenant if self.data.erasure else None
+
+    @property
+    def dependents(self) -> Callable[[ReadView, str, str], list[DependentConversation]] | None:
+        return self.data.erasure.dependents if self.data.erasure else None
+
+    @property
+    def routers(self) -> list[APIRouter]:
+        return list(self.server.routers)
+
+    @property
+    def lifespan(self) -> Lifespan | None:
+        """``Server.lifespan``, callable with a :class:`ServerContext` — or, for a caller from
+        before ADR 0256, with the host app, whose ``state`` supplies the context."""
+        lifespan = self.server.lifespan
+        if lifespan is None:
+            return None
+        extension_id = self.id
+
+        def enter(arg: Any) -> AbstractAsyncContextManager[Any]:
+            if isinstance(arg, ServerContext):
+                return lifespan(arg)
+            state = getattr(arg, "state", None)
+            return lifespan(
+                ServerContext(
+                    extension_id=extension_id,
+                    db=getattr(state, "db", None),
+                    runtime=getattr(state, "runtime", None),
+                    background_tasks=getattr(state, "background_tasks", None),
+                    app=arg,
+                    _states=getattr(state, "extension_states", None) or {},
+                )
+            )
+
+        enter.__wrapped__ = lifespan  # type: ignore[attr-defined]
+        return enter
+
+    @property
+    def lifespan_after(self) -> tuple[str, ...]:
+        return self.server.lifespan_after
+
+    @property
+    def config(self) -> Callable[[], dict] | None:
+        return self.server.config
+
+    @property
+    def configure(self) -> Callable[[Any], None] | None:
+        return self.server.configure
+
+    @property
+    def conversation_reads(self) -> ConversationReads | None:
+        """The read-path hooks: ``Server.conversation_reads``, or — deprecated — a ``TurnHooks``
+        that still overrides ``augment_conversation*``."""
+        if self.server.conversation_reads is not None:
+            return self.server.conversation_reads
+        hooks = self.turn.hooks
+        if hooks is not None and _overrides_reads(hooks):
+            return hooks  # type: ignore[return-value]
+        return None
+
+    @property
+    def console_permissions(self) -> tuple[ConsolePermission, ...]:
+        return self.console.permissions
+
+    @property
+    def console_tools(self) -> Any:
+        return self.console.tools
+
+    @property
+    def identity(self) -> Callable[[], IdentityContribution] | None:
+        return self.policy.identity
+
+    @property
+    def access(self) -> Callable[[], AccessPolicy] | None:
+        return self.policy.access
+
+    @property
+    def scope_source(self) -> Callable[[], ScopeSource] | None:
+        return self.policy.scope_source
+
+    def __repr__(self) -> str:
+        parts = [f"id={self.id!r}"]
+        for group in ("turn", "data", "server", "console", "policy"):
+            value = getattr(self, group)
+            if value != type(value)():
+                parts.append(f"{group}={value!r}")
+        if self.surfaces:
+            parts.append(f"surfaces={sorted(self.surfaces)!r}")
+        if self.channel is not None:
+            parts.append(f"channel={self.channel!r}")
+        return f"Extension({', '.join(parts)})"
+
+
+def _overrides_reads(hooks: TurnHooks) -> bool:
+    cls = type(hooks)
+    return (
+        getattr(cls, "augment_conversation_list", None) is not TurnHooks.augment_conversation_list
+        or getattr(cls, "augment_conversation", None) is not TurnHooks.augment_conversation
+    )
+
+
+def as_extension(obj: Extension | ExtensionSource) -> Extension:
+    """``obj`` itself, or the extension an :class:`ExtensionSource` produces."""
+    if isinstance(obj, Extension):
+        return obj
+    if isinstance(obj, ExtensionSource):
+        produced = obj.as_extension()
+        if not isinstance(produced, Extension):
+            raise TypeError(f"{type(obj).__name__}.as_extension() returned {type(produced).__name__}, not Extension")
+        if produced.source is None:
+            object.__setattr__(produced, "source", obj)
+        return produced
+    raise TypeError(f"expected an Extension or an ExtensionSource, got {type(obj).__name__}")
+
+
+def inert(extension_id: str) -> Extension:
+    """An installed feature that needs configuration and has none yet (ADR 0104): its entry point
+    answers this until the application hands over the configured extension. No routes, no hooks,
+    no lifespan — only ``features[id]`` as ``{"enabled": false}``, so a reader can tell "installed,
+    not configured" from "not installed"."""
+    return Extension(extension_id, server=Server(config=lambda: {"enabled": False}))
 
 
 def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Extension]:
@@ -214,9 +535,10 @@ def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Exten
     object's ``id`` makes those surfaces disagree, so reject it at the construction boundary.
     """
     normalized: dict[str, Extension] = {}
-    for registered_id, extension in extensions.items():
-        if not isinstance(extension, Extension):
-            raise TypeError(f"extension {registered_id!r} is {type(extension).__name__}, not Extension")
+    for registered_id, given in extensions.items():
+        if not isinstance(given, (Extension, ExtensionSource)):
+            raise TypeError(f"extension {registered_id!r} is {type(given).__name__}, not Extension")
+        extension = as_extension(given)
         if not isinstance(extension.id, str) or not EXTENSION_ID_RE.fullmatch(extension.id):
             raise ValueError(
                 f"extension id {extension.id!r} is not [a-z][a-z0-9_]* — the id doubles as the "
@@ -242,6 +564,23 @@ def installed_extension_ids() -> set[str]:
     return {ep.name for ep in importlib.metadata.entry_points(group=EXTENSION_GROUP)}
 
 
+def installed_channel_ids() -> set[str]:
+    """The ids of every installed channel (ADR 0259) — what a surface key is checked against."""
+    return {ep.name for ep in importlib.metadata.entry_points(group=CHANNEL_GROUP)}
+
+
+def load_channel(channel_id: str) -> Any:
+    """The installed channel ``channel_id``'s default — its zero-argument factory, called. What
+    ``app.add_channel("<id>")`` adds; a channel configured in code is added as the object itself."""
+    found = list(importlib.metadata.entry_points(group=CHANNEL_GROUP, name=channel_id))
+    if not found:
+        raise ValueError(
+            f"no installed channel {channel_id!r} (installed: {sorted(installed_channel_ids())}) — "
+            "install its distribution, or add the configured channel object"
+        )
+    return found[0].load()()
+
+
 def discover_extensions() -> dict[str, Extension]:
     """Load every installed ``rb2.extensions`` entry point, keyed and sorted by extension id.
 
@@ -257,9 +596,15 @@ def discover_extensions() -> dict[str, Extension]:
                 raise
             logger.warning("skipping stale extension entry point %r: %s", ep.name, exc)
             continue
-        extension = factory()
-        if not isinstance(extension, Extension):
-            raise TypeError(f"extension entry point {ep.name!r} returned {type(extension).__name__}, not Extension")
+        produced = factory()
+        if not isinstance(produced, (Extension, ExtensionSource)):
+            raise TypeError(f"extension entry point {ep.name!r} returned {type(produced).__name__}, not Extension")
+        extension = as_extension(produced)
+        if extension.channel is not None:
+            raise ValueError(
+                f"extension entry point {ep.name!r} contributes a channel: a channel is declared under the "
+                f"{CHANNEL_GROUP!r} entry-point group and is off until an application adds it (ADR 0259)"
+            )
         if ep.name != extension.id:
             raise ValueError(
                 f"extension entry point {ep.name!r} returned Extension.id {extension.id!r}; "

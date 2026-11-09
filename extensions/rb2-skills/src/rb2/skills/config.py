@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from rb2.adapters.pydantic import build_context, build_tools
+from rb2.ext.config import configured, load_env
 
 
 def skills_dir() -> Path | None:

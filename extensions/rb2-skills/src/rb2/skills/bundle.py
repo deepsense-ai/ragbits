@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import yaml
-from rb2.core.files import FileStorageError, validate_key
+from rb2.ext.files import FileStorageError, validate_key
 
 #: Which documented format the parser implements. Bumped when the parser's behaviour changes
 #: for an existing fixture; the fixture directory of the same name pins what that means.

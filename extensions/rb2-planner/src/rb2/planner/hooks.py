@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from rb2.core.hooks import TurnHooks
+from rb2.ext import TurnHooks
 
 from .capability import launched_workstream
 from .store import bind_workstream_in
 
 if TYPE_CHECKING:
-    from rb2.core.adapter import TurnContext
+    from rb2.ext import TurnContext
     from rb2.db import WriteView
 
 

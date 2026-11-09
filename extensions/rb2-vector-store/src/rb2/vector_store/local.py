@@ -8,9 +8,18 @@ import threading
 
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView, keys
 
-from .model import IndexInfo, IndexSpec, RecordPage, SearchHit, SearchQuery, VectorRecord, VectorStoreError
+from .model import (
+    EXTENSION_ID,
+    IndexInfo,
+    IndexSpec,
+    RecordPage,
+    SearchHit,
+    SearchQuery,
+    VectorRecord,
+    VectorStoreError,
+)
 
-MODULE = ModuleHandle("vector_store")
+MODULE = ModuleHandle(EXTENSION_ID)
 INDEXES = MODULE.table("indexes", key=("tenant_id", "index_id"))
 RECORDS = MODULE.table("records", key=("tenant_id", "index_id", "record_id"))
 SCHEMA = Schema(version=1, tables=[INDEXES, RECORDS])

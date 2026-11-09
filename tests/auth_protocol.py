@@ -20,14 +20,14 @@ def principal_route(app):
 
 
 def start_provider(client, provider: str, *, nonce: str = "test-nonce", state: str = "test-state") -> dict:
-    adapter = client.app.state.sign_in_providers.by_name(provider)
+    adapter = client.app.state.extension_states["auth"].registry.by_name(provider)
     url = client.portal.call(partial(adapter.start, client.app.state.db, state=state, nonce=nonce))
     return {"authorize_url": url, "state": state, "nonce": nonce}
 
 
 def complete_provider(client, provider: str, *, nonce: str = "test-nonce") -> httpx.Response:
     client.headers.pop("x-ragbits-user-token", None)
-    adapter = client.app.state.sign_in_providers.by_name(provider)
+    adapter = client.app.state.extension_states["auth"].registry.by_name(provider)
     outcome = client.portal.call(partial(adapter.complete, client.app.state.db, code="the-code", nonce=nonce))
     if isinstance(outcome, SignInCompleted):
         store = AuthSessionStore(client.app.state.db)

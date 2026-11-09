@@ -6,10 +6,9 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.core.identity import DirectoryUser, user_directory
-from rb2.core.principal import Principal
-from rb2.serve.identity import get_principal
-from rb2.serve.launcher import launcher_only
+from rb2.db import Database
+from rb2.ext import Principal
+from rb2.ext.http import database, get_principal, launcher_only
 from rb2.ext.identity import DirectoryUser, user_directory
 
 from .catalog import PETS, Achievement, Pet
@@ -69,9 +68,9 @@ def router(
 
     @routes.get("/api/pets")
     async def collection(request: Request, principal: Principal = Depends(person)) -> JSONResponse:
-        store = PetStore(request.app.state.db, pets)
+        store = PetStore(database(request), pets)
         if legacy_visibility:
-            enabled = await legacy_visibility(request.app.state.db, principal)
+            enabled = await legacy_visibility(database(request), principal)
             await store.initialize_visibility(principal.tenant_key, principal.user_id, enabled)
         return private(hinted(await store.read(principal.tenant_key, principal.user_id)))
 
@@ -80,7 +79,7 @@ def router(
         try:
             return private(
                 hinted(
-                    await PetStore(request.app.state.db, pets).select(
+                    await PetStore(database(request), pets).select(
                         principal.tenant_key, principal.user_id, body.selected, body.enabled
                     )
                 )
@@ -97,14 +96,14 @@ def router(
     @routes.get("/api/console/pets/users/{user_id}", dependencies=[Depends(launcher_only("pets-read"))])
     async def user_collection(user_id: str, request: Request) -> JSONResponse:
         user = await target(request, user_id)
-        return private(hinted(await PetStore(request.app.state.db, pets).read(user.tenant_key, user.user_id)))
+        return private(hinted(await PetStore(database(request), pets).read(user.tenant_key, user.user_id)))
 
     @routes.post("/api/console/pets/access", dependencies=[Depends(launcher_only("pets-manage"))])
     async def access(body: Access, request: Request) -> JSONResponse:
         user = await target(request, body.user_id)
         try:
             return private(
-                await PetStore(request.app.state.db, pets).access(
+                await PetStore(database(request), pets).access(
                     user.tenant_key, user.user_id, body.pet_id, body.access, body.invoked_by
                 )
             )

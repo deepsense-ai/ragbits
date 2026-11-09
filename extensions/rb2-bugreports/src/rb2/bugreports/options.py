@@ -9,7 +9,7 @@ from .delivery import BugReportDelivery
 from .transcript import DEFAULT_MAX_TRANSCRIPT_CHARS, DEFAULT_MAX_TURNS
 
 if TYPE_CHECKING:
-    from rb2.core.principal import Principal
+    from rb2.db import Database
     from rb2.ext import Principal
 
     from . import BugReportRequest

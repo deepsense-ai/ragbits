@@ -48,9 +48,9 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from rb2.core.channel import ChannelAction, ChannelActionRefused, ChannelFact, ChannelLocation
-from rb2.core.identity import LinkRefused, ServiceAccount
-from rb2.core.principal import SERVICE_ACCOUNT, Principal
+from rb2.connections.base import Connectable, credential_scope
+from rb2.ext import Principal
+from rb2.ext.channel import ChannelAction, ChannelActionRefused, ChannelFact, ChannelLocation
 from rb2.ext.identity import SERVICE_ACCOUNT, LinkRefused, ServiceAccount
 
 from .account_link import CONNECTION_ID as SLACK_CONNECTION_ID
@@ -589,14 +589,19 @@ class LocationAdministration:
 
 
 def _catalog_extension(runtime: Any) -> Any | None:
-    """The connections extension — the catalog — found in the runtime's extension set, never
-    imported: its package brings the web channel with it, which this channel's import contract keeps
-    out. It is the one object that keeps grants, so a location's are read and written through it."""
-    for extension in runtime.extensions.values():
-        if callable(getattr(extension, "connections", None)) and callable(
-            getattr(extension, "bind_service_account", None)
+    """The connection catalog — the connections extension's state (ADR 0256) and its source
+    (ADR 0257) — found through the runtime, never imported: its package brings the web channel with it, which this
+    channel's import contract keeps out. It is the one object that keeps grants, so a location's are
+    read and written through it."""
+    candidates = [
+        *getattr(runtime, "extension_states", {}).values(),
+        *(getattr(extension, "source", None) for extension in runtime.extensions.values()),
+    ]
+    for candidate in candidates:
+        if callable(getattr(candidate, "connections", None)) and callable(
+            getattr(candidate, "bind_service_account", None)
         ):
-            return extension
+            return candidate
     return None
 
 

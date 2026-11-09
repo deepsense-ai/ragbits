@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from rb2.core.redaction import PLACEHOLDER, redact_text
+from rb2.ext.turn import PLACEHOLDER, redact_text
 
 from .model import MemoryWithheld, Withheld, WithheldReason
 

@@ -93,7 +93,7 @@ async def generate_query(body: QueryRequest) -> dict:
     try:
         from pydantic_ai import Agent
         from pydantic_ai.usage import UsageLimits
-        from rb2.demo import pydantic_ai_model
+        from rb2.ext.config import pydantic_ai_model
 
         agent = Agent(
             pydantic_ai_model(),

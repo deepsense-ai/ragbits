@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from rb2.config import default_tenant
-from rb2.core.console_permissions import ConsolePermission
-from rb2.core.extension import Extension
+from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Server, ServerContext, inert
+from rb2.ext.config import default_tenant
 
 from .embedding import EmbeddingStrategy, EmbeddingVectorStore, TextRecord, TextSearchQuery
 from .local import SCHEMA, LocalVectorStore, erase_tenant
 from .model import (
     CONTRACT,
+    EXTENSION_ID,
     IndexInfo,
     IndexSpec,
     RecordPage,
@@ -33,40 +34,53 @@ def vector_store(
     """Configure with ``app.use(vector_store())`` for local storage, or pass an external backend.
 
     Pass an embedding strategy to enable ``upsert_text`` and ``search_text``.
-    Console tenants are explicitly configured; no end-user route can select a tenant. Application
-    code accesses ``fastapi_app.state.vector_store`` and must pass its principal's tenant key.
-    External backends and their tenant erasure/connection lifetime remain application-owned.
+    Console tenants are explicitly configured; no end-user route can select a tenant. The store is
+    the extension's state (ADR 0256): application code reaches it with
+    ``ExtensionState("vector_store")`` in a route or ``runtime.extension_state("vector_store")``,
+    and must pass its principal's tenant key. External backends and their tenant
+    erasure/connection lifetime remain application-owned.
     """
     tenants = (default_tenant(),) if tenants is None else tuple(tenants)
     if not tenants or len(set(tenants)) != len(tenants) or any(not t.strip() or len(t) > 200 for t in tenants):
         raise ValueError("tenants must be unique, nonempty names of at most 200 characters")
 
     @asynccontextmanager
-    async def lifespan(app):
-        backend = store if store is not None else LocalVectorStore(app.state.db)
-        app.state.vector_store = (
-            EmbeddingVectorStore(backend, embedding_strategy) if embedding_strategy is not None else backend
-        )
+    async def lifespan(ctx: ServerContext) -> AsyncIterator[VectorStore]:
+        backend = store if store is not None else LocalVectorStore(ctx.db)
+        served = EmbeddingVectorStore(backend, embedding_strategy) if embedding_strategy is not None else backend
+        # Deprecated alias, kept for one release: application code that still reads
+        # `fastapi_app.state.vector_store` should move to `ExtensionState("vector_store")` /
+        # `runtime.extension_state("vector_store")` — the state this lifespan yields (ADR 0256).
+        if ctx.app is not None:
+            ctx.app.state.vector_store = served
         try:
-            yield
+            yield served
         finally:
-            del app.state.vector_store
+            if ctx.app is not None and getattr(ctx.app.state, "vector_store", None) is served:
+                del ctx.app.state.vector_store
 
     return Extension(
-        id="vector_store",
-        console_permissions=(
-            ConsolePermission("admin:vector_store:read", "Read vector indexes"),
-            ConsolePermission("admin:vector_store:manage", "Manage vector indexes"),
+        EXTENSION_ID,
+        data=Data(schema=SCHEMA, erasure=Erasure(tenant=erase_tenant)) if store is None else None,
+        server=Server(routers=[vector_router(tenants)], lifespan=lifespan, config=lambda: {"contract": CONTRACT}),
+        console=Console(
+            permissions=(
+                ConsolePermission("admin:vector_store:read", "Read vector indexes"),
+                ConsolePermission("admin:vector_store:manage", "Manage vector indexes"),
+            )
         ),
-        schema=SCHEMA if store is None else None,
-        on_tenant_erase=erase_tenant if store is None else None,
-        routers=[vector_router(tenants)],
-        lifespan=lifespan,
-        config=lambda: {"contract": CONTRACT},
     )
 
 
+def extension() -> Extension:
+    """The entry point: installed, ``vector_store`` is inert until the application configures it with
+    ``vector_store(...)`` (ADR 0104) — it serves nothing without that configuration."""
+    return inert(EXTENSION_ID)
+
+
 __all__ = [
+    "extension",
+    "EXTENSION_ID",
     "CONTRACT",
     "EmbeddingStrategy",
     "EmbeddingVectorStore",

@@ -45,7 +45,7 @@ class HotelTools:
 def hotels(locations, monkeypatch):
     for name, value in ((PROD, "prod-key"), (SANDBOX, "sandbox-key"), (PERSON, "default-key")):
         monkeypatch.setenv(name, value)
-    conns = locations["runtime"].extensions["connections"]
+    conns = locations["runtime"].extensions["connections"].source
     conns.add(
         "weather-hotels",
         display_name="Hotelbeds",
@@ -158,10 +158,10 @@ async def test_a_choice_no_longer_declared_resolves_nothing(hotels):
     channel = _channel(state, "GONE")
     location = await _enable(state, channel)
     await _act(state, "bind_connection", channel, connection="weather-hotels", credential="sandbox")
-    spec = state["runtime"].extensions["connections"]._specs["weather-hotels"]
+    spec = state["runtime"].extensions["connections"].source._specs["weather-hotels"]
     from dataclasses import replace
 
-    state["runtime"].extensions["connections"]._specs["weather-hotels"] = replace(
+    state["runtime"].extensions["connections"].source._specs["weather-hotels"] = replace(
         spec, shared_credentials={"production": spec.shared_credentials["production"]}
     )
     assert await _held(state, channel, "1.0") is None
@@ -226,7 +226,7 @@ class VaultResolver:
 async def test_a_listing_never_resolves_and_says_presence_unknown(hotels, monkeypatch):
     state = hotels
     vault = VaultResolver()
-    conns = state["runtime"].extensions["connections"]
+    conns = state["runtime"].extensions["connections"].source
     conns.add(
         "weather-vault",
         display_name="Vault",

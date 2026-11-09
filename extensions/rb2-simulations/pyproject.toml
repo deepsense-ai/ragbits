@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "rb2",
+    "rb2-db",
     "fastapi>=0.115",
     "pydantic>=2.7",
 ]
@@ -15,9 +16,12 @@ dependencies = [
 # extra only documents the version the helper is tested against.
 pydantic-ai = ["pydantic-ai-slim>=2.1.0,<3"]
 
-# No `rb2.extensions` entry point on purpose: a simulation drives an agent with generated traffic,
-# so nothing turns on by installation. A main file hands explicitly registered test targets to
-# `RagbitsApp.use(simulations(...))`.
+# The entry point is inert on purpose (ADR 0104): a simulation drives an agent with generated
+# traffic, so nothing turns on by installation. A main file hands explicitly registered test
+# targets to `RagbitsApp.use(simulations(...))`.
+
+[project.entry-points."rb2.extensions"]
+simulations = "rb2.simulations:extension"
 
 [build-system]
 requires = ["hatchling"]
@@ -28,3 +32,4 @@ packages = ["src/rb2.simulations"]
 
 [tool.uv.sources]
 rb2 = { workspace = true }
+rb2-db = { workspace = true }

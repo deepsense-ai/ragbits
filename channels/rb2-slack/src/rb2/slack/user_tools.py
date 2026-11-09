@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from rb2.core.tools import annotate_tool
+from rb2.ext.tools import annotate_tool
 
 from .web_api import SlackCallError, SlackWebApi
 

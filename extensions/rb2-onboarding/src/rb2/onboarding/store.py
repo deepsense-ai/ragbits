@@ -11,7 +11,7 @@ inside one ``Database.aread`` / ``awrite`` (a nested ``begin_write`` deadlocks).
 
 from __future__ import annotations
 
-from rb2.history.tables import now_utc
+from rb2.db import Database, ModuleHandle, ReadView, Schema, WriteView
 from rb2.ext.record import now_utc
 
 #: The extension id — the ``features`` key, the entry point and the storage module, spelled once.

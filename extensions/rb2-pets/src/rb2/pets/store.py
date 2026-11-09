@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Sequence
 from typing import Literal
 
-from rb2.history.tables import now_utc
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 from rb2.ext.record import now_utc
 
 from .catalog import PETS, Pet
@@ -57,6 +57,12 @@ def snapshot(row: dict, pets: Sequence[Pet] = PETS) -> dict:
 def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> dict[str, int]:
     """Forget the conversation's counting cursor while preserving earned pets and totals."""
     return {PROGRESS.name: view.delete_prefix(PROGRESS, tenant_id, conversation_id)}
+
+
+def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
+    """The ``on_tenant_erase`` hook: every collection and counting cursor of one tenant — both
+    tables are led by tenant, so a prefix sweep each."""
+    return {table.name: view.delete_prefix(table, tenant_id) for table in (COLLECTIONS, PROGRESS)}
 
 
 class PetStore:

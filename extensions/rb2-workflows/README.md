@@ -27,5 +27,5 @@ app.use(
 ```
 
 There is no entry point: installing the package turns nothing on. See
-[Configurable workflows](../../docs/how-to/console/expose_workflows.md) and
+[Configurable workflows](../../docs.old/how-to/console/expose_workflows.md) and
 [`examples/workflow_ops`](../../examples/workflow_ops/README.md).

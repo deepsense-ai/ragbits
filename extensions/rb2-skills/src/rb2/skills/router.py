@@ -17,8 +17,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.core.scopes import held_scopes
-from rb2.serve.identity import Principal, get_principal
+from rb2.ext import Principal
+from rb2.ext.http import database, extension_state, get_principal
+from rb2.ext.identity import held_scopes
 
 from .bundle import FORMAT_VERSION, MAX_BODY_BYTES, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError
 from .catalog import ResolvedSkill, SkillCatalog
@@ -63,14 +64,14 @@ def _identified(principal: Principal) -> str:
 
 
 def _extension(request: Request) -> Any:
-    extension = getattr(request.app.state, "extensions", {}).get(EXTENSION_ID)
+    extension = extension_state(request, EXTENSION_ID, required=False)
     if extension is None:
         raise HTTPException(status_code=404, detail="skills are not installed")
     return extension
 
 
 def _service(request: Request) -> SkillService:
-    return _extension(request).service_for(request.app.state.db)
+    return _extension(request).service_for(database(request))
 
 
 def _decode(field: str, value: str) -> bytes:

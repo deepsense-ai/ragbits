@@ -24,7 +24,7 @@ _Avoid_: `Annotator` (the code name), category, taxonomy (bare)
 **Configured dimension**:
 A dimension an operator declared in the console rather than an app in code: a closed label set and
 a prompt an LLM classifies with, held by the launcher per agent and pulled by every instance
-([ADR 0078](../docs/adr/0078-annotation-dimensions-are-configured-in-the-launcher-and-pulled-by-instances.md)).
+([ADR 0078](../docs.old/adr/0078-annotation-dimensions-are-configured-in-the-launcher-and-pulled-by-instances.md)).
 _Avoid_: annotator config, taxonomy editor, dynamic dimension
 
 **Label**:
@@ -103,7 +103,7 @@ _Avoid_: dashboard (bare), view, workspace
 An application's own table on the Analytics page, declared in code by a namespaced id
 (`shop.orders`), a version, typed columns with optional roles and accepted filters, domain
 metrics, default panels and limits, and answered by its provider
-([feature page](../docs/how-to/analytics/show_your_own_datasets.md)).
+([feature page](../docs.old/how-to/analytics/show_your_own_datasets.md)).
 _Avoid_: business table, custom table, report
 
 **Dataset descriptor**:

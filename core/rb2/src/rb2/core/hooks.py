@@ -46,26 +46,10 @@ class TurnHooks:
       ``emit(event)`` appends AG-UI events to the response while anyone still reads it. Part of the
       turn's commit, so it runs even when the consumer left after the reply (ADR 0164). Runs under
       the app's epilogue budget; best-effort (exceptions logged and swallowed).
-    - ``augment_conversation_list`` / ``augment_conversation`` — awaited on the conversation read
-      paths with the :class:`rb2.db.Database`; both return the (possibly modified) payload.
-      A read has no agent, so these run for every installed extension in id order.
-      ``augment_conversation_list`` may also add ``payload["sections"]`` (ADR 0183): a list of
-      ``{"id", "title", "conversations", "actions"?, "delete_hint"?, "placement"?, "collapsible"?,
-      "collapsed"?, "searchable"?}`` — a named group the sidebar renders after the owned list (``placement:
-      "after_owned"``, the default) or after those (``"after_shared"``); "shared with you" is a block
-      of its own below the list (ADR 0216). Its
-      ``conversations`` rows have core's row shape and are **moved**, not copied: remove them from
-      ``payload["conversations"]`` so no row shows twice. Whichever side of ``shares`` the hook runs
-      on, owned rows get their reach stamped, in the list and in sections alike. ``actions`` narrows
-      what the sidebar offers on the section's owned rows (any of ``"delete"``, ``"rename"``,
-      ``"share"``; default ``["delete"]``); a row shared with the caller stays a shared row, with no
-      management actions. ``delete_hint`` is extra text in the delete confirmation.
-      ``collapsible: true`` turns the heading into a disclosure; ``collapsed: true`` is its initial
-      state (both default false) — the reader's own choice is remembered per section ``id``, so pick
-      one no other extension would, and it wins; the section opens while the open conversation is
-      inside it. ``searchable: true`` lets conversation search reach the section's rows, by title
-      and by content; absent or false, they are on the sidebar but not searched. Append to an
-      existing ``payload.get("sections", [])`` rather than replacing it.
+    - ``augment_conversation_list`` / ``augment_conversation`` — **deprecated here** (ADR 0257): a
+      read has no turn and no agent, so these belong on a
+      :class:`~rb2.core.extension.ConversationReads` passed as ``Server(conversation_reads=...)``,
+      where they are documented. A ``TurnHooks`` that still overrides them is honoured and warns.
     """
 
     def turn_scope(self, ctx: TurnContext) -> AbstractContextManager[None]:

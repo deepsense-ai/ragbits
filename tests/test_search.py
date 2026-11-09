@@ -253,6 +253,6 @@ def test_the_limits_bound_the_scan_and_the_query_is_validated(client):
 
 def test_limits_come_from_the_environment_and_are_validated(monkeypatch):
     monkeypatch.setenv("RAGBITS_SEARCH_RESULT_LIMIT", "5")
-    assert search().result_limit == 5
+    assert search().config()["result_limit"] == 5
     with pytest.raises(ValueError):
         search(conversation_limit=0)

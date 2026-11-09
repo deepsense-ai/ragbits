@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from rb2.serve.launcher import launcher_only
+from rb2.ext.http import database, launcher_only
 
 from .access import require_launcher_read
 from .conversations import label_column
@@ -127,11 +127,12 @@ async def _run_scan(request: Request, scope: AgentScope, limit: int) -> ScanResu
                 return
             await asyncio.sleep(0.1)
 
+    db = database(request)
     watcher = asyncio.create_task(watch_disconnect())
     try:
         result = await asyncio.to_thread(
             scan,
-            request.app.state.db,
+            db,
             agents=scope.agents,
             deadline_seconds=DEADLINE_SECONDS,
             limit=limit,

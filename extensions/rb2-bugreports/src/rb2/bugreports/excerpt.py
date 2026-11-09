@@ -26,9 +26,16 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-from rb2.core.events import TOOL_DISPLAY_EVENT, USER_MESSAGE_EVENT, read_turn
-from rb2.core.store import AguiStore, owned_by, redacted_events
-from rb2.history.host_schema import HOST
+from rb2.ext.record import (
+    CONVERSATIONS,
+    CORE,
+    TOOL_DISPLAY_EVENT,
+    USER_MESSAGE_EVENT,
+    AguiStore,
+    owned_by,
+    read_turn,
+    redacted_events,
+)
 from rb2.db import Context, Database
 
 from .delivery import FiledReport

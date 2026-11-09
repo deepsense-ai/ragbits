@@ -24,7 +24,7 @@ The application, top to bottom:
     launcher offers next to the installed issuers, and names the console role a developer gets.
 3.  **Connections** (ADR 0006) — the ``rb2.connections`` catalog declares an
     opt-in Google Calendar capability (``conns.add`` + ``OAuth2Resolver``); ``conns.tools`` registers
-    the shared ``GoogleCalendarTools`` class and ``app.use(conns)`` wires the extension.
+    the shared ``GoogleCalendarTools`` class and ``app.configure([conns])`` wires the extension.
     ``build_tools()`` attaches the tools per turn, only for
     users who connected — the framework does the grant lookup + token refresh.
 4.  **Multi-run turn + subagent card** (ADR 0008, ADR 0009) — when a message opens a new
@@ -317,11 +317,13 @@ app = rb2.create_app()
 # The developer page's roles are the application's; the hook automatically
 # names the launcher console role (ADR 0195), so a developer described as `admin` administers
 # the console too. Everyone else gets no opinion, and the role an operator set stands.
-app.use(
-    auth(
-        providers=[*installed_providers_from_env(), DeveloperSignInProvider()],
-        console_role=lambda user: "admin" if "admin" in user.metadata.get("roles", ()) else None,
-    )
+app.configure(
+    [
+        auth(
+            providers=[*installed_providers_from_env(), DeveloperSignInProvider()],
+            console_role=lambda user: "admin" if "admin" in user.metadata.get("roles", ()) else None,
+        )
+    ]
 )
 
 # Every Google-backed piece (SSO sign-in, the calendar connection) needs GOOGLE_CLIENT_ID/
@@ -347,7 +349,7 @@ if GOOGLE_CONFIGURED:
         ),
     )
     conns.tools("google-calendar")(GoogleCalendarTools)
-    app.use(conns)
+    app.configure([conns])
 else:
     conns = None
 
@@ -465,16 +467,18 @@ async def _classify_stage(turn: TurnText) -> str:
     return await classify_stage(turn.conversation or turn.user_text or "")
 
 
-app.use(
-    annotations(
-        # before: classified pre-response, handed to the agent via before_labels().
-        intent=Annotator(
-            labels=INTENT_LABELS, classify=_classify_intent, render=single_label, phase="before", version="v1"
-        ),
-        # after: classified post-commit, off the latency path (they can see the reply).
-        topic=Annotator(labels=TOPIC_LABELS, classify=_classify_topics, version="v1"),
-        stage=Annotator(labels=STAGE_LABELS, classify=_classify_stage, render=single_label, version="v1"),
-    )
+app.configure(
+    [
+        annotations(
+            # before: classified pre-response, handed to the agent via before_labels().
+            intent=Annotator(
+                labels=INTENT_LABELS, classify=_classify_intent, render=single_label, phase="before", version="v1"
+            ),
+            # after: classified post-commit, off the latency path (they can see the reply).
+            topic=Annotator(labels=TOPIC_LABELS, classify=_classify_topics, version="v1"),
+            stage=Annotator(labels=STAGE_LABELS, classify=_classify_stage, render=single_label, version="v1"),
+        )
+    ]
 )
 
 
@@ -534,7 +538,7 @@ class ConciergeTools:
         return declaration.bind(web_search if name == "web_search" else save_itinerary)
 
 
-app.use(rb2.tool_console(ConciergeTools()))
+app.configure([rb2.tool_console(ConciergeTools())])
 
 
 # --------------------------------------------------------------------------------------------------

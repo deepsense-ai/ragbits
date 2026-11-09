@@ -5,9 +5,10 @@ Replaces the retired `noboard upkeep check-refs`. Walks every tracked text file,
 
 - a relative markdown link (in a tracked ``.md`` file, outside code) resolves to no file or directory,
 - an ``ADR NNNN`` mention (in any tracked source or markdown file) names a number with no
-  ``docs/adr/NNNN-*.md`` behind it,
+  ``docs/adr/NNNN-*.md`` (or, for the records kept from before the docs rebuild,
+  ``docs.old/adr/NNNN-*.md``) behind it,
 - an ``@nb/`` reference survives outside the migration's frozen working notes,
-- two ``docs/adr/NNNN-*.md`` records share one number (a bare ``ADR NNNN`` would name either).
+- two records across ``docs/adr/`` and ``docs.old/adr/`` share one number (a bare ``ADR NNNN`` would name either).
 
 Stdlib only; run as ``mise run docs:check`` or ``python3 bin/check_docs_refs.py``.
 """
@@ -21,9 +22,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ADR_DIR = ROOT / "docs" / "adr"
+# The decision record from before the docs rebuild: its numbers stay valid and are never reused.
+OLD_ADR_DIR = ROOT / "docs.old" / "adr"
+ADR_DIRS = (ADR_DIR, OLD_ADR_DIR)
 
 # The migration's working notes cite the old noboard numbering and notation on purpose.
-HISTORICAL = ("docs/migration/", "docs/research/", "docs/adr/inventory.md")
+HISTORICAL = ("docs.old/migration/", "docs.old/research/", "docs.old/adr/inventory.md")
 SOURCE_SUFFIXES = {".py", ".rs", ".ts", ".tsx", ".js", ".toml", ".yml", ".yaml", ".md", ".html"}
 
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
@@ -38,13 +42,18 @@ def tracked_files() -> list[Path]:
     return [ROOT / p for p in out.decode().split("\0") if p]
 
 
-def adr_numbers(adr_dir: Path = ADR_DIR) -> set[str]:
-    return {p.name[:4] for p in adr_dir.glob("[0-9][0-9][0-9][0-9]-*.md")}
+def _records(adr_dirs: Path | tuple[Path, ...]) -> list[Path]:
+    dirs = (adr_dirs,) if isinstance(adr_dirs, Path) else adr_dirs
+    return sorted(p for d in dirs for p in d.glob("[0-9][0-9][0-9][0-9]-*.md"))
 
 
-def check_unique_adr_numbers(adr_dir: Path = ADR_DIR) -> list[str]:
+def adr_numbers(adr_dirs: Path | tuple[Path, ...] = ADR_DIRS) -> set[str]:
+    return {p.name[:4] for p in _records(adr_dirs)}
+
+
+def check_unique_adr_numbers(adr_dirs: Path | tuple[Path, ...] = ADR_DIRS) -> list[str]:
     by_number: dict[str, list[str]] = {}
-    for p in sorted(adr_dir.glob("[0-9][0-9][0-9][0-9]-*.md")):
+    for p in _records(adr_dirs):
         by_number.setdefault(p.name[:4], []).append(p.name)
     return [
         f"docs/adr/: ADR {number} is taken by {len(names)} records: {', '.join(names)}"
@@ -81,7 +90,7 @@ def check_adr_mentions(path: Path, text: str, known: set[str]) -> list[str]:
     for number in ADR_MENTION.findall(text):
         if number not in known and number not in seen:
             seen.add(number)
-            problems.append(f"{path.relative_to(ROOT)}: `ADR {number}` has no record in docs/adr/")
+            problems.append(f"{path.relative_to(ROOT)}: `ADR {number}` has no record in docs/adr/ or docs.old/adr/")
     return problems
 
 

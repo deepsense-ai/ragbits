@@ -1,0 +1,24 @@
+{
+    "//": "The shared base of every extension's web surface (extensions/*/src/*/ui): each one's tsconfig is `extends` + `include`. Paths resolve against this directory, so a plugin compiles against the chat packages' sources wherever its Python package lives.",
+    "compilerOptions": {
+        "target": "ES2022",
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "jsx": "react-jsx",
+        "strict": true,
+        "isolatedModules": true,
+        "skipLibCheck": true,
+        "noEmit": true,
+        "baseUrl": ".",
+        "paths": {
+            "@ragbits/agui": ["packages/agui/src/index.ts"],
+            "@ragbits/agui/fixtures": ["packages/agui/src/fixtures/index.ts"],
+            "@ragbits/agui-react": ["packages/agui-react/src/index.ts"],
+            "@ragbits/chat": ["packages/chat/src/index.ts"],
+            "react": ["node_modules/@types/react"],
+            "react/jsx-runtime": ["node_modules/@types/react/jsx-runtime"],
+            "react-dom": ["node_modules/@types/react-dom"]
+        }
+    }
+}

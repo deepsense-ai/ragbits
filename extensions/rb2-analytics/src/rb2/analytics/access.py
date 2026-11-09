@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 
-from rb2.serve.launcher import launcher_only
+from rb2.ext.http import launcher_only
 
 LAUNCHER_ENV = "RAGBITS_LAUNCHER"
 _FALSEY = frozenset({"", "0", "false", "no", "off"})

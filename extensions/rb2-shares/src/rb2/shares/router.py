@@ -38,14 +38,15 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.core.config import share_actions_per_hour, share_lookups_per_hour
-from rb2.core.store import AguiStore, Permission, owned_by, parse_permission
-from rb2.serve.identity import Principal, UserDirectory, get_principal, user_directory
-from rb2.serve.limits import FixedWindowLimit, enforce_cap, principal_key
+from rb2.ext import Principal
+from rb2.ext.config import share_actions_per_hour, share_lookups_per_hour
+from rb2.ext.http import FixedWindowLimit, database, enforce_cap, extension_state, get_principal, principal_key
+from rb2.ext.identity import UserDirectory, user_directory
+from rb2.ext.record import AguiStore, Permission, owned_by, parse_permission
 
 from .adapters import ShareEvent, notify_share, suggest_users
 from .options import SharingOptions
-from .store import ConversationShareStore
+from .store import EXTENSION_ID, ConversationShareStore
 
 #: The most suggestions one query returns — an autocomplete, not a directory export.
 SUGGEST_LIMIT = 10
@@ -163,6 +164,13 @@ async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Pr
     return row
 
 
+def _background_tasks(request: Request) -> set[asyncio.Task] | None:
+    """The server's tracked background tasks, from the extension's state (ADR 0256) — ``None``
+    for an app built without the serve lifespan."""
+    state = extension_state(request, EXTENSION_ID, required=False)
+    return state.background_tasks if state is not None else None
+
+
 def shares_router(options: SharingOptions | None = None) -> APIRouter:
     """The sharing routes over their own pair of hourly caps — one router per app, like
     ``WebSurface.router()``.
@@ -229,7 +237,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             raise HTTPException(status_code=400, detail="that doesn't look like an email address")
         permission = Permission(body.permission)
         tenant_id = principal.tenant_key
-        db = request.app.state.db
+        db = database(request)
         # Ownership gates the whole route, ahead of any branch: the self-invite short-circuit below
         # must not hand a non-owner a fake "granted" for a conversation that reads as 404 to them
         # everywhere else. The store-level owner guards stay as defense-in-depth.
@@ -277,7 +285,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             # Told after the grant is stored, never before: the notifier is an outlet, and a
             # message announcing access that then failed to land would be worse than silence.
             if announce:
-                notify_share(request.app, options.notify, await _event("granted", grantee.user_id))
+                notify_share(_background_tasks(request), options.notify, await _event("granted", grantee.user_id))
             return {
                 "status": "granted",
                 "grantee_user_id": grantee.user_id,
@@ -291,7 +299,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         if not parked:
             raise HTTPException(status_code=404, detail="unknown conversation")
         if announce:
-            notify_share(request.app, options.notify, await _event("pending", None))
+            notify_share(_background_tasks(request), options.notify, await _event("pending", None))
         return {
             "status": "pending",
             "email": email.lower(),
@@ -315,7 +323,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         permission (and display name/email where known, and when they first opened it), addresses still
         waiting for a first sign-in, and the org link if one is live."""
         tenant_id = principal.tenant_key
-        db = request.app.state.db
+        db = database(request)
         await _require_owner(db, tenant_id, conversation_id, principal)
         shares = ConversationShareStore.for_options(db, options)
         grants = await asyncio.to_thread(shares.list_shares, tenant_id, conversation_id, principal.user_id)
@@ -369,7 +377,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         _refuse_write(Permission(body.permission))
         tenant_id = principal.tenant_key
         updated = await asyncio.to_thread(
-            ConversationShareStore.for_options(request.app.state.db, options).update_share_permission,
+            ConversationShareStore.for_options(database(request), options).update_share_permission,
             tenant_id,
             body.conversation_id,
             body.grantee_user_id,
@@ -392,7 +400,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         no-op that reveals nothing. The org link is unaffected — revoke that separately."""
         tenant_id = principal.tenant_key
         await asyncio.to_thread(
-            ConversationShareStore.for_options(request.app.state.db, options).delete_share,
+            ConversationShareStore.for_options(database(request), options).delete_share,
             tenant_id,
             conversation_id,
             grantee_user_id,
@@ -411,7 +419,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         owner-scoped, exactly like revoking a grant."""
         tenant_id = principal.tenant_key
         await asyncio.to_thread(
-            ConversationShareStore.for_options(request.app.state.db, options).delete_pending_share,
+            ConversationShareStore.for_options(database(request), options).delete_pending_share,
             tenant_id,
             conversation_id,
             email,
@@ -440,7 +448,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         )
         tenant_id = principal.tenant_key
         link = await asyncio.to_thread(
-            ConversationShareStore.for_options(request.app.state.db, options).upsert_org_link,
+            ConversationShareStore.for_options(database(request), options).upsert_org_link,
             tenant_id,
             body.conversation_id,
             principal.user_id,
@@ -462,7 +470,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         grants are untouched — those are revoked per person."""
         tenant_id = principal.tenant_key
         await asyncio.to_thread(
-            ConversationShareStore.for_options(request.app.state.db, options).revoke_link,
+            ConversationShareStore.for_options(database(request), options).revoke_link,
             tenant_id,
             conversation_id,
             token,
@@ -481,7 +489,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         (204 whether or not a grant existed): a 404 here would tell a non-grantee whether a grant
         exists, the same oracle the owner-side deletes refuse to be. The org link is untouched."""
         await asyncio.to_thread(
-            ConversationShareStore.for_options(request.app.state.db, options).leave_share,
+            ConversationShareStore.for_options(database(request), options).leave_share,
             principal.tenant_key,
             conversation_id,
             principal.user_id,
@@ -526,7 +534,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             share_lookups, principal_key(principal), detail="too many share-link lookups recently; try again later"
         )
         conversation_id = await asyncio.to_thread(
-            ConversationShareStore.for_options(request.app.state.db, options).resolve_link, token, principal.tenant_key
+            ConversationShareStore.for_options(database(request), options).resolve_link, token, principal.tenant_key
         )
         if conversation_id is None:
             raise HTTPException(status_code=404, detail="this link is no longer valid")

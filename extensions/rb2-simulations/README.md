@@ -5,8 +5,8 @@ Operator-run agent simulations behind the launcher console — a serve extension
 A **simulated user** with a **persona** works through a **scenario**'s ordered **tasks** against an
 explicitly registered **target**. After every reply a deterministic **check** decides whether the
 current task is done; the run moves to the next task until all passed or the turn budget ran out.
-Runs, their transcripts and per-turn metrics (latency, tokens, tool calls) are kept for the
-console's Simulations page, served on the launcher-only `/api/console/simulations` contract
+Runs, their transcripts and per-turn metrics (latency, tokens, tool calls) are kept in the server's
+embedded database for the console's Simulations page, served on the launcher-only `/api/console/simulations` contract
 (`ragbits.simulations.v1`).
 
 The idea follows Ragbits' `agent_simulation` (scenarios, tasks, personas, checkers, metrics); no
@@ -16,7 +16,6 @@ Ragbits code is imported.
 from rb2.simulations import (
     ScriptedSimulatedUser,
     SimulationTarget,
-    SqliteSimulationStore,
     TargetReply,
     TargetRequest,
     simulations,
@@ -45,24 +44,25 @@ app.use(
             respond=respond,
         ),
         simulated_user=ScriptedSimulatedUser(),
-        store=SqliteSimulationStore(".ragbits/simulations.sqlite3"),
     )
 )
 ```
 
-There is **no entry point**: installing the package turns nothing on, and nothing is discovered or
-wrapped automatically. Only the targets a main file registers can be run — register test or
+The entry point is **inert** (ADR 0104): installing the package turns nothing on, and nothing is
+discovered or wrapped automatically. Only the targets a main file registers can be run — register test or
 staging targets, not production adapters. `app.disable("simulations")` (or
 `RAGBITS_DISABLE_EXTENSIONS=simulations`) removes the routes and the lifespan.
 
 ## Registration API
 
-`simulations(*targets, store, simulated_user=None, checker=expected_substring, max_concurrent=2,
+`simulations(*targets, store=None, simulated_user=None, checker=expected_substring, max_concurrent=2,
 max_queued=8, callback_timeout=60.0, run_timeout=600.0, shutdown_grace=5.0, clock=None) -> Extension`
 
 Validated at build: at least one target, unique ids matching `[a-z0-9][a-z0-9_-]{0,63}`, every
 target has a simulated user (its own or the extension-wide one), `1 <= max_concurrent <= 8`. While
-the app runs, the `SimulationService` is `app.state.simulations`.
+the app runs, the `SimulationService` is the extension's state (`ExtensionState("simulations")` from
+`rb2.ext.http` in a route, `ctx.state_of("simulations")` in another lifespan).
+`app.state.simulations` still points at it for one release and is deprecated.
 
 `SimulationTarget(id, title, respond, description="", simulated_user=None)` — one runnable target.
 `simulated_user` overrides the extension-wide one for this target.
@@ -140,10 +140,20 @@ Bounds: 10 tasks, name 120 / persona 4000 / goal 2000 / expected 500 characters,
 `append_turn`, `finish`, `recover`); every state change is a conditional write, and the first
 terminal write wins.
 
+- `DatabaseSimulationStore(db=None, retain=200)` — **the default** (`store=None`): runs live in the
+  server's embedded database under the extension's `simulations/runs`, `simulations/turns` and
+  `simulations/run_order` tables, bound to the server's database in the lifespan. They replicate
+  with the rest of the record and pass through its at-rest codec. Runs carry no tenant, user or
+  conversation of the served agents — they are operator diagnostics against operator-registered
+  targets — so a tenant erase keeps them (`Erasure.retained`); `retain` bounds them instead. Older
+  terminal runs beyond `retain` are pruned. On start, runs a previous process left unfinished are
+  ended `error` (`"Simulation interrupted by server restart"`); because that needs one owner, the
+  store refuses to open (`StoreOwnershipError`) on a record several instances share (PostgreSQL) —
+  pass an explicit store there.
 - `MemorySimulationStore(retain=200)` — per process, gone on restart. Tests and examples.
-- `SqliteSimulationStore(path, retain=200)` — durable, in its **own SQLite file**, separate from the
-  server's embedded database (results are operator diagnostics, not tenant data, and are neither
-  erased with conversations nor replicated). Older terminal runs beyond `retain` are pruned.
+- `SqliteSimulationStore(path, retain=200)` — **deprecated**; kept one release for applications that
+  pass it explicitly. Durable, in its **own SQLite file**, outside the server's embedded database, so
+  its rows are neither replicated nor erased. Older terminal runs beyond `retain` are pruned.
   - **One owner process.** `open()` takes an exclusive non-blocking `flock` on `<path>.lock` and
     raises `StoreOwnershipError` when another process holds it. Serve the extension from a single
     worker per results file. On start, runs a previous process left unfinished are ended `error`

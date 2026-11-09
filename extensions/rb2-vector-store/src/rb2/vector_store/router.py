@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from rb2.serve.launcher import launcher_only
+from rb2.ext.http import extension_state, launcher_only
 
 from .embedding import EmbeddingVectorStore, TextSearchQuery, TextUpsert
-from .model import CONTRACT, Identifier, IndexSpec, SearchQuery, Upsert, VectorStore, VectorStoreError
+from .model import CONTRACT, EXTENSION_ID, Identifier, IndexSpec, SearchQuery, Upsert, VectorStore, VectorStoreError
 
 
 def vector_router(tenants: tuple[str, ...]) -> APIRouter:
@@ -15,7 +15,7 @@ def vector_router(tenants: tuple[str, ...]) -> APIRouter:
     manage = [Depends(launcher_only("vector-store-manage"))]
 
     def backend(request: Request) -> VectorStore:
-        return request.app.state.vector_store
+        return extension_state(request, EXTENSION_ID)
 
     def tenant_key(tenant: str) -> str:
         if tenant not in tenants:

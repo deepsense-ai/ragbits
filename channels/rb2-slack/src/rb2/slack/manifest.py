@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 from urllib.parse import quote
 
-from rb2.config import base_url
+from rb2.ext.config import base_url
 
 from .chunks import MAX_SUGGESTED_PROMPTS, SuggestedPrompt
 from .config import connections_callback_url, validate_public_url

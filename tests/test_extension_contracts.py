@@ -10,19 +10,19 @@ from rb2.db import Database
 # Absence of a tenant hook is recorded as a limitation, never inferred to mean full erasure.
 CONTRACTS = {
     "evaluations": StorageContract("host operator definitions and runs; conversation-scoped scores", True, True),
-    "auth": StorageContract("tenant/user identities and login sessions", False, False),
-    "bugreports": StorageContract("tenant/user reports, optionally conversation-associated", True, False),
+    "auth": StorageContract("tenant/user identities and login sessions", False, True),
+    "bugreports": StorageContract("tenant/user reports, optionally conversation-associated", True, True),
     # A tenant erase reaches its location bindings and their lifecycle evidence (ADR 0210).
     "connections": StorageContract("tenant/user connection grants and location connection evidence", False, True),
-    "feedback": StorageContract("conversation ratings; erased content is scrubbed", True, False),
+    "feedback": StorageContract("conversation ratings; erased content is scrubbed", True, True),
     "files": StorageContract("conversation file metadata and owner-addressed bytes", True, True),
     "memory": StorageContract("tenant/user corpus with conversation provenance", True, True),
     "onboarding": StorageContract("tenant/user tour milestone; release notes are files, not rows", False, True),
-    "pets": StorageContract("tenant/user pet collections and per-conversation turn progress", True, False),
+    "pets": StorageContract("tenant/user pet collections and per-conversation turn progress", True, True),
     "planner": StorageContract("tenant/user plans, each homed in a conversation and bound to others", True, True),
     "permissions": StorageContract("tenant scope catalogue and assignments", False, True),
-    "ragbits_chat": StorageContract("conversation adapter state", True, False),
-    "settings": StorageContract("tenant/user settings", False, False),
+    "ragbits_chat": StorageContract("conversation adapter state", True, True),
+    "settings": StorageContract("tenant/user settings", False, True),
     "shares": StorageContract("conversation grants and tenant indexes", True, True),
     "skills": StorageContract("tenant/user bundles and application-shipped definitions", False, True),
 }

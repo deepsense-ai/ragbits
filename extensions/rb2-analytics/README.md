@@ -6,7 +6,7 @@ a project's whole database, every agent it registers included.
 
 The distribution ships two independently configurable extension factories: `analytics` for
 reads and `annotations` for optional write-time classification. Annotation imports remain
-`rb2.annotations`; see [the contract](ANNOTATIONS.md). With no dimensions configured the
+`rb2.annotations`; see [the contract](../rb2-annotations/README.md). With no dimensions configured the
 annotation hooks are inert.
 
 ```bash
@@ -73,13 +73,13 @@ The Python storage reader and launcher aggregate reader use `ragbits-analytics-c
 the existing `rb2-db` wheel. Neither reader prices a call: spend is the `cost_usd` the store
 stamped on each `llm_calls` row when it was written, from the registry (seed plus the application's
 `register_pricing`) in force at that instant, so the two readers sum the same figure by construction.
-See [ADR 0077](../../docs/adr/0077-analytics-calculations-are-shared-rust.md) and
-[ADR 0124](../../docs/adr/0124-a-model-call-is-priced-once-at-write-time.md).
+See [ADR 0077](../../docs.old/adr/0077-analytics-calculations-are-shared-rust.md) and
+[ADR 0124](../../docs.old/adr/0124-a-model-call-is-priced-once-at-write-time.md).
 
 ## Cost and bounds
 
 Every request is a **full project scan** across all tenants — four scans with a msgpack decode per row, and no
-index, because the labels are opaque bytes inside a value field. [ADR 0014](../../docs/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md) is explicit that new access
+index, because the labels are opaque bytes inside a value field. [ADR 0014](../../docs.old/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md) is explicit that new access
 patterns pay for their own index tables, and none exists yet.
 
 So the scan merge-reads the keyspaces in bounded chunks. A 10-second deadline and client
@@ -142,7 +142,7 @@ For a future shared default, keep one versioned layout JSON document per project
 natural HTTP seam, and `/api/*` is already behind its admin auth. Embedded redb on a persistent
 volume is sufficient for one launcher instance; multiple GCP replicas need shared storage such as
 Cloud SQL or Firestore. Layout authorization does not replace the separate cross-tenant analytics
-access boundary in [ADR 0022](../../docs/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md).
+access boundary in [ADR 0022](../../docs.old/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md).
 
 The demo seeds rows for the registered `classifier` agent. A custom scratch setup can repeat
 `--agent NAME` to seed every agent name the target project registers; names outside that registry are
@@ -177,7 +177,7 @@ An application adds its own tables with `app.use(analytics(datasets=[...]))`: ty
 plus in-process providers, served through two launcher-signed operations
 (`GET /api/analytics/datasets`, `POST /api/analytics/datasets/{id}/query`) and rendered by the same
 console page. `native=False` serves only the datasets. See
-[Application analytics datasets](../../docs/how-to/analytics/show_your_own_datasets.md) and
+[Application analytics datasets](../../docs.old/how-to/analytics/show_your_own_datasets.md) and
 [`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).
 
 ## Public calculation inputs
