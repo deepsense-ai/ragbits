@@ -20,17 +20,28 @@
  *   </AguiProvider>
  */
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react'
-import type { CustomItem, DependentConversation, DocumentSourceItem, TimelineItem } from '@ragbits/agui'
+import type {
+    CustomItem,
+    DependentConversation,
+    DocumentSourceItem,
+    QuestionnaireAnswer,
+    TimelineItem,
+} from '@ragbits/agui'
 import type { DependentsCopy } from './components/dependentsCopy'
 
 /**
  * Answer a confirmation card. `editedArgs` approves the call with those arguments instead of the
  * ones it proposed (the AG-UI `editedArgs` payload); the server decides whether it accepts them.
  */
+/**
+ * Answers a confirmation card. A questionnaire card passes `answer` (its answers, the resume payload
+ * verbatim) with `confirmed: false`; the card is then `answered`, not declined.
+ */
 export type RespondToConfirmation = (
     confirmationId: string,
     confirmed: boolean,
-    editedArgs?: Record<string, unknown>
+    editedArgs?: Record<string, unknown>,
+    answer?: QuestionnaireAnswer
 ) => void
 
 export interface BlockProps<Item extends TimelineItem = TimelineItem> {

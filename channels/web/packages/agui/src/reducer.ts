@@ -29,6 +29,8 @@ import type {
     MessagesSnapshotEvent,
     ModelUsage,
     PlanTask,
+    Questionnaire,
+    QuestionnaireAnswer,
     ReferencePayload,
     ToolDisplayPayload,
     ResumeDecisionsPayload,
@@ -41,6 +43,7 @@ import type {
     UsagePayload,
 } from './events'
 import {
+    QUESTIONNAIRE_REASON,
     RESUME_DECISIONS_EVENT,
     RAGBITS_CUSTOM,
     TURN_NOT_SAVED_EVENT,
@@ -89,6 +92,8 @@ export interface ConfirmationResponseEntry {
     queued?: boolean
     /** The approval changed the call's arguments (ADR 0217). */
     edited?: boolean
+    /** A questionnaire's answers: the card is `answered`, neither approved nor declined. */
+    answer?: QuestionnaireAnswer
 }
 
 /** Appended when the user aborts a streaming run. */
@@ -286,6 +291,10 @@ export interface ConfirmationItem {
     queued?: boolean
     /** Approved with the user's edits to the arguments (ADR 0217); `args` still holds the proposed ones. */
     edited?: boolean
+    /** Set when the interrupt asks questions (reason `"questionnaire"`) rather than to run a tool. */
+    questionnaire?: Questionnaire
+    /** The questionnaire's answers, once given. */
+    answer?: QuestionnaireAnswer
 }
 
 export interface EscalationItem {
@@ -708,8 +717,12 @@ export function reduceEntry(
                 // The answer that is not held sends the held ones with it (ADR 0217).
                 entry.queued ? conv : withQueuedAnswersSent(conv),
                 entry.confirmationId,
-                entry.confirmed ? 'confirmed' : 'declined',
-                { queued: entry.queued === true, edited: entry.edited === true }
+                isRecord(entry.answer) ? 'answered' : entry.confirmed ? 'confirmed' : 'declined',
+                {
+                    queued: entry.queued === true,
+                    edited: entry.edited === true,
+                    ...(isRecord(entry.answer) && { answer: entry.answer }),
+                }
             )
 
         case 'RUN_CANCELLED':
@@ -924,7 +937,7 @@ export function reduceEntry(
 
         case 'TOOL_CALL_RESULT': {
             if (!entry.toolCallId) return fallback(conv, entry)
-            return upsertItem<ToolItem>(
+            const withResult = upsertItem<ToolItem>(
                 conv,
                 toolKey(entry.toolCallId),
                 () => ({
@@ -942,6 +955,7 @@ export function reduceEntry(
                     phase: 'complete',
                 })
             )
+            return withQuestionnaireAnswer(withResult, entry.toolCallId, entry.content)
         }
 
         // ----- activity & state --------------------------------------------------
@@ -1013,19 +1027,34 @@ function applyInterrupt(
             summary: payload.summary ?? null,
         })
     }
-    // Any other interrupt is a tool-confirmation request.
     const confirmationId = interrupt.id ?? interrupt.toolCallId ?? ''
-    const raised: ConfirmationItem = {
-        kind: 'confirmation',
-        key: confirmationKey(confirmationId),
-        confirmationId,
-        ...(interrupt.toolCallId && { toolCallId: interrupt.toolCallId }),
-        toolName: String(meta.tool_name ?? 'unknown_tool'),
-        description: String(meta.tool_description ?? interrupt.message ?? ''),
-        args: isRecord(meta.arguments) ? meta.arguments : {},
-        ...(isRecord(meta.details) && { details: meta.details }),
-        decision: 'pending',
-    }
+    // Questions for the user: the same card lifecycle, answered with a form instead of run/don't run.
+    // A questionnaire with no readable question falls back to a plain confirmation card.
+    const questionnaire = interrupt.reason === QUESTIONNAIRE_REASON ? readQuestionnaire(meta.questionnaire) : null
+    // Any other interrupt is a tool-confirmation request.
+    const raised: ConfirmationItem = questionnaire
+        ? {
+              kind: 'confirmation',
+              key: confirmationKey(confirmationId),
+              confirmationId,
+              ...(interrupt.toolCallId && { toolCallId: interrupt.toolCallId }),
+              toolName: 'questionnaire',
+              description: questionnaire.title ?? interrupt.message ?? '',
+              args: {},
+              questionnaire,
+              decision: 'pending',
+          }
+        : {
+              kind: 'confirmation',
+              key: confirmationKey(confirmationId),
+              confirmationId,
+              ...(interrupt.toolCallId && { toolCallId: interrupt.toolCallId }),
+              toolName: String(meta.tool_name ?? 'unknown_tool'),
+              description: String(meta.tool_description ?? interrupt.message ?? ''),
+              args: isRecord(meta.arguments) ? meta.arguments : {},
+              ...(isRecord(meta.details) && { details: meta.details }),
+              decision: 'pending',
+          }
     // Without an id there is nothing to match a later raise against: every such card is its own.
     if (confirmationId === '') return appendItem(conv, { ...raised, key: seqKey(conv, 'confirmation') })
     const index = conv.byKey[raised.key]
@@ -1038,6 +1067,63 @@ function applyInterrupt(
     // under the same id. The answered card keeps its place and decision under a retired key; the
     // id's key moves to a new pending card the user can answer.
     return appendItem(retireItem(conv, index, `${raised.key}@${index}`), raised)
+}
+
+/**
+ * A questionnaire's metadata as the card renders it, or `null` when it holds no usable question.
+ * Read like any stored payload: a malformed question is dropped, never allowed to fail the fold.
+ */
+function readQuestionnaire(value: unknown): Questionnaire | null {
+    if (!isRecord(value) || !Array.isArray(value.questions)) return null
+    const questions = value.questions.flatMap((question) => {
+        if (!isRecord(question) || typeof question.id !== 'string' || typeof question.question !== 'string') return []
+        const options = Array.isArray(question.options)
+            ? question.options.filter((option): option is string => typeof option === 'string')
+            : []
+        return [
+            {
+                id: question.id,
+                question: question.question,
+                options,
+                multiple: question.multiple === true && options.length > 0,
+                ...(typeof question.hint === 'string' && question.hint !== '' && { hint: question.hint }),
+            },
+        ]
+    })
+    if (questions.length === 0) return null
+    return { title: typeof value.title === 'string' && value.title !== '' ? value.title : null, questions }
+}
+
+/**
+ * A questionnaire card's answers, read from its `ask_user` call's result — the record a replay has of
+ * them: the resume that carried them is not stored, and its decisions record keeps no answer. The
+ * result lists `{id, selected?, text?}` per question; it becomes the card's `answer` in the resume
+ * payload's own shape. The answer given live (`CONFIRMATION_RESPONSE`) is kept when present.
+ */
+function withQuestionnaireAnswer(conv: Conversation, toolCallId: string, content: unknown): Conversation {
+    const index = conv.byKey[confirmationKey(toolCallId)]
+    const card = index === undefined ? undefined : (conv.items[index] as ConfirmationItem)
+    if (!card?.questionnaire || card.answer) return conv
+    let result: unknown = content
+    if (typeof content === 'string') {
+        try {
+            result = JSON.parse(content)
+        } catch {
+            return conv
+        }
+    }
+    if (!isRecord(result) || !Array.isArray(result.answers)) return conv
+    const answer: QuestionnaireAnswer = {}
+    for (const row of result.answers) {
+        if (!isRecord(row) || typeof row.id !== 'string') continue
+        const selected = Array.isArray(row.selected)
+            ? row.selected.filter((value): value is string => typeof value === 'string')
+            : []
+        const question = card.questionnaire.questions.find((q) => q.id === row.id)
+        if (selected.length > 0) answer[row.id] = question?.multiple ? selected : selected[0]
+        if (typeof row.text === 'string' && row.text.trim() !== '') answer[`${row.id}_other`] = row.text
+    }
+    return Object.keys(answer).length > 0 ? replaceItem(conv, index!, { ...card, answer }) : conv
 }
 
 /** Move the item at `index` to a new key, freeing its old one for a newer item. */
@@ -1055,12 +1141,22 @@ function decideConfirmation(
     conv: Conversation,
     confirmationId: string,
     decision: Exclude<ConfirmationDecision, 'pending'>,
-    { queued = false, edited = false }: { queued?: boolean; edited?: boolean } = {}
+    {
+        queued = false,
+        edited = false,
+        answer,
+    }: { queued?: boolean; edited?: boolean; answer?: QuestionnaireAnswer } = {}
 ): Conversation {
     const next = patchItem<ConfirmationItem>(
         conv,
         confirmationKey(confirmationId),
-        (item) => ({ ...item, decision, ...(queued ? { queued } : {}), ...(edited ? { edited } : {}) })
+        (item) => ({
+            ...item,
+            decision,
+            ...(queued ? { queued } : {}),
+            ...(edited ? { edited } : {}),
+            ...(answer ? { answer } : {}),
+        })
     )
     return {
         ...next,

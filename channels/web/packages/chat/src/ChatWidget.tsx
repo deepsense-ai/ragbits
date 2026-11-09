@@ -1097,8 +1097,8 @@ function Chat({
     // Stable identity, or `memo(Row)` is defeated for EVERY row on every render — which would throw
     // away the whole reason ratings are indexed per-row rather than handed down as one map.
     const respondToConfirmation = useCallback<RespondToConfirmation>(
-        (id, confirmed, editedArgs) =>
-            store.respondToConfirmation(id, confirmed, editedArgs),
+        (id, confirmed, editedArgs, answer) =>
+            store.respondToConfirmation(id, confirmed, editedArgs, answer),
         [store]
     )
 

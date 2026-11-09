@@ -587,6 +587,37 @@ export interface ConfirmationInterruptMetadata {
     details?: Record<string, unknown>
 }
 
+/** The interrupt `reason` of a set of questions the agent asks the user (the `ask_user` tool). */
+export const QUESTIONNAIRE_REASON = 'questionnaire'
+
+/** One question of a questionnaire: answered by picking `options` and/or in the user's own words. */
+export interface QuestionnaireQuestion {
+    id: string
+    question: string
+    /** The answers to pick from; empty for a question answered only in words. */
+    options: string[]
+    /** Several options may be picked (only with `options`). */
+    multiple: boolean
+    hint?: string
+}
+
+export interface Questionnaire {
+    title: string | null
+    questions: QuestionnaireQuestion[]
+}
+
+/**
+ * The answers to a questionnaire — the resume payload, and what a replayed card shows. `<id>` holds
+ * the picked option (an array of them when the question is `multiple`), `<id>_other` the user's own
+ * words; a question left blank has neither key.
+ */
+export type QuestionnaireAnswer = Record<string, unknown>
+
+/** `metadata` of an interrupt with reason `"questionnaire"`. */
+export interface QuestionnaireInterruptMetadata {
+    questionnaire?: { title?: string; questions?: Partial<QuestionnaireQuestion>[] }
+}
+
 /** `metadata` of an interrupt with reason "escalation". */
 export interface EscalationPayload {
     reason?: string

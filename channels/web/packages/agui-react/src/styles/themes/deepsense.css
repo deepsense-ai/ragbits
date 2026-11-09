@@ -157,6 +157,10 @@
 [data-agui-theme='deepsense'] .agui-confirmation {
     border-color: color-mix(in srgb, var(--agui-warning) 40%, transparent);
 }
+/* Questions ask for input, not a risky decision: the accent hue. */
+[data-agui-theme='deepsense'] .agui-questionnaire {
+    border-color: color-mix(in srgb, var(--agui-accent) 35%, transparent);
+}
 
 /* Suggestion chips: bordered rectangles on the shared radius, not pills. */
 [data-agui-theme='deepsense'] .agui-chip {

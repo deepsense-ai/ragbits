@@ -212,3 +212,56 @@ describe('ConfirmationBlock says what became of the question', () => {
         expect(container.querySelector('.agui-confirmation-verdict')?.textContent).toContain('edits')
     })
 })
+
+describe('ConfirmationBlock renders a questionnaire as a form', () => {
+    const form = (over: Partial<ConfirmationItem> = {}): ConfirmationItem => ({
+        kind: 'confirmation',
+        key: 'k',
+        confirmationId: 'ask-1',
+        toolName: 'questionnaire',
+        description: 'Your trip',
+        args: {},
+        decision: 'pending',
+        questionnaire: {
+            title: 'Your trip',
+            questions: [
+                { id: 'airport', question: 'Flying from?', options: ['WAW', 'KRK'], multiple: false },
+                { id: 'interests', question: 'Interests?', options: ['food', 'museums'], multiple: true },
+                { id: 'budget', question: 'Budget?', options: [], multiple: false, hint: 'Rough is fine' },
+            ],
+        },
+        ...over,
+    })
+
+    it('sends picked options and own words as the answer', () => {
+        const onRespond = vi.fn()
+        render(<ConfirmationBlock item={form()} onRespond={onRespond} />)
+        const send = screen.getByRole('button', { name: 'Send answers' })
+        expect(send).toHaveProperty('disabled', true)
+
+        fireEvent.click(screen.getByRole('button', { name: 'WAW' }))
+        fireEvent.click(screen.getByRole('button', { name: 'KRK' })) // single choice: replaces WAW
+        fireEvent.click(screen.getByRole('button', { name: 'food' }))
+        fireEvent.click(screen.getByRole('button', { name: 'museums' }))
+        fireEvent.change(screen.getByPlaceholderText('Your answer'), { target: { value: '  2k  ' } })
+        fireEvent.click(send)
+
+        expect(onRespond).toHaveBeenCalledWith('ask-1', false, undefined, {
+            airport: 'KRK',
+            interests: ['food', 'museums'],
+            budget_other: '2k',
+        })
+    })
+
+    it('shows each answer once answered, and a blank one as not answered', () => {
+        const { container } = render(
+            <ConfirmationBlock
+                item={form({ decision: 'answered', answer: { airport: 'KRK', interests_other: 'wine' } })}
+            />
+        )
+        const answers = [...container.querySelectorAll('.agui-questionnaire-answer')].map((node) => node.textContent)
+        expect(answers).toEqual(['KRK', 'wine', 'Not answered'])
+        expect(container.querySelector('.agui-confirmation-verdict')?.textContent).toContain('Answered')
+        expect(screen.queryByRole('button', { name: 'Send answers' })).toBeNull()
+    })
+})

@@ -27,8 +27,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from ag_ui.core import BaseEvent, EventType, RunErrorEvent
-from pydantic_ai import Agent, CapabilityEvent, ModelMessagesTypeAdapter
+from ag_ui.core import BaseEvent, EventType, RunErrorEvent, RunFinishedEvent, RunFinishedInterruptOutcome
+from pydantic_ai import Agent, AgentRunResultEvent, CapabilityEvent, DeferredToolRequests, ModelMessagesTypeAdapter
 from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.ui import NativeEvent
@@ -61,6 +61,7 @@ from rb2.adapter import (
 
 from .compaction import CompactionFailed, compact_history, is_context_limit
 from .context import context_agui_event
+from .questions import is_questionnaire, questionnaire_interrupt, reset_resume_entries, set_resume_entries
 from .recording import llm_call_rows
 from .runner import _compaction_llm_calls, _usage_dict
 
@@ -148,6 +149,33 @@ class _PassThroughEventStream(_ClassifyingEventStream):
     those through verbatim (stamped like every other AG-UI event), so ordering, the RUN_STARTED/
     RUN_FINISHED lifecycle, and the ``on_complete`` usage hook all stay exactly as the base provides.
     """
+
+    #: The output of the turn's last run — a ``DeferredToolRequests`` when it ended on ``ask_user``.
+    last_output: Any = None
+
+    async def handle_run_result(self, event: AgentRunResultEvent) -> AsyncIterator[BaseEvent]:
+        self.last_output = event.result.output
+        async for agui_event in super().handle_run_result(event):
+            yield agui_event
+
+    async def after_stream(self) -> AsyncIterator[BaseEvent]:
+        # A run that ended on `ask_user` finishes with a questionnaire interrupt (the SDK turns only
+        # approvals into interrupts; a deferred call it would report as merely pending).
+        async for event in super().after_stream():
+            if isinstance(event, RunFinishedEvent):
+                event = self._with_questions(event)
+            yield event
+
+    def _with_questions(self, event: RunFinishedEvent) -> RunFinishedEvent:
+        output = self.last_output
+        if not isinstance(output, DeferredToolRequests):
+            return event
+        asks = [questionnaire_interrupt(call) for call in output.calls if is_questionnaire(call, output.metadata)]
+        if not asks:
+            return event
+        outcome = event.outcome
+        interrupts = list(outcome.interrupts) if isinstance(outcome, RunFinishedInterruptOutcome) else []
+        return event.model_copy(update={"outcome": RunFinishedInterruptOutcome(interrupts=[*interrupts, *asks])})
 
     async def handle_capability_event(self, event: CapabilityEvent) -> AsyncIterator[BaseEvent]:
         # The SDK drops capability events; context management's reach the chat (ADR 0157).
@@ -371,6 +399,8 @@ class PydanticFunctionAdapter:
         history = list(ModelMessagesTypeAdapter.validate_json(ctx.memory)) if ctx.memory else []
         run_input = ctx.run_input
         user = last_user_message(run_input)
+        # The answers to an `ask_user` form the previous run ended on, for `deferred_tool_results`.
+        resume_token = set_resume_entries(getattr(run_input, "resume", None))
 
         native_events = self.fn(
             user_input=user[1] if user else "",
@@ -417,6 +447,7 @@ class PydanticFunctionAdapter:
                 yield event
         finally:
             reset_artifact_sink(token)
+            reset_resume_entries(resume_token)
         if rescue_model:
             logger.info("context window exceeded (conversation=%s) — compacting", ctx.conversation_id)
             try:

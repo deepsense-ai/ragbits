@@ -16,7 +16,7 @@
  * only on flush. React binds to it with `useSyncExternalStore` and selectors.
  */
 import { RunAgentError, runAgent } from './client'
-import type { AguiEvent, CompactionPayload } from './events'
+import type { AguiEvent, CompactionPayload, QuestionnaireAnswer } from './events'
 import { RAGBITS_CUSTOM, TURN_NOT_SAVED_EVENT, TURN_WAITING_EVENT } from './events'
 import { newId } from './input'
 import type { ResumeEntry, RunAgentInput } from './input'
@@ -405,10 +405,16 @@ export class ChatStore {
      * approves the call with those arguments instead of the ones it proposed (the AG-UI
      * `editedArgs` payload); it is ignored on a decline.
      */
+    /**
+     * Answer a card of the latest run: approve or decline a tool call (optionally with edited
+     * arguments), or — for a questionnaire — send `answer`, which is the resume payload verbatim and
+     * makes the card `answered` (`confirmed` is then ignored).
+     */
     respondToConfirmation(
         confirmationId: string,
         confirmed: boolean,
-        editedArgs?: Record<string, unknown>
+        editedArgs?: Record<string, unknown>,
+        answer?: QuestionnaireAnswer
     ): void {
         if (this.connection === 'streaming') return
         const card = this.conversation.items.find(
@@ -421,15 +427,15 @@ export class ChatStore {
         const inBatch = open.some((item) => item.confirmationId === confirmationId)
         // A card the conversation does not show is answered on its own, never into a held batch.
         if (!inBatch && this.queuedAnswers.length > 0) return
-        const edited = confirmed && editedArgs !== undefined
-        const answer: ResumeEntry = {
+        const edited = answer === undefined && confirmed && editedArgs !== undefined
+        const entry: ResumeEntry = {
             interruptId: confirmationId,
             status: 'resolved',
-            payload: edited ? { approved: true, editedArgs } : { approved: confirmed },
+            payload: answer ?? (edited ? { approved: true, editedArgs } : { approved: confirmed }),
         }
         const answers = inBatch
-            ? [...this.queuedAnswers.filter((entry) => entry.interruptId !== confirmationId), answer]
-            : [answer]
+            ? [...this.queuedAnswers.filter((queued) => queued.interruptId !== confirmationId), entry]
+            : [entry]
         const waiting = inBatch && open.some((item) => item.confirmationId !== confirmationId)
         // Before any change: a host callback that throws leaves the log and the queue as they were.
         const forwardedProps = waiting ? {} : (this.config.getForwardedProps?.({ resume: true }) ?? {})
@@ -441,6 +447,7 @@ export class ChatStore {
                 confirmed,
                 ...(waiting ? { queued: true } : {}),
                 ...(edited ? { edited: true } : {}),
+                ...(answer !== undefined ? { answer } : {}),
             },
         ])
         if (waiting) return

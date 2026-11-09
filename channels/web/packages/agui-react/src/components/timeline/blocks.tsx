@@ -22,6 +22,9 @@ import type {
     ModelUsage,
     PlanTask,
     PlanItem,
+    Questionnaire,
+    QuestionnaireAnswer,
+    QuestionnaireQuestion,
     ReasoningItem,
     ReferenceItem,
     StepItem,
@@ -845,6 +848,7 @@ export interface ConfirmationBlockProps {
 }
 
 export function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps) {
+    if (item.questionnaire) return <QuestionnaireBlock item={item} questionnaire={item.questionnaire} onRespond={onRespond} />
     return (
         <div className="agui-confirmation agui-card">
             <Eyebrow text="confirmation required" category="custom" />
@@ -886,6 +890,160 @@ export function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps) {
             )}
         </div>
     )
+}
+
+/**
+ * The agent's questions, as a form: each question's options are chips (one, or several when it is
+ * `multiple`), and every question also takes the user's own words. Sending needs at least one answer;
+ * a question left blank goes back unanswered. Once answered, each question shows what was said.
+ */
+function QuestionnaireBlock({
+    item,
+    questionnaire,
+    onRespond,
+}: ConfirmationBlockProps & { questionnaire: Questionnaire }) {
+    const [picked, setPicked] = useState<Record<string, string[]>>({})
+    const [words, setWords] = useState<Record<string, string>>({})
+    const baseId = useId()
+    const pending = item.decision === 'pending'
+    const toggle = (question: QuestionnaireQuestion, option: string) =>
+        setPicked((current) => {
+            const was = current[question.id] ?? []
+            const next = was.includes(option)
+                ? was.filter((value) => value !== option)
+                : question.multiple
+                  ? [...was, option]
+                  : [option]
+            return { ...current, [question.id]: next }
+        })
+    const answer = questionnaireAnswer(questionnaire, picked, words)
+    const canSend = Object.keys(answer).length > 0
+    return (
+        <form
+            className="agui-confirmation agui-questionnaire agui-card"
+            onSubmit={(event) => {
+                event.preventDefault()
+                if (pending && canSend) onRespond?.(item.confirmationId, false, undefined, answer)
+            }}
+        >
+            <Eyebrow text="questions" category="custom" />
+            {questionnaire.title && <p className="agui-questionnaire-title">{questionnaire.title}</p>}
+            <ol className="agui-questionnaire-list">
+                {questionnaire.questions.map((question) => {
+                    const id = `${baseId}-${question.id}`
+                    return (
+                        <li key={question.id} className="agui-questionnaire-question">
+                            <p className="agui-questionnaire-text" id={`${id}-label`}>
+                                {question.question}
+                            </p>
+                            {question.hint && <p className="agui-questionnaire-hint">{question.hint}</p>}
+                            {pending ? (
+                                <>
+                                    {question.options.length > 0 && (
+                                        <div
+                                            className="agui-questionnaire-options"
+                                            role="group"
+                                            aria-labelledby={`${id}-label`}
+                                        >
+                                            {question.options.map((option) => {
+                                                const selected = (picked[question.id] ?? []).includes(option)
+                                                return (
+                                                    <button
+                                                        key={option}
+                                                        type="button"
+                                                        className="agui-chip agui-questionnaire-option"
+                                                        aria-pressed={selected}
+                                                        data-selected={selected || undefined}
+                                                        disabled={!onRespond}
+                                                        onClick={() => toggle(question, option)}
+                                                    >
+                                                        {option}
+                                                    </button>
+                                                )
+                                            })}
+                                        </div>
+                                    )}
+                                    <input
+                                        type="text"
+                                        className="agui-questionnaire-other"
+                                        aria-labelledby={`${id}-label`}
+                                        placeholder={
+                                            question.options.length > 0 ? 'Or answer in your own words' : 'Your answer'
+                                        }
+                                        maxLength={2000}
+                                        disabled={!onRespond}
+                                        value={words[question.id] ?? ''}
+                                        onChange={(event) =>
+                                            setWords((current) => ({ ...current, [question.id]: event.target.value }))
+                                        }
+                                    />
+                                </>
+                            ) : (
+                                <p className="agui-questionnaire-answer">
+                                    {answerText(question, item.answer) ?? (
+                                        <span className="agui-questionnaire-unanswered">Not answered</span>
+                                    )}
+                                </p>
+                            )}
+                        </li>
+                    )
+                })}
+            </ol>
+            {pending ? (
+                <div className="agui-confirmation-actions">
+                    <button
+                        type="submit"
+                        disabled={!onRespond || !canSend}
+                        className="agui-button agui-button-primary"
+                    >
+                        Send answers
+                    </button>
+                </div>
+            ) : (
+                <p className="agui-confirmation-verdict" data-decision={item.decision}>
+                    {questionnaireVerdict(item)}
+                </p>
+            )}
+        </form>
+    )
+}
+
+/**
+ * The resume payload: `<id>` the picked option(s), `<id>_other` the user's own words — the shape the
+ * server's `ask_user` tool reads and its `response_schema` advertises. Blank questions have no key.
+ */
+function questionnaireAnswer(
+    questionnaire: Questionnaire,
+    picked: Record<string, string[]>,
+    words: Record<string, string>
+): QuestionnaireAnswer {
+    const answer: QuestionnaireAnswer = {}
+    for (const question of questionnaire.questions) {
+        const options = (picked[question.id] ?? []).filter((option) => question.options.includes(option))
+        if (options.length > 0) answer[question.id] = question.multiple ? options : options[0]
+        const text = (words[question.id] ?? '').trim()
+        if (text !== '') answer[`${question.id}_other`] = text
+    }
+    return answer
+}
+
+/** One question's answer as a line, or `null` when it was left blank. */
+function answerText(question: QuestionnaireQuestion, answer: QuestionnaireAnswer | undefined): string | null {
+    if (!answer) return null
+    const value = answer[question.id]
+    const options = (Array.isArray(value) ? value : [value]).filter(
+        (option): option is string => typeof option === 'string' && option !== ''
+    )
+    const other = answer[`${question.id}_other`]
+    const parts = [...options, ...(typeof other === 'string' && other.trim() !== '' ? [other.trim()] : [])]
+    return parts.length > 0 ? parts.join(' · ') : null
+}
+
+function questionnaireVerdict(item: ConfirmationItem): string {
+    if (item.queued) return '✓ Answered — sent once you answer the other cards.'
+    if (item.decision === 'skipped') return '– Skipped — you replied in the chat instead.'
+    if (item.decision === 'declined') return '✕ Declined — the questions went unanswered.'
+    return '✓ Answered — the agent continued with your answers.'
 }
 
 /** What became of an answered card, including one held for the run's other cards (ADR 0217). */
