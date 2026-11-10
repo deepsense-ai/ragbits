@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { HistoryClient } from '@ragbits/agui'
+import { HistoryApiError, type HistoryClient } from '@ragbits/agui'
 import { parseSharesConfig, suggestUsers } from '../src/api'
 import { ShareDialog } from '../src/ShareDialog'
 
@@ -41,6 +41,7 @@ describe('parseSharesConfig', () => {
             allowReplyGrants: false,
             notifies: false,
             recipientNote: null,
+            recipientDomains: null,
         })
         expect(
             parseSharesConfig({ org_links: false, user_suggest: true, notifies: true, recipient_note: 'They read.' })
@@ -50,7 +51,15 @@ describe('parseSharesConfig', () => {
             allowReplyGrants: false,
             notifies: true,
             recipientNote: 'They read.',
+            recipientDomains: null,
         })
+    })
+
+    it('reads the allowed recipient domains, and anything malformed as unrestricted', () => {
+        expect(parseSharesConfig({ recipient_domains: ['Acme.com'] })?.recipientDomains).toEqual(['acme.com'])
+        for (const value of [null, 'acme.com', [1], {}]) {
+            expect(parseSharesConfig({ recipient_domains: value })?.recipientDomains).toBeNull()
+        }
     })
 
     it('fails closed: only an explicit true turns reply grants on', () => {
@@ -257,6 +266,37 @@ describe('ShareDialog', () => {
         fireEvent.click(screen.getByRole('menuitem', { name: 'Remove access' }))
         unmount()
         await waitFor(() => expect(client.revokeShare).toHaveBeenCalledWith('c1', 'bob'))
+    })
+
+    it('refuses an address outside the allowed domains before sharing', () => {
+        const client = fakeClient()
+        render(
+            <ShareDialog
+                client={client}
+                conversationId="c1"
+                conversationTitle={null}
+                onClose={vi.fn()}
+                recipientDomains={['acme.com']}
+            />
+        )
+        fireEvent.change(screen.getByLabelText('Add people'), { target: { value: 'eve@other.org,' } })
+        expect(screen.getByRole('alert')).toHaveTextContent('acme.com')
+        addPerson('eve@other.org')
+        expect(screen.queryByRole('button', { name: 'Remove eve@other.org' })).toBeNull()
+        expect(screen.getByRole('alert')).toHaveTextContent('acme.com')
+        expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+        addPerson('bob@acme.com')
+        expect(screen.queryByRole('alert')).toBeNull()
+        expect(screen.getByRole('button', { name: 'Remove bob@acme.com' })).toBeInTheDocument()
+    })
+
+    it('keeps a failed invite in view after the list reloads', async () => {
+        const client = fakeClient({ invite: vi.fn().mockRejectedValue(new HistoryApiError(422, 'Not allowed here')) })
+        render(<ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />)
+        addPerson('eve@other.org')
+        fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+        await waitFor(() => expect(client.listShares).toHaveBeenCalledTimes(2))
+        expect(await screen.findByRole('alert')).toHaveTextContent('Not allowed here')
     })
 
     it('never re-invites someone who already has access', async () => {

@@ -408,6 +408,7 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
         "user_suggest": False,
         "notifies": False,
         "recipient_note": None,
+        "recipient_domains": None,
     }
     assert policy.permission(db_conn, reader, "configured", is_owner=False) == Permission.NONE
     assert not policy.blob_is_visible(db_conn, reader, ref)
@@ -423,6 +424,7 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
         "user_suggest": False,
         "notifies": False,
         "recipient_note": None,
+        "recipient_domains": None,
     }
     # The org link says write, but reply grants are off by default: the link reaches, read-only.
     assert default.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.READ

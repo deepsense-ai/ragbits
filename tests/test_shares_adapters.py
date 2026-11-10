@@ -354,6 +354,12 @@ def test_the_dialog_learns_whether_shares_notify_and_what_recipients_see(make_cl
     assert config["notifies"] is True and config["recipient_note"] == "They read, never reply."
 
 
+def test_the_dialog_learns_which_recipient_domains_are_allowed(make_client):
+    with make_client(recipient_domains=("Acme.com",)) as client:
+        config = client.get("/api/config").json()["features"]["shares"]
+    assert config["recipient_domains"] == ["acme.com"]
+
+
 def test_shares_refuses_an_empty_recipient_note():
     with pytest.raises(ValueError):
         shares(recipient_note="  ")

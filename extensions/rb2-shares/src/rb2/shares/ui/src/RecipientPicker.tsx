@@ -16,6 +16,11 @@ const DEBOUNCE_MS = 200
 // Mirrors the server's liberal check: a local part, an `@`, a dotted domain, no whitespace.
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
+/** Whether `email` is at one of `domains` — the server's exact-domain rule; `null` allows any. */
+export function domainAllowed(email: string, domains: readonly string[] | null): boolean {
+    return domains === null || domains.includes(email.slice(email.lastIndexOf('@') + 1).toLowerCase())
+}
+
 export interface RecipientPickerProps {
     /** The people picked so far. */
     picked: SuggestedUser[]
@@ -30,6 +35,8 @@ export interface RecipientPickerProps {
     api: ShareApiConfig | null
     /** Lower-cased addresses that already have access: suggested, but not pickable again. */
     haveAccess: ReadonlySet<string>
+    /** The domains a recipient must be at (`features.shares.recipient_domains`); `null` allows any. */
+    recipientDomains?: readonly string[] | null
     disabled?: boolean
     inputRef?: React.RefObject<HTMLInputElement | null>
 }
@@ -43,6 +50,7 @@ export function RecipientPicker({
     onSubmit,
     api,
     haveAccess,
+    recipientDomains = null,
     disabled,
     inputRef,
 }: RecipientPickerProps) {
@@ -52,8 +60,15 @@ export function RecipientPicker({
     const listId = useId()
     const abortRef = useRef<AbortController | null>(null)
     const pickedEmails = new Set(picked.map((user) => user.email.toLowerCase()))
-    const selectable = (user: SuggestedUser) => !haveAccess.has(user.email.toLowerCase())
-    const shown = suggestions.filter((user) => !pickedEmails.has(user.email.toLowerCase()))
+    const selectable = (user: SuggestedUser) =>
+        !haveAccess.has(user.email.toLowerCase()) && domainAllowed(user.email, recipientDomains)
+    const shown = suggestions.filter(
+        (user) => !pickedEmails.has(user.email.toLowerCase()) && domainAllowed(user.email, recipientDomains)
+    )
+    // A complete address typed at a domain no one can be invited at: said under the field, never a chip.
+    const typedAddress = query.trim().replace(/[,;]$/, '')
+    const refused =
+        !!recipientDomains?.length && EMAIL_RE.test(typedAddress) && !domainAllowed(typedAddress, recipientDomains)
 
     useEffect(() => {
         if (!api) return
@@ -189,6 +204,11 @@ export function RecipientPicker({
                     className="min-w-[8rem] flex-1 border-0 bg-transparent py-1 text-sm text-ink outline-none placeholder:text-ink-faint"
                 />
             </div>
+            {refused && (
+                <p role="alert" className="mt-1 text-xs text-alert">
+                    Only addresses at {recipientDomains.join(' or ')} can be added.
+                </p>
+            )}
             {api && open && shown.length > 0 && (
                 <ul
                     id={listId}

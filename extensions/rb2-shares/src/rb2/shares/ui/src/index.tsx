@@ -162,6 +162,7 @@ function SharesUi({ ctx }: { ctx: ChatPluginUiContext }) {
                         allowReplyGrants={config.allowReplyGrants}
                         notifies={config.notifies}
                         recipientNote={config.recipientNote}
+                        recipientDomains={config.recipientDomains}
                         suggestApi={config.userSuggest ? apiConfig : null}
                         conversationHref={ctx.conversationHref?.(target.conversationId) ?? null}
                         onChanged={changed}

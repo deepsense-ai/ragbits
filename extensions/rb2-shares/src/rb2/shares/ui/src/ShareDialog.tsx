@@ -19,7 +19,7 @@ import { HistoryApiError, type ConversationShares, type HistoryClient, type Shar
 import { Icon, useLeaving } from '@ragbits/agui-react'
 import type { ShareApiConfig, SuggestedUser } from './api'
 import { Avatar, relativeDay } from './people'
-import { EMAIL_RE, RecipientPicker } from './RecipientPicker'
+import { domainAllowed, EMAIL_RE, RecipientPicker } from './RecipientPicker'
 
 const FOCUSABLE = 'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
@@ -173,6 +173,8 @@ export interface ShareDialogProps {
     notifies?: boolean
     /** The application's line on what a recipient sees (`features.shares.recipient_note`). */
     recipientNote?: string | null
+    /** The domains a recipient must be at (`features.shares.recipient_domains`); `null` allows any. */
+    recipientDomains?: readonly string[] | null
     /** The conversation's own address, for "Copy link"; `null` hides it. */
     conversationHref?: string | null
     /** After any change to who has access — the host refreshes what shows the reach. */
@@ -189,6 +191,7 @@ export function ShareForm({
     allowReplyGrants = false,
     notifies = false,
     recipientNote = null,
+    recipientDomains = null,
     onChanged,
 }: Omit<ShareDialogProps, 'conversationTitle' | 'onClose' | 'conversationHref'>) {
     const [state, setState] = useState<ConversationShares | null>(null)
@@ -224,9 +227,11 @@ export function ShareForm({
             ),
         [state]
     )
-    // Who Share invites: the chips and a typed address, once each, never someone who has access.
+    // Who Share invites: the chips and a typed address at an allowed domain, once each, never someone
+    // who has access.
     const recipients = useMemo(() => {
-        const all = EMAIL_RE.test(typed) ? [...picked, { email: typed, name: null, userId: null }] : picked
+        const typedOk = EMAIL_RE.test(typed) && domainAllowed(typed, recipientDomains)
+        const all = typedOk ? [...picked, { email: typed, name: null, userId: null }] : picked
         const seen = new Set<string>(haveAccess)
         return all.filter((user) => {
             const key = user.email.toLowerCase()
@@ -234,7 +239,7 @@ export function ShareForm({
             seen.add(key)
             return true
         })
-    }, [picked, typed, haveAccess])
+    }, [picked, typed, haveAccess, recipientDomains])
 
     const refresh = useCallback(async () => {
         try {
@@ -300,13 +305,14 @@ export function ShareForm({
         if (outside.length)
             lines.push(`${listOf(outside)} looks outside your organization — access only if that address signs in here.`)
         setNotice(lines.join(' ') || null)
-        if (failed.length) setError(`Couldn’t share with ${failed.join('; ')}.`)
         // Who failed stays picked, to retry or remove; everyone else is now in the list below.
         setPicked(recipients.filter((user) => failedEmails.has(user.email.toLowerCase())))
         setQuery('')
         setNote('')
         setBusy(false)
         await changed()
+        // After the refresh, which clears the error on a good reload — a failure must stay in view.
+        if (failed.length) setError(`Couldn’t share with ${failed.join('; ')}.`)
     }
 
     const run = async (action: () => Promise<unknown>) => {
@@ -378,6 +384,7 @@ export function ShareForm({
                         onSubmit={() => void share()}
                         api={suggestApi}
                         haveAccess={haveAccess}
+                        recipientDomains={recipientDomains}
                         disabled={busy}
                         inputRef={inputRef}
                     />

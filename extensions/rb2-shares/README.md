@@ -36,7 +36,9 @@ See [ADR 0114](../../docs.old/adr/0114-sharing-names-people-and-tells-them-throu
 
 With a notifier, the owner chooses per invite whether it runs and may add a note
 (`features.shares.notifies`). The note is raw owner text: escape it for wherever the notifier
-posts it. `recipient_note` is the line the dialog shows on what a recipient can
+posts it. `recipient_domains` (published lower-cased, `null` when unrestricted)
+lets the dialog refuse an address at any other domain before sharing; the server still enforces
+it. `recipient_note` is the line the dialog shows on what a recipient can
 reach — what a share hands over depends on what the application keeps in a conversation. See
 [ADR 0216](../../docs.old/adr/0216-a-share-says-who-holds-it-and-the-owner-chooses-whether-it-is-announced.md).
 

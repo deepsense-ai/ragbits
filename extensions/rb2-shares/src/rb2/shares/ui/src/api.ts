@@ -63,13 +63,15 @@ export async function leaveSharedConversation(config: ShareApiConfig, conversati
  *  is not installed at all, and nothing here should render. `allowReplyGrants` fails closed: only an
  *  explicit `true` lets the owner grant "Can reply". `notifies` is whether the application tells a
  *  recipient (the dialog then offers to skip it and a note); `recipientNote` is the application's
- *  line on what a recipient sees, or `null`. */
+ *  line on what a recipient sees, or `null`. `recipientDomains` are the lower-cased domains a
+ *  recipient's address must be at, or `null` when any address may be invited. */
 export interface SharesConfig {
     orgLinks: boolean
     userSuggest: boolean
     allowReplyGrants: boolean
     notifies: boolean
     recipientNote: string | null
+    recipientDomains: string[] | null
 }
 
 export function parseSharesConfig(featureConfig: unknown): SharesConfig | null {
@@ -80,6 +82,7 @@ export function parseSharesConfig(featureConfig: unknown): SharesConfig | null {
         allow_reply_grants?: unknown
         notifies?: unknown
         recipient_note?: unknown
+        recipient_domains?: unknown
     }
     return {
         orgLinks: raw.org_links !== false,
@@ -87,5 +90,9 @@ export function parseSharesConfig(featureConfig: unknown): SharesConfig | null {
         allowReplyGrants: raw.allow_reply_grants === true,
         notifies: raw.notifies === true,
         recipientNote: typeof raw.recipient_note === 'string' && raw.recipient_note ? raw.recipient_note : null,
+        recipientDomains:
+            Array.isArray(raw.recipient_domains) && raw.recipient_domains.every((d) => typeof d === 'string')
+                ? raw.recipient_domains.map((d: string) => d.toLowerCase())
+                : null,
     }
 }

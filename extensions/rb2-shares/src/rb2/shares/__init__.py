@@ -123,6 +123,9 @@ def shares(
                 "user_suggest": options.user_suggest,
                 "notifies": options.notify is not None,
                 "recipient_note": options.recipient_note,
+                "recipient_domains": (
+                    list(options.recipient_domains) if options.recipient_domains is not None else None
+                ),
             },
             lifespan=_lifespan,
             conversation_reads=reads,
