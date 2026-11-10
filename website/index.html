@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Ragbits v2 by deepsense.ai: serve agents from any SDK behind one chat, with every conversation recorded.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+
+<main>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div>
+        <div class="eyebrow"><span class="dot"></span>ragbits v2 · by deepsense.ai</div>
+        <h1 id="hero-title">Ship the agent.<br>We'll keep the conversation.</h1>
+        <p class="lede">Ragbits v2 serves agents written with any SDK behind one chat, in the browser and in Slack. Every turn is recorded, so conversations can be replayed, shared, erased and evaluated without the agent's help.</p>
+        <div class="ctas">
+          <a class="btn btn-light" href="tutorial-first-agent.html">Build your first agent</a>
+          <a class="btn btn-ghost-light" href="docs.html">Read the docs</a>
+        </div>
+        <div class="install"><span>ragbits new --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div>
+        <div class="sdk-strip" aria-label="Supported agent SDKs">
+          <span class="label">Bring an agent from</span>
+          <span class="chip-light">Pydantic AI</span>
+          <span class="chip-light">OpenAI Agents SDK</span>
+          <span class="chip-light">Claude Agent SDK</span>
+          <span class="chip-light">Ragbits v1</span>
+          <span class="chip-light">Pi</span>
+        </div>
+      </div>
+      <div class="stage">
+        <div class="bubble" data-bubble aria-live="polite">@app.agent — any SDK, one wire.</div>
+        <div class="ground" aria-hidden="true"></div>
+        <span class="pet" data-pet="sit" data-idle data-pettable></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap split">
+      <div>
+        <div class="section-head">
+          <span class="eyebrow">How it works</span>
+          <h2>Your agent function, served in twenty lines</h2>
+          <p>Write the agent the way its SDK wants. Yield the SDK's own events. The adapter turns them into AG-UI, stores the agent's memory and attributes token usage to the turn.</p>
+        </div>
+        <ul class="points">
+          <li><span class="px"></span><div><h3>One wire, any SDK</h3><p>Pydantic AI, OpenAI Agents, Claude Agent SDK, Ragbits v1 and Pi all stream the same AG-UI protocol to the same chat UI.</p></div></li>
+          <li><span class="px"></span><div><h3>Two histories, kept apart</h3><p>What the user saw is the event log. What the model remembers is the agent's own memory. Neither is rebuilt from the other.</p></div></li>
+          <li><span class="px"></span><div><h3>Storage you don't run</h3><p>Each server keeps its state in an embedded redb file, created and migrated on first boot. No database to start.</p></div></li>
+          <li><span class="px"></span><div><h3>Features are packages</h3><p>Sign-in, memory, feedback, search, evaluations: <code>uv add</code> one and configure it in one place.</p></div></li>
+        </ul>
+      </div>
+<pre data-lang="python" data-file="server.py"><code>import rb2
+from pydantic_ai import Agent
+from rb2.web import WebChannel
+
+agent = Agent("openai:gpt-4o-mini", instructions="You are the Acme helpdesk.")
+
+app = rb2.create_app()
+app.add_channel(
+    WebChannel()
+    .set_title("Acme Helpdesk")
+    .set_welcome(title="How can we help?")
+    .set_conversation_starters(["Where is my order?"])
+)
+
+
+@app.agent(name="helpdesk")
+async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
+    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+        async for event in events:
+            yield event
+
+
+if __name__ == "__main__":
+    app.run()</code></pre>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Where to start</span>
+        <h2>Five things you'll do with ragbits v2</h2>
+        <p>The docs are organised around them. Each guide has runnable code taken from the repository's own examples.</p>
+      </div>
+      <div class="focus-grid">
+        <a class="focus" href="agents.html"><span class="kicker">guide · agents</span><h3>Set up an agent</h3><p>Register an agent function for your SDK, read the user's identity, attach tools and run it with <code>ragbits up</code>.</p><span class="go">Setting up an agent →</span></a>
+        <a class="focus" href="channels.html"><span class="kicker">guide · channels</span><h3>Reach people where they are</h3><p>Brand the web chat, embed it in your product as a widget or popup, or answer in Slack threads and DMs.</p><span class="go">Channels →</span></a>
+        <a class="focus" href="extensions.html"><span class="kicker">catalog · 21 extensions</span><h3>Add features as packages</h3><p>Memory, connections, feedback, files, search, shares, skills and more. Installed means available.</p><span class="go">Available extensions →</span></a>
+        <a class="focus" href="evaluation.html"><span class="kicker">guide · evaluation</span><h3>Measure what happened</h3><p>Label turns as they're written, score recorded conversations with your own metrics, and run simulated users against a staging agent.</p><span class="go">Evaluation →</span></a>
+        <a class="focus" href="tutorial-build-extension.html"><span class="kicker">tutorial · build</span><h3>Create your own extension</h3><p>A table, routes, a per-turn capability and erasure, written in the main file and then packaged for any app.</p><span class="go">Build an extension →</span></a>
+        <a class="focus" href="skills.html"><span class="kicker">for coding agents</span><h3>Let your coding agent help</h3><p>Six skills for Claude Code, Codex and Pi that teach the API, the rules and the checklists.</p><span class="go">Agent skills →</span></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Architecture</span>
+        <h2>Everything plugs in one of five ways</h2>
+        <p>Each kind has one contract, one way of being found and one home in the repository. Decide which one you're writing and the rest of the docs follow the same split.</p>
+      </div>
+      <div class="kinds-map">
+        <div class="kind"><span class="tag">adapter</span><h3>Below the turn</h3><p>Translates one agent SDK into AG-UI and keeps its memory. Owns no state.</p><code>rb2.adapters</code></div>
+        <div class="kind"><span class="tag">extension</span><h3>A feature</h3><p>One durable id and grouped parts: turn, data, server, console, policy, surfaces.</p><code>rb2.extensions</code></div>
+        <div class="kind"><span class="tag">channel</span><h3>A transport</h3><p>Carries the conversation: the web chat, Slack. Off until the app adds it.</p><code>rb2.channels</code></div>
+        <div class="kind"><span class="tag">provider</span><h3>Fills a slot</h3><p>Plugs into one extension: a sign-in IdP, a feedback sink, a vector backend.</p><code>ragbits.&lt;ext&gt;.&lt;kind&gt;</code></div>
+        <div class="kind"><span class="tag">app hook</span><h3>Your code</h3><p>Lives in the main file: <code>app.agent</code>, <code>use_router</code>, <code>mount</code>, <code>set_epilogue</code>.</p><code>RagbitsApp</code></div>
+      </div>
+      <div class="core-bar"><b>ragbits v2 core</b><span>runtime · turn record · embedded rb2-db · /agui · /api</span></div>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Extensions</span>
+        <h2>What ships today</h2>
+        <p>Zero-config extensions turn on when installed. The rest stay inert until your app configures them with <code>app.configure([...])</code>.</p>
+      </div>
+      <div class="ext-cloud">
+        <a href="extensions.html#auth">auth</a><a href="extensions.html#memory">memory</a><a href="extensions.html#connections">connections</a><a href="extensions.html#feedback">feedback</a><a href="extensions.html#files">files</a><a href="extensions.html#search">search</a><a href="extensions.html#shares">shares</a><a href="extensions.html#skills">skills</a><a href="extensions.html#permissions">permissions</a><a href="extensions.html#settings">settings</a><a href="extensions.html#onboarding">onboarding</a><a href="extensions.html#planner">planner</a><a href="extensions.html#bugreports">bugreports</a><a href="extensions.html#otel">otel</a><a href="extensions.html#vector_store">vector_store</a><a href="extensions.html#workflows">workflows</a><a href="extensions.html#annotations">annotations</a><a href="extensions.html#analytics">analytics</a><a href="extensions.html#evaluations">evaluations</a><a href="extensions.html#simulations">simulations</a><a href="extensions.html#pets">pets</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="cta-band">
+        <span class="pet" data-pet="goggles" data-idle data-pettable></span>
+        <div>
+          <h2>Point your coding agent at the skills</h2>
+          <p>Copy six skills into <code>.claude/skills</code> or <code>.agents/skills</code> and ask for an agent, a channel, an evaluation or a new extension.</p>
+        </div>
+        <a class="btn btn-light" href="skills.html">Get the skills</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer id="site-footer"></footer>
+</body>
+</html>

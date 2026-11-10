@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Overview · ragbits v2 docs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Get started</div>
+  <h1>How ragbits v2 fits together</h1>
+  <p class="lede">Ragbits v2 serves agent conversations. A person talks to an agent written with any supported SDK, over the AG-UI protocol, and everything they saw is recorded so it can be replayed, shared, cancelled, erased and analysed without the agent's cooperation.</p>
+</header>
+
+<div class="note"><span class="pet" data-pet="head"></span><div><p><b class="t">About the package names</b>Python imports live under <code>rb2</code>: <code>import rb2</code>, <code>rb2.memory</code>. A ragbits v1 app keeps its own imports (<code>ragbits.agents</code>, <code>ragbits.core.prompt</code>) and runs beside v2 through the v1 adapter. Distributions are <code>rb2</code>, <code>rb2-feedback</code> and so on, and the CLI is <code>ragbits up</code>. Every snippet on this site is copied from, or checked against, the code as it is today.</p></div></div>
+
+<h2>The pieces</h2>
+<p>A ragbits v2 deployment has three layers. You will mostly write code against the middle one.</p>
+<div class="table"><table>
+<thead><tr><th>Layer</th><th>What it is</th><th>You touch it when</th></tr></thead>
+<tbody>
+<tr><td><b>Serving core</b><br><code>ragbits</code></td><td><code>rb2.create_app()</code>: agent registration behind the adapter seam, the conversation record in an embedded redb file, the AG-UI endpoint and the HTTP API.</td><td>Always. Your <code>server.py</code> builds one <code>RagbitsApp</code>.</td></tr>
+<tr><td><b>Web channel</b><br><code>@ragbits/chat</code></td><td>The chat UI: a React <code>ChatWidget</code> that folds the AG-UI stream into the transcript. Ships as a full-page app, an embeddable widget and a popup.</td><td>You brand it from Python, embed it in a product, or ship an extension's UI into it.</td></tr>
+<tr><td><b>Launcher</b><br><code>ragbits</code> CLI</td><td>A Rust binary that runs one project per deployment, supervises its server processes, proxies them and serves the operator console at <code>/admin/</code>.</td><td>You run <code>ragbits new</code>, <code>ragbits up</code>, or open the console to run evaluations and manage users.</td></tr>
+</tbody></table></div>
+
+<h2>A turn, end to end</h2>
+<p>A <b>turn</b> is one user message and everything the agent does in reply. It is the unit everything else is built on.</p>
+<ol>
+<li>A channel (the web chat, Slack) receives the message and resolves who it is for: a <b>principal</b> with a tenant.</li>
+<li>Extensions on the agent's <b>roster</b> run their <code>before_turn</code> hooks, then hand the model a per-turn <b>capability</b>: tools and context blocks.</li>
+<li>Your agent function runs and yields its SDK's native events. The <b>adapter</b> for that SDK translates them into AG-UI events and streams them to the channel.</li>
+<li>The turn commits as one transaction: the event log, the agent's new memory, usage, and anything extensions write in <code>in_commit</code>.</li>
+<li>After commit, extensions run <code>after_commit</code>: labels, follow-up suggestions, an epilogue card.</li>
+</ol>
+
+<h2>Two histories</h2>
+<p>Every conversation keeps two histories, and ragbits v2 never derives one from the other.</p>
+<div class="cards">
+  <div class="card"><span class="id">agui_history</span><p>What the user saw: the AG-UI event log. Replaying it reconstructs the transcript exactly. Channels, sharing, search, analytics and evaluation read this.</p></div>
+  <div class="card"><span class="id">agent_history</span><p>What the model remembers: the SDK's own memory (a Pydantic AI <code>ModelMessage</code> list, an OpenAI input-item list). Opaque to everything but the adapter.</p></div>
+</div>
+
+<h2>Five ways to integrate</h2>
+<p>Everything that plugs into ragbits v2 is one of five kinds. Pick the kind before writing code:</p>
+<ol>
+<li>It turns an agent framework's events into AG-UI and keeps that framework's memory: an <b>adapter</b>.</li>
+<li>It carries a conversation over a transport such as the browser, Slack or email: a <b>channel</b>.</li>
+<li>It only fills a slot another extension defines, such as a sign-in provider, a feedback sink or a vector backend: a <b>provider</b>.</li>
+<li>It is specific to one deployment and would not be reused: an <b>app hook</b>, written in your main file.</li>
+<li>Otherwise: an <b>extension</b>.</li>
+</ol>
+<div class="table"><table>
+<thead><tr><th>Kind</th><th>Contract</th><th>Found by</th><th>Builds on</th></tr></thead>
+<tbody>
+<tr><td>Adapter</td><td><code>AgentAdapter</code></td><td>entry point <code>rb2.adapters</code>, keyed by framework</td><td><code>rb2.adapter</code></td></tr>
+<tr><td>Extension</td><td><code>Extension</code></td><td>entry point <code>rb2.extensions</code></td><td><code>rb2.ext</code></td></tr>
+<tr><td>Channel</td><td><code>Extension(channel=...)</code></td><td>entry point <code>rb2.channels</code></td><td><code>rb2.ext.channel</code></td></tr>
+<tr><td>Provider</td><td>the host extension's</td><td><code>ragbits.&lt;extension&gt;.&lt;kind&gt;</code>, or a factory keyword</td><td>the host's package</td></tr>
+<tr><td>App hook</td><td><code>RagbitsApp</code> methods</td><td>written in the main file</td><td><code>ragbits</code></td></tr>
+</tbody></table></div>
+
+<h2>Vocabulary</h2>
+<div class="table"><table>
+<thead><tr><th>Word</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>Agent</td><td>The registration name an adapter answers to. A conversation is pinned to one agent.</td></tr>
+<tr><td>Roster</td><td>Which extensions an agent's turns see, and in what order: <code>@app.agent(extensions=[...], rest="after")</code>.</td></tr>
+<tr><td>Capability</td><td>What extensions hand the model for one turn: tools and context blocks, rendered natively by each adapter.</td></tr>
+<tr><td>Surface</td><td>An extension's contribution to a channel. For the web channel it is a <code>WebSurface</code>: a chat-UI plugin compiled in at image build.</td></tr>
+<tr><td>Tenant</td><td>The isolation boundary every store read and write is keyed by. It comes only from the principal.</td></tr>
+<tr><td>Console</td><td>The launcher's operator UI: users and roles, conversations, analytics, evaluations, simulations, workflows, tools.</td></tr>
+</tbody></table></div>
+
+<div class="next">
+  <a href="index.html"><small>Back</small>Home</a>
+  <a class="fwd" href="tutorial-first-agent.html"><small>Next</small>Tutorial: your first agent →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

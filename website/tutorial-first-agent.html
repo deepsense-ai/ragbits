@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Your first agent · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Tutorial</div>
+  <h1>Your first agent</h1>
+  <p class="lede">Scaffold a project, give the agent a model and a tool, brand its chat, add a feature package and talk to it in the browser. About fifteen minutes.</p>
+  <div class="meta"><span>Needs: <code>uv</code>, a ragbits v2 checkout with the <code>ragbits</code> launcher built, and a model API key (optional)</span></div>
+</header>
+
+<ol class="steps">
+<li class="step">
+<h2>Scaffold the project</h2>
+<p>The launcher renders a working project from templates compiled into its binary. Run it without flags for an interactive wizard, or script it:</p>
+<pre data-lang="bash"><code>ragbits new --name helpdesk --framework pydantic_ai
+cd helpdesk</code></pre>
+<p>The framework can be <code>pydantic_ai</code>, <code>openai_agents</code> or <code>claude_agent</code>. You get:</p>
+<div class="table"><table>
+<thead><tr><th>File</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><code>server.py</code></td><td>A runnable <code>rb2.create_app()</code> server with the web channel added.</td></tr>
+<tr><td><code>agent.py</code></td><td>The agent itself, plain SDK code with no serving concerns.</td></tr>
+<tr><td><code>pyproject.toml</code></td><td>Depends on <code>ragbits</code> and your framework's adapter distribution.</td></tr>
+<tr><td><code>.env.example</code></td><td>Names the one setting the agent reads its model from.</td></tr>
+<tr><td><code>CLAUDE.md</code>, <code>AGENTS.md</code></td><td>Guidance for coding agents. See <a href="skills.html">Agent skills</a> for the full set.</td></tr>
+</tbody></table></div>
+</li>
+
+<li class="step">
+<h2>Choose a model</h2>
+<p>The model is configuration, not code. Copy the example and set your provider:</p>
+<pre data-lang="bash" data-file=".env"><code>PYDANTIC_AI_MODEL=openai:gpt-4o-mini
+OPENAI_API_KEY=sk-...
+RAGBITS_AUTH_DISABLED=1   # local development only</code></pre>
+<div class="note"><span class="pet" data-pet="head"></span><p>No key yet? Set <code>PYDANTIC_AI_MODEL=test</code>. Pydantic AI's offline test model answers every turn without a network call, which is enough to see the whole loop work.</p></div>
+</li>
+
+<li class="step">
+<h2>Read the agent function</h2>
+<p><code>agent.py</code> is ordinary Pydantic AI. <code>server.py</code> registers a function that runs one turn and yields the SDK's native events:</p>
+<pre data-lang="python" data-file="server.py"><code>@app.agent(name="helpdesk")
+async def helpdesk(
+    user_input: str,
+    agui_history: list[Any],
+    agent_history: list[ModelMessage],
+    user_context: rb2.UserContext,
+    settings: dict,
+) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
+    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+        async for event in events:
+            yield event</code></pre>
+<p>Every agent function receives the same five arguments. <code>agent_history</code> is the agent's own memory, restored from the record; you pass it straight back to the SDK. The adapter catches the final <code>AgentRunResultEvent</code> and stores the new memory and the token usage. You never build AG-UI events by hand.</p>
+</li>
+
+<li class="step">
+<h2>Run it</h2>
+<pre data-lang="bash"><code>ragbits up</code></pre>
+<p>The launcher names the project after its <code>pyproject.toml</code>, runs <code>uv run server.py</code>, loads <code>.env</code> and prints two links: the chat and the operator console at <code>/admin/</code>. Open the chat and send a message. The conversation appears in the sidebar; reload the page and it replays exactly.</p>
+<p>Prefer no launcher? <code>uv run server.py</code> serves the same app on port 8100 (<code>AGUI_PORT</code>). The AG-UI endpoint is <code>POST /agui</code>.</p>
+</li>
+
+<li class="step">
+<h2>Give the agent a tool</h2>
+<p>Tools are the SDK's business. Add one in <code>agent.py</code> exactly as Pydantic AI documents it:</p>
+<pre data-lang="python" data-file="agent.py"><code>from datetime import date
+
+
+@agent.tool_plain
+def order_status(order_id: str) -> str:
+    """Look up an order by its id (like A-1042) and return its delivery status."""
+    orders = {"A-1042": f"shipped, arriving {date.today().isoformat()}"}
+    return orders.get(order_id, "no such order")</code></pre>
+<p>Restart with <code>ragbits up</code> and ask "Where is order A-1042?". The chat shows the tool call as a card, because the adapter translated the SDK's tool events into AG-UI tool-call events.</p>
+</li>
+
+<li class="step">
+<h2>Brand the chat</h2>
+<p>The UI is the web channel's, and the template already adds it. Replace that <code>app.add_channel(...)</code> call in <code>server.py</code>; each setter returns the channel so they chain:</p>
+<pre data-lang="python" data-file="server.py"><code>from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+app.mount_static("/brand", HERE / "brand")   # serves brand/logo.svg
+
+app.add_channel(
+    WebChannel()
+    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    .set_title("Acme Helpdesk")
+    .set_logo("brand/logo.svg")
+    .set_themes(["deepsense-dark", "deepsense", "deepsense-system"], default="deepsense-dark")
+    .set_welcome(title="How can we help?", message="Ask about orders, accounts and products.")
+    .set_conversation_starters(["Where is order A-1042?", "How do I reset my password?"])
+)</code></pre>
+<p>Nothing in the frontend changes: the shared chat app reads all of this from <code>GET /api/config</code>.</p>
+</li>
+
+<li class="step">
+<h2>Add a feature package</h2>
+<p>Features are separate distributions. Installing a zero-config one turns it on:</p>
+<pre data-lang="bash"><code>uv add rb2-feedback</code></pre>
+<p>Restart, and every assistant message has thumbs up and down. To send ratings somewhere, configure the extension in one place:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.feedback import feedback
+
+
+async def log_rating(request, principal) -> None:
+    print("feedback from", principal, request)
+
+
+app.configure([feedback(sinks=[log_rating])])</code></pre>
+<p><a href="extensions.html">Available extensions</a> lists every package and whether it needs configuration.</p>
+</li>
+</ol>
+
+<h2>What you built</h2>
+<ul>
+<li>An agent written in plain Pydantic AI, served over AG-UI with its memory stored per conversation.</li>
+<li>A branded chat that replays every conversation from the record.</li>
+<li>A feature installed as a package and configured with <code>app.configure</code>.</li>
+</ul>
+
+<div class="next">
+  <a href="docs.html"><small>Previous</small>Overview</a>
+  <a class="fwd" href="agents.html"><small>Next</small>Setting up an agent →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

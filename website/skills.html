@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Agent skills · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Coding agents</div>
+  <h1>Agent skills</h1>
+  <p class="lede">Six skills that teach Claude Code, Codex, Pi and other coding agents how to build on ragbits v2: the API as it is today, the rules that are easy to break, and a checklist for each job.</p>
+  <div class="meta"><span>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/skills" target="_blank" rel="noopener"><code>skills/</code> in the repository</a></span></div>
+</header>
+
+<h2>Install</h2>
+<p>Each skill is a folder with a <code>SKILL.md</code>. Copy the folders to wherever your coding agent reads skills from. From your project directory, with <code>RAGBITS_REPO</code> pointing at a ragbits v2 checkout:</p>
+<pre data-lang="bash" data-file="Claude Code"><code>mkdir -p .claude/skills &amp;&amp; cp -R "$RAGBITS_REPO"/skills/ragbits-* .claude/skills/</code></pre>
+<pre data-lang="bash" data-file="Codex and AGENTS.md tools"><code>mkdir -p .agents/skills &amp;&amp; cp -R "$RAGBITS_REPO"/skills/ragbits-* .agents/skills/</code></pre>
+<pre data-lang="bash" data-file="Pi"><code>mkdir -p .pi/skills &amp;&amp; cp -R "$RAGBITS_REPO"/skills/ragbits-* .pi/skills/</code></pre>
+<p>To keep them current as the API moves, symlink instead of copying:</p>
+<pre data-lang="bash"><code>mkdir -p .claude/skills
+for s in "$RAGBITS_REPO"/skills/ragbits-*; do ln -sfn "$s" ".claude/skills/$(basename "$s")"; done</code></pre>
+<div class="note"><span class="pet" data-pet="goggles"></span><p>A project made with <code>ragbits new</code> already has the launcher's <code>ragbits-agent</code> and <code>ragbits-serve</code> guidance. These skills cover more ground (channels, extensions, evaluation, extension authoring) and sit beside them.</p></div>
+
+<h2>The skills</h2>
+<p>Open a skill to read its full <code>SKILL.md</code>.</p>
+
+<details class="skill" data-skill="skills/ragbits-v2/SKILL.md">
+  <summary><span class="n">ragbits-v2</span><span class="d">Start here: vocabulary, the five integration kinds, the import map, the CLIs, and which skill to load next.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-v2/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+<details class="skill" data-skill="skills/ragbits-agent-setup/SKILL.md">
+  <summary><span class="n">ragbits-agent-setup</span><span class="d">Create the app, register an agent on Pydantic AI, OpenAI Agents, Claude Agent SDK, Ragbits v1 or Pi, and run it with uv or <code>ragbits up</code>.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-agent-setup/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+<details class="skill" data-skill="skills/ragbits-channels/SKILL.md">
+  <summary><span class="n">ragbits-channels</span><span class="d">Brand the web chat, embed <code>ChatWidget</code> or <code>ChatPopup</code>, answer in Slack, or write a new channel.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-channels/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+<details class="skill" data-skill="skills/ragbits-extensions/SKILL.md">
+  <summary><span class="n">ragbits-extensions</span><span class="d">Configure every shipped feature in one <code>app.configure([...])</code>, and move deprecated <code>app.use</code> and <code>register</code> code to it.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-extensions/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+<details class="skill" data-skill="skills/ragbits-evaluation/SKILL.md">
+  <summary><span class="n">ragbits-evaluation</span><span class="d">Score real conversations with custom metrics and an LLM judge, test agents with simulated users, and label turns with annotations.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-evaluation/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+<details class="skill" data-skill="skills/ragbits-extension-authoring/SKILL.md">
+  <summary><span class="n">ragbits-extension-authoring</span><span class="d">Build an extension or provider on <code>rb2.ext</code>: tables with erasure, model tools, turn hooks, routes, console actions and chat UI, checked by <code>conformance</code>. Ships a full parts reference.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-extension-authoring/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+
+<h2>Prompts that use them</h2>
+<p>With the skills installed you can ask in plain words. The agent loads <code>ragbits-v2</code> first, then the skill for the job.</p>
+<div class="table"><table>
+<thead><tr><th>Ask</th><th>Skill it loads</th></tr></thead>
+<tbody>
+<tr><td>"Serve this OpenAI Agents SDK agent from a ragbits app with the web chat titled Acme."</td><td><code>ragbits-agent-setup</code>, <code>ragbits-channels</code></td></tr>
+<tr><td>"Answer in our Slack workspace too, and only enable channels an admin approves."</td><td><code>ragbits-channels</code></td></tr>
+<tr><td>"Turn on encrypted memory behind a feature flag and add a Google Calendar connection."</td><td><code>ragbits-extensions</code></td></tr>
+<tr><td>"Add an LLM judge for helpfulness and a topic annotation we can filter evaluations on."</td><td><code>ragbits-evaluation</code></td></tr>
+<tr><td>"Promote our pinned-notes code into a reusable extension with a sidebar entry."</td><td><code>ragbits-extension-authoring</code></td></tr>
+</tbody></table></div>
+
+<h2>Keeping them true</h2>
+<p>Every API name in the skills was checked against the source in <code>core/rb2</code>, <code>extensions/</code>, <code>channels/</code> and <code>adapters/</code>. When the API changes, change the skill in the same pull request, and prefer the current configuration path (<code>app.configure([...])</code> with typed factories) over the deprecated helpers.</p>
+
+<div class="next">
+  <a href="extension-reference.html"><small>Previous</small>Extension reference</a>
+  <a class="fwd" href="index.html"><small>Back to</small>Home →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

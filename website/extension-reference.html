@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Extension reference · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Reference</div>
+  <h1>Extension reference</h1>
+  <p class="lede">Every part an extension can declare, when it runs, and what happens when it fails. Read the <a href="tutorial-build-extension.html">tutorial</a> first for the shape of a whole extension.</p>
+</header>
+
+<h2>The parts</h2>
+<p>An <code>Extension</code> is an id plus parts grouped by who consumes them. Each group has one consumer, one ordering rule and one failure contract.</p>
+<pre data-lang="python"><code>from rb2.ext import Console, Data, Erasure, Extension, Policy, Server, Turn, WebSurface, WEB_CHANNEL_ID
+
+Extension(
+    "trip_notes",
+    turn=Turn(hooks=TripNotesHooks(), capability=TripNotesCapability()),
+    data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
+    server=Server(routers=[router], lifespan=lifespan, config=lambda: {"max": 20}, conversation_reads=TripNotesReads()),
+    console=Console(permissions=PERMISSIONS),
+    surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=UI_DIR)},
+)</code></pre>
+<div class="table"><table>
+<thead><tr><th>Group</th><th>Part</th><th>Type</th><th>Read by</th></tr></thead>
+<tbody>
+<tr><td><code>Turn</code></td><td><code>hooks</code></td><td><code>TurnHooks</code></td><td>the turn, in roster order</td></tr>
+<tr><td><code>Turn</code></td><td><code>capability</code></td><td><code>CapabilityProvider</code> → <code>Capability(tools, context)</code></td><td>the turn, merged for the adapter</td></tr>
+<tr><td><code>Data</code></td><td><code>schema</code></td><td><code>rb2.db.Schema</code></td><td>boot</td></tr>
+<tr><td><code>Data</code></td><td><code>erasure</code></td><td><code>Erasure(conversation, tenant, dependents, retains)</code></td><td>conversation and tenant erase</td></tr>
+<tr><td><code>Data</code></td><td><code>reserved_sdks</code></td><td><code>tuple[str, ...]</code></td><td>the runtime, refusing turns on read-only copies</td></tr>
+<tr><td><code>Server</code></td><td><code>routers</code></td><td>FastAPI <code>APIRouter</code>s</td><td>the HTTP app</td></tr>
+<tr><td><code>Server</code></td><td><code>lifespan</code></td><td><code>(ServerContext) -&gt;</code> async context manager; what it yields is the state</td><td>server start and stop</td></tr>
+<tr><td><code>Server</code></td><td><code>lifespan_after</code></td><td>extension ids</td><td>lifespan ordering</td></tr>
+<tr><td><code>Server</code></td><td><code>config</code></td><td><code>() -&gt; dict</code>, public and static</td><td><code>/api/config</code> <code>features[id]</code></td></tr>
+<tr><td><code>Server</code></td><td><code>configure</code></td><td><code>(RagbitsApp) -&gt; None</code></td><td>build-time validation</td></tr>
+<tr><td><code>Server</code></td><td><code>conversation_reads</code></td><td><code>ConversationReads</code></td><td>the conversation list and replay</td></tr>
+<tr><td><code>Console</code></td><td><code>permissions</code></td><td><code>ConsolePermission</code>s, <code>admin:&lt;id&gt;:&lt;action&gt;</code></td><td>the launcher's permission catalogue</td></tr>
+<tr><td><code>Console</code></td><td><code>tools</code></td><td>a <code>ToolCatalog</code></td><td>the console's Tools page</td></tr>
+<tr><td><code>Policy</code></td><td><code>identity</code> | <code>access</code> | <code>scope_source</code></td><td>factories, one contributor per slot</td><td>every request</td></tr>
+<tr><td>—</td><td><code>surfaces</code></td><td><code>{channel id: value}</code></td><td>each channel</td></tr>
+<tr><td>—</td><td><code>channel</code></td><td><code>Channel</code></td><td>the runtime, once the app adds it</td></tr>
+</tbody></table></div>
+<p>A zero-config extension is on once installed. One that needs configuration is inert until the app lists it; <code>rb2.ext.inert</code> builds that state.</p>
+
+<h2>Data and erasure</h2>
+<ul>
+<li>Tables live under the extension's namespace: <code>ModuleHandle(EXTENSION_ID).table(name, key=(...))</code>.</li>
+<li>Key rows by tenant first, then conversation, so erasure is a prefix delete.</li>
+<li>A schema without a tenant erasure is refused by <code>conformance</code>. If rows must outlive a tenant on purpose, say why with <code>Erasure.retained(reason)</code>.</li>
+<li>Erase callbacks run inside the erase transaction and return <code>{table name: rows deleted}</code>.</li>
+</ul>
+
+<h2>Server state and routes</h2>
+<pre data-lang="python"><code>@asynccontextmanager
+async def lifespan(ctx: ServerContext) -&gt; AsyncIterator[TripNotesService]:
+    service = TripNotesService(ctx.db)
+    await service.start()
+    try:
+        yield service                 # this extension's state
+    finally:
+        await service.stop()
+
+
+@router.get("/api/trip_notes")
+async def list_notes(db: Db, svc: TripNotesService = ExtensionState("trip_notes"), principal=Depends(get_principal)):
+    ...</code></pre>
+<p>Another extension's lifespan reaches a dependency's state with <code>ctx.state_of(id)</code> and orders itself with <code>lifespan_after=(id,)</code>. A channel uses <code>runtime.extension_state(id)</code>. Nothing reads or writes <code>app.state</code>.</p>
+
+<h2>Tools for the model</h2>
+<p>Every public async method of a tools class is a tool; its docstring and annotations are its schema.</p>
+<pre data-lang="python"><code>from rb2.ext import Capability, ContextBlock, Turn
+from rb2.ext.tools import annotate_tool, bind, describe_tools
+
+
+class TripNotesTools:
+    def __init__(self, db, principal, conversation_id) -&gt; None:
+        self._db, self._principal, self._conversation = db, principal, conversation_id
+
+    @annotate_tool(title="Pin a note", read_only=False)
+    async def pin_note(self, text: str) -&gt; str:
+        """Pin a short note to this conversation.
+
+        Args:
+            text: The note, one sentence.
+        """
+        ...
+        return "pinned"
+
+
+class TripNotesCapability:
+    def __init__(self) -&gt; None:
+        self._tools = describe_tools(TripNotesTools, EXTENSION_ID)   # named trip_notes__pin_note
+
+    async def for_turn(self, ctx, db) -&gt; Capability:
+        if ctx.principal is None:
+            return Capability()
+        instance = TripNotesTools(db, ctx.principal, ctx.conversation_id)
+        return Capability(
+            tools=[bind(tool, instance) for tool in self._tools],
+            context=[ContextBlock(kind="trip_notes.hint", data=None, render=lambda _: "Pin what the user asks you to remember.")],
+        )</code></pre>
+<ul>
+<li><code>describe_tools</code> reads the class and refuses a parameter some adapter cannot serve. Use primitives, <code>list[...]</code> and <code>Literal[...]</code>.</li>
+<li>A tool that raises becomes a tool result naming the error, not a failed turn.</li>
+<li><code>ContextBlock(placement="turn")</code> puts the block ahead of this turn's user message instead of in the system prompt.</li>
+</ul>
+
+<h2>Turn hooks</h2>
+<pre data-lang="python"><code>from rb2.ext import TurnHooks
+
+
+class TripNotesHooks(TurnHooks):
+    async def before_turn(self, ctx, db) -&gt; None:
+        ctx.extras[EXTENSION_ID] = {"started": now_utc()}      # per-turn scratch, under your id
+
+    def in_commit(self, ctx, txn, turn_index) -&gt; None:
+        txn.put(TURN_LOG, (ctx.tenant_id, ctx.conversation_id, turn_index), {"agent": ctx.agent_name})
+
+    async def after_commit(self, ctx, turn_index, emit) -&gt; None:
+        await emit(CustomEvent(name="trip_notes.saved", value={"turn": turn_index}))</code></pre>
+<div class="table"><table>
+<thead><tr><th>Phase</th><th>Runs</th><th>If it raises</th></tr></thead>
+<tbody>
+<tr><td><code>before_turn(ctx, db)</code></td><td>before the agent streams</td><td>logged, the turn goes on</td></tr>
+<tr><td><code>turn_scope(ctx)</code></td><td>a context manager around the stream</td><td>—</td></tr>
+<tr><td><code>on_turn_error(ctx, exc)</code></td><td>when the run fails</td><td>logged</td></tr>
+<tr><td><code>on_turn_abandoned(ctx)</code></td><td>a turn that will not reach <code>after_commit</code></td><td>logged</td></tr>
+<tr><td><code>in_commit(ctx, txn, turn_index)</code></td><td>inside the turn's persist transaction</td><td>the turn is refused; raise only to refuse it</td></tr>
+<tr><td><code>after_commit(ctx, turn_index, emit)</code></td><td>after commit, under the epilogue budget</td><td>logged</td></tr>
+</tbody></table></div>
+<div class="note warn"><span class="glyph">!</span><p><code>in_commit</code> runs synchronously inside the database's single writer. Never await, block or keep the view. Do slow work in <code>before_turn</code> or <code>after_commit</code> and write its result here.</p></div>
+
+<h3>Conversation reads</h3>
+<p>The conversation list and replay are reads, not turns. Augment them with a <code>ConversationReads</code> on the server part; it runs for every installed extension in id order.</p>
+<pre data-lang="python"><code>class TripNotesReads(ConversationReads):
+    async def augment_conversation_list(self, principal, db, payload) -&gt; dict:
+        pinned = [row for row in payload["conversations"] if row["conversation_id"] in PINNED]
+        payload["conversations"] = [row for row in payload["conversations"] if row not in pinned]
+        payload.setdefault("sections", []).append({"id": "trip_notes.pinned", "title": "Pinned", "conversations": pinned})
+        return payload</code></pre>
+<p>A section's rows are moved out of the flat list, never copied.</p>
+
+<h2>Console</h2>
+<pre data-lang="python"><code>from rb2.ext import Console, ConsolePermission
+from rb2.ext.http import launcher_only
+from rb2.ext.tools import DeclaredToolCatalog, declare_tool
+
+PERMISSIONS = (
+    ConsolePermission("admin:trip_notes:read", "Read trip notes"),
+    ConsolePermission("admin:trip_notes:purge", "Purge trip notes", help="Deletes every note of a tenant."),
+)
+console_router = APIRouter(prefix="/api/console/trip_notes", dependencies=[Depends(launcher_only("trip_notes-read"))])
+
+purge = declare_tool(purge_notes, name="trip_notes__purge")
+Extension(
+    EXTENSION_ID,
+    server=Server(routers=[router, console_router]),
+    console=Console(permissions=PERMISSIONS, tools=DeclaredToolCatalog([purge], lambda declaration, operator: purge_notes)),
+)</code></pre>
+<p>Permission ids are <code>admin:&lt;extension id&gt;:&lt;action&gt;</code>; the boot refuses one outside the extension's branch. Routes admit only calls the launcher signed, with <code>launcher_only(&lt;relay scope&gt;)</code>.</p>
+
+<h2>Policy slots</h2>
+<p>Three slots take at most one contributor each: <code>identity</code> (who a request is for, today <code>auth</code>), <code>access</code> (what a principal may reach, today <code>shares</code>) and <code>scope_source</code> (which scopes a principal holds, today <code>permissions</code>). Two contributors to one slot is a boot error, and a policy cannot be behind a feature flag.</p>
+
+<h2>Web surface</h2>
+<p>A web surface is a <code>ChatPlugin</code> shipped as source in the Python package and compiled into the chat at image build. A plugin has three sides:</p>
+<ul>
+<li><code>events</code> fold its custom events into the store.</li>
+<li><code>renderers</code> draw a custom event or block in the transcript.</li>
+<li><code>Ui</code> places controls in named slots: <code>headerActions</code>, <code>sidebar</code> or <code>menu</code>, <code>composerAbove</code>, <code>conversationTop</code> and the docked panel.</li>
+</ul>
+<p><code>npm run build:extensions</code> in <code>channels/web</code> builds every surface; <code>ragbits-ui build</code> composes them into the chat, and the server checks the built manifest against the installed extensions at boot.</p>
+
+<h2>Providers</h2>
+<pre data-lang="bash"><code>uv run ragbits-extension new okta --provider-of auth --dir extensions</code></pre>
+<pre data-lang="toml"><code>[project.entry-points."rb2.auth.providers"]
+okta = "ragbits_auth_okta:provider_from_env"</code></pre>
+<p>The group is <code>ragbits.&lt;host id&gt;.&lt;kind&gt;</code>. The factory takes no arguments and returns the provider configured from the environment, or <code>None</code> while it is not configured. A provider built in code is passed to the host's factory instead.</p>
+
+<h2>Before you open a PR</h2>
+<ul>
+<li>Imports only <code>rb2.ext*</code>, <code>rb2.db</code> and declared dependencies.</li>
+<li><code>conformance(factory, entry_point=...) == []</code> in a test.</li>
+<li>Every table has a tenant erasure or a stated retention reason.</li>
+<li>No <code>app.state</code>; state comes from the lifespan.</li>
+<li>After changing the <code>rb2-db</code> crate's Rust, run <code>mise run db:dev</code> so the venv does not keep a stale native module.</li>
+<li><code>mise run docs:check</code> passes if you touched docs or comments that cite ADRs.</li>
+</ul>
+
+<div class="next">
+  <a href="tutorial-build-extension.html"><small>Previous</small>Tutorial: build an extension</a>
+  <a class="fwd" href="skills.html"><small>Next</small>Agent skills →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>
