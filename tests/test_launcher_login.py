@@ -19,7 +19,7 @@ from rb2.auth.registry import OAuth2SignInProvider, PasswordSignInProvider
 from rb2.auth.session_store import SESSIONS
 from rb2.auth_google import GoogleOAuth2Provider
 from rb2.core.extension import Extension
-from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin
+from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
 from rb2.serve.routes import api_endpoints
 from rb2.web import WebChannel
@@ -203,6 +203,35 @@ def test_behind_the_launcher_the_config_names_the_launchers_providers(_clean_env
     assert described["authority"] == "launcher"
     assert described["providers"] == [{"name": "google", "display_name": "Google", "kind": "redirect"}]
     assert described["oauth2_providers"] == ["google"]
+
+
+@pytest.mark.parametrize(
+    ("providers", "offered"),
+    [
+        ([{"name": "google", "kind": "oidc"}], False),
+        ([{"name": "google", "kind": "oidc"}, {"name": "microsoft", "kind": "oidc"}], True),
+        ([{"name": "google", "kind": "oidc"}, {"name": "password", "kind": "credentials"}], True),
+        ([{"name": "password", "kind": "credentials"}], False),
+        ([{"name": "developer", "kind": "developer"}, {"name": "password", "kind": "credentials"}], False),
+    ],
+)
+def test_sign_in_methods_are_offered_only_when_there_is_another_to_link(
+    providers: list[dict[str, str]], offered: bool
+) -> None:
+    described = launcher_sign_in_description(providers, roles=[])
+    assert ("account_links_url" in described) is offered
+
+
+def test_an_unadmitted_password_form_leaves_a_single_provider_nothing_to_link(
+    _clean_env: None, db_conn: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(
+        "RAGBITS_AUTH_PROVIDERS",
+        json.dumps([{"name": "google", "kind": "oidc"}, {"name": "password", "kind": "credentials"}]),
+    )
+    with _client(db_conn, providers=[_google()]) as client:
+        described = client.get("/api/config").json()["authentication"]
+    assert "account_links_url" not in described
 
 
 class _AppProvider:

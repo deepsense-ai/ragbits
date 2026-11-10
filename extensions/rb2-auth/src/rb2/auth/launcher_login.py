@@ -164,13 +164,18 @@ def launcher_sign_in_providers() -> list[dict[str, str]]:
 
 
 def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list[str]) -> dict[str, Any]:
-    """The launcher's providers, including its own password form, under its authority."""
+    """The launcher's providers, including its own password form, under its authority.
+
+    The sign-in methods page (ADR 0235) is offered only when there is something to link there: an
+    OIDC provider, and another way this person could have signed in. A single provider leaves nothing.
+    """
     redirects = [provider for provider in providers if provider.get("kind") != "credentials"]
     credentials = [provider for provider in providers if provider.get("kind") == "credentials"]
+    linkable = any(provider.get("kind") == "oidc" for provider in providers) and len(providers) > 1
     return {
         "enabled": True,
         "authority": "launcher",
-        "account_links_url": "/admin/sign-ins",
+        **({"account_links_url": "/admin/sign-ins"} if linkable else {}),
         "auth_types": [*(["oauth2"] if redirects else []), *(["password"] if credentials else [])],
         "oauth2_providers": [provider["name"] for provider in redirects],
         # Every launcher provider is a button that starts at the launcher, whatever it is there.
