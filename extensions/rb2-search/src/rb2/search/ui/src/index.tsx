@@ -108,6 +108,7 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     reach={config.conversationLimit}
                     notice={listFailed ? 'Recent conversations could not load. Close and reopen search to retry.' : undefined}
                     currentId={currentId}
+                    column={ctx.conversationColumn}
                     onSelect={(id, messageId) =>
                         void ctx.openConversation?.(id, messageId ? { messageId } : undefined)
                     }

@@ -33,6 +33,21 @@ describe('SearchPalette', () => {
         expect(screen.getByTestId('search-result-c1')).not.toHaveAttribute('aria-current')
     })
 
+    it.each([
+        // A 1000px column between a 240px rail and a 360px dock, in a 1600px window.
+        { left: 240, width: 1000, padding: ['256px', '376px'] },
+        // Too narrow to hold the dialog: the viewport's centre.
+        { left: 0, width: 400, padding: ['', ''] },
+    ])('centres the dialog over the conversation column ($width px)', ({ left, width, padding }) => {
+        vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1600)
+        const column = document.createElement('div')
+        column.getBoundingClientRect = () => new DOMRect(left, 0, width, 800)
+        render(<SearchPalette conversations={[]} search={vi.fn()} column={column} onSelect={() => {}} onClose={() => {}} />)
+        const scrim = screen.getByRole('dialog').parentElement!
+        expect([scrim.style.paddingLeft, scrim.style.paddingRight]).toEqual(padding)
+        vi.restoreAllMocks()
+    })
+
     it.each(['4', 'a b'])('searches messages only once a word has two characters (%s)', (value) => {
         const search = vi.fn().mockResolvedValue([])
         render(<SearchPalette conversations={[]} search={search} onSelect={() => {}} onClose={() => {}} />)

@@ -11,10 +11,10 @@ channel still serves `POST /agui` and the HTTP API, and a welcome page at `/`.
 (Python packages use the working name `ragbits`.)
 
 ```python
-app.add_channel(WebChannel())                 # the web channel, configured in code
+app.add_channel(WebChannel())  # the web channel, configured in code
 app.add_channel(slack(signing_secret=..., bot_token=..., team_id=...))
-app.add_channel("slack")                      # an installed channel's id: built by its entry point with defaults
-app.channel("web").set_title("Travel")        # read an added channel back and configure it in place
+app.add_channel("slack")  # an installed channel's id: built by its entry point with defaults
+app.channel("web").set_title("Travel")  # read an added channel back and configure it in place
 ```
 
 One channel per id. Adding a second under an id already added is refused; use `app.channel(id)`.
@@ -32,13 +32,13 @@ from rb2.web import WebChannel
 
 HERE = Path(__file__).resolve().parent
 app = rb2.create_app()
-app.mount_static("/brand", HERE / "brand")     # serve the logo yourself
+app.mount_static("/brand", HERE / "brand")  # serve the logo yourself
 
 app.add_channel(
     WebChannel()
     .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))  # the launcher's built chat UI; None = headless
     .set_title("Acme Helpdesk")
-    .set_logo("brand/logo.svg")                # relative to the agent's root: works behind the launcher prefix
+    .set_logo("brand/logo.svg")  # relative to the agent's root: works behind the launcher prefix
     .set_themes(["deepsense-dark", "deepsense", "deepsense-system"], default="deepsense-dark")
     .set_welcome(title="How can we help?", message="Ask about your account, orders or products.")
     .set_conversation_starters(["How do I reset my password?", "Where is my order?"])
@@ -104,9 +104,9 @@ app.add_channel(
         signing_secret=os.environ["SLACK_SIGNING_SECRET"],
         bot_token=os.environ["SLACK_BOT_TOKEN"],
         team_id=os.environ["SLACK_TEAM_ID"],
-        tenant="example.com",                 # needed for locations; without it the bot answers DMs only
+        tenant="example.com",  # needed for locations; without it the bot answers DMs only
         service_account_role="slack-location",
-        agent="travel",                       # pin Slack conversations to one agent (default: the server's default)
+        agent="travel",  # pin Slack conversations to one agent (default: the server's default)
     )
 )
 
@@ -149,8 +149,9 @@ def email(*, inbox_url: str | None = None) -> Extension:
             ...  # build a RunAgentInput, then: handle = await runtime.run_turn(principal, run_input, channel=CHANNEL_ID)
             return {"ok": True}
 
-    async def start(runtime: AgentRuntime) -> None:
-        ...  # optional long-lived task (a poller, a socket); cancelled at shutdown
+    async def start(
+        runtime: AgentRuntime,
+    ) -> None: ...  # optional long-lived task (a poller, a socket); cancelled at shutdown
 
     return Extension(CHANNEL_ID, channel=Channel(mount=mount, start=start))
 ```

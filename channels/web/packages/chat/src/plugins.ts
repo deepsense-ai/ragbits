@@ -173,6 +173,13 @@ export interface ChatPluginUiContext {
          */
         dock: HTMLElement | null
     }
+    /**
+     * The conversation column — the transcript (or the history panel in its place) and the
+     * composer, between the rail and the dock — for an overlay to line up with rather than
+     * render into: a dialog centred on the conversation instead of the viewport (the search
+     * palette). Not a portal target. Null until mounted.
+     */
+    conversationColumn?: HTMLElement | null
     /** Thread a per-message feedback UI (thumbs) into the core timeline; `undefined` clears it.
      *  Single-slot by nature — the last plugin to set it wins. */
     setFeedback: (contribution: FeedbackContribution | undefined) => void

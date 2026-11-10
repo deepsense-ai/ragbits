@@ -4,14 +4,14 @@ Everything an `Extension` may declare, from `rb2.core.extension` (re-exported by
 
 ```python
 Extension(
-    id,                        # [a-z][a-z0-9_]* — entry-point name, features[id], storage namespace, UI plugin name
+    id,  # [a-z][a-z0-9_]* — entry-point name, features[id], storage namespace, UI plugin name
     turn=Turn(...),
     data=Data(...),
     server=Server(...),
     console=Console(...),
     policy=Policy(...),
     surfaces={channel_id: value},
-    channel=Channel(...),      # channels only
+    channel=Channel(...),  # channels only
 )
 ```
 

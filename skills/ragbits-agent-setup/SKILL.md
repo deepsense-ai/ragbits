@@ -39,11 +39,11 @@ app.add_channel(WebChannel().set_title("Helpdesk"))  # no channel serves until y
 
 @app.agent(name="helpdesk")  # framework defaults to "pydantic_ai"
 async def helpdesk(
-    user_input: str,              # this turn's user text
-    agui_history: list[Any],      # what the user saw: the replayed AG-UI messages
-    agent_history: list,          # the SDK's own memory, restored ([] on turn one)
+    user_input: str,  # this turn's user text
+    agui_history: list[Any],  # what the user saw: the replayed AG-UI messages
+    agent_history: list,  # the SDK's own memory, restored ([] on turn one)
     user_context: rb2.UserContext,  # tenant_id, conversation_id, run_id, user_id, email, roles, scopes, channel_id
-    settings: dict,               # the UI's per-turn settings
+    settings: dict,  # the UI's per-turn settings
 ) -> AsyncIterator[Any]:
     async with agent.run_stream_events(user_input, message_history=agent_history) as events:
         async for event in events:

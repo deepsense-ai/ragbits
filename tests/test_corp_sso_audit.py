@@ -260,7 +260,7 @@ async def test_a5_a_second_provider_links_to_the_same_account(client, store):
     )
 
     rows = await directory(store)
-    assert [k for k in rows if "a5@" in k] == ["a5@corp.example"], "two issuers, two subjects, one account"
+    assert [k for k in rows if k.startswith("a5@")] == ["a5@corp.example"], "two issuers, two subjects, one account"
 
 
 # =================================================================================================

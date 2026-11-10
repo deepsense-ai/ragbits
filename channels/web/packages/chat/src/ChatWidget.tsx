@@ -861,6 +861,7 @@ function Chat({
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
     const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null)
     const [conversationTopSlot, setConversationTopSlot] = useState<HTMLElement | null>(null)
+    const [conversationColumn, setConversationColumn] = useState<HTMLElement | null>(null)
     // Bumped by a plugin that changed what the conversation list shows (`refreshConversations`).
     const [listNonce, setListNonce] = useState(0)
     const refreshConversations = useCallback(() => setListNonce((n) => n + 1), [])
@@ -1048,6 +1049,7 @@ function Chat({
                 conversationTop: conversationTopSlot,
                 dock: dockSlot,
             },
+            conversationColumn,
             setFeedback: onFeedbackContribution,
             contributeSelection,
             contributeMessageActions,
@@ -1079,6 +1081,7 @@ function Chat({
             composerSlot,
             conversationTopSlot,
             dockSlot,
+            conversationColumn,
             onFeedbackContribution,
             contributeSelection,
             contributeMessageActions,
@@ -1515,7 +1518,7 @@ function Chat({
                     panel into (a document canvas). The header keeps the full width, the transcript
                     shrinks to make room, and an empty slot takes no space at all. */}
                 <div className="flex min-h-0 flex-1">
-                    <div className="flex min-h-0 min-w-[min(20rem,100%)] flex-1 flex-col">
+                    <div ref={setConversationColumn} className="flex min-h-0 min-w-[min(20rem,100%)] flex-1 flex-col">
                         {showHistory && historyAsPanel ? (
                             <HistoryPanel
                                 client={historyClient}

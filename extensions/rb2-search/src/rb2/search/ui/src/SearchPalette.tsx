@@ -3,9 +3,10 @@
  * conversation by its title (matched here, over the list the sidebar already holds) or by what
  * was said in it (matched on the server, debounced). One list, keyboard-navigable; picking a
  * row opens the conversation through the widget's own controller — a message row at the
- * message it matched.
+ * message it matched. The dialog is centred over the conversation column, not the viewport, so a
+ * rail or a docked panel beside the conversation does not push it off-centre.
  */
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SearchFn, SearchHit } from './api'
 import { matchesQuery, normalizeForSearch, queryTerms } from './text'
 
@@ -14,6 +15,11 @@ const MAX_TITLE_RESULTS = 8
 /** A message search needs one word at least this long — shorter words match nearly every message.
  *  Titles still match from the first character. */
 const MIN_MESSAGE_QUERY_CHARS = 2
+/** The scrim's own side padding (`p-4`), kept beside the column's insets. */
+const SCRIM_GUTTER_PX = 16
+/** A column narrower than the dialog (`max-w-lg`) plus its gutters cannot hold it centred — a
+ *  phone, a wide dock on a small screen — so the dialog falls back to the viewport's centre. */
+const MIN_COLUMN_PX = 512 + 2 * SCRIM_GUTTER_PX
 
 export interface SearchConversation {
     conversationId: string
@@ -92,6 +98,42 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
     return 'just now'
 }
 
+/**
+ * The scrim's side padding that centres the dialog over `column` — the space left and right of
+ * it — re-measured as the column resizes (the rail dragged or collapsed, a dock opened) and as
+ * the window does. `undefined` (the viewport's centre) without a column or with one too narrow.
+ */
+function useColumnPadding(column: HTMLElement | null | undefined): CSSProperties | undefined {
+    const [padding, setPadding] = useState<CSSProperties | undefined>(undefined)
+    useLayoutEffect(() => {
+        if (!column) {
+            setPadding(undefined)
+            return
+        }
+        const measure = () => {
+            const rect = column.getBoundingClientRect()
+            const viewport = document.documentElement.clientWidth
+            setPadding(
+                rect.width < MIN_COLUMN_PX
+                    ? undefined
+                    : {
+                          paddingLeft: Math.max(0, rect.left) + SCRIM_GUTTER_PX,
+                          paddingRight: Math.max(0, viewport - rect.right) + SCRIM_GUTTER_PX,
+                      }
+            )
+        }
+        measure()
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+        observer?.observe(column)
+        window.addEventListener('resize', measure)
+        return () => {
+            observer?.disconnect()
+            window.removeEventListener('resize', measure)
+        }
+    }, [column])
+    return padding
+}
+
 function hitMeta(hit: SearchHit): string {
     const author = hit.role !== 'user' ? 'Assistant' : hit.by_caller ? 'You' : (hit.author_name ?? 'User')
     const when = relativeTime(hit.timestamp)
@@ -106,6 +148,7 @@ export function SearchPalette({
     notice,
     reach,
     currentId,
+    column,
 }: {
     conversations: SearchConversation[]
     search: SearchFn
@@ -118,12 +161,15 @@ export function SearchPalette({
     notice?: string
     /** How many recent conversations a content search reaches, for the hint under the input. */
     reach?: number
+    /** The widget's conversation column (`ctx.conversationColumn`) the dialog centres over. */
+    column?: HTMLElement | null
 }) {
     const [query, setQuery] = useState('')
     const [hits, setHits] = useState<SearchHit[]>([])
     const [searching, setSearching] = useState(false)
     const [failed, setFailed] = useState(false)
     const [active, setActive] = useState(0)
+    const padding = useColumnPadding(column)
 
     // Debounced content search against the server; a superseded request never publishes.
     const messageQuery = queryTerms(query).some((term) => term.length >= MIN_MESSAGE_QUERY_CHARS)
@@ -215,6 +261,7 @@ export function SearchPalette({
     return (
         <div
             className="agui-scrim fixed inset-0 z-50 flex items-start justify-center bg-ink/30 p-4 pt-[10vh]"
+            style={padding}
             onClick={(event) => {
                 if (event.target === event.currentTarget) onClose()
             }}

@@ -26,9 +26,9 @@ from rb2.memory import FernetMemoryCipher, memory
 app = rb2.create_app()
 app.configure(
     [
-        feedback(sinks=[post_to_slack]),                           # a typed factory
+        feedback(sinks=[post_to_slack]),  # a typed factory
         behind_feature_flag(memory(cipher=FernetMemoryCipher(KEY))),  # operator can switch it in the console
-        disabled("pets"),                                          # installed, but not in this app
+        disabled("pets"),  # installed, but not in this app
         in_debug(auth(providers=[google]), debug=auth(providers=[developer])),  # one side or the other
     ],
     debug=settings.debug,
@@ -95,11 +95,13 @@ conns.add(
     "google-calendar",
     display_name="Google Calendar",
     description="Let the assistant read and create events.",
-    resolver=OAuth2Resolver(provider=GOOGLE, scopes=["https://www.googleapis.com/auth/calendar.events"], scope_kind="user"),
+    resolver=OAuth2Resolver(
+        provider=GOOGLE, scopes=["https://www.googleapis.com/auth/calendar.events"], scope_kind="user"
+    ),
 )
-conns.tools("google-calendar")(GoogleCalendarTools)   # class taking the access token
+conns.tools("google-calendar")(GoogleCalendarTools)  # class taking the access token
 conns.add("weather", display_name="Weather API", resolver=StaticApiKeyResolver(env_var="WEATHER_KEY"))
-app.configure([conns])   # a feature object goes in the list as is
+app.configure([conns])  # a feature object goes in the list as is
 ```
 
 The model never sees the credential; tools receive it. `restricted=True` gates a connection on its
@@ -120,7 +122,13 @@ app.configure([procedures])
 ```python
 from rb2.permissions import permissions
 
-app.configure([permissions(scopes=[*conns.scopes(), *procedures.scopes()], roles={"support": [scope for scope, _ in conns.scopes()]})])
+app.configure(
+    [
+        permissions(
+            scopes=[*conns.scopes(), *procedures.scopes()], roles={"support": [scope for scope, _ in conns.scopes()]}
+        )
+    ]
+)
 ```
 
 **Sign-in** — the launcher signs browsers in by default (password form, owner setup link). Install
@@ -139,6 +147,7 @@ rating is stored:
 
 ```python
 async def post_to_slack(request, principal) -> None: ...
+
 
 app.configure([feedback(sinks=[post_to_slack])])
 ```

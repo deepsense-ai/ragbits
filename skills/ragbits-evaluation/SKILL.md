@@ -49,7 +49,9 @@ app.configure(
         evaluations(
             Metric("resolved", "Resolved", resolved, version="1"),
             Metric("helpfulness", "Helpfulness (LLM judge)", helpfulness, version="2"),
-            concurrency=2, max_queued=20, metric_timeout=60,
+            concurrency=2,
+            max_queued=20,
+            metric_timeout=60,
         )
     ]
 )
@@ -114,7 +116,10 @@ app.configure(
         simulations(
             SimulationTarget(id="support-staging", title="Support agent (staging)", respond=respond),
             simulated_user=ScriptedSimulatedUser(),  # offline and deterministic
-            max_concurrent=2, max_queued=8, callback_timeout=60.0, run_timeout=600.0,
+            max_concurrent=2,
+            max_queued=8,
+            callback_timeout=60.0,
+            run_timeout=600.0,
         )
     ]
 )

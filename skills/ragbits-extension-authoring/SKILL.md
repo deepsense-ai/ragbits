@@ -68,8 +68,13 @@ router = APIRouter(prefix="/api/trip_notes")
 
 
 @router.post("/{conversation_id}")
-async def add_note(conversation_id: str, text: str, db: Db,
-                   settings: Settings = ExtensionState(EXTENSION_ID), principal=Depends(get_principal)) -> dict:
+async def add_note(
+    conversation_id: str,
+    text: str,
+    db: Db,
+    settings: Settings = ExtensionState(EXTENSION_ID),
+    principal=Depends(get_principal),
+) -> dict:
     prefix = (principal.tenant_key, conversation_id)
     existing = await db.aread(lambda view: list(view.prefix(NOTES, *prefix)))
     if len(existing) >= settings.max_notes:
@@ -86,8 +91,13 @@ class NotesCapability:
         texts = [value["text"] for _, value in rows]
         if not texts:
             return Capability()
-        return Capability(context=[ContextBlock(kind="trip_notes.pinned", data=texts,
-                                                render=lambda t: "Pinned notes:\n- " + "\n- ".join(t))])
+        return Capability(
+            context=[
+                ContextBlock(
+                    kind="trip_notes.pinned", data=texts, render=lambda t: "Pinned notes:\n- " + "\n- ".join(t)
+                )
+            ]
+        )
 
 
 def trip_notes(*, max_notes: int = 20) -> Extension:
@@ -95,7 +105,7 @@ def trip_notes(*, max_notes: int = 20) -> Extension:
 
     @asynccontextmanager
     async def lifespan(ctx: ServerContext) -> AsyncIterator[Settings]:
-        yield settings                        # what you yield IS the extension's state
+        yield settings  # what you yield IS the extension's state
 
     return Extension(
         EXTENSION_ID,
@@ -194,9 +204,9 @@ from rb2.ext import Turn, TurnHooks
 
 class TripNotesHooks(TurnHooks):
     async def before_turn(self, ctx, db) -> None:
-        ctx.extras[EXTENSION_ID] = {"started": now()}          # per-turn scratch, under your id
+        ctx.extras[EXTENSION_ID] = {"started": now()}  # per-turn scratch, under your id
 
-    def in_commit(self, ctx, txn, turn_index) -> None:          # sync, inside the turn's transaction
+    def in_commit(self, ctx, txn, turn_index) -> None:  # sync, inside the turn's transaction
         txn.put(TURN_LOG, (ctx.tenant_id, ctx.conversation_id, turn_index), {"agent": ctx.agent_name})
 
     async def after_commit(self, ctx, turn_index, emit) -> None:
@@ -226,8 +236,7 @@ from rb2.ext import Console, ConsolePermission
 from rb2.ext.http import launcher_only
 
 PERMISSIONS = (ConsolePermission("admin:trip_notes:read", "Read trip notes"),)
-console_router = APIRouter(prefix="/api/console/trip_notes",
-                           dependencies=[Depends(launcher_only("trip_notes-read"))])
+console_router = APIRouter(prefix="/api/console/trip_notes", dependencies=[Depends(launcher_only("trip_notes-read"))])
 Extension(EXTENSION_ID, server=Server(routers=[router, console_router]), console=Console(permissions=PERMISSIONS))
 ```
 
