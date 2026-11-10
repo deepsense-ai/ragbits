@@ -17,22 +17,47 @@
   function rabbit(ears, eyes, nose, feet, brow) {
     return ears.concat([HEAD_TOP, brow || HEAD, eyes, nose, CHIN, CHIN], BODY, feet);
   }
+  var FEET_TAP = [".ofoofffffoofo", "..oo.ooooo...."];
   var FRAMES = {
     sit: rabbit(EARS_UP, EYES_OPEN, NOSE, FEET_SIT),
     blink: rabbit(EARS_UP, EYES_CLOSED, NOSE, FEET_SIT),
     hop: rabbit(EARS_FLARED, EYES_OPEN, NOSE, FEET_TUCK),
     happy: rabbit(EARS_FLARED, EYES_CLOSED, NOSE_BLUSH, FEET_SIT),
     sad: rabbit(EARS_DROOPED, EYES_OPEN, NOSE, FEET_SIT),
+    dazed: rabbit(EARS_DROOPED, EYES_CLOSED, NOSE, FEET_TUCK),
     look: rabbit(EARS_UP, HEAD, NOSE_LOOK, FEET_SIT),
+    lookTap: rabbit(EARS_UP, HEAD, NOSE_LOOK, FEET_TAP),
     goggles: rabbit(EARS_UP, GOG_OPEN, NOSE, FEET_SIT, GOG_STRAP),
     gogglesBlink: rabbit(EARS_UP, GOG_CLOSED, NOSE, FEET_SIT, GOG_STRAP),
+    gogglesHop: rabbit(EARS_FLARED, GOG_OPEN, NOSE, FEET_TUCK, GOG_STRAP),
     gogglesHappy: rabbit(EARS_FLARED, GOG_CLOSED, NOSE_BLUSH, FEET_SIT, GOG_STRAP)
+  };
+  var DRIVER = {
+    wind: EARS_FLARED.concat([HEAD_TOP, HEAD, EYES_OPEN, NOSE, CHIN, CHIN]),
+    happy: EARS_FLARED.concat([HEAD_TOP, HEAD, EYES_CLOSED, NOSE_BLUSH, CHIN, CHIN])
+  };
+  /* The things the rabbit holds, rides and chases (PROP_FRAMES in petSprites.ts). */
+  var PROPS = {
+    book: [".ooo....ooo.", "owwwoooowwwo", "owmmwoowmmwo", "owwwwoowwwwo", "owmmwoowmmwo", "owwwwoowwwwo", "oooooooooooo"],
+    bookTurning: [".ooo..o.....", "owwwooowo...", "owmmwoowwo..", "owwwwoowwwo.", "owmmwoowmmwo", "owwwwoowwwwo", "oooooooooooo"],
+    bookClosed: ["ooooooo", "oppppwo", "oppppwo", "opyypwo", "oppppwo", "oppppwo", "ooooooo"],
+    beaker: ["..oooo..", "..ogwo..", "..oggo..", ".oggggo.", ".ollllo.", "ollllllo", "ollwlllo", "ollllllo", ".oooooo."],
+    watch: ["..ooo..", "..oyo..", ".ooooo.", "oywwwyo", "oywowyo", "oywwwyo", ".oyyyo.", "..ooo.."],
+    car: ["................og......", "...............ogo......", "..ooooooooooooooooooo...", ".opppppppppppppppppppoo.", "opppppppppppppppppppppyo", "opwwwwwwwwwwwwwwwwwwwwpo", "oppppppppppppppppppppppo", "oooottttooooooooottttooo", "...tmtmt.........tmtmt..", "...ttmtt.........ttmtt..", "....ttt...........ttt..."],
+    carRolling: ["................og......", "...............ogo......", "..ooooooooooooooooooo...", ".opppppppppppppppppppoo.", "opppppppppppppppppppppyo", "opwwwwwwwwwwwwwwwwwwwwpo", "oppppppppppppppppppppppo", "oooottttooooooooottttooo", "...ttmtt.........ttmtt..", "...tmtmt.........tmtmt..", "....ttt...........ttt..."],
+    hat: ["oooooooooooooooo", "otttttttttttttto", "oooooooooooooooo", "...otttttttto...", "...oppppppppo...", "...otttttttto...", "...otttttttto...", "...otttttttto...", "...oooooooooo..."],
+    star: ["..y..", "yyyyy", ".yyy.", ".y.y."],
+    megaphone: [".......oo", ".....oopo", "ooooopppo", "owwwwpppo", "owwwwpppo", "ooooopppo", ".....oopo", ".......oo"],
+    net: ["..oooo....", ".ow..wo...", "ow.ww.wo..", "ow.ww.wo..", ".ow..wo...", "..oooo....", "...od.....", "...od.....", "...od.....", "...od.....", "...od.....", "...oo....."],
+    bug: ["o.....o", ".o...o.", "..ooo..", ".orrro.", "orrorro", ".orrro.", "o.o.o.o"],
+    bugScurrying: ["o.....o", ".o...o.", "..ooo..", ".orrro.", "orrorro", ".orrro.", ".o.o.o."]
   };
   var HEAD_ONLY = EARS_UP.concat([HEAD_TOP, HEAD, EYES_OPEN, NOSE, CHIN]);
   var HEART = [".pp.pp.", "ppppppp", "ppppppp", ".ppppp.", "..ppp..", "...p..."];
   var PALETTE = {
     o: "var(--pet-outline)", e: "var(--pet-eye)", f: "var(--pet-fur)", s: "var(--pet-shade)",
-    p: "var(--pet-accent)", n: "var(--pet-accent)", m: "#a3abbd", g: "#bfe6ff", h: "var(--pet-heart)"
+    p: "var(--pet-accent)", n: "var(--pet-accent)", m: "#a3abbd", d: "#5b6475", g: "#bfe6ff", h: "var(--pet-heart)",
+    w: "#ffffff", y: "#ffc93c", l: "var(--liquid, #3ddc97)", t: "#2d2d3a", r: "#e5233f"
   };
   var SVGNS = "http://www.w3.org/2000/svg";
 
@@ -42,6 +67,8 @@
     svg.setAttribute("shape-rendering", "crispEdges");
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("focusable", "false");
+    svg.style.setProperty("--cols", rows[0].length);
+    svg.style.setProperty("--rows", rows.length);
     rows.forEach(function (row, y) {
       for (var x = 0; x < row.length; x++) {
         var k = row[x];
@@ -129,16 +156,15 @@
   function getStored() { try { return localStorage.getItem("rb-theme"); } catch (e) { return null; } }
   function setStored(v) { try { if (v) localStorage.setItem("rb-theme", v); else localStorage.removeItem("rb-theme"); } catch (e) {} }
   var stored = getStored();
-  if (stored === "light" || stored === "dark") document.documentElement.setAttribute("data-theme", stored);
+  if (stored === "light") document.documentElement.setAttribute("data-theme", "light");
 
   var ICONS = {
-    system: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
     light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
     dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
     menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
     gh: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.7.4-1.1.7-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg>'
   };
-  function currentMode() { return document.documentElement.getAttribute("data-theme") || "system"; }
+  function currentMode() { return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"; }
 
   /* ---------------- chrome ---------------- */
   var REPO = "https://github.com/deepsense-ai/ragbits";
@@ -190,17 +216,16 @@
     var tb = document.getElementById("theme-btn");
     function paint() {
       var m = currentMode();
-      tb.innerHTML = ICONS[m];
-      tb.setAttribute("aria-label", "Theme: " + m + " (click to change)");
-      tb.title = "Theme: " + m;
+      tb.innerHTML = ICONS[m === "dark" ? "light" : "dark"];
+      tb.setAttribute("aria-label", m === "dark" ? "Switch to light theme" : "Switch to dark theme");
+      tb.title = tb.getAttribute("aria-label");
     }
     paint();
     tb.addEventListener("click", function () {
-      var order = ["system", "light", "dark"];
-      var next = order[(order.indexOf(currentMode()) + 1) % 3];
-      if (next === "system") document.documentElement.removeAttribute("data-theme");
-      else document.documentElement.setAttribute("data-theme", next);
-      setStored(next === "system" ? null : next);
+      var next = currentMode() === "dark" ? "light" : "dark";
+      if (next === "dark") document.documentElement.removeAttribute("data-theme");
+      else document.documentElement.setAttribute("data-theme", "light");
+      setStored(next === "dark" ? null : "light");
       paint();
     });
     var mb = document.getElementById("menu-btn");
@@ -348,6 +373,378 @@
     });
   }
 
+  /* ---------------- the landing tour: the rabbit walks through the product ---------------- */
+  function sp(rows, cls) {
+    var s = document.createElement("span");
+    s.className = "sp " + (cls || "");
+    if (rows) s.appendChild(draw(rows));
+    return s;
+  }
+  function swap(el, rows) { el.replaceChildren(draw(rows)); }
+
+  var HOP_F = ["hop", "sit"], GHOP_F = ["gogglesHop", "goggles"];
+  /* Each scene: where the rabbit stands (x, % of the stage), what it carries (mode), its beats,
+     and the caption. A beat holds a frame (or frames to alternate) for `ms`; the optional keys
+     move the rabbit (x) or the bug (bx), set the book, set a pose CSS reacts to, or throw an fx. */
+  var SCENES = {
+    chat: { x: 14, mode: "plain", tab: "web chat", url: "helpdesk.acme.dev/c/4182",
+      beats: [
+        { f: "sit", ms: 500 }, { f: ["look", "lookTap"], ms: 2600 }, { f: "blink", ms: 140 },
+        { f: "look", ms: 900 }, { f: "happy", ms: 1300, fx: "heart" }, { f: "sit", ms: 700 }
+      ] },
+    memory: { x: 74, mode: "book", tab: "memory", url: "helpdesk.acme.dev/c/4182?panel=memory",
+      beats: [
+        { f: "look", book: "open", ms: 1300 }, { f: "look", book: "turn", ms: 420 }, { f: "look", book: "open", ms: 1100 },
+        { f: "blink", ms: 140 }, { f: "look", book: "turn", ms: 420 }, { f: "look", book: "open", ms: 900 },
+        { f: "happy", book: "shut", ms: 1300, fx: "heart" }
+      ] },
+    feedback: { x: 18, mode: "net", tab: "feedback", url: "helpdesk.acme.dev/c/4182#m-7",
+      beats: [
+        { f: "sit", ms: 400, bx: 42, pose: "bug-in" },
+        { f: HOP_F, ms: 1300, x: 50, bx: 68 },
+        { f: "hop", ms: 500, x: 60, pose: "swoop" },
+        { f: "happy", ms: 1400, pose: "caught" },
+        { f: "look", ms: 800, pose: "caught" },
+        { f: "look", ms: 800, bx: 104, pose: "escape" },
+        { f: "sad", ms: 900 }, { f: "sit", ms: 500 }
+      ] },
+    analytics: { x: 82, mode: "lab", tab: "console", url: "console.acme.dev/analytics",
+      beats: [
+        { f: "goggles", ms: 1700 }, { f: "gogglesBlink", ms: 140 }, { f: "goggles", ms: 1100 },
+        { f: "goggles", ms: 900, pose: "jiggle" }, { f: "gogglesHop", ms: 900, pose: "poof", fx: "poof" },
+        { f: "gogglesHappy", ms: 1500, fx: "heart" }
+      ] },
+    connections: { x: 50, mode: "car", tab: "connections", url: "helpdesk.acme.dev/settings/connections",
+      beats: [
+        { f: "hop", ms: 0, x: -14, instant: true },
+        { f: "hop", ms: 950, x: 50, pose: "roll" },
+        { f: "hop", ms: 320, pose: "skid", fx: "dust" },
+        { f: "happy", ms: 2300, fx: "heart" },
+        { f: "hop", ms: 500, pose: "rev" },
+        { f: "hop", ms: 850, x: 116, pose: "roll", fx: "dust" }
+      ] },
+    slack: { x: 22, mode: "mega", tab: "#support", url: "acme.slack.com/archives/support",
+      beats: [
+        { f: "sit", ms: 900 }, { f: "hop", ms: 600, pose: "shout" }, { f: "sit", ms: 700 },
+        { f: "hop", ms: 600, pose: "shout" }, { f: "blink", ms: 140 }, { f: "happy", ms: 1500, fx: "heart" },
+        { f: "sit", ms: 700 }
+      ] },
+    replay: { x: 46, mode: "watch", tab: "turn record", url: "console.acme.dev/turns/t_8f21",
+      beats: [
+        { f: ["look", "lookTap"], ms: 3200 }, { f: "hop", ms: 800, pose: "ring", fx: "bang" },
+        { f: "happy", ms: 1500, fx: "heart" }, { f: "sit", ms: 700 }
+      ] }
+  };
+
+  function tour(root) {
+    var screens = Array.prototype.slice.call(root.querySelectorAll(".scr"));
+    var keys = screens.map(function (s) { return s.getAttribute("data-key"); });
+    var floor = root.querySelector(".tour-floor");
+    var steps = root.querySelector(".tour-steps");
+    var cap = root.querySelector(".tour-cap");
+    var tab = root.querySelector("[data-tab]"), url = root.querySelector("[data-url]");
+
+    /* the actor and everything it can carry */
+    var actor = document.createElement("div");
+    actor.className = "actor";
+    actor.setAttribute("aria-hidden", "true");
+    var body = sp(FRAMES.sit, "body");
+    var driver = sp(DRIVER.wind, "driver");
+    var car = sp(PROPS.car, "car");
+    var lines = document.createElement("span"); lines.className = "lines"; lines.innerHTML = "<i></i><i></i><i></i>";
+    var book = sp(PROPS.book, "p-book");
+    var net = document.createElement("span"); net.className = "p-net"; net.appendChild(sp(PROPS.net, "net-sp"));
+    var netted = sp(PROPS.bug, "netted"); net.appendChild(netted);
+    var beaker = document.createElement("span"); beaker.className = "p-beaker";
+    beaker.appendChild(sp(PROPS.beaker)); beaker.insertAdjacentHTML("beforeend", '<span class="bubbles"><i></i><i></i><i></i></span><span class="smoke"><i></i><i></i><i></i><i></i><i></i></span>');
+    var watch = document.createElement("span"); watch.className = "p-watch";
+    watch.appendChild(sp(PROPS.watch)); watch.insertAdjacentHTML("beforeend", '<i class="hand"></i>');
+    var mega = document.createElement("span"); mega.className = "p-mega";
+    mega.appendChild(sp(PROPS.megaphone)); mega.insertAdjacentHTML("beforeend", '<span class="waves"><i></i><i></i><i></i></span>');
+    var fx = document.createElement("span"); fx.className = "fx";
+    [body, driver, car, lines, book, net, beaker, watch, mega, fx].forEach(function (n) { actor.appendChild(n); });
+    var bug = sp(PROPS.bug, "floor-bug");
+    floor.appendChild(bug);
+    floor.appendChild(actor);
+
+    var idx = -1, timers = [], alt = null, roll = null, scurry = null, visible = true, pending = false;
+    var x = SCENES[keys[0]].x;
+    function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+    function stop() {
+      timers.forEach(clearTimeout); timers = [];
+      clearInterval(alt); clearInterval(roll); clearInterval(scurry);
+    }
+    function frameOf(name) {
+      if (actor.getAttribute("data-mode") === "lab" && FRAMES["goggles" + name.charAt(0).toUpperCase() + name.slice(1)]) {
+        return FRAMES["goggles" + name.charAt(0).toUpperCase() + name.slice(1)];
+      }
+      return FRAMES[name] || FRAMES.sit;
+    }
+    function setFrame(name) {
+      swap(body, frameOf(name));
+      swap(driver, name === "happy" ? DRIVER.happy : DRIVER.wind);
+    }
+    function moveTo(nx, ms) {
+      actor.style.transitionDuration = (ms || 0) + "ms";
+      actor.style.setProperty("--x", nx);
+      x = nx;
+    }
+    function moveBug(nx, ms) {
+      bug.style.transitionDuration = (ms || 0) + "ms";
+      bug.style.setProperty("--x", nx);
+    }
+    function throwFx(kind) {
+      var n = document.createElement("span");
+      n.className = "fx-" + kind;
+      if (kind === "heart") n.appendChild(draw(HEART, { p: "var(--pet-heart)" }));
+      else if (kind === "bang") n.textContent = "!";
+      else if (kind === "dust") n.innerHTML = "<i></i><i></i><i></i><i></i><i></i>";
+      else if (kind === "poof") n.innerHTML = "";
+      fx.appendChild(n);
+      setTimeout(function () { n.remove(); }, 1400);
+    }
+    function apply(b) {
+      clearInterval(alt);
+      if (Array.isArray(b.f)) {
+        var k = 0; setFrame(b.f[0]);
+        if (!reduced) alt = setInterval(function () { k = (k + 1) % b.f.length; setFrame(b.f[k]); }, 230);
+      } else setFrame(b.f);
+      if (b.x !== undefined) moveTo(b.x, b.instant || reduced ? 0 : b.ms);
+      if (b.bx !== undefined) moveBug(b.bx, reduced ? 0 : b.ms);
+      if (b.book) swap(book, b.book === "turn" ? PROPS.bookTurning : b.book === "shut" ? PROPS.bookClosed : PROPS.book);
+      actor.setAttribute("data-pose", b.pose || "");
+      floor.setAttribute("data-pose", b.pose || "");
+      clearInterval(roll);
+      if (b.pose === "roll" && !reduced) {
+        var r = false;
+        roll = setInterval(function () { r = !r; swap(car, r ? PROPS.carRolling : PROPS.car); }, 70);
+      }
+      if (b.fx && !reduced) throwFx(b.fx);
+    }
+
+    /* the screen's own timeline: [data-on="ms|ms"] adds lit/s1/s2…, [data-type] types, [data-count] counts */
+    function playScreen(scr, offset) {
+      scr.querySelectorAll("[data-on]").forEach(function (el) {
+        el.classList.remove("lit", "s1", "s2", "s3");
+        el.getAttribute("data-on").split("|").forEach(function (t, i) {
+          var go = function () { el.classList.add("lit", "s" + (i + 1)); };
+          if (reduced) go(); else later(go, offset + +t);
+        });
+      });
+      scr.querySelectorAll("[data-type]").forEach(function (el) {
+        if (!el.hasAttribute("data-full")) el.setAttribute("data-full", el.textContent);
+        var full = el.getAttribute("data-full");
+        if (reduced) { el.textContent = full; return; }
+        el.textContent = ""; el.classList.remove("typing");
+        later(function () {
+          var i = 0; el.classList.add("typing");
+          (function tick() {
+            i += 2; el.textContent = full.slice(0, i);
+            if (i < full.length) timers.push(setTimeout(tick, 24));
+            else el.classList.remove("typing");
+          })();
+        }, offset + +el.getAttribute("data-type"));
+      });
+      scr.querySelectorAll("[data-count]").forEach(function (el) {
+        var to = +el.getAttribute("data-count"), dec = +(el.getAttribute("data-dec") || 0);
+        var pre = el.getAttribute("data-pre") || "", suf = el.getAttribute("data-suf") || "";
+        var fmt = function (v) { return pre + (dec ? v.toFixed(dec) : Math.round(v).toLocaleString("en-US")) + suf; };
+        if (reduced) { el.textContent = fmt(to); return; }
+        var from = +(el.getAttribute("data-from") || 0);
+        el.textContent = fmt(from);
+        later(function () {
+          var t0 = performance.now();
+          (function tick(now) {
+            var p = Math.min(1, (now - t0) / 1100), e = 1 - Math.pow(1 - p, 3);
+            el.textContent = fmt(from + (to - from) * e);
+            if (p < 1) requestAnimationFrame(tick);
+          })(t0);
+        }, offset + +(el.getAttribute("data-at") || 0));
+      });
+    }
+
+    function play(i) {
+      stop();
+      idx = i;
+      var key = keys[i], cfg = SCENES[key];
+      screens.forEach(function (s, j) { s.classList.toggle("on", j === i); s.setAttribute("aria-hidden", j === i ? "false" : "true"); });
+      tab.textContent = cfg.tab; url.textContent = cfg.url;
+      root.setAttribute("data-scene", key);
+      steps.querySelectorAll("button").forEach(function (b, j) {
+        b.setAttribute("aria-selected", j === i ? "true" : "false");
+        b.classList.remove("run");
+      });
+      var btn = steps.querySelectorAll("button")[i];
+      var src = cap.querySelector('[data-cap="' + key + '"]');
+      cap.querySelector(".cap-n").textContent = String(i + 1).padStart(2, "0") + " / " + String(keys.length).padStart(2, "0") + " · " + src.getAttribute("data-kicker");
+      cap.querySelector(".cap-t").textContent = src.getAttribute("data-title");
+      cap.querySelector(".cap-d").textContent = src.textContent;
+
+      bug.hidden = key !== "feedback";
+      clearInterval(scurry);
+      if (key === "feedback") {
+        moveBug(-10, 0);
+        if (!reduced) { var sc = false; scurry = setInterval(function () { sc = !sc; swap(bug, sc ? PROPS.bugScurrying : PROPS.bug); }, 110); }
+      }
+
+      var beats = cfg.beats.slice(), t = 0, move = 0;
+      if (cfg.mode !== "car") {
+        if (x > 100 || x < 0) moveTo(-10, 0);
+        actor.setAttribute("data-mode", cfg.mode);
+        if (Math.abs(x - cfg.x) > 1 && !reduced) {
+          move = 950;
+          beats.unshift({ f: cfg.mode === "lab" ? GHOP_F : HOP_F, ms: move, x: cfg.x, pose: "hopping" });
+        } else moveTo(cfg.x, 0);
+      } else actor.setAttribute("data-mode", "car");
+
+      if (reduced) {
+        // one still picture per scene: the last pose, everything revealed
+        var last = cfg.beats[cfg.beats.length - 2] || cfg.beats[0];
+        apply({ f: Array.isArray(last.f) ? last.f[0] : last.f, book: last.book });
+        actor.setAttribute("data-mode", cfg.mode === "car" ? "plain" : cfg.mode);
+        moveTo(cfg.x, 0);
+        if (key === "feedback") moveBug(80, 0);
+        playScreen(screens[i], 0);
+        return;
+      }
+      void btn.offsetWidth;
+      var total = beats.reduce(function (a, b) { return a + b.ms; }, 0);
+      btn.style.setProperty("--dur", total + "ms");
+      btn.classList.add("run");
+      beats.forEach(function (b) { var at = t; later(function () { apply(b); }, at); t += b.ms; });
+      playScreen(screens[i], move);
+      later(next, t);
+    }
+    function next() {
+      if (!visible || document.hidden) { pending = true; return; }
+      play((idx + 1) % keys.length);
+    }
+
+    steps.addEventListener("click", function (e) {
+      var b = e.target.closest("button");
+      if (!b) return;
+      play(+b.getAttribute("data-i"));
+    });
+    steps.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      var n = (idx + (e.key === "ArrowRight" ? 1 : keys.length - 1)) % keys.length;
+      play(n);
+      steps.querySelectorAll("button")[n].focus();
+    });
+    var resume = function () { if (pending && visible && !document.hidden) { pending = false; play((idx + 1) % keys.length); } };
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (en) { visible = en[0].isIntersecting; resume(); }, { threshold: 0.15 }).observe(root);
+    }
+    document.addEventListener("visibilitychange", resume);
+    moveTo(SCENES[keys[0]].x, 0);
+    play(0);
+  }
+
+  /* A pet that loops a few beats on its own: the sign-in hat trick. */
+  var LOOPS = {
+    hat: [
+      { pose: "down", f: "sit", ms: 1400 }, { pose: "peek", f: "sit", ms: 900 }, { pose: "twitch", f: "sit", ms: 500 },
+      { pose: "up", f: "hop", ms: 350 }, { pose: "up", f: "sit", ms: 700 }, { pose: "up", f: "blink", ms: 140 },
+      { pose: "up", f: "sit", ms: 600 }, { pose: "up", f: "happy", ms: 900 }, { pose: "down", f: "sit", ms: 600 }
+    ],
+    lab: [
+      { pose: "idle", f: "goggles", ms: 2400 }, { pose: "idle", f: "gogglesBlink", ms: 140 }, { pose: "idle", f: "goggles", ms: 1900 }
+    ],
+    nap: [{ pose: "sleep", f: "dazed", ms: 60000 }]
+  };
+  function loopPet(el) {
+    var beats = LOOPS[el.getAttribute("data-loop")];
+    var body = el.querySelector(".body") || el.appendChild(sp(null, "body"));
+    var i = 0;
+    (function step() {
+      var b = beats[i];
+      swap(body, FRAMES[b.f]);
+      el.setAttribute("data-pose", b.pose);
+      if (reduced) return;
+      i = (i + 1) % beats.length;
+      setTimeout(step, b.ms);
+    })();
+  }
+
+  function propSprites() {
+    document.querySelectorAll("[data-prop]").forEach(function (el) {
+      el.classList.add("sp");
+      el.appendChild(draw(PROPS[el.getAttribute("data-prop")]));
+    });
+  }
+
+  /* The split: one module around agent.py at a time, wired to it, described in the card. */
+  function split(root) {
+    var tiles = Array.prototype.slice.call(root.querySelectorAll(".pb-tile"));
+    var grid = root.querySelector(".pb-grid"), agent = root.querySelector(".pb-agent");
+    var path = root.querySelector(".pb-wire path"), card = root.querySelector(".pb-card");
+    var n = card.querySelector(".pb-n"), src = card.querySelector(".pb-src"), t = card.querySelector(".pb-t");
+    var d = card.querySelector(".pb-d"), more = card.querySelector(".pb-more");
+    var DUR = 3400, idx = 0, timer = null, hold = false, visible = false, started = false;
+    function wire() {
+      var tile = tiles[idx];
+      if (!tile) return;
+      var g = grid.getBoundingClientRect(), a = agent.getBoundingClientRect(), b = tile.getBoundingClientRect();
+      var ax = a.left + a.width / 2 - g.left, ay = a.top + a.height / 2 - g.top;
+      var bx = b.left + b.width / 2 - g.left, by = b.top + b.height / 2 - g.top;
+      var mx = (ax + bx) / 2;
+      path.setAttribute("d", "M" + ax + " " + ay + " C" + mx + " " + ay + " " + mx + " " + by + " " + bx + " " + by);
+    }
+    function show(i, auto) {
+      idx = i;
+      if (i === 0) tiles.forEach(function (x) { x.classList.remove("done"); });
+      tiles.forEach(function (x, j) {
+        x.classList.toggle("on", j === i);
+        x.setAttribute("aria-pressed", j === i ? "true" : "false");
+        if (j < i) x.classList.add("done");
+      });
+      var tile = tiles[i];
+      n.textContent = String(i + 1).padStart(2, "0") + " / " + tiles.length;
+      src.textContent = tile.getAttribute("data-src");
+      t.innerHTML = tile.querySelector("span").innerHTML;
+      d.textContent = tile.getAttribute("data-desc");
+      more.href = tile.getAttribute("data-href");
+      card.classList.remove("swap", "run");
+      agent.classList.remove("ping");
+      void card.offsetWidth;
+      if (!reduced) { card.classList.add("swap"); agent.classList.add("ping"); }
+      card.style.setProperty("--dur", DUR + "ms");
+      if (auto) card.classList.add("run");
+      wire();
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (reduced || hold || !visible || document.hidden) { card.classList.remove("run"); return; }
+      card.classList.remove("run"); void card.offsetWidth; card.classList.add("run");
+      timer = setTimeout(function () { show((idx + 1) % tiles.length, true); schedule(); }, DUR);
+    }
+    tiles.forEach(function (tile, i) {
+      tile.addEventListener("mouseenter", function () { show(i, false); });
+      tile.addEventListener("focus", function () { show(i, false); });
+      tile.addEventListener("click", function () { show(i, false); });
+    });
+    grid.addEventListener("mouseenter", function () { hold = true; schedule(); });
+    grid.addEventListener("mouseleave", function () { hold = false; schedule(); });
+    grid.addEventListener("focusin", function () { hold = true; schedule(); });
+    grid.addEventListener("focusout", function () { hold = false; schedule(); });
+    window.addEventListener("resize", wire);
+    document.addEventListener("visibilitychange", schedule);
+    if (!reduced && "IntersectionObserver" in window) root.classList.add("armed");
+    show(0, false);
+    if (!("IntersectionObserver" in window)) { visible = true; schedule(); return; }
+    new IntersectionObserver(function (en) {
+      visible = en[0].isIntersecting;
+      if (visible && !started) {
+        started = true;
+        root.classList.add("in");
+        setTimeout(wire, 50);
+        setTimeout(function () { wire(); schedule(); }, 1500); // after the tiles have settled
+        return;
+      }
+      if (started) schedule();
+    }, { threshold: 0.3 }).observe(root);
+  }
+
   function init() {
     header();
     sidebar();
@@ -357,6 +754,10 @@
     filters();
     skillViewers();
     document.querySelectorAll("[data-pet]").forEach(mountPet);
+    propSprites();
+    document.querySelectorAll("[data-loop]").forEach(loopPet);
+    document.querySelectorAll("[data-tour]").forEach(tour);
+    document.querySelectorAll("[data-split]").forEach(split);
     document.querySelectorAll(".install .copy").forEach(function (b) {
       b.addEventListener("click", function () {
         var t = b.parentElement.querySelector("span");

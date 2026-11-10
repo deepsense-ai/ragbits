@@ -177,6 +177,10 @@ RAGBITS_E2E_AGENT_IMAGE=ragbits-reference-agent:e2e uv run pytest tests/e2e -q
 description = "Check the docs tree: relative markdown links, ADR NNNN mentions, no leftover noboard references"
 run = "python3 bin/check_docs_refs.py && python3 bin/extension_matrix.py --check"
 
+[tasks.website]
+description = "Serve the ragbits v2 website (website/) at http://localhost:8400/"
+run = "python3 bin/serve_website.py --port 8400"
+
 [tasks."docs:build"]
 description = "Build the generated documentation site into site/ (mkdocs, strict: a warning fails)"
 run = "uv run --group docs mkdocs build --strict"

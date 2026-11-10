@@ -8,7 +8,7 @@
 <meta name="description" content="Ragbits v2 by deepsense.ai: serve agents from any SDK behind one chat, with every conversation recorded.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Caveat:wght@600&display=swap">
 <link rel="stylesheet" href="assets/site.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
 <script src="assets/site.js" defer></script>
@@ -19,28 +19,282 @@
 <main>
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap">
-      <div>
+      <div class="hero-copy">
         <div class="eyebrow"><span class="dot"></span>ragbits v2 · by deepsense.ai</div>
-        <h1 id="hero-title">Ship the agent.<br>We'll keep the conversation.</h1>
+        <h1 id="hero-title">Ship the agent.<br><span class="grad">We'll keep the conversation.</span></h1>
         <p class="lede">Ragbits v2 serves agents written with any SDK behind one chat, in the browser and in Slack. Every turn is recorded, so conversations can be replayed, shared, erased and evaluated without the agent's help.</p>
         <div class="ctas">
-          <a class="btn btn-light" href="tutorial-first-agent.html">Build your first agent</a>
-          <a class="btn btn-ghost-light" href="docs.html">Read the docs</a>
+          <a class="btn btn-primary" href="tutorial-first-agent.html">Build your first agent</a>
+          <a class="btn btn-ghost" href="docs.html">Read the docs</a>
         </div>
         <div class="install"><span>ragbits new --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div>
         <div class="sdk-strip" aria-label="Supported agent SDKs">
           <span class="label">Bring an agent from</span>
-          <span class="chip-light">Pydantic AI</span>
-          <span class="chip-light">OpenAI Agents SDK</span>
-          <span class="chip-light">Claude Agent SDK</span>
-          <span class="chip-light">Ragbits v1</span>
-          <span class="chip-light">Pi</span>
+          <span class="chip-sdk">Pydantic AI</span>
+          <span class="chip-sdk">OpenAI Agents SDK</span>
+          <span class="chip-sdk">Claude Agent SDK</span>
+          <span class="chip-sdk">Ragbits v1</span>
+          <span class="chip-sdk">Pi</span>
         </div>
       </div>
-      <div class="stage">
-        <div class="bubble" data-bubble aria-live="polite">@app.agent — any SDK, one wire.</div>
-        <div class="ground" aria-hidden="true"></div>
-        <span class="pet" data-pet="sit" data-idle data-pettable></span>
+
+      <div class="tour" data-tour aria-label="A tour of the product, guided by the rabbit">
+        <div class="tour-window">
+          <div class="tw-bar">
+            <span class="tw-dots"><i></i><i></i><i></i></span>
+            <span class="tw-tab" data-tab>web chat</span>
+            <span class="tw-url" data-url>helpdesk.acme.dev</span>
+          </div>
+          <div class="tw-screen">
+
+            <!-- 1 · web chat -->
+            <div class="scr" data-key="chat">
+              <div class="app">
+                <aside class="app-side">
+                  <div class="as-brand"><span class="logo-sq"></span>Acme Helpdesk</div>
+                  <div class="as-new">+ New chat</div>
+                  <div class="as-h">Today</div>
+                  <div class="as-item on">Order #4182</div>
+                  <div class="as-item">Refund for a return</div>
+                  <div class="as-item">Change delivery address</div>
+                  <div class="as-user"><span class="av">MK</span>Maya K.</div>
+                </aside>
+                <section class="app-main">
+                  <div class="am-head"><b>Order #4182</b><span class="tag-sdk">pydantic_ai</span></div>
+                  <div class="msgs">
+                    <div class="m-user rv" data-on="100">Where is my order #4182?</div>
+                    <div class="m-tool rv spot" data-on="700"><span class="spin"></span><code>lookup_order</code>(4182)<span class="ok rv" data-on="1700">✓ 0.4s</span></div>
+                    <div class="m-bot rv" data-on="1800"><span class="bot-av"></span><p data-type="1900">It shipped yesterday from Gdańsk and arrives on Thursday. Want tracking updates in this chat?</p></div>
+                    <div class="m-chips rv" data-on="4200"><span>Yes, notify me</span><span>Change address</span></div>
+                  </div>
+                  <div class="composer"><span>Message Acme Helpdesk…</span><i class="send"></i></div>
+                </section>
+              </div>
+            </div>
+
+            <!-- 2 · memory -->
+            <div class="scr" data-key="memory">
+              <div class="app dim">
+                <aside class="app-side">
+                  <div class="as-brand"><span class="logo-sq"></span>Acme Helpdesk</div>
+                  <div class="as-new">+ New chat</div>
+                  <div class="as-h">Today</div>
+                  <div class="as-item on">Order #4182</div>
+                  <div class="as-item">Refund for a return</div>
+                </aside>
+                <section class="app-main">
+                  <div class="am-head"><b>Order #4182</b><span class="tag-sdk">pydantic_ai</span></div>
+                  <div class="msgs">
+                    <div class="m-user">Yes, notify me — by email please, not phone.</div>
+                    <div class="m-bot"><span class="bot-av"></span><p>Done. I'll email you when it's out for delivery.</p></div>
+                  </div>
+                </section>
+              </div>
+              <aside class="drawer rv" data-on="100">
+                <div class="dr-h"><b>Memory</b><span class="mini-pill">encrypted</span></div>
+                <p class="dr-sub">What Acme Helpdesk remembers about you</p>
+                <ul class="mem">
+                  <li class="rv" data-on="500"><span class="mk"></span>Ships to the Kraków office<small>12 Oct</small></li>
+                  <li class="rv" data-on="900"><span class="mk"></span>On the Business plan<small>3 Nov</small></li>
+                  <li class="rv" data-on="1300"><span class="mk"></span>Returns go through the courier<small>3 Nov</small></li>
+                  <li class="rv new spot" data-on="2300"><span class="mk"></span>Prefers email over phone<small class="nb">new · this turn</small></li>
+                </ul>
+                <div class="dr-foot"><span>Consent: ask before saving</span><button type="button" tabindex="-1">Forget…</button></div>
+              </aside>
+            </div>
+
+            <!-- 3 · feedback & bug reports -->
+            <div class="scr" data-key="feedback">
+              <div class="app solo">
+                <section class="app-main">
+                  <div class="am-head"><b>Order #4182</b><span class="tag-sdk">openai_agents</span></div>
+                  <div class="msgs">
+                    <div class="m-user">Where is my order #4182?</div>
+                    <div class="m-bot"><span class="bot-av"></span><p>Order #4128 was delivered on Monday to Wrocław.</p></div>
+                    <div class="m-actions">
+                      <span class="ic"><svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9h3zm2 9h8.5a2 2 0 0 0 2-1.6l1.3-6A2 2 0 0 0 18.8 10H14l.7-3.6A2 2 0 0 0 12.8 4L9 11v9z"/></svg></span>
+                      <span class="ic down spot" data-on="400"><svg viewBox="0 0 24 24"><path d="M17 13V4h3v9h-3zm-2-9H6.5a2 2 0 0 0-2 1.6l-1.3 6A2 2 0 0 0 5.2 14H10l-.7 3.6a2 2 0 0 0 1.9 2.4L15 13V4z"/></svg></span>
+                      <span class="ic"><svg viewBox="0 0 24 24"><path d="M5 21V4h11l-1.5 4L16 12H7v9H5z"/></svg></span>
+                      <span class="ic"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"/><path d="M5 16V5a1 1 0 0 1 1-1h9"/></svg></span>
+                    </div>
+                  </div>
+                </section>
+              </div>
+              <div class="pop rv" data-on="900">
+                <b>What went wrong?</b>
+                <div class="reasons"><span class="rs" data-on="1500">Wrong order</span><span>Too slow</span><span>Not helpful</span></div>
+                <div class="ta"><span data-type="1800">It looked up #4128 instead of #4182.</span></div>
+                <label class="chk" data-on="2900"><i></i>Attach a transcript excerpt (3 turns)</label>
+                <div class="pop-foot"><span class="pkind">feedback + bug report</span><span class="send-b" data-on="3500">Send</span></div>
+              </div>
+              <div class="toast rv" data-on="3800"><span class="tdot"></span>Bug report #212 filed · excerpt attached</div>
+            </div>
+
+            <!-- 4 · analytics & evaluations -->
+            <div class="scr" data-key="analytics">
+              <div class="console">
+                <aside class="c-side">
+                  <div class="as-brand"><span class="logo-sq"></span>Console</div>
+                  <span class="on">Analytics</span><span>Conversations</span><span>Annotations</span><span>Evaluations</span><span>Simulations</span><span>Workflows</span>
+                </aside>
+                <section class="c-main">
+                  <div class="c-head"><b>Analytics</b><span class="range">Last 14 days</span></div>
+                  <div class="kpis">
+                    <div class="kpi"><small>Turns</small><b data-count="12480" data-at="200">0</b><em class="up">+8%</em></div>
+                    <div class="kpi"><small>Tokens</small><b data-count="3.1" data-dec="1" data-suf="M" data-at="300">0</b><em>$41.20</em></div>
+                    <div class="kpi"><small>Thumbs up</small><b data-count="92" data-suf="%" data-at="400">0</b><em class="up">+3 pts</em></div>
+                    <div class="kpi"><small>Resolved</small><b data-count="78" data-suf="%" data-at="500">0</b><em>labelled</em></div>
+                  </div>
+                  <div class="c-grid">
+                    <div class="panel">
+                      <small>Turns per day</small>
+                      <div class="cols" data-on="300">
+                        <i style="--h:38%;--i:0"></i><i style="--h:44%;--i:1"></i><i style="--h:41%;--i:2"></i><i style="--h:52%;--i:3"></i><i style="--h:60%;--i:4"></i><i style="--h:34%;--i:5"></i><i style="--h:30%;--i:6"></i><i style="--h:58%;--i:7"></i><i style="--h:66%;--i:8"></i><i style="--h:63%;--i:9"></i><i style="--h:71%;--i:10"></i><i style="--h:80%;--i:11"></i><i style="--h:46%;--i:12"></i><i style="--h:88%;--i:13"></i>
+                      </div>
+                    </div>
+                    <div class="panel spot" data-on="1800">
+                      <small>Evaluation · helpdesk-v3</small>
+                      <div class="hbars" data-on="1200">
+                        <div><span>helpfulness</span><b style="--v:91%"><i></i></b><em>0.91</em></div>
+                        <div><span>groundedness</span><b style="--v:84%"><i></i></b><em>0.84</em></div>
+                        <div><span>tone</span><b style="--v:95%"><i></i></b><em>0.95</em></div>
+                        <div><span>resolution</span><b style="--v:78%"><i></i></b><em>0.78</em></div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            <!-- 5 · connections -->
+            <div class="scr" data-key="connections">
+              <div class="settings">
+                <div class="st-head"><b>Connections</b><p>Tools Acme Helpdesk can use on your behalf</p></div>
+                <div class="conn"><span class="cic" style="--c:#4ab9a8">OD</span><div><b>Orders DB</b><small>MCP · lookup_order, list_orders</small></div><span class="cbtn s2"><span class="t0">Connect</span><span class="t1">Connecting…</span><span class="t2">Connected</span></span></div>
+                <div class="conn spot" data-on="800"><span class="cic" style="--c:#a58bff">DS</span><div><b>Docs search</b><small>MCP · search_docs</small></div><span class="cbtn" data-on="900|1900"><span class="t0">Connect</span><span class="t1">Connecting…</span><span class="t2">Connected</span></span></div>
+                <div class="conn"><span class="cic" style="--c:#edc161">TK</span><div><b>Ticketing</b><small>OAuth2 · create_ticket, add_comment</small></div><span class="cbtn" data-on="2500|3400"><span class="t0">Connect</span><span class="t1">Authorising…</span><span class="t2">Connected</span></span></div>
+                <div class="conn"><span class="cic" style="--c:#e54622">CR</span><div><b>CRM</b><small>API key · per tenant</small></div><span class="cbtn"><span class="t0">Connect</span><span class="t1"></span><span class="t2"></span></span></div>
+                <div class="st-foot">Tools available this turn: <b data-count="6" data-from="2" data-at="3500">2</b></div>
+              </div>
+            </div>
+
+            <!-- 6 · slack -->
+            <div class="scr" data-key="slack">
+              <div class="ws">
+                <aside class="ws-side">
+                  <b>Acme</b>
+                  <span class="on"># support</span><span># sales</span><span># ops</span>
+                  <small>Apps</small><span>helpdesk</span>
+                </aside>
+                <section class="ws-main">
+                  <div class="ws-head"><b># support</b><span>Thread</span></div>
+                  <div class="ws-msg rv" data-on="100"><span class="av" style="--c:#a58bff">MK</span><div><b>Maya K.</b><small>10:41</small><p><span class="at">@helpdesk</span> where is order #4182?</p></div></div>
+                  <div class="ws-msg rv" data-on="800"><span class="av bot"></span><div><b>helpdesk</b><span class="appb">APP</span><small>10:41</small><p data-type="900">It shipped yesterday and arrives on Thursday. I'll post tracking updates in this thread.</p></div></div>
+                  <div class="ws-react rv" data-on="3200"><span>👀 2</span><span>✅ 1</span></div>
+                  <div class="ws-note rv spot" data-on="3700">Same conversation in the web chat →</div>
+                </section>
+              </div>
+            </div>
+
+            <!-- 7 · turn record -->
+            <div class="scr" data-key="replay">
+              <div class="record">
+                <div class="events">
+                  <div class="ev-h"><b>Turn t_8f21</b><span>event log · what the user saw</span></div>
+                  <div class="ev rv" data-on="100"><em>00.000</em><span class="k k-run">RUN_STARTED</span></div>
+                  <div class="ev rv" data-on="400"><em>00.012</em><span class="k k-msg">TEXT_MESSAGE_START</span><i>user</i></div>
+                  <div class="ev rv" data-on="700"><em>00.180</em><span class="k k-tool">TOOL_CALL_START</span><i>lookup_order</i></div>
+                  <div class="ev rv" data-on="1000"><em>00.590</em><span class="k k-tool">TOOL_CALL_RESULT</span><i>shipped</i></div>
+                  <div class="ev rv" data-on="1300"><em>00.640</em><span class="k k-msg">TEXT_MESSAGE_CONTENT</span><i>×42</i></div>
+                  <div class="ev rv" data-on="1700"><em>01.910</em><span class="k k-run">RUN_FINISHED</span></div>
+                  <div class="scrub" data-on="200"><i></i></div>
+                </div>
+                <div class="turn-card">
+                  <small>Usage</small>
+                  <dl>
+                    <dt>Model</dt><dd>gpt-4o-mini</dd>
+                    <dt>Tokens in</dt><dd data-count="1284" data-at="900">0</dd>
+                    <dt>Tokens out</dt><dd data-count="312" data-at="1100">0</dd>
+                    <dt>Latency</dt><dd>1.9 s</dd>
+                  </dl>
+                  <small>Labels</small>
+                  <div class="labels"><span class="rv" data-on="2000">order_status</span><span class="rv" data-on="2300">resolved</span></div>
+                  <div class="acts"><span class="act spot" data-on="3200">▶ Replay</span><span class="act">Share</span><span class="act danger">Erase</span></div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+        <div class="tour-floor"><span class="floor-line"></span></div>
+        <div class="tour-cap">
+          <div class="cap-n">01 / 07 · web chat</div>
+          <div class="cap-t">One chat for every SDK</div>
+          <p class="cap-d"></p>
+          <div hidden>
+            <p data-cap="chat" data-kicker="web chat" data-title="One chat for every SDK">Pydantic AI, OpenAI Agents, Claude Agent SDK, Ragbits v1 or Pi: every agent streams AG-UI into the same chat, tool calls included.</p>
+            <p data-cap="memory" data-kicker="memory" data-title="The agent remembers, per user">Encrypted long-term memory with consent modes. People see what is kept about them and can forget it.</p>
+            <p data-cap="feedback" data-kicker="feedback · bug reports" data-title="Catch problems where they happen">Thumbs, reasons and bug reports filed from the message itself, with a consented transcript excerpt.</p>
+            <p data-cap="analytics" data-kicker="analytics · evaluations" data-title="Score real conversations">Label distributions, token spend and evaluation scores over every recorded turn, in the console.</p>
+            <p data-cap="connections" data-kicker="connections" data-title="Plug in tools, per user">OAuth2 and API-key credentials per user or tenant, and the MCP tools that use them.</p>
+            <p data-cap="slack" data-kicker="slack" data-title="Same agent, in Slack">The agent answers in threads and DMs. Slack and the web, same agent, same history.</p>
+            <p data-cap="replay" data-kicker="turn record" data-title="Every turn is recorded">Each event the user saw is stored with its usage, so a conversation can be replayed, shared or erased without the agent's help.</p>
+          </div>
+          <div class="tour-steps" role="tablist" aria-label="Tour steps">
+            <button type="button" role="tab" data-i="0">Chat<i></i></button>
+            <button type="button" role="tab" data-i="1">Memory<i></i></button>
+            <button type="button" role="tab" data-i="2">Feedback<i></i></button>
+            <button type="button" role="tab" data-i="3">Analytics<i></i></button>
+            <button type="button" role="tab" data-i="4">Connections<i></i></button>
+            <button type="button" role="tab" data-i="5">Slack<i></i></button>
+            <button type="button" role="tab" data-i="6">Replay<i></i></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="problem" aria-labelledby="problem-title" data-split>
+    <div class="wrap">
+      <div class="pb-eyebrow">The split</div>
+      <h2 id="problem-title">Your team builds the agent.<br><span class="pb-we">We bring the rest.</span></h2>
+      <div class="pb-body">
+        <div class="pb-side">
+          <div class="pb-who">
+            <div><span class="sw sw-you"></span><b>Your team</b><p>One SDK, one prompt, the tools only your domain has.</p></div>
+            <div><span class="sw sw-we"></span><b>Ragbits v2</b><p>Everything users expect around it. Installed, not built.</p></div>
+          </div>
+          <div class="pb-card" aria-live="polite">
+            <div class="pb-k"><span class="pb-n">01 / 18</span><span class="pb-src">auth</span></div>
+            <h3 class="pb-t">Sign-in &amp; SSO</h3>
+            <p class="pb-d">Sign-in, sessions and the identity chain, with GitHub, Google and Slack sign-in providers.</p>
+            <a class="pb-more" href="extensions.html#auth">Read more →</a>
+            <span class="pb-bar"><i></i></span>
+          </div>
+        </div>
+        <div class="pb-grid">
+          <svg class="pb-wire" aria-hidden="true"><path d=""/></svg>
+          <button type="button" class="pb-tile" style="--i:0" data-i="0" data-src="auth" data-href="extensions.html#auth" data-desc="Sign-in, sessions and the identity chain, with GitHub, Google and Slack sign-in providers."><i aria-hidden="true"></i><span>Sign-in &amp; SSO</span></button>
+          <button type="button" class="pb-tile" style="--i:1" data-i="1" data-src="web channel" data-href="channels.html" data-desc="A brandable chat that renders AG-UI from any SDK: streaming text, tool calls, conversation starters."><i aria-hidden="true"></i><span>Chat UI</span></button>
+          <button type="button" class="pb-tile" style="--i:2" data-i="2" data-src="core" data-href="docs.html" data-desc="Every turn lands in the event log, so a conversation reopens exactly as the user saw it."><i aria-hidden="true"></i><span>History &amp; resume</span></button>
+          <button type="button" class="pb-tile" style="--i:3" data-i="3" data-src="shares" data-href="extensions.html#shares" data-desc="Share a conversation with people, the organisation or a link. The access policy comes with it."><i aria-hidden="true"></i><span>Sharing</span></button>
+          <button type="button" class="pb-tile" style="--i:4" data-i="4" data-src="feedback" data-href="extensions.html#feedback" data-desc="Thumbs and reasons on messages, delivered to the sinks you provide. Replay carries them."><i aria-hidden="true"></i><span>Feedback</span></button>
+          <button type="button" class="pb-tile" style="--i:5" data-i="5" data-src="bugreports" data-href="extensions.html#bugreports" data-desc="User-filed reports with a consented transcript excerpt, and a flood guard."><i aria-hidden="true"></i><span>Bug reports</span></button>
+          <button type="button" class="pb-tile" style="--i:6" data-i="6" data-src="core" data-href="docs.html" data-desc="Users attach files to a message. Your app sets the upload limits; the request gate enforces them."><i aria-hidden="true"></i><span>File uploads</span></button>
+          <div class="pb-agent"><b>agent.py</b><small>~120 lines</small><span>your team</span></div>
+          <button type="button" class="pb-tile" style="--i:7" data-i="7" data-src="connections" data-href="extensions.html#connections" data-desc="Per-user and per-tenant OAuth2 and API-key credentials, and the tools that use them."><i aria-hidden="true"></i><span>OAuth tools</span></button>
+          <button type="button" class="pb-tile" style="--i:8" data-i="8" data-src="analytics" data-href="extensions.html#analytics" data-desc="Label distributions, spend and activity across every conversation, in the console."><i aria-hidden="true"></i><span>Analytics</span></button>
+          <button type="button" class="pb-tile" style="--i:9" data-i="9" data-src="core · adapters" data-href="agents.html" data-desc="The adapter attributes token usage to the turn, so spend is known per turn, user and agent."><i aria-hidden="true"></i><span>Cost &amp; usage</span></button>
+          <button type="button" class="pb-tile" style="--i:10" data-i="10" data-src="core" data-href="docs.html" data-desc="Every store read is gated by principal and tenant. No caller-supplied id can widen a run&#x27;s access."><i aria-hidden="true"></i><span>Tenant isolation</span></button>
+          <button type="button" class="pb-tile" style="--i:11" data-i="11" data-src="core" data-href="docs.html" data-desc="Erase a conversation or a whole tenant: both histories, files, shares and every extension&#x27;s rows."><i aria-hidden="true"></i><span>Erasure</span></button>
+          <button type="button" class="pb-tile" style="--i:12" data-i="12" data-src="console" data-href="evaluation.html" data-desc="One operator surface for conversations, annotations, evaluations, simulations and workflows."><i aria-hidden="true"></i><span>Admin console</span></button>
+          <button type="button" class="pb-tile" style="--i:13" data-i="13" data-src="permissions" data-href="extensions.html#permissions" data-desc="Scopes, roles and grants, resolved for every request."><i aria-hidden="true"></i><span>Roles &amp; scopes</span></button>
+          <button type="button" class="pb-tile" style="--i:14" data-i="14" data-src="launcher" data-href="docs.html" data-desc="Revisions behind weighted canary buckets. A conversation stays on the revision it started on."><i aria-hidden="true"></i><span>Rollouts</span></button>
+          <button type="button" class="pb-tile" style="--i:15" data-i="15" data-src="simulations" data-href="extensions.html#simulations" data-desc="Simulated users with personas work through scenarios against a staging agent."><i aria-hidden="true"></i><span>Simulations</span></button>
+          <button type="button" class="pb-tile" style="--i:16" data-i="16" data-src="otel" data-href="extensions.html#otel" data-desc="An OpenTelemetry span per turn, for Langfuse or any OTLP backend."><i aria-hidden="true"></i><span>Tracing</span></button>
+          <button type="button" class="pb-tile" style="--i:17" data-i="17" data-src="web channel" data-href="channels.html" data-desc="Drop the chat into your product as an inline widget or a popup."><i aria-hidden="true"></i><span>Embed widget</span></button>
+          <span class="pb-note" aria-hidden="true">…we ship the other 80%</span>
+        </div>
       </div>
     </div>
   </section>
@@ -87,7 +341,163 @@ if __name__ == "__main__":
     </div>
   </section>
 
+  <section class="section alt flow-sec">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">A turn, end to end</span>
+        <h2>From your SDK's events to every screen</h2>
+        <p>The adapter translates, the runtime records, and channels and extensions read the record. Your agent function never knows which screen it's talking to.</p>
+      </div>
+      <div class="flow">
+        <div class="fnode">
+          <span class="fk">01 · your agent</span>
+          <h3>Any SDK</h3>
+          <div class="sdk-stack"><span>Pydantic AI</span><span>OpenAI Agents</span><span>Claude Agent SDK</span><span>Ragbits v1</span><span>Pi</span></div>
+        </div>
+        <div class="fpipe" aria-hidden="true"><span class="lbl">SDK events</span><i></i><i></i><i></i></div>
+        <div class="fnode">
+          <span class="fk">02 · adapter</span>
+          <h3>Translate</h3>
+          <ul class="fl"><li>SDK events → AG-UI</li><li>stores the agent's memory</li><li>attributes token usage</li></ul>
+        </div>
+        <div class="fpipe" aria-hidden="true"><span class="lbl">AG-UI</span><i></i><i></i><i></i></div>
+        <div class="fnode core">
+          <span class="fk">03 · runtime</span>
+          <h3>Record the turn</h3>
+          <div class="db"><span class="cyl" aria-hidden="true"></span><div><b>rb2-db</b><small>one embedded redb file</small></div></div>
+          <ul class="fl"><li>event log</li><li>agent memory</li><li>usage &amp; labels</li></ul>
+        </div>
+        <div class="fpipe" aria-hidden="true"><span class="lbl">stream · read</span><i></i><i></i><i></i></div>
+        <div class="fnode">
+          <span class="fk">04 · everything else</span>
+          <h3>Read the record</h3>
+          <div class="outs"><span><b class="o1"></b>Web chat</span><span><b class="o2"></b>Slack</span><span><b class="o3"></b>Console</span><span><b class="o4"></b>Extensions</span></div>
+        </div>
+      </div>
+      <div class="ticker" aria-hidden="true"><div class="tk-track"><span class="tk k-run">RUN_STARTED</span><span class="tk k-msg">TEXT_MESSAGE_START</span><span class="tk k-msg">TEXT_MESSAGE_CONTENT <i>“It shipped…”</i></span><span class="tk k-tool">TOOL_CALL_START <i>lookup_order</i></span><span class="tk k-tool">TOOL_CALL_ARGS <i>{"id": 4182}</i></span><span class="tk k-tool">TOOL_CALL_RESULT <i>shipped</i></span><span class="tk k-state">STATE_DELTA <i>memory</i></span><span class="tk k-msg">TEXT_MESSAGE_END</span><span class="tk k-run">RUN_FINISHED</span><span class="tk k-custom">CUSTOM <i>usage 1,596 tok</i></span><span class="tk k-run">RUN_STARTED</span><span class="tk k-msg">TEXT_MESSAGE_START</span><span class="tk k-msg">TEXT_MESSAGE_CONTENT <i>“It shipped…”</i></span><span class="tk k-tool">TOOL_CALL_START <i>lookup_order</i></span><span class="tk k-tool">TOOL_CALL_ARGS <i>{"id": 4182}</i></span><span class="tk k-tool">TOOL_CALL_RESULT <i>shipped</i></span><span class="tk k-state">STATE_DELTA <i>memory</i></span><span class="tk k-msg">TEXT_MESSAGE_END</span><span class="tk k-run">RUN_FINISHED</span><span class="tk k-custom">CUSTOM <i>usage 1,596 tok</i></span></div></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap split hist-split">
+      <div>
+        <div class="section-head">
+          <span class="eyebrow">Two histories</span>
+          <h2>What the user saw is not what the model remembers</h2>
+          <p>Ragbits v2 keeps both, apart. The event log drives replay, sharing, search and evaluation. The agent's memory stays in its SDK's own format. Neither is rebuilt from the other.</p>
+        </div>
+        <div class="verbs">
+          <span><b>▶</b>Replay exactly</span><span><b>↗</b>Share a link</span><span><b>⌫</b>Erase everywhere</span><span><b>✓</b>Evaluate later</span>
+        </div>
+      </div>
+      <div class="hist">
+        <div class="lane">
+          <div class="lane-h"><b>Event log</b><small>AG-UI · what the user saw</small></div>
+          <div class="lrow"><span class="k k-run">RUN_STARTED</span></div>
+          <div class="lrow"><span class="k k-msg">TEXT_MESSAGE</span><i>user · “Where is my order?”</i></div>
+          <div class="lrow"><span class="k k-tool">TOOL_CALL</span><i>lookup_order → shipped</i></div>
+          <div class="lrow"><span class="k k-msg">TEXT_MESSAGE</span><i>assistant · 42 chunks</i></div>
+          <div class="lrow"><span class="k k-custom">FEEDBACK</span><i>👍 from Maya</i></div>
+          <div class="lrow"><span class="k k-run">RUN_FINISHED</span></div>
+        </div>
+        <div class="neq" aria-hidden="true">≠</div>
+        <div class="lane mem-lane">
+          <div class="lane-h"><b>Agent memory</b><small>SDK messages · what the model remembers</small></div>
+<pre class="lane-code">ModelRequest(parts=[
+  SystemPromptPart("You are the Acme…"),
+  UserPromptPart("Where is my order?"),
+])
+ModelResponse(parts=[
+  ToolCallPart("lookup_order", {"id": 4182}),
+])
+ModelRequest(parts=[
+  ToolReturnPart("lookup_order", …),
+])
+ModelResponse(parts=[TextPart("It shipped…")])</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="section alt">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Built-in surfaces</span>
+        <h2>Every screen, already built</h2>
+        <p>Extensions bring their own UI. Install one and its panel appears in the chat or the console, themed with the rest.</p>
+      </div>
+      <div class="bento">
+        <a class="tile t-wide" href="channels.html">
+          <div class="mock m-embed" aria-hidden="true">
+            <div class="host"><i class="hb w60"></i><i class="hb w40"></i><div class="hcards"><i></i><i></i><i></i></div><i class="hb w80"></i><i class="hb w50"></i></div>
+            <div class="popup">
+              <div class="pu-h"><span class="logo-sq"></span>Acme Helpdesk<span class="x">×</span></div>
+              <div class="pu-b"><div class="m-bot sm"><span class="bot-av"></span><p>Hi Maya! How can we help?</p></div><div class="pu-starters"><span>Where is my order?</span><span>Start a return</span></div></div>
+            </div>
+            <span class="launcher"></span>
+          </div>
+          <div class="tile-t"><b>Embed it anywhere</b><span>Drop the chat into your product as a widget or a popup.</span></div>
+        </a>
+        <a class="tile" href="extensions.html#auth">
+          <div class="mock m-signin" aria-hidden="true">
+            <div class="hatpet" data-loop="hat"><div class="hp-clip"><span class="sp body"></span></div><span class="sp tophat" data-prop="hat"></span></div>
+            <div class="si-card"><b>Sign in to Acme</b><span>Continue with GitHub</span><span>Continue with Google</span><span>Continue with Slack</span></div>
+          </div>
+          <div class="tile-t"><b>Sign-in</b><span>GitHub, Google and Slack providers for the auth extension.</span></div>
+        </a>
+        <a class="tile" href="extensions.html#annotations">
+          <div class="mock m-annot" aria-hidden="true">
+            <div class="turnline"><span class="av">MK</span><p>Can I return shoes I wore once?</p></div>
+            <div class="lbls"><span class="l1">intent: returns</span><span class="l2">sentiment: neutral</span><span class="l3">resolved</span></div>
+            <div class="dist"><div><span>returns</span><b style="--v:64%"><i></i></b></div><div><span>order_status</span><b style="--v:88%"><i></i></b></div><div><span>billing</span><b style="--v:31%"><i></i></b></div></div>
+          </div>
+          <div class="tile-t"><b>Annotations</b><span>Every turn labelled with your closed set of labels, as it's written.</span></div>
+        </a>
+        <a class="tile" href="extensions.html#simulations">
+          <div class="mock m-sim" aria-hidden="true">
+            <div class="sim-h"><span></span><span>refund</span><span>track</span><span>address</span><span>angry</span></div>
+            <div class="sim-r"><span>new customer</span><i class="p"></i><i class="p"></i><i class="p"></i><i class="f"></i></div>
+            <div class="sim-r"><span>business</span><i class="p"></i><i class="p"></i><i class="w"></i><i class="p"></i></div>
+            <div class="sim-r"><span>non-native</span><i class="p"></i><i class="w"></i><i class="p"></i><i class="p"></i></div>
+            <div class="sim-r"><span>impatient</span><i class="f"></i><i class="p"></i><i class="p"></i><i class="p"></i></div>
+            <div class="sim-foot"><b>13 / 16</b> passed against staging</div>
+          </div>
+          <div class="tile-t"><b>Simulations</b><span>Simulated users with personas work through scenarios against a test target.</span></div>
+        </a>
+        <a class="tile" href="extensions.html#shares">
+          <div class="mock m-share" aria-hidden="true">
+            <div class="sh-card">
+              <b>Share “Order #4182”</b>
+              <label class="r"><i></i>Only people I add</label>
+              <label class="r"><i></i>Everyone at Acme</label>
+              <label class="r on"><i></i>Anyone with the link</label>
+              <div class="sh-link"><span>acme.dev/s/9xk2…</span><em>Copy</em></div>
+            </div>
+          </div>
+          <div class="tile-t"><b>Shares</b><span>Share a conversation with people, the organisation or a link.</span></div>
+        </a>
+        <a class="tile t-wide" href="extensions.html#planner">
+          <div class="mock m-plan" aria-hidden="true">
+            <svg class="plan-wires" viewBox="0 0 600 200" preserveAspectRatio="none"><path d="M150 60 C 220 60, 220 40, 290 40"/><path d="M150 60 C 220 60, 220 140, 290 140"/><path d="M430 40 C 480 40, 480 95, 520 95"/><path d="M430 140 C 480 140, 480 95, 520 95"/></svg>
+            <div class="pn n1"><small>goal</small><b>Launch returns portal</b></div>
+            <div class="pn n2"><small>workstream · chat</small><b>Policy &amp; edge cases</b><i class="prog" style="--v:70%"></i></div>
+            <div class="pn n3"><small>workstream · chat</small><b>Courier integration</b><i class="prog" style="--v:35%"></i></div>
+            <div class="pn n4"><small>milestone</small><b>Pilot</b></div>
+          </div>
+          <div class="tile-t"><b>Planner</b><span>Plans with a conversation per workstream, on an editable canvas.</span></div>
+        </a>
+        <a class="tile" href="extensions.html#skills">
+          <div class="mock m-skills" aria-hidden="true">
+            <div class="lab"><span class="pet-lab" data-loop="lab"></span><span class="beaker-s"><span data-prop="beaker"></span><span class="bubbles"><i></i><i></i><i></i></span></span></div>
+            <ul class="files"><li>refund-policy.md</li><li>escalation.md</li><li>tone-of-voice.md</li></ul>
+          </div>
+          <div class="tile-t"><b>Skills</b><span>Procedures as files the model opens by name when it needs them.</span></div>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Where to start</span>
@@ -105,7 +515,7 @@ if __name__ == "__main__":
     </div>
   </section>
 
-  <section class="section">
+  <section class="section alt">
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Architecture</span>
@@ -123,15 +533,36 @@ if __name__ == "__main__":
     </div>
   </section>
 
-  <section class="section alt">
+  <section class="section">
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Extensions</span>
         <h2>What ships today</h2>
         <p>Zero-config extensions turn on when installed. The rest stay inert until your app configures them with <code>app.configure([...])</code>.</p>
       </div>
-      <div class="ext-cloud">
-        <a href="extensions.html#auth">auth</a><a href="extensions.html#memory">memory</a><a href="extensions.html#connections">connections</a><a href="extensions.html#feedback">feedback</a><a href="extensions.html#files">files</a><a href="extensions.html#search">search</a><a href="extensions.html#shares">shares</a><a href="extensions.html#skills">skills</a><a href="extensions.html#permissions">permissions</a><a href="extensions.html#settings">settings</a><a href="extensions.html#onboarding">onboarding</a><a href="extensions.html#planner">planner</a><a href="extensions.html#bugreports">bugreports</a><a href="extensions.html#otel">otel</a><a href="extensions.html#vector_store">vector_store</a><a href="extensions.html#workflows">workflows</a><a href="extensions.html#annotations">annotations</a><a href="extensions.html#analytics">analytics</a><a href="extensions.html#evaluations">evaluations</a><a href="extensions.html#simulations">simulations</a><a href="extensions.html#pets">pets</a>
+      <div class="ext-legend"><span><i class="pill on">on</i> on when installed</span><span><i class="pill cfg">configure</i> needs <code>app.configure</code></span></div>
+      <div class="ext-grid">
+        <a class="ext" href="extensions.html#auth" data-where="chat"><span class="ext-n">auth</span><span class="pill on">on</span><p>Sign-in, sessions and the identity chain.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#memory" data-where="chat"><span class="ext-n">memory</span><span class="pill cfg">configure</span><p>Encrypted long-term memory per user, with consent modes.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#connections" data-where="chat"><span class="ext-n">connections</span><span class="pill cfg">configure</span><p>Per-user and per-tenant credentials and the tools that use them.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#feedback" data-where="chat"><span class="ext-n">feedback</span><span class="pill on">on</span><p>Thumbs and reasons on messages, delivered to your sinks.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#files" data-where="chat"><span class="ext-n">files</span><span class="pill on">on</span><p>Files an agent generates, offered for download.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#search" data-where="chat"><span class="ext-n">search</span><span class="pill on">on</span><p>Search across your own conversations.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#shares" data-where="chat"><span class="ext-n">shares</span><span class="pill on">on</span><p>Share with people, the organisation or a link.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#skills" data-where="chat"><span class="ext-n">skills</span><span class="pill cfg">configure</span><p>Procedures as files the model opens by name.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#permissions" data-where="console"><span class="ext-n">permissions</span><span class="pill cfg">configure</span><p>Scopes, roles and grants.</p><span class="where">in the console</span></a>
+        <a class="ext" href="extensions.html#settings" data-where="chat"><span class="ext-n">settings</span><span class="pill cfg">configure</span><p>A per-user settings form that reaches the agent.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#onboarding" data-where="chat"><span class="ext-n">onboarding</span><span class="pill cfg">configure</span><p>A first-run tour and release notes.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#planner" data-where="chat"><span class="ext-n">planner</span><span class="pill on">on</span><p>Plans with workstream conversations on a canvas.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#bugreports" data-where="chat"><span class="ext-n">bugreports</span><span class="pill on">on</span><p>Bug reports with consented transcript excerpts.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="extensions.html#otel" data-where="ops"><span class="ext-n">otel</span><span class="pill on">on</span><p>An OpenTelemetry span per turn.</p><span class="where">in your traces</span></a>
+        <a class="ext" href="extensions.html#vector_store" data-where="console"><span class="ext-n">vector_store</span><span class="pill cfg">configure</span><p>Vector indexes with a replaceable backend.</p><span class="where">in the console</span></a>
+        <a class="ext" href="extensions.html#workflows" data-where="console"><span class="ext-n">workflows</span><span class="pill cfg">configure</span><p>Operator-triggered jobs, run from the console.</p><span class="where">in the console</span></a>
+        <a class="ext" href="extensions.html#annotations" data-where="console"><span class="ext-n">annotations</span><span class="pill cfg">configure</span><p>Closed-label classification of every turn.</p><span class="where">in the console</span></a>
+        <a class="ext" href="extensions.html#analytics" data-where="console"><span class="ext-n">analytics</span><span class="pill on">on</span><p>The read model behind the console's charts.</p><span class="where">in the console</span></a>
+        <a class="ext" href="extensions.html#evaluations" data-where="console"><span class="ext-n">evaluations</span><span class="pill on">on</span><p>Score recorded conversations with your metrics.</p><span class="where">in the console</span></a>
+        <a class="ext" href="extensions.html#simulations" data-where="console"><span class="ext-n">simulations</span><span class="pill cfg">configure</span><p>Simulated users working through scenarios.</p><span class="where">in the console</span></a>
+        <a class="ext" href="extensions.html#pets" data-where="chat"><span class="ext-n">pets</span><span class="pill on">on</span><p>The pixel rabbit, and friends.</p><span class="where">in the chat</span></a>
       </div>
     </div>
   </section>

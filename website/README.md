@@ -3,7 +3,13 @@
 The public-facing site: a landing page, docs and tutorials, in deepsense.ai branding with the
 pixel rabbit from `extensions/rb2-pets` as its mascot. Plain static HTML with no build step:
 shared chrome, the rabbit sprites, code blocks and the on-this-page list come from
-`assets/site.js`, and the styles from `assets/site.css`.
+`assets/site.js`, and the styles from `assets/site.css`. The site is dark by default; the header
+toggle switches to light.
+
+The landing page opens with a product tour: the rabbit walks through mock screens (chat, memory,
+feedback, analytics, connections, Slack, the turn record), acting out the pets extension's moments
+with their props. Each scene's beats and caption live in `SCENES` in `assets/site.js`; each screen's
+own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html`.
 
 | Page | What it covers |
 | --- | --- |
@@ -18,10 +24,10 @@ shared chrome, the rabbit sprites, code blocks and the on-this-page list come fr
 | `extension-reference.html` | Every extension part, hook and contract |
 | `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md) |
 
-Preview it from the repository root, so the skills page can load `../skills/*/SKILL.md`:
+Preview it with `bin/serve_website.py`, which serves `website/` at `/` and the repository's `skills/` at `/skills/`:
 
 ```sh
-python3 -m http.server 8080   # then open http://localhost:8080/website/
+mise run website            # then open http://localhost:8400/
 ```
 
 Every snippet is checked against the code as it is. When an API a page shows changes, change the
