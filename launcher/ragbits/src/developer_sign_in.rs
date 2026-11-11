@@ -124,12 +124,18 @@ impl DeveloperRecord {
     }
 }
 
-/// Where `/api/auth/login/{developer}` sends the browser.
-pub fn page_path(application: bool) -> &'static str {
-    if application {
-        APPLICATION_PAGE
-    } else {
-        CONSOLE_PAGE
+/// Where `/api/auth/login/{developer}` sends the browser. An application sign-in carries its
+/// `return_to` on to the page, which hands it back to `POST /api/auth/developer/sign-in`; one that
+/// is not a same-origin relative path is dropped.
+pub fn page_path(application: bool, return_to: Option<&str>) -> String {
+    if !application {
+        return CONSOLE_PAGE.to_owned();
+    }
+    match return_to.and_then(crate::console_oidc::safe_return_to) {
+        Some(return_to) => {
+            format!("{APPLICATION_PAGE}&return_to={}", crate::console_oidc::urlencode(return_to))
+        }
+        None => APPLICATION_PAGE.to_owned(),
     }
 }
 
@@ -197,6 +203,10 @@ struct SignIn {
     /// Finish at the application (`/`) rather than the console.
     #[serde(default)]
     application: bool,
+    /// Where an application sign-in finishes instead of `/`, when it is a same-origin relative
+    /// path (`console_oidc::safe_return_to`); ignored otherwise.
+    #[serde(default)]
+    return_to: Option<String>,
 }
 
 /// `POST /api/auth/developer/sign-in` — sign in as the described person and remember them.
@@ -247,7 +257,11 @@ async fn sign_in(
         // The person is signed in either way; the page only loses its shortcut.
         tracing::warn!("cannot remember developer user {}: {err:#}", record.email);
     }
-    let landing = if body.application { "/" } else { "/admin/" };
+    let landing = if body.application {
+        body.return_to.as_deref().and_then(crate::console_oidc::safe_return_to).unwrap_or("/")
+    } else {
+        "/admin/"
+    };
     crate::admin::with_session_cookies(
         &state,
         Json(serde_json::json!({"redirect": landing})).into_response(),
@@ -427,6 +441,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_application_sign_in_finishes_at_a_safe_return_to_only() {
+        let state = state(true).await;
+        let owner: crate::admin_accounts::Account = serde_json::from_value(serde_json::json!({
+            "subject": "owner@example.com", "display_name": "Owner", "role": "admin",
+            "disabled": false, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        crate::admin_accounts::create_account(&state.registry, &owner, None).unwrap();
+        for (return_to, landing) in [
+            ("/oauth/authorize?request=abc", "/oauth/authorize?request=abc"),
+            ("https://evil.example/", "/"),
+            ("//evil.example/", "/"),
+        ] {
+            let mut body = record("ada@example.com");
+            body["return_to"] = return_to.into();
+            let response = call(&state, "POST", "/api/auth/developer/sign-in", Some(body)).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(json(response).await["redirect"], landing, "{return_to}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_malformed_record_is_refused_before_anything_is_written() {
         let state = state(true).await;
         let response =
@@ -453,7 +489,13 @@ mod tests {
     fn the_login_route_sends_a_developer_to_the_launchers_page() {
         let provider = crate::console_oidc::ConsoleProviders::build(&[developer()]).unwrap();
         assert!(provider.developer().is_some_and(|developer| developer.configured()));
-        assert_eq!(page_path(true), APPLICATION_PAGE);
+        assert_eq!(page_path(true, None), APPLICATION_PAGE);
+        assert_eq!(page_path(false, Some("/x")), CONSOLE_PAGE);
+        assert_eq!(
+            page_path(true, Some("/oauth/authorize?request=abc")),
+            "/admin/?developer=application&return_to=%2Foauth%2Fauthorize%3Frequest%3Dabc"
+        );
+        assert_eq!(page_path(true, Some("//evil.example/")), APPLICATION_PAGE);
         assert_eq!(developer().kind, ConsoleProviderKind::Developer);
     }
 }

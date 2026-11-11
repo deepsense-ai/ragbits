@@ -51,6 +51,7 @@ from .config import embed_signing_secret
 from .credentials import normalize_email
 from .embed_tokens import verify_embed_token
 from .providers import claim_is_true
+from .service_account_keys import ServiceAccountKeyStore
 from .session_store import (
     LOCATION_PROVIDER_SUFFIX,
     SERVICE_ACCOUNT_KIND,
@@ -117,8 +118,8 @@ async def _project_access(
         roles, disabled, kind = await store.get_account_access(principal.user_id)
     if kind != principal.kind:
         # A credential naming a service account (ADR 0220): a launcher assertion mapped onto it, an
-        # embed token minted with its id. A service account is resolved only through a location's identity;
-        # over HTTP nobody is a service account, and a person's credential cannot become one.
+        # embed token minted with its id. A service account is resolved through a location's identity, or
+        # over HTTP by one of its own keys (ADR 0266), which says so; a person's credential cannot become one.
         return Rejected("That account is a service account, which nobody signs in as", status_code=403)
     if disabled:
         # A real, valid credential belonging to someone an administrator switched off. 403 rather
@@ -271,7 +272,7 @@ def _name_subject(tenant_key: str, name: str) -> str:
     return f"{len(tenant_key)}:{tenant_key}:{name}"
 
 
-class LinkedIdentityDirectory:
+class LinkedIdentityDirectory(ServiceAccountKeyStore):
     """The request-free half of the identity seam (ADR 0186), over this project's own tables.
 
     A channel that holds no request from the person — a Slack message names the workspace and user
@@ -293,7 +294,9 @@ class LinkedIdentityDirectory:
     a ``service-account`` / ``<tenant>:<name>`` identity, and each location assigned to it an identity of
     its own (``<channel>-location``, ``<workspace>:<location>``). A location is resolved by the same read,
     so the account's roles and disabled bit are the administrator's like anyone's, and every person
-    path — a sign-in, a link, an HTTP credential naming its id — refuses it.
+    path — a sign-in, a link, an HTTP credential naming its id — refuses it. The one HTTP credential a
+    service account has is a key an operator minted for it (:class:`~rb2.core.identity.ServiceAccountKeys`,
+    ADR 0266), inherited from :class:`~rb2.auth.service_account_keys.ServiceAccountKeyStore`.
     ``create_location_if_absent`` is the create-only half an automatic location policy uses
     (:class:`~rb2.core.identity.LocationCreation`, ADR 0207): it never moves an assigned location or
     changes the account it is on.

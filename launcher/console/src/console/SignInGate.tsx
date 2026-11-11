@@ -10,6 +10,12 @@
  *   Google, a corporate issuer) and a subject/password form, each rendered off what
  *   `/api/session` says is on offer rather than off a flag.
  *
+ * Opened with `?return_to=<relative path>` — the link an application's own page (an MCP client's
+ * authorization, say) gives a person who is not signed in — every way in is an application sign-in
+ * that finishes at that path: a redirect provider carries it through the launcher
+ * (`/api/auth/login/{name}?application=true&return_to=`), the developer sign-in hands it to its
+ * POST, and the password form navigates there itself once its session stuck.
+ *
  * A connection is never a credential (ADR 0067): being on the launcher's own host earns no free
  * pass here, which is the whole point — before it, opening the console from the host let anyone
  * straight in.
@@ -17,7 +23,7 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { type SessionInfo, MIN_PASSWORD_LENGTH, SIGNIN_REFUSALS } from '../users/usersState'
 import { DeveloperSignIn } from './DeveloperSignIn'
-import { developerMode } from './developerSignIn'
+import { developerMode, returnToFrom } from './developerSignIn'
 
 type GateState =
     | { kind: 'loading' }
@@ -61,6 +67,12 @@ function GateBrand() {
 
 export function SignInGate({ children }: { children: (session: SessionInfo | null, signOut: (() => void) | null, recheck: () => void) => ReactNode }) {
     const [state, setState] = useState<GateState>({ kind: 'loading' })
+    // Read once: where an application sign-in begun from an application's page finishes.
+    const [returnTo] = useState(() => returnToFrom(location.search))
+    // Only a sign-in completed on this page goes on to `returnTo` by itself. A browser that arrived
+    // already signed in is offered the way back instead — were the application to disagree that it is
+    // signed in, an automatic hop would bounce between the two pages forever.
+    const [signedInHere, setSignedInHere] = useState(false)
     const check = useCallback(async () => {
         const session = await readSession()
         // 503 / network is its own screen: telling everyone "no accounts exist" because one
@@ -83,6 +95,14 @@ export function SignInGate({ children }: { children: (session: SessionInfo | nul
         setState(offersSomething ? { kind: 'login', session } : { kind: 'locked', session })
     }, [])
     useEffect(() => { check() }, [check])
+    const signedIn = useCallback(() => {
+        setSignedInHere(true)
+        check()
+    }, [check])
+    const goingBack = returnTo !== null && state.kind === 'in' && state.session?.authenticated === true && signedInHere
+    useEffect(() => {
+        if (goingBack && returnTo) location.replace(returnTo)
+    }, [goingBack, returnTo])
     const signOut = useCallback(async () => {
         try { await fetch('/api/logout', { method: 'POST' }) } catch { /* the cookie is cleared server-side; a network failure leaves us signed in and the gate will say so */ }
         check()
@@ -103,10 +123,22 @@ export function SignInGate({ children }: { children: (session: SessionInfo | nul
     // `state.session` either way — the branch this once had chose between two identical values.
     // Only the sign-out callback is conditional, and for a real reason: an edge-authenticated
     // caller holds no console session, so there is nothing here that signing out could end.
+    if (goingBack) return null
+    if (state.kind === 'in' && returnTo && state.session?.authenticated)
+        return (
+            <div className="gate">
+                <section className="gatePanel">
+                    <GateBrand />
+                    <h1>You are signed in</h1>
+                    <p className="gateNote">You are already signed in as <b>{state.session.subject}</b>.</p>
+                    <a className="btn primary gatePrimary" href={returnTo}>Continue</a>
+                </section>
+            </div>
+        )
     if (state.kind === 'in')
         return <>{children(state.session, state.session?.authenticated ? signOut : null, check)}</>
-    if (state.kind === 'change') return <ChangePasswordForm subject={state.session.subject ?? ''} onDone={check} onSignOut={signOut} />
-    if (state.kind === 'login') return <SignIn session={state.session} error={state.error} onSignedIn={check} />
+    if (state.kind === 'change') return <ChangePasswordForm subject={state.session.subject ?? ''} onDone={signedIn} onSignOut={signOut} />
+    if (state.kind === 'login') return <SignIn session={state.session} error={state.error} returnTo={returnTo} onSignedIn={signedIn} />
     return (
         <div className="gate">
             <section className="gatePanel">
@@ -122,7 +154,7 @@ export function SignInGate({ children }: { children: (session: SessionInfo | nul
     )
 }
 
-function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: string; onSignedIn: () => void }) {
+function SignIn({ session, error, returnTo, onSignedIn }: { session: SessionInfo; error?: string; returnTo: string | null; onSignedIn: () => void }) {
     const [subject, setSubject] = useState('')
     const [password, setPassword] = useState('')
     const [failure, setFailure] = useState(error ?? '')
@@ -180,7 +212,10 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
         history.replaceState(null, '', url.pathname + url.search)
     }, [developer])
     if (developer && providers.some((provider) => provider.kind === 'developer'))
-        return <DeveloperSignIn application={developer === 'application'} onBack={() => setDeveloper(null)} />
+        return <DeveloperSignIn application={developer === 'application'} returnTo={returnTo} onBack={() => setDeveloper(null)} />
+    // With a `return_to`, a redirect sign-in is the application's and finishes there.
+    const loginHref = (name: string) =>
+        `/api/auth/login/${encodeURIComponent(name)}${returnTo ? `?application=true&return_to=${encodeURIComponent(returnTo)}` : ''}`
     return (
         <div className="gate">
             <form className="gatePanel" onSubmit={submit}>
@@ -190,13 +225,13 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
                 {refusal && <p className="gateError" role="alert">{refusal}</p>}
                 {providers.length > 0 && <div className="gateProviders">
                     {providers.map((provider) => provider.kind === 'developer' ? (
-                        <button key={provider.name} type="button" className="btn gateProvider" onClick={() => { setBounced(''); setDeveloper('console') }}>
+                        <button key={provider.name} type="button" className="btn gateProvider" onClick={() => { setBounced(''); setDeveloper(returnTo ? 'application' : 'console') }}>
                             Continue with {provider.display_name}
                         </button>
                     ) : provider.configured ? (
                         // A plain navigation, not fetch: the launcher answers with a 302 to the
                         // issuer and the browser has to follow it.
-                        <a key={provider.name} className="btn gateProvider" href={`/api/auth/login/${encodeURIComponent(provider.name)}`} onClick={() => setBounced('')}>
+                        <a key={provider.name} className="btn gateProvider" href={loginHref(provider.name)} onClick={() => setBounced('')}>
                             Continue with {provider.display_name}
                         </a>
                     ) : (

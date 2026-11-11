@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Policy, Server, ServerContext
 from rb2.ext.identity import IdentityContribution
 
+from .authorization_server import OAuthAccessTokenProvider, authorization_server_router
 from .backends import AuthConfig, GroupResolver, OAuth2AuthenticationBackend, new_session
 from .config import (
     ADMIN_ROLE,
@@ -73,6 +74,7 @@ from .registry import (
     outcome_of,
 )
 from .router import admin_router
+from .service_account_keys import ServiceAccountKeyProvider
 from .session_store import (  # noqa: F401 — re-exported for apps
     AuthSessionStore,
     erase_tenant,
@@ -256,6 +258,7 @@ def auth(
     account_id: AccountId | None = None,
     contribute_identity: bool = True,
     credential_status: CredentialStatus | None = None,
+    authorization_server: bool = False,
 ) -> Extension:
     """Configure the application's half of launcher-owned authentication.
 
@@ -283,6 +286,11 @@ def auth(
     defaults. ``credential_status`` reports the state of a credential retained by the application.
     ``contribute_identity=False`` leaves principal resolution to the application's own identity
     extension while retaining the signed hook and launcher-only user directory.
+
+    ``authorization_server`` serves the project as an OAuth 2.1 authorization server (ADR 0267): the
+    metadata, dynamic registration, consent page and token endpoint an MCP client uses to act as a
+    signed-in person on one endpoint of this project. Off unless asked for. Service account keys
+    (ADR 0266) are recognised either way.
     """
     if providers is not None and (auth_config is not None or password_auth is not None):
         raise ValueError("auth(): pass either an explicit `providers` list or `auth_config`/`password_auth`, not both")
@@ -319,7 +327,10 @@ def auth(
 
     def _identity() -> IdentityContribution:
         return IdentityContribution(
-            providers=(LauncherSessionProvider(),),
+            # The bearers this package issues come first, each answering only for its own prefix: a
+            # key (ADR 0266) or an access token (ADR 0267) presented with a browser's assertion beside
+            # it is the more specific credential.
+            providers=(ServiceAccountKeyProvider(), OAuthAccessTokenProvider(), LauncherSessionProvider()),
             # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
             # methods, already returning DirectoryUser. No adapter needed.
             directory=AuthSessionStore,
@@ -404,9 +415,10 @@ def auth(
                     account_id=account_id,
                 ),
                 credential_status_router(credential_status),
+                *((authorization_server_router(),) if authorization_server else ()),
             ),
             lifespan=_lifespan,
-            config=lambda: {"login_hook": login_hook},
+            config=lambda: {"login_hook": login_hook, "authorization_server": authorization_server},
         ),
         console=Console(
             permissions=(
@@ -475,6 +487,8 @@ __all__ = [
     "RedirectProvider",
     "Session",
     "LauncherSessionProvider",
+    "OAuthAccessTokenProvider",
+    "ServiceAccountKeyProvider",
     "SessionCookieProvider",
     "SessionStore",
     "SignInProvider",

@@ -79,6 +79,8 @@ pub struct Authorization {
 /// that is the job of the state cookie the router mirrors.
 struct Pending {
     application: bool,
+    /// Where an application sign-in lands once it succeeds, already vetted by [`safe_return_to`].
+    return_to: Option<String>,
     link_session: Option<String>,
     provider: String,
     verifier: String,
@@ -126,9 +128,13 @@ impl PendingLogins {
         }
     }
 
-    pub fn for_application(&self, state: &str) {
+    /// Mark a live state as begun by the application, with where its success lands. A
+    /// `return_to` that is not a same-origin relative path ([`safe_return_to`]) is dropped, and the
+    /// flow lands on the application's root as before.
+    pub fn for_application(&self, state: &str, return_to: Option<&str>) {
         if let Some(pending) = self.inner.lock().expect("pending-login lock").get_mut(state) {
             pending.application = true;
+            pending.return_to = return_to.and_then(safe_return_to).map(str::to_owned);
         }
     }
 
@@ -471,6 +477,7 @@ impl ConsoleProvider {
                 state,
                 Pending {
                     application: false,
+                    return_to: None,
                     link_session: None,
                     provider: self.config.name.clone(),
                     verifier,
@@ -725,6 +732,8 @@ fn claim_is_true(value: &serde_json::Value) -> bool {
 /// `(String, String)` of two same-typed secrets is one refactor away from being handed over swapped.
 pub struct ResumedFlow {
     pub application: bool,
+    /// Where a successful application sign-in lands instead of `/` — vetted when it was stored.
+    pub return_to: Option<String>,
     pub link_session: Option<String>,
     pub verifier: String,
     pub nonce: String,
@@ -837,6 +846,7 @@ impl ConsoleProviders {
             provider,
             ResumedFlow {
                 application: pending.application,
+                return_to: pending.return_to,
                 link_session: pending.link_session,
                 verifier: pending.verifier,
                 nonce: pending.nonce,
@@ -879,7 +889,25 @@ fn query_separator(url: &str) -> &'static str {
     }
 }
 
-fn urlencode(value: &str) -> String {
+/// The longest `return_to` an application sign-in keeps.
+const MAX_RETURN_TO: usize = 2048;
+
+/// A `return_to` an application sign-in may land on, or `None` to fall back to the default landing.
+///
+/// Only a same-origin relative path passes: it starts with one `/` (not `//` nor `/\`, which
+/// browsers read as another host), holds no backslash, whitespace or control character, and is at
+/// most [`MAX_RETURN_TO`] bytes. Anything else would make the sign-in an open redirect, so it is
+/// ignored rather than refused — the person is mid-sign-in and still lands somewhere useful.
+pub fn safe_return_to(value: &str) -> Option<&str> {
+    let ok = value.len() <= MAX_RETURN_TO
+        && value.starts_with('/')
+        && !value.starts_with("//")
+        && !value.contains('\\')
+        && !value.chars().any(|c| c.is_whitespace() || c.is_control());
+    ok.then_some(value)
+}
+
+pub(crate) fn urlencode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
@@ -1031,6 +1059,7 @@ mod tests {
     fn pending_from(address: IpAddr) -> Pending {
         Pending {
             application: false,
+            return_to: None,
             link_session: None,
             provider: "google".into(),
             verifier: "v".into(),
@@ -1049,6 +1078,47 @@ mod tests {
         assert!(pending.take("state-1").is_some());
         assert!(pending.take("state-1").is_none());
         assert!(pending.take("never-issued").is_none());
+    }
+
+    #[test]
+    fn only_a_same_origin_relative_return_to_is_kept() {
+        for good in ["/", "/oauth/authorize?request=abc", "/a/b#frag", "/%2F%2Fevil"] {
+            assert_eq!(safe_return_to(good), Some(good), "{good}");
+        }
+        let long = format!("/{}", "a".repeat(MAX_RETURN_TO));
+        for bad in [
+            "",
+            "oauth/authorize",
+            "https://evil.example/",
+            "//evil.example/",
+            "/\\evil.example",
+            "/a\\b",
+            "/a b",
+            "/a\tb",
+            "/a\nb",
+            "/a\u{7f}",
+            "/a\u{a0}b",
+            "javascript:alert(1)",
+            long.as_str(),
+        ] {
+            assert_eq!(safe_return_to(bad), None, "{bad:?}");
+        }
+        assert!(safe_return_to(&format!("/{}", "a".repeat(MAX_RETURN_TO - 1))).is_some());
+    }
+
+    #[test]
+    fn an_application_flow_keeps_only_a_safe_return_to() {
+        let pending = PendingLogins::default();
+        let _ = pending.put("safe".into(), pending_from(addr(1)));
+        let _ = pending.put("unsafe".into(), pending_from(addr(1)));
+        pending.for_application("safe", Some("/oauth/authorize?request=abc"));
+        pending.for_application("unsafe", Some("//evil.example/"));
+        let safe = pending.take("safe").unwrap();
+        assert!(safe.application);
+        assert_eq!(safe.return_to.as_deref(), Some("/oauth/authorize?request=abc"));
+        let unsafe_ = pending.take("unsafe").unwrap();
+        assert!(unsafe_.application);
+        assert_eq!(unsafe_.return_to, None);
     }
 
     #[test]

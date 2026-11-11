@@ -102,6 +102,8 @@ from .identity import (
     LocationCreation,
     NoAuthProvider,
     ServiceAccount,
+    ServiceAccountKey,
+    ServiceAccountKeys,
     ServiceAccounts,
     UserDirectory,
     resolve_linked_identity,
@@ -997,6 +999,40 @@ class AgentRuntime:
         chain = self.linked_identities
         registry = chain[0] if chain and isinstance(chain[0], ServiceAccounts) else None
         return await registry.service_accounts(tenant_key) if registry is not None else ()
+
+    def service_account_keys(self) -> ServiceAccountKeys | None:
+        """The identity contributor's service account keys (ADR 0266), or ``None`` when nothing here
+        keeps them — a channel then says so rather than offering to mint one."""
+        chain = self.linked_identities
+        return chain[0] if chain and isinstance(chain[0], ServiceAccountKeys) else None
+
+    async def mint_service_account_key(
+        self,
+        *,
+        tenant_key: str,
+        service_account: str,
+        label: str,
+        resource: str,
+        by: str,
+        roles: Sequence[str] = (),
+        origin_source: str | None = None,
+    ) -> tuple[ServiceAccountKey, str]:
+        """Mint a key for the named service account, creating the account with ``roles`` when the
+        tenant has none of that name — the identity contributor's write, for a channel's
+        administration. The secret is in the answer and nowhere else.
+        :class:`~rb2.core.identity.LinkRefused` when nothing here keeps keys."""
+        keys = self.service_account_keys()
+        if keys is None:
+            raise LinkRefused("No identity extension on this server keeps service account keys.")
+        return await keys.mint_key(
+            tenant_key=tenant_key,
+            service_account=service_account,
+            label=label,
+            resource=resource,
+            by=by,
+            roles=list(roles),
+            origin_source=origin_source,
+        )
 
     async def direct_scopes(self, principal: Principal) -> DirectScopes | None:
         """What ``principal`` holds directly — its grants and its denies, apart from what its roles

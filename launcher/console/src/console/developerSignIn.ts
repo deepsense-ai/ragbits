@@ -35,6 +35,26 @@ export function developerMode(search: string): 'application' | 'console' | null 
     return mode === 'application' || mode === 'console' ? mode : null
 }
 
+/** The longest `return_to` an application sign-in keeps — the launcher's own bound. */
+const MAX_RETURN_TO = 2048
+
+/**
+ * A `return_to` an application sign-in may finish at, or `null`: a same-origin relative path only
+ * — starting with one `/` (not `//` nor `/\`), with no backslash, whitespace or control character,
+ * at most 2048 bytes. The launcher's `console_oidc::safe_return_to` is the same rule; this copy is
+ * what guards the password form, whose success the launcher never redirects.
+ */
+export function safeReturnTo(value: string | null | undefined): string | null {
+    if (!value || !value.startsWith('/') || value.startsWith('//')) return null
+    if (value.includes('\\') || /[\s\p{Cc}]/u.test(value)) return null
+    return new TextEncoder().encode(value).length <= MAX_RETURN_TO ? value : null
+}
+
+/** The vetted `?return_to=` an application's sign-in link opened this page with. */
+export function returnToFrom(search: string): string | null {
+    return safeReturnTo(new URLSearchParams(search).get('return_to'))
+}
+
 /** A comma-separated field as a list: trimmed, empties dropped, first spelling of each kept. */
 export function splitList(text: string): string[] {
     return [...new Set(text.split(',').map((value) => value.trim()).filter(Boolean))]

@@ -3489,9 +3489,10 @@ pub async fn set_admin_overrides(
 
 // --- redirect sign-in (`crate::console_oidc`, ADR 0068) ----------------------------------------
 
-/// Where the browser lands after a redirect sign-in, win or lose. Always inside the console: a
-/// `return_to` a caller could choose is an open redirect, and this flow has no legitimate use for
-/// one.
+/// Where the browser lands after a console redirect sign-in, win or lose. An application sign-in
+/// lands on `/`, or — when it succeeds — on the `return_to` it began with, which
+/// [`crate::console_oidc::safe_return_to`] holds to a same-origin relative path so it cannot be an
+/// open redirect.
 const CONSOLE_PATH: &str = "/admin/";
 
 /// Land the browser back where its sign-in began — the application (`/`) or the console — with a
@@ -3562,6 +3563,45 @@ fn canonical_loopback(
 }
 
 #[cfg(test)]
+mod return_to_tests {
+    use super::{success_landing, SignInQuery, CONSOLE_PATH};
+    use crate::console_oidc::ResumedFlow;
+
+    fn query(application: bool, return_to: Option<&str>) -> SignInQuery {
+        SignInQuery { application, return_to: return_to.map(str::to_owned) }
+    }
+
+    #[test]
+    fn only_an_application_sign_in_keeps_a_safe_return_to() {
+        let wanted = "/oauth/authorize?request=abc";
+        assert_eq!(query(true, Some(wanted)).application_return_to(), Some(wanted));
+        assert_eq!(query(false, Some(wanted)).application_return_to(), None);
+        assert_eq!(query(true, Some("https://evil.example/")).application_return_to(), None);
+        assert_eq!(query(true, None).application_return_to(), None);
+    }
+
+    fn flow(application: bool, return_to: Option<&str>) -> ResumedFlow {
+        ResumedFlow {
+            application,
+            return_to: return_to.map(str::to_owned),
+            link_session: None,
+            verifier: String::new(),
+            nonce: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_successful_application_sign_in_lands_on_its_return_to() {
+        assert_eq!(
+            success_landing(&flow(true, Some("/oauth/authorize?r=1"))),
+            "/oauth/authorize?r=1"
+        );
+        assert_eq!(success_landing(&flow(true, None)), "/");
+        assert_eq!(success_landing(&flow(false, Some("/oauth/authorize"))), CONSOLE_PATH);
+    }
+}
+
+#[cfg(test)]
 mod canonical_loopback_tests {
     use super::canonical_loopback;
 
@@ -3595,6 +3635,21 @@ mod canonical_loopback_tests {
 pub struct SignInQuery {
     #[serde(default)]
     application: bool,
+    /// Where a successful application sign-in lands instead of `/` (an MCP client's authorization
+    /// page, say). Ignored unless `application` is set and it passes
+    /// [`crate::console_oidc::safe_return_to`].
+    #[serde(default)]
+    return_to: Option<String>,
+}
+
+impl SignInQuery {
+    /// The vetted `return_to`, for an application sign-in only.
+    fn application_return_to(&self) -> Option<&str> {
+        if !self.application {
+            return None;
+        }
+        self.return_to.as_deref().and_then(crate::console_oidc::safe_return_to)
+    }
 }
 
 pub async fn console_login(
@@ -3611,9 +3666,9 @@ pub async fn console_login(
     if provider.is_developer() {
         // No issuer to send the browser to: the developer sign-in is the launcher's own page
         // (ADR 0167), which finishes at `POST /api/auth/developer/sign-in`.
-        let application = query.application;
-        return axum::response::Redirect::to(crate::developer_sign_in::page_path(application))
-            .into_response();
+        let path =
+            crate::developer_sign_in::page_path(query.application, query.application_return_to());
+        return axum::response::Redirect::to(&path).into_response();
     }
     if let Some(missing) = provider.missing() {
         // A provider an operator declared but did not finish: say what it needs rather than
@@ -3641,7 +3696,10 @@ pub async fn console_login(
     {
         Ok(authorization) => {
             if query.application {
-                state.console_providers.pending.for_application(&authorization.state);
+                state
+                    .console_providers
+                    .pending
+                    .for_application(&authorization.state, query.application_return_to());
             }
             // Mirror the state into a cookie so the callback can prove the same browser began
             // this flow (login CSRF). Scoped to the callback path, HttpOnly, and short-lived —
@@ -3808,12 +3866,22 @@ pub async fn console_callback(
     // The flow is over, so the state cookie goes with it — the same clear every refusal writes.
     with_session_cookies(
         &state,
-        axum::response::Redirect::to(if flow.application { "/" } else { CONSOLE_PATH })
-            .into_response(),
+        axum::response::Redirect::to(success_landing(&flow)).into_response(),
         &session,
         secure,
     )
     .await
+}
+
+/// Where a successful redirect sign-in lands: the console, or for an application sign-in its vetted
+/// `return_to` and `/` without one. Only success honours `return_to` — a refusal lands on `/` or the
+/// console, where its reason can be rendered.
+fn success_landing(flow: &crate::console_oidc::ResumedFlow) -> &str {
+    match (flow.application, flow.return_to.as_deref()) {
+        (true, Some(return_to)) => return_to,
+        (true, None) => "/",
+        (false, _) => CONSOLE_PATH,
+    }
 }
 
 /// Hand a signed-in browser its shared application/console session, clearing the one-flow

@@ -129,3 +129,10 @@
 .locationDialog p,.locationDialog li{font-size:13px;line-height:1.5;color:var(--body)}
 .locationDialogActions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 @media (max-width:900px){.locationConnection{grid-template-columns:minmax(0,1fr)}.locationTable{display:block;overflow-x:auto}}
+
+/* --- Service account keys (keys.tsx): the once-shown secret and the mint form. */
+.keySecret{display:grid;gap:8px;margin:0 0 14px;padding:12px 14px;border:1px solid var(--accent-line);border-radius:8px;background:var(--accent-soft)}
+.keySecret p{margin:0;font-size:13px;line-height:1.5;color:var(--body)}
+.keySecretValue{display:flex;align-items:center;gap:10px}
+.keySecretValue code{flex:1;min-width:0;padding:6px 10px;border:1px solid var(--line-soft);border-radius:6px;background:var(--surface);overflow-wrap:anywhere;user-select:all}
+.keyMint{margin-top:14px}

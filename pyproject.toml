@@ -40,6 +40,7 @@ dependencies = [
     "rb2-evaluations",
     "rb2-provider-kubernetes",
     "rb2-slack",
+    "rb2-mcp",
     "rb2-desktop",
     "rb2-voice",
     "rb2-voice-mistral",
@@ -62,6 +63,7 @@ members = [
     "extensions/*",
     "launcher/provider-kubernetes",
     "channels/rb2-slack",  # the Slack channel; not `channels/*` — `channels/web` is the TypeScript workspace
+    "channels/rb2-mcp",  # the MCP channel
     "channels/rb2-desktop",  # the desktop channel's server half; its Rust app is `channels/rb2-desktop/app`
 ]
 
@@ -69,6 +71,7 @@ members = [
 rb2 = { workspace = true }
 rb2-db = { workspace = true }
 rb2-slack = { workspace = true }
+rb2-mcp = { workspace = true }
 rb2-desktop = { workspace = true }
 rb2-voice = { workspace = true }
 rb2-voice-mistral = { workspace = true }
@@ -185,6 +188,7 @@ root_packages = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.mcp",
     "rb2.desktop",
     "rb2.voice",
     "rb2.voice_mistral",
@@ -263,6 +267,7 @@ forbidden_modules = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.mcp",
     "rb2.desktop",
     "rb2.voice",
     "rb2.voice_mistral",
@@ -309,6 +314,7 @@ forbidden_modules = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.mcp",
     "rb2.desktop",
     "rb2.voice",
     "rb2.voice_mistral",
@@ -368,6 +374,7 @@ source_modules = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.mcp",
     "rb2.desktop",
     "rb2.voice",
     "rb2.voice_mistral",
@@ -399,6 +406,14 @@ name = "the slack channel imports only the runtime"
 type = "forbidden"
 source_modules = ["rb2.slack"]
 forbidden_modules = ["rb2.serve", "rb2.web", "rb2.auth", "rb2.auth_github", "rb2.auth_google", "rb2.auth_slack"]
+
+[[tool.importlinter.contracts]]
+# The MCP channel is an HTTP surface: it resolves its caller through `rb2.ext.http` like any route
+# (ADR 0265), but never names an identity distribution — which bearer it was is the seam's answer.
+name = "the mcp channel vouches for nobody"
+type = "forbidden"
+source_modules = ["rb2.mcp"]
+forbidden_modules = ["rb2.auth", "rb2.auth_github", "rb2.auth_google", "rb2.auth_slack", "rb2.slack", "rb2.desktop"]
 
 [[tool.importlinter.contracts]]
 # The desktop channel reads the voice capability off the feature config and never imports the

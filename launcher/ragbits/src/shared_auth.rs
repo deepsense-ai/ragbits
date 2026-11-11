@@ -318,11 +318,35 @@ pub async fn user(State(state): State<AppState>, headers: HeaderMap) -> Response
     response
 }
 
-pub async fn authorize(State(state): State<AppState>, Path(provider): Path<String>) -> Response {
+#[derive(Default, Deserialize)]
+pub struct AuthorizeQuery {
+    /// Where the sign-in lands once it succeeds; kept only when it is a same-origin relative path
+    /// (`console_oidc::safe_return_to`), dropped otherwise.
+    #[serde(default)]
+    return_to: Option<String>,
+}
+
+/// `GET /api/auth/authorize/{provider}` — the URL an application's sign-in button navigates to.
+pub async fn authorize(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<AuthorizeQuery>,
+) -> Response {
     if state.console_providers.by_name(&provider).is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    Json(serde_json::json!({"authorize_url": format!("/api/auth/login/{provider}?application=true")})).into_response()
+    Json(serde_json::json!({"authorize_url": authorize_url(&provider, query.return_to.as_deref())}))
+        .into_response()
+}
+
+fn authorize_url(provider: &str, return_to: Option<&str>) -> String {
+    let base = format!("/api/auth/login/{provider}?application=true");
+    match return_to.and_then(crate::console_oidc::safe_return_to) {
+        Some(return_to) => {
+            format!("{base}&return_to={}", crate::console_oidc::urlencode(return_to))
+        }
+        None => base,
+    }
 }
 
 /// Every live application session's stored key and the project account it names, for the one-time
@@ -834,6 +858,22 @@ mod password_surface_tests {
     use super::*;
     use axum::{extract::ConnectInfo, http::Request};
     use tower::ServiceExt;
+
+    #[test]
+    fn the_authorize_url_carries_only_a_safe_return_to() {
+        assert_eq!(authorize_url("google", None), "/api/auth/login/google?application=true");
+        assert_eq!(
+            authorize_url("google", Some("/oauth/authorize?request=abc")),
+            "/api/auth/login/google?application=true&return_to=%2Foauth%2Fauthorize%3Frequest%3Dabc"
+        );
+        for unsafe_ in ["https://evil.example/", "//evil.example", "/\\evil", "/a b"] {
+            assert_eq!(
+                authorize_url("google", Some(unsafe_)),
+                "/api/auth/login/google?application=true",
+                "{unsafe_}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn the_application_password_surface_completes_a_forced_change() {

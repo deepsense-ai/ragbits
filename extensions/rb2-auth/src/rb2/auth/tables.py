@@ -115,6 +115,34 @@ CREDENTIALS = AUTH.table("credentials", key=("user_id",))
 # is short-lived, and a restored instance that lost one costs an operator one more grant, not access.
 LINK_GRANTS = AUTH.table("link_grants", key=("provider", "address"), replicate=False)
 
+# -> {tenant_key, user_id, service_account, label, resource, digest, prefix, created_at, created_by,
+#     last_used_at} — one key a service account is reached by over HTTP (ADR 0266). ``digest`` is the
+# SHA-256 of the secret, never the secret: a key is 256 random bits, so a fast digest is all it needs
+# (unlike a password), and it is compared in constant time. ``resource`` is the URL it was minted for
+# and the only path it is accepted under. Replicates: a key minted on one instance must open another.
+SERVICE_ACCOUNT_KEYS = AUTH.table("service_account_keys", key=("key_id",))
+
+# -> {client_name, redirect_uris, client_uri, created_at} — an OAuth client that registered itself
+# (RFC 7591, ADR 0267): public, PKCE only, no secret. Registration grants nothing; a person's consent
+# does. Replicates, so a client registered through one instance can sign in through another.
+OAUTH_CLIENTS = AUTH.table("oauth_clients", key=("client_id",))
+
+# -> {client_id, redirect_uri, code_challenge, state, resource, scope, expires_at, user_id?} — one
+# authorization request waiting on a person's consent page (ADR 0267). Single-use and minutes long;
+# the browser that opened it posts the decision to the same instance, so it never replicates.
+OAUTH_REQUESTS = AUTH.table("oauth_requests", key=("request_id",), replicate=False)
+
+# -> {client_id, redirect_uri, code_challenge, resource, scope, user_id, tenant_key, expires_at} — an
+# authorization code, exchanged once within a minute. Replicates: the client redeeming it carries no
+# cookie that would route it back to the instance that issued it.
+OAUTH_CODES = AUTH.table("oauth_codes", key=("code_id",))
+
+# -> {kind: "access" | "refresh", digest, user_id, tenant_key, client_id, resource, scope, grant_id,
+#     created_at, expires_at, used?, last_used_at?} — a token issued to an OAuth client for a person
+# (ADR 0267), stored as a SHA-256 digest. ``grant_id`` names the consent it descends from: a refresh
+# token presented twice revokes every token of its grant.
+OAUTH_TOKENS = AUTH.table("oauth_tokens", key=("token_id",))
+
 _ALL = [
     USERS,
     ADDRESSES,
@@ -124,6 +152,11 @@ _ALL = [
     SESSIONS_BY_EXPIRY,
     OAUTH_STATES,
     CREDENTIALS,
+    SERVICE_ACCOUNT_KEYS,
+    OAUTH_CLIENTS,
+    OAUTH_REQUESTS,
+    OAUTH_CODES,
+    OAUTH_TOKENS,
 ]
 
 # v3: the account key changed meaning again, and for the last time. v2 keyed ``users`` by the
@@ -138,7 +171,7 @@ _ALL = [
 #
 # ADR 0237 adds ``link_grants`` and optional fields on ``identities`` and ``users`` without a version
 # bump: nothing existing is re-keyed or rewritten, a v3 file opens as it is, and the new table is
-# created empty at boot like every declared table.
+# created empty at boot like every declared table. ADR 0266 and ADR 0267 add five tables the same way.
 AUTH_SCHEMA = Schema(version=3, tables=list(_ALL))
 
 

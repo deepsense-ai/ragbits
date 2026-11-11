@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attributesOf, developerMode, mergeList, splitList, summary } from './developerSignIn'
+import { attributesOf, developerMode, mergeList, returnToFrom, safeReturnTo, splitList, summary } from './developerSignIn'
 
 describe('developer sign-in data', () => {
     it('reads where the page finishes from the launcher redirect', () => {
@@ -7,6 +7,17 @@ describe('developer sign-in data', () => {
         expect(developerMode('?developer=console&signin=expired')).toBe('console')
         expect(developerMode('?developer=elsewhere')).toBeNull()
         expect(developerMode('')).toBeNull()
+    })
+
+    it('keeps only a same-origin relative return_to', () => {
+        for (const good of ['/', '/oauth/authorize?request=abc', '/a/b#frag'])
+            expect(safeReturnTo(good)).toBe(good)
+        for (const bad of ['', null, undefined, 'oauth', 'https://evil.example/', '//evil.example', '/\\evil', '/a\\b', '/a b', '/a\tb', '/a\nb', '/a\u007f', 'javascript:alert(1)', `/${'a'.repeat(2048)}`])
+            expect(safeReturnTo(bad)).toBeNull()
+        expect(safeReturnTo(`/${'a'.repeat(2047)}`)).not.toBeNull()
+        expect(returnToFrom('?return_to=%2Foauth%2Fauthorize%3Frequest%3Dabc')).toBe('/oauth/authorize?request=abc')
+        expect(returnToFrom('?return_to=https%3A%2F%2Fevil.example')).toBeNull()
+        expect(returnToFrom('')).toBeNull()
     })
 
     it('turns comma-separated fields and picks into clean lists', () => {

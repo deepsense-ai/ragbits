@@ -157,6 +157,21 @@ class ChannelLocation:
 
 
 @dataclass(frozen=True)
+class ChannelKey:
+    """One service account key a channel admits (ADR 0266), as the console lists it — never the
+    secret. ``resource`` is where the key is accepted; ``prefix`` tells keys apart."""
+
+    id: str
+    label: str
+    service_account: str
+    prefix: str
+    resource: str
+    created_at: str | None = None
+    created_by: str | None = None
+    last_used_at: str | None = None
+
+
+@dataclass(frozen=True)
 class ChannelAction:
     """An operator's request to change a channel's administration (ADR 0198): ``name`` is one of the
     actions the channel's description lists, ``location`` the location it is about (when it is about one),
@@ -218,3 +233,5 @@ class ChannelDescription:
     actions: Sequence[str] = field(default_factory=tuple)
     #: What an action may choose from — ``{"connections": [...], "roles": [...]}`` — as ids.
     options: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    #: The service account keys the channel admits (ADR 0266); minted and revoked through its actions.
+    keys: Sequence[ChannelKey] = field(default_factory=tuple)

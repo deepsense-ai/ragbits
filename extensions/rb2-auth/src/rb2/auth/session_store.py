@@ -24,6 +24,7 @@ from rb2.db import Database, ReadView, WriteView, pack_key
 from rb2.ext.http import database
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 
+from .bearers import forget_accounts_in, sweep_expired_in
 from .credentials import PASSWORD_PROVIDER, Credential, mask_email, normalize_email
 from .state import auth_state
 from .tables import (
@@ -1394,6 +1395,8 @@ class AuthSessionStore(SessionStore):
             # Through the session's own deleter, so the by-expiry index cannot be left holding a row
             # for a session that no longer exists.
             AuthSessionStore._delete_session_in(txn, session_id)
+        # Its service account keys and OAuth tokens (ADR 0266, ADR 0267): nothing it held may resolve.
+        forget_accounts_in(txn, {user_id})
         txn.delete(CREDENTIALS, (user_id,))
         txn.delete(USERS, (user_id,))
         # `email_verified=False`: the addresses that could have proven it are gone with the account.
@@ -1626,6 +1629,8 @@ class AuthSessionStore(SessionStore):
         for key, row in list(txn.prefix(LINK_GRANTS)):
             if row["expires_at"] <= now:
                 txn.delete(LINK_GRANTS, key)
+        # Expired OAuth requests, codes and tokens (ADR 0267).
+        sweep_expired_in(txn, now)
 
 
 def _session_tenant(row: dict) -> str | None:
@@ -1667,6 +1672,8 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
         key for key, row in view.prefix(SESSIONS) if row.get("user_id") in accounts or _session_tenant(row) == tenant_id
     ]
     return {
+        # The tenant's service account keys and OAuth tokens (ADR 0266, ADR 0267).
+        **forget_accounts_in(view, accounts),
         LINK_GRANTS.name: sum(view.delete(LINK_GRANTS, key) for key in grants),
         ADDRESSES.name: sum(view.delete(ADDRESSES, key) for key in addresses),
         IDENTITIES.name: sum(view.delete(IDENTITIES, key) for key in identities),

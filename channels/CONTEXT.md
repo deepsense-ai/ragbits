@@ -1,16 +1,18 @@
 # Channels
 
 What a user talks to an agent *through*: the channel seam, the web channel that ships, the things
-it composes — host app, web surfaces, widget, popup, starters — and the Slack channel. Home of
-`channels/web` and `channels/rb2-slack`; also speaks for `rb2.core.channel` and `rb2.web`.
+it composes — host app, web surfaces, widget, popup, starters — the Slack channel and the MCP
+channel. Home of `channels/web`, `channels/rb2-slack` and `channels/rb2-mcp`; also speaks for
+`rb2.core.channel` and `rb2.web`.
 The fold and the timeline items the widget renders are Conversation's words; the *account link* a
 Slack user makes is Identity's.
 
 ## Language
 
 **Channel**:
-The extension part a user talks to an agent through — a transport that admits a user, feeds the
-runtime one user message per turn and renders the resulting events however its medium can. One
+The extension part a user reaches the application through — a transport that admits a user, feeds
+the runtime one user message per turn and renders the resulting events however its medium can; or,
+like the MCP channel, serves the application's tools to a client that calls them itself. One
 extension is at most one channel, named by the extension's id; it imports only the runtime and
 never vouches for a principal. None is on by default: an application adds its channels —
 `add_channel(...)`, one per id — and reads one back with `channel(id)` (ADR 0168). An app with no
@@ -61,6 +63,27 @@ on. Off until an application adds it (`add_channel(WebChannel()...)`, ADR 0168);
 holds its dist and its UI payload, and nothing in the environment configures it. It publishes the
 application's upload policy but does not own it, and it does not own the AG-UI endpoint.
 _Avoid_: the frontend, chat backend, HTTP channel, UI config (as the app's)
+
+**MCP channel**:
+The channel that serves the application's tools and resources as an MCP server over streamable HTTP
+(`add_channel(mcp(tools=..., resources=...))`, ADR 0265): stateless, one endpoint (`/mcp`), no turn.
+Every request is resolved by the identity seam — a person's OAuth access token or a service account
+key — and a tool or resource naming a `scope` is hidden from a caller who does not hold it. The
+console mints and revokes its keys.
+_Avoid_: MCP server (bare — that is what the client sees), tool server, MCP adapter (an adapter is how
+an agent runs), MCP connection (a connection is an outbound credential)
+
+**MCP tool**:
+One of the application's tools as the MCP channel serves it — a function or a `declare_tool`
+declaration, run through the declaration for the caller, a parameter typed `Principal` filled with
+them. Its annotations are its MCP annotations.
+_Avoid_: remote tool, exposed tool, Slack tools (those are the agent's own, read from Slack)
+
+**Protected-resource metadata**:
+What the MCP channel serves at `/.well-known/oauth-protected-resource/<path>` (RFC 9728): its URL as a
+*resource*, and the project as its authorization server when one is served. Named in the `401`
+challenge a request without a credential gets.
+_Avoid_: discovery document (bare), OAuth config
 
 **Slack channel**:
 The channel that carries a project's agent into one Slack workspace: a bot people DM or `@mention`,

@@ -26,7 +26,7 @@ function toggle(set: Set<string>, value: string): Set<string> {
     return next
 }
 
-export function DeveloperSignIn({ application, onBack }: { application: boolean; onBack: () => void }) {
+export function DeveloperSignIn({ application, returnTo, onBack }: { application: boolean; returnTo?: string | null; onBack: () => void }) {
     const [listing, setListing] = useState<DeveloperListing>(EMPTY)
     const [failure, setFailure] = useState('')
     const [busy, setBusy] = useState(false)
@@ -55,7 +55,8 @@ export function DeveloperSignIn({ application, onBack }: { application: boolean;
             const response = await fetch('/api/auth/developer/sign-in', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ ...record, application }),
+                // `return_to` only for an application sign-in; the launcher vets it again.
+                body: JSON.stringify({ ...record, application, ...(application && returnTo ? { return_to: returnTo } : {}) }),
             })
             const body = (await response.json().catch(() => ({}))) as { redirect?: string; signin?: string; detail?: string }
             if (!response.ok || !body.redirect) {

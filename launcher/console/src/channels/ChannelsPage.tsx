@@ -9,6 +9,9 @@
  * DMs the agent is enabled in — each running as a service account — and where someone asked and nobody
  * enabled it, with each location's access, connections, conversations and memory behind the permissions
  * each needs.
+ *
+ * A channel that authenticates callers by service account key (the MCP channel) lists those keys
+ * (`keys.tsx`): minted here, shown once, revoked here.
  */
 import { useCallback, useEffect, useState } from 'react'
 
@@ -32,26 +35,10 @@ import {
   type ChannelFile,
   type ConsoleChannel,
 } from './api'
+import { CopyButton } from './CopyButton'
+import { KEY_ACTIONS, KeysPanel } from './keys'
 import { LocationDetail, LocationsPanel, type LocationRights } from './locations'
 import './channels.css'
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      setCopied(false)
-    }
-  }
-  return (
-    <button type="button" className="btn" aria-label={label} onClick={() => void copy()}>
-      {copied ? 'Copied' : 'Copy'}
-    </button>
-  )
-}
 
 function download(file: ChannelFile) {
   const url = URL.createObjectURL(new Blob([file.content], { type: file.media_type }))
@@ -60,6 +47,12 @@ function download(file: ChannelFile) {
   anchor.download = file.filename
   anchor.click()
   URL.revokeObjectURL(url)
+}
+
+/** Whether the channel administers shared locations: it lists some, or offers an action that is not
+ *  about service account keys. */
+function hasLocations(channel: ConsoleChannel): boolean {
+  return (channel.locations?.length ?? 0) > 0 || (channel.actions ?? []).some((action) => !KEY_ACTIONS.has(action))
 }
 
 function ChannelDetail({
@@ -163,7 +156,8 @@ function ChannelDetail({
           ))}
         </section>
       )}
-      {(channel.actions?.length ?? 0) > 0 && <LocationsPanel channel={channel} rights={rights} act={act} open={setOpenLocation} />}
+      {hasLocations(channel) && <LocationsPanel channel={channel} rights={rights} act={act} open={setOpenLocation} />}
+      {(channel.actions ?? []).includes('mint_key') && <KeysPanel key={channel.id} channel={channel} rights={rights} act={act} />}
       {channel.endpoints.length > 0 && (
         <section className="panel" aria-label="Endpoints">
           <div className="panelHead">

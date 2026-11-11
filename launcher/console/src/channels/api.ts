@@ -157,6 +157,28 @@ export const STATE_LABELS: Record<ConnectionState, string> = {
   unbound: 'Not bound',
 }
 
+/**
+ * One service account key a channel authenticates callers with (the MCP channel). Only its `prefix`
+ * is ever listed; the secret is answered once, by the `mint_key` action that created it.
+ */
+export interface ChannelKey {
+  id: string
+  label: string
+  service_account: string
+  prefix: string
+  /** What the key reaches, as the channel names it. */
+  resource: string
+  created_at: string | null
+  created_by: string | null
+  last_used_at: string | null
+}
+
+/** What `mint_key` answers: the key as listed, and its secret — shown once, never again. */
+export interface MintedKey {
+  key: ChannelKey
+  secret: string
+}
+
 /** One channel as the project's `/api/console/channels` lists it. */
 export interface ConsoleChannel {
   id: string
@@ -175,6 +197,8 @@ export interface ConsoleChannel {
   locations?: ChannelLocation[]
   actions?: string[]
   options?: Record<string, string[]>
+  /** The service account keys a channel authenticates callers with; absent where it takes none. */
+  keys?: ChannelKey[]
 }
 
 export class ChannelApiError extends Error {

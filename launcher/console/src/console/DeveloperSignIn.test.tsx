@@ -43,6 +43,13 @@ describe('DeveloperSignIn', () => {
         expect(posted()).toEqual({ ...ADA, application: true })
     })
 
+    it('hands an application sign-in its return_to', async () => {
+        render(<DeveloperSignIn application returnTo="/oauth/authorize?request=abc" onBack={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: /Ada Lovelace/ }))
+        await waitFor(() => expect(assign).toHaveBeenCalled())
+        expect(posted()).toEqual({ ...ADA, application: true, return_to: '/oauth/authorize?request=abc' })
+    })
+
     it('signs in as a described user with picked and typed roles, scopes and attributes', async () => {
         render(<DeveloperSignIn application={false} onBack={() => {}} />)
         await screen.findByRole('button', { name: /Ada Lovelace/ })

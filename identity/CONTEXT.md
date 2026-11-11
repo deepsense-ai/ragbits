@@ -55,12 +55,41 @@ _Avoid_: user record (bare), per-provider user, `google_<sub>` and the bare addr
 key shapes)
 
 **Service account**:
-A named account that is not a person (ADR 0220): no address, no credential, nobody's sign-in; roles,
+A named account that is not a person (ADR 0220): no address, nobody's sign-in, and no credential but
+the keys an operator mints for it (ADR 0266); roles,
 direct grants and denies like anyone's; connections, memory and conversations of its own. Its name is
 unique in its tenant. Every *location* assigned to it executes as it and shares what it holds. Kept by
 the identity contributor (`ServiceAccounts`) as a `kind: "service_account"` account.
 _Avoid_: bot user, shared identity (bare), channel principal, place. Not the Google key
 a project's code may also call a service account.
+
+**Service account key**:
+The one HTTP credential a service account has (ADR 0266): minted by an operator from the console for a
+named account through the channel that accepts it, shown once, stored as a digest, presented as
+`Bearer ragbits_sk_…`, and accepted only under the *resource* it was minted for. Resolves the account as
+it is now; revoked by deleting it, stopped by disabling the account.
+_Avoid_: API key (bare), token (bare), service account password, embed token
+
+**Authorization server**:
+The project issuing OAuth tokens to clients a person connects (`auth(authorization_server=True)`,
+ADR 0267): dynamic registration, a consent page behind the launcher's sign-in, PKCE, opaque tokens. It
+proves nobody itself — the launcher's sign-in does — and is off unless the application asks.
+_Avoid_: identity provider (that proves who someone is), sign-in provider, OAuth provider (bare)
+
+**OAuth client**:
+An application a person connects to the project through the authorization server — Claude, an IDE —
+registered by itself, public, with no secret. Registering grants it nothing; a person's consent does.
+_Avoid_: connection (that is an outbound credential the agent holds), app (bare), integration
+
+**Consent**:
+A person's decision, on the authorization server's page, to let one OAuth client act as them on one
+resource. Asked every time; a refresh token descends from one and a reused refresh token revokes it.
+_Avoid_: grant (bare — that is a role or scope given to an account), authorization (bare)
+
+**Resource** (OAuth):
+The URL a token or a key is issued for — an MCP channel's endpoint — and the only path it is accepted
+under (RFC 8707). A token for one channel opens no other route of the project.
+_Avoid_: audience (the JWT word; these tokens are opaque), scope (that is what an account holds)
 
 **Account origin**:
 How a service account came to exist, recorded with it (ADR 0223): `automatic` when a policy created it,

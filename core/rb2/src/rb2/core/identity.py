@@ -74,7 +74,10 @@ __all__ = [
     "LinkRefused",
     "LinkedIdentities",
     "NoAuthProvider",
+    "SERVICE_ACCOUNT_KEY_PREFIX",
     "ServiceAccount",
+    "ServiceAccountKey",
+    "ServiceAccountKeys",
     "ServiceAccounts",
     "AccountInventory",
     "AccountRecord",
@@ -371,6 +374,62 @@ class AccountInventory(Protocol):
     say which exist and what kind each is."""
 
     async def accounts(self, tenant_key: str) -> Sequence[AccountRecord]: ...
+
+
+#: The prefix every service account key carries, so a bearer of this kind is recognised before it is
+#: looked up — and so a key pasted somewhere it should not be is findable by a secret scanner.
+SERVICE_ACCOUNT_KEY_PREFIX = "ragbits_sk_"
+
+
+@dataclass(frozen=True)
+class ServiceAccountKey:
+    """One key a service account is reached by over HTTP (ADR 0266), as the identity contributor lists
+    it: never the secret, which exists only in what :meth:`ServiceAccountKeys.mint_key` answers once.
+
+    ``resource`` is the URL the key was minted for — an MCP channel's endpoint — and the only place it
+    is accepted: a request outside that path is refused, so a key for one channel opens no other route.
+    ``prefix`` is the key's first characters, for a person to tell keys apart. ``created_by`` is the
+    operator the launcher stamped; ``last_used_at`` is recorded at most once a minute."""
+
+    id: str
+    tenant_key: str
+    service_account: str
+    label: str
+    resource: str
+    prefix: str
+    created_at: str | None = None
+    created_by: str | None = None
+    last_used_at: str | None = None
+
+
+@runtime_checkable
+class ServiceAccountKeys(Protocol):
+    """The identity contributor's keys for service accounts (ADR 0266) — optional, implemented by the
+    same object as :class:`ServiceAccounts`, because a key is a credential for an account it keeps and
+    only it can say a presented one is good.
+
+    ``mint_key`` answers the key and its secret, creating the service account named ``service_account``
+    with ``roles`` when the tenant has none of that name (origin ``manual``, ``origin_source``), exactly
+    as :meth:`ServiceAccounts.provision_location` does; an existing account keeps what it holds. It
+    refuses (:class:`LinkRefused`) a name that is not a service account's. ``keys`` lists a tenant's,
+    for one ``resource`` when given; ``revoke_key`` removes one and answers it, or ``None`` when the
+    tenant has no such key. A revoked key is refused on its next request."""
+
+    async def mint_key(
+        self,
+        *,
+        tenant_key: str,
+        service_account: str,
+        label: str,
+        resource: str,
+        by: str,
+        roles: Sequence[str] = (),
+        origin_source: str | None = None,
+    ) -> tuple[ServiceAccountKey, str]: ...
+
+    async def keys(self, tenant_key: str, resource: str | None = None) -> Sequence[ServiceAccountKey]: ...
+
+    async def revoke_key(self, *, tenant_key: str, key_id: str, by: str) -> ServiceAccountKey | None: ...
 
 
 async def resolve_linked_identity(
