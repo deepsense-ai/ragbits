@@ -860,6 +860,7 @@ function Chat({
     const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null)
     const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null)
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
+    const [composerBarSlot, setComposerBarSlot] = useState<HTMLElement | null>(null)
     const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null)
     const [conversationTopSlot, setConversationTopSlot] = useState<HTMLElement | null>(null)
     const [conversationColumn, setConversationColumn] = useState<HTMLElement | null>(null)
@@ -1047,6 +1048,7 @@ function Chat({
                 sidebar: sidebarSlot,
                 menu: menuSlot,
                 composerAbove: composerSlot,
+                composerBar: composerBarSlot,
                 conversationTop: conversationTopSlot,
                 dock: dockSlot,
             },
@@ -1080,6 +1082,7 @@ function Chat({
             sidebarSlot,
             menuSlot,
             composerSlot,
+            composerBarSlot,
             conversationTopSlot,
             dockSlot,
             conversationColumn,
@@ -1337,6 +1340,7 @@ function Chat({
                             store.markRefusedDraftTaken()
                         }
                         slashCommands={slashCommands}
+                        barSlotRef={setComposerBarSlot}
                     />
                 </div>
             )}

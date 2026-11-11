@@ -166,6 +166,14 @@ export interface ChatPluginUiContext {
         /** Notices above the composer/read-only notice in both widget variants. */
         composerAbove: HTMLElement | null
         /**
+         * Inside the composer's bar, beside Attach and before Send — for a compact *turn control*
+         * (ADR 0142) that should sit next to the text box rather than above it: the skills
+         * picker in its `composer` placement. Mounted only while the composer is (never in a
+         * read-only conversation). Keep what goes here button-sized: the bar wraps on a narrow
+         * column, and a popover it opens should open upward (`bottom-full`), over the transcript.
+         */
+        composerBar?: HTMLElement | null
+        /**
          * Above the transcript, below the header, in both variants: it does not scroll with the
          * conversation, so what it holds stays in view (who shared a conversation with you). Takes
          * no space while empty; keep it to one short line.

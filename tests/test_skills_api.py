@@ -205,3 +205,16 @@ def test_the_public_config_announces_the_feature_without_naming_a_skill(client):
     features = client.get("/api/config").json()["features"]["skills"]
     assert features["personal"] is True and "limits" in features
     assert "refund" not in str(features) and "house_style" not in str(features)
+    assert features["picker"] == "above"
+
+
+def test_the_picker_placement_is_announced_and_validated(monkeypatch):
+    from rb2.skills import skills
+
+    monkeypatch.delenv("RAGBITS_SKILLS_PICKER", raising=False)
+    assert skills(picker="composer").server.config()["picker"] == "composer"
+    monkeypatch.setenv("RAGBITS_SKILLS_PICKER", "off")
+    assert skills().server.config()["picker"] == "off"
+    assert skills(picker="above").server.config()["picker"] == "above"
+    with pytest.raises(ValueError, match="skills picker must be one of"):
+        skills(picker="beside")  # type: ignore[arg-type]

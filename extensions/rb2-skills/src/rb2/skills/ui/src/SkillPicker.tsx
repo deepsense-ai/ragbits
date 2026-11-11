@@ -1,7 +1,7 @@
 /**
- * The slash pick: the composer's way into a user-invocable skill. A `/` button above the
- * composer opens the list; picking one shows its argument hint and a box for the arguments;
- * "Run" sends `/name args` as the user's message — the server expands it into the turn
+ * The slash pick: the composer's way into a user-invocable skill. A `/` button — above the
+ * composer, or inside its bar beside the text box (`placement="composer"`) — opens the list;
+ * picking one shows its argument hint and a box for the arguments; `/name args` as the user's message — the server expands it into the turn
  * (ADR 0118), so the transcript shows what the user chose and the model gets the skill.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -11,6 +11,9 @@ import type { SkillSummary } from './api'
 export interface SkillPickerProps {
     skills: SkillSummary[]
     disabled?: boolean
+    /** `above`: a strip over the composer, the list unfolding below the button. `composer`: a
+     *  control in the composer's bar, the list opening upward over the transcript. */
+    placement?: 'above' | 'composer'
     onSend: (text: string) => void
 }
 
@@ -33,7 +36,8 @@ export function slashCommandsOf(skills: readonly SkillSummary[]): SlashCommand[]
         }))
 }
 
-export function SkillPicker({ skills, disabled = false, onSend }: SkillPickerProps) {
+export function SkillPicker({ skills, disabled = false, placement = 'above', onSend }: SkillPickerProps) {
+    const inBar = placement === 'composer'
     const [open, setOpen] = useState(false)
     const [picked, setPicked] = useState<SkillSummary | null>(null)
     const [args, setArgs] = useState('')
@@ -65,7 +69,11 @@ export function SkillPicker({ skills, disabled = false, onSend }: SkillPickerPro
     }
 
     return (
-        <div className="mb-1 flex flex-col gap-1 text-xs" data-testid="skill-picker">
+        <div
+            className={inBar ? 'relative flex items-center gap-1.5 text-xs' : 'mb-1 flex flex-col gap-1 text-xs'}
+            data-testid="skill-picker"
+            data-placement={placement}
+        >
             <div className="flex items-center gap-1.5">
                 <button
                     type="button"
@@ -75,7 +83,7 @@ export function SkillPicker({ skills, disabled = false, onSend }: SkillPickerPro
                     aria-controls={listId}
                     title="Run a skill"
                     className="agui-button"
-                    data-variant="light"
+                    data-variant={inBar ? 'bordered' : 'light'}
                     data-size="sm"
                 >
                     / skills
@@ -97,7 +105,7 @@ export function SkillPicker({ skills, disabled = false, onSend }: SkillPickerPro
                             }}
                             placeholder={picked.argument_hint ?? 'arguments (optional)'}
                             aria-label={`Arguments for ${picked.name}`}
-                            className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-1"
+                            className={`min-w-0 rounded-md border border-line bg-surface px-2 py-1 ${inBar ? 'w-44' : 'flex-1'}`}
                         />
                         <button type="button" onClick={run} disabled={disabled} className="agui-button" data-size="sm">
                             Run
@@ -113,7 +121,9 @@ export function SkillPicker({ skills, disabled = false, onSend }: SkillPickerPro
                     id={listId}
                     role="listbox"
                     aria-label="Skills you can run"
-                    className="max-h-56 overflow-y-auto rounded-md border border-line bg-paper p-1 shadow-md"
+                    className={`max-h-56 overflow-y-auto rounded-md border border-line bg-paper p-1 shadow-md ${
+                        inBar ? 'absolute bottom-full left-0 z-20 mb-1 w-72 max-w-[80vw]' : ''
+                    }`}
                 >
                     {invocable.length > 6 && (
                         <input

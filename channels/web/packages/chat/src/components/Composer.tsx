@@ -139,6 +139,7 @@ export function Composer({
     restoreNonce,
     onDraftRestored,
     slashCommands,
+    barSlotRef,
 }: {
     /**
      * A run is open that a send would interrupt: sending and attaching are blocked. False again
@@ -173,6 +174,8 @@ export function Composer({
     onDraftRestored?: () => void
     /** The slash menu's entries (ADR 0124); none, and a leading `/` is just text. */
     slashCommands?: readonly SlashCommand[]
+    /** Receives the bar's plugin slot (`ctx.slots.composerBar`), beside Attach and before Send. */
+    barSlotRef?: (element: HTMLElement | null) => void
 }) {
     const [text, setText] = useState('')
     const [attachments, setAttachments] = useState<UserAttachment[]>([])
@@ -485,6 +488,8 @@ export function Composer({
                         </>
                     )}
                     {preview && <TurnControls />}
+                    {/* Plugins' turn controls; `contents` so what is portalled joins the bar's row. */}
+                    {barSlotRef && <div ref={barSlotRef} data-chat-slot="composer-bar" className="contents" />}
                 {/* One key in one place: send while idle, stop while streaming. The accessible
                     name carries the verb the glyph implies, so nothing is lost by dropping the
                     visible label. `ml-auto` (not a spacer) keeps it at the row's end when the bar

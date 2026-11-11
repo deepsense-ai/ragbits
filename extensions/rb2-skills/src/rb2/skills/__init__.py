@@ -33,7 +33,7 @@ import logging
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from rb2.db import Database
 from rb2.ext import WEB_CHANNEL_ID, Console, Data, Erasure, Extension, Server, ServerContext, Turn, WebSurface
@@ -58,7 +58,7 @@ from .bundle import (
 )
 from .capability import BLOCK_KIND, INVOKED_BLOCK_KIND, InvokedSkill, SkillMenu, SkillsCapability
 from .catalog import ResolvedSkill, SkillCatalog
-from .config import skills_dir, skills_files_dir
+from .config import PICKER_PLACEMENTS, skills_dir, skills_files_dir, skills_picker
 from .loader import MAX_DESCRIPTION_CHARS, Skill, SkillSet, load_skills, skill_scope
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import EXTENSION_ID, SCHEMA, SkillRecord, SkillStore, on_tenant_erase
@@ -77,9 +77,11 @@ __all__ = [
     "MAX_DESCRIPTION_CHARS",
     "MAX_LISTING_CHARS",
     "MAX_PERSONAL_SKILLS",
+    "PICKER_PLACEMENTS",
     "InvocationMode",
     "InvokedSkill",
     "LimitReached",
+    "PickerPlacement",
     "ResolvedSkill",
     "Skill",
     "SkillBundle",
@@ -107,6 +109,9 @@ __all__ = [
 
 FilesFactory = Callable[[Database], FileStorage]
 
+#: Where the chat shows the skills picker — see :data:`PICKER_PLACEMENTS`.
+PickerPlacement = Literal["above", "composer", "off"]
+
 
 def _default_files(db: Database) -> FileStorage:
     """The file storage personal bundles use: a directory when ``RAGBITS_SKILLS_FILES_DIR`` names
@@ -125,10 +130,17 @@ class Skills:
     falls through to the extension this object produces.
     """
 
-    def __init__(self, skill_set: SkillSet, files_for: FilesFactory, commands: frozenset[str]) -> None:
+    def __init__(
+        self,
+        skill_set: SkillSet,
+        files_for: FilesFactory,
+        commands: frozenset[str],
+        picker: PickerPlacement = "above",
+    ) -> None:
         self.skill_set = skill_set
         self.files_for = files_for
         self.commands = commands
+        self.picker = picker
         self._extension: Extension | None = None
 
     def as_extension(self) -> Extension:
@@ -148,7 +160,9 @@ class Skills:
                 EXTENSION_ID,
                 data=Data(schema=SCHEMA, erasure=Erasure(tenant=on_tenant_erase)),
                 turn=Turn(capability=capability),
-                server=Server(routers=[router], lifespan=lifespan, config=_feature_config, configure=self._configure),
+                server=Server(
+                    routers=[router], lifespan=lifespan, config=self._feature_config, configure=self._configure
+                ),
                 console=Console(tools=capability.console_catalog()),
                 surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
             )
@@ -205,13 +219,18 @@ class Skills:
         elif self.skill_set.root is not None:
             logger.warning("[skills] no skills found in %s — the agent is offered none", self.skill_set.root)
 
+    def _feature_config(self) -> dict:
+        """Static and public (``/api/config`` is unauthenticated): that personal skills exist, the
+        format, the limits, where the picker goes. Never a skill name — the list is behind
+        ``/api/skills``."""
+        return _feature_config(self.picker)
 
-def _feature_config() -> dict:
-    """Static and public (``/api/config`` is unauthenticated): that personal skills exist, the
-    format, the limits. Never a skill name — the list is behind ``/api/skills``."""
+
+def _feature_config(picker: PickerPlacement = "above") -> dict:
     return {
         "personal": True,
         "format": FORMAT_VERSION,
+        "picker": picker,
         "limits": {
             "max_personal_skills": MAX_PERSONAL_SKILLS,
             "max_bundle_bytes": MAX_BUNDLE_BYTES,
@@ -225,6 +244,7 @@ def skills(
     *,
     files: FileStorage | FilesFactory | None = None,
     commands: Iterable[str] = (),
+    picker: PickerPlacement | None = None,
 ) -> Skills:
     """The app's configuration: ``app.configure([skills(Path(__file__).parent / "skills")])``.
 
@@ -232,8 +252,14 @@ def skills(
     bundles' bytes go to — a :class:`FileStorage`, a ``db -> FileStorage`` factory, or ``None``
     for the default (``RAGBITS_SKILLS_FILES_DIR``, else the database). ``commands`` are the slash
     commands the application's server runs itself (``/compact``): no skill may take one's name,
-    and a skill that already has one is never invoked by it.
+    and a skill that already has one is never invoked by it. ``picker`` is where the chat shows
+    the skills picker: ``"above"`` the composer (the default), ``"composer"`` — inside the
+    composer's bar, next to the text box — or ``"off"``, leaving the composer's ``/`` menu as the
+    only way in; omitted, ``RAGBITS_SKILLS_PICKER`` decides.
     """
+    placement = picker if picker is not None else (skills_picker() or "above")
+    if placement not in PICKER_PLACEMENTS:
+        raise ValueError(f"skills picker must be one of {', '.join(PICKER_PLACEMENTS)}; got {placement!r}")
     root = Path(directory) if directory is not None else skills_dir()
     loaded = load_skills(root)
     # Logged as well as raised in `configure`: core calls `configure` only for an app built through
@@ -250,7 +276,7 @@ def skills(
         def files_for(db: Database) -> FileStorage:
             return storage  # type: ignore[return-value]
 
-    return Skills(loaded, files_for, frozenset(commands))
+    return Skills(loaded, files_for, frozenset(commands), placement)  # type: ignore[arg-type]
 
 
 def extension() -> Skills:

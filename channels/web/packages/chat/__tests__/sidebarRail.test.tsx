@@ -330,6 +330,18 @@ describe('sidebar rail', () => {
         expect(container.querySelector('[data-chat-slot="composer-above"]')).toContainElement(rendered)
     })
 
+    it.each(['full', 'embedded'] as const)('mounts a turn control in the %s composer bar, before Send', async (variant) => {
+        const control: ChatPlugin = {
+            name: 'bar-probe',
+            Ui: ({ ctx }) => (ctx.slots.composerBar ? createPortal(<button type="button">Bar control</button>, ctx.slots.composerBar) : null),
+        }
+        const { container } = render(<ChatWidget url={AGUI_URL} variant={variant} plugins={[control]} />)
+        const rendered = await screen.findByRole('button', { name: 'Bar control' })
+        const slot = container.querySelector('[data-chat-slot="composer-bar"]')
+        expect(slot).toContainElement(rendered)
+        expect(slot?.closest('form')).toContainElement(screen.getByRole('button', { name: 'Send' }))
+    })
+
     it.each(['full', 'embedded'] as const)('docks a plugin panel beside the %s transcript', async (variant) => {
         const panel: ChatPlugin = {
             name: 'dock-probe',

@@ -37,6 +37,12 @@ describe('parseSkillsConfig', () => {
         expect(parseSkillsConfig({})).toBeNull()
         expect(parseSkillsConfig({ personal: true, format: 'f', limits: { max_personal_skills: 3 } })?.limits?.max_personal_skills).toBe(3)
     })
+    it('reads the picker placement, keeping it above the composer when the server names none', () => {
+        expect(parseSkillsConfig({ personal: true })?.picker).toBe('above')
+        expect(parseSkillsConfig({ personal: true, picker: 'composer' })?.picker).toBe('composer')
+        expect(parseSkillsConfig({ personal: true, picker: 'off' })?.picker).toBe('off')
+        expect(parseSkillsConfig({ personal: true, picker: 'sideways' })?.picker).toBe('above')
+    })
 })
 
 describe('bundleFromPicked / suggestName', () => {
@@ -355,6 +361,40 @@ describe('skills plugin', () => {
         )
         view.unmount()
         expect(ctx.setSlashCommands).toHaveBeenLastCalledWith(undefined)
+    })
+
+    it('places the picker in the composer bar, above the composer, or nowhere, as the server says', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => json(listing([skill({})]))))
+        const Ui = plugin.Ui!
+        const slots = () => {
+            const above = document.createElement('div')
+            const bar = document.createElement('div')
+            document.body.append(above, bar)
+            return { above, bar }
+        }
+        const features = (picker?: string) => ({ personal: true, format: 'f', limits: { max_personal_skills: 10 }, ...(picker ? { picker } : {}) })
+
+        const one = slots()
+        const { ctx: inBar } = context({ featureConfig: features('composer'), slots: { headerActions: null, sidebar: null, menu: null, composerAbove: one.above, composerBar: one.bar, dock: null } })
+        const first = render(<Ui ctx={inBar} />)
+        await waitFor(() => expect(one.bar.querySelector('[data-testid="skill-picker"]')).not.toBeNull())
+        expect(one.bar.querySelector('[data-testid="skill-picker"]')).toHaveAttribute('data-placement', 'composer')
+        expect(one.above).toBeEmptyDOMElement()
+        first.unmount()
+
+        // A host without the bar slot keeps the picker reachable above the composer.
+        const two = slots()
+        const { ctx: noBar } = context({ featureConfig: features('composer'), slots: { headerActions: null, sidebar: null, menu: null, composerAbove: two.above, dock: null } })
+        const second = render(<Ui ctx={noBar} />)
+        await waitFor(() => expect(two.above.querySelector('[data-testid="skill-picker"]')).toHaveAttribute('data-placement', 'above'))
+        second.unmount()
+
+        const three = slots()
+        const { ctx: off } = context({ featureConfig: features('off'), slots: { headerActions: null, sidebar: null, menu: null, composerAbove: three.above, composerBar: three.bar, dock: null } })
+        render(<Ui ctx={off} />)
+        await waitFor(() => expect(off.setSlashCommands).toHaveBeenCalledWith([expect.objectContaining({ name: 'refund' })]))
+        expect(three.above).toBeEmptyDOMElement()
+        expect(three.bar).toBeEmptyDOMElement()
     })
 
     it('adds a Skills entry to the workspace list that opens the panel surface', async () => {

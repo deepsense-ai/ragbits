@@ -51,21 +51,27 @@ export interface SkillsListing {
     limits: { max_personal_skills: number; max_bundle_bytes: number; max_bundle_files: number }
 }
 
+/** Where the chat shows the skills picker: above the composer, in its bar beside the text box, or not at all. */
+export type PickerPlacement = 'above' | 'composer' | 'off'
+
 export interface SkillsConfig {
     personal: boolean
     format: string | null
+    picker: PickerPlacement
     limits: { max_personal_skills: number; max_bundle_bytes: number; max_bundle_files: number } | null
 }
 
 /** `features.skills` — static: that personal skills exist, the format, the limits. Never a name. */
 export function parseSkillsConfig(featureConfig: unknown): SkillsConfig | null {
     if (typeof featureConfig !== 'object' || featureConfig === null) return null
-    const raw = featureConfig as { personal?: unknown; format?: unknown; limits?: unknown }
+    const raw = featureConfig as { personal?: unknown; format?: unknown; picker?: unknown; limits?: unknown }
     if (raw.personal !== true) return null
     const limits = raw.limits as SkillsConfig['limits'] | undefined
     return {
         personal: true,
         format: typeof raw.format === 'string' ? raw.format : null,
+        // An older server announces no placement: the picker stays where it always was.
+        picker: raw.picker === 'composer' || raw.picker === 'off' ? raw.picker : 'above',
         limits:
             limits && typeof limits === 'object'
                 ? {

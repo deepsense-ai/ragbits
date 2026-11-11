@@ -1,6 +1,7 @@
 /**
  * The skills extension's frontend plugin: the "Skills" workspace entry with its panel, and the
- * composer's slash pick.
+ * composer's slash pick — above the composer, inside its bar beside the text box, or (`picker:
+ * "off"`) only through the `/` menu, as `features.skills.picker` says.
  *
  * Lives with the extension that owns the `/api/skills` routes; `ragbits-ui build` compiles it into
  * the app bundle, and the server enables it by listing `skills` in `ui.plugins`. Renders nothing
@@ -104,6 +105,10 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     }, [client, draft, guarded])
 
     if (!config) return null
+    // In the composer's bar when asked for and the host has one; above it otherwise.
+    const pickerHome =
+        config.picker === 'off' ? null : config.picker === 'composer' ? (ctx.slots.composerBar ?? ctx.slots.composerAbove) : ctx.slots.composerAbove
+    const inBar = pickerHome !== null && pickerHome === ctx.slots.composerBar
     const editorTitle = editing?.kind === 'new' ? 'New skill' : editing?.kind === 'edit' ? 'Edit skill' : 'Skill'
     const personalCount = listing?.skills.filter((skill) => skill.namespace === 'personal').length
     return (
@@ -118,12 +123,17 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     onPress={() => setOpen(true)}
                 />
             </WorkspacePortal>
-            {ctx.slots.composerAbove &&
+            {pickerHome &&
                 !ctx.readOnly &&
                 listing &&
                 createPortal(
-                    <SkillPicker skills={listing.skills} disabled={streaming} onSend={(text) => ctx.store.sendMessage(text)} />,
-                    ctx.slots.composerAbove
+                    <SkillPicker
+                        skills={listing.skills}
+                        disabled={streaming}
+                        placement={inBar ? 'composer' : 'above'}
+                        onSend={(text) => ctx.store.sendMessage(text)}
+                    />,
+                    pickerHome
                 )}
             <ShellSurface
                 shell={ctx.shell}
@@ -190,6 +200,7 @@ const plugin: ChatPlugin = { name: 'skills', Ui: SkillsUi }
 export default plugin
 
 export { SkillPicker, invocationText, slashCommandsOf } from './SkillPicker'
+export type { SkillPickerProps } from './SkillPicker'
 export { SkillsPanel } from './SkillsPanel'
 export type { SkillsPanelProps } from './SkillsPanel'
 export { SkillEditor } from './SkillEditor'
@@ -197,4 +208,4 @@ export type { EditorTarget, SkillEditorProps, SkillEditorState } from './SkillEd
 export { readSkillMd, writeSkillMd } from './frontmatter'
 export type { InvocationMode, SkillDocument, SkillFields } from './frontmatter'
 export { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api'
-export type { SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'
+export type { PickerPlacement, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'
