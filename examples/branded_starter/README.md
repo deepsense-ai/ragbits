@@ -9,7 +9,7 @@ every part of the chat shell a deployment usually wants to own, and nothing else
 | Model | `PYDANTIC_AI_MODEL` in `.env` (read in `agent.py`); `test` is Pydantic AI's offline model |
 | Header title | `WebChannel.set_title("Acme Helpdesk")` |
 | Logo | `brand/logo.svg`, served by `app.mount_static("/brand", ...)` and named by `set_logo("brand/logo.svg")` |
-| Theme | `set_themes(["deepsense-dark", "deepsense", "deepsense-system"], default="deepsense-dark")` |
+| Theme | `app.add_theme(Extension("acme", theme=Theme(...)))`, offered by `set_themes(["acme-dark", "acme", "acme-system", "deepsense"], default="acme-dark")` — the admin console wears it too ([Themes](../../docs/concepts/themes.md)) |
 | Welcome text | `set_welcome(title=..., message=...)` |
 | Conversation starters | `set_conversation_starters([...])` |
 

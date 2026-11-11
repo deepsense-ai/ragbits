@@ -88,3 +88,32 @@ describe('fetchUiConfig resolves the published logo against the API root', () =>
         await expect(logoFrom('http://x', value)).resolves.toBeNull()
     })
 })
+
+describe('fetchUiConfig reads the added themes (ADR 0272)', () => {
+    it('resolves each stylesheet against the API root and drops what it could not wear', async () => {
+        stubFetch({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+                ui: {
+                    themes: {
+                        available: ['ocean', 'ocean-dark'],
+                        default: 'ocean',
+                        custom: {
+                            ocean: { label: 'Ocean', extends: 'deepsense', dark: true, stylesheet: 'api/themes/ocean.css' },
+                            plain: { extends: 'default', stylesheet: 'api/themes/plain.css' },
+                            'Not An Id': { stylesheet: 'x.css' },
+                            nosheet: { label: 'No sheet' },
+                        },
+                    },
+                },
+            }),
+        })
+        const config = await fetchUiConfig('http://x/agent')
+        expect(config.customThemes).toEqual({
+            ocean: { label: 'Ocean', extends: 'deepsense', dark: true, stylesheet: 'http://x/agent/api/themes/ocean.css' },
+            plain: { label: 'plain', extends: null, dark: false, stylesheet: 'http://x/agent/api/themes/plain.css' },
+        })
+    })
+})

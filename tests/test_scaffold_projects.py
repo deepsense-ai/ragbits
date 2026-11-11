@@ -211,16 +211,26 @@ def test_the_branded_example_differs_from_the_scaffold_only_in_configuration(tmp
 
 
 def test_the_branded_example_publishes_its_brand_to_the_shared_ui(tmp_path):
-    result = boot(EXAMPLE, tmp_path, "/brand/logo.svg", "TURN", PYDANTIC_AI_MODEL="test")
+    result = boot(EXAMPLE, tmp_path, "/brand/logo.svg", "/api/themes/acme.css", "TURN", PYDANTIC_AI_MODEL="test")
 
     ui = result["config"]["ui"]
     assert ui["title"] == "Acme Helpdesk"
     assert ui["logo_url"] == "brand/logo.svg"
     status, content_type = result["/brand/logo.svg"]
     assert status == 200 and content_type.startswith("image/svg+xml"), "the logo URL resolves on the agent"
-    assert ui["themes"] == {"available": ["deepsense-dark", "deepsense", "deepsense-system"], "default": "deepsense-dark"}
+    status, content_type = result["/api/themes/acme.css"]
+    assert status == 200 and content_type.startswith("text/css"), "the theme's stylesheet is served"
+    assert ui["themes"]["available"] == ["acme-dark", "acme", "acme-system", "deepsense"]
+    assert ui["themes"]["default"] == "acme-dark"
+    assert ui["themes"]["custom"]["acme"] == {
+        "label": "Acme",
+        "extends": "deepsense",
+        "dark": True,
+        "stylesheet": "api/themes/acme.css",
+    }
     assert ui["welcome"]["title"] == "How can we help?"
     assert ui["conversation_starters"][0] == "How do I reset my password?"
-    assert set(result["config"]["features"]) == {"web"}
+    # Every resolved extension announces itself, the channel and the theme included.
+    assert set(result["config"]["features"]) == {"web", "acme"}
     status, stream = result["turn"]
     assert status == 200 and "RUN_FINISHED" in stream

@@ -1,6 +1,6 @@
 # Extensions
 
-The mechanism an installed feature plugs in through: the five integration kinds, one extension and
+The mechanism an installed feature plugs in through: the six integration kinds, one extension and
 its parts grouped by who consumes them, its state, the roster, the per-turn capability, slots,
 surfaces and hooks — and, under their own headings, the words each shipped extension brings. Home
 of `extensions/`; also speaks for `rb2.ext` (the SDK), `rb2.core.extension`, `capability`,
@@ -28,10 +28,25 @@ _Avoid_: capability (that is what reaches the model), console role
 
 **Integration kind**:
 What a piece of code plugging into ragbits is, by what it plugs into — an *adapter* (the turn, from
-below), an *extension* (the core), a *channel* (the core, as a transport), a *provider* (one
-extension) or an *app hook* (the application) — each with one contract, one discovery and one home
-([ADR 0260](../docs/adr/0260-five-integration-kinds.md)).
+below), an *extension* (the core), a *channel* (the core, as a transport), a *theme* (the look of
+the chat and the console), a *provider* (one extension) or an *app hook* (the application) — each
+with one contract, one discovery and one home
+([ADR 0260](../docs/adr/0260-five-integration-kinds.md), [ADR 0272](../docs/adr/0272-themes-are-extensions-worn-by-the-chat-and-the-console.md)).
 _Avoid_: plugin (bare), integration type, extension (for an adapter or a provider)
+
+**Theme**:
+An extension whose `theme` part is a look — a light and optionally a dark palette of semantic roles,
+a face and a radius — declared under `rb2.themes`, available once installed and worn only once an
+application adds it (`app.add_theme`) and names it; ragbits maps it to the chat's tokens (a generated
+stylesheet) and to the admin console's (tokens only, never CSS)
+([ADR 0272](../docs/adr/0272-themes-are-extensions-worn-by-the-chat-and-the-console.md)).
+_Avoid_: skin, brand (for the extension), style plugin
+
+**Palette**:
+One half of a theme: the semantic roles — `accent`, `page`, `surface`, `sunken`, `ink`, `ink_muted`,
+`ink_faint`, `line`, `alert`, `success`, `warning`, `accent_contrast`, `user_bubble` — each optional;
+a role left unset keeps the base look's value.
+_Avoid_: colour scheme (that is the light/dark/system half a theme name selects), token set
 
 **Provider**:
 An integration that fills a slot one extension defines — an identity provider for `auth`'s sign-in,
@@ -47,7 +62,7 @@ _Avoid_: app extension, local plugin
 
 **Extension SDK**:
 `rb2.ext` and its submodules (`http`, `record`, `tools`, `turn`, `identity`, `files`, `config`,
-`channel`) — the only part of ragbits an extension, channel or provider imports; `rb2.adapter` is
+`channel`, `theme`) — the only part of ragbits an extension, channel or provider imports; `rb2.adapter` is
 the adapters' ([ADR 0255](../docs/adr/0255-extensions-and-adapters-build-against-one-sdk.md)).
 _Avoid_: ragbits internals, core API (for what an extension may import)
 

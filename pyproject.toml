@@ -46,6 +46,7 @@ dependencies = [
     "rb2-voice",
     "rb2-voice-mistral",
     "rb2-voice-elevenlabs",
+    "rb2-theme-forest",
 ]
 
 [tool.uv]
@@ -108,6 +109,7 @@ rb2-simulations = { workspace = true }
 rb2-evaluations = { workspace = true }
 rb2-experiments = { workspace = true }
 rb2-provider-kubernetes = { workspace = true }
+rb2-theme-forest = { workspace = true }
 
 [dependency-groups]
 dev = [

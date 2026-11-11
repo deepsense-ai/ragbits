@@ -4,8 +4,10 @@
    project, and the launcher-wide pages come last. */
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 :root{
-  font-family:'Outfit','Segoe UI',system-ui,sans-serif;color:var(--body);background:var(--ground);font-synthesis:none;-webkit-font-smoothing:antialiased;
-  --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-family:var(--font-sans);color:var(--body);background:var(--ground);font-synthesis:none;-webkit-font-smoothing:antialiased;
+  --font-sans:'Outfit','Segoe UI',system-ui,sans-serif;--font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  /* Text on an accent fill. A theme (ADR 0272) whose accent is light sets it dark. */
+  --on-accent:#fff;
   --accent:#1b54ff;--accent-hover:#1546d6;--accent-soft:#e8eeff;--accent-line:#b9c9ff;--accent-wash:#eef2ff;
   --ink:#0f1b3d;--body:#243051;--ink-dim:#5b6785;--ink-faint:#8a93a9;--ink-mute:#9aa3b8;
   --ground:#f5f7fb;--surface:#fff;--wash:#f8fafd;--line:#e3e8f2;--line-soft:#edf1f7;--line-strong:#c6cfe0;
@@ -17,7 +19,7 @@
 .shell{min-height:100vh;display:grid;grid-template-columns:248px 1fr}
 aside{background:var(--surface);border-right:1px solid var(--line);color:var(--body);padding:22px 16px;display:flex;flex-direction:column;gap:22px;position:sticky;top:0;height:100vh;overflow-y:auto}
 .brand{display:flex;align-items:center;gap:11px;padding:0 6px;text-decoration:none;color:inherit;min-width:0}
-.brandMark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;font-size:13px;letter-spacing:.5px;flex:none}
+.brandMark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:13px;letter-spacing:.5px;flex:none}
 .brand b{display:block;font-size:15px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .brand small{display:block;font-size:11.5px;color:var(--ink-dim)}
 .brand>div{min-width:0}
@@ -57,9 +59,9 @@ header p,.panelHead p{color:var(--ink-dim);margin:0;line-height:1.5;font-size:14
 .btn,:where(.panel,.drawer,.headActions) button,.actionsPanel button,.actionsPanel a{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--ctl-h);padding:var(--ctl-pad);border-radius:var(--ctl-radius);border:1px solid var(--line);background:var(--surface);color:var(--body);font-size:13px;font-weight:500;cursor:pointer;text-decoration:none;transition:.15s;white-space:nowrap}
 .btn:hover:not(:disabled),:where(.panel,.drawer,.headActions) button:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent-hover);background:var(--surface)}
 .btn:disabled,:where(.panel,.drawer) button:disabled{opacity:.5;cursor:not-allowed}
-.btn.primary,.actionsPanel .primary,.is-primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn.primary:hover:not(:disabled),.is-primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:#fff}
-.btn.danger,.is-danger{border-color:#f3c6c6;color:var(--bad);background:#fff8f8}
+.btn.primary,.actionsPanel .primary,.is-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.primary:hover:not(:disabled),.is-primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:var(--on-accent)}
+.btn.danger,.is-danger{border-color:var(--bad-line);color:var(--bad);background:var(--bad-wash)}
 .btn.quiet{border-color:transparent;background:none;color:var(--ink-dim)}
 .btn svg{flex:none}
 :where(main) :is(input:not([type=checkbox]):not([type=radio]),select,textarea){min-height:var(--ctl-h);padding:var(--ctl-pad);border:1px solid var(--line);border-radius:var(--ctl-radius);background:var(--surface);color:var(--ink);font-size:13px}
@@ -82,7 +84,7 @@ header p,.panelHead p{color:var(--ink-dim);margin:0;line-height:1.5;font-size:14
 .state.large{font-size:12.5px;padding:5px 12px}
 .base{font:500 11px var(--font-mono);letter-spacing:0}.base.stale{background:var(--warn-bg);color:var(--warn)}.base.unknown{color:var(--ink-mute)}
 .empty{padding:38px;text-align:center;color:var(--ink-dim)}.empty code{display:block;margin:12px;font-family:var(--font-mono)}
-.error{background:var(--bad-bg);color:var(--bad);border:1px solid #f3c6c6;padding:12px 16px;border-radius:8px;font-size:13px}
+.error{background:var(--bad-bg);color:var(--bad);border:1px solid var(--bad-line);padding:12px 16px;border-radius:8px;font-size:13px}
 .toast{position:fixed;right:22px;top:18px;z-index:20;max-width:400px;box-shadow:var(--shadow-pop)}
 .mono{font:12px var(--font-mono)}
 code{font-family:var(--font-mono)}
@@ -99,7 +101,7 @@ code{font-family:var(--font-mono)}
 .hourChart .axis{display:flex;justify-content:space-between;font:10px var(--font-mono);color:var(--ink-faint)}
 .spark{display:block;color:var(--accent)}.sparkLine{stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.sparkArea{fill:currentColor;opacity:.12}
 .logPreview{background:var(--wash);border-radius:10px;padding:14px 16px;font:12px/1.5 var(--font-mono);color:var(--body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.logPreview small{display:block;color:var(--ink-faint);margin-top:6px;font:11.5px 'Outfit',sans-serif}
+.logPreview small{display:block;color:var(--ink-faint);margin-top:6px;font:11.5px var(--font-sans)}
 .usageNote{margin:0;font-size:13px;color:var(--ink-dim);line-height:1.5}
 /* --- Plugins. */
 .pluginList{display:grid}

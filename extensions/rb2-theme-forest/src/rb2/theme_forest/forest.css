@@ -1,0 +1,7 @@
+/* What the forest theme's tokens cannot say. Every selector is keyed on the theme's id, so the
+   sheet restyles nothing while another theme is worn. */
+
+/* The person's own message: a leaf, not a box — one sharp corner where the bubble meets the edge. */
+[data-ragbits-theme='forest'] .agui-user {
+    border-radius: var(--agui-radius-lg) var(--agui-radius-lg) 2px var(--agui-radius-lg);
+}

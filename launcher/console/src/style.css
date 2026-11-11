@@ -19,7 +19,7 @@
 .gatePanel{width:min(420px,94vw);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:34px 32px;display:grid;gap:16px;box-shadow:var(--shadow)}
 .gateBrand{display:grid;gap:14px;justify-items:start}
 .gateBrand .eyebrow{margin:0}
-.gateMark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;font-size:14px;letter-spacing:.5px}
+.gateMark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:14px;letter-spacing:.5px}
 .gatePanel h1{font-size:28px;margin:0;letter-spacing:-.6px;color:var(--ink)}
 .gatePanel label{display:grid;gap:6px}
 .gatePanel label>span{font:500 10px var(--font-mono);letter-spacing:1.3px;text-transform:uppercase;color:var(--ink-faint)}
@@ -55,8 +55,8 @@
 .accessScreen button:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent-hover);background:var(--surface)}
 .accessScreen button:disabled{opacity:.5;cursor:not-allowed}
 .accessScreen :is(input, select, .pickerTrigger):focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-.accessScreen .is-primary{border-color:var(--accent);background:var(--accent);color:#fff;font-weight:500}
-.accessScreen .is-primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:#fff}
+.accessScreen .is-primary{border-color:var(--accent);background:var(--accent);color:var(--on-accent);font-weight:500}
+.accessScreen .is-primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:var(--on-accent)}
 .accessScreen .is-danger{border-color:var(--bad-line);color:var(--bad);background:var(--bad-wash)}
 /* Controls that are deliberately not on the scale: a chip's inline verb, and a table's sort header.
    Both are text, not controls, and giving them a 34px box would put a button in every cell. */
@@ -246,7 +246,7 @@
 .permGroups{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:var(--gap-2);align-items:start}
 .permGroup{border:1px solid var(--line-soft);border-radius:var(--radius);background:var(--surface);padding:0;margin:0;min-width:0}
 .permGroup legend{float:left;width:100%;display:flex;justify-content:space-between;align-items:baseline;gap:var(--gap-1);font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-dim);text-transform:uppercase;padding:11px 14px 9px;border-bottom:1px solid var(--line-soft)}
-.permGroup legend span{letter-spacing:0;font-family:'Outfit';font-size:11px;text-transform:none}
+.permGroup legend span{letter-spacing:0;font-family:var(--font-sans);font-size:11px;text-transform:none}
 .permRow{clear:both;padding:10px 14px;border-top:1px solid var(--line-soft)}
 .permRow:first-of-type{border-top:0}
 .permRow.isOn{background:var(--wash)}

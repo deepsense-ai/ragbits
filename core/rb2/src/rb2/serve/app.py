@@ -394,7 +394,9 @@ def build_fastapi_app(
     # application added — the web channel's `/api/config` is not the only way to read it (ADR 0173).
     # An application that withholds conversation content serves the launcher none of it (ADR 0231).
     withheld = _application is not None and _application.conversations_withheld()
-    app.include_router(feature_config_router(withhold_conversations=withheld))
+    # The theme the console wears for this project rides the same read (ADR 0272).
+    console_theme = _application.console_theme() if _application is not None else None
+    app.include_router(feature_config_router(withhold_conversations=withheld, console_theme=console_theme))
     # The channels the application added, as each describes itself, for the console (ADR 0181).
     app.include_router(channel_console_router(withhold_conversations=withheld))
     # The sub-agents the application registered, listed and run from the console (ADR 0244).

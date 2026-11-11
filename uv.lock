@@ -48,6 +48,7 @@ members = [
     "rb2-simulations",
     "rb2-skills",
     "rb2-slack",
+    "rb2-theme-forest",
     "rb2-vector-store",
     "rb2-voice",
     "rb2-voice-elevenlabs",
@@ -3725,6 +3726,7 @@ dependencies = [
     { name = "rb2-simulations" },
     { name = "rb2-skills" },
     { name = "rb2-slack" },
+    { name = "rb2-theme-forest" },
     { name = "rb2-vector-store" },
     { name = "rb2-voice" },
     { name = "rb2-voice-elevenlabs" },
@@ -3791,6 +3793,7 @@ requires-dist = [
     { name = "rb2-simulations", editable = "extensions/rb2-simulations" },
     { name = "rb2-skills", editable = "extensions/rb2-skills" },
     { name = "rb2-slack", editable = "channels/rb2-slack" },
+    { name = "rb2-theme-forest", editable = "extensions/rb2-theme-forest" },
     { name = "rb2-vector-store", editable = "extensions/rb2-vector-store" },
     { name = "rb2-voice", editable = "extensions/rb2-voice" },
     { name = "rb2-voice-elevenlabs", editable = "extensions/rb2-voice-elevenlabs" },
@@ -4852,6 +4855,17 @@ requires-dist = [
     { name = "rb2-db", editable = "core/rb2-db" },
     { name = "slack-sdk", specifier = ">=3.44" },
 ]
+
+[[package]]
+name = "rb2-theme-forest"
+version = "0.1.0"
+source = { editable = "extensions/rb2-theme-forest" }
+dependencies = [
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rb2", editable = "core/rb2" }]
 
 [[package]]
 name = "rb2-vector-store"

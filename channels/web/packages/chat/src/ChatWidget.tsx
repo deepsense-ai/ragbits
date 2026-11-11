@@ -76,7 +76,7 @@ import {
     type SlashCommand,
 } from './plugins'
 import { ShellSurfaces } from './extension/surfaces'
-import { PREFERS_DARK, resolveTheme } from './theme'
+import { PREFERS_DARK, linkThemeStylesheets, resolveTheme } from './theme'
 import type { UserAttachment } from '@ragbits/agui'
 import { ConversationRouteBinding } from './components/ConversationRouteBinding'
 import { Composer, type UploadLimits } from './components/Composer'
@@ -1257,7 +1257,8 @@ function Chat({
     // takes the half from the OS and follows it live; a host that mirrors this root's
     // `dark` class onto <html> for its portals sees the same flips (see theme.ts).
     const prefersDark = useMediaQuery(PREFERS_DARK)
-    const { base: themeBase, dark } = resolveTheme(theme, prefersDark)
+    const { base: themeBase, theme: themeId, dark } = resolveTheme(theme, prefersDark, uiConfig.customThemes)
+    useEffect(() => linkThemeStylesheets(uiConfig.customThemes), [uiConfig.customThemes])
 
     const column = compact ? 'w-full px-4' : 'mx-auto w-full max-w-3xl px-4 sm:px-6'
 
@@ -1743,6 +1744,7 @@ function Chat({
     return (
         <div
             data-agui-theme={themeBase ?? undefined}
+            data-ragbits-theme={themeId ?? undefined}
             data-selecting={selection ? '' : undefined}
             className={`relative flex overflow-clip bg-paper font-sans text-[15px] text-ink antialiased ${
                 variant === 'full' ? 'h-dvh' : 'h-full'

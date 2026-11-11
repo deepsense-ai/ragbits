@@ -9,7 +9,7 @@ widget; where the server runs no `pets` (or you hid your pet) it is a **symbol**
 or a plain badge. A reply with more than text — an image, an artifact, sources, a plan, a
 confirmation to click — opens the **sidebar** on the conversation, rendered by the web channel. See
 [ADR 0263](../../docs/adr/0263-the-desktop-channel-is-a-native-app-over-its-own-agui-route.md) and
-[ADR 0268](../../docs/adr/0268-the-desktop-app-starts-hidden-signs-in-itself-and-opens-a-sidebar-for-rich-replies.md).
+[ADR 0273](../../docs/adr/0273-the-desktop-app-starts-hidden-signs-in-itself-and-opens-a-sidebar-for-rich-replies.md).
 
 It has two halves:
 

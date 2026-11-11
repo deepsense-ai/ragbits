@@ -23,6 +23,9 @@ export interface UiConfig {
     /** Theme switcher cycle order; empty → keep the app's own defaults. */
     themes: string[]
     defaultTheme: string | null
+    /** The theme extensions the server added (`ui.themes.custom`, ADR 0272), by id: a switcher
+     *  name whose base is one of these wears that theme's generated stylesheet over its `extends`. */
+    customThemes: Record<string, CustomTheme>
     /** Enabled frontend plugins — the ids of the server's installed extensions that ship UI,
      * derived server-side (never hand-authored). Resolved by `@ragbits/chat`. */
     plugins: string[]
@@ -64,6 +67,18 @@ export interface UiConfig {
     connections: ConnectionCatalogEntry[]
 }
 
+/** One added theme, as the switcher needs it. */
+export interface CustomTheme {
+    label: string
+    /** The built-in token set it lays its tokens over — the `data-agui-theme` value, `null` for
+     *  the base palette (`default`). */
+    extends: string | null
+    /** Whether it has a dark half (`<id>-dark`, `<id>-system`). */
+    dark: boolean
+    /** Its generated stylesheet, resolved against the API root. */
+    stylesheet: string
+}
+
 /** Attachment caps in the composer's terms. `allowedMimeTypes` empty accepts any declared type. */
 export interface UploadLimits {
     maxSizeBytes: number
@@ -95,6 +110,7 @@ export const EMPTY_UI_CONFIG: UiConfig = {
     conversationStarters: [],
     themes: [],
     defaultTheme: null,
+    customThemes: {},
     plugins: [],
     supportsUpload: false,
     uploadLimits: null,
@@ -144,6 +160,29 @@ export function resolveAgainstApi(value: unknown, baseUrl: string): string | nul
     } catch {
         return null
     }
+}
+
+const THEME_ID = /^[a-z][a-z0-9_]*$/
+
+/** `ui.themes.custom` → the added themes, dropping any entry the widget could not wear. */
+function parseCustomThemes(value: unknown, baseUrl: string): Record<string, CustomTheme> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+    return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).flatMap(([id, raw]) => {
+            if (!THEME_ID.test(id) || typeof raw !== 'object' || raw === null) return []
+            const entry = raw as Record<string, unknown>
+            const stylesheet = resolveAgainstApi(entry.stylesheet, baseUrl)
+            if (stylesheet === null) return []
+            const base = typeof entry.extends === 'string' ? entry.extends : 'deepsense'
+            const theme: CustomTheme = {
+                label: typeof entry.label === 'string' && entry.label ? entry.label : id,
+                extends: base === 'default' ? null : base,
+                dark: entry.dark === true,
+                stylesheet,
+            }
+            return [[id, theme]]
+        })
+    )
 }
 
 const positiveInteger = (value: unknown): value is number =>
@@ -230,7 +269,7 @@ export async function fetchUiConfig(
             logo_url?: unknown
             welcome?: { title?: unknown; message?: unknown }
             conversation_starters?: unknown
-            themes?: { available?: unknown; default?: unknown }
+            themes?: { available?: unknown; default?: unknown; custom?: unknown }
             plugins?: unknown
             supports_upload?: unknown
             upload_limits?: unknown
@@ -288,6 +327,7 @@ export async function fetchUiConfig(
             typeof ui.themes?.default === 'string'
                 ? ui.themes.default
                 : null,
+        customThemes: parseCustomThemes(ui.themes?.custom, baseUrl),
         plugins: stringList(ui.plugins),
         supportsUpload,
         uploadLimits,

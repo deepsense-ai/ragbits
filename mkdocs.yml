@@ -151,6 +151,7 @@ nav:
       - "Integration kinds": concepts/integration-kinds.md
       - "Extensions": concepts/extensions.md
       - "Channels": concepts/channels.md
+      - "Themes": concepts/themes.md
   - How-to:
       - "Extensions":
           - "Write an extension": how-to/extensions/write_an_extension.md
@@ -161,6 +162,8 @@ nav:
           - "Ship UI into the chat": how-to/extensions/ship_ui_into_the_chat.md
           - "Add console actions and tools": how-to/extensions/add_console_actions_and_tools.md
           - "Write a provider": how-to/extensions/write_a_provider.md
+      - "Themes":
+          - "Write a theme": how-to/themes/write_a_theme.md
       - "Adapters":
           - "Write an adapter": how-to/adapters/write_an_adapter.md
   - Reference:

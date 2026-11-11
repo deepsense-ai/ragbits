@@ -143,6 +143,8 @@ class RagbitsApp:
         self._console_url: str | None = DEFAULT_CONSOLE_URL
         self._conversations_withheld: bool = False
         self._channels: dict[str, WebChannel | Extension] = {}
+        self._themes: dict[str, Extension] = {}
+        self._console_theme: str | None = None
         self._after_reply: list[AfterReplyProducer] = []
         self._extension_overrides: dict[str, Extension] = {}
         self._disabled_extensions: set[str] = set()
@@ -493,6 +495,59 @@ class RagbitsApp:
     def upload_limits(self) -> UploadLimits | None:
         """The caps ``set_uploads`` named; ``None`` leaves core's defaults to the gate."""
         return self._upload_limits
+
+    # --- themes (ADR 0272) ------------------------------------------------------------------
+
+    def add_theme(self, theme: Extension | str) -> RagbitsApp:
+        """Make one more look wearable: a **theme** (ADR 0272).
+
+        ``theme`` is an installed theme's id — ``add_theme("ocean")`` builds it from its
+        ``rb2.themes`` entry point — or a theme extension configured in code,
+        ``add_theme(Extension("acme", theme=Theme(light=Palette(accent="#e4002b"))))``. Adding it
+        serves its stylesheet; naming it is what puts it on screen — in the web channel's switcher
+        (``set_themes(["acme", "acme-dark", "acme-system"])``) and, through the web channel's default
+        or :meth:`set_console_theme`, in the admin console. Returns the app.
+        """
+        if isinstance(theme, str):
+            from rb2.core.theme import load_theme
+
+            theme = load_theme(theme)
+        if not isinstance(theme, Extension) or theme.theme is None:
+            raise TypeError("add_theme() takes an installed theme's id or an Extension with a theme part")
+        if theme.id in self._themes:
+            raise ValueError(f"a theme {theme.id!r} was already added to this app")
+        self._extension_overrides[theme.id] = theme
+        self._themes[theme.id] = theme
+        return self
+
+    def themes(self) -> dict[str, Extension]:
+        """Every theme this app added, by id."""
+        return dict(self._themes)
+
+    def set_console_theme(self, name: str | None) -> RagbitsApp:
+        """Which theme the admin console wears for this project (ADR 0272): an added theme's name,
+        with the switcher's suffixes — ``"acme"``, ``"acme-dark"``, ``"acme-system"`` (follows the
+        operator's OS). Unset, the console wears the web channel's default theme when that is an
+        added one, and its own look otherwise; ``None`` restores that."""
+        if name is not None:
+            from rb2.core.theme import split_theme_name
+
+            base, _ = split_theme_name(name)
+            if base not in self._themes:
+                added = ", ".join(sorted(self._themes)) or "none"
+                raise ValueError(f"no theme {base!r} was added to this app (added: {added}); add it with add_theme()")
+        self._console_theme = name
+        return self
+
+    def console_theme(self) -> str | None:
+        """The theme name the console wears: :meth:`set_console_theme`'s, else the web channel's
+        default theme. Whether that names an added theme is settled against the served set."""
+        if self._console_theme is not None:
+            return self._console_theme
+        from rb2.web import WebChannel
+
+        web = self._channels.get("web")
+        return web.ui.default_theme if isinstance(web, WebChannel) else None
 
     # --- the admin console: the launcher's, linked from a channel (ADR 0142, ADR 0196) ---------
 

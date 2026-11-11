@@ -14,6 +14,7 @@ import { BASE, ROUTE_PATHS, type Route, canonicalPath, parsePath, routeAvailable
 import type { Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
+import { PREFERS_DARK, applyConsoleTheme, parseConsoleTheme, rememberedConsoleTheme, useConsoleTheme, type ConsoleTheme } from './console/theme'
 
 // Each page is its own chunk, fetched the first time it is opened: the shell loads without the
 // analytics engine, the workflow editor or any page the operator never visits.
@@ -153,6 +154,9 @@ function NotInstalled({route}:{route:Route}) {
 }
 
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
+    // The project's theme (ADR 0272): undefined until /api/plugins first answers, null for none.
+    const [consoleTheme,setConsoleTheme]=useState<ConsoleTheme|null|undefined>(undefined)
+    useConsoleTheme(consoleTheme)
     const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[pluginsLive,setPluginsLive]=useState(false),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[denied,setDenied]=useState(false),[route,setRoute]=useState<Route>(routeFromPath)
     const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))
     // Where opening a transcript came from, so leaving it goes back there rather than to a page the
@@ -174,7 +178,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions, perm.CONVERSATIONS_READ)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
     // A 403 is a signed-in person without a console role, not a lost session: say so rather than
     // re-checking a session that is fine and rendering the empty project the reads never filled.
-    const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[];live?:boolean}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setPluginsLive(p.live===true);setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
+    const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[];live?:boolean;theme?:unknown}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setPluginsLive(p.live===true);if(p.live===true)setConsoleTheme(parseConsoleTheme(p.theme));setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
     useEffect(()=>{load();const timer=setInterval(load,5000);return()=>clearInterval(timer)},[])
     // Real usage per project, on its own slow cadence — a pulse costs the project a scan.
     const pulses=usePulses(agents)
@@ -279,4 +283,6 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         {analyticsMounted&&!denied&&installed('analytics')&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)} browseHistory={seeConversations}/></Suspense></div>}
     </div>
 }
+// The last theme worn, before anything renders: the sign-in gate and the first frame wear it too.
+applyConsoleTheme(rememberedConsoleTheme(), typeof matchMedia === 'function' && matchMedia(PREFERS_DARK).matches)
 createRoot(document.getElementById('root')!).render(<SignInGate>{(session,signOut,recheck)=>location.pathname === '/admin/sign-ins' ? <SignInsPage /> : <App session={session} signOut={signOut} onAuthLost={recheck}/>}</SignInGate>)

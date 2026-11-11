@@ -314,6 +314,14 @@ not the application's (ADR 0168), except those two: the console is the launcher'
 channel (ADR 0196).
 _Avoid_: UI config (as the app's), app settings, frontend config
 
+**Theme name**:
+What the web channel's switcher lists and a browser remembers: a base plus an optional scheme
+suffix — `deepsense`, `deepsense-dark`, `deepsense-system` (follows the OS). A base is a look the host app's
+bundle carries (`deepsense`, `ragbits`, `default`) or a theme extension the application added
+(`app.add_theme`), whose generated stylesheet `/api/themes/{id}.css` the widget links in and keys
+on `data-ragbits-theme` ([ADR 0272](../docs/adr/0272-themes-are-extensions-worn-by-the-chat-and-the-console.md)).
+_Avoid_: skin, palette (that is one half of a theme)
+
 **Host app**:
 The SPA the enabled web channel declares and serves — built once at image build with every
 installed web surface compiled in. The stock chat app is one; a deployment may declare another.
@@ -407,7 +415,7 @@ The Rust binary (`channels/rb2-desktop/app`) a person downloads and points at a 
 hidden, binds the hotkey and, on it, shows the *pad* — the desktop figure and a card with a box to
 type into — in the bottom-right corner of the screen. Its own settings (`config.toml`,
 `RAGBITS_DESKTOP_*`, flags), written by the *setup screen*, win over the server's suggestions
-(ADR 0268).
+(ADR 0273).
 _Avoid_: desktop channel (the channel is both halves), agent, widget (the web channel's)
 
 **Pad** (desktop):
@@ -419,13 +427,13 @@ _Avoid_: popup (the web channel's), overlay, window
 The desktop app's configuration screen — the server, signing in, the hotkey, the pet, voice — opened
 on the first start, from the pad's ⚙ or with `--setup`. Signing in is the app as a public OAuth client
 of the project's authorization server, with a token for `<server>/api` kept in `credentials.json`
-(ADR 0268); a pasted token where the server has none.
+(ADR 0273); a pasted token where the server has none.
 _Avoid_: preferences, onboarding, login screen
 
 **Sidebar** (desktop):
 The system webview that grows up the screen's right edge above the pad and shows the conversation as
 the web channel renders it, opened when a reply holds something the card cannot show — an image, an
-artifact, a source, a plan, a confirmation, an extension's turn event (ADR 0268). Needs the web channel.
+artifact, a source, a plan, a confirmation, an extension's turn event (ADR 0273). Needs the web channel.
 _Avoid_: panel, side panel, preview (not the web channel's conversation sidebar, which lists conversations)
 
 **Desktop figure**:
@@ -438,6 +446,6 @@ _Avoid_: desktop pet (it is a symbol without `pets`), mascot, avatar
 **Hotkey** (desktop):
 The system-wide key combination — modifiers and one key joined by `+`, `Ctrl+Shift+Space` by default
 — that calls up the pad: held, it records and sends what was said where voice is on; tapped, it shows
-the pad to type, or hides it. The channel suggests one; the person's setting wins (ADR 0268).
+the pad to type, or hides it. The channel suggests one; the person's setting wins (ADR 0273).
 _Avoid_: shortcut (inside one window), keybinding
 

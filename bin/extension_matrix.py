@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render which parts each shipped extension contributes, read from the source (ADR 0257).
 
-Walks every extension and channel distribution, finds the ``Extension(...)`` constructions and
+Walks every extension, channel and theme distribution, finds the ``Extension(...)`` constructions and
 the part groups built inside them — ``Turn(...)``, ``Data(...)``, ``Erasure(...)``,
 ``Server(...)``, ``Console(...)``, ``Policy(...)`` — and prints one markdown table: a row per
 extension id, a column per part. Static on purpose: a part an extension contributes only when
@@ -50,6 +50,7 @@ COLUMNS: list[tuple[str, str, str]] = [
     ("Policy", "scope_source", "scopes"),
     ("Extension", "surfaces", "UI surface"),
     ("Extension", "channel", "channel"),
+    ("Extension", "theme", "theme"),
 ]
 GROUPS = {"Turn", "Data", "Erasure", "Server", "Console", "Policy"}
 
@@ -105,7 +106,7 @@ def _scan(package_dir: Path) -> tuple[set[tuple[str, str]], bool]:
                 parts.add(("Erasure", "retains"))
             elif name == "Extension":
                 for kw in node.keywords:
-                    if kw.arg in ("surfaces", "channel"):
+                    if kw.arg in ("surfaces", "channel", "theme"):
                         parts.add(("Extension", kw.arg))
     return parts, source
 
@@ -116,7 +117,8 @@ def rows() -> list[Row]:
         dist = data["project"]["name"]
         extensions = _entry_points(data, "rb2.extensions")
         channels = _entry_points(data, "rb2.channels")
-        if not extensions and not channels:
+        themes = _entry_points(data, "rb2.themes")
+        if not extensions and not channels and not themes:
             continue
         parts, source = _scan(directory / "src")
         # A distribution shipping two extensions (temporarily, ADR 0260) is scanned per package.
@@ -126,7 +128,10 @@ def rows() -> list[Row]:
             out.append(Row(ext_id, dist, "extension", pkg_parts, pkg_source))
         for ext_id in sorted(channels):
             out.append(Row(ext_id, dist, "channel", parts, source))
-    return sorted(out, key=lambda r: (r.kind != "extension", r.ext_id))
+        for ext_id in sorted(themes):
+            out.append(Row(ext_id, dist, "theme", parts, source))
+    order = {"extension": 0, "channel": 1, "theme": 2}
+    return sorted(out, key=lambda r: (order[r.kind], r.ext_id))
 
 
 def table() -> str:
@@ -135,7 +140,11 @@ def table() -> str:
     lines = [header, rule]
     for row in rows():
         cells = ["●" if (group, part) in row.parts else "" for group, part, _ in COLUMNS]
-        name = f"`{row.ext_id}`" + (" (source)" if row.source else "") + (" (channel)" if row.kind == "channel" else "")
+        name = (
+            f"`{row.ext_id}`"
+            + (" (source)" if row.source else "")
+            + (f" ({row.kind})" if row.kind != "extension" else "")
+        )
         lines.append(f"| {name} | `{row.distribution}` | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 

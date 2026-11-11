@@ -6,7 +6,9 @@ environment variable configures it. It owns what a browser needs beyond the AG-U
 
 - ``GET /api/config`` — what the chat UI boots on: the channel's UI payload, the application's
   upload policy, the ``features`` map (:meth:`~rb2.core.runtime.AgentRuntime.feature_config`),
-  the derived ``ui.plugins``, and the ``authentication`` block.
+  the derived ``ui.plugins``, the added themes (``ui.themes.custom``), and the ``authentication``
+  block.
+- ``GET /api/themes/{id}.css`` — each added theme's generated stylesheet (ADR 0272).
 - the SPA mount — the dist the channel names, served same-origin behind every API route. No dist
   is what *headless* means: the same channel, ``/api/config`` still served.
 - the host app itself: the stock chat SPA source ``ragbits-ui build`` composes extension UIs into,
@@ -35,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -45,6 +47,7 @@ from rb2.core.channel import Channel, ChannelDescription, ChannelEndpoint, Chann
 from rb2.core.extension import Extension, Server
 from rb2.core.registration import CONNECTIONS_FEATURE_KEY
 from rb2.core.runtime import AgentRuntime
+from rb2.core.theme import Theme, chat_stylesheet, split_theme_name, themes_of
 from rb2.serve.identity import sign_in_description
 from rb2.web.host_app import host_app_dir
 from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_plugin_ids
@@ -314,6 +317,28 @@ class WebChannel:
         router = APIRouter()
         ui_plugins = web_plugin_ids(runtime.extensions)
         ui_config = self.ui_payload()
+        themes = themes_of(runtime.extensions)
+        _check_theme_names(self.ui.themes, themes)
+        ui_config["themes"]["custom"] = {
+            theme_id: {
+                "label": theme.label or theme_id,
+                "extends": theme.extends,
+                "dark": theme.dark is not None,
+                # Relative, resolved against the API root like `logo_url`, so it holds behind the
+                # launcher's `/{agent}/` prefix and from an embedded widget alike.
+                "stylesheet": f"api/themes/{theme_id}.css",
+            }
+            for theme_id, theme in themes.items()
+        }
+        sheets = {theme_id: chat_stylesheet(theme_id, theme) for theme_id, theme in themes.items()}
+
+        @router.get("/api/themes/{theme_id}.css", response_class=PlainTextResponse)
+        async def theme_stylesheet(theme_id: str) -> Response:
+            # Public, like `/api/config`: the chat needs its look before anyone signs in.
+            sheet = sheets.get(theme_id)
+            if sheet is None:
+                raise StarletteHTTPException(status_code=404, detail="no such theme")
+            return Response(sheet, media_type="text/css", headers={"Cache-Control": "no-cache"})
 
         @router.get("/api/config")
         async def api_config(request: Request) -> dict:
@@ -348,6 +373,17 @@ class WebChannel:
             return payload
 
         return router
+
+
+def _check_theme_names(names: Sequence[str], themes: dict[str, Theme]) -> None:
+    """A switcher name for an added theme's dark half needs that half: ``acme-dark`` with no
+    ``Theme(dark=...)`` would wear the light tokens over the base's dark look. Names that are not an
+    added theme are the bundle's own stylesheets, as they always were, and pass unchecked."""
+    for name in names:
+        base, scheme = split_theme_name(name)
+        theme = themes.get(base)
+        if theme is not None and scheme not in theme.schemes():
+            raise ValueError(f"the web channel offers theme {name!r}, but theme {base!r} has no dark half")
 
 
 __all__ = [

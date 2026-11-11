@@ -17,6 +17,7 @@ capability types, and the web surface. Narrower needs live in submodules:
 - :mod:`rb2.ext.files` — file storage.
 - :mod:`rb2.ext.config` — the server's environment configuration.
 - :mod:`rb2.ext.channel` — what a channel is built from (runtime-only, no HTTP layer).
+- :mod:`rb2.ext.theme` — what a theme is built from: ``Theme`` and its ``Palette`` halves.
 
 ``WebSurface`` and ``WEB_CHANNEL_ID`` resolve lazily, so a channel that imports this package does
 not drag the web layer in.

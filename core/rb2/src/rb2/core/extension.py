@@ -17,10 +17,11 @@ consumes them — the three spaces of ADR 0020 as types:
 - :class:`Console` (core space, launcher-facing) — console ``permissions`` and ``tools``;
 - :class:`Policy` (core space, one contributor per slot) — ``identity``, ``access``, ``scope_source``,
   ``agent_assignment``;
-- ``surfaces`` and ``channel`` (channel space).
+- ``surfaces`` and ``channel`` (channel space);
+- ``theme`` — a look for the chat and the admin console (:mod:`rb2.core.theme`, ADR 0272).
 
 A channel is declared under ``rb2.channels`` instead (ADR 0259): available once installed, served
-once an application adds it.
+once an application adds it. A theme likewise, under ``rb2.themes`` (ADR 0272).
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
 under ``"<id>/<table>"`` in the server's one embedded database; it writes only its own
@@ -70,6 +71,7 @@ if TYPE_CHECKING:
     from .assignment import AgentAssignment
     from .identity import IdentityContribution
     from .scopes import ScopeSource
+    from .theme import Theme
 
 logger = logging.getLogger("serve")
 
@@ -304,12 +306,12 @@ class Extension:
     who consumes them (ADR 0020, ADR 0257). See the module docstring.
 
     ``Extension(id, turn=Turn(...), data=Data(...), server=Server(...), console=Console(...),
-    policy=Policy(...), surfaces={...}, channel=...)``. Every flat attribute of the earlier
+    policy=Policy(...), surfaces={...}, channel=..., theme=...)``. Every flat attribute of the earlier
     dataclass (``ext.hooks``, ``ext.routers``, ``ext.on_erase``, …) stays readable; passing or
     assigning one is deprecated and names the group it belongs to.
     """
 
-    __slots__ = ("id", "turn", "data", "server", "console", "policy", "surfaces", "channel", "source")
+    __slots__ = ("id", "turn", "data", "server", "console", "policy", "surfaces", "channel", "theme", "source")
 
     def __init__(
         self,
@@ -322,6 +324,7 @@ class Extension:
         policy: Policy | None = None,
         surfaces: Mapping[str, Any] | None = None,
         channel: Channel | None = None,
+        theme: Theme | None = None,
         **legacy: Any,
     ) -> None:
         unknown = sorted(set(legacy) - set(_LEGACY))
@@ -336,6 +339,7 @@ class Extension:
         _set(self, "policy", policy or Policy())
         _set(self, "surfaces", dict(surfaces or {}))
         _set(self, "channel", channel)
+        _set(self, "theme", theme)
         #: The configured object this extension was produced from — an :class:`ExtensionSource`
         #: such as a connection catalog — set by core; ``None`` for an extension built directly.
         _set(self, "source", None)
@@ -613,6 +617,11 @@ def discover_extensions() -> dict[str, Extension]:
             raise ValueError(
                 f"extension entry point {ep.name!r} contributes a channel: a channel is declared under the "
                 f"{CHANNEL_GROUP!r} entry-point group and is off until an application adds it (ADR 0259)"
+            )
+        if extension.theme is not None:
+            raise ValueError(
+                f"extension entry point {ep.name!r} contributes a theme: a theme is declared under the "
+                "'rb2.themes' entry-point group and is worn only once an application adds it (ADR 0272)"
             )
         if ep.name != extension.id:
             raise ValueError(

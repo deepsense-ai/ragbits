@@ -4,7 +4,7 @@ The channel has two halves. The **desktop app** (``channels/rb2-desktop/app``, R
 person's machine: it starts hidden, registers a global hotkey and, on it, shows the **pad** — the
 desktop figure and a card — in the bottom-right corner of the screen: held, the hotkey records and
 sends what was said where the server offers voice; tapped, it opens the box to type into. A reply the
-card cannot show opens the app's sidebar on the web channel's ``/conversation/<id>`` (ADR 0268). The
+card cannot show opens the app's sidebar on the web channel's ``/conversation/<id>`` (ADR 0273). The
 app's first start is its setup screen, which signs the person in through the project's OAuth
 authorization server where it serves one. The figure is the person's **pet** where the ``pets``
 extension is installed and they have not hidden it — the pet they chose, read from ``/api/pets`` —

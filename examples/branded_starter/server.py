@@ -1,7 +1,8 @@
 """Acme Helpdesk — a scaffolded ragbits agent, branded through configuration alone.
 
-Rendered by `ragbits new --framework pydantic_ai`, then configured: a title, a logo, a theme
-choice, welcome copy and conversation starters on the web channel, and the model in `.env`. The
+Rendered by `ragbits new --framework pydantic_ai`, then configured: a title, a logo, Acme's own
+theme (worn by the chat and the admin console alike), welcome copy and conversation starters on the
+web channel, and the model in `.env`. The
 chat UI is the shared host app the launcher builds — no frontend code lives in this directory.
 
 Optional integrations — sign-in hooks, permissions, connections — are not here: each is a
@@ -22,6 +23,8 @@ import rb2
 from agent import agent
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
+from rb2.ext import Extension
+from rb2.ext.theme import Palette, Theme
 from rb2.web import WebChannel
 
 HERE = Path(__file__).resolve().parent
@@ -33,13 +36,29 @@ app = rb2.create_app()
 # embedded widget on another origin.
 app.mount_static("/brand", HERE / "brand")
 
+# Acme's look, written here rather than installed: a theme extension (ADR 0272). The palettes name
+# roles, not CSS; ragbits renders them as the chat's stylesheet and as the admin console's tokens, and
+# every role left out keeps the `ragbits` look's value.
+app.add_theme(
+    Extension(
+        "acme",
+        theme=Theme(
+            label="Acme",
+            light=Palette(accent="#e4002b", page="#fffaf9", sunken="#f7eeef", ink="#1d1416", line="#efdfe1"),
+            dark=Palette(accent="#ff5a6e", accent_contrast="#160d0f", page="#160d0f", surface="#211417", ink="#fbeff1"),
+            radius="8px",
+        ),
+    )
+)
+
 app.add_channel(
     WebChannel()
     .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
     .set_title("Acme Helpdesk")
     .set_logo("brand/logo.svg")
-    # A theme the shared UI ships — the switcher cycles these, and a fresh browser starts dark.
-    .set_themes(["deepsense-dark", "deepsense", "deepsense-system"], default="deepsense-dark")
+    # Acme's theme in both halves, then the stock look — the switcher cycles these, and a fresh
+    # browser starts dark. Being the default, `acme-dark` is also what the admin console wears.
+    .set_themes(["acme-dark", "acme", "acme-system", "deepsense"], default="acme-dark")
     .set_welcome(
         title="How can we help?",
         message="Ask about your Acme account, orders or products.",

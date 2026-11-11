@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from rb2.core.extension import EXTENSION_ID_RE
 from rb2.core.feature_flags import UnknownFeatureFlag
+from rb2.core.theme import console_theme_payload, split_theme_name, themes_of
 
 from .launcher import launcher_only
 
@@ -80,19 +81,20 @@ def feature_flags_router() -> APIRouter:
     return router
 
 
-def feature_config_router(*, withhold_conversations: bool = False) -> APIRouter:
+def feature_config_router(*, withhold_conversations: bool = False, console_theme: str | None = None) -> APIRouter:
     """The launcher's read of the feature config, launcher-only (ADR 0173).
 
     ``console.conversations`` says whether this host serves the console conversation content —
     ``"served"``, or ``"withheld"`` once the application called ``withhold_conversations()``
-    (ADR 0231)."""
+    (ADR 0231). ``theme`` is the look the console wears for this project (ADR 0272): present only
+    when ``console_theme`` names a theme the server resolved (an added theme not switched off)."""
     router = APIRouter(tags=["console"])
     console = {"conversations": "withheld" if withhold_conversations else "served"}
 
     @router.get("/api/console/feature-config", dependencies=[Depends(launcher_only(SCOPE_FEATURES_READ))])
     async def feature_config(request: Request) -> dict:
         runtime = request.app.state.runtime
-        return {
+        payload: dict = {
             "features": await runtime.current_feature_config(),
             "console": console,
             "permissions": [
@@ -107,5 +109,11 @@ def feature_config_router(*, withhold_conversations: bool = False) -> APIRouter:
                 for permission in extension.console_permissions
             ],
         }
+        if console_theme is not None:
+            base, scheme = split_theme_name(console_theme)
+            theme = themes_of(runtime.extensions).get(base)
+            if theme is not None:
+                payload["theme"] = console_theme_payload(base, theme, scheme)
+        return payload
 
     return router

@@ -5,7 +5,7 @@
 //! consent page — inside its own webview where it has one, so the sidebar shares the session, else
 //! in the default browser — and catches the code on `127.0.0.1`. The token it asks for names the
 //! project's `/api` as its resource (RFC 8707): the desktop channel's routes, the person's pet and
-//! voice, and nothing outside `/api` (ADR 0268).
+//! voice, and nothing outside `/api` (ADR 0273).
 //!
 //! What the sign-in leaves is a [`Credentials`] file next to `config.toml`, readable only by the
 //! person: the client registration, the access token and the refresh token. A refresh token is
