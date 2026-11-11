@@ -674,76 +674,87 @@
     });
   }
 
-  /* The split: one module around agent.py at a time, wired to it, described in the card. */
-  function split(root) {
-    var tiles = Array.prototype.slice.call(root.querySelectorAll(".pb-tile"));
-    var grid = root.querySelector(".pb-grid"), agent = root.querySelector(".pb-agent");
-    var path = root.querySelector(".pb-wire path"), card = root.querySelector(".pb-card");
-    var n = card.querySelector(".pb-n"), src = card.querySelector(".pb-src"), t = card.querySelector(".pb-t");
-    var d = card.querySelector(".pb-d"), more = card.querySelector(".pb-more");
-    var DUR = 3400, idx = 0, timer = null, hold = false, visible = false, started = false;
-    function wire() {
-      var tile = tiles[idx];
-      if (!tile) return;
-      var g = grid.getBoundingClientRect(), a = agent.getBoundingClientRect(), b = tile.getBoundingClientRect();
-      var ax = a.left + a.width / 2 - g.left, ay = a.top + a.height / 2 - g.top;
-      var bx = b.left + b.width / 2 - g.left, by = b.top + b.height / 2 - g.top;
-      var mx = (ax + bx) / 2;
-      path.setAttribute("d", "M" + ax + " " + ay + " C" + mx + " " + ay + " " + mx + " " + by + " " + bx + " " + by);
-    }
+  /* One agent in, every screen out: the gateway's ring of extensions turns one step at a time, the
+     card under it says what that one gives you, and wires fan out from the gateway to every channel. */
+  function arch(root) {
+    var orbit = root.querySelector("[data-orbit]"), chips = [].slice.call(orbit.querySelectorAll(".ochip"));
+    var get = root.querySelector(".get"), gb = get.querySelector("b"), gs = get.querySelector("span");
+    var fan = root.querySelector(".afan"), svg = fan.querySelector("svg");
+    var cards = [].slice.call(root.querySelectorAll(".ch"));
+    var NS = "http://www.w3.org/2000/svg", STEP = 360 / chips.length, DUR = 2800;
+    var idx = 0, rot = 0, timer = null, hold = false, visible = false;
+
+    function size() { orbit.style.setProperty("--rr", (orbit.clientWidth * 0.4) + "px"); }
     function show(i, auto) {
-      idx = i;
-      if (i === 0) tiles.forEach(function (x) { x.classList.remove("done"); });
-      tiles.forEach(function (x, j) {
-        x.classList.toggle("on", j === i);
-        x.setAttribute("aria-pressed", j === i ? "true" : "false");
-        if (j < i) x.classList.add("done");
-      });
-      var tile = tiles[i];
-      n.textContent = String(i + 1).padStart(2, "0") + " / " + tiles.length;
-      src.textContent = tile.getAttribute("data-src");
-      t.innerHTML = tile.querySelector("span").innerHTML;
-      d.textContent = tile.getAttribute("data-desc");
-      more.href = tile.getAttribute("data-href");
-      card.classList.remove("swap", "run");
-      agent.classList.remove("ping");
-      void card.offsetWidth;
-      if (!reduced) { card.classList.add("swap"); agent.classList.add("ping"); }
-      card.style.setProperty("--dur", DUR + "ms");
-      if (auto) card.classList.add("run");
-      wire();
+      // turn the shortest way so chip i sits at the top, under the spoke
+      var target = -i * STEP, d = ((target - rot) % 360 + 540) % 360 - 180;
+      rot += d; idx = i;
+      orbit.style.setProperty("--rot", rot + "deg");
+      chips.forEach(function (c, k) { c.classList.toggle("on", k === i); });
+      gb.textContent = chips[i].textContent;
+      gs.textContent = chips[i].getAttribute("data-desc");
+      get.href = chips[i].getAttribute("data-href");
+      get.classList.remove("swap", "run"); void get.offsetWidth;
+      if (!reduced) get.classList.add("swap");
+      if (auto) { get.style.setProperty("--dur", DUR + "ms"); get.classList.add("run"); }
     }
     function schedule() {
       clearTimeout(timer);
-      if (reduced || hold || !visible || document.hidden) { card.classList.remove("run"); return; }
-      card.classList.remove("run"); void card.offsetWidth; card.classList.add("run");
-      timer = setTimeout(function () { show((idx + 1) % tiles.length, true); schedule(); }, DUR);
+      get.classList.remove("run");
+      if (reduced || hold || !visible || document.hidden) return;
+      void get.offsetWidth; get.style.setProperty("--dur", DUR + "ms"); get.classList.add("run");
+      timer = setTimeout(function () { show((idx + 1) % chips.length, true); schedule(); }, DUR);
     }
-    tiles.forEach(function (tile, i) {
-      tile.addEventListener("mouseenter", function () { show(i, false); });
-      tile.addEventListener("focus", function () { show(i, false); });
-      tile.addEventListener("click", function () { show(i, false); });
+    function wire() {
+      // vertical: from the gateway's bottom centre down to the top of each channel column
+      svg.replaceChildren();
+      if (getComputedStyle(svg).display === "none") return;
+      var fr = fan.getBoundingClientRect(), w = fr.width, h = fr.height, x0 = w / 2;
+      svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+      var xs = [];
+      cards.forEach(function (c) {
+        var cr = c.getBoundingClientRect(), x = Math.round(cr.left + cr.width / 2 - fr.left);
+        if (xs.indexOf(x) === -1) xs.push(x);
+      });
+      xs.forEach(function (x1, k) {
+        var p = document.createElementNS(NS, "path");
+        p.setAttribute("d", "M" + x0 + " 0 C" + x0 + " " + (h * 0.6) + " " + x1 + " " + (h * 0.4) + " " + x1 + " " + h);
+        p.id = "fan-" + k;
+        svg.appendChild(p);
+        if (reduced) return;
+        var dot = document.createElementNS(NS, "circle"), m = document.createElementNS(NS, "animateMotion"), mp = document.createElementNS(NS, "mpath");
+        dot.setAttribute("r", "3");
+        m.setAttribute("dur", "1.8s"); m.setAttribute("repeatCount", "indefinite"); m.setAttribute("begin", (k * 0.6) + "s");
+        mp.setAttribute("href", "#fan-" + k);
+        m.appendChild(mp); dot.appendChild(m); svg.appendChild(dot);
+      });
+    }
+    chips.forEach(function (c, i) {
+      c.addEventListener("mouseenter", function () { show(i, false); });
+      c.addEventListener("focus", function () { show(i, false); });
+      c.addEventListener("click", function () { show(i, false); });
     });
-    grid.addEventListener("mouseenter", function () { hold = true; schedule(); });
-    grid.addEventListener("mouseleave", function () { hold = false; schedule(); });
-    grid.addEventListener("focusin", function () { hold = true; schedule(); });
-    grid.addEventListener("focusout", function () { hold = false; schedule(); });
-    window.addEventListener("resize", wire);
+    [orbit, get].forEach(function (el) {
+      el.addEventListener("mouseenter", function () { hold = true; schedule(); });
+      el.addEventListener("mouseleave", function () { hold = false; schedule(); });
+    });
+    orbit.addEventListener("focusin", function () { hold = true; schedule(); });
+    orbit.addEventListener("focusout", function () { hold = false; schedule(); });
+    window.addEventListener("resize", function () { size(); wire(); });
     document.addEventListener("visibilitychange", schedule);
-    if (!reduced && "IntersectionObserver" in window) root.classList.add("armed");
-    show(0, false);
-    if (!("IntersectionObserver" in window)) { visible = true; schedule(); return; }
+    size(); show(0, false); wire();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(wire);
+    if (!("IntersectionObserver" in window)) { root.classList.add("in"); visible = true; schedule(); return; }
+    if (!reduced) root.classList.add("armed");
     new IntersectionObserver(function (en) {
       visible = en[0].isIntersecting;
-      if (visible && !started) {
-        started = true;
-        root.classList.add("in");
-        setTimeout(wire, 50);
-        setTimeout(function () { wire(); schedule(); }, 1500); // after the tiles have settled
-        return;
-      }
-      if (started) schedule();
-    }, { threshold: 0.3 }).observe(root);
+      if (visible) { root.classList.add("in"); wire(); }
+      schedule();
+    }, { threshold: 0.05 }).observe(root);
+    var sides = new IntersectionObserver(function (en) {
+      en.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("seen"); sides.unobserve(e.target); } });
+    }, { threshold: 0.2 });
+    root.querySelectorAll(".aside").forEach(function (a) { sides.observe(a); });
   }
 
   function init() {
@@ -758,7 +769,7 @@
     propSprites();
     document.querySelectorAll("[data-loop]").forEach(loopPet);
     document.querySelectorAll("[data-tour]").forEach(tour);
-    document.querySelectorAll("[data-split]").forEach(split);
+    document.querySelectorAll("[data-arch]").forEach(arch);
     document.querySelectorAll(".install .copy").forEach(function (b) {
       b.addEventListener("click", function () {
         var t = b.parentElement.querySelector("span");

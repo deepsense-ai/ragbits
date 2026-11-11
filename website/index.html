@@ -8,7 +8,7 @@
 <meta name="description" content="Ragbits v2 by deepsense.ai: serve agents from any SDK behind one chat, with every conversation recorded.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Caveat:wght@600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="assets/site.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
 <script src="assets/site.js" defer></script>
@@ -254,48 +254,136 @@
     </div>
   </section>
 
-  <section class="problem" aria-labelledby="problem-title" data-split>
+  <section class="section alt arch-sec" aria-labelledby="arch-title">
     <div class="wrap">
-      <div class="pb-eyebrow">The split</div>
-      <h2 id="problem-title">Your team builds the agent.<br><span class="pb-we">We bring the rest.</span></h2>
-      <div class="pb-body">
-        <div class="pb-side">
-          <div class="pb-who">
-            <div><span class="sw sw-you"></span><b>Your team</b><p>One SDK, one prompt, the tools only your domain has.</p></div>
-            <div><span class="sw sw-we"></span><b>Ragbits v2</b><p>Everything users expect around it. Installed, not built.</p></div>
+      <div class="section-head">
+        <span class="eyebrow">A turn, end to end</span>
+        <h2 id="arch-title">One agent in. Every screen out.</h2>
+        <p>Your team writes the agent. Ragbits wraps it, serves and records every turn, and fans it out to every channel. Your agent function never knows which screen it's talking to.</p>
+      </div>
+      <div class="arch" data-arch>
+        <div class="astep">
+          <div class="anode a-you">
+            <span class="fk">01 · your agent</span>
+            <h3>Any SDK</h3>
+            <ul class="sdks">
+            <li style="--c:#e92063"><span class="lg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m23.826 17.316-4.23-5.866-6.847-9.496c-.348-.48-1.151-.48-1.497 0l-6.845 9.494-4.233 5.868a.925.925 0 0 0 .46 1.417l11.078 3.626h.002a.92.92 0 0 0 .572 0h.002l11.077-3.626c.28-.092.5-.31.59-.592a.916.916 0 0 0-.13-.825h.002ZM12.001 4.07l4.44 6.158-4.152-1.36c-.032-.01-.066-.008-.098-.016a.8.8 0 0 0-.096-.016c-.032-.004-.062-.016-.094-.016s-.062.012-.094.016a.74.74 0 0 0-.096.016c-.032.006-.066.006-.096.016L7.59 10.221l-.026.008 4.44-6.158h-.002Zm-6.273 8.7 4.834-1.583.516-.168v9.19L2.41 17.372l3.317-4.6Zm7.197 7.437V11.02l5.35 1.752 3.316 4.598-8.666 2.838Z"/></svg></span><b>Pydantic AI</b></li>
+            <li style="--c:#f2f4f8"><span class="lg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg></span><b>OpenAI Agents</b></li>
+            <li style="--c:#d97757"><span class="lg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg></span><b>Claude Agent SDK</b></li>
+            <li style="--c:#7c9cff"><span class="lg mono">rb</span><b>Ragbits v1</b></li>
+            <li style="--c:#4ab9a8"><span class="lg mono">π</span><b>Pi</b></li>
+          </ul>
+            <span class="a-badge">your team</span>
           </div>
-          <div class="pb-card" aria-live="polite">
-            <div class="pb-k"><span class="pb-n">01 / 18</span><span class="pb-src">auth</span></div>
-            <h3 class="pb-t">Sign-in &amp; SSO</h3>
-            <p class="pb-d">Sign-in, sessions and the identity chain, with GitHub, Google and Slack sign-in providers.</p>
-            <a class="pb-more" href="extensions.html#auth">Read more →</a>
-            <span class="pb-bar"><i></i></span>
+          <div class="aside">
+            <span class="as-who you">your team</span>
+            <h3>You write the agent. Only the agent.</h3>
+            <p>One async function, written the way its SDK wants, yielding the SDK's own events. The prompt, the tools only your domain has, the model: that's the part worth your team's time.</p>
+<pre data-lang="python" data-file="agent.py"><code>@app.agent(name="helpdesk")
+async def helpdesk(user_input, agui_history, agent_history,
+                   user_context, settings):
+    async with agent.run_stream_events(
+        user_input, message_history=agent_history
+    ) as events:
+        async for event in events:
+            yield event</code></pre>
+            <ul class="as-tags"><li>your prompt</li><li>your tools</li><li>your model</li><li>your SDK</li></ul>
           </div>
         </div>
-        <div class="pb-grid">
-          <svg class="pb-wire" aria-hidden="true"><path d=""/></svg>
-          <button type="button" class="pb-tile" style="--i:0" data-i="0" data-src="auth" data-href="extensions.html#auth" data-desc="Sign-in, sessions and the identity chain, with GitHub, Google and Slack sign-in providers."><i aria-hidden="true"></i><span>Sign-in &amp; SSO</span></button>
-          <button type="button" class="pb-tile" style="--i:1" data-i="1" data-src="web channel" data-href="channels.html" data-desc="A brandable chat that renders AG-UI from any SDK: streaming text, tool calls, conversation starters."><i aria-hidden="true"></i><span>Chat UI</span></button>
-          <button type="button" class="pb-tile" style="--i:2" data-i="2" data-src="core" data-href="docs.html" data-desc="Every turn lands in the event log, so a conversation reopens exactly as the user saw it."><i aria-hidden="true"></i><span>History &amp; resume</span></button>
-          <button type="button" class="pb-tile" style="--i:3" data-i="3" data-src="shares" data-href="extensions.html#shares" data-desc="Share a conversation with people, the organisation or a link. The access policy comes with it."><i aria-hidden="true"></i><span>Sharing</span></button>
-          <button type="button" class="pb-tile" style="--i:4" data-i="4" data-src="feedback" data-href="extensions.html#feedback" data-desc="Thumbs and reasons on messages, delivered to the sinks you provide. Replay carries them."><i aria-hidden="true"></i><span>Feedback</span></button>
-          <button type="button" class="pb-tile" style="--i:5" data-i="5" data-src="bugreports" data-href="extensions.html#bugreports" data-desc="User-filed reports with a consented transcript excerpt, and a flood guard."><i aria-hidden="true"></i><span>Bug reports</span></button>
-          <button type="button" class="pb-tile" style="--i:6" data-i="6" data-src="core" data-href="docs.html" data-desc="Users attach files to a message. Your app sets the upload limits; the request gate enforces them."><i aria-hidden="true"></i><span>File uploads</span></button>
-          <div class="pb-agent"><b>agent.py</b><small>~120 lines</small><span>your team</span></div>
-          <button type="button" class="pb-tile" style="--i:7" data-i="7" data-src="connections" data-href="extensions.html#connections" data-desc="Per-user and per-tenant OAuth2 and API-key credentials, and the tools that use them."><i aria-hidden="true"></i><span>OAuth tools</span></button>
-          <button type="button" class="pb-tile" style="--i:8" data-i="8" data-src="analytics" data-href="extensions.html#analytics" data-desc="Label distributions, spend and activity across every conversation, in the console."><i aria-hidden="true"></i><span>Analytics</span></button>
-          <button type="button" class="pb-tile" style="--i:9" data-i="9" data-src="core · adapters" data-href="agents.html" data-desc="The adapter attributes token usage to the turn, so spend is known per turn, user and agent."><i aria-hidden="true"></i><span>Cost &amp; usage</span></button>
-          <button type="button" class="pb-tile" style="--i:10" data-i="10" data-src="core" data-href="docs.html" data-desc="Every store read is gated by principal and tenant. No caller-supplied id can widen a run&#x27;s access."><i aria-hidden="true"></i><span>Tenant isolation</span></button>
-          <button type="button" class="pb-tile" style="--i:11" data-i="11" data-src="core" data-href="docs.html" data-desc="Erase a conversation or a whole tenant: both histories, files, shares and every extension&#x27;s rows."><i aria-hidden="true"></i><span>Erasure</span></button>
-          <button type="button" class="pb-tile" style="--i:12" data-i="12" data-src="console" data-href="evaluation.html" data-desc="One operator surface for conversations, annotations, evaluations, simulations and workflows."><i aria-hidden="true"></i><span>Admin console</span></button>
-          <button type="button" class="pb-tile" style="--i:13" data-i="13" data-src="permissions" data-href="extensions.html#permissions" data-desc="Scopes, roles and grants, resolved for every request."><i aria-hidden="true"></i><span>Roles &amp; scopes</span></button>
-          <button type="button" class="pb-tile" style="--i:14" data-i="14" data-src="launcher" data-href="docs.html" data-desc="Revisions behind weighted canary buckets. A conversation stays on the revision it started on."><i aria-hidden="true"></i><span>Rollouts</span></button>
-          <button type="button" class="pb-tile" style="--i:15" data-i="15" data-src="simulations" data-href="extensions.html#simulations" data-desc="Simulated users with personas work through scenarios against a staging agent."><i aria-hidden="true"></i><span>Simulations</span></button>
-          <button type="button" class="pb-tile" style="--i:16" data-i="16" data-src="otel" data-href="extensions.html#otel" data-desc="An OpenTelemetry span per turn, for Langfuse or any OTLP backend."><i aria-hidden="true"></i><span>Tracing</span></button>
-          <button type="button" class="pb-tile" style="--i:17" data-i="17" data-src="web channel" data-href="channels.html" data-desc="Drop the chat into your product as an inline widget or a popup."><i aria-hidden="true"></i><span>Embed widget</span></button>
-          <span class="pb-note" aria-hidden="true">…we ship the other 80%</span>
+
+        <div class="fpipe" aria-hidden="true"><span class="lbl">SDK events</span><i></i><i></i><i></i></div>
+
+        <div class="astep">
+          <div class="anode a-wrap">
+            <span class="fk">02 · ragbits app</span>
+            <h3>Wrap it</h3>
+            <div class="wrapper">
+            <code class="w-top">app = rb2.create_app()</code>
+            <div class="w-agent"><span class="w-dec">@app.agent</span> your agent<small>adapter → AG-UI</small></div>
+            <code class="w-cfg">app.configure([</code>
+            <ul class="caps">
+              <li class="on" style="--d:0"><i></i>auth<small>sign-in</small></li>
+              <li class="on" style="--d:1"><i></i>memory<small>per user</small></li>
+              <li class="on" style="--d:2"><i></i>feedback<small>to Slack</small></li>
+              <li class="on" style="--d:3"><i></i>connections<small>OAuth tools</small></li>
+              <li style="--d:4"><i></i>disabled("search")<small>off</small></li>
+            </ul>
+            <code class="w-cfg">])</code>
+          </div>
+          </div>
+          <div class="aside">
+            <span class="as-who we">ragbits</span>
+            <h3>An adapter translates. One call configures.</h3>
+            <p>The adapter for your SDK turns its events into AG-UI, the one wire every screen speaks. Features are packages: <code>uv add</code> one, list it in <code>configure</code>, turn one off with <code>disabled()</code>.</p>
+            <ul class="fl"><li>SDK events → AG-UI, streamed</li><li>stores the agent's own memory</li><li>attributes token usage to the turn</li></ul>
+            <div class="as-stats"><div><b>5</b><span>SDK adapters</span></div><div><b>21</b><span>extensions</span></div><div><b>1</b><span>configure call</span></div></div>
+          </div>
+        </div>
+
+        <div class="fpipe" aria-hidden="true"><span class="lbl">AG-UI</span><i></i><i></i><i></i></div>
+
+        <div class="astep">
+          <div class="anode a-gw core">
+            <span class="fk">03 · gateway</span>
+            <h3>Serve &amp; record</h3>
+            <div class="orbit" data-orbit>
+            <svg class="o-track" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="80"/><line x1="100" y1="100" x2="100" y2="20"/></svg>
+            <div class="hub"><span class="cyl" aria-hidden="true"></span><b>gateway</b><small>runtime · rb2-db</small></div>
+            <button type="button" class="ochip" style="--k:0" data-href="evaluation.html" data-desc="One operator surface for conversations, annotations, evaluations, simulations and workflows.">Admin console</button>
+            <button type="button" class="ochip" style="--k:1" data-href="extensions.html#analytics" data-desc="Label distributions, spend and activity across every conversation.">Analytics</button>
+            <button type="button" class="ochip" style="--k:2" data-href="extensions.html#feedback" data-desc="Thumbs and reasons on every message, delivered to the sinks you provide.">Feedback</button>
+            <button type="button" class="ochip" style="--k:3" data-href="extensions.html#memory" data-desc="Facts the agent keeps about each user, encrypted at rest, across conversations.">Memory</button>
+            <button type="button" class="ochip" style="--k:4" data-href="evaluation.html" data-desc="Score recorded conversations with your own metrics, and run simulated users against staging.">Evaluations</button>
+            <button type="button" class="ochip" style="--k:5" data-href="extensions.html#shares" data-desc="Share a conversation with people, the organisation or a link, with its access policy.">Sharing</button>
+            <button type="button" class="ochip" style="--k:6" data-href="extensions.html#connections" data-desc="Per-user OAuth2 and API-key credentials, and the tools that use them.">OAuth tools</button>
+            <button type="button" class="ochip" style="--k:7" data-href="extensions.html#otel" data-desc="An OpenTelemetry span per turn, for Langfuse or any OTLP backend.">Tracing</button>
+          </div>
+            <a class="get" href="evaluation.html" aria-live="polite"><small>what you get</small><b>Admin console</b><span>One operator surface for conversations, annotations, evaluations, simulations and workflows.</span><i class="get-bar"></i></a>
+          </div>
+          <div class="aside">
+            <span class="as-who we">ragbits</span>
+            <h3>Every turn served, recorded and governed.</h3>
+            <p>The gateway runs the turn and writes it down. Everything around the agent reads that record: the console, analytics, evaluations, sharing. Hover a chip in the ring to see what it gives you.</p>
+            <ul class="fl"><li>event log: a conversation reopens exactly as the user saw it</li><li>agent memory, kept apart from what the user saw</li><li>usage, labels and tenant isolation on every read</li></ul>
+            <div class="as-db"><span class="cyl" aria-hidden="true"></span><div><b>rb2-db</b><small>one embedded redb file per server, created and migrated on first boot. No database to run.</small></div></div>
+          </div>
+        </div>
+
+        <div class="afan" aria-hidden="true"><svg></svg><span class="lbl">fan out</span></div>
+
+        <div class="astep">
+          <div class="anode a-out">
+            <span class="fk">04 · channels</span>
+            <h3>Every screen</h3>
+            <div class="chans">
+            <a class="ch" href="channels.html" style="--c:#7c9cff">
+              <span class="ch-h"><span class="ch-ic web" aria-hidden="true"></span>Web chat<small>rb2.web</small></span>
+              <span class="mini m-web" aria-hidden="true"><span class="mu">Where is my order?</span><span class="ma">It shipped on Tuesday<i></i><i></i><i></i></span></span>
+            </a>
+            <a class="ch" href="channels.html#slack" style="--c:#a58bff">
+              <span class="ch-h"><span class="ch-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"/></svg></span>Slack<small>rb2-slack</small></span>
+              <span class="mini m-slack" aria-hidden="true"><span class="sl-row"><b class="av a1"></b><span><em>Maya</em> @helpdesk where's #4182?</span></span><span class="sl-row th"><b class="av a2"></b><span><em>helpdesk</em> <s>APP</s> shipped Tuesday 📦</span></span></span>
+            </a>
+            <a class="ch" href="channels.html#embed-the-chat-in-your-product" style="--c:#4ab9a8">
+              <span class="ch-h"><span class="ch-ic emb" aria-hidden="true"></span>Embed widget<small>your product</small></span>
+              <span class="mini m-emb" aria-hidden="true"><span class="pg"><i></i><i></i><i></i></span><span class="pop"><i></i><i></i></span><span class="fab"></span></span>
+            </a>
+            <a class="ch ch-new" href="channels.html#write-a-channel">
+              <span class="ch-h"><span class="ch-ic plus" aria-hidden="true">+</span>Your channel<small>~30 lines</small></span>
+              <span class="new-body">Email, Teams, a phone line: one extension with a <code>channel</code> part, built on the same runtime.</span>
+            </a>
+          </div>
+          </div>
+          <div class="aside">
+            <span class="as-who we">ragbits</span>
+            <h3>The same turn, on every screen.</h3>
+            <p>Web chat, a Slack thread and the widget in your product all read the same record, so a conversation started in one is the same conversation everywhere. Sign-in follows the user across them.</p>
+            <ul class="fl"><li>brandable web chat with streaming, tool calls and starters</li><li>Slack threads with per-user sign-in</li><li>an inline or popup widget in your product</li></ul>
+            <a class="as-more" href="channels.html">See the channels →</a>
+          </div>
         </div>
       </div>
+      <div class="ticker" aria-hidden="true"><div class="tk-track"><span class="tk k-run">RUN_STARTED</span><span class="tk k-msg">TEXT_MESSAGE_START</span><span class="tk k-msg">TEXT_MESSAGE_CONTENT <i>“It shipped…”</i></span><span class="tk k-tool">TOOL_CALL_START <i>lookup_order</i></span><span class="tk k-tool">TOOL_CALL_ARGS <i>{"id": 4182}</i></span><span class="tk k-tool">TOOL_CALL_RESULT <i>shipped</i></span><span class="tk k-state">STATE_DELTA <i>memory</i></span><span class="tk k-msg">TEXT_MESSAGE_END</span><span class="tk k-run">RUN_FINISHED</span><span class="tk k-custom">CUSTOM <i>usage 1,596 tok</i></span><span class="tk k-run">RUN_STARTED</span><span class="tk k-msg">TEXT_MESSAGE_START</span><span class="tk k-msg">TEXT_MESSAGE_CONTENT <i>“It shipped…”</i></span><span class="tk k-tool">TOOL_CALL_START <i>lookup_order</i></span><span class="tk k-tool">TOOL_CALL_ARGS <i>{"id": 4182}</i></span><span class="tk k-tool">TOOL_CALL_RESULT <i>shipped</i></span><span class="tk k-state">STATE_DELTA <i>memory</i></span><span class="tk k-msg">TEXT_MESSAGE_END</span><span class="tk k-run">RUN_FINISHED</span><span class="tk k-custom">CUSTOM <i>usage 1,596 tok</i></span></div></div>
     </div>
   </section>
 
@@ -341,44 +429,7 @@ if __name__ == "__main__":
     </div>
   </section>
 
-  <section class="section alt flow-sec">
-    <div class="wrap">
-      <div class="section-head">
-        <span class="eyebrow">A turn, end to end</span>
-        <h2>From your SDK's events to every screen</h2>
-        <p>The adapter translates, the runtime records, and channels and extensions read the record. Your agent function never knows which screen it's talking to.</p>
-      </div>
-      <div class="flow">
-        <div class="fnode">
-          <span class="fk">01 · your agent</span>
-          <h3>Any SDK</h3>
-          <div class="sdk-stack"><span>Pydantic AI</span><span>OpenAI Agents</span><span>Claude Agent SDK</span><span>Ragbits v1</span><span>Pi</span></div>
-        </div>
-        <div class="fpipe" aria-hidden="true"><span class="lbl">SDK events</span><i></i><i></i><i></i></div>
-        <div class="fnode">
-          <span class="fk">02 · adapter</span>
-          <h3>Translate</h3>
-          <ul class="fl"><li>SDK events → AG-UI</li><li>stores the agent's memory</li><li>attributes token usage</li></ul>
-        </div>
-        <div class="fpipe" aria-hidden="true"><span class="lbl">AG-UI</span><i></i><i></i><i></i></div>
-        <div class="fnode core">
-          <span class="fk">03 · runtime</span>
-          <h3>Record the turn</h3>
-          <div class="db"><span class="cyl" aria-hidden="true"></span><div><b>rb2-db</b><small>one embedded redb file</small></div></div>
-          <ul class="fl"><li>event log</li><li>agent memory</li><li>usage &amp; labels</li></ul>
-        </div>
-        <div class="fpipe" aria-hidden="true"><span class="lbl">stream · read</span><i></i><i></i><i></i></div>
-        <div class="fnode">
-          <span class="fk">04 · everything else</span>
-          <h3>Read the record</h3>
-          <div class="outs"><span><b class="o1"></b>Web chat</span><span><b class="o2"></b>Slack</span><span><b class="o3"></b>Console</span><span><b class="o4"></b>Extensions</span></div>
-        </div>
-      </div>
-      <div class="ticker" aria-hidden="true"><div class="tk-track"><span class="tk k-run">RUN_STARTED</span><span class="tk k-msg">TEXT_MESSAGE_START</span><span class="tk k-msg">TEXT_MESSAGE_CONTENT <i>“It shipped…”</i></span><span class="tk k-tool">TOOL_CALL_START <i>lookup_order</i></span><span class="tk k-tool">TOOL_CALL_ARGS <i>{"id": 4182}</i></span><span class="tk k-tool">TOOL_CALL_RESULT <i>shipped</i></span><span class="tk k-state">STATE_DELTA <i>memory</i></span><span class="tk k-msg">TEXT_MESSAGE_END</span><span class="tk k-run">RUN_FINISHED</span><span class="tk k-custom">CUSTOM <i>usage 1,596 tok</i></span><span class="tk k-run">RUN_STARTED</span><span class="tk k-msg">TEXT_MESSAGE_START</span><span class="tk k-msg">TEXT_MESSAGE_CONTENT <i>“It shipped…”</i></span><span class="tk k-tool">TOOL_CALL_START <i>lookup_order</i></span><span class="tk k-tool">TOOL_CALL_ARGS <i>{"id": 4182}</i></span><span class="tk k-tool">TOOL_CALL_RESULT <i>shipped</i></span><span class="tk k-state">STATE_DELTA <i>memory</i></span><span class="tk k-msg">TEXT_MESSAGE_END</span><span class="tk k-run">RUN_FINISHED</span><span class="tk k-custom">CUSTOM <i>usage 1,596 tok</i></span></div></div>
-    </div>
-  </section>
-
-  <section class="section">
+  <section class="section alt">
     <div class="wrap split hist-split">
       <div>
         <div class="section-head">
@@ -419,7 +470,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
     </div>
   </section>
 
-  <section class="section alt">
+  <section class="section">
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Built-in surfaces</span>
@@ -497,7 +548,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
     </div>
   </section>
 
-  <section class="section">
+  <section class="section alt">
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Where to start</span>
@@ -515,7 +566,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
     </div>
   </section>
 
-  <section class="section alt">
+  <section class="section">
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Architecture</span>
@@ -533,7 +584,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
     </div>
   </section>
 
-  <section class="section">
+  <section class="section alt">
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Extensions</span>
