@@ -28,6 +28,7 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 from rb2.core.adapter import TurnContext
+from rb2.core.assignment import AgentAssignment, AgentRequest
 from rb2.core.capability import Capability, CapabilityProvider, ContextBlock, Placement, current_capabilities
 from rb2.core.console_permissions import ConsolePermission
 from rb2.core.extension import (
@@ -64,6 +65,8 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "WEB_CHANNEL_ID",
+    "AgentAssignment",
+    "AgentRequest",
     "Capability",
     "CapabilityProvider",
     "Console",

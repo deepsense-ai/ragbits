@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from rb2.ext.record import CONVERSATIONS
 
 from .model import CONTRACT, TERMINAL, Definition, Metric, Score
+from .online import OnlineScorer
 from .selection import readable, select, snapshot
 from .store import DEFINITIONS, MODULE, RESULTS, RUNS, finish, record_result
 
@@ -56,6 +57,10 @@ class EvaluationService:
         self.active = {}
         self.callbacks = set()
         self.wake = asyncio.Event()
+        self.online = OnlineScorer(self)
+
+    def version_of(self, metric_id):
+        return self.metrics[metric_id].version if metric_id in self.metrics else "1"
 
     async def write(self, body):
         return await self.db.awrite(body, MODULE.module_id)
@@ -68,6 +73,7 @@ class EvaluationService:
                 *[{"id": m.id, "title": m.title, "version": m.version} for m in self.metrics.values()],
             ],
             "limits": {"concurrency": self.concurrency, "max_queued": self.max_queued},
+            "online": {"pending": len(self.online.pending), "dropped": self.online.dropped},
         }
 
     def validate(self, definition):
@@ -186,9 +192,11 @@ class EvaluationService:
         await self.write(recover)
         self.accepting = True
         self.workers = [asyncio.create_task(self._worker()) for _ in range(self.concurrency)]
+        self.online.start()
 
     async def stop(self):
         self.accepting = False
+        await self.online.stop()
         for task in [*self.workers, *self.active.values(), *self.callbacks]:
             task.cancel()
         if self.workers:

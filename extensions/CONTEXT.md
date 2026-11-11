@@ -149,6 +149,12 @@ One structured piece of per-turn context a capability offers — a kind, a paylo
 its own rendering to text.
 _Avoid_: prompt fragment, system message, injection
 
+**Agent assignment**:
+The `Policy` slot that may pick which registered agent a new conversation is pinned to at first
+contact — one contributor, advisory, never on a continuation, and the one policy slot that follows
+its extension's feature flag (ADR 0268).
+_Avoid_: agent routing, agent override, re-pinning
+
 **Slot**:
 A key in `ctx.extras` that the core names and reads and any extension may fill — `settings`,
 the epilogue's annotation slot. A slot is not an extension id even when the spelling coincides.

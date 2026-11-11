@@ -35,6 +35,31 @@ async def helpfulness(conversation):
 app.use(evaluations(Metric("helpfulness", "Helpfulness", helpfulness, version="1")))
 ```
 
+A metric written once — a judge shared by several projects — can ship as a **metric provider**:
+a distribution that declares a zero-argument callable answering a `Metric` or a list of them.
+
+```toml
+[project.entry-points."rb2.evaluations.metrics"]
+helpfulness = "acme_judges:metrics"
+```
+
+`evaluations()` discovers every installed provider after the metrics it is handed; an id already
+registered wins (`providers=False` turns discovery off). A provider that fails to load is logged
+and left out.
+
+## Online evaluations
+
+A definition saved with `"online": true` also scores **live** conversations: after each turn, the
+conversation is offered to a background scorer (the turn never waits), which applies every online
+definition whose filters and `sample_percent` admit it and keeps the **latest** scores per
+conversation and definition. `max_conversations` is a queued run's cap and does not apply. At most
+1000 conversations wait; more are dropped and counted in `GET /api/console/evaluations` under
+`online`. Each judge call costs what it costs: use `sample_percent` to watch a share of traffic.
+
+Online scores appear on the Analytics page as the `evaluations.scores` dataset (score, check,
+metric, agent, user, conversation, time), and — with `rb2-experiments` — as `experiments.scores`,
+split by experiment variant. They are erased with their conversation.
+
 Metric exceptions produce explicit per-metric errors, never a zero score. A timed-out metric ends
 the run with an error; its concurrency slot remains occupied until the callback stops. Callbacks
 must cooperate with cancellation. The queue defaults to two workers and twenty waiting runs;

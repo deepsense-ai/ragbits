@@ -65,6 +65,20 @@ it('saves combined filters and a metric threshold', async () => {
   const body = calls.find(c => c.method === 'POST')!.body
   expect(body.filters).toMatchObject({sample_percent: 25, annotations: {topic: ['billing', 'refund']}, user_properties: {disabled: false, provider: 'google'}, tools: ['search', 'lookup']})
   expect(body.metrics[0].minimum).toBe(2)
+  expect(body.online).toBe(false)
+})
+
+it('marks online definitions and saves the live-scoring switch', async () => {
+  defs = [{...saved, online: true}]
+  render(<EvaluationsPage project="project" permissions={admin}/>)
+  expect(await screen.findByText('online')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', {name: 'Production quality'}))
+  const box = screen.getByLabelText('Score live conversations') as HTMLInputElement
+  expect(box.checked).toBe(true)
+  fireEvent.click(box)
+  fireEvent.click(screen.getByRole('button', {name: 'Save definition'}))
+  await waitFor(() => expect(calls.some(c => c.method === 'PUT')).toBe(true))
+  expect(calls.find(c => c.method === 'PUT')!.body.online).toBe(false)
 })
 
 it('queues a saved definition and cancels its run', async () => {

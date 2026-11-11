@@ -106,6 +106,13 @@ metrics, default panels and limits, and answered by its provider
 ([feature page](../docs.old/how-to/analytics/show_your_own_datasets.md)).
 _Avoid_: business table, custom table, report
 
+**Provided dataset**:
+A dataset another extension contributes, declared under `rb2.analytics.datasets` by that
+extension's own id: only ids in its own namespace (`experiments.assignments`), discovered after the
+application's, and served only while that extension is enabled (ADR 0270). The entry point is a
+*provider* in the integration-kind sense; each dataset still has its own dataset provider.
+_Avoid_: plugin dataset, extension dataset, dataset provider (that is the callable)
+
 **Dataset descriptor**:
 The serializable, versioned description of a dataset the console renders: data only, never the
 provider, and discovered only through a launcher-signed call.
@@ -161,3 +168,41 @@ _Avoid_: fact (the analytics read model's row), classifier (which selects annota
 One queued execution of an evaluation definition, keeping the definition it used, selection
 coverage, progress and per-conversation scores.
 _Avoid_: turn, simulation (which generates new conversation traffic)
+
+**Online evaluation**:
+An evaluation definition saved `online`: also applied to live conversations after each of their
+turns, off the turn's path, keeping the latest score per conversation and definition and showing
+them as the `evaluations.scores` dataset (ADR 0271).
+_Avoid_: live run, continuous run, monitor
+
+**Metric provider**:
+A distribution that contributes evaluation metrics — an LLM judge written once — under
+`rb2.evaluations.metrics`; an application's own metric with the same id wins (ADR 0271).
+_Avoid_: judge plugin, scorer, metric extension
+
+### Experiments
+
+**Experiment**:
+An operator's A/B test on one *base agent*: weighted *variants*, each a registered agent, and a
+*segment*; while `running`, an enrolled user's new conversations with the base agent go to their
+variant's agent (ADR 0269).
+_Avoid_: A/B test (prose only), flag, rollout (a feature flag's word)
+
+**Variant**:
+One arm of an experiment: an id, the registered agent it pins conversations to, and a weight.
+_Avoid_: arm, bucket, cohort, treatment/control (prose only)
+
+**Segment**:
+Who an experiment enrols: pinned members, listed users, roles and user properties, then a traffic
+share.
+_Avoid_: audience, cohort, targeting
+
+**Assignment** (an experiment's):
+The variant a user was drawn into, remembered per experiment so their later conversations land in
+the same one. About a person; not Identity's role assignment.
+_Avoid_: allocation, bucket, enrolment (that is whether they are in at all)
+
+**Exposure**:
+The record that an experiment pinned one conversation to a variant's agent; erased with the
+conversation.
+_Avoid_: impression, event, assignment (that is per user)

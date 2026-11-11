@@ -166,6 +166,7 @@ def build_router(
     native: bool = True,
     datasets: Sequence[Dataset] = (),
     layout_import: LayoutImport | None = None,
+    owners: dict[str, str] | None = None,
 ) -> APIRouter:
     """The analytics routes this configuration enables — and only those.
 
@@ -174,7 +175,7 @@ def build_router(
     exists whenever either does.
     """
     router = APIRouter()
-    router.include_router(dataset_router(datasets, layout_import))
+    router.include_router(dataset_router(datasets, layout_import, owners=owners))
 
     @router.post("/api/analytics/query", dependencies=[Depends(launcher_only("analytics-query"))])
     async def api_analytics_query(body: QueryRequest) -> dict:

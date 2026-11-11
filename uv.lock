@@ -32,6 +32,7 @@ members = [
     "rb2-db",
     "rb2-desktop",
     "rb2-evaluations",
+    "rb2-experiments",
     "rb2-feedback",
     "rb2-files",
     "rb2-mcp",
@@ -3708,6 +3709,7 @@ dependencies = [
     { name = "rb2-db" },
     { name = "rb2-desktop" },
     { name = "rb2-evaluations" },
+    { name = "rb2-experiments" },
     { name = "rb2-feedback" },
     { name = "rb2-files" },
     { name = "rb2-mcp" },
@@ -3773,6 +3775,7 @@ requires-dist = [
     { name = "rb2-db", editable = "core/rb2-db" },
     { name = "rb2-desktop", editable = "channels/rb2-desktop" },
     { name = "rb2-evaluations", editable = "extensions/rb2-evaluations" },
+    { name = "rb2-experiments", editable = "extensions/rb2-experiments" },
     { name = "rb2-feedback", editable = "extensions/rb2-feedback" },
     { name = "rb2-files", editable = "extensions/rb2-files" },
     { name = "rb2-mcp", editable = "channels/rb2-mcp" },
@@ -4536,12 +4539,43 @@ dependencies = [
     { name = "rb2" },
 ]
 
+[package.optional-dependencies]
+analytics = [
+    { name = "rb2-analytics" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-analytics", marker = "extra == 'analytics'", editable = "extensions/rb2-analytics" },
 ]
+provides-extras = ["analytics"]
+
+[[package]]
+name = "rb2-experiments"
+version = "0.1.0"
+source = { editable = "extensions/rb2-experiments" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "rb2" },
+]
+
+[package.optional-dependencies]
+analytics = [
+    { name = "rb2-analytics" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "pydantic", specifier = ">=2.7" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-analytics", marker = "extra == 'analytics'", editable = "extensions/rb2-analytics" },
+]
+provides-extras = ["analytics"]
 
 [[package]]
 name = "rb2-feedback"

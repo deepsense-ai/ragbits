@@ -75,6 +75,7 @@ from .artifacts import (
     reject_attachments,
     replayed_attachment_parts,
 )
+from .assignment import ASSIGNMENT_TIMEOUT, AgentAssignment, AgentRequest, resolve_agent_assignment
 from .capability import Capability, merge_capabilities, reset_turn_capabilities, set_turn_capabilities
 from .config import default_agent
 from .context import reset_turn_context, set_turn_context
@@ -595,6 +596,9 @@ class AgentRuntime:
         self._late_bills: set[asyncio.Task] = set()
         self._closing = False
         self._identity = identity if identity is not None else resolve_identity(self.extensions)
+        # The agent-assignment contributor (ADR 0268), resolved on first use like the scope source.
+        self._assignment: tuple[str, AgentAssignment] | None = None
+        self._assignment_resolved = False
         self._directory: UserDirectory | None = None
         if db is not None:
             self.open(db, adapters)
@@ -1422,6 +1426,55 @@ class AgentRuntime:
             # Shutdown began while this turn waited: starting it now would outlive the drain.
             raise RuntimeClosing
 
+    async def _assign_agent(
+        self,
+        principal: Principal,
+        conversation_id: str,
+        channel: str,
+        sdk: str,
+        adapter: AgentAdapter,
+        *,
+        explicit: bool,
+    ) -> tuple[str, AgentAdapter]:
+        """Ask the agent-assignment contributor (ADR 0268) which agent a new conversation gets.
+
+        Advisory: no contributor, a switched-off one, an unregistered answer, a failure or a late
+        answer all keep ``(sdk, adapter)``. Never raises but on cancellation."""
+        if not self._assignment_resolved:
+            self._assignment = resolve_agent_assignment(self.extensions)
+            self._assignment_resolved = True
+        if self._assignment is None:
+            return sdk, adapter
+        ext_id, assigner = self._assignment
+        try:
+            if ext_id in await self.switched_off():
+                return sdk, adapter
+            request = AgentRequest(
+                principal=principal,
+                tenant_id=principal.tenant_key,
+                conversation_id=conversation_id,
+                requested=sdk,
+                explicit=explicit,
+                agents=tuple(self.adapters),
+                channel_id=channel,
+            )
+            assigned = await asyncio.wait_for(assigner.assign(self.db, request), ASSIGNMENT_TIMEOUT)
+        except asyncio.TimeoutError:
+            logger.warning("agent assignment by %s timed out (conversation=%s)", ext_id, conversation_id)
+            return sdk, adapter
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("agent assignment by %s failed (conversation=%s)", ext_id, conversation_id)
+            return sdk, adapter
+        if assigned is None or assigned == sdk:
+            return sdk, adapter
+        chosen = self.adapters.get(assigned)
+        if chosen is None:
+            logger.warning("agent assignment by %s named unregistered agent %r — kept %r", ext_id, assigned, sdk)
+            return sdk, adapter
+        return assigned, chosen
+
     async def _produce_turn(
         self,
         principal: Principal,
@@ -1491,6 +1544,7 @@ class AgentRuntime:
             # across SDKs, so a later `forwardedProps.agent` cannot re-route an old conversation.
             forwarded = payload.forwarded_props if isinstance(payload.forwarded_props, dict) else {}
             requested = forwarded.get("agent") or default_agent()
+            bound = adapter is not None  # a channel handed its own adapter; nothing to assign
             sdk = row["sdk"] if row else str(requested)
             if sdk in self._reserved_sdks:
                 # Before any adapter is looked up (ADR 0185): a reserved sdk marks a conversation no
@@ -1509,6 +1563,12 @@ class AgentRuntime:
             if adapter is None:
                 await emit(RunErrorEvent(message=f"unknown agent adapter: {sdk}", code="unknown_agent"))
                 return
+            if row is None and not bound:
+                # First contact, and no channel bound the adapter itself: the one agent-assignment
+                # contributor may pin this conversation to another registered agent (ADR 0268).
+                sdk, adapter = await self._assign_agent(
+                    principal, conversation_id, channel, sdk, adapter, explicit=bool(forwarded.get("agent"))
+                )
             # This agent's agent space (ADR 0038): which hooks run, which capabilities merge,
             # in the order the agent declared. `sdk` is the adapters key — the registered name.
             # Narrowed once, here, by the feature flags (ADR 0166), so every phase of this turn —

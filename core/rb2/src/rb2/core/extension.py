@@ -15,7 +15,8 @@ consumes them — the three spaces of ADR 0020 as types:
 - :class:`Server` (core space) — ``routers``, ``lifespan`` (handed a :class:`ServerContext`; what it
   yields is the extension's state, ADR 0256), ``config``, ``configure``, ``conversation_reads``;
 - :class:`Console` (core space, launcher-facing) — console ``permissions`` and ``tools``;
-- :class:`Policy` (core space, one contributor per slot) — ``identity``, ``access``, ``scope_source``;
+- :class:`Policy` (core space, one contributor per slot) — ``identity``, ``access``, ``scope_source``,
+  ``agent_assignment``;
 - ``surfaces`` and ``channel`` (channel space).
 
 A channel is declared under ``rb2.channels`` instead (ADR 0259): available once installed, served
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
     from rb2.history.retention import DependentConversation, Erased
 
     from .access import AccessPolicy
+    from .assignment import AgentAssignment
     from .identity import IdentityContribution
     from .scopes import ScopeSource
 
@@ -249,6 +251,9 @@ class Policy:
     identity: Callable[[], IdentityContribution] | None = None
     access: Callable[[], AccessPolicy] | None = None
     scope_source: Callable[[], ScopeSource] | None = None
+    #: Which agent a new conversation is pinned to (ADR 0268). The one policy slot that follows its
+    #: extension's feature flag: switched off, the request's own choice stands.
+    agent_assignment: Callable[[], AgentAssignment] | None = None
 
 
 @runtime_checkable
@@ -483,6 +488,10 @@ class Extension:
     @property
     def scope_source(self) -> Callable[[], ScopeSource] | None:
         return self.policy.scope_source
+
+    @property
+    def agent_assignment(self) -> Callable[[], AgentAssignment] | None:
+        return self.policy.agent_assignment
 
     def __repr__(self) -> str:
         parts = [f"id={self.id!r}"]

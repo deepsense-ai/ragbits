@@ -64,6 +64,8 @@ class Definition(Model):
     name: str = Field(min_length=1, max_length=200)
     filters: Filters = Field(default_factory=Filters)
     metrics: list[MetricSpec] = Field(min_length=1, max_length=20)
+    #: Also score live conversations after each turn, for Analytics (ADR 0271).
+    online: bool = False
 
     @model_validator(mode="after")
     def check(self):

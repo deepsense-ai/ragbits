@@ -10,8 +10,8 @@ export const BASE = '/admin'
  * `/projects/{name}/...` paths from when it fronted several still resolve to the same page, so an
  * old bookmark keeps working; the name in it selects nothing.
  */
-export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'evaluations' | 'simulations' | 'pets' | 'tools' | 'subagents' | 'channels' | 'access-users' | 'access-service' | 'access-roles' | 'annotations' | 'plugins'
-export const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', evaluations: '/evaluations', simulations: '/simulations', pets: '/pets', tools: '/tools', subagents: '/subagents', channels: '/channels', 'access-users': '/access/users', 'access-service': '/access/service-accounts', 'access-roles': '/access/roles', annotations: '/annotations', plugins: '/plugins' }
+export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'evaluations' | 'experiments' | 'simulations' | 'pets' | 'tools' | 'subagents' | 'channels' | 'access-users' | 'access-service' | 'access-roles' | 'annotations' | 'plugins'
+export const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', evaluations: '/evaluations', experiments: '/experiments', simulations: '/simulations', pets: '/pets', tools: '/tools', subagents: '/subagents', channels: '/channels', 'access-users': '/access/users', 'access-service': '/access/service-accounts', 'access-roles': '/access/roles', annotations: '/annotations', plugins: '/plugins' }
 const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'access-users', users: 'access-users', access: 'access-users', roles: 'access-roles', scopes: 'access-roles' }
 
 /** The route a path names, legacy `/projects/{name}/...` paths included. */
@@ -47,6 +47,7 @@ export const ROUTE_EXTENSIONS: Partial<Record<Route, readonly string[]>> = {
     'vector-store': ['vector_store'],
     workflows: ['workflows'],
     evaluations: ['evaluations'],
+    experiments: ['experiments'],
     simulations: ['simulations'],
     pets: ['pets'],
     annotations: ['annotations'],

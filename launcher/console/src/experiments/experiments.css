@@ -1,0 +1,12 @@
+.experimentItem { padding: 12px 0; border-bottom: 1px solid var(--border, #d8dce3); }
+.experimentItem:last-of-type { border-bottom: 0; }
+.experimentHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.experimentsPage .pill.ok { background: var(--ok-bg); color: var(--ok); }
+.experimentsPage .pill.warn { background: var(--warn-bg); color: var(--warn); }
+.experimentVariants { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.experimentVariantRow { display: grid; grid-template-columns: 1fr 1.4fr 90px auto auto; gap: 0 12px; align-items: end; padding: 4px 12px 8px; }
+.experimentVariantRow > .evaluationHint, .experimentVariantRow > .btn { margin-bottom: 14px; }
+.experimentPair { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0 12px; align-items: end; }
+.experimentPair > .btn { margin-bottom: 14px; }
+.experimentsPage h4 { margin: 18px 0 4px; font-size: 13px; }
+@media (max-width: 700px) { .experimentVariantRow, .experimentPair { grid-template-columns: 1fr; } }

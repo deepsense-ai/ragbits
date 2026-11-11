@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canonicalPath, parsePath } from './routes'
+import { canonicalPath, parsePath, routeAvailable } from './routes'
 
 describe('the Access addresses', () => {
     it.each([
@@ -31,5 +31,18 @@ describe('the Access addresses', () => {
         expect(canonicalPath('/admin/analytics')).toBeNull()
         expect(canonicalPath('/admin/')).toBeNull()
         expect(parsePath('/admin/annotations').route).toBe('annotations')
+    })
+})
+
+describe('the Experiments page', () => {
+    it('has its own address', () => {
+        expect(parsePath('/admin/experiments').route).toBe('experiments')
+        expect(canonicalPath('/admin/experiments')).toBeNull()
+    })
+
+    it('is offered only when the experiments extension is on, or the project did not answer', () => {
+        expect(routeAvailable('experiments', new Set(['experiments']))).toBe(true)
+        expect(routeAvailable('experiments', new Set(['evaluations']))).toBe(false)
+        expect(routeAvailable('experiments', null)).toBe(true)
     })
 })

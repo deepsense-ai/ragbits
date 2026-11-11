@@ -11,7 +11,7 @@ export type Filters = {
   max_conversations: number
 }
 export type MetricCheck = {id: string; metric: string; minimum: number | null; maximum: number | null; text: string}
-export type Definition = {id?: string; name: string; filters: Filters; metrics: MetricCheck[]}
+export type Definition = {id?: string; name: string; filters: Filters; metrics: MetricCheck[]; online?: boolean}
 export type Metric = {id: string; title: string; version: string}
 export type Run = {
   id: string; definition_id: string; definition: Definition
@@ -25,6 +25,7 @@ export const newDefinition = (): Definition => ({
   name: '', filters: {annotations: {}, user_properties: {}, tools: [], user_id: null, agent_id: null,
     min_messages: 0, max_messages: null, sample_percent: 100, sample_seed: 'default', max_conversations: 100},
   metrics: [{id: 'messages', metric: 'message_count', minimum: null, maximum: null, text: ''}],
+  online: false,
 })
 export function evaluationsApi(project: string) {
   const base = `/api/agents/${encodeURIComponent(project)}/evaluations`
@@ -47,7 +48,7 @@ export function evaluationsApi(project: string) {
     catalogue: (signal?: AbortSignal) => request<{contract: string; metrics: Metric[]}>('', 'GET', undefined, signal),
     definitions: (signal?: AbortSignal) => request<Definition[]>('/definitions', 'GET', undefined, signal),
     save: (definition: Definition) => request<Definition>(`/definitions${definition.id ? '/' + idPath(definition.id) : ''}`, definition.id ? 'PUT' : 'POST',
-      {name: definition.name, filters: definition.filters, metrics: definition.metrics}),
+      {name: definition.name, filters: definition.filters, metrics: definition.metrics, online: definition.online ?? false}),
     runs: (signal?: AbortSignal) => request<Run[]>('/runs', 'GET', undefined, signal),
     run: (id: string, signal?: AbortSignal) => request<Run>(`/runs/${idPath(id)}`, 'GET', undefined, signal),
     start: (id: string) => request<Run>('/runs', 'POST', {definition_id: idPath(id)}),

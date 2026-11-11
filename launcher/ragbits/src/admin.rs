@@ -1290,6 +1290,8 @@ async fn relay_to_project(
             | Scope::ChannelsConversations
             | Scope::ChannelsMemoryRead
             | Scope::ChannelsMemoryManage
+            | Scope::ExperimentsRead
+            | Scope::ExperimentsManage
     ) {
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
@@ -6991,6 +6993,9 @@ pub struct EvaluationDefinitionBody {
     #[serde(default)]
     filters: EvaluationFilters,
     metrics: Vec<EvaluationMetric>,
+    /// Score live conversations after each turn, not only in queued runs.
+    #[serde(default)]
+    online: bool,
 }
 
 #[derive(Debug, Default, Deserialize, serde::Serialize)]
@@ -7195,6 +7200,186 @@ pub async fn evaluation_cancel(
         &format!("/api/console/evaluations/runs/{id}/cancel"),
         None,
         Scope::EvaluationsRun,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+// --- A/B experiments ----------------------------------------------------------------------------
+
+/// An experiment as the console writes it (`ragbits.experiments.v1`). Typed and closed, like an
+/// evaluation definition, so the relay forwards nothing the instance did not declare; the instance
+/// owns the finer rules (agents registered, weights summing above zero, one running per agent).
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    agent: String,
+    status: String,
+    variants: Vec<ExperimentVariant>,
+    #[serde(default)]
+    segment: ExperimentSegment,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ExperimentVariant {
+    id: String,
+    agent: String,
+    weight: u32,
+}
+
+#[derive(Debug, Default, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ExperimentSegment {
+    #[serde(default)]
+    users: Vec<String>,
+    #[serde(default)]
+    members: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    roles: Vec<String>,
+    #[serde(default)]
+    user_properties: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    traffic_percent: Option<f64>,
+}
+
+fn is_experiment_variant_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
+/// The shape checks the relay can make without the instance: bounds, enumerations and that no
+/// segment value is a nested structure.
+fn experiment_body_valid(body: &ExperimentBody) -> bool {
+    let name = body.name.chars().count();
+    let segment = &body.segment;
+    let mut ids = std::collections::BTreeSet::new();
+    !body.name.trim().is_empty()
+        && name <= 200
+        && body.description.chars().count() <= 2000
+        && !body.agent.trim().is_empty()
+        && matches!(body.status.as_str(), "draft" | "running" | "stopped")
+        && (2..=10).contains(&body.variants.len())
+        && body.variants.iter().all(|variant| {
+            is_experiment_variant_id(&variant.id)
+                && ids.insert(variant.id.as_str())
+                && !variant.agent.trim().is_empty()
+                && variant.weight <= 100
+        })
+        && body.variants.iter().any(|variant| variant.weight > 0)
+        && segment.users.len() <= 1000
+        && segment.members.len() <= 1000
+        && segment.members.values().all(|variant| ids.contains(variant.as_str()))
+        && segment.roles.len() <= 50
+        && segment.user_properties.len() <= 20
+        && segment.user_properties.values().all(|value| !value.is_array() && !value.is_object())
+        && segment.traffic_percent.is_none_or(|percent| (0.0..=100.0).contains(&percent))
+}
+
+fn experiment_relay_body(body: &ExperimentBody) -> Result<serde_json::Value, Box<Response>> {
+    if !experiment_body_valid(body) {
+        return Err(Box::new(simulation_refusal("Invalid experiment")));
+    }
+    serde_json::to_value(body)
+        .map_err(|_| Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))
+}
+
+/// The project's experiments and the agents a variant may name. Read scope.
+pub async fn experiments_list(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/experiments",
+        None,
+        Scope::ExperimentsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn experiment_create(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<ExperimentBody>,
+) -> Response {
+    let body = match experiment_relay_body(&body) {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        "/api/console/experiments",
+        Some(body),
+        Scope::ExperimentsManage,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn experiment_update(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Json(body): Json<ExperimentBody>,
+) -> Response {
+    if !is_simulation_run_id(&id) {
+        return simulation_refusal("Invalid experiment id");
+    }
+    let body = match experiment_relay_body(&body) {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &format!("/api/console/experiments/{id}"),
+        Some(body),
+        Scope::ExperimentsManage,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn experiment_delete(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+) -> Response {
+    if !is_simulation_run_id(&id) {
+        return simulation_refusal("Invalid experiment id");
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::DELETE,
+        &format!("/api/console/experiments/{id}"),
+        None,
+        Scope::ExperimentsManage,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+/// Per-variant users and conversations of one experiment. Read scope.
+pub async fn experiment_summary(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+) -> Response {
+    if !is_simulation_run_id(&id) {
+        return simulation_refusal("Invalid experiment id");
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &format!("/api/console/experiments/{id}/summary"),
+        None,
+        Scope::ExperimentsRead,
         SIMULATIONS_TIMEOUT,
     )
     .await

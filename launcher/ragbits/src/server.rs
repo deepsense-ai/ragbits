@@ -757,6 +757,24 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
                 .layer::<_, std::convert::Infallible>(need(perm::CONVERSATIONS_READ))
                 .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
+        // A project's A/B experiments (`ragbits.experiments.v1`): reads under `experiments.read`, every
+        // mutation under `experiments.manage`. No conversation content crosses these routes.
+        .route(
+            "/api/agents/{name}/experiments",
+            get(admin::experiments_list.layer(need(perm::EXPERIMENTS_READ)))
+                .post(admin::experiment_create.layer(need(perm::EXPERIMENTS_MANAGE)))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agents/{name}/experiments/{id}",
+            axum::routing::put(admin::experiment_update.layer(need(perm::EXPERIMENTS_MANAGE)))
+                .delete(admin::experiment_delete.layer(need(perm::EXPERIMENTS_MANAGE)))
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agents/{name}/experiments/{id}/summary",
+            get(admin::experiment_summary.layer(need(perm::EXPERIMENTS_READ))),
+        )
         // A project's simulations (`ragbits.simulations.v1`): five fixed relays, reads under
         // `simulations.read` and every mutation — starting and cancelling — under `simulations.run`.
         .route(

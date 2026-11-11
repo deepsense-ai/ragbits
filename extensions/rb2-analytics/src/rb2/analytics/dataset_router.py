@@ -35,7 +35,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
-from rb2.ext.http import database
+from rb2.ext.http import database, runtime
 
 from .access import require_launcher_read
 from .datasets import (
@@ -162,24 +162,54 @@ async def run_import(datasets: Sequence[Dataset], layout_import: LayoutImport, o
         return _error(502, "import_failed", "the layout import failed")
 
 
-def dataset_router(datasets: Sequence[Dataset], layout_import: LayoutImport | None = None) -> APIRouter:
+async def _enabled_owners(request: Request, owners: dict[str, str]) -> set[str] | None:
+    """The provider ids whose extension is enabled on this server right now, or ``None`` when every
+    dataset is the application's own and there is nothing to check (ADR 0270)."""
+    if not owners:
+        return None
+    try:
+        rt = runtime(request)
+    except HTTPException:
+        return set()
+    off = await rt.switched_off()
+    return {owner for owner in set(owners.values()) if owner in rt.extensions and owner not in off}
+
+
+def dataset_router(
+    datasets: Sequence[Dataset],
+    layout_import: LayoutImport | None = None,
+    *,
+    owners: dict[str, str] | None = None,
+) -> APIRouter:
     """The dataset operations. With no datasets configured the router is empty — no operation
-    exists to call, rather than one that answers an empty list."""
+    exists to call, rather than one that answers an empty list.
+
+    ``owners`` maps a provided dataset's id to the extension that provides it
+    (:mod:`.providers`); such a dataset is discovered and read only while that extension is enabled.
+    """
     router = APIRouter()
     if not datasets:
         return router
+    owners = dict(owners or {})
     by_id = {dataset.id: dataset for dataset in datasets}
-    discovery = discovery_payload(datasets, imports=layout_import is not None)
+
+    async def visible(request: Request) -> list[Dataset]:
+        enabled = await _enabled_owners(request, owners)
+        if enabled is None:
+            return list(datasets)
+        return [d for d in datasets if d.id not in owners or owners[d.id] in enabled]
 
     if layout_import is not None:
         # Registered before the `{dataset_id}` routes so the fixed path is never read as an id.
         @router.get("/api/analytics/datasets/imports", dependencies=[Depends(require_launcher_read)])
-        async def api_analytics_dataset_imports(operator: str | None = Query(None, max_length=512)) -> Any:
-            return await run_import(datasets, layout_import, operator)
+        async def api_analytics_dataset_imports(
+            request: Request, operator: str | None = Query(None, max_length=512)
+        ) -> Any:
+            return await run_import(await visible(request), layout_import, operator)
 
     @router.get("/api/analytics/datasets", dependencies=[Depends(require_launcher_read)])
-    async def api_analytics_datasets() -> dict[str, Any]:
-        return discovery
+    async def api_analytics_datasets(request: Request) -> dict[str, Any]:
+        return discovery_payload(await visible(request), imports=layout_import is not None)
 
     @router.post("/api/analytics/datasets/{dataset_id}/query", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_dataset_query(
@@ -189,7 +219,7 @@ def dataset_router(datasets: Sequence[Dataset], layout_import: LayoutImport | No
         operator: str | None = Query(None, max_length=512),
     ) -> Any:
         dataset = by_id.get(dataset_id)
-        if dataset is None:
+        if dataset is None or dataset not in await visible(request):
             return _error(404, "unknown_dataset", "unknown dataset")
         return await run_dataset(
             dataset,

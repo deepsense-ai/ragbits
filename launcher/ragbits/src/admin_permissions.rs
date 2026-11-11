@@ -36,6 +36,10 @@ pub const WORKFLOWS_RUN: &str = "admin:workflows:run";
 pub const EVALUATIONS_READ: &str = "admin:evaluations:read";
 pub const EVALUATIONS_MANAGE: &str = "admin:evaluations:manage";
 pub const EVALUATIONS_RUN: &str = "admin:evaluations:run";
+/// A/B experiments (`rb2-experiments`): read lists experiments and their per-variant summary;
+/// manage creates, edits, starts, stops and deletes one. Neither reads conversation content.
+pub const EXPERIMENTS_READ: &str = "admin:experiments:read";
+pub const EXPERIMENTS_MANAGE: &str = "admin:experiments:manage";
 pub const SIMULATIONS_READ: &str = "admin:simulations:read";
 pub const SIMULATIONS_RUN: &str = "admin:simulations:run";
 pub const PROJECTS_READ: &str = "admin:projects:read";
@@ -121,6 +125,18 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         group: "Evaluations",
         label: "Run production evaluations",
         help: "Queue and cancel evaluations of production conversations. Also requires conversation read access.",
+    },
+    PermissionInfo {
+        id: EXPERIMENTS_READ,
+        group: "Experiments",
+        label: "Read experiments",
+        help: "List A/B experiments, their segments and how many users and conversations each variant has.",
+    },
+    PermissionInfo {
+        id: EXPERIMENTS_MANAGE,
+        group: "Experiments",
+        label: "Configure experiments",
+        help: "Create, edit, start, stop and delete experiments that split new conversations across agents.",
     },
     PermissionInfo {
         id: VECTOR_STORE_READ,

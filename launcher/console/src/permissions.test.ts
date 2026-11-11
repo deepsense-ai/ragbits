@@ -11,6 +11,8 @@ import {
     byGroup,
     canGovern,
     effectivePermissions,
+    EXPERIMENTS_MANAGE,
+    EXPERIMENTS_READ,
     expiresIn,
     fromLocalInput,
     type Grant,
@@ -126,6 +128,17 @@ describe('simulation permissions', () => {
     it('are the launcher ids the Rust catalogue checks', () => {
         expect(SIMULATIONS_READ).toBe('admin:simulations:read')
         expect(SIMULATIONS_RUN).toBe('admin:simulations:run')
+    })
+})
+
+describe('experiment permissions', () => {
+    it('are the launcher ids the Rust catalogue checks, and read never implies manage', () => {
+        expect(EXPERIMENTS_READ).toBe('admin:experiments:read')
+        expect(EXPERIMENTS_MANAGE).toBe('admin:experiments:manage')
+        const reader = {allow: [{permission: EXPERIMENTS_READ}], deny: []}
+        expect(allows(reader, EXPERIMENTS_READ)).toBe(true)
+        expect(allows(reader, EXPERIMENTS_MANAGE)).toBe(false)
+        expect(allows({allow: [{permission: 'admin:experiments:*'}], deny: []}, EXPERIMENTS_MANAGE)).toBe(true)
     })
 })
 

@@ -12,16 +12,25 @@ MODULE = ModuleHandle(EXTENSION_ID)
 DEFINITIONS = MODULE.table("definitions", key=("id",), replicate=False)
 RUNS = MODULE.table("runs", key=("id",), replicate=False)
 RESULTS = MODULE.table("results", key=("tenant", "conversation_id", "run_id"), replicate=False)
+# Online definitions' latest scores (ADR 0271): `{definition, scores: [{metric_id, metric, value,
+# passed, error}], scored_at, metric_versions}`. Its key layout is read by other extensions'
+# analytics (`rb2-experiments`), so it is a contract: (tenant, conversation_id, definition_id).
+ONLINE = MODULE.table("online_scores", key=("tenant", "conversation_id", "definition_id"), replicate=False)
 # Operator definitions and jobs belong to this host; replaying them on replicas would execute work twice.
-SCHEMA = Schema(version=1, tables=[table.spec for table in (DEFINITIONS, RUNS, RESULTS) if table.spec is not None])
+SCHEMA = Schema(
+    version=1, tables=[table.spec for table in (DEFINITIONS, RUNS, RESULTS, ONLINE) if table.spec is not None]
+)
 
 
 def erase_conversation(txn, tenant, conversation_id):
-    return {RESULTS.name: txn.delete_prefix(RESULTS, tenant, conversation_id)}
+    return {
+        RESULTS.name: txn.delete_prefix(RESULTS, tenant, conversation_id),
+        ONLINE.name: txn.delete_prefix(ONLINE, tenant, conversation_id),
+    }
 
 
 def erase_tenant(txn, tenant):
-    return {RESULTS.name: txn.delete_prefix(RESULTS, tenant)}
+    return {RESULTS.name: txn.delete_prefix(RESULTS, tenant), ONLINE.name: txn.delete_prefix(ONLINE, tenant)}
 
 
 def finish(txn, run_id, status, finished_at, error=None):

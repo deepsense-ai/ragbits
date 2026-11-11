@@ -32,6 +32,7 @@ fixed launcher-only operations (:mod:`.dataset_router`).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 from rb2.ext import Console, ConsolePermission, Extension, Server
@@ -55,9 +56,12 @@ from .datasets import (
     validate_datasets,
 )
 from .facts import CURRENT_ROLES, ROLES, Fact, facts_for_conversation, labels_with_roles
+from .providers import DATASET_PROVIDER_GROUP, discover_dataset_providers, owners_of, provided_datasets
 from .pulse import pulse_payload
 from .scan import ScanResult, ScanStats, scan
 from .turns import SpendFact, SubagentFact, SubagentRunFact, TurnFact, subagent_run_facts, turn_facts
+
+logger = logging.getLogger("serve")
 
 #: What the frontend renders the panel from. Capability data only — ``/api/config`` is public and
 #: unauthenticated, so not a single number crosses it.
@@ -94,6 +98,7 @@ def analytics(
     datasets: Sequence[Dataset] = (),
     native: bool = True,
     layout_import: LayoutImport | None = None,
+    providers: bool = True,
 ) -> Extension:
     """The analytics feature, configured: ``app.use(analytics(datasets=[...]))``.
 
@@ -106,17 +111,29 @@ def analytics(
     ``layout_import`` lets an application that had its own dashboard offer that dashboard's saved
     panels to the console, mapped onto its datasets (:class:`ImportedPanel`). It reads, never
     writes, so the earlier store remains the backup.
+
+    ``providers`` adds the datasets other installed extensions declare under
+    ``rb2.analytics.datasets`` (:mod:`.providers`, ADR 0270) after the application's own; each is
+    served only while its extension is enabled. ``providers=False`` serves the application's alone.
     """
     from .router import AgentScope, build_router
 
     checked = validate_datasets(datasets)
     if layout_import is not None and (not checked or not callable(layout_import)):
         raise DatasetDefinitionError("layout_import must be a callable, and needs at least one dataset to import onto")
+    discovered = discover_dataset_providers() if providers else {}
+    own = {dataset.id for dataset in checked}
+    for owner, provided in list(discovered.items()):
+        if clash := own & {dataset.id for dataset in provided}:
+            logger.warning("analytics datasets provided by %s left out: %s already configured", owner, sorted(clash))
+            del discovered[owner]
+    owners = owners_of(discovered)
+    checked = (*checked, *(dataset for provided in discovered.values() for dataset in provided))
     scope = AgentScope()
     return Extension(
         "analytics",
         server=Server(
-            routers=[build_router(scope, native=native, datasets=checked, layout_import=layout_import)],
+            routers=[build_router(scope, native=native, datasets=checked, layout_import=layout_import, owners=owners)],
             config=lambda: _config(native=native, datasets=checked),
             configure=scope.adopt,
         ),
@@ -143,6 +160,7 @@ def extension() -> Extension:
 __all__ = [
     "CURRENT_ROLES",
     "DATASETS",
+    "DATASET_PROVIDER_GROUP",
     "Column",
     "Dataset",
     "DatasetAccessDenied",
@@ -173,6 +191,7 @@ __all__ = [
     "facts_for_conversation",
     "label_column",
     "labels_with_roles",
+    "provided_datasets",
     "pulse_payload",
     "scan",
     "subagent_run_facts",

@@ -96,6 +96,10 @@ pub enum Scope {
     EvaluationsRead,
     EvaluationsManage,
     EvaluationsRun,
+    /// A project's A/B experiments (`/api/console/experiments`): list them and read a summary, or
+    /// create, edit, start, stop and delete one. Two scopes, mirroring the two console permissions.
+    ExperimentsRead,
+    ExperimentsManage,
     SimulationsRead,
     SimulationsRun,
     /// A project's runtime feature flags (`/api/console/features`, ADR 0166): list the extensions
@@ -173,6 +177,8 @@ impl Scope {
             Self::EvaluationsRead => "evaluations-read",
             Self::EvaluationsManage => "evaluations-manage",
             Self::EvaluationsRun => "evaluations-run",
+            Self::ExperimentsRead => "experiments-read",
+            Self::ExperimentsManage => "experiments-manage",
             Self::SimulationsRead => "simulations-read",
             Self::SimulationsRun => "simulations-run",
             Self::FeaturesRead => "features-read",

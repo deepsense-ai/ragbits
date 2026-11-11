@@ -2299,7 +2299,7 @@ mod gate {
         let eval_only = settled_account(&state, "eval@corp", "eval-only");
         let content_only = settled_account(&state, "content@corp", "content-only");
         let base = "/api/agents/visible/evaluations";
-        let definition = r#"{"name":"Quality","filters":{"sample_percent":25},"metrics":[{"id":"count","metric":"message_count","minimum":2}]}"#;
+        let definition = r#"{"name":"Quality","filters":{"sample_percent":25},"metrics":[{"id":"count","metric":"message_count","minimum":2}],"online":true}"#;
         let start = r#"{"definition_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#;
         let routes = [
             ("GET", "", ""),
@@ -2368,6 +2368,110 @@ mod gate {
             )
             .await;
             assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[tokio::test]
+    async fn experiment_routes_split_read_and_manage_without_conversation_access() {
+        let state = state();
+        let admin = settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "exp-reader", crate::admin_permissions::EXPERIMENTS_READ);
+        scoped_role(&state, "exp-manager", crate::admin_permissions::EXPERIMENTS_MANAGE);
+        scoped_role(&state, "content-only", "admin:conversations:read");
+        let reader = settled_account(&state, "reader@corp", "exp-reader");
+        let manager = settled_account(&state, "manager@corp", "exp-manager");
+        let content_only = settled_account(&state, "content@corp", "content-only");
+        let base = "/api/agents/visible/experiments";
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let experiment = r#"{"name":"Tone","agent":"support","status":"draft","variants":[{"id":"control","agent":"support","weight":50},{"id":"warm","agent":"support_warm","weight":50}],"segment":{"users":["u1"],"members":{"u2":"warm"},"roles":["beta"],"user_properties":{"plan":"pro"},"traffic_percent":25}}"#;
+        let reads = [("GET", String::new(), ""), ("GET", format!("/{id}/summary"), "")];
+        let writes = [
+            ("POST", String::new(), experiment),
+            ("PUT", format!("/{id}"), experiment),
+            ("DELETE", format!("/{id}"), ""),
+        ];
+        // No project instance is running, so a request the gate lets through ends at 404.
+        for (session, read, write) in [
+            (&reader, StatusCode::NOT_FOUND, StatusCode::FORBIDDEN),
+            (&manager, StatusCode::FORBIDDEN, StatusCode::NOT_FOUND),
+            (&content_only, StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
+            (&admin, StatusCode::NOT_FOUND, StatusCode::NOT_FOUND),
+        ] {
+            let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
+            for ((method, suffix, body), expected) in reads
+                .iter()
+                .map(|route| (route, read))
+                .chain(writes.iter().map(|route| (route, write)))
+            {
+                let (status, _) = console_call(
+                    &state,
+                    method,
+                    &format!("{base}{suffix}"),
+                    &[("cookie", &cookie), ("content-type", "application/json")],
+                    [203, 0, 113, 9],
+                    body,
+                )
+                .await;
+                assert_eq!(status, expected, "{method} {suffix}");
+            }
+        }
+        let cookie = format!("{}={admin}", admin_accounts::SESSION_COOKIE);
+        let variants = r#"[{"id":"a","agent":"x","weight":1},{"id":"b","agent":"y","weight":1}]"#;
+        for (method, path, body) in [
+            ("PUT", "/../escape".to_string(), experiment.to_string()),
+            ("GET", "/ABC/summary".to_string(), String::new()),
+            ("DELETE", "/not-hex".to_string(), String::new()),
+            (
+                "POST",
+                String::new(),
+                format!(r#"{{"name":"x","agent":"x","status":"draft","variants":{variants},"api_key":"secret"}}"#),
+            ),
+            (
+                "POST",
+                String::new(),
+                format!(r#"{{"name":"x","agent":"x","status":"paused","variants":{variants}}}"#),
+            ),
+            (
+                "POST",
+                String::new(),
+                r#"{"name":"x","agent":"x","status":"draft","variants":[{"id":"a","agent":"x","weight":1}]}"#.to_string(),
+            ),
+            (
+                "POST",
+                String::new(),
+                r#"{"name":"x","agent":"x","status":"draft","variants":[{"id":"a","agent":"x","weight":1},{"id":"a","agent":"y","weight":1}]}"#.to_string(),
+            ),
+            (
+                "POST",
+                String::new(),
+                format!(r#"{{"name":"x","agent":"x","status":"draft","variants":{variants},"segment":{{"members":{{"u":"c"}}}}}}"#),
+            ),
+            (
+                "POST",
+                String::new(),
+                format!(r#"{{"name":"x","agent":"x","status":"draft","variants":{variants},"segment":{{"traffic_percent":101}}}}"#),
+            ),
+            (
+                "POST",
+                String::new(),
+                format!(r#"{{"name":"x","agent":"x","status":"draft","variants":{variants},"segment":{{"user_properties":{{"a":{{"b":1}}}}}}}}"#),
+            ),
+        ] {
+            let (status, _) = console_call(
+                &state,
+                method,
+                &format!("{base}{path}"),
+                &[("cookie", &cookie), ("content-type", "application/json")],
+                [203, 0, 113, 9],
+                &body,
+            )
+            .await;
+            // A path that cannot be an experiment id is either unrouted or refused, never relayed.
+            assert!(
+                matches!(status, StatusCode::UNPROCESSABLE_ENTITY | StatusCode::NOT_FOUND)
+                    && (status == StatusCode::UNPROCESSABLE_ENTITY || path.contains("..")),
+                "{method} {path} {body}: {status}"
+            );
         }
     }
 

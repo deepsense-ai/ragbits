@@ -28,6 +28,7 @@ const RolesPage = lazy(() => import('./roles/RolesPage').then(module => ({ defau
 const VectorStorePage = lazy(() => import('./vectorStore/VectorStorePage').then(module => ({ default: module.VectorStorePage })))
 const WorkflowsPage = lazy(() => import('./workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage })))
 const EvaluationsPage = lazy(() => import('./evaluations/EvaluationsPage').then(module => ({ default: module.EvaluationsPage })))
+const ExperimentsPage = lazy(() => import('./experiments/ExperimentsPage').then(module => ({ default: module.ExperimentsPage })))
 const SimulationsPage = lazy(() => import('./simulations/SimulationsPage').then(module => ({ default: module.SimulationsPage })))
 const PetsPage = lazy(() => import('./pets/PetsPage').then(module => ({ default: module.PetsPage })))
 const ToolsPage = lazy(() => import('./tools/ToolsPage').then(module => ({ default: module.ToolsPage })))
@@ -59,7 +60,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', evaluations:'Evaluations', simulations:'Simulations', pets:'Pets', tools:'Tools', subagents:'Sub-agents', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', evaluations:'Evaluations', experiments:'Experiments', simulations:'Simulations', pets:'Pets', tools:'Tools', subagents:'Sub-agents', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -220,6 +221,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         {cap:'Insights', items:[
             {route:'analytics',label:'Analytics',icon:'chart',show:true},
             {route:'evaluations',label:'Evaluations',icon:'chart',show:perm.allows(held, perm.EVALUATIONS_READ) && perm.allows(held, perm.CONVERSATIONS_READ)},
+            {route:'experiments',label:'Experiments',icon:'flow',show:perm.allows(held, perm.EXPERIMENTS_READ)},
             {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
         ]},
         {cap:'Configuration', items:[
@@ -255,6 +257,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         // Before the first read answers there is no project yet, not "no project".
         if (!project) return overview ? <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main> : null
         if (route==='evaluations') return <EvaluationsPage project={project} permissions={held}/>
+        if (route==='experiments') return <ExperimentsPage project={project} permissions={held}/>
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
         if (route==='pets') return <PetsPage key={project} project={project} permissions={held}/>
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>

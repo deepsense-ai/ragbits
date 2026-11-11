@@ -93,6 +93,7 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
         {definitions.length === 0 && <p>No evaluation definitions yet.</p>}
         {definitions.map(def => <div className="evaluationSaved" key={def.id}>
           <button className="btn" onClick={() => edit(def)}>{def.name}</button>
+          {def.online && <span className="pill ok" title="Scores live conversations after each turn">online</span>}
           {canRun && <button className="btn" disabled={busy} onClick={() => queue(def.id!)}>Queue run</button>}
         </div>)}
         {canManage && <button className="btn" onClick={() => edit(newDefinition())}>New evaluation</button>}
@@ -100,6 +101,8 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
       <section className="evaluationCard"><h2>{draft.id ? 'Evaluation definition' : 'New evaluation'}</h2>
         <form onSubmit={save}><fieldset disabled={!canManage || busy}>
           <label>Name<input required maxLength={200} value={draft.name} onChange={e => setDraft(d => ({...d, name: e.target.value}))}/></label>
+          <label className="evaluationCheck"><input type="checkbox" checked={draft.online ?? false} onChange={e => setDraft(d => ({...d, online: e.target.checked}))}/>Score live conversations</label>
+          <p className="evaluationHint">After each turn, conversations matching the filters are scored with these metrics and the scores appear in Analytics as the <code>evaluations.scores</code> dataset.</p>
           <h3>Conversation selection</h3><p className="evaluationHint">All filters must match. Leave a field empty to include every value.</p>
           <div className="evaluationFields">
             <label>Sample percentage<input type="number" min="0" max="100" step="any" required value={draft.filters.sample_percent} onChange={e => filter('sample_percent', Number(e.target.value))}/></label>

@@ -46,6 +46,13 @@ ROWS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _no_dataset_providers(monkeypatch):
+    """These pin the application's own datasets; installed providers are tested in
+    ``test_analytics_dataset_providers.py``."""
+    monkeypatch.setattr("rb2.analytics.discover_dataset_providers", lambda: {})
+
+
 def _columns() -> list[Column]:
     return [
         Column("order_id", "string", role="identifier"),

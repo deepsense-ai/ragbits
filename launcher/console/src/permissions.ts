@@ -225,3 +225,8 @@ export const PETS_MANAGE = "admin:pets:manage"
 export const EVALUATIONS_READ = "admin:evaluations:read"
 export const EVALUATIONS_MANAGE = "admin:evaluations:manage"
 export const EVALUATIONS_RUN = "admin:evaluations:run"
+
+// A/B experiments: read lists experiments and their per-variant summary; manage creates, edits,
+// starts, stops and deletes one. Neither reads conversation content.
+export const EXPERIMENTS_READ = "admin:experiments:read"
+export const EXPERIMENTS_MANAGE = "admin:experiments:manage"
