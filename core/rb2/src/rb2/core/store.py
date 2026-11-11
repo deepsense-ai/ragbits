@@ -280,6 +280,8 @@ class AguiStore(HistoryStore):
             "title": row.get("title"),
             "provider_session_id": row.get("provider_session_id"),
             "user_id": row.get("user_id"),
+            # The conversation it was started from (ADR 0261); may name one erased since.
+            "parent_conversation_id": row.get("parent_conversation_id"),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             # Content-free: when, and for whom, the last turn's commit failed unwatched (ADR 0164).
@@ -421,6 +423,7 @@ class AguiStore(HistoryStore):
             "channel": row.get("channel"),
             "status": row.get("status"),
             "title": row.get("title"),
+            "parent_conversation_id": row.get("parent_conversation_id"),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

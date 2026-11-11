@@ -75,6 +75,10 @@ export interface ConversationSummary {
     /** On the caller's OWN rows: whether the org link is open, which reaches everyone in the tenant
      *  who has the URL — a wider door than any count of people. */
     orgLink: boolean
+    /** The conversation this one was started from — its parent (ADR 0261) — or `null`. It may name a
+     *  conversation the listing does not carry (erased since, or in another list); the sidebar then
+     *  lists this one as if it had none. */
+    parentConversationId: string | null
 }
 
 /** A row action the sidebar can offer; each still needs the host to enable it (`onDeleted` etc.). */
@@ -251,6 +255,7 @@ interface ConversationRow {
     unseen?: boolean
     shared_with?: number
     org_link?: boolean
+    parent_conversation_id?: string | null
 }
 
 interface ConversationSectionRow {
@@ -318,6 +323,11 @@ function toSummary(row: ConversationRow): ConversationSummary {
         // Absent on a private conversation, and on a server without the shares extension.
         sharedWith: row.shared_with ?? 0,
         orgLink: row.org_link ?? false,
+        // Absent from a server that predates parents (ADR 0261): every row is top-level there.
+        parentConversationId:
+            typeof row.parent_conversation_id === 'string' && row.parent_conversation_id !== ''
+                ? row.parent_conversation_id
+                : null,
     }
 }
 

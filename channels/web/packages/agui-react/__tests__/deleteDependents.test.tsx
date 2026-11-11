@@ -26,6 +26,7 @@ function row(id: string, title = id): ConversationSummary {
         unseen: false,
         sharedWith: 0,
         orgLink: false,
+        parentConversationId: null,
     }
 }
 

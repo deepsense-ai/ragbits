@@ -1,5 +1,5 @@
 import { ChatStore, HistoryApiError, type HistoryClient, type LogEntry } from '@ragbits/agui'
-import { eventPluginsOf, type ChatPlugin, type OpenedConversation } from './plugins'
+import { eventPluginsOf, type ChatPlugin, type NewConversationOptions, type OpenedConversation } from './plugins'
 import {
     firstMessageTitle,
     LocalTranscripts,
@@ -178,10 +178,17 @@ export class ConversationController implements KeptTitleSource {
         this.newConversation()
     }
 
-    newConversation = (): void => {
+    /**
+     * Leave for a fresh conversation. With `parentConversationId` the fresh one is started from that
+     * conversation (ADR 0261): every run of its store forwards the id, and the server keeps it on
+     * the turn that creates the conversation and ignores it after. Checked at runtime as well as by
+     * type, because a button's `onClick` hands its event to whatever it is given.
+     */
+    newConversation = (options?: NewConversationOptions): void => {
         if (this.disposed) return
         this.cancelPending()
-        this.replace(this.makeStore(), null)
+        const parent = options?.parentConversationId
+        this.replace(this.makeStore(typeof parent === 'string' && parent !== '' ? parent : null), null)
     }
 
     open = async (id: string): Promise<boolean> =>
@@ -250,11 +257,15 @@ export class ConversationController implements KeptTitleSource {
         this.config.transcripts?.close()
     }
 
-    private makeStore(): ChatStore {
+    private makeStore(parentConversationId: string | null = null): ChatStore {
+        const base = this.config.getForwardedProps
         const store = new ChatStore({
             url: this.config.url,
             headers: this.config.headers,
-            getForwardedProps: this.config.getForwardedProps,
+            getForwardedProps:
+                parentConversationId === null
+                    ? base
+                    : (run) => ({ ...(base?.(run) ?? {}), parent_conversation_id: parentConversationId }),
             plugins: eventPluginsOf(this.plugins),
             // A late 401 from a replaced store cannot expire its successor.
             onAuthError: () => {

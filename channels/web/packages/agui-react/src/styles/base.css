@@ -3071,6 +3071,46 @@ summary.agui-tools-call-head {
     min-width: 0;
     flex: 1;
 }
+/* A child conversation (ADR 0261) sits directly under its parent, indented by its depth — which the
+   component caps, so a long chain of deep dives cannot push titles out of a narrow rail. */
+.agui-sidebar-row[data-depth] {
+    padding-left: calc(var(--agui-sidebar-depth, 0) * 0.75rem);
+}
+/* A parent's fold: a small disclosure chevron ahead of its title. Rows without one in a list that
+   nests keep an empty slot of the same width, so every title starts in one column. */
+.agui-sidebar-thread-toggle,
+.agui-sidebar-thread-spacer {
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+}
+.agui-sidebar-thread-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: var(--agui-radius);
+    background: none;
+    padding: 0;
+    color: var(--agui-ink-faint);
+    cursor: pointer;
+}
+.agui-sidebar-thread-toggle .agui-icon {
+    font-size: 0.75rem;
+}
+.agui-sidebar-thread-toggle:hover {
+    color: var(--agui-ink);
+    background: color-mix(in srgb, var(--agui-line) 45%, transparent);
+}
+.agui-sidebar-thread-toggle:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 1px;
+}
+/* Held open by the open conversation nested under it: still a chevron, no longer a control. */
+.agui-sidebar-thread-toggle[aria-disabled='true'] {
+    cursor: default;
+    opacity: 0.5;
+}
 .agui-sidebar-item-input {
     min-width: 0;
     flex: 1;

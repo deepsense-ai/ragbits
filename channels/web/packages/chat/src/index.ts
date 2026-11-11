@@ -16,6 +16,7 @@ export {
     type SlashCommand,
     type OpenedConversation,
     type OpenConversationOptions,
+    type NewConversationOptions,
 } from './plugins'
 export * from './extension'
 export { useChatPluginContext } from './pluginContext'

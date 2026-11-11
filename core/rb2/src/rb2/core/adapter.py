@@ -59,6 +59,12 @@ class TurnContext:
     # Who spoke this turn when that is not ``principal`` — the person behind a location's message
     # (ADR 0197). Recorded and handed to the agent; never consulted for access.
     speaker: Speaker | None = None
+    # The conversation this turn's conversation was started from — its parent (ADR 0261), or
+    # ``None``. On the turn that creates the conversation it is the parent the client named in
+    # ``forwardedProps.parent_conversation_id``, once core accepted it (a live conversation of the
+    # same tenant and owner); on every later turn the one stored with the conversation, while that
+    # parent is still live. Read-only for extensions: core sets it before any hook runs.
+    parent_conversation_id: str | None = None
     # the tenant's blob store — where an adapter persists artifact bytes a tool produced this turn
     # (see ``rb2.core.artifacts.drain_artifacts``); the app wires it before streaming.
     blob_store: Any | None = None

@@ -19,7 +19,7 @@ CONTRACTS = {
     "memory": StorageContract("tenant/user corpus with conversation provenance", True, True),
     "onboarding": StorageContract("tenant/user tour milestone; release notes are files, not rows", False, True),
     "pets": StorageContract("tenant/user pet collections and per-conversation turn progress", True, True),
-    "planner": StorageContract("tenant/user plans, each homed in a conversation and bound to others", True, True),
+    "breakdown": StorageContract("tenant/user breakdowns, homed in a conversation and bound to deep dives", True, True),
     "permissions": StorageContract("tenant scope catalogue and assignments", False, True),
     "ragbits_chat": StorageContract("conversation adapter state", True, True),
     "settings": StorageContract("tenant/user settings", False, True),

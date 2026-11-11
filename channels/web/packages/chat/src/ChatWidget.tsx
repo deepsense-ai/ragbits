@@ -67,6 +67,7 @@ import {
     SHARE_CONVERSATION_REQUEST,
     type ChatPlugin,
     type FeedbackContribution,
+    type NewConversationOptions,
     type OpenedConversation,
     type OpenConversationOptions,
     type SelectionContribution,
@@ -729,7 +730,7 @@ function Chat({
     conversationId?: string | null
     onConversationChange?: (id: string | null) => void
     conversationHref?: (id: string) => string
-    onNewConversation: () => void
+    onNewConversation: (options?: NewConversationOptions) => void
     onResetSession: () => void
     /** The sign-in gate's verified user (null once nobody is admitted), for local transcripts. */
     onIdentity: (userId: string | null) => void
@@ -1417,7 +1418,7 @@ function Chat({
                     </div>
                     <button
                         type="button"
-                        onClick={onNewConversation}
+                        onClick={() => onNewConversation()}
                         aria-label="New chat"
                         title="New conversation"
                         className="agui-button agui-rail-new"
@@ -1526,7 +1527,7 @@ function Chat({
                                 refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}:${listNonce}`}
                                 busyIds={liveConversationIds}
                                 onOpen={onOpenConversation}
-                                onNew={onNewConversation}
+                                onNew={() => onNewConversation()}
                                 onDeleted={handleDeleted}
                                 onRenamed={noopOnRenamed}
                                 onShare={onShare}

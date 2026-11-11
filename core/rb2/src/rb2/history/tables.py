@@ -22,12 +22,24 @@ from rb2.db import KeyColumn, ModuleHandle, Schema
 
 CORE = ModuleHandle("core")
 
-# -> {sdk, user_id, agent_id, status, title, provider_session_id, metadata, created_at, updated_at}
+# -> {sdk, user_id, agent_id, status, title, provider_session_id, metadata, created_at, updated_at,
+#     parent_conversation_id}
+# ``parent_conversation_id`` is the conversation this one was started from (ADR 0261): set once, on
+# the insert, and absent on rows written before the field existed — readers use ``row.get``.
 CONVERSATIONS = CORE.table("conversations", key=("tenant", "conversation_id"))
 # (index) -> {} — the list_conversations ordering. Maintained ONLY by HistoryStore._touch_row.
 CONVERSATIONS_BY_UPDATED = CORE.table(
     "conversations_by_updated",
     key=("tenant", KeyColumn("updated_at_us", "int"), "conversation_id"),
+    replicate=False,
+)
+# (index) -> {} — a parent conversation's children (ADR 0261), what core offers as the parent's
+# dependents on erase. Written ONLY by HistoryStore._ensure_conversation_in, on the insert that names
+# a parent; an erased child's entry goes with it (retention._erase_one_in). A parent's erase leaves
+# its children's entries: they name a gravestone, which nothing resolves.
+CONVERSATIONS_BY_PARENT = CORE.table(
+    "conversations_by_parent",
+    key=("tenant", "parent_conversation_id", "conversation_id"),
     replicate=False,
 )
 
@@ -122,6 +134,7 @@ REPLICATION_OUTBOX = CORE.table("replication_outbox", key=(KeyColumn("id", "int"
 _ALL = [
     CONVERSATIONS,
     CONVERSATIONS_BY_UPDATED,
+    CONVERSATIONS_BY_PARENT,
     AGUI_EVENTS,
     MESSAGES,
     MESSAGES_BY_NATIVE_ID,

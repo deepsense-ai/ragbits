@@ -24,7 +24,7 @@ dependencies = [
     "rb2-shares",
     "rb2-settings",
     "rb2-pets",
-    "rb2-planner",
+    "rb2-breakdown",
     "rb2-onboarding",
     "rb2-skills",
     "rb2-bugreports",
@@ -79,7 +79,7 @@ rb2-feedback = { workspace = true }
 rb2-shares = { workspace = true }
 rb2-settings = { workspace = true }
 rb2-pets = { workspace = true }
-rb2-planner = { workspace = true }
+rb2-breakdown = { workspace = true }
 rb2-onboarding = { workspace = true }
 rb2-skills = { workspace = true }
 rb2-bugreports = { workspace = true }
@@ -158,6 +158,7 @@ root_packages = [
     "rb2.adapters.pi",
     "rb2.analytics",
     "rb2.annotations",
+    "rb2.breakdown",
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",
@@ -166,7 +167,6 @@ root_packages = [
     "rb2.otel",
     "rb2.permissions",
     "rb2.pets",
-    "rb2.planner",
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
@@ -232,6 +232,7 @@ forbidden_modules = [
     "rb2.adapters.pi",
     "rb2.analytics",
     "rb2.annotations",
+    "rb2.breakdown",
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",
@@ -240,7 +241,6 @@ forbidden_modules = [
     "rb2.otel",
     "rb2.permissions",
     "rb2.pets",
-    "rb2.planner",
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
@@ -275,6 +275,7 @@ forbidden_modules = [
     "rb2.auth_slack",
     "rb2.analytics",
     "rb2.annotations",
+    "rb2.breakdown",
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",
@@ -283,7 +284,6 @@ forbidden_modules = [
     "rb2.otel",
     "rb2.permissions",
     "rb2.pets",
-    "rb2.planner",
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
@@ -329,6 +329,7 @@ source_modules = [
     "rb2.adapters.pi",
     "rb2.analytics",
     "rb2.annotations",
+    "rb2.breakdown",
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",
@@ -337,7 +338,6 @@ source_modules = [
     "rb2.otel",
     "rb2.permissions",
     "rb2.pets",
-    "rb2.planner",
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",

@@ -74,6 +74,15 @@ export interface OpenConversationOptions {
     messageId?: string
 }
 
+/** How {@link ChatPluginUiContext.newConversation} starts the fresh conversation (ADR 0261). */
+export interface NewConversationOptions {
+    /** The conversation the new one is started from — its parent. The fresh conversation's runs
+     *  send it to the server (`forwardedProps.parent_conversation_id`), which keeps it when the
+     *  conversation is created only if it is the writer's own live conversation, and the sidebar
+     *  then lists the new one under it. */
+    parentConversationId?: string
+}
+
 /** A conversation opened from history — a fresh object per open, so effects keyed on its
  *  identity re-fire when the same conversation is re-opened. `null` = a fresh chat. */
 export interface OpenedConversation {
@@ -235,8 +244,9 @@ export interface ChatPluginUiContext {
     listConversations?: () => Promise<ConversationListing>
     /** Reload the conversation list, after a plugin changed something its rows show (a share). */
     refreshConversations?: () => void
-    /** Leave the open conversation for a fresh one, as the header's compose button does. */
-    newConversation?: () => void
+    /** Leave the open conversation for a fresh one, as the header's compose button does; with
+     *  `parentConversationId`, the fresh one is started as that conversation's child (ADR 0261). */
+    newConversation?: (options?: NewConversationOptions) => void
     /** The host's address of a conversation (`ChatWidgetProps.conversationHref`); `null` when
      *  conversations have none. */
     conversationHref?: ((id: string) => string) | null

@@ -1,6 +1,6 @@
-/* The plan canvas. Everything follows the chat's tokens (--agui-*), so a theme and dark mode carry
+/* The breakdown canvas. Everything follows the chat's tokens (--agui-*), so a theme and dark mode carry
    over; the shell (a docked column with a header bar) matches the document canvas's. */
-.planner-canvas {
+.breakdown-canvas {
     display: flex;
     flex-direction: column;
     width: min(44vw, 680px);
@@ -11,7 +11,7 @@
     color: var(--agui-ink);
     font-family: var(--agui-font-sans, system-ui, sans-serif);
 }
-.planner-canvas.is-overlay {
+.breakdown-canvas.is-overlay {
     position: fixed;
     inset: 0;
     z-index: 40;
@@ -19,7 +19,7 @@
     min-width: 0;
     border-left: 0;
 }
-.planner-head {
+.breakdown-head {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -28,8 +28,8 @@
     background: var(--agui-surface);
     border-bottom: 1px solid var(--agui-line);
 }
-.planner-head-mark,
-.planner-card-mark {
+.breakdown-head-mark,
+.breakdown-card-mark {
     width: 32px;
     height: 32px;
     display: grid;
@@ -39,30 +39,30 @@
     background: var(--agui-accent-soft);
     color: var(--agui-accent);
 }
-.planner-head-text,
-.planner-card-body {
+.breakdown-head-text,
+.breakdown-card-body {
     display: flex;
     flex-direction: column;
     min-width: 0;
 }
-.planner-title,
-.planner-card-title {
+.breakdown-title,
+.breakdown-card-title {
     font-weight: 500;
     font-size: 15px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.planner-muted,
-.planner-card-meta {
+.breakdown-muted,
+.breakdown-card-meta {
     color: var(--agui-ink-muted);
     font-size: 12px;
     margin: 0;
 }
-.planner-spacer {
+.breakdown-spacer {
     flex: 1;
 }
-.planner-button {
+.breakdown-button {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -77,23 +77,23 @@
     flex-shrink: 0;
     cursor: pointer;
 }
-.planner-button:hover:not(:disabled) {
+.breakdown-button:hover:not(:disabled) {
     border-color: var(--agui-accent);
 }
-.planner-button:disabled {
+.breakdown-button:disabled {
     color: var(--agui-ink-faint);
     cursor: default;
 }
-.planner-button.is-primary {
+.breakdown-button.is-primary {
     background: var(--agui-accent);
     border-color: var(--agui-accent);
     color: var(--agui-accent-contrast);
 }
-.planner-button.is-primary:disabled {
+.breakdown-button.is-primary:disabled {
     opacity: 0.55;
     color: var(--agui-accent-contrast);
 }
-.planner-icon {
+.breakdown-icon {
     width: 32px;
     height: 32px;
     display: grid;
@@ -104,10 +104,10 @@
     border-radius: var(--agui-radius, 4px);
     cursor: pointer;
 }
-.planner-icon:hover {
+.breakdown-icon:hover {
     background: var(--agui-surface-sunken);
 }
-.planner-link {
+.breakdown-link {
     font: inherit;
     font-size: 12px;
     color: var(--agui-accent);
@@ -116,17 +116,17 @@
     padding: 2px 0;
     cursor: pointer;
 }
-.planner-progress {
+.breakdown-progress {
     height: 3px;
     background: var(--agui-line);
 }
-.planner-progress > span {
+.breakdown-progress > span {
     display: block;
     height: 100%;
     background: var(--agui-success);
     transition: width var(--agui-duration-base, 200ms) var(--agui-ease-out, ease-out);
 }
-.planner-body {
+.breakdown-body {
     flex: 1;
     overflow-y: auto;
     padding: 16px;
@@ -134,24 +134,24 @@
     flex-direction: column;
     gap: 18px;
 }
-.planner-goal {
+.breakdown-goal {
     margin: 0;
     font-size: 14px;
     line-height: 1.5;
 }
-.planner-section {
+.breakdown-area {
     display: flex;
     flex-direction: column;
     gap: 8px;
 }
-.planner-section > .planner-md,
-.planner-section > .planner-muted {
+.breakdown-area > .breakdown-md,
+.breakdown-area > .breakdown-muted {
     background: var(--agui-surface);
     border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
     padding: 12px 14px;
 }
-.planner-section-title {
+.breakdown-area-title {
     margin: 0;
     font-size: 11px;
     font-weight: 600;
@@ -159,10 +159,10 @@
     text-transform: uppercase;
     color: var(--agui-ink-muted);
 }
-.planner-md {
+.breakdown-md {
     font-size: 13px;
 }
-.planner-workstreams {
+.breakdown-sections {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -170,7 +170,7 @@
     flex-direction: column;
     gap: 10px;
 }
-.planner-workstream {
+.breakdown-section {
     background: var(--agui-surface);
     border: 1px solid var(--agui-line);
     border-left: 3px solid var(--agui-line);
@@ -180,37 +180,37 @@
     flex-direction: column;
     gap: 8px;
 }
-.planner-workstream[data-status='in_progress'] {
+.breakdown-section[data-status='in_progress'] {
     border-left-color: var(--agui-accent);
 }
-.planner-workstream[data-status='blocked'] {
+.breakdown-section[data-status='blocked'] {
     border-left-color: var(--agui-warning);
 }
-.planner-workstream[data-status='done'] {
+.breakdown-section[data-status='done'] {
     border-left-color: var(--agui-success);
 }
-.planner-workstream.is-current {
+.breakdown-section.is-current {
     box-shadow: 0 0 0 2px var(--agui-accent-soft);
 }
-.planner-workstream-head,
-.planner-workstream-actions {
+.breakdown-section-head,
+.breakdown-section-actions {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
 }
-.planner-workstream-title {
+.breakdown-section-title {
     font-weight: 500;
     font-size: 14px;
 }
-.planner-chip {
+.breakdown-chip {
     font-size: 11px;
     padding: 1px 8px;
     border-radius: 999px;
     background: var(--agui-accent-soft);
     color: var(--agui-accent);
 }
-.planner-status {
+.breakdown-status {
     font: inherit;
     font-size: 12px;
     color: var(--agui-ink);
@@ -219,11 +219,11 @@
     border-radius: 999px;
     padding: 2px 8px;
 }
-.planner-findings {
+.breakdown-content {
     max-height: 260px;
     overflow-y: auto;
 }
-.planner-brief {
+.breakdown-brief {
     margin: 0;
     font-size: 12px;
     line-height: 1.5;
@@ -233,7 +233,7 @@
     padding-left: 8px;
 }
 /* The transcript card for a turn that changed a plan. */
-.planner-card {
+.breakdown-card {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -244,39 +244,39 @@
     background: var(--agui-surface);
     color: var(--agui-ink);
 }
-.planner-card-body {
+.breakdown-card-body {
     flex: 1;
 }
 /* Editing on the canvas. */
-.planner-section-head {
+.breakdown-area-head {
     display: flex;
     align-items: center;
     gap: 8px;
 }
-.planner-add {
+.breakdown-add {
     align-self: flex-start;
 }
-.planner-edit {
+.breakdown-edit {
     display: flex;
     flex-direction: column;
     gap: 10px;
 }
-.planner-section > .planner-edit {
+.breakdown-area > .breakdown-edit {
     background: var(--agui-surface);
     border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius, 4px);
     padding: 12px 14px;
 }
-.planner-field {
+.breakdown-field {
     display: flex;
     flex-direction: column;
     gap: 4px;
 }
-.planner-field-label {
+.breakdown-field-label {
     font-size: 12px;
     color: var(--agui-ink-muted);
 }
-.planner-input {
+.breakdown-input {
     font: inherit;
     font-size: 13px;
     line-height: 1.5;
@@ -289,24 +289,64 @@
     box-sizing: border-box;
     resize: vertical;
 }
-.planner-input:focus {
+.breakdown-input:focus {
     outline: 2px solid var(--agui-accent-soft);
     border-color: var(--agui-accent);
 }
-.planner-input.is-content {
+.breakdown-input.is-content {
     font-family: var(--agui-font-mono, ui-monospace, monospace);
     font-size: 12px;
 }
-.planner-edit-actions {
+.breakdown-edit-actions {
     display: flex;
     align-items: center;
     gap: 8px;
 }
-.planner-link.is-danger {
+.breakdown-link.is-danger {
     color: var(--agui-danger);
 }
-.planner-notice {
+.breakdown-notice {
     margin: 0;
     font-size: 12px;
     color: var(--agui-warning);
+}
+
+/* A structured section: its widget, or its data as fields. */
+.breakdown-widget {
+    margin: 0.25rem 0;
+}
+.breakdown-fields {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0.25rem 0;
+    font-size: 0.875rem;
+}
+.breakdown-fields-row {
+    display: grid;
+    grid-template-columns: minmax(6rem, 30%) 1fr;
+    gap: 0.5rem;
+}
+.breakdown-fields dt {
+    color: var(--agui-ink-muted);
+}
+.breakdown-fields dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.breakdown-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+}
+.breakdown-table th,
+.breakdown-table td {
+    padding: 0.25rem 0.4rem;
+    border-bottom: 1px solid var(--agui-line);
+    text-align: left;
+    vertical-align: top;
+}
+.breakdown-table th {
+    font-weight: 600;
+    color: var(--agui-ink-muted);
 }

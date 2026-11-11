@@ -10,9 +10,9 @@ interface CanvasState {
     open: boolean
     /** The conversation the reader closed the canvas in: it stays closed there until reopened. */
     closedIn: string | null
-    /** A launch waiting for the fresh conversation it was started in (`index.tsx`). */
+    /** A deep dive waiting for the child conversation it was started in (`index.tsx`): its first message. */
     pendingLaunch: string | null
-    /** Bumped by a transcript card to ask the panel to read the plan again. */
+    /** Bumped by a transcript card to ask the panel to read the breakdown again. */
     tick: number
 }
 

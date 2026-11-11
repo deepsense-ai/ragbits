@@ -1,6 +1,6 @@
 ---
 name: ragbits-extensions
-description: Turn on and configure the features that ship with ragbits v2 (package rb2) — feedback, bug reports, memory, connections and connected tools, skills, sign-in (auth with GitHub, Google, Slack providers), permissions, search, files, shares, settings, onboarding, planner, pets, otel, analytics, vector store, workflows — through app.configure([...]) with disabled, behind_feature_flag and in_debug. Use when adding a ragbits_* package to an app, wiring a feature in server.py, migrating app.use / app.declare / register(app, ...) code, or deciding why a feature is off.
+description: Turn on and configure the features that ship with ragbits v2 (package rb2) — feedback, bug reports, memory, connections and connected tools, skills, sign-in (auth with GitHub, Google, Slack providers), permissions, search, files, shares, settings, onboarding, breakdown, pets, otel, analytics, vector store, workflows — through app.configure([...]) with disabled, behind_feature_flag and in_debug. Use when adding a ragbits_* package to an app, wiring a feature in server.py, migrating app.use / app.declare / register(app, ...) code, or deciding why a feature is off.
 ---
 
 # Use the shipped extensions
@@ -60,7 +60,7 @@ Factories are keyword-only unless shown. "installed" means on with defaults.
 | `shares` | `rb2-shares` | `rb2.shares.shares(org_links=True, allow_reply_grants=False, notify=None, recipient_domains=None, ...)` | share conversations with people and links |
 | `settings` | `rb2-settings` | `rb2.settings.settings(form=...)` | a per-user settings form (JSON schema) |
 | `onboarding` | `rb2-onboarding` | `rb2.onboarding.onboarding(tour=False, release_notes=None)` | first-run tour and release notes |
-| `planner` | `rb2-planner` | `rb2.planner.planner(specialists=(), channels=("web",))` | plans with workstream conversations |
+| `breakdown` | `rb2-breakdown` | `rb2.breakdown.breakdown(free="both", templates=(), specialists=(), channels=("web",))` | a canvas of sections, each worked in a deep dive nested under its home in the sidebar |
 | `pets` | `rb2-pets` | `rb2.pets.extension(achievements=None, pets=(), workspace_entry=True)` | the ragbits rabbit and friends, earned by using the chat |
 | `otel` | `rb2-otel` | entry point only; set `OTEL_ENABLED` and the OTLP endpoint in the environment | an OpenTelemetry span per turn |
 | `analytics` | `rb2-analytics` | installed | the console's cross-conversation read model |

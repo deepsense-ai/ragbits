@@ -18,6 +18,7 @@ const OWNED: ConversationSummary = {
     unseen: false,
     sharedWith: 0,
     orgLink: false,
+    parentConversationId: null,
 }
 
 const SHARED: ConversationSummary = {
@@ -33,6 +34,7 @@ const SHARED: ConversationSummary = {
     unseen: false,
     sharedWith: 0,
     orgLink: false,
+    parentConversationId: null,
 }
 
 /** A share addressed to this person that they have never opened, and may reply in. */

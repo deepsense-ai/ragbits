@@ -13,6 +13,19 @@ The whole exchange between one user and one agent, identified within a tenant an
 life to the agent that started it.
 _Avoid_: thread (on the wire it is `thread_id`), chat, session
 
+**Parent conversation**:
+The conversation another one was started from, recorded on the child's row when its first turn
+creates it and never changed after ([ADR 0261](../docs/adr/0261-a-conversation-may-name-its-parent-and-the-sidebar-nests-it.md)).
+Only the writer's own live conversation can be a parent; any other id the client names is ignored.
+Erasing a parent leaves its children unless the owner chooses to take them along.
+_Avoid_: source conversation, origin, thread parent
+
+**Child conversation**:
+A conversation that names a parent. It is an ordinary conversation in every other way, with its own
+memory, turns and shares. The sidebar lists it under its parent while both are in the same list, and
+top-level otherwise.
+_Avoid_: sub-conversation, nested conversation, sub-agent run (that is a run inside a turn, ADR 0244)
+
 **Turn**:
 One user message and everything the agent does in response — its events, usage, model calls,
 memory and extension state — recorded as one unit or not at all.
@@ -324,8 +337,9 @@ The deliberate deletion of one conversation or one tenant scope — both histori
 extension state and shares — leaving a gravestone behind. An extension's own rows are reached
 through its `on_erase` (conversation) or `on_tenant_erase` (tenant) hook, inside the same
 transaction; core never deletes another namespace's rows directly. An extension may also name the
-conversations it **derived** from one (`Extension.dependents`); the owner chooses per delete
-whether the erase takes them along, in the same transaction (ADR 0184).
+conversations it **derived** from one (`Extension.dependents`), and core names a conversation's
+**child conversations** the same way (ADR 0261); the owner chooses per delete whether the erase
+takes them along, in the same transaction (ADR 0184).
 _Avoid_: delete (soft), purge, wipe
 
 **Access policy**:

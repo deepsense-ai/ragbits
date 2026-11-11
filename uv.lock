@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -7,7 +7,7 @@ resolution-markers = [
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform != 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.11' and python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version == '3.11.*' and sys_platform == 'emscripten')",
+    "python_full_version == '3.11.*' or (python_full_version == '3.12.*' and sys_platform != 'emscripten')",
     "python_full_version < '3.11'",
 ]
 
@@ -26,6 +26,7 @@ members = [
     "rb2-auth-github",
     "rb2-auth-google",
     "rb2-auth-slack",
+    "rb2-breakdown",
     "rb2-bugreports",
     "rb2-connections",
     "rb2-db",
@@ -37,7 +38,6 @@ members = [
     "rb2-otel",
     "rb2-permissions",
     "rb2-pets",
-    "rb2-planner",
     "rb2-provider-kubernetes",
     "rb2-search",
     "rb2-settings",
@@ -3697,6 +3697,7 @@ dependencies = [
     { name = "rb2-auth-github" },
     { name = "rb2-auth-google" },
     { name = "rb2-auth-slack" },
+    { name = "rb2-breakdown" },
     { name = "rb2-bugreports" },
     { name = "rb2-connections" },
     { name = "rb2-db" },
@@ -3708,7 +3709,6 @@ dependencies = [
     { name = "rb2-otel" },
     { name = "rb2-permissions" },
     { name = "rb2-pets" },
-    { name = "rb2-planner" },
     { name = "rb2-provider-kubernetes" },
     { name = "rb2-search" },
     { name = "rb2-settings" },
@@ -3757,6 +3757,7 @@ requires-dist = [
     { name = "rb2-auth-github", editable = "extensions/rb2-auth-github" },
     { name = "rb2-auth-google", editable = "extensions/rb2-auth-google" },
     { name = "rb2-auth-slack", editable = "extensions/rb2-auth-slack" },
+    { name = "rb2-breakdown", editable = "extensions/rb2-breakdown" },
     { name = "rb2-bugreports", editable = "extensions/rb2-bugreports" },
     { name = "rb2-connections", editable = "extensions/rb2-connections" },
     { name = "rb2-db", editable = "core/rb2-db" },
@@ -3768,7 +3769,6 @@ requires-dist = [
     { name = "rb2-otel", editable = "extensions/rb2-otel" },
     { name = "rb2-permissions", editable = "extensions/rb2-permissions" },
     { name = "rb2-pets", editable = "extensions/rb2-pets" },
-    { name = "rb2-planner", editable = "extensions/rb2-planner" },
     { name = "rb2-provider-kubernetes", editable = "launcher/provider-kubernetes" },
     { name = "rb2-search", editable = "extensions/rb2-search" },
     { name = "rb2-settings", editable = "extensions/rb2-settings" },
@@ -4420,6 +4420,23 @@ requires-dist = [
 ]
 
 [[package]]
+name = "rb2-breakdown"
+version = "0.1.0"
+source = { editable = "extensions/rb2-breakdown" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
 name = "rb2-bugreports"
 version = "0.1.0"
 source = { editable = "extensions/rb2-bugreports" }
@@ -4604,23 +4621,6 @@ requires-dist = [
 name = "rb2-pets"
 version = "0.1.0"
 source = { editable = "extensions/rb2-pets" }
-dependencies = [
-    { name = "fastapi" },
-    { name = "rb2" },
-    { name = "rb2-db" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", specifier = ">=0.115" },
-    { name = "rb2", editable = "core/rb2" },
-    { name = "rb2-db", editable = "core/rb2-db" },
-]
-
-[[package]]
-name = "rb2-planner"
-version = "0.1.0"
-source = { editable = "extensions/rb2-planner" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
@@ -4941,7 +4941,7 @@ resolution-markers = [
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform != 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.11' and python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version == '3.11.*' and sys_platform == 'emscripten')",
+    "python_full_version == '3.11.*' or (python_full_version == '3.12.*' and sys_platform != 'emscripten')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/aa/2a/9618a122aeb2a169a28b03889a2995fe297588964333d4a7d67bdf46e147/rpds_py-2026.6.3.tar.gz", hash = "sha256:1cebd1337c242e4ec2293e541f712b2da849b29f48f0c293684b71c0632625d4", size = 64051, upload-time = "2026-06-30T07:17:53.009Z" }
 wheels = [

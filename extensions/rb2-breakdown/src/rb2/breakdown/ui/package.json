@@ -1,13 +1,13 @@
 {
-  "name": "@ragbits-ext/planner",
+  "name": "@ragbits-ext/breakdown",
   "version": "0.1.0",
   "type": "module",
-  "description": "A plan canvas beside the chat: workstreams, each worked in a conversation of its own",
+  "description": "Break a larger piece of work into sections on a canvas beside the chat, each worked in a nested deep dive",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",
-    "directory": "extensions/rb2-planner/src/ragbits_planner/ui"
+    "directory": "extensions/rb2-breakdown/src/rb2/breakdown/ui"
   },
   "publishConfig": {
     "access": "restricted"

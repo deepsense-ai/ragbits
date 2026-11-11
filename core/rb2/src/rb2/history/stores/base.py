@@ -30,6 +30,7 @@ from rb2.db import Context, Database, ReadView, WriteView
 from ..pricing import price_calls
 from ..tables import (
     CONVERSATIONS,
+    CONVERSATIONS_BY_PARENT,
     CONVERSATIONS_BY_UPDATED,
     CORE,
     LLM_CALLS,
@@ -59,6 +60,26 @@ class ConversationOwnershipError(RuntimeError):
     else, and a write share the run was authorized under can be revoked mid-stream. Without the
     re-check, the late persist would silently append its events into a conversation the writer
     may not touch. Callers drop the turn's persistence, like :class:`ConversationErasedError`."""
+
+
+def accepted_parent(
+    view: ReadView, tenant_id: str, conversation_id: str, parent_conversation_id: object, user_id: str | None
+) -> str | None:
+    """The parent a new conversation may name, or ``None`` (ADR 0261).
+
+    A client names the parent; core takes it only when it is a live conversation of the same tenant
+    (the key carries the tenant), owned by the very ``user_id`` the new conversation will be — the
+    owner its first turn was authorized against — and not the conversation itself. Anything else is
+    ignored rather than refused: a stale or foreign id leaves a top-level conversation, never an
+    error, and never says whether a stranger's conversation exists."""
+    if not isinstance(parent_conversation_id, str) or not parent_conversation_id:
+        return None
+    if parent_conversation_id == conversation_id:
+        return None
+    row = view.get(CONVERSATIONS, (tenant_id, parent_conversation_id))
+    if row is None or row["status"] == "deleted" or row.get("user_id") != user_id:
+        return None
+    return parent_conversation_id
 
 
 def strip_nones(d: dict) -> dict | None:
@@ -135,9 +156,15 @@ class HistoryStore:
         agent_id: str | None = None,
         metadata: dict | None = None,
         channel: str | None = None,
+        parent_conversation_id: str | None = None,
     ) -> dict:
         """Register the conversation if missing. Identity is set on first insert only — never
         overwritten on later turns (the old ``ON CONFLICT DO NOTHING``).
+
+        ``parent_conversation_id`` is the conversation this one was started from (ADR 0261), kept
+        only when :func:`accepted_parent` takes it — judged here, inside the inserting transaction,
+        so a parent erased since the turn began is not named — and indexed in
+        ``conversations_by_parent``. Like the owner it is never changed afterwards.
 
         ``channel`` is the id of the channel the conversation was *started* through (``"web"``,
         ``"slack"`` — ADR 0034): the first turn's channel, kept on the row like ``sdk`` so a listing
@@ -148,6 +175,7 @@ class HistoryStore:
         if row is not None:
             return row
         now = now_utc()
+        parent = accepted_parent(txn, tenant_id, conversation_id, parent_conversation_id, user_id)
         row = {
             "sdk": self.sdk,
             "user_id": user_id,
@@ -157,11 +185,14 @@ class HistoryStore:
             "title": title,
             "provider_session_id": None,
             "metadata": metadata,
+            "parent_conversation_id": parent,
             "created_at": now,
             "updated_at": now,
         }
         txn.put(CONVERSATIONS, (tenant_id, conversation_id), row)
         txn.put(CONVERSATIONS_BY_UPDATED, (tenant_id, to_us(now), conversation_id), {})
+        if parent is not None:
+            txn.put(CONVERSATIONS_BY_PARENT, (tenant_id, parent, conversation_id), {})
         return row
 
     def ensure_conversation(
@@ -174,6 +205,7 @@ class HistoryStore:
         agent_id: str | None = None,
         metadata: dict | None = None,
         channel: str | None = None,
+        parent_conversation_id: str | None = None,
     ) -> None:
         with self._write(tenant_id, conversation_id) as txn:
             self._ensure_conversation_in(
@@ -185,6 +217,7 @@ class HistoryStore:
                 agent_id=agent_id,
                 metadata=metadata,
                 channel=channel,
+                parent_conversation_id=parent_conversation_id,
             )
 
     @contextmanager
@@ -242,7 +275,13 @@ class HistoryStore:
 
     @contextmanager
     def turn(
-        self, tenant_id: str, conversation_id: str, *, owner_user_id: str | None = None, channel: str | None = None
+        self,
+        tenant_id: str,
+        conversation_id: str,
+        *,
+        owner_user_id: str | None = None,
+        channel: str | None = None,
+        parent_conversation_id: str | None = None,
     ) -> Iterator[WriteView]:
         """Atomic persistence unit for one agent turn: ONE write transaction.
 
@@ -252,8 +291,9 @@ class HistoryStore:
         making the last-key+1 seq/turn_index allocation safe.
 
         The conversation row is created if missing (identity fields stay untouched when it
-        exists); ``owner_user_id`` and ``channel`` — the channel this turn came through, which
-        becomes the conversation's — are only ever applied on that first insert.
+        exists); ``owner_user_id``, ``channel`` — the channel this turn came through, which
+        becomes the conversation's — and ``parent_conversation_id`` (ADR 0261) are only ever
+        applied on that first insert.
 
         An erased conversation (``status='deleted'`` gravestone) raises
         :class:`ConversationErasedError` instead of yielding — a run that was already streaming
@@ -281,7 +321,14 @@ class HistoryStore:
             raise RuntimeError("turn() cannot nest — one turn transaction per store at a time")
         context = Context(tenant_id, conversation_id, kind="turn")
         with self.db.write_sync(CORE.module_id, replicate=context) as txn:
-            with self.turn_in(txn, tenant_id, conversation_id, owner_user_id=owner_user_id, channel=channel):
+            with self.turn_in(
+                txn,
+                tenant_id,
+                conversation_id,
+                owner_user_id=owner_user_id,
+                channel=channel,
+                parent_conversation_id=parent_conversation_id,
+            ):
                 yield txn
 
     @contextmanager
@@ -293,6 +340,7 @@ class HistoryStore:
         *,
         owner_user_id: str | None = None,
         channel: str | None = None,
+        parent_conversation_id: str | None = None,
     ) -> Iterator[WriteView]:
         """The body of :meth:`turn` against a transaction the *caller* already opened.
 
@@ -310,7 +358,14 @@ class HistoryStore:
             raise RuntimeError("turn_in() cannot nest — one turn transaction per store at a time")
         self._txn = txn
         try:
-            row = self._ensure_conversation_in(txn, tenant_id, conversation_id, user_id=owner_user_id, channel=channel)
+            row = self._ensure_conversation_in(
+                txn,
+                tenant_id,
+                conversation_id,
+                user_id=owner_user_id,
+                channel=channel,
+                parent_conversation_id=parent_conversation_id,
+            )
             if row["status"] == "deleted":
                 raise ConversationErasedError(
                     f"conversation {conversation_id!r} was erased — refusing to persist into it"

@@ -90,6 +90,7 @@ from .tables import (
     CLAUDE_SESSIONS_BY_UUID,
     CONVERSATION_BLOBS,
     CONVERSATIONS,
+    CONVERSATIONS_BY_PARENT,
     CONVERSATIONS_BY_UPDATED,
     CORE,
     LLM_CALLS,
@@ -152,6 +153,24 @@ class DependentConversation:
 #: derived from that one. Read-only, answered from the extension's own index. Core owns the safety
 #: rules (same owner, bounds), so a hook only *names* ids (ADR 0184).
 DependentsFinder = Callable[[ReadView, str, str], list[DependentConversation]]
+
+#: The ``kind`` of a dependent core itself names: a conversation started from the one being erased
+#: (ADR 0261). Offered beside the extensions' kinds, under the same rules.
+CHILD_DEPENDENT_KIND = "child"
+
+
+def child_conversations(view: ReadView, tenant_id: str, conversation_id: str) -> list[DependentConversation]:
+    """Core's own dependents finder: the conversations that name ``conversation_id`` as their
+    parent (ADR 0261), from the ``conversations_by_parent`` index. Like an extension's hook it only
+    names ids; :func:`find_dependents` drops the ones already erased and applies the owner and size
+    rules. Children only — a child's own children are not followed, as depth is one."""
+    found: list[DependentConversation] = []
+    for key, _ in view.prefix(CONVERSATIONS_BY_PARENT, tenant_id, conversation_id):
+        child = view.get(CONVERSATIONS, (tenant_id, key[2]))
+        title = child.get("title") if child is not None else None
+        found.append(DependentConversation(key[2], CHILD_DEPENDENT_KIND, title))
+    return found
+
 
 #: Most dependents one erase will take along. Past it the whole erase is refused, never trimmed:
 #: leaving a copy behind silently is the one outcome the user asked to avoid.
@@ -711,7 +730,13 @@ def _erase_one_in(
     # uses (title/provider_session_id were already nulled by the content-class step above).
     old_us = to_us(row["updated_at"])
     now = now_utc()
-    row.update(status="deleted", user_id=None, agent_id=None, metadata=None, updated_at=now)
+    # The link to a parent goes too (ADR 0261): it names another conversation, and the parent's
+    # index entry for this child would otherwise offer a gravestone as its dependent.
+    if (parent := row.get("parent_conversation_id")) is not None:
+        txn.delete(CONVERSATIONS_BY_PARENT, (tenant_id, parent, conversation_id))
+    row.update(
+        status="deleted", user_id=None, agent_id=None, metadata=None, parent_conversation_id=None, updated_at=now
+    )
     txn.delete(CONVERSATIONS_BY_UPDATED, (tenant_id, old_us, conversation_id))
     txn.put(CONVERSATIONS_BY_UPDATED, (tenant_id, to_us(now), conversation_id), {})
     _put_conversation(txn, tenant_id, conversation_id, row)

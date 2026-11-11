@@ -25,12 +25,21 @@ import {
     useLayoutEffect,
     useRef,
     useState,
+    type CSSProperties,
     type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { HoverTip, useHoverTip } from './HoverTip'
 import { Icon } from './Icon'
 import { defaultDependentsCopy, type DependentsCopy } from './dependentsCopy'
+import {
+    MAX_THREAD_INDENT,
+    nestedCount,
+    parentIds,
+    threadHolds,
+    threadRows,
+    type ConversationThread,
+} from './conversationThreads'
 import type { ConversationTitleRenderer } from '../registry'
 import {
     HistoryApiError,
@@ -114,6 +123,48 @@ function storedFolds(sections: ConversationSection[]): Record<string, boolean> {
     }
     return stored
 }
+
+/** Where a reader's choice to fold the conversations nested under a parent is remembered (ADR 0261),
+ *  per parent id; guarded like a section's. Unremembered, a parent shows its children. */
+const threadKey = (id: string): string => `agui.sidebarThread.${id}.collapsed`
+
+function readThreadChoice(id: string): boolean | null {
+    try {
+        const stored = localStorage.getItem(threadKey(id))
+        return stored === '1' ? true : stored === '0' ? false : null
+    } catch {
+        return null
+    }
+}
+
+function writeThreadChoice(id: string, collapsed: boolean): void {
+    try {
+        localStorage.setItem(threadKey(id), collapsed ? '1' : '0')
+    } catch {
+        /* not persisted; the in-memory choice still holds for this mount */
+    }
+}
+
+/** What storage remembers for each parent in the listing, wherever it is listed. */
+function storedThreadFolds(listing: ConversationListing): Record<string, boolean> {
+    const stored: Record<string, boolean> = {}
+    const lists = [listing.conversations, ...listing.sections.map((section) => section.conversations)]
+    for (const id of lists.flatMap(parentIds)) {
+        const choice = readThreadChoice(id)
+        if (choice !== null) stored[id] = choice
+    }
+    return stored
+}
+
+/** Where a row sits in its list's threads: how deep, and — for a row with rows nested under it —
+ *  its fold. `threaded` is whether the list nests at all, so its rows keep one title column. */
+interface RowNesting {
+    depth: number
+    threaded: boolean
+    fold: { collapsed: boolean; held: boolean; count: number } | null
+}
+
+const TOP_LEVEL: RowNesting = { depth: 0, threaded: false, fold: null }
 
 const NO_LISTING: ConversationListing = { conversations: [], sections: [] }
 
@@ -238,6 +289,9 @@ export function ConversationSidebar({
     // listing loads rather than on every render, overlaid by what they choose in this mount
     // (`writeSectionChoice` makes that outlive it).
     const [folds, setFolds] = useState<Record<string, boolean>>(builtInFolds)
+    // The same for each parent's nested rows (ADR 0261): remembered choices, read when the listing
+    // loads, under the ones made in this mount.
+    const [threadFolds, setThreadFolds] = useState<Record<string, boolean>>({})
     // Section and conversation ids are the server's and the client's strings, so DOM ids for
     // `aria-controls`/`aria-describedby` are built from this instance's own prefix instead: a
     // section's by its position, the delete confirmation's texts by being the only ones (one row is
@@ -528,6 +582,10 @@ export function ConversationSidebar({
                         ...storedFolds(loaded.sections),
                         ...current,
                     }))
+                    setThreadFolds((current) => ({
+                        ...storedThreadFolds(loaded),
+                        ...current,
+                    }))
                 }
             })
             .catch((err: unknown) => {
@@ -568,9 +626,77 @@ export function ConversationSidebar({
 
     const busy = (id: string): boolean => busyIds?.includes(id) ?? false
 
+    // A list's rows in thread order (ADR 0261): each child directly under its parent, indented by
+    // depth, the rows under a folded parent left out. A parent the open conversation is nested under
+    // stays open — its fold does nothing meanwhile, as a section holding it does — so the open
+    // conversation is never hidden.
+    const threaded = (
+        rows: ConversationSummary[],
+        render: (row: ConversationSummary, nesting: RowNesting) => ReactNode
+    ): ReactNode[] => {
+        const threads = threadRows(rows)
+        const nests = threads.some((thread) => thread.children.length > 0)
+        const out: ReactNode[] = []
+        const walk = (thread: ConversationThread, depth: number) => {
+            const id = thread.row.conversationId
+            const parent = thread.children.length > 0
+            const held = parent && activeId != null && threadHolds(thread, activeId)
+            const collapsed = parent && !held && (threadFolds[id] ?? false)
+            out.push(
+                render(thread.row, {
+                    depth,
+                    threaded: nests,
+                    fold: parent ? { collapsed, held, count: nestedCount(thread) } : null,
+                })
+            )
+            if (!collapsed) for (const child of thread.children) walk(child, depth + 1)
+        }
+        for (const thread of threads) walk(thread, 0)
+        return out
+    }
+
+    // What a row carries for its place in the threads: the depth it is indented by (capped), and the
+    // fold of the rows under it — or, in a list that nests, an empty slot of the fold's width, so
+    // every title in the list starts in the same column.
+    const nestingProps = (nesting: RowNesting) =>
+        nesting.depth > 0
+            ? {
+                  'data-depth': nesting.depth,
+                  style: { '--agui-sidebar-depth': Math.min(nesting.depth, MAX_THREAD_INDENT) } as CSSProperties,
+              }
+            : {}
+
+    const threadFold = (conversation: ConversationSummary, nesting: RowNesting) => {
+        const { fold } = nesting
+        if (fold === null) {
+            return nesting.threaded ? <span className="agui-sidebar-thread-spacer" aria-hidden="true" /> : null
+        }
+        const id = conversation.conversationId
+        const label = conversation.title ?? id
+        const nested = `${fold.count} conversation${fold.count === 1 ? '' : 's'} started from ${label}`
+        return (
+            <button
+                type="button"
+                className="agui-sidebar-thread-toggle"
+                aria-expanded={!fold.collapsed}
+                aria-label={fold.collapsed ? `Show ${nested}` : `Hide ${nested}`}
+                aria-disabled={fold.held || undefined}
+                title={fold.collapsed ? `Show ${nested}` : `Hide ${nested}`}
+                onClick={() => {
+                    if (fold.held) return // held open by the conversation nested inside it
+                    setThreadFolds((current) => ({ ...current, [id]: !fold.collapsed }))
+                    writeThreadChoice(id, !fold.collapsed)
+                }}
+            >
+                <Icon name={fold.collapsed ? 'chevron-right' : 'chevron-down'} />
+            </button>
+        )
+    }
+
     const renderOwnedRow = (
         conversation: ConversationSummary,
-        scope: RowScope = OWNED_SCOPE
+        scope: RowScope = OWNED_SCOPE,
+        nesting: RowNesting = TOP_LEVEL
     ) => {
         const id = conversation.conversationId
         const label = conversation.title ?? id
@@ -596,7 +722,8 @@ export function ConversationSidebar({
             asking ? deleteAskingId : relatedCopy !== null ? deleteConsequenceId : null,
         ].filter((part) => part !== null).join(' ') || undefined
         return (
-            <li key={id} className="agui-sidebar-row">
+            <li key={id} className="agui-sidebar-row" {...nestingProps(nesting)}>
+                {threadFold(conversation, nesting)}
                 {editing ? (
                     <input
                         className="agui-sidebar-item-input"
@@ -855,10 +982,11 @@ export function ConversationSidebar({
         return parts.join(' \u00b7 ')
     }
 
-    const renderSharedRow = (conversation: ConversationSummary) => {
+    const renderSharedRow = (conversation: ConversationSummary, nesting: RowNesting = TOP_LEVEL) => {
         const subtitle = sharedSubtitle(conversation)
         return (
-            <li key={conversation.conversationId} className="agui-sidebar-row">
+            <li key={conversation.conversationId} className="agui-sidebar-row" {...nestingProps(nesting)}>
+                {threadFold(conversation, nesting)}
                 <button
                     type="button"
                     className="agui-sidebar-item"
@@ -914,8 +1042,8 @@ export function ConversationSidebar({
         // keeps the shared row's look and its lack of management actions, which would 404.
         const rows = (
             <ul className="agui-sidebar-list" aria-label={section.title}>
-                {section.conversations.map((row) =>
-                    row.owned ? renderOwnedRow(row, scope) : renderSharedRow(row)
+                {threaded(section.conversations, (row, nesting) =>
+                    row.owned ? renderOwnedRow(row, scope, nesting) : renderSharedRow(row, nesting)
                 )}
             </ul>
         )
@@ -1056,7 +1184,7 @@ export function ConversationSidebar({
             )}
             {owned.length > 0 && !isFolded(OWNED_FOLD, owned, false, false) && (
                 <ul id={`${domId}-owned`} className="agui-sidebar-list">
-                    {owned.map((row) => renderOwnedRow(row))}
+                    {threaded(owned, (row, nesting) => renderOwnedRow(row, OWNED_SCOPE, nesting))}
                 </ul>
             )}
             {sectionsAt('after_owned')}
@@ -1080,7 +1208,7 @@ export function ConversationSidebar({
                         ) : undefined,
                     list: (
                         <ul className="agui-sidebar-list" aria-label="Shared with you">
-                            {shared.map(renderSharedRow)}
+                            {threaded(shared, renderSharedRow)}
                         </ul>
                     ),
                 })}

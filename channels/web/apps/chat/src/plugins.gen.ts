@@ -5,6 +5,7 @@
 // dist — the manifest the server checks at boot).
 import { registerChatPlugin } from '@ragbits/chat'
 
+import breakdown from '../../../../../extensions/rb2-breakdown/src/rb2/breakdown/ui/src/index'
 import bugreports from '../../../../../extensions/rb2-bugreports/src/rb2/bugreports/ui/src/index'
 import connections from '../../../../../extensions/rb2-connections/src/rb2/connections/ui/src/index'
 import feedback from '../../../../../extensions/rb2-feedback/src/rb2/feedback/ui/src/index'
@@ -13,12 +14,11 @@ import memory from '../../../../../extensions/rb2-memory/src/rb2/memory/ui/src/i
 import onboarding from '../../../../../extensions/rb2-onboarding/src/rb2/onboarding/ui/src/index'
 import permissions from '../../../../../extensions/rb2-permissions/src/rb2/permissions/ui/src/index'
 import pets from '../../../../../extensions/rb2-pets/src/rb2/pets/ui/src/index'
-import planner from '../../../../../extensions/rb2-planner/src/ragbits_planner/ui/src/index'
 import search from '../../../../../extensions/rb2-search/src/rb2/search/ui/src/index'
 import settings from '../../../../../extensions/rb2-settings/src/rb2/settings/ui/src/index'
 import shares from '../../../../../extensions/rb2-shares/src/rb2/shares/ui/src/index'
 import skills from '../../../../../extensions/rb2-skills/src/rb2/skills/ui/src/index'
 
-for (const plugin of [bugreports, connections, feedback, files, memory, onboarding, permissions, pets, planner, search, settings, shares, skills]) {
+for (const plugin of [breakdown, bugreports, connections, feedback, files, memory, onboarding, permissions, pets, search, settings, shares, skills]) {
     registerChatPlugin(plugin)
 }

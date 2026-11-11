@@ -47,7 +47,7 @@ from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES
 from rb2.history.runners._common import error_summary
-from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
+from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError, accepted_parent
 from rb2.history.tables import BLOB_REFS, BLOBS, CORE, TURN_STATUS_UNHARVESTED, now_utc
 
 from . import _conversations
@@ -191,6 +191,9 @@ TURN_NOT_SAVED_MESSAGE = "This turn wasn't saved — the conversation changed wh
 #: this turn runs. The failure is remembered in ``conversations.metadata`` (``UNSAVED_TURN_KEY``),
 #: content-free, so it survives a restart between the two turns.
 TURN_NOT_SAVED_EVENT = "ragbits.turn_not_saved"
+#: The forwarded property a client names a new conversation's parent in (ADR 0261). Read only on the
+#: turn that creates the conversation; ignored on every later one.
+PARENT_CONVERSATION_PROP = "parent_conversation_id"
 PREVIOUS_TURN_NOT_SAVED_MESSAGE = "Your previous reply wasn't saved, so it won't be in this conversation's history."
 
 
@@ -1488,6 +1491,9 @@ class AgentRuntime:
                 channel_id=channel,
                 agent_name=sdk,
                 speaker=speaker,
+                parent_conversation_id=await _turn_parent(
+                    db, tenant_id, conversation_id, row, forwarded.get(PARENT_CONVERSATION_PROP), principal.user_id
+                ),
             )
             policy = memory_policy_of(adapter)
             if row:
@@ -2248,6 +2254,31 @@ async def _remember_unsaved_turn(db: Database, tenant_id: str, conversation_id: 
         logger.exception("could not record the unsaved-turn marker (conversation=%s)", conversation_id)
 
 
+async def _turn_parent(
+    db: Database,
+    tenant_id: str,
+    conversation_id: str,
+    row: dict | None,
+    requested: object,
+    user_id: str | None,
+) -> str | None:
+    """The turn's ``parent_conversation_id`` (ADR 0261).
+
+    A conversation that exists keeps the parent it was created with, read as ``None`` once that
+    parent is erased — one extra read, and only for a conversation that names one. A new one takes
+    the parent its client named when :func:`accepted_parent` does, judged against ``user_id``, the
+    writer who will own it; the insert judges again inside its own transaction, so a parent erased
+    in between is never stored."""
+    if row is not None:
+        parent = row.get("parent_conversation_id")
+        if parent is None:
+            return None
+        return parent if await AguiStore(db).aget_conversation(tenant_id, parent) is not None else None
+    if requested is None:
+        return None
+    return await db.aread(lambda view: accepted_parent(view, tenant_id, conversation_id, requested, user_id))
+
+
 def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint: str | None) -> bool:
     """Land the conversation's registry row (and its first-turn title) before the agent runs.
 
@@ -2287,7 +2318,13 @@ def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint:
     # ownership violation and lose the row this function exists to create.
     owner_user_id = ctx.owner_user_id or (ctx.principal.user_id if ctx.principal else None)
     try:
-        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id, channel=ctx.channel_id):
+        with store.turn(
+            ctx.tenant_id,
+            ctx.conversation_id,
+            owner_user_id=owner_user_id,
+            channel=ctx.channel_id,
+            parent_conversation_id=ctx.parent_conversation_id,
+        ):
             # turn() itself does the create-if-missing and the guarded erased/ownership checks;
             # the title is the only extra write, so a run killed mid-stream leaves a conversation
             # the user can recognise in the sidebar instead of an untitled empty one. Idempotent
@@ -2347,7 +2384,13 @@ def _persist_turn(
     # exclusive writer, and the credential scan over a large turn must not hold it (ADR 0057).
     wire_events = redacted_events(wire_events, ctx.conversation_id)
     try:
-        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id, channel=ctx.channel_id) as txn:
+        with store.turn(
+            ctx.tenant_id,
+            ctx.conversation_id,
+            owner_user_id=owner_user_id,
+            channel=ctx.channel_id,
+            parent_conversation_id=ctx.parent_conversation_id,
+        ) as txn:
             if ctx.owner_user_id is not None and ctx.principal is not None:
                 # A write grantee's run was authorized at turn start, minutes ago. Re-check
                 # inside the persist transaction: an owner who revokes mid-stream expects that to

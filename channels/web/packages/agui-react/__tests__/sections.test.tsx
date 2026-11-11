@@ -24,6 +24,7 @@ function row(id: string, overrides: Partial<ConversationSummary> = {}): Conversa
         unseen: false,
         sharedWith: 0,
         orgLink: false,
+        parentConversationId: null,
         ...overrides,
     }
 }

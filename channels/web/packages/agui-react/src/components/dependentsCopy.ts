@@ -28,9 +28,22 @@ const GENERIC: KindWords = {
     many: { noun: 'related conversations', ifKept: 'They stay available.', ifDeleted: 'They are deleted with this one.' },
 }
 
-/** The kinds the lib's own extensions contribute. A product words its own through
+/** The kinds core and the lib's own extensions contribute. A product words its own through
  *  `describeDependents`. */
 const KIND_WORDS: Record<string, KindWords> = {
+    // Conversations started from this one (ADR 0261), listed under it in the sidebar.
+    child: {
+        one: {
+            noun: 'conversation started from this one',
+            ifKept: 'It stays, listed on its own.',
+            ifDeleted: 'It is deleted with this one.',
+        },
+        many: {
+            noun: 'conversations started from this one',
+            ifKept: 'They stay, listed on their own.',
+            ifDeleted: 'They are deleted with this one.',
+        },
+    },
     report_excerpt: {
         one: {
             noun: 'report excerpt shared with reviewers',

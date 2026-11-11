@@ -15,7 +15,9 @@ from rb2.history.blobs import RecordBlobStore
 from rb2.history.retention import (
     DependentConversation,
     DependentOwnership,
+    DependentsFinder,
     aerase_conversation,
+    child_conversations,
     find_dependents,
 )
 
@@ -72,6 +74,10 @@ async def list_conversations(
             "sdk": r["sdk"],
             "channel": r.get("channel"),
             "status": r["status"],
+            # The conversation this one was started from (ADR 0261), or None. It may name a
+            # conversation erased since, or one the listing does not carry: a client lists such a
+            # row top-level.
+            "parent_conversation_id": r.get("parent_conversation_id"),
             "created_at": r["created_at"].isoformat(),
             "updated_at": r["updated_at"].isoformat(),
             # An owner always has full reach and nothing to be notified about; a sharing
@@ -258,8 +264,17 @@ async def erase_conversation(
     return bool(counts["conversation"])
 
 
-def _dependent_finders(extensions: Mapping[str, Extension]) -> dict:
-    return {ext.id: ext.dependents for ext in extensions.values() if ext.dependents is not None}
+#: The key core's own finder goes under, beside the extensions' ids. The keys only tell the finders
+#: apart; this one is no extension's id.
+_CORE_FINDER = "@core/children"
+
+
+def _dependent_finders(extensions: Mapping[str, Extension]) -> dict[str, DependentsFinder]:
+    # A conversation's children are offered like any extension's derived conversations (ADR 0261),
+    # first, so a child an extension also names keeps core's kind.
+    finders: dict[str, DependentsFinder] = {_CORE_FINDER: child_conversations}
+    finders.update({ext.id: ext.dependents for ext in extensions.values() if ext.dependents is not None})
+    return finders
 
 
 def _owned_by(principal: Principal) -> DependentOwnership:
