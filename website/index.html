@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
 <link rel="stylesheet" href="assets/site.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
 <script src="assets/site.js" defer></script>
@@ -20,11 +21,13 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap">
       <div class="hero-copy">
-        <div class="eyebrow"><span class="dot"></span>ragbits v2 · by deepsense.ai</div>
-        <h1 id="hero-title">Ship the agent.<br><span class="grad">We'll keep the conversation.</span></h1>
-        <p class="lede">Ragbits v2 serves agents written with any SDK behind one chat, in the browser and in Slack. Every turn is recorded, so conversations can be replayed, shared, erased and evaluated without the agent's help.</p>
+        <div class="eyebrow"><span class="dot"></span><span data-brand-text="title">Hostapp v2</span> · by deepsense.ai</div>
+        <h1 id="hero-title"><span class="wordmark"><span class="wm-badge" aria-hidden="true"><span class="b-hostapp">S</span><span class="b-ragbits pet" data-pet="head"></span></span><span class="wm-name" data-brand-text="product">Hostapp</span><small class="wm-suf" data-brand-text="suffix">SDK</small></span> prepares your agents for end&#8209;users.</h1>
+        <p class="lede lede-lead">Frontend, auth, evals, observability, feedback… and so on — it's not your problem anymore.</p>
+        <p class="lede">You can focus on building agents.</p>
+        <p class="lede lede-last">In any framework, using any model, running wherever you need. <span data-brand-text="full">Hostapp SDK</span> handles the rest.</p>
         <div class="ctas">
-          <a class="btn btn-primary" href="tutorial-first-agent.html">Build your first agent</a>
+          <a class="btn btn-primary" href="#quickstart">Build your first agent</a>
           <a class="btn btn-ghost" href="docs.html">Read the docs</a>
         </div>
         <div class="install"><span>ragbits new --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div>
@@ -248,6 +251,85 @@
             <button type="button" role="tab" data-i="4">Connections<i></i></button>
             <button type="button" role="tab" data-i="5">Slack<i></i></button>
             <button type="button" role="tab" data-i="6">Replay<i></i></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt qs-sec" id="quickstart" aria-labelledby="qs-title">
+    <div class="wrap qs">
+      <div class="qs-copy">
+        <div class="section-head">
+          <span class="eyebrow">Quick start</span>
+          <h2 id="qs-title">One command to a running agent</h2>
+          <p>The installer sets up the <code>ragbits</code> launcher and scaffolds the example helpdesk project: an agent, the chat and the console, ready to run.</p>
+        </div>
+        <ol class="qs-steps">
+          <li><span class="n">1</span><div><b>Install and scaffold</b><div class="install"><span data-install>curl -LsSf https://raw.githubusercontent.com/deepsense-ai/ragbits/main/install.sh | sh</span><button class="copy" type="button">Copy</button></div></div></li>
+          <li><span class="n">2</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
+          <li><span class="n">3</span><div><b>Open the links it prints</b><p>The chat for your users, and the operator console at <code>/admin/</code>. Then make the agent yours: <a href="tutorial-first-agent.html">the first-agent tutorial</a> picks up from here.</p></div></li>
+        </ol>
+      </div>
+      <figure class="qs-video" data-qs>
+        <div class="qv-frame">
+          <div class="tw-bar"><span class="tw-dots"><i></i><i></i><i></i></span><span class="tw-tab">terminal</span><span class="tw-url">~/projects</span></div>
+          <div class="qv-term" aria-hidden="true">
+            <div class="ql" style="--d:0"><b>$</b> curl -LsSf …/install.sh | sh</div>
+            <div class="ql dim" style="--d:1">  installing the ragbits launcher…</div>
+            <div class="ql ok" style="--d:2">  ✓ ragbits installed</div>
+            <div class="ql ok" style="--d:3">  ✓ created helpdesk/ · pydantic_ai · web chat · console</div>
+            <div class="ql" style="--d:4"><b>$</b> cd helpdesk &amp;&amp; ragbits up</div>
+            <div class="ql dim" style="--d:5">  helpdesk is up</div>
+            <div class="ql link" style="--d:6">  chat     → http://localhost/…</div>
+            <div class="ql link" style="--d:7">  console  → http://localhost/admin/</div>
+            <div class="ql" style="--d:8"><b>$</b> <span class="caret"></span></div>
+          </div>
+          <div class="qv-play"><span class="qv-btn" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span><span class="qv-note">Walkthrough video · coming soon</span></div>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section shots-sec" aria-labelledby="shots-title">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Screenshots</span>
+        <h2 id="shots-title">Your users get a product, not a prototype</h2>
+        <p>Real screenshots from the example app, with every extension installed. Nothing here is code your team writes.</p>
+      </div>
+      <div class="shots" data-shots>
+        <div class="shots-tabs" role="tablist" aria-label="Features">
+          <span class="sg">In the chat</span>
+            <button type="button" role="tab" data-i="0" aria-selected="true"><b>The chat</b><span>Streaming answers, tool calls and conversation starters. Every entry in the workspace menu comes from an extension.</span><i></i></button>
+            <button type="button" role="tab" data-i="1" aria-selected="false"><b>Tools & connections</b><span>The agent calls your MCP tools as cards in the turn; people connect their own accounts from the Connections panel.</span><i></i></button>
+            <button type="button" role="tab" data-i="2" aria-selected="false"><b>Memory</b><span>Facts saved with consent and an undo, then editable, pinnable and deletable in the Memory panel.</span><i></i></button>
+            <button type="button" role="tab" data-i="3" aria-selected="false"><b>Skills</b><span>Procedures as files the model opens by name. People run them too, as slash commands.</span><i></i></button>
+            <button type="button" role="tab" data-i="4" aria-selected="false"><b>Knowledge search</b><span>Answers cite the help-centre article the vector store found. Bring your own backend.</span><i></i></button>
+            <button type="button" role="tab" data-i="5" aria-selected="false"><b>Feedback</b><span>Thumbs and reasons under every reply, landing next to bug reports in the console.</span><i></i></button>
+            <button type="button" role="tab" data-i="6" aria-selected="false"><b>Planner canvas</b><span>A plan docked beside the chat. Any section can get a deep dive: a conversation of its own that reports back.</span><i></i></button>
+          <span class="sg">In the console</span>
+            <button type="button" role="tab" data-i="7" aria-selected="false"><b>Overview</b><span>Conversations, turns, tokens and spend for the deployment, at a glance.</span><i></i></button>
+            <button type="button" role="tab" data-i="8" aria-selected="false"><b>Analytics</b><span>Pivot every recorded turn by language, label, tool or cost. Layouts are saved per project.</span><i></i></button>
+            <button type="button" role="tab" data-i="9" aria-selected="false"><b>Evaluations</b><span>Score recorded conversations with your own metrics, filtered by labels, tools or users.</span><i></i></button>
+            <button type="button" role="tab" data-i="10" aria-selected="false"><b>Simulations</b><span>Simulated customers with personas work through scenarios against a staging agent.</span><i></i></button>
+            <button type="button" role="tab" data-i="11" aria-selected="false"><b>Workflows</b><span>Operator-triggered jobs, configured and run from the console.</span><i></i></button>
+        </div>
+        <div class="shots-view">
+          <div class="tw-bar"><span class="tw-dots"><i></i><i></i><i></i></span><span class="tw-url" data-shot-url>helpdesk.acme.dev</span></div>
+          <div class="shots-imgs" role="tabpanel">
+            <img src="assets/tour/chat-home.webp" width="1600" height="950" loading="lazy" alt="The Acme Helpdesk chat with a sidebar of conversations, a workspace menu and four conversation starters." data-url="helpdesk.acme.dev" class="on">
+            <img src="assets/tour/connections-tool-call.webp" width="1600" height="950" loading="lazy" alt="A chat turn where the agent calls lookup_order and answers that the order was delivered." data-url="helpdesk.acme.dev/c/a-10432">
+            <img src="assets/tour/memory-saved.webp" width="1600" height="950" loading="lazy" alt="The user asks the agent to remember they manage the Kraków office; a card says Saved to your memory." data-url="helpdesk.acme.dev/c/memory">
+            <img src="assets/tour/skills-refund.webp" width="1600" height="950" loading="lazy" alt="The agent reads the refund_policy skill, then answers with the refund timeline." data-url="helpdesk.acme.dev/c/refund">
+            <img src="assets/tour/vector-store-answer.webp" width="1600" height="950" loading="lazy" alt="The agent calls search_docs and answers how to find invoices, citing the help-centre article." data-url="helpdesk.acme.dev/c/invoices">
+            <img src="assets/tour/feedback-reason.webp" width="1600" height="950" loading="lazy" alt="A thumbs-down on an answer opens reasons and a note." data-url="helpdesk.acme.dev/c/a-10432#m-4">
+            <img src="assets/tour/breakdown-canvas.webp" width="1600" height="950" loading="lazy" alt="The breakdown canvas beside the chat with a goal, a summary and four sections." data-url="helpdesk.acme.dev/c/acme-pro">
+            <img src="assets/tour/console-overview.webp" width="1600" height="950" loading="lazy" alt="The console overview: 429 conversations, 2.2k turns, 5.7M tokens and $5.38 spend." data-url="helpdesk.acme.dev/admin/">
+            <img src="assets/tour/analytics-console.webp" width="1600" height="950" loading="lazy" alt="The Analytics page: a pivot table of conversations grouped by language." data-url="helpdesk.acme.dev/admin/analytics">
+            <img src="assets/tour/evaluations-run.webp" width="1600" height="950" loading="lazy" alt="An evaluation run with per-conversation scores and Passed, Failed or Measured outcomes." data-url="helpdesk.acme.dev/admin/evaluations">
+            <img src="assets/tour/simulations-run.webp" width="1600" height="950" loading="lazy" alt="A finished simulation run: 2 of 2 tasks passed, with the transcript." data-url="helpdesk.acme.dev/admin/simulations">
+            <img src="assets/tour/workflows-console.webp" width="1600" height="950" loading="lazy" alt="The Workflows page listing two workflows with Configure and Run buttons." data-url="helpdesk.acme.dev/admin/workflows">
           </div>
         </div>
       </div>

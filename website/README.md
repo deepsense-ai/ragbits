@@ -6,6 +6,15 @@ shared chrome, the rabbit sprites, code blocks and the on-this-page list come fr
 `assets/site.js`, and the styles from `assets/site.css`. The site is dark by default; the header
 toggle switches to light.
 
+The site wears one of two names, set in `assets/brand.js` (loaded synchronously on every page): `hostapp`
+(the default for now, with the rabbit dressed as a sensei: headband, beard and black belt) or `ragbits`.
+Append `?brand=ragbits` or `?brand=hostapp` to any URL to switch (it is remembered), or use the switch in
+the footer. Text that carries the name is marked `data-brand-text`; blocks only one brand shows are
+`.b-hostapp` / `.b-ragbits`.
+
+After the hero come a quick start (an install one-liner, placeholder until `install.sh` exists, beside a
+video placeholder) and a gallery of the real screenshots in `assets/tour/`.
+
 The landing page opens with a product tour: the rabbit walks through mock screens (chat, memory,
 feedback, analytics, connections, Slack, the turn record), acting out the pets extension's moments
 with their props. Each scene's beats and caption live in `SCENES` in `assets/site.js`; each screen's

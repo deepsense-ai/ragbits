@@ -53,6 +53,32 @@
     bugScurrying: ["o.....o", ".o...o.", "..ooo..", ".orrro.", "orrorro", ".orrro.", ".o.o.o."]
   };
   var HEAD_ONLY = EARS_UP.concat([HEAD_TOP, HEAD, EYES_OPEN, NOSE, CHIN]);
+
+  /* Under the hostapp name the rabbit is the sensei: a red hachimaki with its knot trailing off the
+     right edge, a long silver beard, and a black belt. Rows follow rabbit(): 8 is the brow, 11–12 the
+     chin, 13–15 the body. The knot draws past the 14-column viewBox; sprite SVGs overflow visibly. */
+  var BRAND = window.SITE_BRAND || { key: "ragbits", name: "ragbits", product: "Ragbits", suffix: "v2", full: "Ragbits v2", title: "Ragbits v2" };
+  function sensei(rows, band) {
+    var r = rows.slice();
+    if (band) {
+      r[8] = ".orrrrwwrrrrorr";
+      r[9] = r[9].slice(0, 14) + "rr";
+    }
+    if (r.length > 11) r[11] = "..offmwwmffo..";
+    if (r.length > 12) r[12] = "..offmwwmffo..";
+    if (r.length > 15) {
+      r[13] = ".offfmwwmfffo.";
+      r[14] = "ottttmwwmtttto";
+      r[15] = "offfffmmftftfo";
+    }
+    return r;
+  }
+  if (BRAND.key === "hostapp") {
+    Object.keys(FRAMES).forEach(function (k) { FRAMES[k] = sensei(FRAMES[k], k.indexOf("goggles") !== 0); });
+    DRIVER.wind = sensei(DRIVER.wind, true);
+    DRIVER.happy = sensei(DRIVER.happy, true);
+    HEAD_ONLY = sensei(HEAD_ONLY, true).concat(["....omwwmo....", ".....owwo.....", "......oo......"]);
+  }
   var HEART = [".pp.pp.", "ppppppp", "ppppppp", ".ppppp.", "..ppp..", "...p..."];
   var PALETTE = {
     o: "var(--pet-outline)", e: "var(--pet-eye)", f: "var(--pet-fur)", s: "var(--pet-shade)",
@@ -202,7 +228,7 @@
     el.innerHTML =
       '<div class="wrap">' +
       (isDocs ? '<button class="icon-btn menu-btn" type="button" id="menu-btn" aria-label="Open navigation" aria-expanded="false">' + ICONS.menu + "</button>" : "") +
-      '<a class="brand" href="index.html" aria-label="ragbits v2 home"><span class="pet" data-pet="head"></span>ragbits <span class="v">v2</span></a>' +
+      '<a class="brand" href="index.html" aria-label="' + BRAND.name + ' v2 home"><span class="pet" data-pet="head"></span>' + BRAND.name + ' <span class="v">v2</span></a>' +
       '<nav class="site-nav" aria-label="Main">' +
       '<a href="docs.html"' + cur(docsPages) + ">Docs</a>" +
       '<a href="tutorial-first-agent.html"' + cur(tutPages) + ">Tutorials</a>" +
@@ -266,7 +292,10 @@
     if (!el) return;
     el.className = "site-footer";
     el.innerHTML =
-      '<div class="wrap"><div><span class="ds">deepsense.ai</span> · ragbits v2. Python packages ship under the working name <code>ragbits</code>.</div>' +
+      '<div class="wrap"><div><span class="ds">deepsense.ai</span> · ' + BRAND.name + ' v2. Python packages ship under the working name <code>ragbits</code>.' +
+      '<span class="brand-switch" aria-label="Site name">' + Object.keys(window.SITE_BRANDS || {}).map(function (k) {
+        return '<a href="?brand=' + k + '"' + (k === BRAND.key ? ' aria-current="true"' : "") + ">" + k + "</a>";
+      }).join("") + "</span></div>" +
       '<nav aria-label="Footer"><a href="docs.html">Docs</a><a href="tutorial-first-agent.html">Tutorials</a><a href="extensions.html">Extensions</a><a href="skills.html">Agent skills</a>' +
       '<a href="' + REPO + '" target="_blank" rel="noopener">GitHub</a><a href="https://deepsense.ai" target="_blank" rel="noopener">deepsense.ai</a></nav></div>';
   }
@@ -757,7 +786,69 @@
     root.querySelectorAll(".aside").forEach(function (a) { sides.observe(a); });
   }
 
+  /* Screenshot gallery: a tab per feature, one framed screenshot at a time. It advances on its own
+     while in view, until someone picks a tab. */
+  function shots(root) {
+    var tabs = [].slice.call(root.querySelectorAll('[role="tab"]'));
+    var imgs = [].slice.call(root.querySelectorAll(".shots-imgs img"));
+    var url = root.querySelector("[data-shot-url]");
+    var DUR = 5200, idx = 0, timer = null, auto = !reduced, visible = false;
+    function show(i) {
+      var n = +tabs[i].getAttribute("data-i");
+      idx = i;
+      tabs.forEach(function (t, k) {
+        t.setAttribute("aria-selected", k === i ? "true" : "false");
+        t.tabIndex = k === i ? 0 : -1;
+        t.classList.remove("run");
+      });
+      imgs.forEach(function (im, k) { im.classList.toggle("on", k === n); });
+      url.textContent = imgs[n].getAttribute("data-url");
+      if (auto && visible) { void tabs[i].offsetWidth; tabs[i].style.setProperty("--dur", DUR + "ms"); tabs[i].classList.add("run"); }
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (!auto || !visible || document.hidden) { tabs[idx].classList.remove("run"); return; }
+      show(idx);
+      timer = setTimeout(function () { show((idx + 1) % tabs.length); schedule(); }, DUR);
+    }
+    function pick(i) { auto = false; clearTimeout(timer); show(i); }
+    tabs.forEach(function (t, i) { t.addEventListener("click", function () { pick(i); }); });
+    root.querySelector('[role="tablist"]').addEventListener("keydown", function (e) {
+      var d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      var n = (idx + d + tabs.length) % tabs.length;
+      pick(n); tabs[n].focus();
+      tabs[n].scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    document.addEventListener("visibilitychange", schedule);
+    show(0);
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (en) { visible = en[0].isIntersecting; schedule(); }, { threshold: 0.3 }).observe(root);
+    }
+  }
+
+  /* Quick start: the terminal types itself out the first time it scrolls into view. */
+  function quickstart(root) {
+    if (reduced || !("IntersectionObserver" in window)) { root.classList.add("in"); return; }
+    root.classList.add("armed");
+    var o = new IntersectionObserver(function (en) {
+      if (en[0].isIntersecting) { root.classList.add("in"); o.disconnect(); }
+    }, { threshold: 0.35 });
+    o.observe(root);
+  }
+
+  /* The name: the tab title and every [data-brand-text="product|suffix|full|title|name"] on the page. */
+  function brandText() {
+    document.title = document.title.replace(/ragbits v2/i, BRAND.title);
+    document.querySelectorAll("[data-brand-text]").forEach(function (el) {
+      var v = BRAND[el.getAttribute("data-brand-text")];
+      if (v) el.textContent = v;
+    });
+  }
+
   function init() {
+    brandText();
     header();
     sidebar();
     footer();
@@ -770,6 +861,8 @@
     document.querySelectorAll("[data-loop]").forEach(loopPet);
     document.querySelectorAll("[data-tour]").forEach(tour);
     document.querySelectorAll("[data-arch]").forEach(arch);
+    document.querySelectorAll("[data-shots]").forEach(shots);
+    document.querySelectorAll("[data-qs]").forEach(quickstart);
     document.querySelectorAll(".install .copy").forEach(function (b) {
       b.addEventListener("click", function () {
         var t = b.parentElement.querySelector("span");
