@@ -1,13 +1,17 @@
 //! What the app asks the ragbits server — blocking calls, each run on a worker thread:
-//! `GET /api/desktop/config`, `POST /api/desktop/agui` (an AG-UI stream), and the `voice`
-//! extension's `POST /api/voice/transcriptions` / `POST /api/voice/speech`.
+//! `GET /api/desktop/config`, `POST /api/desktop/agui` (an AG-UI stream), the `pets` extension's
+//! `/api/pets`, the `voice` extension's `POST /api/voice/transcriptions` / `POST /api/voice/speech`,
+//! and whether the web channel is there to show a conversation in the sidebar (`GET /api/config`).
 
 use std::io::{BufRead, BufReader, Read};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+use crate::auth::{self, Credentials, RefreshError};
 
 /// The voice capability as the server's `voice` extension announces it.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -56,47 +60,150 @@ pub enum TurnEvent {
     Waiting,
     /// The turn failed; the server's sentence.
     Error(String),
+    /// Something the card cannot show — an image, an artifact, a source, a plan, a confirmation
+    /// waiting for a click, an extension's turn event: the sidebar opens on the conversation.
+    Rich,
 }
 
-/// Why `GET /api/desktop/config` gave no config.
+/// How the app proves who the person is.
+pub enum Credential {
+    /// A server without sign-in.
+    None,
+    /// A token from `config.toml` (an embed token, a service account key).
+    Token(String),
+    /// What signing in from the setup screen left; refreshed as it runs out.
+    OAuth(Mutex<Credentials>),
+}
+
+/// A call that got no useful answer.
 #[derive(Debug, Clone, PartialEq)]
-pub enum BootError {
-    /// Nothing answered — the server is not up yet, or not at that address. Worth asking again.
+pub enum CallError {
+    /// Nothing answered.
     Unreachable(String),
-    /// The server answered and said no (sign-in, no desktop channel, a bad body).
+    /// The server answered no, or the answer could not be read.
     Refused(String),
+}
+
+impl From<CallError> for String {
+    fn from(error: CallError) -> String {
+        match error {
+            CallError::Unreachable(e) | CallError::Refused(e) => e,
+        }
+    }
+}
+
+/// A pet in the person's collection, as `GET /api/pets` lists it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PetEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub unlocked: bool,
+}
+
+/// `GET /api/pets`: the pet the person shows, whether they show one, and the collection.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PetCollection {
+    #[serde(default = "rabbit")]
+    pub selected: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub pets: Vec<PetEntry>,
+}
+
+fn rabbit() -> String {
+    "rabbit".to_string()
 }
 
 pub struct Server {
     base: String,
-    token: Option<String>,
+    credential: Credential,
     http: Client,
 }
 
+pub fn http_client() -> Result<Client, String> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        // A turn streams for as long as the agent works; the short calls set their own.
+        .timeout(None::<Duration>)
+        .user_agent(concat!("ragbits-desktop/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("could not start the HTTP client: {e}"))
+}
+
 impl Server {
-    pub fn new(base: &str, token: Option<String>) -> Result<Self, String> {
-        let http = Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            // A turn streams for as long as the agent works; the short calls set their own.
-            .timeout(None::<Duration>)
-            .user_agent(concat!("ragbits-desktop/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| format!("could not start the HTTP client: {e}"))?;
-        Ok(Self { base: base.trim_end_matches('/').to_string(), token, http })
+    pub fn new(base: &str, credential: Credential) -> Result<Self, String> {
+        Ok(Self { base: base.trim_end_matches('/').to_string(), credential, http: http_client()? })
     }
 
     pub fn base(&self) -> &str {
         &self.base
     }
 
-    fn authorized(&self, request: RequestBuilder) -> RequestBuilder {
-        match &self.token {
-            Some(token) => request.bearer_auth(token),
-            None => request,
+    pub fn signed_in(&self) -> bool {
+        matches!(self.credential, Credential::OAuth(_))
+    }
+
+    /// The bearer to present now — for signed-in credentials, refreshed first when it is running
+    /// out. The lock is held across the refresh: a refresh token is single-use.
+    fn bearer(&self) -> Result<Option<String>, CallError> {
+        match &self.credential {
+            Credential::None => Ok(None),
+            Credential::Token(token) => Ok(Some(token.clone())),
+            Credential::OAuth(creds) => {
+                let mut creds = creds.lock().expect("credentials");
+                if creds.expiring() {
+                    self.refresh_locked(&mut creds)?;
+                }
+                Ok(Some(creds.access_token.clone()))
+            }
         }
     }
 
-    fn check(&self, response: Response, what: &str) -> Result<Response, String> {
+    fn refresh_locked(&self, creds: &mut Credentials) -> Result<(), CallError> {
+        match auth::refresh(&self.http, creds) {
+            Ok(()) => {
+                if let Err(e) = auth::save(creds) {
+                    eprintln!("ragbits-desktop: could not save the refreshed sign-in: {e}");
+                }
+                Ok(())
+            }
+            Err(RefreshError::SignInAgain(e)) => {
+                auth::forget();
+                Err(CallError::Refused(e))
+            }
+            Err(RefreshError::Failed(e)) => Err(CallError::Unreachable(e)),
+        }
+    }
+
+    /// Send what `build` makes, with the bearer. A signed-in call the server answers `401` is sent
+    /// once more after a refresh — unless another call refreshed meanwhile, which is then reused.
+    fn send(&self, build: impl Fn(&Client) -> RequestBuilder) -> Result<Response, CallError> {
+        let attempt = |bearer: &Option<String>| {
+            let request = build(&self.http);
+            let request = match bearer {
+                Some(token) => request.bearer_auth(token),
+                None => request,
+            };
+            request.send().map_err(|e| CallError::Unreachable(self.unreachable(e)))
+        };
+        let bearer = self.bearer()?;
+        let response = attempt(&bearer)?;
+        let Credential::OAuth(creds) = &self.credential else { return Ok(response) };
+        if response.status().as_u16() != 401 {
+            return Ok(response);
+        }
+        {
+            let mut creds = creds.lock().expect("credentials");
+            if Some(&creds.access_token) == bearer.as_ref() {
+                self.refresh_locked(&mut creds)?;
+            }
+        }
+        attempt(&self.bearer()?)
+    }
+
+    fn check(&self, response: Response, what: &str) -> Result<Response, CallError> {
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -105,8 +212,11 @@ impl Server {
             .json::<Value>()
             .ok()
             .and_then(|body| body.get("detail").and_then(Value::as_str).map(str::to_string));
-        Err(match status.as_u16() {
-            401 => "The server did not recognise you — set `token` in config.toml.".to_string(),
+        Err(CallError::Refused(match status.as_u16() {
+            401 if self.signed_in() => {
+                "Your sign-in has ended — sign in again from the settings (⚙).".to_string()
+            }
+            401 => "This server needs you to sign in — open the settings (⚙).".to_string(),
             403 => "The server refused this account.".to_string(),
             404 if what == "config" => {
                 "This server has no desktop channel — add it with app.add_channel(desktop(...))."
@@ -117,25 +227,31 @@ impl Server {
                 Some(detail) => format!("{what}: {detail}"),
                 None => format!("{what}: the server answered {status}"),
             },
-        })
+        }))
     }
 
     fn unreachable(&self, error: reqwest::Error) -> String {
         format!("Could not reach {}: {error}", self.base)
     }
 
-    pub fn boot_config(&self) -> Result<BootConfig, BootError> {
-        let request = self
-            .http
-            .get(format!("{}/api/desktop/config", self.base))
-            .timeout(Duration::from_secs(15));
-        let response = self
-            .authorized(request)
-            .send()
-            .map_err(|e| BootError::Unreachable(self.unreachable(e)))?;
-        self.check(response, "config")
-            .and_then(|r| r.json::<BootConfig>().map_err(|e| format!("config: {e}")))
-            .map_err(BootError::Refused)
+    pub fn boot_config(&self) -> Result<BootConfig, CallError> {
+        let url = format!("{}/api/desktop/config", self.base);
+        let response = self.send(|http| http.get(&url).timeout(Duration::from_secs(15)))?;
+        self.check(response, "config")?
+            .json::<BootConfig>()
+            .map_err(|e| CallError::Refused(format!("config: {e}")))
+    }
+
+    /// Whether the server runs the web channel, which the sidebar shows a conversation through.
+    pub fn has_web_channel(&self) -> bool {
+        let url = format!("{}/api/config", self.base);
+        self.send(|http| http.get(&url).timeout(Duration::from_secs(15)))
+            .is_ok_and(|response| response.status().is_success())
+    }
+
+    /// Where the web channel shows `thread_id`.
+    pub fn conversation_url(&self, thread_id: &str) -> String {
+        format!("{}/conversation/{thread_id}", self.base)
     }
 
     /// Run one turn of `thread_id` with `text` as the person's message, calling `on` for each event
@@ -161,36 +277,45 @@ impl Server {
             "context": [],
             "forwardedProps": forwarded,
         });
-        let request = self
-            .http
-            .post(format!("{}/api/desktop/agui", self.base))
-            .header("Accept", "text/event-stream")
-            .json(&body);
-        let response = self.authorized(request).send().map_err(|e| self.unreachable(e))?;
+        let url = format!("{}/api/desktop/agui", self.base);
+        let response =
+            self.send(|http| http.post(&url).header("Accept", "text/event-stream").json(&body))?;
         let response = self.check(response, "turn")?;
         read_stream(response, &mut on)
     }
 
+    /// The person's pets: which one they show and the collection to choose from.
+    pub fn pets(&self) -> Result<PetCollection, String> {
+        let url = format!("{}/api/pets", self.base);
+        let response = self.send(|http| http.get(&url).timeout(Duration::from_secs(15)))?;
+        self.check(response, "pets")?.json().map_err(|e| format!("pets: {e}"))
+    }
+
+    /// Show `selected` (or no pet, `enabled` false) — the same choice the web widget makes.
+    pub fn select_pet(&self, selected: &str, enabled: bool) -> Result<PetCollection, String> {
+        let url = format!("{}/api/pets", self.base);
+        let body = json!({ "selected": selected, "enabled": enabled });
+        let response =
+            self.send(|http| http.put(&url).timeout(Duration::from_secs(15)).json(&body))?;
+        self.check(response, "pets")?.json().map_err(|e| format!("pets: {e}"))
+    }
+
     /// The pet the person chose in the `pets` extension, or `None` when they hid it.
     pub fn my_pet(&self) -> Result<Option<String>, String> {
-        let request =
-            self.http.get(format!("{}/api/pets", self.base)).timeout(Duration::from_secs(15));
-        let response = self.authorized(request).send().map_err(|e| self.unreachable(e))?;
-        let answer: Value =
-            self.check(response, "pets")?.json().map_err(|e| format!("pets: {e}"))?;
-        Ok(pet_shown(&answer))
+        let collection = self.pets()?;
+        Ok(collection.enabled.then_some(collection.selected))
     }
 
     /// What was said in a WAV recording.
     #[cfg_attr(not(feature = "voice"), allow(dead_code))]
     pub fn transcribe(&self, wav: Vec<u8>) -> Result<String, String> {
-        let request = self
-            .http
-            .post(format!("{}/api/voice/transcriptions", self.base))
-            .header("Content-Type", "audio/wav")
-            .timeout(Duration::from_secs(90))
-            .body(wav);
-        let response = self.authorized(request).send().map_err(|e| self.unreachable(e))?;
+        let url = format!("{}/api/voice/transcriptions", self.base);
+        let response = self.send(|http| {
+            http.post(&url)
+                .header("Content-Type", "audio/wav")
+                .timeout(Duration::from_secs(90))
+                .body(wav.clone())
+        })?;
         let answer: Value = self
             .check(response, "transcription")?
             .json()
@@ -201,12 +326,10 @@ impl Server {
     /// `text` spoken aloud, as the provider's audio bytes.
     #[cfg_attr(not(feature = "voice"), allow(dead_code))]
     pub fn speak(&self, text: &str) -> Result<Vec<u8>, String> {
-        let request = self
-            .http
-            .post(format!("{}/api/voice/speech", self.base))
-            .timeout(Duration::from_secs(90))
-            .json(&json!({ "text": text }));
-        let response = self.authorized(request).send().map_err(|e| self.unreachable(e))?;
+        let url = format!("{}/api/voice/speech", self.base);
+        let body = json!({ "text": text });
+        let response =
+            self.send(|http| http.post(&url).timeout(Duration::from_secs(90)).json(&body))?;
         let mut bytes = Vec::new();
         self.check(response, "speech")?
             .read_to_end(&mut bytes)
@@ -245,13 +368,14 @@ fn read_stream(body: impl Read, on: &mut impl FnMut(TurnEvent)) -> Result<(), St
     Ok(())
 }
 
-/// The pet `GET /api/pets` says the person shows: `selected`, unless they switched it off.
-fn pet_shown(collection: &Value) -> Option<String> {
-    if collection.get("enabled").and_then(Value::as_bool) == Some(false) {
-        return None;
-    }
-    Some(collection.get("selected").and_then(Value::as_str).unwrap_or("rabbit").to_string())
-}
+/// The reserved custom events (ADR 0244) that are something to look at rather than bookkeeping.
+const RICH_CUSTOM: [&str; 5] = [
+    "ragbits.image",
+    "ragbits.artifact",
+    "ragbits.reference",
+    "ragbits.document_source",
+    "ragbits.subagent",
+];
 
 fn interpret(data: &str) -> Option<TurnEvent> {
     let event: Value = serde_json::from_str(data).ok()?;
@@ -265,8 +389,25 @@ fn interpret(data: &str) -> Option<TurnEvent> {
         "RUN_ERROR" => {
             Some(TurnEvent::Error(text("message").unwrap_or_else(|| "the turn failed".into())))
         }
-        "CUSTOM" if text("name").as_deref() == Some("ragbits.turn_waiting") => {
-            Some(TurnEvent::Waiting)
+        "CUSTOM" => {
+            let name = text("name")?;
+            if name == "ragbits.turn_waiting" {
+                Some(TurnEvent::Waiting)
+            } else if RICH_CUSTOM.contains(&name.as_str())
+                || !(name.starts_with("ragbits.") || name.starts_with("ragbits."))
+            {
+                // A reserved custom event the card cannot draw, or an extension's turn event
+                // (`connections.required`, …) that asks for the web channel's rendering.
+                Some(TurnEvent::Rich)
+            } else {
+                None
+            }
+        }
+        "ACTIVITY_SNAPSHOT" => Some(TurnEvent::Rich),
+        "RUN_FINISHED"
+            if event.pointer("/outcome/type").and_then(Value::as_str) == Some("interrupt") =>
+        {
+            Some(TurnEvent::Rich)
         }
         _ => None,
     }
@@ -280,8 +421,8 @@ mod tests {
     fn a_server_not_up_yet_is_unreachable_not_refused() {
         // Bind then drop a listener: the port is free, so nothing answers there.
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let server = Server::new(&format!("http://127.0.0.1:{port}"), None).unwrap();
-        assert!(matches!(server.boot_config(), Err(BootError::Unreachable(_))));
+        let server = Server::new(&format!("http://127.0.0.1:{port}"), Credential::None).unwrap();
+        assert!(matches!(server.boot_config(), Err(CallError::Unreachable(_))));
     }
 
     #[test]
@@ -297,8 +438,8 @@ mod tests {
                 b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
             );
         });
-        let server = Server::new(&format!("http://127.0.0.1:{port}"), None).unwrap();
-        assert!(matches!(server.boot_config(), Err(BootError::Refused(_))));
+        let server = Server::new(&format!("http://127.0.0.1:{port}"), Credential::None).unwrap();
+        assert!(matches!(server.boot_config(), Err(CallError::Refused(_))));
     }
 
     fn events(stream: &str) -> Vec<TurnEvent> {
@@ -344,11 +485,25 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_pet_is_no_pet() {
-        assert_eq!(
-            pet_shown(&json!({"selected": "whale", "enabled": true})).as_deref(),
-            Some("whale")
+    fn what_the_card_cannot_show_opens_the_sidebar() {
+        let stream = concat!(
+            "data: {\"type\":\"CUSTOM\",\"name\":\"ragbits.usage\",\"value\":{}}\n\n",
+            "data: {\"type\":\"CUSTOM\",\"name\":\"ragbits.image\",\"value\":{}}\n\n",
+            "data: {\"type\":\"CUSTOM\",\"name\":\"connections.required\",\"value\":{}}\n\n",
+            "data: {\"type\":\"ACTIVITY_SNAPSHOT\",\"messageId\":\"a\",\"content\":{}}\n\n",
+            "data: {\"type\":\"RUN_FINISHED\",\"outcome\":{\"type\":\"success\"}}\n\n",
+            "data: {\"type\":\"RUN_FINISHED\",\"outcome\":{\"type\":\"interrupt\",\"interrupts\":[]}}\n\n",
         );
-        assert_eq!(pet_shown(&json!({"selected": "whale", "enabled": false})), None);
+        assert_eq!(events(stream), vec![TurnEvent::Rich; 4]);
+    }
+
+    #[test]
+    fn a_pet_collection_reads() {
+        let pets: PetCollection = serde_json::from_str(
+            r#"{"selected":"whale","enabled":false,"completed_turns":3,"active_days":1,
+                "pets":[{"id":"rabbit","name":"Rabbit","description":"","unlocked":true,"earned":false}]}"#,
+        )
+        .unwrap();
+        assert!(!pets.enabled && pets.selected == "whale" && pets.pets[0].unlocked);
     }
 }

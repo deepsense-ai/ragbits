@@ -1,6 +1,7 @@
 //! The hotkey's spelling — modifiers then one key, joined by `+` (`Ctrl+Shift+Space`) — the same
 //! grammar `ragbits_desktop.validate_hotkey` checks on the server.
 
+use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+Space";
@@ -27,6 +28,49 @@ pub fn parse(spec: &str) -> Result<HotKey, String> {
         Some(mods),
         key_code(key).ok_or_else(|| format!("hotkey {spec:?}: {key:?} is not a key"))?,
     ))
+}
+
+/// The spelling of a key combination pressed on the setup screen, or `None` while it is not one the
+/// app can bind — no modifier yet, or a key outside the grammar. `Escape` is never offered: it hides
+/// the pad.
+pub fn from_egui(modifiers: egui::Modifiers, key: egui::Key) -> Option<String> {
+    let name = match key {
+        egui::Key::Space => "Space".to_string(),
+        egui::Key::Enter => "Enter".to_string(),
+        egui::Key::Tab => "Tab".to_string(),
+        egui::Key::Backtick => "Backquote".to_string(),
+        egui::Key::Slash => "Slash".to_string(),
+        egui::Key::Period => "Period".to_string(),
+        egui::Key::Comma => "Comma".to_string(),
+        other => {
+            let name = other.name();
+            let single = name.len() == 1 && name.chars().all(|c| c.is_ascii_alphanumeric());
+            let function = name.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok());
+            if !(single || function) {
+                return None;
+            }
+            name.to_string()
+        }
+    };
+    let mut parts = Vec::new();
+    if modifiers.ctrl {
+        parts.push("Ctrl");
+    }
+    if modifiers.alt {
+        parts.push("Alt");
+    }
+    if modifiers.shift {
+        parts.push("Shift");
+    }
+    // On macOS ⌘ is `mac_cmd`; elsewhere egui never sets it, and the Super key is not reported.
+    if modifiers.mac_cmd {
+        parts.push("Cmd");
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let spec = format!("{}+{name}", parts.join("+"));
+    parse(&spec).ok().map(|_| spec)
 }
 
 fn key_code(key: &str) -> Option<Code> {
@@ -141,6 +185,17 @@ mod tests {
         assert_eq!(parse("super + f12").unwrap(), HotKey::new(Some(Modifiers::SUPER), Code::F12));
         assert_eq!(parse("Alt+K").unwrap(), HotKey::new(Some(Modifiers::ALT), Code::KeyK));
         assert_eq!(parse("Ctrl+7").unwrap(), HotKey::new(Some(Modifiers::CONTROL), Code::Digit7));
+    }
+
+    #[test]
+    fn a_pressed_combination_is_spelled_as_the_server_spells_it() {
+        let ctrl_shift = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
+        assert_eq!(from_egui(ctrl_shift, egui::Key::Space).as_deref(), Some("Ctrl+Shift+Space"));
+        let alt = egui::Modifiers { alt: true, ..Default::default() };
+        assert_eq!(from_egui(alt, egui::Key::K).as_deref(), Some("Alt+K"));
+        assert_eq!(from_egui(alt, egui::Key::F12).as_deref(), Some("Alt+F12"));
+        assert_eq!(from_egui(egui::Modifiers::default(), egui::Key::K), None);
+        assert_eq!(from_egui(alt, egui::Key::ArrowUp), None);
     }
 
     #[test]

@@ -1,15 +1,16 @@
 //! The app's settings: `config.toml` in the config directory, then `RAGBITS_DESKTOP_<KEY>`, then
 //! `--<key>` flags — each later source wins. A setting left unset takes the server's suggestion
-//! (`GET /api/desktop/config`) where it has one.
+//! (`GET /api/desktop/config`) where it has one. The setup screen writes `config.toml`; a sign-in is
+//! kept apart from it, in `credentials.json` (see `auth`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SERVER: &str = "http://localhost:8000";
 
 /// `config.toml` as written; every key optional.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct FileSettings {
     server: Option<String>,
@@ -35,8 +36,22 @@ pub struct Settings {
     pub voice: bool,
     /// `None`: the server's suggestion.
     pub speak_replies: Option<bool>,
-    /// Where the settings were read from, for the help text.
+    /// Where the settings were read from, and where the setup screen saves them.
     pub path: Option<PathBuf>,
+    /// Open the setup screen first: there is no settings file and nothing named a server, or the
+    /// person asked (`--setup`).
+    pub setup: bool,
+}
+
+/// What the setup screen chose, saved over `config.toml`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choices {
+    pub server: String,
+    /// Kept as it was when the person signed in instead of pasting one.
+    pub token: Option<String>,
+    pub hotkey: String,
+    pub voice: bool,
+    pub speak_replies: bool,
 }
 
 pub const USAGE: &str = "\
@@ -53,6 +68,7 @@ OPTIONS:
     --symbol-image <PATH>  the PNG shown where there is no pet (default: a plain badge)
     --voice / --no-voice   use voice where the server offers it (default: on)
     --speak / --quiet      read replies aloud (default: the server's suggestion)
+    --setup                open the setup screen (it opens by itself on the first start)
     -h, --help             print this and exit
 
 Every option is also RAGBITS_DESKTOP_<NAME> in the environment (RAGBITS_DESKTOP_SYMBOL_IMAGE, …).
@@ -99,7 +115,9 @@ impl Settings {
         while let Some(arg) = iter.next() {
             match arg.as_str() {
                 "-h" | "--help" => return Ok(Loaded::Help),
-                "--voice" | "--no-voice" | "--speak" | "--quiet" => flags.push((arg, None)),
+                "--voice" | "--no-voice" | "--speak" | "--quiet" | "--setup" => {
+                    flags.push((arg, None))
+                }
                 "--config" | "--server" | "--token" | "--hotkey" | "--symbol-image" => {
                     let value =
                         iter.next().ok_or_else(|| format!("{arg} needs a value\n\n{USAGE}"))?;
@@ -117,6 +135,7 @@ impl Settings {
             .map(PathBuf::from);
         let path =
             explicit_path.clone().or_else(|| config_dir().map(|dir| dir.join("config.toml")));
+        let file_exists = path.as_ref().is_some_and(|path| path.exists());
         let file = match &path {
             Some(path) if path.exists() => {
                 let text = std::fs::read_to_string(path)
@@ -130,6 +149,9 @@ impl Settings {
             _ => FileSettings::default(),
         };
 
+        let server_named = file.server.is_some()
+            || env("RAGBITS_DESKTOP_SERVER").is_some()
+            || flags.iter().any(|(name, _)| name == "--server");
         let mut settings = Settings {
             server: file.server.unwrap_or_else(|| DEFAULT_SERVER.to_string()),
             token: non_empty(file.token),
@@ -138,7 +160,9 @@ impl Settings {
             voice: file.voice.unwrap_or(true),
             speak_replies: file.speak_replies,
             path,
+            setup: false,
         };
+        settings.setup = !file_exists && !server_named;
 
         if let Some(v) = env("RAGBITS_DESKTOP_SERVER") {
             settings.server = v;
@@ -169,28 +193,58 @@ impl Settings {
                 ("--no-voice", None) => settings.voice = false,
                 ("--speak", None) => settings.speak_replies = Some(true),
                 ("--quiet", None) => settings.speak_replies = Some(false),
+                ("--setup", None) => settings.setup = true,
                 _ => {}
             }
         }
 
-        settings.server = settings.server.trim().trim_end_matches('/').to_string();
-        if !(settings.server.starts_with("https://") || settings.server.starts_with("http://")) {
-            return Err(format!("server must be an http(s) URL, got {:?}", settings.server));
-        }
-        if settings.token.is_some()
-            && settings.server.starts_with("http://")
-            && !is_local(&settings.server)
-        {
-            return Err(
-                "refusing to send a token to a plaintext http:// server that is not localhost"
-                    .to_string(),
-            );
-        }
+        settings.server = checked_server(&settings.server, settings.token.as_deref())?;
         if let Some(hotkey) = &settings.hotkey {
             crate::hotkey::parse(hotkey)?;
         }
         Ok(Loaded::Run(settings))
     }
+}
+
+/// Check a server URL the way the settings are checked, answering it without a trailing slash.
+pub fn checked_server(raw: &str, token: Option<&str>) -> Result<String, String> {
+    let server = raw.trim().trim_end_matches('/').to_string();
+    if !(server.starts_with("https://") || server.starts_with("http://")) {
+        return Err(format!("server must be an http(s) URL, got {server:?}"));
+    }
+    if token.is_some() && server.starts_with("http://") && !is_local(&server) {
+        return Err("refusing to send a token to a plaintext http:// server that is not localhost"
+            .to_string());
+    }
+    Ok(server)
+}
+
+/// Write the setup screen's `choices` over the settings file at `path`, keeping the keys it does
+/// not choose (`symbol_image`).
+pub fn save(path: &Path, choices: &Choices) -> Result<(), String> {
+    let mut file = match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str::<FileSettings>(&text).unwrap_or_default(),
+        Err(_) => FileSettings::default(),
+    };
+    file.server = Some(choices.server.clone());
+    file.token = choices.token.clone().filter(|t| !t.trim().is_empty());
+    file.hotkey = Some(choices.hotkey.clone());
+    file.voice = Some(choices.voice);
+    file.speak_replies = Some(choices.speak_replies);
+    let text = format!(
+        "# ragbits desktop — written by the setup screen (ragbits-desktop --setup opens it again).\n{}",
+        toml::to_string(&file).map_err(|e| e.to_string())?
+    );
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(unix)]
+    if file.token.is_some() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 fn is_local(url: &str) -> bool {
@@ -265,6 +319,39 @@ mod tests {
         let refused =
             with_empty_file(&["--server", "http://assistant.example.com", "--token", "t"]);
         assert!(refused.err().unwrap().contains("plaintext"));
+    }
+
+    #[test]
+    fn the_setup_screen_opens_when_asked_and_not_once_set_up() {
+        let Ok(Loaded::Run(named)) = with_empty_file(&["--setup"]) else { panic!("settings") };
+        assert!(named.setup, "--setup opens it");
+        let Ok(Loaded::Run(configured)) = with_empty_file(&[]) else { panic!("settings") };
+        assert!(!configured.setup, "a settings file means set up already");
+    }
+
+    #[test]
+    fn the_setup_screen_saves_over_the_file_and_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(format!("ragbits-desktop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "symbol_image = \"/logo.png\"\nhotkey = \"Alt+K\"\n").unwrap();
+        let choices = Choices {
+            server: "https://desk.example".into(),
+            token: None,
+            hotkey: "Ctrl+Alt+Space".into(),
+            voice: false,
+            speak_replies: true,
+        };
+        save(&path, &choices).unwrap();
+        let args = ["--config", path.to_str().unwrap()].map(String::from);
+        let Ok(Loaded::Run(settings)) = Settings::load_from(args, |_| None) else {
+            panic!("settings")
+        };
+        assert_eq!(settings.server, "https://desk.example");
+        assert_eq!(settings.hotkey.as_deref(), Some("Ctrl+Alt+Space"));
+        assert_eq!(settings.symbol_image, Some(PathBuf::from("/logo.png")));
+        assert!(!settings.voice && settings.speak_replies == Some(true) && !settings.setup);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

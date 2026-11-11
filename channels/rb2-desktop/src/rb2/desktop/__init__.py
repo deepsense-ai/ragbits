@@ -1,9 +1,12 @@
 """The desktop channel (ADR 0263): a project's agent one hotkey away on a person's desktop.
 
 The channel has two halves. The **desktop app** (``channels/rb2-desktop/app``, Rust) runs on the
-person's machine: it registers a global hotkey and, when it is pressed, shows the **desktop figure**
-in the bottom-right corner of the screen, with a box to type a message into and, where the server
-offers voice, a button to hold and speak. The figure is the person's **pet** where the ``pets``
+person's machine: it starts hidden, registers a global hotkey and, on it, shows the **pad** — the
+desktop figure and a card — in the bottom-right corner of the screen: held, the hotkey records and
+sends what was said where the server offers voice; tapped, it opens the box to type into. A reply the
+card cannot show opens the app's sidebar on the web channel's ``/conversation/<id>`` (ADR 0268). The
+app's first start is its setup screen, which signs the person in through the project's OAuth
+authorization server where it serves one. The figure is the person's **pet** where the ``pets``
 extension is installed and they have not hidden it — the pet they chose, read from ``/api/pets`` —
 and otherwise a **symbol**: the project's logo, or a plain badge. This
 package is the **server half**: what the app talks to.
@@ -129,7 +132,8 @@ class DesktopChannel:
                 "# (Linux ~/.config/ragbits-desktop, macOS ~/Library/Application Support/ai.ragbits.ragbits-desktop,",
                 "#  Windows %APPDATA%\\ragbits\\ragbits-desktop\\config).",
                 f'server = "{root}"',
-                "# An embed token the deployment's identity seam recognises; leave empty without sign-in.",
+                "# Leave empty and sign in from the app's setup screen (ragbits-desktop --setup); or paste",
+                "# an embed token or service account key the deployment's identity seam recognises.",
                 'token = ""',
                 f'hotkey = "{self.hotkey}"',
                 '# symbol_image = "/path/to/logo.png"   # the symbol shown where there is no pet',
@@ -140,8 +144,8 @@ class DesktopChannel:
         )
         return ChannelDescription(
             title="Desktop",
-            summary="A hotkey on the person's desktop opens their pet (or a symbol) in the screen's corner, "
-            "which takes a typed or spoken message.",
+            summary="A hotkey on the person's desktop calls up their pet (or a symbol) in the screen's corner: "
+            "held, it takes a spoken message; tapped, a typed one. Rich replies open a sidebar.",
             facts=(
                 ChannelFact("Title", self.title),
                 ChannelFact("Suggested hotkey", self.hotkey, help="The app's own config.toml wins."),

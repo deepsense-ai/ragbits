@@ -403,11 +403,30 @@ seam recognises. It reads whether `pets` and `voice` are on and imports neither.
 _Avoid_: desktop client (that is the app), tray app, launcher (Serving & Ops' word)
 
 **Desktop app**:
-The Rust binary (`channels/rb2-desktop/app`) a person runs: it binds the hotkey, shows the desktop
-figure in the bottom-right corner of the screen with a box to type into and, where the server
-offers voice, a button to hold and speak. Its own settings (`config.toml`, `RAGBITS_DESKTOP_*`, flags)
-win over the server's suggestions.
+The Rust binary (`channels/rb2-desktop/app`) a person downloads and points at a server: it starts
+hidden, binds the hotkey and, on it, shows the *pad* — the desktop figure and a card with a box to
+type into — in the bottom-right corner of the screen. Its own settings (`config.toml`,
+`RAGBITS_DESKTOP_*`, flags), written by the *setup screen*, win over the server's suggestions
+(ADR 0268).
 _Avoid_: desktop channel (the channel is both halves), agent, widget (the web channel's)
+
+**Pad** (desktop):
+The desktop figure above the card the reply streams into, in the screen's bottom-right corner; shown
+while the hotkey is held or after a tap, hidden by a tap, Esc or ✕.
+_Avoid_: popup (the web channel's), overlay, window
+
+**Setup screen** (desktop):
+The desktop app's configuration screen — the server, signing in, the hotkey, the pet, voice — opened
+on the first start, from the pad's ⚙ or with `--setup`. Signing in is the app as a public OAuth client
+of the project's authorization server, with a token for `<server>/api` kept in `credentials.json`
+(ADR 0268); a pasted token where the server has none.
+_Avoid_: preferences, onboarding, login screen
+
+**Sidebar** (desktop):
+The system webview that grows up the screen's right edge above the pad and shows the conversation as
+the web channel renders it, opened when a reply holds something the card cannot show — an image, an
+artifact, a source, a plan, a confirmation, an extension's turn event (ADR 0268). Needs the web channel.
+_Avoid_: panel, side panel, preview (not the web channel's conversation sidebar, which lists conversations)
 
 **Desktop figure**:
 What the desktop app shows in the corner: the person's *pet* where the server runs the `pets`
@@ -418,6 +437,7 @@ _Avoid_: desktop pet (it is a symbol without `pets`), mascot, avatar
 
 **Hotkey** (desktop):
 The system-wide key combination — modifiers and one key joined by `+`, `Ctrl+Shift+Space` by default
-— that shows or hides the desktop figure. The channel suggests one; the person's setting wins.
+— that calls up the pad: held, it records and sends what was said where voice is on; tapped, it shows
+the pad to type, or hides it. The channel suggests one; the person's setting wins (ADR 0268).
 _Avoid_: shortcut (inside one window), keybinding
 

@@ -1,9 +1,9 @@
 # Desk Buddy — the desktop channel
 
-A Pydantic AI assistant one hotkey away on your desktop. Press **Ctrl+Shift+Space** anywhere and your
-pet pops up in the bottom-right corner of the screen: type a question, or hold 🎤 and say it, and
-it answers — out loud when voice is on. The same agent is on the web chat too, with one memory per
-conversation whichever way you reach it.
+A Pydantic AI assistant one hotkey away on your desktop. Hold **Ctrl+Shift+Space** anywhere and say
+your question, or tap it and type: your pet comes up in the bottom-right corner of the screen and
+answers — out loud when voice is on. The same agent is on the web chat too, with one memory per
+conversation whichever way you reach it; a reply with more than text opens the app's sidebar on it.
 
 | What | Where it is set |
 | --- | --- |
@@ -12,8 +12,9 @@ conversation whichever way you reach it.
 | The pet in the corner | `rb2-pets`, installed in the workspace — each person's pick from the web chat |
 | The agent — short, plain answers for a small card and a speaker | `agent.py` |
 
-See [ADR 0263](../../docs/adr/0263-the-desktop-channel-is-a-native-app-over-its-own-agui-route.md)
-and [ADR 0264](../../docs/adr/0264-voice-is-an-extension-with-transcriber-and-synthesizer-providers.md).
+See [ADR 0263](../../docs/adr/0263-the-desktop-channel-is-a-native-app-over-its-own-agui-route.md),
+[ADR 0264](../../docs/adr/0264-voice-is-an-extension-with-transcriber-and-synthesizer-providers.md)
+and [ADR 0268](../../docs/adr/0268-the-desktop-app-starts-hidden-signs-in-itself-and-opens-a-sidebar-for-rich-replies.md).
 
 ## Run it
 
@@ -21,8 +22,9 @@ and [ADR 0264](../../docs/adr/0264-voice-is-an-extension-with-transcriber-and-sy
 mise run examples:desktop-assistant
 ```
 
-That serves the agent on :8100 and starts the desktop app pointed at it. The app starts visible in
-the corner; **Esc** hides it and the hotkey brings it back. Put the keys in `.env` at the repo root:
+That serves the agent on :8100 and starts the desktop app pointed at it. The app starts hidden: **hold**
+the hotkey to talk (let go to send), **tap** it to type, tap again or press **Esc** to hide it. Put the
+keys in `.env` at the repo root:
 
 ```bash
 OPENAI_API_KEY=...          # or PYDANTIC_AI_MODEL=<provider>:<model> and its key; `test` runs offline
@@ -39,8 +41,10 @@ RAGBITS_AUTH_DISABLED=1 uv run examples/desktop_assistant/server.py
 cargo run --release --manifest-path channels/rb2-desktop/app/Cargo.toml -- --server http://localhost:8100
 ```
 
-The voice build needs ALSA's headers on Linux (`libasound2-dev`); add `--no-default-features` to
-build the app text-only without them. The hotkey needs an X11 session (or XWayland) on Linux.
+The default build needs ALSA's headers (`libasound2-dev`) for voice and WebKitGTK's
+(`libwebkit2gtk-4.1-dev`) for the sidebar on Linux; `--no-default-features` builds the app text-only,
+with rich replies opening the browser. On Linux the app runs on X11 (through XWayland under Wayland).
+Without `--server` the app's first start is its setup screen; `--setup` opens it any time.
 
 ## Things to try
 
@@ -59,9 +63,10 @@ build the app text-only without them. The hotkey needs an X11 session (or XWayla
 ## Sign-in
 
 `RAGBITS_AUTH_DISABLED=1` serves every request as the dev user — for this demo only. Against a
-deployment with sign-in, give the app a token the deployment recognises: `token = "..."` in its
-`config.toml`, or `RAGBITS_DESKTOP_TOKEN`. The app refuses to send one to a plaintext server that is
-not localhost.
+deployment with sign-in that serves `auth(authorization_server=True)`, **Sign in…** on the app's setup
+screen does it: the deployment's own sign-in and consent page, inside the app. Otherwise give the app a
+token the deployment recognises — on the setup screen, `token = "..."` in its `config.toml`, or
+`RAGBITS_DESKTOP_TOKEN`. The app refuses to send one to a plaintext server that is not localhost.
 
 `tests/test_example_desktop_assistant.py` boots this example offline and checks what the app boots
 on, a turn through the desktop route, and the voice choice for each set of keys.
