@@ -243,8 +243,19 @@ set -euo pipefail
 # The dev user for every request — a local demo with no sign-in (see the example's README).
 RAGBITS_AUTH_DISABLED=1 uv run examples/desktop_assistant/server.py &
 server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cargo run --release --manifest-path channels/rb2-desktop/app/Cargo.toml -- --server http://localhost:8100
+# cargo run execs the app on Unix, so this pid is the app once it is built.
+cargo run --release --manifest-path channels/rb2-desktop/app/Cargo.toml -- --server http://localhost:8100 &
+app_pid=$!
+trap 'kill "$server_pid" "$app_pid" 2>/dev/null || true' EXIT
+# Whichever stops first ends the demo: an app waiting on a server that crashed would wait forever.
+while kill -0 "$server_pid" 2>/dev/null && kill -0 "$app_pid" 2>/dev/null; do
+  sleep 1
+done
+if ! kill -0 "$server_pid" 2>/dev/null; then
+  status=0; wait "$server_pid" || status=$?
+  echo "examples:desktop-assistant: the server exited (status $status) — stopping the app" >&2
+  exit "$status"
+fi
 """
 
 [tasks."examples:pydantic-travel"]
