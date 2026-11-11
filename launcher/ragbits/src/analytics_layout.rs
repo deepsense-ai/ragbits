@@ -135,9 +135,9 @@ impl Store {
 }
 
 /// Copy `project`'s layouts out of the JSON file earlier launchers kept, into a store that holds
-/// none yet, then rename the file `.imported`. Another project's entries in the file are dropped: a
-/// launcher fronts one. An unreadable file is left where it is and said so — it is a cache of
-/// preferences, not a record, and must not stop a boot.
+/// none yet, then rename the file `.imported`. Entries for any other project name are dropped: a
+/// launcher runs one project (ADR 0240). An unreadable file is left where it is and said so — it
+/// is a cache of preferences, not a record, and must not stop a boot.
 pub fn import_file(registry: &Registry, file: &Path, project: &str) -> Result<()> {
     #[derive(Deserialize)]
     struct Document {

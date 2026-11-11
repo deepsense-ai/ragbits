@@ -790,7 +790,7 @@ pub(crate) fn may_name_owners(principal: &AdminPrincipal) -> bool {
     principal.permissions.allows(crate::admin_permissions::PROJECT_USERS_READ)
 }
 
-/// Every project of this launcher whose conversations the operator may read.
+/// The project of this launcher, when the operator may read its conversations.
 ///
 /// A host holds its own project's record behind its own process, so the readable set *is* the
 /// registry: an unregistered project is not merely unlisted, it is unreachable. That is narrower
@@ -882,14 +882,12 @@ pub struct ReportsQuery {
     pub limit: usize,
 }
 
-/// What users reported, across every project of this launcher — newest first, filtered and paged
-/// here.
+/// What users reported in this launcher's project — newest first, filtered and paged here.
 ///
 /// Read through the host rather than the project's own routes for the same reason the transcript
 /// is: `rb2-bugreports` has no read route at all, and a report about a project that has since
-/// been stopped is exactly the one somebody needs to look at. Each host answers for its own record;
-/// the launcher is the only side that can merge and page across them, which is why this is one
-/// route rather than one per project.
+/// been stopped is exactly the one somebody needs to look at. The host answers for its own record;
+/// the launcher joins its triage record and pages the result.
 pub async fn console_reports(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
@@ -2874,11 +2872,11 @@ fn default_true() -> bool {
 }
 
 /// `POST /api/admins` — create a console account, and optionally provision the same address
-/// into projects in the same request (one form, two identities — proposed ADR 0067; the project
-/// half is ADR 0048's pending grant, claimed at first verified sign-in).
+/// into the project in the same request (one form, two identities — proposed ADR 0067; the
+/// project half is ADR 0048's pending grant, claimed at first verified sign-in).
 ///
-/// The grants are per-project relays with **per-project outcomes**: a project that is down or
-/// refuses does not fail the account creation, it is reported beside it — a multi-write with no
+/// The grant is a relay with **its own outcome**: a project that is down or refuses does not
+/// fail the account creation, it is reported beside it — a two-part write with no
 /// transaction across it must say what happened where, not pretend it was atomic.
 pub async fn create_admin(
     State(state): State<AppState>,
@@ -3001,7 +2999,7 @@ pub async fn create_admin(
         .into_response()
 }
 
-/// The project's own refusal text out of a relayed body, for the per-project outcome list — the
+/// The project's own refusal text out of a relayed body, for the relayed grant's outcome — the
 /// `{detail}` JSON when it is one, a trimmed line otherwise, nothing on success.
 fn relay_detail(bytes: &axum::body::Bytes, status: StatusCode) -> Option<String> {
     if status.is_success() {

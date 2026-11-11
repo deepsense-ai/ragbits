@@ -405,10 +405,10 @@ async function deleteStoredLayout(project: string, scope: 'personal' | 'main'): 
 }
 
 /**
- * Which projects can answer.
+ * Whether the project can answer.
  *
  * The launcher's list carries no `features` — only its per-entry details route does — so this costs one
- * request per running project. Fine on a page an operator opens deliberately; it would not be fine on a
+ * more request for the running project. Fine on a page an operator opens deliberately; it would not be fine on a
  * poll loop.
  */
 async function discover(): Promise<Source[]> {

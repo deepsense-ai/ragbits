@@ -1,5 +1,5 @@
 /**
- * The usage pulse behind the console's cards and project page: real numbers from each project's
+ * The usage pulse behind the console's project page: real numbers from the project's
  * `rb2-analytics` plugin, or an explicit "can't answer" — never an invented value.
  *
  * Discovery follows the analytics page's pattern: the launcher's per-project details route

@@ -1,5 +1,5 @@
 /**
- * The conversation index: which projects the record can answer for, and what one of them holds.
+ * The conversation index: what the record holds for the project this launcher runs.
  *
  * Separate from `conversationState` because it answers a different question. That module is about
  * *one* conversation — how to address it and what to say when its content is gone. This one is

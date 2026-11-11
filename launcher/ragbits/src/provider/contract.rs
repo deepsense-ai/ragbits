@@ -197,8 +197,8 @@ pub fn reject_reserved_env(env: &BTreeMap<String, String>) -> Result<()> {
 
 /// The transport variables the provider's addressing decides (`PORT`, `AGUI_PORT`, `AGUI_UDS`).
 /// Not part of [`RESERVED_ENV`] — that list is about launcher identity, and these are replaceable
-/// in principle — but declarable by nobody: a project told `PORT=8102` binds another project's
-/// reserved port while the launcher keeps dialling the record's own, and every health probe from
+/// in principle — but declarable by nobody: a project told `PORT=8102` binds a port reserved for
+/// something else while the launcher keeps dialling the record's own, and every health probe from
 /// then on is asking the wrong server whether the right one is up.
 pub const ADDRESSING_ENV: [&str; 3] = [crate::brand::ENV_AGENT_PORT, "AGUI_PORT", "AGUI_UDS"];
 

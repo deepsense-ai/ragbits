@@ -72,7 +72,7 @@ impl Registry {
             Err(err) => return Err(err).with_context(|| format!("opening {}", path.display())),
         };
         // redb creates the file itself under the process umask, typically 0644 — but this database
-        // holds the launcher's signing seed and every project's declared `env`, so nothing but the
+        // holds the launcher's signing seed and the project's declared `env`, so nothing but the
         // owner may read it.
         crate::config::restrict_to_owner(&path)
             .with_context(|| format!("restricting {}", path.display()))?;

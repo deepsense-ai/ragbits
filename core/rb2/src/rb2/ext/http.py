@@ -8,6 +8,11 @@
 
 ``ExtensionState(id)`` is what that extension's lifespan yielded; ``Db`` is the server's one
 embedded database. Neither reads ``app.state`` by name in extension code any more.
+
+A channel that speaks AG-UI over a route of its own — so its turns are stamped with its id rather
+than ``web`` — reads the body with ``read_run_input`` and answers with
+``ClosingStreamingResponse(relay_turn(runtime, payload, principal, channel=<id>))``: the relay
+``POST /agui`` uses, with its heartbeat, cancel-on-disconnect and typed refusals (ADR 0263).
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from fastapi import Depends, HTTPException, Request
 from rb2.db import Database
 
 from rb2.core.limits import FixedWindowLimit
+from rb2.serve.agui import ClosingStreamingResponse, read_run_input, relay_turn
 from rb2.serve.identity import LauncherIdentityProvider, get_principal
 from rb2.serve.launcher import SCOPE_ADMIN, launcher_only, require_launcher
 from rb2.serve.limits import enforce_cap, principal_key
@@ -66,6 +72,7 @@ def ExtensionState(extension_id: str) -> Any:  # noqa: N802 — reads as a depen
 
 __all__ = [
     "SCOPE_ADMIN",
+    "ClosingStreamingResponse",
     "Db",
     "ExtensionState",
     "FixedWindowLimit",
@@ -76,6 +83,8 @@ __all__ = [
     "get_principal",
     "launcher_only",
     "principal_key",
+    "read_run_input",
+    "relay_turn",
     "require_launcher",
     "runtime",
 ]

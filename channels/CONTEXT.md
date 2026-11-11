@@ -370,3 +370,31 @@ _Avoid_: bubble, chat launcher, modal
 A server-configured prompt chip offered before the first message — part of the web channel's UI
 payload, beside welcome text, themes and enabled web surfaces.
 _Avoid_: suggestion, quick reply, prompt template
+
+**Desktop channel**:
+The channel that puts a project's agent one hotkey away on a person's desktop (ADR 0263): the
+*desktop app* on their machine and the server half it talks to — `/api/desktop/config` and
+`/api/desktop/agui`, whose turns are stamped `desktop`. Off until the main file adds it —
+`add_channel(desktop(...))` — and vouching for nobody: the app presents a bearer token the identity
+seam recognises. It reads whether `pets` and `voice` are on and imports neither.
+_Avoid_: desktop client (that is the app), tray app, launcher (Serving & Ops' word)
+
+**Desktop app**:
+The Rust binary (`channels/rb2-desktop/app`) a person runs: it binds the hotkey, shows the desktop
+figure in the bottom-right corner of the screen with a box to type into and, where the server
+offers voice, a button to hold and speak. Its own settings (`config.toml`, `RAGBITS_DESKTOP_*`, flags)
+win over the server's suggestions.
+_Avoid_: desktop channel (the channel is both halves), agent, widget (the web channel's)
+
+**Desktop figure**:
+What the desktop app shows in the corner: the person's *pet* where the server runs the `pets`
+extension and they have not hidden it — the one they chose there, drawn from its own pixel frames —
+and otherwise a *symbol*, the project's logo or a plain badge. The channel offers no pets of its
+own.
+_Avoid_: desktop pet (it is a symbol without `pets`), mascot, avatar
+
+**Hotkey** (desktop):
+The system-wide key combination — modifiers and one key joined by `+`, `Ctrl+Shift+Space` by default
+— that shows or hides the desktop figure. The channel suggests one; the person's setting wins.
+_Avoid_: shortcut (inside one window), keybinding
+

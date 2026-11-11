@@ -87,7 +87,7 @@ pub enum SetOutcome {
 }
 
 /// The three parts that name one report. Together, because no two of them do: report ids are
-/// allocated per tenant, and a tenant appears in every project.
+/// allocated per tenant, and the project is part of the key a report was filed under.
 #[derive(Clone, Copy, Debug)]
 pub struct ReportRef<'a> {
     pub project: &'a str,

@@ -81,7 +81,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
 
     // Claim the port before anything else happens.
     //
-    // The autostart loop below starts one workload per project, and until `axum::serve` is running
+    // The autostart below starts the project's workload, and until `axum::serve` is running
     // there is nothing to stop them: `provider.stop_all()` runs only on this function's exit paths.
     // Binding after that loop turned an ordinary port clash — a second launcher, a container
     // publishing the same port — into a leak of every autostart project, and since the operator's
@@ -949,8 +949,8 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/conversation",
             get(admin::agent_conversation).layer(need(perm::CONVERSATIONS_READ)),
         )
-        // The index behind the console's conversation list, and the projects whose conversations
-        // the operator may read — a cross-project answer, so not a `/api/agents` route.
+        // The index behind the console's conversation list, and whether the operator may read the
+        // project's conversations — a console answer, so not a `/api/agents` route.
         .route(
             "/api/agents/{name}/conversations",
             get(admin::agent_conversations).layer(need(perm::CONVERSATIONS_READ)),
@@ -959,12 +959,12 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/console/projects",
             get(admin::console_projects).layer(need(perm::CONVERSATIONS_READ)),
         )
-        // Reports are merged, filtered and paged across every project's host, so this is one route
-        // rather than one per project: see `admin::console_reports`. What a user filed for the team
+        // Reports are filtered by the project's host and paged here, beside the triage record:
+        // see `admin::console_reports`. What a user filed for the team
         // is its own permission, apart from their conversations (ADR 0231).
         .route("/api/console/reports", get(admin::console_reports).layer(need(perm::REPORTS_READ)))
         // Where a report stands with the team — the launcher's own record beside the project's copy
-        // (ADR 0146). One route rather than one per project: the report is named in the body, for
+        // (ADR 0146). The report is named in the body rather than the path, for
         // the reason `admin::set_report_triage` gives, so the gate here asks only whether the
         // principal may triage anywhere and the handler asks about the project they named.
         .route(

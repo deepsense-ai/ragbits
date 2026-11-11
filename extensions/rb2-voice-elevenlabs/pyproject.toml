@@ -1,0 +1,25 @@
+[project]
+name = "rb2-voice-elevenlabs"
+version = "0.1.0"
+description = "ElevenLabs as a voice provider for rb2-voice — imports as rb2.voice_elevenlabs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2-voice",
+    "httpx>=0.27",
+]
+
+# Installing the distribution offers ElevenLabs wherever ELEVENLABS_API_KEY is set and the app hands rb2-voice
+# no provider of its own (ADR 0264).
+[project.entry-points."rb2.voice.providers"]
+elevenlabs = "rb2.voice_elevenlabs:provider_from_env"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.voice_elevenlabs"]
+
+[tool.uv.sources]
+rb2-voice = { workspace = true }

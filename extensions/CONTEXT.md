@@ -356,7 +356,7 @@ _Avoid_: permission (bare, for the id), privilege, capability (that is a turn's 
 **Scope catalog**:
 Every scope a tenant may hold: the ones the application declared in code (`register`), which
 the console lists read-only, plus the custom ones an administrator added through the routes.
-Administered from the launcher console's per-project page, never from the chat surface.
+Administered from the launcher console's project page, never from the chat surface.
 _Avoid_: registry, permission list, vocabulary (bare)
 
 **Role mapping**:
@@ -606,6 +606,29 @@ _Avoid_: conversation search, memory (for the index)
 One identified vector with optional source text and metadata, replaced as a whole when the same
 ID is stored again within its index.
 _Avoid_: memory, conversation, embedding job
+
+### voice
+
+**Voice**:
+The extension that turns a recording into text (`/api/voice/transcriptions`) and text into audio
+(`/api/voice/speech`) through a voice provider (ADR 0264). Neither route starts a turn and nothing
+is stored; a channel transcribes, then sends the text as any other message. Inert until a provider
+is configured.
+_Avoid_: speech mode, voice channel (it is no transport), audio extension
+
+**Voice provider**:
+A provider that fills one or both of voice's slots — a *transcriber* (speech to text) and a
+*synthesizer* (text to speech) — handed to `voice(...)` or found under `rb2.voice.providers`.
+`rb2-voice-mistral` (Voxtral) and `rb2-voice-elevenlabs` ship.
+_Avoid_: model provider (the LLM vendor behind a turn), TTS engine, backend (bare)
+
+**Transcriber**:
+A voice provider's speech-to-text half: what a person said in a recording.
+_Avoid_: STT, recognizer
+
+**Synthesizer**:
+A voice provider's text-to-speech half: a reply spoken in a voice.
+_Avoid_: TTS, speaker (Conversation's word for who spoke a turn)
 
 ### pets
 

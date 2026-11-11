@@ -1,8 +1,8 @@
 /**
  * The chat header names the deployment, not the framework.
  *
- * One origin serves five agents behind the launcher, and every one of them called itself
- * "ragbits / ag-ui console" — the reader could not tell which project's chat they had open. The
+ * Every agent called itself "ragbits / ag-ui console" — the reader could not tell which
+ * deployment's chat they had open. The
  * server now publishes the name it is served under (`/api/config`'s `ui.title`), and the header
  * uses it whenever the host has not passed a title of its own.
  */

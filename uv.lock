@@ -30,6 +30,7 @@ members = [
     "rb2-bugreports",
     "rb2-connections",
     "rb2-db",
+    "rb2-desktop",
     "rb2-evaluations",
     "rb2-feedback",
     "rb2-files",
@@ -46,6 +47,9 @@ members = [
     "rb2-skills",
     "rb2-slack",
     "rb2-vector-store",
+    "rb2-voice",
+    "rb2-voice-elevenlabs",
+    "rb2-voice-mistral",
     "rb2-workflows",
 ]
 overrides = [{ name = "griffelib", marker = "sys_platform == 'never'" }]
@@ -3701,6 +3705,7 @@ dependencies = [
     { name = "rb2-bugreports" },
     { name = "rb2-connections" },
     { name = "rb2-db" },
+    { name = "rb2-desktop" },
     { name = "rb2-evaluations" },
     { name = "rb2-feedback" },
     { name = "rb2-files" },
@@ -3717,6 +3722,9 @@ dependencies = [
     { name = "rb2-skills" },
     { name = "rb2-slack" },
     { name = "rb2-vector-store" },
+    { name = "rb2-voice" },
+    { name = "rb2-voice-elevenlabs" },
+    { name = "rb2-voice-mistral" },
     { name = "rb2-workflows" },
 ]
 
@@ -3761,6 +3769,7 @@ requires-dist = [
     { name = "rb2-bugreports", editable = "extensions/rb2-bugreports" },
     { name = "rb2-connections", editable = "extensions/rb2-connections" },
     { name = "rb2-db", editable = "core/rb2-db" },
+    { name = "rb2-desktop", editable = "channels/rb2-desktop" },
     { name = "rb2-evaluations", editable = "extensions/rb2-evaluations" },
     { name = "rb2-feedback", editable = "extensions/rb2-feedback" },
     { name = "rb2-files", editable = "extensions/rb2-files" },
@@ -3777,6 +3786,9 @@ requires-dist = [
     { name = "rb2-skills", editable = "extensions/rb2-skills" },
     { name = "rb2-slack", editable = "channels/rb2-slack" },
     { name = "rb2-vector-store", editable = "extensions/rb2-vector-store" },
+    { name = "rb2-voice", editable = "extensions/rb2-voice" },
+    { name = "rb2-voice-elevenlabs", editable = "extensions/rb2-voice-elevenlabs" },
+    { name = "rb2-voice-mistral", editable = "extensions/rb2-voice-mistral" },
     { name = "rb2-workflows", editable = "extensions/rb2-workflows" },
 ]
 
@@ -4497,6 +4509,21 @@ requires-dist = [
 provides-extras = ["postgres"]
 
 [[package]]
+name = "rb2-desktop"
+version = "0.1.0"
+source = { editable = "channels/rb2-desktop" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+]
+
+[[package]]
 name = "rb2-evaluations"
 version = "0.1.0"
 source = { editable = "extensions/rb2-evaluations" }
@@ -4787,6 +4814,51 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-voice"
+version = "0.1.0"
+source = { editable = "extensions/rb2-voice" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+]
+
+[[package]]
+name = "rb2-voice-elevenlabs"
+version = "0.1.0"
+source = { editable = "extensions/rb2-voice-elevenlabs" }
+dependencies = [
+    { name = "httpx" },
+    { name = "rb2-voice" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "rb2-voice", editable = "extensions/rb2-voice" },
+]
+
+[[package]]
+name = "rb2-voice-mistral"
+version = "0.1.0"
+source = { editable = "extensions/rb2-voice-mistral" }
+dependencies = [
+    { name = "httpx" },
+    { name = "rb2-voice" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "rb2-voice", editable = "extensions/rb2-voice" },
 ]
 
 [[package]]

@@ -650,8 +650,8 @@ def test_a_signed_call_is_served_wherever_it_comes_from(db, monkeypatch) -> None
         assert client.get("/api/analytics/facts").status_code == 200
 
 
-def test_the_route_refuses_a_token_for_another_project(db, monkeypatch) -> None:
-    """Every project this launcher started holds the same public key; only the audience differs."""
+def test_the_route_refuses_a_token_for_another_instance(db, monkeypatch) -> None:
+    """Every instance this launcher started holds the same public key; only the audience differs."""
     with _client(db, monkeypatch, signed=False) as client:
         sibling = Launcher().mint(SCOPE_ANALYTICS)
         assert client.get("/api/analytics/facts", headers={HEADER: sibling}).status_code == 401

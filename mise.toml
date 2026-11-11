@@ -60,7 +60,7 @@ description = "Pick an example to run"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-options=(trip-concierge pydantic-travel openai-travel claude-travel ragbits-knowledge-desk agui-components)
+options=(trip-concierge pydantic-travel openai-travel claude-travel ragbits-knowledge-desk desktop-assistant agui-components)
 PS3="Run example: "
 select opt in "${options[@]}"; do
   if [[ -n "${opt:-}" ]]; then
@@ -233,6 +233,18 @@ cargo build -q -p ragbits
 echo "dashboard: http://127.0.0.1:8000/admin/analytics"
 cd examples/trip_concierge
 exec {{config_root}}/target/debug/ragbits up
+"""
+
+[tasks."examples:desktop-assistant"]
+description = "Run the desktop assistant: the agent on :8100 and the desktop app (hotkey Ctrl+Shift+Space)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+# The dev user for every request — a local demo with no sign-in (see the example's README).
+RAGBITS_AUTH_DISABLED=1 uv run examples/desktop_assistant/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cargo run --release --manifest-path channels/rb2-desktop/app/Cargo.toml -- --server http://localhost:8100
 """
 
 [tasks."examples:pydantic-travel"]

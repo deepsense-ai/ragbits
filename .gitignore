@@ -47,6 +47,8 @@ Thumbs.db
 *.log
 .claude/worktrees
 /target/
+# The desktop app is its own Cargo workspace (channels/rb2-desktop/app), with its own target.
+/channels/rb2-desktop/app/target/
 /.ragbits/
 /.ragbits-simulation-lab/
 # An example run from its own directory creates its state there instead of at the repo root

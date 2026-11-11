@@ -3,7 +3,7 @@
 //! A project exposes a few routes only its launcher may call — its user directory, and the
 //! cross-tenant analytics read model. Authenticating those on co-location does not survive an
 //! execution provider (ADR 0026): off one machine there is no shared loopback to appeal to, and
-//! a per-boot secret handed to every project the launcher starts authenticates "some project on
+//! a per-boot secret handed to every instance the launcher starts authenticates "some instance of
 //! this launcher", never "the launcher" — any of them can present it to any other.
 //!
 //! So the launcher signs instead of sharing. It keeps an Ed25519 private key, hands every instance

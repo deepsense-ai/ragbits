@@ -1,12 +1,9 @@
 /**
- * Every conversation the launcher's copy holds, per project — the way into a transcript that does
- * not depend on something else having mentioned its id.
+ * Every conversation the launcher's copy holds for the project — the way into a transcript that
+ * does not depend on something else having mentioned its id.
  *
  * Before this the console could reach exactly two conversations: whichever one the pulse named on
- * a project card, and whichever ones an analytics row happened to list. A project whose
- * registration had been deleted was unreachable altogether, though its record was still here. The
- * project picker is fed by the record rather than the registry for that reason, and says which of
- * its projects no longer run.
+ * the project page, and whichever ones an analytics row happened to list.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { timeAgo } from '../console/format'

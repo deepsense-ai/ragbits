@@ -7,7 +7,7 @@
  * like a bounce to the wrong app.
  *
  * The way it got dropped in practice: the launcher binds `127.0.0.1` and publishes `localhost`, both
- * reach the same server, and the console links each project's chat with a *relative* href — so the
+ * reach the same server, and the console links the project's chat with a *relative* href — so the
  * chat inherits whichever spelling the operator happened to type. Sending `window.location.href`
  * then offers the server an origin that is not the one it knows itself by, and the guard is right to
  * refuse it.

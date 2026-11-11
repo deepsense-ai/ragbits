@@ -136,7 +136,7 @@ pub struct Capabilities {
     pub modes: Vec<ExecutionMode>,
     /// `process` or `container` — what a dedicated runtime is. Informational.
     pub isolation: String,
-    /// The provider's ceiling on runtimes across every project, or `None` for no ceiling.
+    /// The provider's ceiling on runtimes, or `None` for no ceiling.
     #[serde(default)]
     pub max_runtimes: Option<u32>,
 }

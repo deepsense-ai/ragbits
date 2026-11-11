@@ -6,9 +6,9 @@
  * somebody has to remember to undo: permissions granted to or taken from one person on top of their
  * role, each optionally expiring.
  *
- * The create form writes the account and, for each ticked project, relays a pending grant (ADR 0048)
- * under the same address. Grant outcomes are reported per project, because the fan-out is a
- * multi-write with no transaction across it and pretending otherwise would lie.
+ * The create form writes the account and, when the project is ticked, relays a pending grant
+ * (ADR 0048) under the same address. The grant's outcome is reported beside the account's, because
+ * the two are separate writes with no transaction across them and pretending otherwise would lie.
  */
 import { useEffect, useState } from 'react'
 import { SearchPicker } from '../console/SearchPicker'
@@ -351,7 +351,7 @@ export function CreateUser({ projects, roles, catalogue, signInProviders, onCrea
     return (
         <section className="panel">
             <div className="panelHead">
-                <div><h2>New user</h2><p>One person, one account: their console role here and their access inside projects, under one address. It is claimed the first time they sign in.</p></div>
+                <div><h2>New user</h2><p>One person, one account: their console role here and their access inside the project, under one address. It is claimed the first time they sign in.</p></div>
                 <button onClick={onCancel}>Close</button>
             </div>
             <div className="accessCreate">
@@ -422,11 +422,11 @@ export function CreateUser({ projects, roles, catalogue, signInProviders, onCrea
                         checked={draft.intoProjects}
                         onChange={(e) => set({ intoProjects: e.target.checked })}
                     />
-                    Also give them access inside projects
+                    Also give them access inside the project
                 </label>
 
                 {draft.intoProjects && (!projects.length
-                    ? <em className="accessFieldHint">No projects are registered.</em>
+                    ? <em className="accessFieldHint">No project is configured.</em>
                     : <div className="grantList">
                         {needsProjectPassword(draft) && (
                             <div className="accessField grantPassword">
@@ -442,11 +442,10 @@ export function CreateUser({ projects, roles, catalogue, signInProviders, onCrea
                                 </label>
                                 {errors.projectPassword
                                     ? <em className="accessFieldError">{errors.projectPassword}</em>
-                                    // Said on the form rather than only in a record: one opening
-                                    // password across several projects is one leak reaching all
-                                    // of them, and the forced change at each project's first
-                                    // sign-in is what bounds it.
-                                    : <em className="accessFieldHint">One opening password for every password project below. Each project stores its own copy and makes them replace it the first time they sign in there.</em>}
+                                    // Said on the form rather than only in a record: the opening
+                                    // password is shared with whoever sets it, and the forced
+                                    // change at the first sign-in is what bounds it.
+                                    : <em className="accessFieldHint">An opening password for the project's own sign-in. The project stores its own copy and makes them replace it the first time they sign in there.</em>}
                             </div>
                         )}
 

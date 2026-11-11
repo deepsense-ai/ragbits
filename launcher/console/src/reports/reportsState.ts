@@ -1,11 +1,10 @@
 /**
- * What users reported, across every project the record holds.
+ * What users reported, in the project this launcher runs.
  *
- * One request, answered by the launcher: it merges every project, applies the filters and hands
- * back one page plus the size of the set that page is a page of. The console cannot do that job —
- * a page of each project's reports is not a page of the listing, and a filter applied to answers
- * that already arrived can only hide rows, never find the ones that did not fit. A project that
- * could not be read comes back as a notice beside the rows that did.
+ * One request, answered by the launcher: it reads the project's reports, applies the filters and
+ * hands back one page plus the size of the set that page is a page of. The console cannot do that
+ * job — a filter applied to answers that already arrived can only hide rows, never find the ones
+ * that did not fit. A project that could not be read comes back as a notice instead of rows.
  */
 
 import type { TimeRange } from "../console/timeRange";

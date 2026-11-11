@@ -5,7 +5,7 @@
  *
  * The shapes mirror the launcher's own account API (`/api/users`, ADR 0067). One rule drives the
  * create body: one form writes a person's console account and their project access under one
- * address. The project half is relayed verbatim to each project's `POST /api/auth/admin/users`,
+ * address. The project half is relayed verbatim to the project's `POST /api/auth/admin/users`,
  * where ADR 0048's pending grant is claimed at the person's first verified sign-in, and the Access
  * list shows both as one row (ADR 0222).
  */
@@ -172,15 +172,15 @@ export interface NewUserDraft {
      *  provider that verifies its address (ADR 0069). */
     password: string
     mustChangePassword: boolean
-    /** The marker: whether this person also works inside projects. Off, and the account is for this
-     *  console alone. */
+    /** The marker: whether this person also works inside the project. Off, and the account is for
+     *  this console alone. */
     intoProjects: boolean
-    /** One initial password, used for every ticked project that takes a local account. Each project
-     *  hashes its own copy and forces a change at that project's first sign-in, so the shared value
-     *  is an opening move rather than a standing credential. */
+    /** One initial password, used when the ticked project takes a local account. The project
+     *  hashes its own copy and forces a change at the first sign-in, so the value is an opening
+     *  move rather than a standing credential. */
     projectPassword: string
     grants: Record<string, GrantDraft>
-    /** Each ticked project's directory, once read. Absent means "not read yet". */
+    /** The ticked project's directory, once read. Absent means "not read yet". */
     directories: Record<string, ProjectDirectory>
 }
 
@@ -215,12 +215,12 @@ export function validateNewUser(draft: NewUserDraft): UserDraftErrors {
         errors.password = `At least ${MIN_PASSWORD_LENGTH} characters.`
     // A project's local account signs in with an email *address* and the project enforces that
     // (`ragbits_auth.credentials.validate_username`). A console subject need only be an address-like
-    // string, so `mgr@corp` is a valid console subject and a 422 from every project it is sent to
-    // — reported per project, after the console account had already been created. Named here, at
+    // string, so `mgr@corp` is a valid console subject and a 422 from the project — reported beside
+    // the account, after the console account had already been created. Named here, at
     // the field, while it can still be fixed.
     if (!errors.subject && subject && needsProjectPassword(draft) && !EMAIL_PATTERN.test(subject))
         errors.subject = 'A project account signs in with a full email address, e.g. ada@example.com.'
-    // Required only when some ticked project takes a local account. A draft that only invites
+    // Required only when the ticked project takes a local account. A draft that only invites
     // people through their issuer has no secret to set, and demanding one would be asking for a
     // password nothing will ever check.
     if (needsProjectPassword(draft) && draft.projectPassword.length < MIN_PASSWORD_LENGTH)
@@ -230,7 +230,8 @@ export function validateNewUser(draft: NewUserDraft): UserDraftErrors {
     return errors
 }
 
-/** The projects this draft would provision into — ticked, and only while the marker is on. */
+/** The project this draft would provision into — ticked, and only while the marker is on. The
+ *  launcher's JSON keeps a project-keyed list (ADR 0240), so this is a list of at most one. */
 export function tickedProjects(draft: NewUserDraft): [string, GrantDraft][] {
     if (!draft.intoProjects) return []
     return Object.entries(draft.grants).filter(([, grant]) => grant.enabled)

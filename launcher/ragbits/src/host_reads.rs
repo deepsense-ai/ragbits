@@ -210,8 +210,8 @@ impl<'a> HostReads<'a> {
         Ok(Blob { data: body, media_type })
     }
 
-    /// This project's reports and ratings as one listing. The launcher merges across projects and
-    /// adds its own notices; the host answers for the one project it holds.
+    /// This project's reports and ratings as one listing. The host answers for the project it
+    /// holds; the launcher pages it and adds its own notices and triage.
     pub async fn reports(&self, query: &crate::reports::ReportQuery) -> Answer<Value> {
         self.json(Scope::HostReports, &path(&["reports"], &report_query(query))).await
     }

@@ -390,7 +390,7 @@ function RoleForm({
                             <input
                                 type="text"
                                 value={draft.description}
-                                placeholder="Support engineers who read logs and analytics for the projects they own"
+                                placeholder="Support engineers who read logs and analytics for the project"
                                 onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
                             />
                         </label>

@@ -5,7 +5,7 @@
 //! holding its data — no instance holds any — and starts doing something narrower and harder: it
 //! is the only caller of the execution provider's scoped-runtime calls
 //! ([`contract/execution-provider/v3.md`](../../../contract/execution-provider/v3.md)), on behalf
-//! of every host of every project. A host admits a turn, then asks its launcher to **place** the
+//! of every host of the project. A host admits a turn, then asks its launcher to **place** the
 //! run; the launcher answers with an address and a generation, or with a typed refusal.
 //!
 //! ## What this module is responsible for
@@ -436,8 +436,7 @@ impl ReconcileReport {
     }
 }
 
-/// The scheduler. One per launcher process; every host of every project of this deployment places
-/// through it.
+/// The scheduler. One per launcher process; every host of the project places through it.
 pub struct Scheduler {
     provider: Arc<dyn RuntimeProvider>,
     fleet: Arc<dyn HostFleet>,
@@ -864,7 +863,7 @@ impl Scheduler {
             Ok(list) => list.runtimes,
             // A provider that does not serve version 3's runtime calls runs no scoped runtimes,
             // so there is nothing to reconcile and nothing to report: every launcher on the local
-            // provider is in this state until T17, and a failure line per project per boot would
+            // provider is in this state until T17, and a failure line on every boot would
             // be noise about a deployment that is working exactly as configured.
             Err(RuntimeError::Unsupported(_)) => return report,
             Err(err) => {

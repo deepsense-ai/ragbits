@@ -71,11 +71,11 @@ so a restart invalidates previously printed links.
 ### Under the launcher
 
 ```bash
-mise r ragbits:demo
+mise r analytics:dashboard
 ```
 
-Registers this example and `pydantic_travel` as separate projects. Open the launcher on
-http://127.0.0.1:8000 and follow **Analytics** to inspect each project's agents, turns, tokens,
+Seeds conversations and serves this example behind the launcher. Open it on
+http://127.0.0.1:8000 and follow **Analytics** to inspect the project's agents, turns, tokens,
 cost, latency and annotations from its embedded database.
 
 ## `agent.py`

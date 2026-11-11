@@ -18,8 +18,9 @@ if user.has_console_permission("admin:analytics:read"):
 ```
 
 The default admin role holds `admin:*`. Roles and per-user overrides may grant an entire branch
-such as `admin:analytics:*`; a matching deny always wins. Grants for other projects are filtered
-out before signing. Raw application cookies and embed bearer tokens do not authenticate requests.
+such as `admin:analytics:*`; a matching deny always wins. A grant names a permission, never a
+project: the launcher runs one project, so a grant it holds is a grant on that project
+([ADR 0240](../../docs.old/adr/0240-a-launchers-configuration-models-one-project.md)). Raw application cookies and embed bearer tokens do not authenticate requests.
 
 There is no `[server.console_auth.shared]`, `python_hook` or `roles_from_hook` configuration.
 Configure sign-in providers and session lifetime in the launcher. If a domain allowlist is needed,

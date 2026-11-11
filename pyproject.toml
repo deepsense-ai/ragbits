@@ -40,6 +40,10 @@ dependencies = [
     "rb2-evaluations",
     "rb2-provider-kubernetes",
     "rb2-slack",
+    "rb2-desktop",
+    "rb2-voice",
+    "rb2-voice-mistral",
+    "rb2-voice-elevenlabs",
 ]
 
 [tool.uv]
@@ -58,12 +62,17 @@ members = [
     "extensions/*",
     "launcher/provider-kubernetes",
     "channels/rb2-slack",  # the Slack channel; not `channels/*` — `channels/web` is the TypeScript workspace
+    "channels/rb2-desktop",  # the desktop channel's server half; its Rust app is `channels/rb2-desktop/app`
 ]
 
 [tool.uv.sources]
 rb2 = { workspace = true }
 rb2-db = { workspace = true }
 rb2-slack = { workspace = true }
+rb2-desktop = { workspace = true }
+rb2-voice = { workspace = true }
+rb2-voice-mistral = { workspace = true }
+rb2-voice-elevenlabs = { workspace = true }
 rb2-auth = { workspace = true }
 rb2-auth-github = { workspace = true }
 rb2-auth-google = { workspace = true }
@@ -176,6 +185,10 @@ root_packages = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.desktop",
+    "rb2.voice",
+    "rb2.voice_mistral",
+    "rb2.voice_elevenlabs",
     "rb2.workflows",
     "rb2.vector_store",
 ]
@@ -250,6 +263,10 @@ forbidden_modules = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.desktop",
+    "rb2.voice",
+    "rb2.voice_mistral",
+    "rb2.voice_elevenlabs",
     "rb2.workflows",
     "rb2.vector_store",
 ]
@@ -292,6 +309,10 @@ forbidden_modules = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.desktop",
+    "rb2.voice",
+    "rb2.voice_mistral",
+    "rb2.voice_elevenlabs",
     "rb2.workflows",
     "rb2.vector_store",
 ]
@@ -347,6 +368,10 @@ source_modules = [
     "rb2.evaluations",
     "rb2.skills",
     "rb2.slack",
+    "rb2.desktop",
+    "rb2.voice",
+    "rb2.voice_mistral",
+    "rb2.voice_elevenlabs",
     "rb2.workflows",
     "rb2.vector_store",
 ]
@@ -374,6 +399,34 @@ name = "the slack channel imports only the runtime"
 type = "forbidden"
 source_modules = ["rb2.slack"]
 forbidden_modules = ["rb2.serve", "rb2.web", "rb2.auth", "rb2.auth_github", "rb2.auth_google", "rb2.auth_slack"]
+
+[[tool.importlinter.contracts]]
+# The desktop channel reads the voice capability off the feature config and never imports the
+# extension behind it (ADR 0263): the app calls `/api/voice` itself. Its routes relay turns through
+# `rb2.ext.http`, so the HTTP layer is reached only through the SDK.
+name = "the desktop channel imports no extension"
+type = "forbidden"
+source_modules = ["rb2.desktop"]
+forbidden_modules = [
+    "rb2.web",
+    "rb2.voice",
+    "rb2.voice_mistral",
+    "rb2.voice_elevenlabs",
+    "rb2.auth",
+    "rb2.auth_github",
+    "rb2.auth_google",
+    "rb2.auth_slack",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+# A voice provider fills `voice`'s slot and nothing else (ADR 0260, ADR 0264): it imports its host's
+# public package and its vendor's HTTP client — never ragbits itself, never another provider.
+name = "voice providers import only their host"
+type = "forbidden"
+source_modules = ["rb2.voice_mistral", "rb2.voice_elevenlabs"]
+forbidden_modules = ["rb2.core", "rb2.serve", "rb2.web", "rb2.ext"]
+allow_indirect_imports = true
 
 # ---- ty ----
 [tool.ty.environment]

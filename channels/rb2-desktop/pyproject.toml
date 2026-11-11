@@ -1,0 +1,24 @@
+[project]
+name = "rb2-desktop"
+version = "0.1.0"
+description = "The desktop channel for the ragbits serving layer — added with app.add_channel(desktop(...)): a hotkey on the person's desktop opens a pet in the corner of the screen that takes a typed or spoken message"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2",
+    "fastapi>=0.115",
+]
+
+# Discovered as a channel (ADR 0259): available once installed, served once an app adds it.
+[project.entry-points."rb2.channels"]
+desktop = "rb2.desktop:desktop"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.desktop"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }

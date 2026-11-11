@@ -302,7 +302,7 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
 }
 
 /// `ragbits status --remote`: what the launcher's own console sees (`GET /api/agents`), with the
-/// state the provider reports — no health probes from here, the projects are not on this machine.
+/// state the provider reports — no health probes from here, the project is not on this machine.
 pub async fn list_remote(client: RemoteClient) -> Result<()> {
     let answer = client.get("/api/agents").await?;
     if !answer.status.is_success() {
@@ -311,7 +311,7 @@ pub async fn list_remote(client: RemoteClient) -> Result<()> {
     let answer = answer.json()?;
     let agents = answer["agents"].as_array().cloned().unwrap_or_default();
     if agents.is_empty() {
-        println!("no projects registered on {}", client.remote.name);
+        println!("no project registered on {}", client.remote.name);
         return Ok(());
     }
     println!("{:<20} {:<15} {:<9} url", "NAME", "FRAMEWORK", "STATE");

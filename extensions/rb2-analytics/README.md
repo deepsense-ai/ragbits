@@ -108,22 +108,20 @@ and a page of its own, which the launcher's hand-written admin HTML has no build
 
 It reads its data through the launcher's own route (`/api/agents/<name>/analytics/facts`), which
 authenticates the operator and signs the call onward, and discovers what it can chart from the
-launcher's registry: a project announcing `features.analytics.panel` is offered in the project
-picker. Install this extension in a project and the project shows up there — no configuration.
+launcher's registry: a project announcing `features.analytics.panel` gets the dashboard. Install
+this extension in a project and its launcher shows it — no configuration.
 
 **The unit is a project, not an agent.** This repo overloads the word, and the two levels behave
 differently:
 
 | Level | What it is | How you slice by it |
 | --- | --- | --- |
-| **project** | one launcher entry — one directory, one port, one process, **one database file** | the picker; one at a time |
+| **project** | what one launcher runs — one directory, one port, one process, **one database file** | not at all: a dashboard is one project's |
 | **agent** | a name a project registers inside itself (`app.agents()`, stored as `conversations.sdk`) | the `agent` column; group and filter freely |
 
 So the scan covers a project's *whole* database — every agent it registers — and `agent` is a dimension
-within the result. Two projects cannot be read in one query at all: redb allows one process per
-database file, so no single scan can reach both. A combined view would have to fan out and merge in the
-browser, where only additive measures may be summed — distinct conversation counts and coverage rates
-may not. (The launcher's own API still calls its entries "agents".)
+within the result. Two projects are two launchers with two database files, so no scan reaches both.
+(The launcher's own API still calls the project "agents" in its routes.)
 
 ```bash
 mise run analytics:dashboard    # seed, build, serve, and print the URL
@@ -131,13 +129,13 @@ mise run analytics:dashboard    # seed, build, serve, and print the URL
 
 The default twelve panels — spend by purpose and sub-agent failure rate and latency among them — are only a starting point. GridStack makes them movable and resizable; a
 panel can be removed, and `add panel` creates a fresh Perspective datagrid from any fact table.
-`save as default` stores the list, geometry and viewer configs per project in browser `localStorage`;
+`save as default` stores the list, geometry and viewer configs for the project in browser `localStorage`;
 `reset` returns to the shipped layout. None of this adds a backend write path.
 
 **Important:** `save as default` affects only the current browser. It does not publish a shared
 dashboard for other users; that would require backend persistence and authorization.
 
-For a future shared default, keep one versioned layout JSON document per project behind authenticated
+For a future shared default, keep one versioned layout JSON document behind authenticated
 `GET`/`PUT` launcher endpoints, with writes restricted to an operator. The Rust launcher is the
 natural HTTP seam, and `/api/*` is already behind its admin auth. Embedded redb on a persistent
 volume is sufficient for one launcher instance; multiple GCP replicas need shared storage such as

@@ -1,3 +1,6 @@
 [workspace]
 resolver = "2"
 members = ["launcher/ragbits", "core/rb2-db", "core/rb2-db/analytics"]
+# The desktop channel's app is a workspace of its own: its GUI and audio stack never enter the
+# launcher's lockfile or `cargo test --workspace`.
+exclude = ["channels/rb2-desktop/app"]

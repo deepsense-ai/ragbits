@@ -1155,7 +1155,7 @@ pub fn validate_name(name: &str) -> Result<()> {
 /// Create a directory (and its parents) that only its owner may enter.
 ///
 /// The launcher's home holds files worth guarding — the registry database with the signing seed
-/// and every project's declared `env`, each agent's state dir with the embedded database of every
+/// and the project's declared `env`, each agent's state dir with the embedded database of every
 /// conversation it ever recorded. `create_dir_all`'s default 0755 lets every other account on the
 /// host list and traverse it, so the mode is set explicitly. Existing directories keep whatever
 /// mode they have (an operator may have widened one deliberately); this only governs directories

@@ -417,37 +417,34 @@ pub async fn conversation_blob(
 
 // --- reports --------------------------------------------------------------------------------
 
-/// Every project the console may read, as the Conversations and Reports tabs enumerate them.
+/// The project the console may read, as the Conversations and Reports tabs list it — the one this
+/// launcher runs (ADR 0240), or none when the operator may not read it.
 ///
-/// The launcher-side replica this replaced answered with the set of projects the *record* held
-/// something for, which kept a deleted registration's conversations reachable. A host holds its own
-/// record behind its own process, so the launcher can only name the projects it still has
-/// registered: an unregistered project is not merely unlisted here, it is unreachable, which is the
-/// retention question ADR 0127 leaves to the deployment rather than to this route.
+/// A host holds its own record behind its own process, so the launcher can only name the project
+/// it has registered: an unregistered project is not merely unlisted here, it is unreachable, which
+/// is the retention question ADR 0127 leaves to the deployment rather than to this route.
 pub fn projects(registered: Vec<String>) -> Response {
     let rows: Vec<Value> =
         registered.into_iter().map(|name| json!({"name": name, "registered": true})).collect();
     Json(json!({"projects": rows, "source": "host"})).into_response()
 }
 
-/// What users reported, merged across the projects the operator may read.
+/// What users reported in the project, when the operator may read it.
 ///
-/// The merge stays here for the reason it always did: an operator reads every project at once, so
-/// a page of one project's reports is not a page of the listing. Each host answers for itself,
-/// filtered over its own whole record and with its own `total`; the launcher sorts the union,
-/// cuts the page, and sums the totals.
+/// The host answers filtered over its own whole record and with its own `total`; the launcher
+/// sorts the rows, joins its triage record, and cuts the page.
 ///
-/// **Where this is bounded.** The launcher asks each host for at most one
-/// maximum page, so a listing whose filter matches more than `reports::PAGE_MAX` rows in a single
-/// project is merged from that project's newest ones only. The listing says so in a notice rather
+/// **Where this is bounded.** The launcher asks the host for at most one maximum page, so a
+/// listing whose filter matches more than `reports::PAGE_MAX` rows is listed from the newest ones
+/// only. The listing says so in a notice rather
 /// than paging silently past the seam, and `total` stays the true filtered count.
 pub async fn reports(
     state: &AppState,
     projects: &[String],
     query: &crate::reports::ReportQuery,
 ) -> Response {
-    // One whole page per project, unfiltered by offset: the offset applies to the merged listing,
-    // and applying it per project would skip a different set of rows in each.
+    // One whole page, unfiltered by offset: the launcher applies the offset when it cuts the
+    // listing, after the triage join.
     let per_project = crate::reports::ReportQuery {
         kinds: query.kinds.clone(),
         from: query.from.clone(),
@@ -459,8 +456,6 @@ pub async fn reports(
         limit: crate::reports::PAGE_MAX,
     };
 
-    // Sequentially: these are scans, and asking every host of a
-    // deployment at once would let one console tab open a connection to each of them.
     let mut answers: Vec<(String, Result<Value, String>)> = Vec::new();
     for project in projects {
         let answer = match HostConsole::open(state, project, SCAN_TIMEOUT).await {
@@ -469,7 +464,7 @@ pub async fn reports(
         };
         answers.push((project.clone(), answer));
     }
-    // The launcher's own record over the projects' copies, in one read for the whole page (ADR
+    // The launcher's own record over the project's copy, in one read for the whole page (ADR
     // 0146). A registry that cannot be read is not a reason to refuse the listing: the reports are
     // the answer, and every row simply reads at the status its project stored.
     let triage = crate::admin_report_triage::all(&state.registry).unwrap_or_else(|err| {
@@ -481,8 +476,8 @@ pub async fn reports(
 
 /// Fold each host's answer into the one listing the Reports tab reads.
 ///
-/// Newest first across every project, `total` the sum of the filtered counts each host reported,
-/// and a notice for every project that could not answer or has no reporting extension — the same
+/// Newest first, `total` the filtered count the host reported, and a notice when the project
+/// could not answer or has no reporting extension — the same
 /// three-way distinction the console renders, because "nobody filed
 /// anything", "nothing here can receive a report" and "this project could not be read" are three
 /// different answers to the operator's question.
@@ -540,7 +535,7 @@ fn merge_reports(
     let page: Vec<Value> = rows.into_iter().skip(query.offset).take(limit).collect();
     json!({
         "reports": page,
-        // The size of the filtered set across every project asked, not of the page.
+        // The size of the filtered set, not of the page.
         "total": total,
         "offset": query.offset,
         "limit": limit,
@@ -956,8 +951,8 @@ mod tests {
     }
 
     /// The launcher's own record over the project's copy — the whole point of triage living here
-    /// (ADR 0146). The key is all three parts, so another project's row of the same id decorates
-    /// nothing: report ids are allocated per tenant and unique only within one project.
+    /// (ADR 0146). The key is all three parts, so a triage row naming another project — a stale
+    /// one, or a mistyped name — decorates nothing: report ids are allocated per tenant.
     #[tokio::test]
     async fn triage_decorates_the_report_it_names_and_no_other() {
         let moved = |project: &str, tenant: &str, id: &str, status: &str| {
@@ -1002,7 +997,7 @@ mod tests {
         assert_eq!(rows[0]["status"], json!("accepted"));
         // Who moved it travels with it: a decision nobody is named for is one nobody can ask about.
         assert_eq!(rows[0]["triage"]["updated_by"], json!("ada@corp"));
-        // Same report id, another project: not this row's.
+        // Same report id, a different project name: not this row's.
         assert_eq!(rows[1]["status"], json!("new"));
         assert_eq!(rows[1]["triage"], Value::Null);
     }
@@ -1053,7 +1048,7 @@ mod tests {
         assert_eq!(first["reports"].as_array().unwrap().len(), 1);
         assert_eq!(first["reports"][0]["id"], json!("2"));
         assert_eq!(second["reports"][0]["id"], json!("1"));
-        // `total` is the filtered set across every project, which is what tells an operator their
+        // `total` is the whole filtered set, not the page, which is what tells an operator their
         // filter found nothing rather than their page did.
         assert_eq!(first["total"], json!(2));
         assert_eq!(second["total"], json!(2));

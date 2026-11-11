@@ -9,9 +9,9 @@
 //! scope key is the host's salted digest precisely so the identifiers behind it do not leave the
 //! host ([ADR 0127](../../../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)
 //! §7), and a metric label is a value that leaves — into a scrape, a time series database and
-//! every dashboard built on it. Project names are left off for the same reason in the other
-//! direction: a deployment's project list is unbounded, and per-project detail already exists as
-//! a fact at `GET /ragbits/runtime/scopes`, where it is authenticated.
+//! every dashboard built on it. The project name is left off too: a launcher runs one project,
+//! so it would be the same value on every series, and per-scope detail already exists as a fact
+//! at `GET /ragbits/runtime/scopes`, where it is authenticated.
 //!
 //! The **generation** is not a label either. It is bounded per scope but grows without limit
 //! across a deployment's life, so "a generation was replaced" is counted
@@ -145,7 +145,7 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         name: "ragbits_runtime_active_turns",
-        help: "turns admitted across every scope of every project this launcher schedules",
+        help: "turns admitted across every scope this launcher schedules",
         kind: Kind::Gauge,
         labels: &[],
         buckets: &[],

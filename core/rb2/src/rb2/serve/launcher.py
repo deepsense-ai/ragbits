@@ -15,7 +15,7 @@ on the whole Google OAuth2 package (undone by the identity seam, ADR 0039).
 A project exposes a few routes only its launcher may call — its user directory, and the cross-tenant
 analytics read model. Authenticating those by where the call appears to come from does not survive an
 execution provider (ADR 0026): off one machine there is no shared loopback to appeal to, and a
-per-boot secret handed to every project the launcher starts authenticates "some project", never "the
+per-boot secret handed to every instance the launcher starts authenticates "some instance", never "the
 launcher" — any of them can present it to any other.
 
 So the launcher signs. It keeps an Ed25519 private key, hands each instance only the public half in
@@ -112,8 +112,8 @@ def launcher_claims(request: Request, scope: str, *, header: str = HEADER) -> di
     claims = _signed_claims(token, public_key) if public_key and instance and token else None
     if claims is None:
         raise HTTPException(status_code=401, detail=_DENIED)
-    # Naming the audience is what stops a token from being relayed: every instance of every project
-    # this launcher started holds the same public key, and differs only in which id it answers to.
+    # Naming the audience is what stops a token from being relayed: every instance this launcher
+    # started holds the same public key, and differs only in which id it answers to.
     if claims.get("aud") != instance or claims.get("scope") != scope:
         raise HTTPException(status_code=401, detail=_DENIED)
     expires = claims.get("exp")

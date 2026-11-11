@@ -1,12 +1,12 @@
 /**
- * Reports: what users said went wrong, and what they liked, across every project.
+ * Reports: what users said went wrong, and what they liked, in the project this launcher runs.
  *
  * `rb2-bugreports` has shipped a `status` triage lifecycle and nothing has ever moved it; this is
  * the screen that does. Where a report *got to* is the launcher's own record beside the project's
  * copy of the report (ADR 0146): the report is the project's, the decision is the operator's, and a
  * report about a stopped project is still triageable — which is the one that most needs answering.
  *
- * The launcher answers with one page of every project's reports at once, so the filters and the
+ * The launcher answers with one page of the project's reports at a time, so the filters and the
  * paging are its business: narrowing a page after it arrives could only hide rows that were
  * already sent.
  *
@@ -64,11 +64,10 @@ export function ReportsPage({
   const [open, setOpen] = useState("");
   const [load, setLoad] = useState<Load>({ kind: "loading" });
 
-  // One read of the whole record: the launcher merges every project it holds — not every project
-  // the launcher still runs, which is what made a deleted project's reports vanish along with its
-  // registration — then filters and pages what it merged.
-  /** Triage the operator has just written, over the page they are looking at. The listing is a
-   *  merge of every project's scan, so refetching to see one word change would cost that scan and
+  // One read of the whole record: the launcher reads the project's reports and its own triage
+  // beside them, then filters and pages the result.
+  /** Triage the operator has just written, over the page they are looking at. The listing costs
+   *  a scan of the project's record, so refetching to see one word change would cost that scan and
    *  lose their place; this holds the launcher's answer until the next load carries it anyway. */
   const [moved, setMoved] = useState<Record<string, Triage>>({});
   const [failedMove, setFailedMove] = useState("");

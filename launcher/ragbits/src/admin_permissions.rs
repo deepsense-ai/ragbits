@@ -256,7 +256,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Start and stop projects",
         help: "Start or stop a project's server.",
     },
-    // A project's runtime feature flags (ADR 0166) sit with the projects: switching one is
+    // A project's runtime feature flags (ADR 0166) sit with the project: switching one is
     // operating the project, like starting and stopping it, and the switch is on the Plugins page.
     PermissionInfo {
         id: FEATURES_READ,
