@@ -868,3 +868,43 @@ a.card:hover { border-color: var(--blue-ink); }
   .problem .pb-tile, .problem .pb-note, .problem .pb-agent { opacity: 1 !important; clip-path: none !important; transition: none !important; }
   .pb-wire path, .pb-card.swap *, .pb-agent.ping { animation: none !important; }
 }
+
+/* extension tour (extension-tour.html): use-case sections, real screenshots, small diagrams */
+.tour-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; margin: 18px 0 30px; }
+.tour-map section { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 14px 12px; background: var(--surface); }
+.tour-map h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.tour-map p { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.tour-map ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.tour-map a { display: inline-block; font: 500 12.5px var(--mono); padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--blue-ink); text-decoration: none; }
+.tour-map a:hover { border-color: var(--blue-ink); }
+.part { margin: 72px 0 -30px; padding-top: 18px; border-top: 1px solid var(--line); }
+.part .eyebrow { margin: 0; }
+.part p { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+.uc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -4px 0 16px; font-size: 13.5px; color: var(--muted); }
+.uc-head code { font-size: 13px; color: var(--blue-ink); }
+.uc-head .where { display: inline-flex; gap: 6px; }
+.uc-head .where span { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+.uc { border-left: 3px solid var(--blue-ink); padding: 4px 0 4px 14px; margin: 0 0 18px; }
+.uc b:first-child { color: var(--ink); }
+.shot { margin: 22px 0 26px; }
+.shot img { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line-strong, var(--line)); box-shadow: 0 18px 50px -24px rgba(0, 0, 0, .55); background: var(--surface); }
+.shot figcaption { margin-top: 8px; font-size: 13.5px; color: var(--muted); }
+.shot.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.shot.pair figcaption { grid-column: 1 / -1; margin-top: -4px; }
+.diagram { margin: 22px 0 26px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.diagram svg { display: block; width: 100%; height: auto; font-family: var(--font); }
+.diagram figcaption { margin-top: 10px; font-size: 13.5px; color: var(--muted); }
+.diagram .box { fill: var(--bg); stroke: var(--line-strong, var(--line)); }
+.diagram .box.hot { stroke: var(--blue-ink); }
+.diagram .t { fill: var(--ink); font-size: 13px; font-weight: 600; }
+.diagram .s { fill: var(--muted); font-size: 11.5px; }
+.diagram .m { fill: var(--blue-ink); font: 11.5px var(--mono); }
+.diagram .wire { stroke: var(--muted); stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+.diagram .arrowhead { fill: var(--muted); }
+.diagram .bar { fill: var(--blue-ink); opacity: .85; }
+.diagram .bar.b2 { fill: var(--teal); }
+.diagram .bar.b3 { fill: var(--yellow); }
+.diagram .grid { stroke: var(--line); }
+.card .uc-link { font-size: 13px; text-decoration: none; margin-top: 2px; }
+.card .uc-link:hover { text-decoration: underline; }
+.shot a { display: block; cursor: zoom-in; }

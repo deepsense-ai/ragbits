@@ -177,6 +177,7 @@
       ["agents.html", "Setting up an agent"],
       ["channels.html", "Channels"],
       ["extensions.html", "Available extensions"],
+      ["extension-tour.html", "Extension use cases", "Tutorial"],
       ["evaluation.html", "Evaluation"]
     ] },
     { title: "Build", items: [
@@ -194,7 +195,7 @@
     var el = document.getElementById("site-header");
     if (!el) return;
     var docsPages = ["docs.html", "agents.html", "channels.html", "extensions.html", "evaluation.html", "extension-reference.html"];
-    var tutPages = ["tutorial-first-agent.html", "tutorial-build-extension.html"];
+    var tutPages = ["tutorial-first-agent.html", "tutorial-build-extension.html", "extension-tour.html"];
     function cur(list) { return list.indexOf(here) !== -1 ? ' aria-current="page"' : ""; }
     var isDocs = !!document.querySelector(".docs");
     el.className = "site-header";
