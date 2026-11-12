@@ -26,14 +26,13 @@
 </header>
 
 <h2>Install</h2>
-<p>Each skill is a folder with a <code>SKILL.md</code>. Copy the folders to wherever your coding agent reads skills from. From your project directory, with <code>RAGBITS_REPO</code> pointing at a ragbits v2 checkout:</p>
-<pre data-lang="bash" data-file="Claude Code"><code>mkdir -p .claude/skills &amp;&amp; cp -R "$RAGBITS_REPO"/skills/ragbits-* .claude/skills/</code></pre>
-<pre data-lang="bash" data-file="Codex and AGENTS.md tools"><code>mkdir -p .agents/skills &amp;&amp; cp -R "$RAGBITS_REPO"/skills/ragbits-* .agents/skills/</code></pre>
-<pre data-lang="bash" data-file="Pi"><code>mkdir -p .pi/skills &amp;&amp; cp -R "$RAGBITS_REPO"/skills/ragbits-* .pi/skills/</code></pre>
-<p>To keep them current as the API moves, symlink instead of copying:</p>
+<p>Each skill is a folder with a <code>SKILL.md</code>. The <code>ragbits</code> CLI carries all of them. In a project directory, it writes them where each coding agent reads skills from (<code>.claude/skills/</code>, <code>.agents/skills/</code>, <code>.pi/skills/</code>), along with a guidance block in <code>CLAUDE.md</code> and <code>AGENTS.md</code>:</p>
+<pre data-lang="bash"><code>curl -LsSf &lt;site&gt;/install.sh | sh   # once: installs the ragbits CLI
+cd your-project &amp;&amp; ragbits skills                # or: ragbits skills --tool claude|codex|pi</code></pre>
+<p>Run it again after updating the CLI to refresh them. It rewrites only its own skill folders and the fenced block in the guidance files, and leaves everything else alone. A project made with <code>ragbits init</code> already has them all.</p>
+<p>In a ragbits v2 checkout, copy or symlink the folders instead, so they follow the branch you are on:</p>
 <pre data-lang="bash"><code>mkdir -p .claude/skills
 for s in "$RAGBITS_REPO"/skills/ragbits-*; do ln -sfn "$s" ".claude/skills/$(basename "$s")"; done</code></pre>
-<div class="note"><span class="pet" data-pet="goggles"></span><p>A project made with <code>ragbits new</code> already has the launcher's <code>ragbits-agent</code> and <code>ragbits-serve</code> guidance. These skills cover more ground (channels, extensions, evaluation, extension authoring) and sit beside them.</p></div>
 
 <h2>The skills</h2>
 <p>Open a skill to read its full <code>SKILL.md</code>.</p>
@@ -57,6 +56,14 @@ for s in "$RAGBITS_REPO"/skills/ragbits-*; do ln -sfn "$s" ".claude/skills/$(bas
 <details class="skill" data-skill="skills/ragbits-evaluation/SKILL.md">
   <summary><span class="n">ragbits-evaluation</span><span class="d">Score real conversations with custom metrics and an LLM judge, test agents with simulated users, and label turns with annotations.</span><span class="chev" aria-hidden="true">›</span></summary>
   <div class="body"><pre data-lang="text" data-file="skills/ragbits-evaluation/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+<details class="skill" data-skill="skills/ragbits-install-extension/SKILL.md">
+  <summary><span class="n">ragbits-install-extension</span><span class="d">Find an extension in the site's catalog, <code>uv add</code> it from the site's index, configure it if it needs it, restart and check it loaded.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-install-extension/SKILL.md"><code>Loading…</code></pre></div>
+</details>
+<details class="skill" data-skill="skills/ragbits-run-server/SKILL.md">
+  <summary><span class="n">ragbits-run-server</span><span class="d">Start, restart and inspect the server: <code>ragbits up</code>, <code>status</code>, <code>logs</code>, running bare, and what to read when it will not come up.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <div class="body"><pre data-lang="text" data-file="skills/ragbits-run-server/SKILL.md"><code>Loading…</code></pre></div>
 </details>
 <details class="skill" data-skill="skills/ragbits-extension-authoring/SKILL.md">
   <summary><span class="n">ragbits-extension-authoring</span><span class="d">Build an extension or provider on <code>rb2.ext</code>: tables with erasure, model tools, turn hooks, routes, console actions and chat UI, checked by <code>conformance</code>. Ships a full parts reference.</span><span class="chev" aria-hidden="true">›</span></summary>

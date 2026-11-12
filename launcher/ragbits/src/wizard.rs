@@ -1,4 +1,4 @@
-//! The first-run / `ragbits new` wizard: create a new agent (scaffold + skills + configure +
+//! The first-run / `ragbits init` wizard: create a new agent (scaffold + skills + configure +
 //! coding-agent hand-off). Terminal-based on purpose — the end state
 //! is handing the user to an interactive coding-agent session, which is a terminal program.
 
@@ -8,6 +8,7 @@ use anyhow::{bail, Context, Result};
 use inquire::{Confirm, Select, Text};
 
 use crate::config::{self, ProjectRecord};
+use crate::dist::Packages;
 use crate::skills::Tool;
 use crate::{brand, coding_agent, scaffold};
 
@@ -49,10 +50,10 @@ pub async fn create_new() -> Result<()> {
     let tool_choice = Select::new("Develop it with which coding agent?", tool_options).prompt()?;
     let tool = Tool::parse(tool_choice.split_whitespace().next().unwrap_or(""));
 
-    let repo = scaffold::find_ragbits_repo()?;
-    scaffold::render(&name, framework, &dir, &repo)?;
-    println!("scaffolded {}", dir.display());
-    scaffold::ensure_chat_dist(&repo)?;
+    let packages = Packages::locate()?;
+    scaffold::render(&name, framework, &dir, &packages)?;
+    println!("scaffolded {} (packages from {})", dir.display(), packages.describe());
+    scaffold::ensure_chat_dist(&packages)?;
 
     for install_tool in Tool::all() {
         // Install guidance for every tool the user has (cheap, and a later `ragbits dev` with a
@@ -124,7 +125,7 @@ pub async fn create_new() -> Result<()> {
     Ok(())
 }
 
-/// Non-interactive scaffold+configure (`ragbits new --name x --framework pydantic_ai`): the same
+/// Non-interactive scaffold+configure (`ragbits init --name x --framework pydantic_ai`): the same
 /// deterministic path the wizard takes, minus the prompts and the coding-agent hand-off.
 pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Result<()> {
     config::validate_name(name)?;
@@ -136,9 +137,9 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
         Some(dir) => dir,
         None => std::env::current_dir()?.join(name),
     };
-    let repo = scaffold::find_ragbits_repo()?;
-    scaffold::render(name, framework, &dir, &repo)?;
-    scaffold::ensure_chat_dist(&repo)?;
+    let packages = Packages::locate()?;
+    scaffold::render(name, framework, &dir, &packages)?;
+    scaffold::ensure_chat_dist(&packages)?;
     for tool in Tool::all() {
         crate::skills::install(&dir, framework, tool)?;
     }

@@ -68,8 +68,10 @@ point group. `uv add <name>` IS the on-switch — no code, no flag:
 - `rb2-bugreports` — user-filed bug reports with a flood guard.
 - `rb2-otel` — OTel/Langfuse turn spans (set `OTEL_ENABLED`).
 
-A scaffolded project's `pyproject.toml` already carries a `[tool.uv.sources]` entry for every
-first-party distribution, so `uv add` resolves them from the checkout before they release.
+A scaffolded project's `pyproject.toml` already says where every first-party distribution
+resolves from — the site's wheel index (`[[tool.uv.index]]` named `ragbits`), or a
+`[tool.uv.sources]` entry per package when it was made inside a ragbits checkout — so `uv add` just
+works. The `ragbits-install-extension` skill walks through finding and installing one.
 
 Parameterized features hand the app a config object: `app.use(some_feature(...))`. Turn one off
 with `app.disable("<id>")` or the `RAGBITS_DISABLE_EXTENSIONS` env (comma-separated ids).

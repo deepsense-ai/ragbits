@@ -14,6 +14,27 @@ Configuration and state are project-local by default. The optional `extensions/r
 independent server addresses and centrally manages them through authenticated remote APIs.
 _Avoid_: server, orchestrator, control plane, daemon (bare)
 
+**Site**:
+Where the product is installed from (ADR 0277): for now the website, served by
+`bin/serve_website.py` with `install.sh`, the launcher binaries, the wheel index, the prebuilt chat
+UI and the extension catalog beside its pages. The installer records its URL; `RAGBITS_DIST_URL`
+overrides it. A project made outside a checkout resolves its packages from it.
+_Avoid_: CDN, registry, distribution server, docs site (that is `docs.old/`)
+
+**Installer**:
+`install.sh` on the site: puts `ragbits` on the PATH and the chat UI beside it, and installs uv.
+_Avoid_: bootstrap script, setup script
+
+**Wheel index**:
+The PEP 503 `simple/` index on the site, covering every workspace distribution. A scaffolded
+project names it as the `ragbits` uv index.
+_Avoid_: package registry, PyPI mirror
+
+**Sample project**:
+What `ragbits init` writes: a main file, an agent, `.env.example`, a `pyproject.toml` whose package
+sources point at a checkout or the wheel index, the skills, and `.ragbits/config.toml`.
+_Avoid_: template project, starter (bare)
+
 **Project directory**:
 The nearest ancestor of the working directory holding `ragbits.toml`, `pyproject.toml`, `server.py`,
 `.ragbits/`, `Cargo.toml` or `.git`. Its `ragbits.toml` is the configuration file when `RAGBITS_CONFIG`

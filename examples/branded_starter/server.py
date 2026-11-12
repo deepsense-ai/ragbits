@@ -1,6 +1,6 @@
 """Acme Helpdesk — a scaffolded ragbits agent, branded through configuration alone.
 
-Rendered by `ragbits new --framework pydantic_ai`, then configured: a title, a logo, Acme's own
+Rendered by `ragbits init --framework pydantic_ai`, then configured: a title, a logo, Acme's own
 theme (worn by the chat and the admin console alike), welcome copy and conversation starters on the
 web channel, and the model in `.env`. The
 chat UI is the shared host app the launcher builds — no frontend code lives in this directory.

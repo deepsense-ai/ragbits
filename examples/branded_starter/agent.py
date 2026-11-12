@@ -1,4 +1,4 @@
-"""The agent itself — plain Pydantic AI, no serving concerns. Rendered by `ragbits new --framework
+"""The agent itself — plain Pydantic AI, no serving concerns. Rendered by `ragbits init --framework
 pydantic_ai` and then given its own instructions; nothing else here changed."""
 
 from __future__ import annotations

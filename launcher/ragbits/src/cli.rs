@@ -38,8 +38,12 @@ pub enum Command {
     Down,
     /// Print the execution provider's configuration schema.
     Schema,
-    /// Interactive wizard: scaffold a new project with its own configuration.
-    New {
+    /// Create a sample project: scaffold, coding-agent skills, `uv sync` and its configuration.
+    ///
+    /// Interactive without flags. Packages come from a ragbits checkout when one is found, and from
+    /// the site the installer came from otherwise.
+    #[command(visible_alias = "new")]
+    Init {
         /// Non-interactive: agent name (requires --framework; skips the wizard).
         #[arg(long)]
         name: Option<String>,
@@ -56,7 +60,7 @@ pub enum Command {
         #[arg(long)]
         tool: Option<String>,
     },
-    /// Install coding-agent guidance (CLAUDE.md / AGENTS.md / skills) into a project dir.
+    /// Add the ragbits skills (and CLAUDE.md / AGENTS.md guidance) to an existing project.
     Skills {
         /// Project directory (default: current dir).
         #[arg(long)]

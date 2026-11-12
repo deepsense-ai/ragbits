@@ -77,9 +77,9 @@ contract enforces that line.
 
 | Command | What it does |
 | --- | --- |
-| `ragbits new` | Wizard: scaffold an agent project (`--name`, `--framework pydantic_ai\|openai_agents\|claude_agent`, `--dir`), run `uv sync`, install coding-agent guidance. |
+| `ragbits init` | Create a sample project: wizard, or `--name`, `--framework pydantic_ai\|openai_agents\|claude_agent`, `--dir`. Packages come from the site's index (or a checkout), then `uv sync` and the skills. |
 | `ragbits up` | Run the project in the current directory under the launcher: chat at `/`, console at `/admin/`. A directory with a `server.py` needs no config. |
-| `ragbits skills` / `ragbits dev` | Reinstall coding-agent guidance; open a coding agent in the project. |
+| `ragbits skills` / `ragbits dev` | Add or refresh every skill and the `CLAUDE.md` / `AGENTS.md` guidance in a project (`--tool claude\|codex\|pi`); open a coding agent in the project. |
 | `uv run server.py` | Run the app bare, without the launcher (port `AGUI_PORT`, default 8100). |
 | `uv run ragbits-extension new <id> [--ui] [--provider-of <ext>] --dir extensions` | Scaffold an extension, a UI-shipping extension, or a provider. |
 | `ragbits-ui build` | Compose installed extensions' web surfaces into the chat UI at image build. |
@@ -90,7 +90,9 @@ contract enforces that line.
 | --- | --- |
 | Create an app, register an agent, pick an SDK, run it | `ragbits-agent-setup` |
 | Web chat branding, embed the widget, Slack, a new transport | `ragbits-channels` |
+| Find and install an extension package, from the site's catalog | `ragbits-install-extension` |
 | Turn on feedback, memory, connections, sign-in, permissions, skills, search… | `ragbits-extensions` |
+| Start, restart or debug the server; read logs | `ragbits-run-server` |
 | Evaluations, custom metrics, LLM judge, simulated users, annotations | `ragbits-evaluation` |
 | Build your own extension or provider | `ragbits-extension-authoring` |
 

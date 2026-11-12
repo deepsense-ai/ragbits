@@ -30,7 +30,7 @@
           <a class="btn btn-primary" href="#quickstart">Build your first agent</a>
           <a class="btn btn-ghost" href="docs.html">Read the docs</a>
         </div>
-        <div class="install"><span>ragbits new --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div>
+        <div class="install"><span data-install>curl -LsSf &lt;site&gt;/install.sh | sh</span><button class="copy" type="button">Copy</button></div>
         <div class="sdk-strip" aria-label="Supported agent SDKs">
           <span class="label">Bring an agent from</span>
           <span class="chip-sdk">Pydantic AI</span>
@@ -263,12 +263,13 @@
         <div class="section-head">
           <span class="eyebrow">Quick start</span>
           <h2 id="qs-title">One command to a running agent</h2>
-          <p>The installer sets up the <code>ragbits</code> launcher and scaffolds the example helpdesk project: an agent, the chat and the console, ready to run.</p>
+          <p>The installer puts the <code>ragbits</code> CLI on your PATH. <code>ragbits init</code> creates a sample project: an agent, the chat, the console and the coding-agent skills, ready to run.</p>
         </div>
         <ol class="qs-steps">
-          <li><span class="n">1</span><div><b>Install and scaffold</b><div class="install"><span data-install>curl -LsSf https://raw.githubusercontent.com/deepsense-ai/ragbits/main/install.sh | sh</span><button class="copy" type="button">Copy</button></div></div></li>
-          <li><span class="n">2</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
-          <li><span class="n">3</span><div><b>Open the links it prints</b><p>The chat for your users, and the operator console at <code>/admin/</code>. Then make the agent yours: <a href="tutorial-first-agent.html">the first-agent tutorial</a> picks up from here.</p></div></li>
+          <li><span class="n">1</span><div><b>Install the CLI</b><div class="install"><span data-install>curl -LsSf &lt;site&gt;/install.sh | sh</span><button class="copy" type="button">Copy</button></div></div></li>
+          <li><span class="n">2</span><div><b>Create a sample project</b><div class="install"><span>ragbits init --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div><p>Already have a project? <code>ragbits skills</code> in its directory adds the skills for Claude Code, Codex and pi.</p></div></li>
+          <li><span class="n">3</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
+          <li><span class="n">4</span><div><b>Open the links it prints</b><p>The chat for your users, and the operator console at <code>/admin/</code>. Then make the agent yours: <a href="tutorial-first-agent.html">the first-agent tutorial</a> picks up from here.</p></div></li>
         </ol>
       </div>
       <figure class="qs-video" data-qs>
@@ -276,9 +277,9 @@
           <div class="tw-bar"><span class="tw-dots"><i></i><i></i><i></i></span><span class="tw-tab">terminal</span><span class="tw-url">~/projects</span></div>
           <div class="qv-term" aria-hidden="true">
             <div class="ql" style="--d:0"><b>$</b> curl -LsSf …/install.sh | sh</div>
-            <div class="ql dim" style="--d:1">  installing the ragbits launcher…</div>
-            <div class="ql ok" style="--d:2">  ✓ ragbits installed</div>
-            <div class="ql ok" style="--d:3">  ✓ created helpdesk/ · pydantic_ai · web chat · console</div>
+            <div class="ql ok" style="--d:1">  ✓ ragbits → ~/.local/bin/ragbits</div>
+            <div class="ql" style="--d:2"><b>$</b> ragbits init --name helpdesk --framework pydantic_ai</div>
+            <div class="ql ok" style="--d:3">  ✓ created helpdesk/ · pydantic_ai · web chat · console · skills</div>
             <div class="ql" style="--d:4"><b>$</b> cd helpdesk &amp;&amp; ragbits up</div>
             <div class="ql dim" style="--d:5">  helpdesk is up</div>
             <div class="ql link" style="--d:6">  chat     → http://localhost/…</div>

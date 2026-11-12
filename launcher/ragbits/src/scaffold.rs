@@ -6,6 +6,8 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
+use crate::dist::Packages;
+
 pub const FRAMEWORKS: &[(&str, &str, &str)] = &[
     // (framework id, display name, adapter distribution slug)
     ("pydantic_ai", "Pydantic AI", "pydantic"),
@@ -42,7 +44,21 @@ pub fn framework_display(framework: &str) -> &'static str {
 /// The launcher hands this dist to agents as `RAGBITS_FRONTEND_DIST`, which a scaffolded `server.py`
 /// passes to `WebChannel.set_frontend`, so on a fresh checkout a newly created agent would
 /// otherwise come up headless with a dead chat link.
-pub fn ensure_chat_dist(repo: &Path) -> Result<()> {
+///
+/// From the site there is nothing to build: `install.sh` unpacked a prebuilt chat UI, and a
+/// missing one is reported rather than fatal — the project still runs, headless.
+pub fn ensure_chat_dist(packages: &Packages) -> Result<()> {
+    let repo = match packages {
+        Packages::Checkout(repo) => repo,
+        Packages::Index(url) => {
+            if crate::dist::installed_chat_dist().is_none() {
+                eprintln!(
+                    "warning: no chat UI installed — rerun `curl -LsSf {url}/install.sh | sh` to get it"
+                );
+            }
+            return Ok(());
+        }
+    };
     let dist = repo.join("channels/web/apps/chat/dist");
     if dist.join("index.html").is_file() {
         return Ok(());
@@ -133,10 +149,14 @@ fn templates(framework: &str) -> Result<Vec<Template>> {
     Ok(all)
 }
 
+/// Where the pyproject's package-sources section starts. Everything from this line on is the
+/// checkout form, replaced wholesale by [`INDEX_SOURCES`] when packages come from the site.
+const SOURCES_MARKER: &str = "# ragbits:package-sources";
+const INDEX_SOURCES: &str = include_str!("../assets/templates/pyproject.index.toml.tmpl");
+
 /// Render the project into `target` (must not already contain a pyproject/server.py).
-/// `ragbits_repo` is where the (unpublished) ragbits packages live — the pyproject's uv sources
-/// point there until the packages release.
-pub fn render(name: &str, framework: &str, target: &Path, ragbits_repo: &Path) -> Result<()> {
+/// `packages` says where uv resolves ragbits from: path sources into a checkout, or the site's index.
+pub fn render(name: &str, framework: &str, target: &Path, packages: &Packages) -> Result<()> {
     if target.join("pyproject.toml").exists() || target.join("server.py").exists() {
         bail!("{} already looks like a project — refusing to scaffold over it", target.display());
     }
@@ -144,13 +164,28 @@ pub fn render(name: &str, framework: &str, target: &Path, ragbits_repo: &Path) -
     let slug = adapter_slug(framework)?;
     let (model_env, model_default) = model_setting(framework)?;
     let fn_name = name.replace('-', "_");
+    let (ragbits_repo, dist_url) = match packages {
+        Packages::Checkout(repo) => (repo.display().to_string(), String::new()),
+        Packages::Index(url) => (String::new(), url.clone()),
+    };
     for template in templates(framework)? {
-        let rendered = template
-            .content
+        let content = match (template.relative_path, packages) {
+            ("pyproject.toml", Packages::Index(_)) => {
+                let head = template
+                    .content
+                    .split_once(SOURCES_MARKER)
+                    .map(|(head, _)| head)
+                    .context("pyproject.toml.tmpl lost its package-sources marker")?;
+                format!("{head}{INDEX_SOURCES}")
+            }
+            _ => template.content.to_string(),
+        };
+        let rendered = content
             .replace("{{name}}", name)
             .replace("{{fn_name}}", &fn_name)
             .replace("{{adapter_slug}}", slug)
-            .replace("{{ragbits_repo}}", &ragbits_repo.display().to_string())
+            .replace("{{ragbits_repo}}", &ragbits_repo)
+            .replace("{{dist_url}}", &dist_url)
             .replace("{{framework_display}}", framework_display(framework))
             .replace("{{model_env}}", model_env)
             .replace("{{model_default}}", model_default);
@@ -184,6 +219,10 @@ pub fn find_ragbits_repo() -> Result<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    fn checkout() -> Packages {
+        Packages::Checkout("/checkout".into())
+    }
+
     /// Every framework the wizard offers, so a new one cannot be added without rendering.
     fn frameworks() -> impl Iterator<Item = &'static str> {
         FRAMEWORKS.iter().map(|(id, _, _)| *id)
@@ -191,7 +230,7 @@ mod tests {
 
     fn rendered(framework: &str) -> Vec<(String, String)> {
         let dir = tempfile::tempdir().expect("tempdir");
-        render("my-agent", framework, dir.path(), Path::new("/checkout")).expect("render");
+        render("my-agent", framework, dir.path(), &checkout()).expect("render");
         let mut files: Vec<_> = fs::read_dir(dir.path())
             .expect("read_dir")
             .map(|entry| {
@@ -296,8 +335,7 @@ mod tests {
         // The name is a URL segment (`[a-z0-9-]+`) and the function name is derived from it, so a
         // hyphen has to survive into the URL and not into the `def`.
         let dir = tempfile::tempdir().expect("tempdir");
-        render("trip-concierge", "pydantic_ai", dir.path(), Path::new("/checkout"))
-            .expect("render");
+        render("trip-concierge", "pydantic_ai", dir.path(), &checkout()).expect("render");
         let server = fs::read_to_string(dir.path().join("server.py")).expect("server.py");
 
         assert!(server.contains("trip_concierge"), "the function name is the underscored form");
@@ -309,8 +347,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(dir.path().join("server.py"), "# mine\n").expect("write");
 
-        let refusal = render("my-agent", "pydantic_ai", dir.path(), Path::new("/checkout"))
-            .expect_err("must refuse");
+        let refusal =
+            render("my-agent", "pydantic_ai", dir.path(), &checkout()).expect_err("must refuse");
 
         assert!(refusal.to_string().contains("already looks like a project"));
         assert_eq!(fs::read_to_string(dir.path().join("server.py")).unwrap(), "# mine\n");
@@ -321,7 +359,7 @@ mod tests {
         // `ensure_chat_dist` ran npm in `frontend/` for a release after the per-context restructure
         // renamed that directory, because the `dist` check beside it was converted and the build was
         // not. Both halves are asserted against the checkout, so the next move fails here rather than
-        // on someone's first `ragbits new`.
+        // on someone's first `ragbits init`.
         let repo = find_ragbits_repo().expect("this test runs inside a ragbits checkout");
 
         let workspace = repo.join("channels/web");
@@ -341,10 +379,28 @@ mod tests {
     }
 
     #[test]
+    fn from_the_site_the_pyproject_names_the_index_and_no_checkout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let site = Packages::Index("https://site.example".into());
+        render("my-agent", "pydantic_ai", dir.path(), &site).expect("render");
+        let pyproject = fs::read_to_string(dir.path().join("pyproject.toml")).expect("pyproject");
+
+        let parsed: toml::Value = toml::from_str(&pyproject).expect("valid TOML");
+        let index = &parsed["tool"]["uv"]["index"][0];
+        assert_eq!(index["url"].as_str(), Some("https://site.example/simple/"));
+        assert_eq!(index["name"].as_str(), Some("ragbits"));
+        assert!(parsed["tool"]["uv"].get("sources").is_none(), "no path sources from the site");
+        assert!(!pyproject.contains("{{"), "an unsubstituted placeholder survived");
+        assert!(
+            pyproject.contains("\"rb2-adapters-pydantic\","),
+            "the adapter is still a dependency"
+        );
+    }
+
+    #[test]
     fn an_unknown_framework_is_named_in_the_refusal() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let refusal = render("my-agent", "langchain", dir.path(), Path::new("/checkout"))
-            .expect_err("refuse");
+        let refusal = render("my-agent", "langchain", dir.path(), &checkout()).expect_err("refuse");
         assert!(refusal.to_string().contains("langchain"), "{refusal}");
     }
 }

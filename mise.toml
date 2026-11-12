@@ -202,8 +202,31 @@ description = "Check the docs tree: relative markdown links, ADR NNNN mentions, 
 run = "python3 bin/check_docs_refs.py && python3 bin/extension_matrix.py --check"
 
 [tasks.website]
-description = "Serve the ragbits v2 website (website/) at http://localhost:8400/"
+description = "Serve the ragbits v2 website (website/) at http://localhost:8400/, with the installer (run site:build first for its artifacts)"
 run = "python3 bin/serve_website.py --port 8400"
+
+[tasks."site:build"]
+description = "Build what install.sh fetches from the website (this host's ragbits binary, every wheel, the chat UI) into dist/site/public"
+depends = ["chat:build"]
+# `mise run website` (bin/serve_website.py) serves the result beside the pages, at /cli/, /chat/,
+# /wheels/, /simple/ and /extensions.json. Only this host's binary is built: the installer fails on
+# another platform until its binary is dropped into dist/site-build/cli and this is rerun.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) platform=linux-x86_64 ;; Linux-aarch64) platform=linux-aarch64 ;;
+  Darwin-arm64) platform=macos-aarch64 ;; Darwin-x86_64) platform=macos-x86_64 ;;
+  *) echo "unsupported host" >&2; exit 1 ;;
+esac
+mkdir -p dist/site-build/cli
+rm -rf dist/site-build/wheels
+cargo build --release --locked -p ragbits
+cp target/release/ragbits "dist/site-build/cli/ragbits-$platform"
+uv build --all-packages --wheel --out-dir dist/site-build/wheels
+python3 bin/build_site.py --cli dist/site-build/cli --wheels dist/site-build/wheels \
+  --chat channels/web/apps/chat/dist
+"""
 
 [tasks."docs:build"]
 description = "Build the generated documentation site into site/ (mkdocs, strict: a warning fails)"

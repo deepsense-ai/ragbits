@@ -1,19 +1,32 @@
-//! Install framework knowledge for coding agents into an agent project.
+//! Install framework knowledge for coding agents into an agent project (`ragbits skills`, and the
+//! last step of `ragbits init`).
 //!
-//! Same content, tool-appropriate placement: claude code reads `CLAUDE.md` + `.claude/skills/`,
-//! codex and pi read `AGENTS.md`. Idempotent: ragbits-owned files are overwritten; a user-edited
-//! guidance file only ever has its fenced managed block (`<!-- ragbits:begin/end -->`) replaced.
+//! Two things land in the project, in each coding agent's place for them:
+//!
+//! - **Guidance**: a managed block in `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex, pi).
+//! - **Skills**: the launcher's own `ragbits-agent` / `ragbits-serve`, and every `ragbits-*` skill in
+//!   this repository's `skills/` — embedded at build time, so the bundle a binary installs is the
+//!   one it was built with. Claude Code reads `.claude/skills/`, Codex `.agents/skills/`, pi
+//!   `.pi/skills/`.
+//!
+//! Idempotent: ragbits-owned skill folders are rewritten, a user-edited guidance file only ever has
+//! its fenced managed block (`<!-- ragbits:begin/end -->`) replaced, and a skill folder of another
+//! name is never touched.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use include_dir::{include_dir, Dir, DirEntry};
 
 use crate::scaffold::framework_display;
 
 const AGENTS_MD: &str = include_str!("../assets/skills/AGENTS.md.tmpl");
-const SKILL_AGENT: &str = include_str!("../assets/skills/claude/ragbits-agent/SKILL.md");
-const SKILL_SERVE: &str = include_str!("../assets/skills/claude/ragbits-serve/SKILL.md");
+
+/// The launcher's own skills, one folder each.
+static LAUNCHER_SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/skills/claude");
+/// The repository's `skills/`: every top-level folder with a `SKILL.md` is one skill.
+static RAGBITS_SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../skills");
 
 const BLOCK_BEGIN: &str = "<!-- ragbits:begin";
 const BLOCK_END: &str = "<!-- ragbits:end -->";
@@ -46,31 +59,70 @@ impl Tool {
             Tool::Pi => "pi",
         }
     }
+
+    /// The guidance file this tool reads at the project root.
+    fn guidance_file(&self) -> &'static str {
+        match self {
+            Tool::Claude => "CLAUDE.md",
+            Tool::Codex | Tool::Pi => "AGENTS.md",
+        }
+    }
+
+    /// Where this tool looks for skill folders, relative to the project root.
+    fn skills_dir(&self) -> &'static str {
+        match self {
+            Tool::Claude => ".claude/skills",
+            Tool::Codex => ".agents/skills",
+            Tool::Pi => ".pi/skills",
+        }
+    }
 }
 
-/// Install guidance for `tool` into the project at `dir`.
+/// Every skill this binary carries, as `(name, folder)`, launcher skills first.
+fn bundled() -> Vec<(&'static str, &'static Dir<'static>)> {
+    [&LAUNCHER_SKILLS, &RAGBITS_SKILLS]
+        .into_iter()
+        .flat_map(|root| root.dirs())
+        .filter(|dir| dir.get_file(dir.path().join("SKILL.md")).is_some())
+        .filter_map(|dir| Some((dir.path().file_name()?.to_str()?, dir)))
+        .collect()
+}
+
+/// Install guidance and every bundled skill for `tool` into the project at `dir`. Returns the
+/// paths written, relative to `dir` (one line per skill folder).
 pub fn install(dir: &Path, framework: &str, tool: Tool) -> Result<Vec<String>> {
     let guidance = AGENTS_MD.replace("{{framework_display}}", framework_display(framework));
-    let mut written = Vec::new();
-    match tool {
-        Tool::Claude => {
-            write_managed(&dir.join("CLAUDE.md"), &guidance)?;
-            written.push("CLAUDE.md".into());
-            for (name, content) in [("ragbits-agent", SKILL_AGENT), ("ragbits-serve", SKILL_SERVE)] {
-                let path = dir.join(".claude/skills").join(name).join("SKILL.md");
+    write_managed(&dir.join(tool.guidance_file()), &guidance)?;
+    let mut written = vec![tool.guidance_file().to_string()];
+    for (name, skill) in bundled() {
+        let target = dir.join(tool.skills_dir()).join(name);
+        // Rewritten whole, so a file a newer bundle dropped does not linger and contradict it.
+        if target.exists() {
+            fs::remove_dir_all(&target)
+                .with_context(|| format!("replacing {}", target.display()))?;
+        }
+        write_dir(skill, skill.path(), &target)?;
+        written.push(format!("{}/{name}/", tool.skills_dir()));
+    }
+    Ok(written)
+}
+
+fn write_dir(dir: &Dir<'_>, root: &Path, target: &Path) -> Result<()> {
+    for entry in dir.entries() {
+        match entry {
+            DirEntry::Dir(sub) => write_dir(sub, root, target)?,
+            DirEntry::File(file) => {
+                let relative: PathBuf = file.path().strip_prefix(root)?.to_path_buf();
+                let path = target.join(relative);
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                fs::write(&path, content)?;
-                written.push(format!(".claude/skills/{name}/SKILL.md"));
+                fs::write(&path, file.contents())
+                    .with_context(|| format!("writing {}", path.display()))?;
             }
         }
-        Tool::Codex | Tool::Pi => {
-            write_managed(&dir.join("AGENTS.md"), &guidance)?;
-            written.push("AGENTS.md".into());
-        }
     }
-    Ok(written)
+    Ok(())
 }
 
 /// Write the managed block: create the file, or replace only the fenced block inside an existing
@@ -89,4 +141,68 @@ fn write_managed(path: &Path, block: &str) -> Result<()> {
     };
     fs::write(path, content).with_context(|| format!("writing {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names of the skills `install` writes.
+    fn names() -> Vec<&'static str> {
+        bundled().into_iter().map(|(name, _)| name).collect()
+    }
+
+    #[test]
+    fn the_bundle_carries_the_launcher_and_the_ragbits_skills() {
+        let names = names();
+        for expected in [
+            "ragbits-agent",
+            "ragbits-serve",
+            "ragbits-v2",
+            "ragbits-install-extension",
+            "ragbits-run-server",
+        ] {
+            assert!(names.contains(&expected), "{expected} is not bundled (got {names:?})");
+        }
+        assert!(!names.iter().any(|n| n.ends_with(".md")), "a loose file became a skill");
+    }
+
+    #[test]
+    fn every_tool_gets_every_skill_in_its_own_place() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for tool in Tool::all() {
+            install(dir.path(), "pydantic_ai", tool).expect("install");
+            for name in names() {
+                let skill = dir.path().join(tool.skills_dir()).join(name).join("SKILL.md");
+                assert!(skill.is_file(), "{} missing", skill.display());
+            }
+        }
+        // Nested files travel with their skill.
+        assert!(dir
+            .path()
+            .join(".claude/skills/ragbits-extension-authoring/references/parts.md")
+            .is_file());
+        assert!(dir.path().join("CLAUDE.md").is_file() && dir.path().join("AGENTS.md").is_file());
+    }
+
+    #[test]
+    fn reinstalling_keeps_the_users_own_guidance_and_skills() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("CLAUDE.md"), "# Mine\n\nKeep this.\n").unwrap();
+        let own = dir.path().join(".claude/skills/my-skill/SKILL.md");
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, "mine").unwrap();
+        let stale = dir.path().join(".claude/skills/ragbits-v2/old.md");
+        fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        fs::write(&stale, "from an older bundle").unwrap();
+
+        install(dir.path(), "pydantic_ai", Tool::Claude).unwrap();
+        install(dir.path(), "pydantic_ai", Tool::Claude).unwrap();
+
+        let guidance = fs::read_to_string(dir.path().join("CLAUDE.md")).unwrap();
+        assert!(guidance.starts_with("# Mine\n\nKeep this."));
+        assert_eq!(guidance.matches(BLOCK_BEGIN).count(), 1, "the block is replaced, not appended");
+        assert_eq!(fs::read_to_string(&own).unwrap(), "mine");
+        assert!(!stale.exists(), "a file the bundle no longer has is gone");
+    }
 }

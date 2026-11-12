@@ -22,6 +22,7 @@ mod conversation;
 mod daemon;
 mod deployment;
 mod developer_sign_in;
+mod dist;
 mod host_reads;
 mod identity;
 mod identity_links;
@@ -72,12 +73,12 @@ async fn main() -> Result<()> {
         Some(Command::Up { detached, .. }) => server::up(config::load()?, !detached).await,
         Some(Command::Down) => daemon::down().await,
         Some(Command::Schema) => cli::schema().await,
-        Some(Command::New { name: Some(name), framework: Some(framework), dir }) => {
+        Some(Command::Init { name: Some(name), framework: Some(framework), dir }) => {
             wizard::create_scripted(&name, &framework, dir).await
         }
-        Some(Command::New { name: None, framework: None, dir: None }) => wizard::run().await,
-        Some(Command::New { .. }) => {
-            bail!("non-interactive `new` needs both --name and --framework")
+        Some(Command::Init { name: None, framework: None, dir: None }) => wizard::run().await,
+        Some(Command::Init { .. }) => {
+            bail!("non-interactive `init` needs both --name and --framework")
         }
         Some(Command::Dev { tool }) => cli::dev(tool.as_deref()).await,
         Some(Command::Skills { path, tool }) => cli::skills_install(path, tool.as_deref()),

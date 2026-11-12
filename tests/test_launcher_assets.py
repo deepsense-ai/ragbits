@@ -1,6 +1,6 @@
 """The launcher's shipped author-facing assets, checked against the API they teach.
 
-`ragbits new` writes three things a person — or, more often now, their coding agent — reads before
+`ragbits init` writes three things a person — or, more often now, their coding agent — reads before
 writing a line of `server.py`: the project template, a managed `AGENTS.md` block, and the
 `ragbits-serve` / `ragbits-agent` skills. They are documentation that ships as a *product surface*, and
 nothing else in the gate reads them.

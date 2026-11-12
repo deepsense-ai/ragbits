@@ -33,7 +33,7 @@
 <tbody>
 <tr><td><b>Serving core</b><br><code>ragbits</code></td><td><code>rb2.create_app()</code>: agent registration behind the adapter seam, the conversation record in an embedded redb file, the AG-UI endpoint and the HTTP API.</td><td>Always. Your <code>server.py</code> builds one <code>RagbitsApp</code>.</td></tr>
 <tr><td><b>Web channel</b><br><code>@ragbits/chat</code></td><td>The chat UI: a React <code>ChatWidget</code> that folds the AG-UI stream into the transcript. Ships as a full-page app, an embeddable widget and a popup.</td><td>You brand it from Python, embed it in a product, or ship an extension's UI into it.</td></tr>
-<tr><td><b>Launcher</b><br><code>ragbits</code> CLI</td><td>A Rust binary that runs one project per deployment, supervises its server processes, proxies them and serves the operator console at <code>/admin/</code>.</td><td>You run <code>ragbits new</code>, <code>ragbits up</code>, or open the console to run evaluations and manage users.</td></tr>
+<tr><td><b>Launcher</b><br><code>ragbits</code> CLI</td><td>A Rust binary that runs one project per deployment, supervises its server processes, proxies them and serves the operator console at <code>/admin/</code>.</td><td>You run <code>ragbits init</code>, <code>ragbits up</code>, or open the console to run evaluations and manage users.</td></tr>
 </tbody></table></div>
 
 <h2>A turn, end to end</h2>

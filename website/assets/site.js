@@ -337,6 +337,18 @@
   /* ---------------- article helpers ---------------- */
   function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
 
+  /* The installer is served by this website (bin/serve_website.py, ADR 0277), so a command that
+     fetches it names the origin this page came from. Pages write the origin as `<site>`; opened
+     from disk there is no origin to name, and the placeholder stays. */
+  function siteOrigin() {
+    if (!/^https?:$/.test(location.protocol)) return;
+    document.querySelectorAll("code, [data-install]").forEach(function (el) {
+      if (el.children.length === 0 && el.textContent.indexOf("<site>") !== -1) {
+        el.textContent = el.textContent.split("<site>").join(location.origin);
+      }
+    });
+  }
+
   function codeBlocks() {
     document.querySelectorAll("pre[data-lang]").forEach(function (pre) {
       if (pre.parentElement.classList.contains("code")) return;
@@ -874,6 +886,7 @@
     sidebar();
     extNext();
     footer();
+    siteOrigin();
     codeBlocks();
     toc();
     skillViewers();

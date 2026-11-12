@@ -1,4 +1,4 @@
-"""What `ragbits new` generates, built and booted — and the branded example made from it.
+"""What `ragbits init` generates, built and booted — and the branded example made from it.
 
 The launcher's own tests (`launcher/ragbits/src/scaffold.rs`) prove the templates *render*; nothing
 proved a rendered project *runs*. That gap shipped a Claude template importing a helper that had

@@ -16,40 +16,37 @@ your code imports today.
 | [`ragbits-channels`](ragbits-channels/SKILL.md) | configure the web chat, embed the widget in another app, answer in Slack, or write a new channel |
 | [`ragbits-extensions`](ragbits-extensions/SKILL.md) | switch on and configure shipped features: feedback, memory, connections, skills, auth, permissions, search, files and the rest |
 | [`ragbits-evaluation`](ragbits-evaluation/SKILL.md) | measure an agent: production evaluations with custom metrics, simulated users, write-time annotations |
+| [`ragbits-install-extension`](ragbits-install-extension/SKILL.md) | find an extension in the site's catalog, install it from the site's index, configure it, restart and check it loaded |
+| [`ragbits-run-server`](ragbits-run-server/SKILL.md) | start, restart and inspect the server: `ragbits up`, `status`, `logs`, running bare, and what to read when it fails |
 | [`ragbits-extension-authoring`](ragbits-extension-authoring/SKILL.md) | build your own extension or provider: tables and erasure, tools, turn hooks, routes, console actions, chat UI |
 
 ## Install
 
-Copy the folders into the place your coding agent reads skills from. From your project directory,
-with `RAGBITS_REPO` pointing at a ragbits v2 checkout:
+The `ragbits` CLI carries every skill here, plus the launcher's own `ragbits-agent` and `ragbits-serve`
+(built in from this folder, so a CLI installs the set it was built with). In a project directory:
 
 ```sh
-# Claude Code
-mkdir -p .claude/skills && cp -R "$RAGBITS_REPO"/skills/ragbits-* .claude/skills/
-
-# Codex and other tools that read AGENTS.md and .agents/skills
-mkdir -p .agents/skills && cp -R "$RAGBITS_REPO"/skills/ragbits-* .agents/skills/
-
-# pi
-mkdir -p .pi/skills && cp -R "$RAGBITS_REPO"/skills/ragbits-* .pi/skills/
+curl -LsSf <website>/install.sh | sh   # once: puts the ragbits CLI on your PATH
+ragbits skills                       # all coding agents; or --tool claude|codex|pi
 ```
 
-For every project on your machine, copy them to `~/.claude/skills/` instead.
+That writes each skill folder to `.claude/skills/` (Claude Code), `.agents/skills/` (Codex) and
+`.pi/skills/` (pi), and a managed block into `CLAUDE.md` / `AGENTS.md`. Rerun it to refresh: it
+rewrites its own folders and the fenced block and nothing else. `ragbits init` ends with it, so a new
+project already has them ([ADR 0277](../docs/adr/0277-one-installer-from-the-site-ragbits-init-and-ragbits-skills.md)).
 
-To keep them current, symlink instead of copying:
+Working on ragbits itself, symlink them instead, so they follow your branch:
 
 ```sh
 mkdir -p .claude/skills
 for s in "$RAGBITS_REPO"/skills/ragbits-*; do ln -sfn "$s" ".claude/skills/$(basename "$s")"; done
 ```
 
-A project scaffolded with `ragbits new` also gets the launcher's own `ragbits-agent` and `ragbits-serve`
-guidance. These skills cover more ground (channels, extensions, evaluation, extension authoring) and
-can sit beside them.
-
 ## Writing and checking them
 
 Every API name in these files comes from the source: `core/rb2/src/rb2`, `extensions/*`,
-`channels/*` and `adapters/*`. When the API changes, change the skill in the same pull request.
+`channels/*` and `adapters/*`. When the API changes, change the skill in the same pull request. `ragbits-install-extension`
+finds the site through the `ragbits` uv index `ragbits init` writes; the launcher's tests hold the two
+together.
 Prefer the current configuration path (`app.configure([...])` with typed factories) over the
 deprecated `app.use`, `app.declare` and `register(app, ...)` helpers.

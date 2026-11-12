@@ -22,14 +22,14 @@
   <div class="eyebrow">Tutorial</div>
   <h1>Your first agent</h1>
   <p class="lede">Scaffold a project, give the agent a model and a tool, brand its chat, add a feature package and talk to it in the browser. About fifteen minutes.</p>
-  <div class="meta"><span>Needs: <code>uv</code>, a ragbits v2 checkout with the <code>ragbits</code> launcher built, and a model API key (optional)</span></div>
+  <div class="meta"><span>Needs: the <code>ragbits</code> CLI (<code>curl -LsSf &lt;site&gt;/install.sh | sh</code>, which also installs <code>uv</code>) and a model API key (optional)</span></div>
 </header>
 
 <ol class="steps">
 <li class="step">
 <h2>Scaffold the project</h2>
-<p>The launcher renders a working project from templates compiled into its binary. Run it without flags for an interactive wizard, or script it:</p>
-<pre data-lang="bash"><code>ragbits new --name helpdesk --framework pydantic_ai
+<p><code>ragbits init</code> renders a working project from templates compiled into the CLI, installs its packages from the site, and adds the coding-agent skills. Run it without flags for an interactive wizard, or script it:</p>
+<pre data-lang="bash"><code>ragbits init --name helpdesk --framework pydantic_ai
 cd helpdesk</code></pre>
 <p>The framework can be <code>pydantic_ai</code>, <code>openai_agents</code> or <code>claude_agent</code>. You get:</p>
 <div class="table"><table>
@@ -39,7 +39,7 @@ cd helpdesk</code></pre>
 <tr><td><code>agent.py</code></td><td>The agent itself, plain SDK code with no serving concerns.</td></tr>
 <tr><td><code>pyproject.toml</code></td><td>Depends on <code>ragbits</code> and your framework's adapter distribution.</td></tr>
 <tr><td><code>.env.example</code></td><td>Names the one setting the agent reads its model from.</td></tr>
-<tr><td><code>CLAUDE.md</code>, <code>AGENTS.md</code></td><td>Guidance for coding agents. See <a href="skills.html">Agent skills</a> for the full set.</td></tr>
+<tr><td><code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.claude/skills/</code>, <code>.agents/skills/</code>, <code>.pi/skills/</code></td><td>Guidance and every skill, for Claude Code, Codex and pi. See <a href="skills.html">Agent skills</a>.</td></tr>
 </tbody></table></div>
 </li>
 

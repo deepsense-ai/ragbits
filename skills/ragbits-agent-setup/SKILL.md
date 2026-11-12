@@ -12,7 +12,7 @@ attributes usage. (Python packages use the working name `ragbits`.)
 ## Scaffold or start by hand
 
 ```sh
-ragbits new --name helpdesk --framework pydantic_ai --dir helpdesk   # or run `ragbits new` for the wizard
+ragbits init --name helpdesk --framework pydantic_ai --dir helpdesk   # or run `ragbits init` for the wizard
 cd helpdesk && cp .env.example .env    # put the model key here
 ragbits up                               # chat at /, console at /admin/
 ```

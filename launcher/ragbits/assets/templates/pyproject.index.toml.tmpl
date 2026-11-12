@@ -1,0 +1,9 @@
+# ragbits:package-sources — `ragbits init` writes this section; below is the site form.
+#
+# ragbits and its extensions are served from the site the installer came from, as a wheel index. uv
+# asks it first for every package, and PyPI for the ones it does not carry, so `uv add rb2-feedback`
+# turns a feature on with no source to add. Set UV_INDEX_RAGBITS_USERNAME / _PASSWORD if the site
+# ever asks for credentials.
+[[tool.uv.index]]
+name = "ragbits"
+url = "{{dist_url}}/simple/"

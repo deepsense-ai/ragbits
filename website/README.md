@@ -12,7 +12,7 @@ Append `?brand=ragbits` or `?brand=hostapp` to any URL to switch (it is remember
 the footer. Text that carries the name is marked `data-brand-text`; blocks only one brand shows are
 `.b-hostapp` / `.b-ragbits`.
 
-After the hero come a quick start (an install one-liner, placeholder until `install.sh` exists, beside a
+After the hero come a quick start (the `install.sh` one-liner and `ragbits init`, beside a
 video placeholder) and a gallery of the real screenshots in `assets/tour/`.
 
 The landing page opens with a product tour: the rabbit walks through mock screens (chat, memory,
@@ -34,7 +34,14 @@ own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html
 | `extension-reference.html` | Every extension part, hook and contract |
 | `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md) |
 
-Preview it with `bin/serve_website.py`, which serves `website/` at `/` and the repository's `skills/` at `/skills/`:
+The website also serves the installer (ADR 0277). `bin/serve_website.py` answers `/install.sh` with
+`install.sh` here, its own origin written in, and serves what the installer and `ragbits init` fetch
+(`/cli/`, `/chat/`, `/wheels/`, `/simple/`, `/extensions.json`) from `dist/site/public`. Fill that with
+`mise run site:build` (`bin/build_site.py`): this host's `ragbits` binary, every wheel and the chat UI.
+The pages write the installer's address as `<site>`, and `assets/site.js` replaces it with the origin
+they were loaded from.
+
+Serve it with `bin/serve_website.py`, which serves `website/` at `/`, the repository's `skills/` at `/skills/` and the installer as above:
 
 ```sh
 mise run website            # then open http://localhost:8400/

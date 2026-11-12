@@ -541,14 +541,19 @@ async fn reclaim_orphan(id: &str, pid_path: &std::path::Path) -> Result<()> {
 
 /// The built chat UI to hand agents that don't bundle their own: an explicit
 /// `RAGBITS_FRONTEND_DIST` on the launcher wins; otherwise the dev checkout's
-/// `channels/web/apps/chat/dist`. `None` (nothing built anywhere) hands down nothing —
+/// `channels/web/apps/chat/dist`, then the prebuilt one `install.sh` unpacked
+/// (`crate::dist::installed_chat_dist`). `None` (nothing built anywhere) hands down nothing —
 /// the agent's web channel, if its main file adds one, is headless.
 fn default_frontend_dist() -> Option<std::path::PathBuf> {
-    let candidate = match std::env::var(brand::ENV_FRONTEND_DIST) {
-        Ok(dist) => std::path::PathBuf::from(dist),
-        Err(_) => crate::scaffold::find_ragbits_repo().ok()?.join("channels/web/apps/chat/dist"),
-    };
-    candidate.join("index.html").is_file().then_some(candidate)
+    if let Ok(dist) = std::env::var(brand::ENV_FRONTEND_DIST) {
+        let dist = std::path::PathBuf::from(dist);
+        return crate::dist::has_index(&dist).then_some(dist);
+    }
+    crate::scaffold::find_ragbits_repo()
+        .ok()
+        .map(|repo| repo.join("channels/web/apps/chat/dist"))
+        .filter(|dist| crate::dist::has_index(dist))
+        .or_else(crate::dist::installed_chat_dist)
 }
 
 /// Minimal KEY=VALUE .env reader (comments and blank lines skipped; no interpolation).

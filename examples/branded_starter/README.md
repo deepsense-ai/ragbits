@@ -1,6 +1,6 @@
 # Branded starter
 
-The project `ragbits new --framework pydantic_ai` generates, made to look like a product through
+The project `ragbits init --framework pydantic_ai` generates, made to look like a product through
 configuration alone — for a fictional company, Acme. It is the smallest application that sets
 every part of the chat shell a deployment usually wants to own, and nothing else:
 
