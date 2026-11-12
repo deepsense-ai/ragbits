@@ -42,6 +42,7 @@ from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
 from rb2.web import WebChannel
 from rb2.bugreports.store import REPORTS
+from rb2.feedback import feedback
 from rb2.serve.app import build_fastapi_app
 
 #: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
@@ -616,6 +617,33 @@ def test_rating_is_scoped_to_the_callers_user(client, monkeypatch):
 
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     assert _rate(client, "conv-mine", "m1", "up").status_code == 200
+
+
+@pytest.mark.parametrize(("disabled", "rating", "allowed"), [("like", "up", "down"), ("dislike", "down", "up")])
+def test_a_disabled_rating_is_refused_not_just_hidden(db_conn, tenant, monkeypatch, disabled, rating, allowed):
+    """Turning a thumb off in the config must close the endpoint too, not only hide the button: a
+    client that posts the disabled rating anyway gets a 403 and nothing is stored."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        extensions={
+            **resolve_extensions(),
+            "feedback": feedback(config={disabled: {"enabled": False}}),
+            "web": WebChannel().extension(),
+        },
+    )
+    with TestClient(app) as client:
+        client.post("/agui", json=_run_payload("conv-off", "hello"))
+
+        refused = _rate(client, "conv-off", "m1", rating)
+        assert refused.status_code == 403
+        assert _feedback_rows(db_conn, tenant, "conv-off") == []
+
+        # The other thumb still works, and a rating stored earlier can still be cleared.
+        assert _rate(client, "conv-off", "m1", allowed).status_code == 200
+        assert _unrate(client, "conv-off", "m1").status_code == 204
 
 
 def test_unrate_is_scoped_to_the_callers_user(client, db_conn, monkeypatch, tenant):

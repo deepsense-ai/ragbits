@@ -192,16 +192,34 @@ def _defaults() -> dict:
     }
 
 
+#: The config entry that switches each rating on — the same keys the widget reads its thumbs from.
+_RATING_CONFIG_KEYS: dict[str, str] = {"up": "like", "down": "dislike"}
+
+
+def enabled_ratings(config: dict) -> frozenset[str]:
+    """The ratings ``config`` switches on. Read exactly as the widget reads it (``enabled`` must be
+    ``true``), so the endpoint accepts precisely the thumbs the UI shows — a disabled rating is
+    refused, not merely hidden."""
+    enabled = set()
+    for rating, key in _RATING_CONFIG_KEYS.items():
+        entry = config.get(key)
+        if isinstance(entry, dict) and entry.get("enabled") is True:
+            enabled.add(rating)
+    return frozenset(enabled)
+
+
 @dataclass(frozen=True)
 class FeedbackState:
     """The extension's state (ADR 0256): what its lifespan yields and :func:`notify_sinks` reads.
 
     ``sinks`` are this app's — the factory's plus any registered — so two apps in one process never
     hear each other's ratings. ``background_tasks`` is the server's tracked task set the lifespan
-    was handed; ``None`` for an app built without the serve lifespan."""
+    was handed; ``None`` for an app built without the serve lifespan. ``ratings`` are the ratings
+    the app's config enables — ``POST /api/feedback`` refuses any other."""
 
     sinks: tuple[FeedbackSink, ...] = ()
     background_tasks: set[asyncio.Task] | None = None
+    ratings: frozenset[str] = frozenset(_RATING_CONFIG_KEYS)
 
 
 #: Fallback strong references for an app built outside the serve lifespan (nothing to hand them to).
@@ -278,7 +296,11 @@ def extension(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None)
     async def _lifespan(ctx: ServerContext) -> AsyncIterator[FeedbackState]:
         # The sinks are the extension's state, built on entry (rather than at import) so they are
         # per-app; the router reaches them through the state registry (ADR 0256).
-        yield FeedbackState(sinks=tuple(registrations["sinks"]), background_tasks=ctx.background_tasks)
+        yield FeedbackState(
+            sinks=tuple(registrations["sinks"]),
+            background_tasks=ctx.background_tasks,
+            ratings=enabled_ratings(_config()),
+        )
 
     return Extension(
         EXTENSION_ID,
@@ -301,6 +323,7 @@ __all__ = [
     "FeedbackState",
     "FeedbackStore",
     "Rating",
+    "enabled_ratings",
     "extension",
     "feedback",
     "notify_sinks",

@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from rb2.ext import Principal
-from rb2.ext.http import database, get_principal
+from rb2.ext.http import database, extension_state, get_principal
 
-from . import FeedbackRequest, notify_sinks
-from .store import FeedbackStore
+from . import FeedbackRequest, FeedbackState, notify_sinks
+from .store import EXTENSION_ID, FeedbackStore
 
 router = APIRouter()
 
@@ -20,7 +20,14 @@ async def api_feedback(body: FeedbackRequest, request: Request, principal: Princ
     overwrites). Sending ``category``/``comment`` writes them (a null clears); omitting them rates
     the message and leaves any note the user already wrote alone — see ``FeedbackRequest``.
 
+    403 when the app's config disables this rating (``like``/``dislike`` ``enabled: false``): the
+    widget hides a disabled thumb, and the endpoint must not take what the UI does not offer.
+    Checked before the conversation lookup, so the refusal says nothing about ownership.
+
     404 when the conversation isn't this tenant's, or isn't this caller's — and only then."""
+    state: FeedbackState = extension_state(request, EXTENSION_ID)
+    if body.rating not in state.ratings:
+        raise HTTPException(status_code=403, detail=f"{body.rating!r} ratings are disabled")
     recorded = await FeedbackStore(database(request)).aupsert_feedback(
         principal.tenant_key,
         body.conversation_id,
