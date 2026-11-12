@@ -166,12 +166,13 @@ def launcher_sign_in_providers() -> list[dict[str, str]]:
 def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list[str]) -> dict[str, Any]:
     """The launcher's providers, including its own password form, under its authority.
 
-    The sign-in methods page (ADR 0235) is offered only when there is something to link there: an
-    OIDC provider, and another way this person could have signed in. A single provider leaves nothing.
+    The sign-in methods page (ADR 0235) is offered only when there is something to link there: a
+    provider that verifies who signed in (an OIDC issuer, or GitHub, ADR 0276), and another way this
+    person could have signed in. A single provider leaves nothing.
     """
     redirects = [provider for provider in providers if provider.get("kind") != "credentials"]
     credentials = [provider for provider in providers if provider.get("kind") == "credentials"]
-    linkable = any(provider.get("kind") == "oidc" for provider in providers) and len(providers) > 1
+    linkable = any(provider.get("kind") in {"oidc", "github"} for provider in providers) and len(providers) > 1
     return {
         "enabled": True,
         "authority": "launcher",

@@ -194,6 +194,21 @@
 
   /* ---------------- chrome ---------------- */
   var REPO = "https://github.com/deepsense-ai/ragbits";
+  /* The shipped extensions, in the order their pages follow each other. Each has a page ext-<id>.html
+     (an underscore in the id is a hyphen in the file name). */
+  var EXT_GROUPS = [
+    ["Who is asking", ["auth", "permissions"]],
+    ["In the conversation", ["connections", "skills", "memory", "vector_store", "files", "breakdown"]],
+    ["Around the chat", ["settings", "onboarding", "pets", "search", "shares", "voice"]],
+    ["Hearing back", ["feedback", "bugreports"]],
+    ["Quality and operations", ["annotations", "analytics", "evaluations", "simulations", "workflows", "otel"]]
+  ];
+  function extPage(id) { return "ext-" + id.replace(/_/g, "-") + ".html"; }
+  var EXT_ITEMS = [["extensions.html", "Overview"]];
+  EXT_GROUPS.forEach(function (g) {
+    EXT_ITEMS.push([null, g[0]]);
+    g[1].forEach(function (id) { EXT_ITEMS.push([extPage(id), id]); });
+  });
   var NAV = [
     { title: "Get started", items: [
       ["docs.html", "Overview"],
@@ -202,10 +217,10 @@
     { title: "Guides", items: [
       ["agents.html", "Setting up an agent"],
       ["channels.html", "Channels"],
-      ["extensions.html", "Available extensions"],
-      ["extension-tour.html", "Extension use cases", "Tutorial"],
       ["evaluation.html", "Evaluation"]
     ] },
+    /* folded: away from the extension pages the sidebar shows only the first entry */
+    { title: "Extensions", folded: true, items: EXT_ITEMS },
     { title: "Build", items: [
       ["tutorial-build-extension.html", "Build an extension", "Tutorial"],
       ["extension-reference.html", "Extension reference"]
@@ -216,12 +231,13 @@
   ];
   var here = (location.pathname.split("/").pop() || "index.html");
   if (here.indexOf(".") === -1) here = "index.html";
+  var inExtensions = EXT_ITEMS.some(function (it) { return it[0] === here; });
 
   function header() {
     var el = document.getElementById("site-header");
     if (!el) return;
-    var docsPages = ["docs.html", "agents.html", "channels.html", "extensions.html", "evaluation.html", "extension-reference.html"];
-    var tutPages = ["tutorial-first-agent.html", "tutorial-build-extension.html", "extension-tour.html"];
+    var docsPages = ["docs.html", "agents.html", "channels.html", "evaluation.html", "extension-reference.html"];
+    var tutPages = ["tutorial-first-agent.html", "tutorial-build-extension.html"];
     function cur(list) { return list.indexOf(here) !== -1 ? ' aria-current="page"' : ""; }
     var isDocs = !!document.querySelector(".docs");
     el.className = "site-header";
@@ -232,7 +248,7 @@
       '<nav class="site-nav" aria-label="Main">' +
       '<a href="docs.html"' + cur(docsPages) + ">Docs</a>" +
       '<a href="tutorial-first-agent.html"' + cur(tutPages) + ">Tutorials</a>" +
-      '<a href="extensions.html"' + (here === "extensions.html" ? ' aria-current="page"' : "") + ">Extensions</a>" +
+      '<a href="extensions.html"' + (inExtensions ? ' aria-current="page"' : "") + ">Extensions</a>" +
       '<a href="skills.html"' + cur(["skills.html"]) + ">Agent skills</a>" +
       "</nav>" +
       '<div class="header-tools">' +
@@ -276,15 +292,33 @@
     el.setAttribute("aria-label", "Documentation");
     var html = "";
     NAV.forEach(function (sec) {
+      var open = !sec.folded || sec.items.some(function (it) { return it[0] === here; });
       html += "<h4>" + sec.title + "</h4><ul>";
-      sec.items.forEach(function (it) {
+      (open ? sec.items : sec.items.slice(0, 1)).forEach(function (it) {
+        if (!it[0]) { html += '<li class="sub">' + it[1] + "</li>"; return; }
         html += '<li><a href="' + it[0] + '"' + (it[0] === here ? ' aria-current="page"' : "") + ">" + it[1] +
           (it[2] ? '<span class="badge">' + it[2] + "</span>" : "") + "</a></li>";
       });
+      if (!open) html += '<li><a class="more" href="' + sec.items[0][0] + '#catalog">All ' + sec.items.filter(function (it) { return it[0]; }).length + " pages →</a></li>";
       html += "</ul>";
     });
     html += '<div class="sidebar-pet"><span class="pet" data-pet="look" data-idle data-pettable></span><span>Stuck? The skills page<br>teaches your coding agent.</span></div>';
     el.innerHTML = html;
+    var cur = el.querySelector('[aria-current="page"]');
+    if (cur && cur.offsetTop > el.clientHeight - 80) el.scrollTop = cur.offsetTop - el.clientHeight / 2;
+  }
+
+  /* An extension page's Previous / Next, from the order in EXT_GROUPS: <div class="next" data-ext-next></div>. */
+  function extNext() {
+    var el = document.querySelector("[data-ext-next]");
+    if (!el) return;
+    var pages = EXT_ITEMS.filter(function (it) { return it[0]; });
+    var i = pages.map(function (it) { return it[0]; }).indexOf(here);
+    if (i === -1) return;
+    var prev = pages[i - 1], next = pages[i + 1];
+    el.innerHTML = (prev ? '<a href="' + prev[0] + '"><small>Previous</small>' + (i === 1 ? "Extensions overview" : prev[1]) + "</a>" : "") +
+      (next ? '<a class="fwd" href="' + next[0] + '"><small>Next</small>' + next[1] + " →</a>"
+            : '<a class="fwd" href="tutorial-build-extension.html"><small>Next</small>Tutorial: build an extension →</a>');
   }
 
   function footer() {
@@ -366,19 +400,6 @@
       }, { rootMargin: "-70px 0px -70% 0px" });
       items.forEach(function (h) { obs.observe(h); });
     }
-  }
-
-  function filters() {
-    var bar = document.querySelector("[data-filter]");
-    if (!bar) return;
-    var cards = document.querySelectorAll("[data-tags]");
-    bar.addEventListener("click", function (e) {
-      var b = e.target.closest("button");
-      if (!b) return;
-      bar.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
-      var f = b.getAttribute("data-f");
-      cards.forEach(function (c) { c.hidden = f !== "all" && c.getAttribute("data-tags").split(" ").indexOf(f) === -1; });
-    });
   }
 
   function skillViewers() {
@@ -851,10 +872,10 @@
     brandText();
     header();
     sidebar();
+    extNext();
     footer();
     codeBlocks();
     toc();
-    filters();
     skillViewers();
     document.querySelectorAll("[data-pet]").forEach(mountPet);
     propSprites();

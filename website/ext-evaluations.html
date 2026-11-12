@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>evaluations · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>evaluations</h1>
+  <p class="lede">Scores recorded production conversations with metrics you choose, in runs an operator queues from the console.</p>
+  <div class="meta"><span>Package <code>rb2-evaluations</code></span><span>Shows up in the console</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Do refund answers cite the help centre?</b> Every Acme answer about refunds or an account should point to a help-centre article. The support lead wants to check that on a sample of real conversations, not on a test set.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With evaluations on, the lead saves an <b>evaluation definition</b> in the console: which recorded conversations to select, and which checks to apply to each. Queuing it scores those conversations as they were recorded. No agent turn is started and no customer hears about it.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-evaluations</code></pre>
+<p>Evaluations works as soon as it is installed, with three built-in metrics: <code>message_count</code>, <code>tool_call_count</code> and <code>assistant_contains</code>, which is 1 when an assistant message contains a given text. Nothing is scored until an operator saves a definition.</p>
+<p>An <b>evaluation metric</b> is one number measured on one recorded conversation. Write your own as an async function that takes the conversation and returns a number. This is also where a model that judges the answer goes.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.evaluations import Conversation
+
+
+async def cites_a_source(conversation: Conversation) -&gt; float:
+    """1 when an assistant answer names a help-centre source, else 0."""
+    return float(any(m.role == "assistant" and "Source:" in m.text for m in conversation.messages))</code></pre>
+<p>Register it under an id and a title. Listing the extension in <code>app.configure([...])</code> replaces the installed default with one that also knows your metric.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.evaluations import Metric, evaluations
+
+app.configure([evaluations(Metric("cites_source", "Cites a help-centre source", cites_a_source, version="1"))])</code></pre>
+<p>The rest happens in the console. Under <i>Evaluations</i>, choose <i>New evaluation</i>, select conversations whose <code>topic</code> label is <code>refunds</code>, add the metric <code>cites_source</code> with a minimum score of 1, save, and press <i>Queue run</i>. The <code>topic</code> label comes from <a href="ext-annotations.html">annotations</a>.</p>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot"><a href="assets/tour/evaluations-run.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/evaluations-run.webp" width="1600" height="950" loading="lazy" alt="An evaluation run: conversations scanned and selected, and per-conversation scores for cites_source and tool_calls with Passed, Failed or Measured outcomes."></a><figcaption>Console → <i>Evaluations</i>: filter by annotation labels, tools, users or message counts, sample a percentage, and give each metric bounds. A score without bounds is a measurement.</figcaption></figure>
+<ul>
+<li><b>Console → <i>Evaluations</i>:</b> the saved definitions, the form that edits one, and the run history. A run shows how many conversations were scanned and selected, then each conversation's score and outcome per metric.</li>
+<li><b>Console → <i>Analytics</i>:</b> scores of live conversations as the <code>evaluations.scores</code> table, when <a href="ext-analytics.html">analytics</a> is installed and a definition has <i>Score live conversations</i> ticked.</li>
+<li><b>In the chat:</b> nothing. End users never see a score.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>*metrics</code></td><td>none</td><td>Your <code>Metric</code> objects. An id must be unique and must not reuse a built-in one.</td></tr>
+<tr><td><code>concurrency</code></td><td>2</td><td>How many runs execute at once, from 1 to 8.</td></tr>
+<tr><td><code>max_queued</code></td><td>20</td><td>How many runs may wait, from 1 to 100. Queuing into a full queue is refused with status 429.</td></tr>
+<tr><td><code>metric_timeout</code></td><td>60</td><td>Seconds one metric may take on one conversation. A metric that times out ends a queued run with an error.</td></tr>
+<tr><td><code>providers</code></td><td><code>True</code></td><td>Also load metrics from installed <b>metric providers</b>: packages that declare metrics under the <code>rb2.evaluations.metrics</code> entry point, so one judge can serve several apps. Your own metric wins an id clash.</td></tr>
+</tbody></table></div>
+<p>A metric is described by the fields of <code>Metric</code>:</p>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>required</td><td>The name a definition refers to: letters, digits, <code>_</code>, <code>.</code> and <code>-</code>, at most 128 characters.</td></tr>
+<tr><td><code>title</code></td><td>required</td><td>What the console shows in the metric list.</td></tr>
+<tr><td><code>measure</code></td><td>required</td><td>The async function. It receives a <code>Conversation</code> (<code>messages</code> with <code>role</code> and <code>text</code>, and <code>tools</code>, the names of the tools called) and returns a finite number.</td></tr>
+<tr><td><code>version</code></td><td><code>"1"</code></td><td>Recorded with every run. Change it when the metric starts measuring something different.</td></tr>
+</tbody></table></div>
+<p>There are no environment variables. Installing <code>rb2-evaluations[analytics]</code> adds <code>rb2-analytics</code> for the scores table.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> Four tables in the app's database: definitions, runs, results keyed by tenant, conversation and run, and the latest live scores keyed by tenant, conversation and definition. Only numbers, pass or fail, and error names are kept. No transcript and no text written by a judge is stored.</li>
+<li><b>What a metric reads.</b> A snapshot of the messages people saw, user and assistant, and the names of the tools called. It never includes the agent's SDK memory, tool responses or credentials. A conversation over 20,000 events or one million characters is skipped and counted.</li>
+<li><b>Selection.</b> Filters are combined with AND: annotation labels, tools called, user, agent, user properties and message counts. A label filter matches a conversation's current labels. Sampling hashes the seed with the tenant and conversation id, so the same seed draws the same sample. One selection reads at most 10,000 conversations or 20 seconds and reports when it was cut short. A run scores up to 100 conversations unless the definition raises the cap, to 1,000 at most.</li>
+<li><b>Scores.</b> A check with a minimum or a maximum passes or fails, bounds included. With neither it is a measurement. A metric that raises records an error for that score, never a zero.</li>
+<li><b>Runs.</b> The queue is stored, so queued runs resume after a restart. A run that was interrupted ends in error and keeps the scores it had. A conversation that changed after it was selected is skipped. The 100 most recent finished runs and up to 100 definitions are kept.</li>
+<li><b>After the turn commits.</b> For a definition that scores live conversations, each saved turn puts its conversation in a background queue, and the turn never waits. The whole conversation is scored again and the latest score replaces the previous one. At most 1,000 conversations wait. More are dropped and counted.</li>
+<li><b>Retention and erasure.</b> Erasing a conversation or a tenant deletes its results and live scores. A conversation whose content a retention purge removed is no longer selected, and its scores are no longer returned.</li>
+<li><b>Routes and access.</b> Everything is under <code>/api/console/evaluations</code> and answers only calls the launcher signed. In the console an operator needs <code>admin:conversations:read</code> plus <code>admin:evaluations:read</code>, <code>admin:evaluations:manage</code> to save a definition, and <code>admin:evaluations:run</code> to queue or cancel a run.</li>
+<li><b>Off.</b> <code>RAGBITS_DISABLE_EXTENSIONS=evaluations</code> removes the extension at deploy. <code>behind_feature_flag(evaluations(...))</code> gives an operator a switch on the console's Plugins page.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-annotations.html">annotations</a>: the labels a definition selects conversations by.</li>
+<li><a href="ext-simulations.html">simulations</a>: runs scripted customers against a test target, where evaluations reads what real ones said.</li>
+<li><a href="ext-analytics.html">analytics</a>: where the scores of live conversations are charted.</li>
+<li><a href="evaluation.html">Evaluation</a>: how annotations, evaluations and simulations fit together.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-evaluations"><code>extensions/rb2-evaluations</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

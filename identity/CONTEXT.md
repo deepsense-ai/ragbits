@@ -199,7 +199,9 @@ fronts), auth method
 A `ragbits-auth-*` package that brings one named issuer — `rb2-auth-google`, `-slack`, `-github` —
 and registers its environment factory under the `rb2.auth.providers` entry point — a *provider*
 of the `auth` extension (ADR 0260; `rb2.auth.providers` is still read for one release); installed
-and configured, it is offered. `rb2-auth` itself names none.
+and configured, it is offered. `rb2-auth` itself names none. Google and Slack are OIDC issuers the
+launcher verifies an ID token from; GitHub mints none, so the launcher has a provider kind for it
+(`kind = "github"`, ADR 0276) that reads identity from GitHub's API.
 _Avoid_: auth plugin, provider package, connector
 
 **Local account**:

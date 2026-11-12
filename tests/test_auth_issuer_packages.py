@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from rb2.auth import AuthConfig, AuthSessionStore, OAuth2Provider, OAuth2SignInProvider, auth
 from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LinkProvider
 from rb2.auth.registry import ClaimsSignInProvider
+from rb2.auth_github import GitHubSignInProvider
 from rb2.auth_slack import TEAM_CLAIM, SlackOAuth2Provider, for_team
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
@@ -215,8 +216,90 @@ def test_a_github_account_with_no_primary_address_is_not_signed_in(_clean_env, d
         assert landed.status_code == 401  # noqa: PLR2004
 
 
-def test_github_is_not_admitted_through_the_launchers_login_hook():
-    assert not isinstance(_github(), ClaimsSignInProvider)
+# -- GitHub behind the launcher (ADR 0276) --------------------------------------------------------
+
+
+def _launcher_github_login(email: str, *, verified: bool = True, **forwarded) -> dict:
+    """What the launcher's ``kind = "github"`` provider hands the hook: the identity it read off
+    GitHub's API, the profile as forwarded claims, and no token."""
+    return {
+        "version": 1,
+        "provider": "github",
+        # One GitHub account per address: the database outlives a test, and a subject is an identity.
+        "subject": f"gh-{email}",
+        "email": email,
+        "email_verified": verified,
+        "forwarded_claims": {"login": "octocat", "name": "The Octocat", **forwarded},
+    }
+
+
+def test_github_takes_the_launchers_login_hook_and_can_be_linked():
+    assert isinstance(_github(), ClaimsSignInProvider)
+    assert isinstance(_github(), LinkProvider)
+
+
+def test_a_github_sign_in_through_the_launcher_builds_the_user_from_the_forwarded_profile(
+    _clean_env, db_conn, launcher
+):
+    with _client(db_conn, providers=[_github()]) as client:
+        login = _launcher_github_login("octo@github-launcher.example", picture="https://avatars.example/u/1")
+        response = client.post(HOOK_PATH, json=login, headers=launcher.headers(HOOK_SCOPE))
+
+    assert response.status_code == 200, response.text  # noqa: PLR2004
+    assert response.json()["email"] == "octo@github-launcher.example"
+    assert response.json()["full_name"] == "The Octocat"
+    # No organization anywhere, so there is no boundary to share: a tenant of one.
+    assert _tenant_of(db_conn, "octo@github-launcher.example") == "octo@github-launcher.example"
+
+
+def test_an_organization_the_launcher_checked_is_the_tenant_even_when_the_app_names_none(_clean_env, db_conn, launcher):
+    with _client(db_conn, providers=[_github()]) as client:
+        login = _launcher_github_login("grace@github-launcher.example", organization="Acme")
+        assert client.post(HOOK_PATH, json=login, headers=launcher.headers(HOOK_SCOPE)).status_code == 200  # noqa: PLR2004
+
+    assert _tenant_of(db_conn, "grace@github-launcher.example") == "github:acme"
+
+
+@pytest.mark.parametrize(
+    ("forwarded", "status"),
+    [
+        ({"organization": "acme"}, 200),
+        # Nobody checked, or somebody checked another organization: this application's rule refuses both.
+        ({}, 403),
+        ({"organization": "other"}, 403),
+        # Not an organization login at all, so not a claim about one.
+        ({"organization": "acme/teams"}, 403),
+        ({"organization": ["acme"]}, 403),
+    ],
+)
+def test_an_organization_restricted_github_requires_the_launcher_to_have_checked_that_organization(
+    _clean_env, db_conn, launcher, forwarded, status
+):
+    with _client(db_conn, providers=[_github(organization="Acme")]) as client:
+        login = _launcher_github_login("ada@github-launcher.example", **forwarded)
+        response = client.post(HOOK_PATH, json=login, headers=launcher.headers(HOOK_SCOPE))
+
+    assert response.status_code == status, response.text
+    if status == 200:  # noqa: PLR2004
+        assert _tenant_of(db_conn, "ada@github-launcher.example") == "github:acme"
+    else:
+        assert "acme GitHub organization" in response.json()["detail"]
+
+
+def test_a_malformed_organization_claim_never_reaches_a_tenant_key(_clean_env, db_conn, launcher):
+    with _client(db_conn, providers=[_github()]) as client:
+        login = _launcher_github_login("eve@github-launcher.example", organization="acme/../other")
+        assert client.post(HOOK_PATH, json=login, headers=launcher.headers(HOOK_SCOPE)).status_code == 200  # noqa: PLR2004
+
+    assert _tenant_of(db_conn, "eve@github-launcher.example") == "eve@github-launcher.example"
+
+
+def test_an_unverified_github_address_is_not_signed_in_through_the_launcher(_clean_env, db_conn, launcher):
+    with _client(db_conn, providers=[_github()]) as client:
+        login = _launcher_github_login("mallory@github-launcher.example", verified=False)
+        response = client.post(HOOK_PATH, json=login, headers=launcher.headers(HOOK_SCOPE))
+
+    assert response.status_code == 403  # noqa: PLR2004
 
 
 @pytest.fixture(autouse=True)

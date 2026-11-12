@@ -9,10 +9,18 @@ That is a weaker assertion than a verified ID token, and it is confined to this 
 
 What a GitHub sign-in has no answer for is a tenant. Without ``organization`` every user is a tenant
 of one; with it, only that organization's active members are admitted and they share one tenant.
+
+Behind the launcher, the launcher runs that exchange and those API calls itself (ADR 0276) and hands
+this provider the result through its login hook: ``sub``, ``email``, ``email_verified``, the profile's
+``login``, ``name`` and ``picture``, and ``organization`` when its entry names one and it found an
+active membership. :meth:`GitHubSignInProvider.sign_in_with_claims` takes it from there. No access
+token reaches this side, so the membership is the launcher's to have checked: an ``organization``
+set here is then a rule about which organization the launcher must have checked.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -49,6 +57,11 @@ _ORGANIZATION = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 
 
+#: The claim that names the organization whose active membership was checked: by :meth:`GitHubSignInProvider.identity`
+#: on this side, or by the launcher's ``kind = "github"`` provider on its own (ADR 0276).
+ORGANIZATION_CLAIM = "organization"
+
+
 class GitHubIdentityError(ValueError):
     """GitHub answered, and what it said is not an identity this server can sign in."""
 
@@ -75,12 +88,26 @@ def github_user_factory(claims: dict[str, Any]) -> User:
             "picture": claims.get("picture"),
             "verified_email": claim_is_true(claims.get("email_verified")),
             "github_login": login,
+            "github_organization": _checked_organization(claims),
         },
     )
 
 
+def _checked_organization(claims: dict[str, Any]) -> str | None:
+    """The organization the claims say membership was checked of, lower-cased, or ``None``.
+
+    The value becomes part of a tenant key, so anything that is not a GitHub organization login is
+    read as no organization at all rather than passed along.
+    """
+    value = claims.get(ORGANIZATION_CLAIM)
+    if not isinstance(value, str) or not _ORGANIZATION.match(value):
+        return None
+    return value.lower()
+
+
 class GitHubSignInProvider(Generic[TUser]):
-    """GitHub as a :class:`~rb2.auth.registry.RedirectProvider`.
+    """GitHub as a :class:`~rb2.auth.registry.RedirectProvider`, and behind the launcher as a
+    :class:`~rb2.auth.registry.ClaimsSignInProvider` (ADR 0276).
 
     The authorization URL, the code exchange, the account resolution and the session write are the
     shared backend's (:class:`~rb2.auth.backends.OAuth2AuthenticationBackend`); only where the
@@ -117,6 +144,8 @@ class GitHubSignInProvider(Generic[TUser]):
             user_factory=user_factory or github_user_factory,
             token_auth="body",
             tenant_from=self._tenant_of,
+            # On the provider, not in the factory: an application that swaps the factory keeps the rule.
+            admit=self._admit if self._organization else None,
         )
         self._config = AuthConfig(
             provider=provider,
@@ -152,6 +181,50 @@ class GitHubSignInProvider(Generic[TUser]):
         # Every admitted user is a verified member of the organization, so the organization is a
         # boundary GitHub itself stands behind; without one there is no shared boundary to claim.
         return f"github:{self._organization}" if self._organization else isolated_tenant(user)
+
+    def _admit(self, claims: dict[str, Any]) -> None:
+        """Refuse claims that do not say this provider's organization was checked.
+
+        Its own :meth:`identity` says so after asking GitHub. Behind the launcher the claim is the
+        launcher's, and a missing one means its ``github`` entry names no ``organization``: nobody
+        checked, so nobody is admitted, the rule Slack's workspace restriction follows too.
+        """
+        if _checked_organization(claims) != self._organization:
+            if ORGANIZATION_CLAIM not in claims:
+                logger.warning(
+                    "Refused a GitHub sign-in: this application admits the %s organization, and the sign-in "
+                    "carried no organization claim. Set organization = %r on the launcher's github provider.",
+                    self._organization,
+                    self._organization,
+                )
+            raise SignInRefused(f"This application admits members of the {self._organization} GitHub organization only")
+
+    def _config_for(self, claims: dict[str, Any]) -> AuthConfig:
+        """This provider's config, with the tenant the claims earn.
+
+        With no ``organization`` of its own, the provider still takes the launcher's word for one it
+        checked: those people are verified members of one organization, which is the same boundary.
+        The tenant rule reads only the user, so the organization rides on a copy of the provider
+        rather than through the factory, which an application may have replaced.
+        """
+        checked = _checked_organization(claims)
+        if self._organization or checked is None:
+            return self._config
+        provider = self._config.provider.replace(tenant_from=lambda _user: f"github:{checked}")
+        return dataclasses.replace(self._config, provider=provider)
+
+    async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
+        """Finish a sign-in from the identity the launcher read off GitHub's API (ADR 0276).
+
+        The same second half as :meth:`complete`: the factory, the organization rule, the tenant, the
+        account resolution and the session write. What differs is who asked GitHub.
+        """
+        return outcome_of(await self._config_for(claims).backend(db).authenticate_with_claims(claims))
+
+    async def prepare_link(self, db: Database, claims: dict[str, Any]) -> User:
+        """Check a GitHub identity against this provider's rules before it is linked to an account
+        that is already signed in (ADR 0235). Creates no account and no session."""
+        return await self._config_for(claims).backend(db).prepare_link(claims)
 
     async def start(
         self, db: Database, *, state: str, code_challenge: str | None = None, nonce: str | None = None
@@ -198,6 +271,8 @@ class GitHubSignInProvider(Generic[TUser]):
             "name": profile.get("name") or profile["login"],
             "picture": profile.get("avatar_url"),
             "login": profile["login"],
+            # Said only after `_require_membership` above let the sign-in through.
+            **({ORGANIZATION_CLAIM: self._organization} if self._organization else {}),
         }
 
     async def _require_membership(self, client: httpx.AsyncClient) -> None:

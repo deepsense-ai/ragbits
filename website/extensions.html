@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Available extensions · ragbits v2</title>
+<title>Extensions · ragbits v2</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,49 +19,66 @@
 <nav id="sidebar"></nav>
 <main class="article">
 <header>
-  <div class="eyebrow">Catalog</div>
-  <h1>Available extensions</h1>
-  <p class="lede">Every feature beyond the core is a package. Zero-config extensions turn on when installed; the rest stay inert until your app configures them.</p>
-  <div class="meta"><span><span class="pill on">on when installed</span></span><span><span class="pill cfg">needs configuration</span></span><span><span class="pill chan">channel</span></span></div>
+  <div class="eyebrow">Extensions</div>
+  <h1>Extensions</h1>
+  <p class="lede">Every feature beyond the core is a package you install and list in one <code>app.configure([...])</code> call. This page is the catalog; each extension has a page of its own.</p>
 </header>
 
-<h2>The catalog</h2>
-<div class="filter" data-filter role="group" aria-label="Filter extensions">
-  <button type="button" data-f="all" aria-pressed="true">All</button>
-  <button type="button" data-f="on" aria-pressed="false">On when installed</button>
-  <button type="button" data-f="cfg" aria-pressed="false">Needs configuration</button>
-  <button type="button" data-f="ui" aria-pressed="false">Adds chat UI</button>
-  <button type="button" data-f="console" aria-pressed="false">Adds to the console</button>
-</div>
-
+<h2 id="catalog">The catalog</h2>
+<p>Each extension has a page of its own with the same sections: a use case, how to set it up, what people see, its options and how it works.</p>
+<div class="catalog">
+<h3>Who is asking</h3>
+<p>Sign-in and what a person may reach.</p>
 <div class="cards">
-  <div class="card" id="auth" data-tags="on console"><span class="id">auth</span><p>Sign-in, sessions and the identity chain, with GitHub, Google and Slack sign-in providers as separate packages.</p><span class="pill on">on</span><span class="cfg">rb2-auth · auth(providers=[...], on_login=...)</span><a class="uc-link" href="extension-tour.html#auth">See the use case →</a></div>
-  <div class="card" id="memory" data-tags="cfg ui"><span class="id">memory</span><p>Encrypted long-term memory per user, with consent modes. Refuses to run without a cipher.</p><span class="pill cfg">configure</span><span class="cfg">rb2-memory · memory(cipher=FernetMemoryCipher(key))</span><a class="uc-link" href="extension-tour.html#memory">See the use case →</a></div>
-  <div class="card" id="connections" data-tags="cfg ui"><span class="id">connections</span><p>Per-user and per-tenant credentials (OAuth2, API keys) and the tools that use them. Tokens never reach the model.</p><span class="pill cfg">configure</span><span class="cfg">rb2-connections · connections() + .add(...)</span><a class="uc-link" href="extension-tour.html#connections">See the use case →</a></div>
-  <div class="card" id="feedback" data-tags="on ui"><span class="id">feedback</span><p>Thumbs and reasons on messages, delivered to sinks you provide. Replay carries them.</p><span class="pill on">on</span><span class="cfg">rb2-feedback · feedback(sinks=[...], config=...)</span><a class="uc-link" href="extension-tour.html#feedback">See the use case →</a></div>
-  <div class="card" id="files" data-tags="on ui"><span class="id">files</span><p>Files an agent generates, stored and offered for download from the conversation.</p><span class="pill on">on</span><span class="cfg">rb2-files</span><a class="uc-link" href="extension-tour.html#files">See the use case →</a></div>
-  <div class="card" id="search" data-tags="on ui"><span class="id">search</span><p>Search across the signed-in person's own conversations.</p><span class="pill on">on</span><span class="cfg">rb2-search · search(conversation_limit=..., result_limit=...)</span><a class="uc-link" href="extension-tour.html#search">See the use case →</a></div>
-  <div class="card" id="shares" data-tags="on ui"><span class="id">shares</span><p>Share a conversation with people, the organisation or a link. Contributes the access policy.</p><span class="pill on">on</span><span class="cfg">rb2-shares</span><a class="uc-link" href="extension-tour.html#shares">See the use case →</a></div>
-  <div class="card" id="skills" data-tags="cfg ui console"><span class="id">skills</span><p>Procedures as files the model opens by name with <code>skills__read_skill</code>, so the prompt doesn't grow per skill.</p><span class="pill cfg">configure</span><span class="cfg">rb2-skills · skills(directory)</span><a class="uc-link" href="extension-tour.html#skills">See the use case →</a></div>
-  <div class="card" id="permissions" data-tags="cfg ui console"><span class="id">permissions</span><p>Scopes, roles and grants. Resolves <code>user_context.scopes</code> for every turn.</p><span class="pill cfg">configure</span><span class="cfg">rb2-permissions · permissions(scopes=..., roles=...)</span><a class="uc-link" href="extension-tour.html#permissions">See the use case →</a></div>
-  <div class="card" id="settings" data-tags="cfg ui"><span class="id">settings</span><p>A per-user settings form whose values reach the agent as <code>settings</code>.</p><span class="pill cfg">configure</span><span class="cfg">rb2-settings · settings(form=schema)</span><a class="uc-link" href="extension-tour.html#settings">See the use case →</a></div>
-  <div class="card" id="onboarding" data-tags="cfg ui"><span class="id">onboarding</span><p>A first-run tour and release notes.</p><span class="pill cfg">configure</span><span class="cfg">rb2-onboarding · onboarding(tour=True, release_notes=path)</span><a class="uc-link" href="extension-tour.html#onboarding">See the use case →</a></div>
-  <div class="card" id="breakdown" data-tags="cfg ui"><span class="id">breakdown</span><p>A larger piece of work broken into sections on a canvas beside the chat, each with a deep-dive conversation of its own.</p><span class="pill cfg">configure</span><span class="cfg">rb2-breakdown · breakdown(free=..., templates=[...])</span><a class="uc-link" href="extension-tour.html#breakdown">See the use case →</a></div>
-  <div class="card" id="bugreports" data-tags="on ui"><span class="id">bugreports</span><p>User-filed bug reports with consented transcript excerpts and a flood guard.</p><span class="pill on">on</span><span class="cfg">rb2-bugreports</span><a class="uc-link" href="extension-tour.html#bugreports">See the use case →</a></div>
-  <div class="card" id="otel" data-tags="on"><span class="id">otel</span><p>An OpenTelemetry span per turn, for Langfuse or any OTLP backend.</p><span class="pill on">on</span><span class="cfg">rb2-otel · OTEL_ENABLED and OTLP environment</span><a class="uc-link" href="extension-tour.html#otel">See the use case →</a></div>
-  <div class="card" id="vector_store" data-tags="cfg console"><span class="id">vector_store</span><p>Vector indexes with a replaceable backend and optional embedding strategy.</p><span class="pill cfg">configure</span><span class="cfg">rb2-vector-store · vector_store(store=..., embedding_strategy=...)</span><a class="uc-link" href="extension-tour.html#vector-store">See the use case →</a></div>
-  <div class="card" id="workflows" data-tags="cfg console"><span class="id">workflows</span><p>Operator-triggered jobs, inline or cancellable in the background, run from the console.</p><span class="pill cfg">configure</span><span class="cfg">rb2-workflows · workflows(*registrations)</span><a class="uc-link" href="extension-tour.html#workflows">See the use case →</a></div>
-  <div class="card" id="annotations" data-tags="cfg console"><span class="id">annotations</span><p>Closed-label classification of every turn, written in the turn's own transaction.</p><span class="pill cfg">configure</span><span class="cfg">rb2-annotations · annotations(topic=Annotator(...))</span><a class="uc-link" href="extension-tour.html#annotations">See the use case →</a></div>
-  <div class="card" id="analytics" data-tags="on console"><span class="id">analytics</span><p>The cross-conversation read model behind the console's analytics: label distributions, spend per label.</p><span class="pill on">on</span><span class="cfg">rb2-analytics</span><a class="uc-link" href="extension-tour.html#analytics">See the use case →</a></div>
-  <div class="card" id="evaluations" data-tags="on console"><span class="id">evaluations</span><p>Score recorded conversations with built-in and application metrics, from the console.</p><span class="pill on">on</span><span class="cfg">rb2-evaluations · evaluations(Metric(...))</span><a class="uc-link" href="extension-tour.html#evaluations">See the use case →</a></div>
-  <div class="card" id="simulations" data-tags="cfg console"><span class="id">simulations</span><p>Simulated users with personas work through scenario tasks against a test target.</p><span class="pill cfg">configure</span><span class="cfg">rb2-simulations · simulations(*targets)</span><a class="uc-link" href="extension-tour.html#simulations">See the use case →</a></div>
-  <div class="card" id="voice" data-tags="cfg"><span class="id">voice</span><p>Speech in and out through a provider: Voxtral (<code>rb2-voice-mistral</code>), ElevenLabs (<code>rb2-voice-elevenlabs</code>) or your own.</p><span class="pill cfg">configure</span><span class="cfg">rb2-voice · voice(provider=mistral())</span><a class="uc-link" href="extension-tour.html#voice">See the use case →</a></div>
-  <div class="card" id="pets" data-tags="on ui"><span class="id">pets</span><p>The pixel rabbit you see on this site, and friends, earned by using the chat.</p><span class="pill on">on</span><span class="cfg">rb2-pets</span><a class="uc-link" href="extension-tour.html#pets">See the use case →</a></div>
-  <div class="card" id="slack" data-tags="cfg"><span class="id">slack</span><p>The Slack channel: DMs, channel locations, the account link.</p><span class="pill chan">channel</span><span class="cfg">rb2-slack · app.add_channel(slack(...))</span></div>
+  <a class="card" id="auth" href="ext-auth.html"><span class="id">auth</span><p>Sign-in, sessions and the identity chain, with GitHub, Google and Slack sign-in providers as separate packages.</p><span class="cfg">rb2-auth · auth(providers=[...], on_login=...)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="permissions" href="ext-permissions.html"><span class="id">permissions</span><p>Scopes, roles and grants. Resolves <code>user_context.scopes</code> for every turn.</p><span class="cfg">rb2-permissions · permissions(scopes=..., roles=...)</span><span class="more">Use case and setup →</span></a>
 </div>
-<p>Every card links to <a href="extension-tour.html">Extension use cases</a>, which turns each one on in the same support agent and shows what people see. Adapters (<code>rb2-adapters-*</code>) are listed on <a href="agents.html#per-sdk">Setting up an agent</a>; evaluation-related extensions are explained on <a href="evaluation.html">Evaluation</a>.</p>
+<h3>In the conversation</h3>
+<p>What the agent can do in a turn.</p>
+<div class="cards">
+  <a class="card" id="connections" href="ext-connections.html"><span class="id">connections</span><p>Per-user and per-tenant credentials (OAuth2, API keys) and the tools that use them. Tokens never reach the model.</p><span class="cfg">rb2-connections · connections() + .add(...)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="skills" href="ext-skills.html"><span class="id">skills</span><p>Procedures as files the model opens by name with <code>skills__read_skill</code>, so the prompt doesn't grow per skill.</p><span class="cfg">rb2-skills · skills(directory)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="memory" href="ext-memory.html"><span class="id">memory</span><p>Encrypted long-term memory per user, with consent modes. Refuses to run without a cipher.</p><span class="cfg">rb2-memory · memory(cipher=FernetMemoryCipher(key))</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="vector_store" href="ext-vector-store.html"><span class="id">vector_store</span><p>Vector indexes with a replaceable backend and optional embedding strategy.</p><span class="cfg">rb2-vector-store · vector_store(store=..., embedding_strategy=...)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="files" href="ext-files.html"><span class="id">files</span><p>Files an agent generates, stored and offered for download from the conversation.</p><span class="cfg">rb2-files</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="breakdown" href="ext-breakdown.html"><span class="id">breakdown</span><p>A larger piece of work broken into sections on a canvas beside the chat, each with a deep-dive conversation of its own.</p><span class="cfg">rb2-breakdown · breakdown(free=..., templates=[...])</span><span class="more">Use case and setup →</span></a>
+</div>
+<h3>Around the chat</h3>
+<p>The person's own workspace.</p>
+<div class="cards">
+  <a class="card" id="settings" href="ext-settings.html"><span class="id">settings</span><p>A per-user settings form whose values reach the agent as <code>settings</code>.</p><span class="cfg">rb2-settings · settings(form=schema)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="onboarding" href="ext-onboarding.html"><span class="id">onboarding</span><p>A first-run tour and release notes.</p><span class="cfg">rb2-onboarding · onboarding(tour=True, release_notes=path)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="pets" href="ext-pets.html"><span class="id">pets</span><p>The pixel rabbit you see on this site, and friends, earned by using the chat.</p><span class="cfg">rb2-pets</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="search" href="ext-search.html"><span class="id">search</span><p>Search across the conversations a person can open: their own and those shared with them.</p><span class="cfg">rb2-search · search(conversation_limit=..., result_limit=...)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="shares" href="ext-shares.html"><span class="id">shares</span><p>Share a conversation with named people or with the whole organisation. Contributes the access policy.</p><span class="cfg">rb2-shares</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="voice" href="ext-voice.html"><span class="id">voice</span><p>Speech in and out through a provider: Voxtral (<code>rb2-voice-mistral</code>), ElevenLabs (<code>rb2-voice-elevenlabs</code>) or your own.</p><span class="cfg">rb2-voice · voice(provider=mistral())</span><span class="more">Use case and setup →</span></a>
+</div>
+<h3>Hearing back</h3>
+<p>What users tell the team.</p>
+<div class="cards">
+  <a class="card" id="feedback" href="ext-feedback.html"><span class="id">feedback</span><p>Thumbs and reasons on messages, delivered to sinks you provide. Replay carries them.</p><span class="cfg">rb2-feedback · feedback(sinks=[...], config=...)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="bugreports" href="ext-bugreports.html"><span class="id">bugreports</span><p>User-filed bug reports with consented transcript excerpts and a flood guard.</p><span class="cfg">rb2-bugreports</span><span class="more">Use case and setup →</span></a>
+</div>
+<h3>Quality and operations</h3>
+<p>The operator's console.</p>
+<div class="cards">
+  <a class="card" id="annotations" href="ext-annotations.html"><span class="id">annotations</span><p>Closed-label classification of each conversation as its turns are written. The labels survive a retention purge of the text.</p><span class="cfg">rb2-annotations · annotations(topic=Annotator(...))</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="analytics" href="ext-analytics.html"><span class="id">analytics</span><p>The cross-conversation read model behind the console's analytics: label distributions, spend per label.</p><span class="cfg">rb2-analytics</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="evaluations" href="ext-evaluations.html"><span class="id">evaluations</span><p>Score recorded conversations with built-in and application metrics, from the console.</p><span class="cfg">rb2-evaluations · evaluations(Metric(...))</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="simulations" href="ext-simulations.html"><span class="id">simulations</span><p>Simulated users with personas work through scenario tasks against a test target.</p><span class="cfg">rb2-simulations · simulations(*targets)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="workflows" href="ext-workflows.html"><span class="id">workflows</span><p>Operator-triggered jobs, inline or cancellable in the background, run from the console.</p><span class="cfg">rb2-workflows · workflows(*registrations)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="otel" href="ext-otel.html"><span class="id">otel</span><p>An OpenTelemetry span per turn, for Langfuse or any OTLP backend.</p><span class="cfg">rb2-otel · OTEL_ENABLED and OTLP environment</span><span class="more">Use case and setup →</span></a>
+</div>
+</div>
+<p>The Slack integration is a channel, not an extension: see <a href="channels.html">Channels</a>. Adapters (<code>rb2-adapters-*</code>) are listed on <a href="agents.html#per-sdk">Setting up an agent</a>.</p>
 
-<h2>Configure in one place</h2>
+<h2 id="run">Try them in one app</h2>
+<p>Every extension page uses the same example: Acme Helpdesk, a support agent for a company that sells kitchen appliances, with all of the extensions configured. It lives in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>, and every screenshot on these pages is taken from it. From a checkout with <code>uv sync</code> done:</p>
+<pre data-lang="bash"><code>mise run dev extension_tour     # chat at http://localhost:8000/, console at /admin/</code></pre>
+<p>The launcher prints a one-time link that creates the owner account. Choose <b>Continue with Developer</b>, tick <code>admin</code> under roles, and sign in. The model is scripted, so it needs no API key and answers the same way every time; set <code>PYDANTIC_AI_MODEL</code> (and that provider's key) to talk to a real one.</p>
+<figure class="shot"><a href="assets/tour/chat-home.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/chat-home.webp" width="1600" height="950" loading="lazy" alt="The Acme Helpdesk chat: a sidebar listing conversations and a workspace menu with Connections, Memory, What's new, Take a tour, Pets, Settings, Skills and Admin console; a welcome message and four conversation starters."></a><figcaption>The chat with everything installed. Each entry under <i>Workspace</i> comes from an extension.</figcaption></figure>
+
+<h2 id="configure-in-one-place">Configure in one place</h2>
 <p>Install with <code>uv add &lt;distribution&gt;</code>. Then state what this app runs in a single <code>app.configure([...])</code> call:</p>
 <pre data-lang="python" data-file="server.py"><code>import os
 
@@ -101,6 +118,35 @@ app.configure(
 <h2>What the operator controls</h2>
 <p><code>RAGBITS_DISABLE_EXTENSIONS=search,pets</code> removes extensions at deploy, whatever the code says. A feature flag the app allowed is switched at runtime from the console. Neither can turn on something the app did not configure.</p>
 
+
+<h2 id="all-together">The whole example in one call</h2>
+<p>Acme Helpdesk configures every extension in one list at the end of <a href="https://github.com/deepsense-ai/ragbits/blob/main/examples/extension_tour/server.py"><code>server.py</code></a>. Drop an entry and that extension is inert for the app:</p>
+<pre data-lang="python" data-file="server.py"><code>app.configure(
+    [
+        conns,
+        settings_form(form=Preferences.model_json_schema()),
+        memory(cipher=FernetMemoryCipher(MEMORY_KEY), policy=MemoryPolicy(extractor=explicit_request_extractor)),
+        skills(HERE / "skills"),
+        feedback(sinks=[log_feedback]),
+        bugreports(consent_label="This conversation contains no customer passwords or card numbers."),
+        files(retention_days=30),
+        search(),
+        shares(org_links=True),
+        onboarding(tour=True, release_notes=HERE / "release_notes"),
+        breakdown(free="both", templates=[...]),
+        permissions(scopes=[("reports:export", "Export support reports"), *conns.scopes()], roles={"team-lead": ["reports:export"]}),
+        pets(achievements={"whale": Achievement("Ask about a refund", words=("refund",))}),
+        voice(provider=SilentVoice()),
+        vector_store(embedding_strategy=HashingEmbedder()),
+        annotations(topic=..., sensitive=...),
+        analytics(),
+        evaluations(Metric("cites_source", "Cites a help-centre source", cites_a_source, version="1")),
+        simulations(SimulationTarget(id="refund-fixture", ...)),
+        workflows(*ops_workflows(), configs=MemoryConfigStore(), history=MemoryRunHistory()),
+    ]
+)</code></pre>
+<figure class="shot"><a href="assets/tour/plugins-console.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/plugins-console.webp" width="1600" height="950" loading="lazy" alt="The console's Plugins page listing the installed extensions, each marked as a server extension or UI enabled."></a><figcaption>Console → <i>Plugins</i> lists what the running app announced.</figcaption></figure>
+
 <h2>Providers</h2>
 <p>A provider fills a slot one extension defines. It is either installed under the host's entry-point group or handed to the host's factory:</p>
 <div class="table"><table>
@@ -126,8 +172,8 @@ app.configure(
 </tbody></table></div>
 
 <div class="next">
-  <a href="channels.html"><small>Previous</small>Channels</a>
-  <a class="fwd" href="extension-tour.html"><small>Next</small>Extension use cases →</a>
+  <a href="evaluation.html"><small>Previous</small>Evaluation</a>
+  <a class="fwd" href="ext-auth.html"><small>Next</small>auth →</a>
 </div>
 </main>
 <nav id="toc"></nav>

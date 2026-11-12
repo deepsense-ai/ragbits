@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>connections · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>connections</h1>
+  <p class="lede">Tools that call another service with a credential the server looks up for each turn, so the model can use the service and never sees the key.</p>
+  <div class="meta"><span>Package <code>rb2-connections</code></span><span>Shows up in the chat and the workspace menu</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Look up orders without showing the model a key.</b> "Where is my order A-10432?" The answer lives in Acme's order system, which takes an API key the model must never see.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. A connection is a third-party service the model may call through tools. With connections configured, the agent gets a <code>lookup_order</code> tool whose key stays on the server, and the customer's question becomes one tool call and an answer.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-connections</code></pre>
+<p>Connections is installed with an empty catalog: its routes exist, but there is nothing to call and the chat shows nothing. It does its work once you declare connections on a catalog object and list that object in <code>app.configure([...])</code>.</p>
+<p>Declare a connection with a resolver, the object that knows how to get the credential. <code>StaticApiKeyResolver</code> reads one environment variable:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.connections import StaticApiKeyResolver, connections
+
+conns = connections()
+conns.add(
+    "acme-orders",
+    display_name="Acme Orders",
+    description="Look up orders, deliveries and refunds.",
+    resolver=StaticApiKeyResolver(env_var="ACME_ORDERS_KEY"),
+)</code></pre>
+<p>Attach a tool class to it. The constructor receives the credential, and every public <code>async</code> method becomes a tool named <code>&lt;connection id&gt;__&lt;method&gt;</code>:</p>
+<pre data-lang="python" data-file="server.py"><code>@conns.tools("acme-orders")
+class OrderTools:
+    def __init__(self, credential: str) -&gt; None:
+        self._key = credential
+
+    async def lookup_order(self, order_id: str) -&gt; str:
+        """Look up one order by its id (A-12345): the item, its status and the delivery."""
+        order = ORDERS.get(order_id.upper())
+        return json.dumps({"order_id": order_id.upper(), **order}) if order else f"No order {order_id}."</code></pre>
+<p>List the catalog. A broken tool class or resolver fails the server start, not a turn:</p>
+<pre data-lang="python" data-file="server.py"><code>app.configure([conns])</code></pre>
+<p>The agent picks up the turn's tools with <code>build_tools()</code> from its adapter package, so it gets <code>acme-orders__lookup_order</code> only when the key resolves:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import build_tools
+
+async with agent.run_stream_events(user_input, message_history=agent_history, toolsets=build_tools() or None) as events:
+    async for event in events:
+        yield event</code></pre>
+<p>For a service each person signs in to, such as Google Calendar, use <code>OAuth2Resolver</code>. The person connects once from the chat, and the tokens are stored and refreshed on the server:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.connections import GOOGLE, OAuth2Resolver
+
+conns.add(
+    "google-calendar",
+    display_name="Google Calendar",
+    resolver=OAuth2Resolver(provider=GOOGLE, scopes=["https://www.googleapis.com/auth/calendar.events"], scope_kind="user"),
+)</code></pre>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot pair"><a href="assets/tour/connections-tool-call.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/connections-tool-call.webp" width="1600" height="950" loading="lazy" alt="A chat turn: the user asks where order A-10432 is, the agent calls acme-orders__lookup_order once and answers that it was delivered on 3 November."></a><a href="assets/tour/connections-panel.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/connections-panel.webp" width="1600" height="950" loading="lazy" alt="The Connections panel listing Acme Orders as available."></a><figcaption>The tool call in the turn, and the Connections panel. For a per-person service such as Google Calendar, the panel offers a Connect button and the tokens stay on the server.</figcaption></figure>
+<ul>
+<li><b>In the turn:</b> the tool call and its result, like any other tool. When the model reaches for a connection the person has not connected, a card in the conversation offers <i>Connect</i>, then <i>Continue</i>.</li>
+<li><b>In the workspace:</b> the Connections panel lists every declared connection. A static key shows as <i>Available</i> or <i>Not configured</i>; a per-person connection has <i>Connect</i> and <i>Disconnect</i>, and <i>Connect all</i> when several share one consent screen. The menu entry counts the connections still waiting.</li>
+<li><b>Consent:</b> connecting opens the service's own consent screen in a popup, which closes when it is done.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<p><code>connections(...)</code> builds the catalog:</p>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>result_page</code></td><td><code>None</code></td><td>A path on your server, such as <code>"/connections/result"</code>, where your app renders the consent popup itself. Without one the extension serves a plain page.</td></tr>
+<tr><td><code>workspace_entry</code></td><td><code>True</code></td><td><code>False</code> removes the Connections entry and its panel, for an app that lists connections itself. The card in the conversation stays.</td></tr>
+</tbody></table></div>
+<p><code>conns.add(connection_id, ...)</code> declares one connection:</p>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>display_name</code></td><td>required</td><td>What the panel and the card call it.</td></tr>
+<tr><td><code>resolver</code></td><td>required</td><td><code>StaticApiKeyResolver(env_var=...)</code> for one project key, <code>OAuth2Resolver(provider=..., scopes=[...])</code> for a consent flow, or your own class.</td></tr>
+<tr><td><code>description</code></td><td><code>None</code></td><td>One line under the name in the panel.</td></tr>
+<tr><td><code>restricted</code></td><td><code>False</code></td><td>Offers the connection only to people who hold the scope <code>connections:&lt;id&gt;</code>. Hand <code>conns.scopes()</code> to <a href="ext-permissions.html">permissions</a> so a role can hold it.</td></tr>
+<tr><td><code>prompt_to_connect</code></td><td><code>True</code></td><td><code>False</code> hides the tools until the person has connected, with no card.</td></tr>
+<tr><td><code>credential_only</code></td><td><code>False</code></td><td>Says your own code reads the credential with <code>connection_credential(...)</code> and no tool class is coming. Without it, a connection with no tools is reported at startup.</td></tr>
+<tr><td><code>shared_credentials</code></td><td><code>None</code></td><td>Several named shared keys, such as production and sandbox, of which an operator picks one per service account.</td></tr>
+</tbody></table></div>
+<p><code>OAuth2Resolver</code> also takes <code>scope_kind</code> (<code>"user"</code> by default, <code>"tenant"</code> for one grant shared by the whole tenant), <code>client_id</code>, <code>client_secret</code> and <code>redirect_uri</code>, which defaults to <code>{BASE_URL}/api/connections/callback</code>. For <code>GOOGLE</code> the client defaults to <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>. Set <code>RAGBITS_CONNECTION_ENCRYPTION_KEY</code> to a Fernet key in production: without it stored credentials are kept in plain text and the server logs a warning.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> A grant is the stored credential of one connection for one person, or for one tenant with <code>scope_kind="tenant"</code>. It lives in the app's own database, encrypted when the key above is set. A static key has no grant: it is read from the environment each time.</li>
+<li><b>Before the turn.</b> For every connection with a tool class, the resolver is asked for a credential, refreshing an expired token first. The class is built with it and its methods are handed to the model as tools. The credential stays inside that instance. A connection with no credential contributes no tools, and an error in one connection does not take the others down.</li>
+<li><b>Not connected yet.</b> A connection with a consent flow still offers its tools, as placeholders with the same names and schemas. Calling one runs nothing: it puts the Connect card in the turn and tells the model the person has to connect first.</li>
+<li><b>Tool results.</b> Core screens what a tool returns and replaces a credential with a labelled placeholder before the result reaches the model.</li>
+<li><b>Routes.</b> Under <code>/api/connections</code>: the person's status for each connection, <code>/{id}/authorize</code> and <code>/authorize-all</code> to start a consent, <code>/callback</code> for the service's redirect, and <code>DELETE /{id}</code> to disconnect. All need a signed-in person except the callback, which trusts a single-use state valid for ten minutes. Under <code>RAGBITS_AUTH_DISABLED=1</code> every route answers 503.</li>
+<li><b>Erasure.</b> A grant belongs to the person, not to a conversation, so deleting a conversation removes nothing. <i>Disconnect</i> deletes the grant. Erasing a tenant removes the bindings of its service accounts; grants are keyed by the resolver's own key and are not swept by it.</li>
+<li><b>What an operator can switch.</b> List the catalog as <code>behind_feature_flag(conns)</code> and an operator can switch it from the console's Plugins page: off, the routes answer 404 and the tools sit out every turn. <code>RAGBITS_TOOL_RESULT_SCREEN=off</code> turns the result screening off.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-permissions.html">permissions</a>: decide who may use a restricted connection.</li>
+<li><a href="ext-auth.html">auth</a>: sign-in. Connections need a signed-in person to key a grant on.</li>
+<li><a href="ext-skills.html">skills</a>: written procedures that tell the agent when to use these tools.</li>
+<li><a href="agents.html">Setting up an agent</a>: how every SDK receives these tools, and the roster that decides which extensions an agent sees.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-connections"><code>extensions/rb2-connections</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

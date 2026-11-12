@@ -14,6 +14,7 @@ mod brand;
 mod cli;
 mod coding_agent;
 mod config;
+mod console_github;
 mod console_id_token;
 mod console_oidc;
 mod console_source;

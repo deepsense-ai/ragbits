@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>annotations · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>annotations</h1>
+  <p class="lede">Labels for every conversation: each turn is classified into a closed set you declare, and only the label is stored, never the text.</p>
+  <div class="meta"><span>Package <code>rb2-annotations</code></span><span>Shows up in the chat, when you ask for the card, and in the console</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Label every turn, never quote it.</b> Acme's support lead wants to know which topics come in, and how many conversations touch something sensitive, without keeping or reading what customers wrote.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With annotations on, each turn is sorted into one of eight topics and marked sensitive or not. The stored value is always one of the labels Acme declared, so the lead can still count refund questions after the conversations themselves have expired.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-annotations</code></pre>
+<p>The extension is on as soon as it is installed, and does nothing until a dimension exists: with none, no classifier runs and no label is written. A <b>dimension</b> is one closed set of labels plus a <b>classifier</b>, the function that picks from that set.</p>
+<p>Write the classifiers first. Each receives the turn's text as a <code>TurnText</code> and returns one label, a list of labels, or <code>None</code> to make no call. Acme uses keyword rules so the example runs offline. A small model that returns the same labels has the same signature.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.annotations import TurnText
+
+TOPICS = ("billing", "account_access", "product_info", "shipping", "refunds", "integrations", "complaint", "other")
+
+
+async def classify_topic(turn: TurnText) -&gt; str:
+    text = (turn.user_text or "").casefold()
+    for label, words in {
+        "refunds": ("refund", "return"),
+        "shipping": ("order", "deliver", "parcel"),
+        "billing": ("invoice", "report", "bill", "seat"),
+        "account_access": ("password", "sso", "sign in", "remember"),
+        "product_info": ("pro", "plan", "migrat"),
+    }.items():
+        if any(w in text for w in words):
+            return label
+    return "other"
+
+
+async def classify_sensitive(turn: TurnText) -&gt; str:
+    text = (turn.user_text or "").casefold()
+    return "sensitive" if any(w in text for w in ("password", "card number", "iban", "pesel")) else "other"</code></pre>
+<p>Then declare the dimensions in the app's one <code>app.configure([...])</code> call. The keyword is the dimension's name.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.annotations import Annotator, single_label
+from rb2.annotations.serve import annotations
+
+app.configure(
+    [
+        annotations(
+            topic=Annotator(labels=TOPICS, classify=classify_topic, render=single_label, version="v1"),
+            sensitive=Annotator(labels=("other", "sensitive"), classify=classify_sensitive, render=single_label, version="v1"),
+        )
+    ]
+)</code></pre>
+<p>To show a turn's labels under the reply, register the built-in card as an epilogue: a follow-up the server appends to the response once the turn is saved. <code>classify_inline=True</code> makes classification finish before the card is built.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2 import annotations_card
+
+app.set_epilogue(annotations_card, classify_inline=True)</code></pre>
+<p>To let a label shape the answer, declare the dimension with <code>phase="before"</code>. It is then classified before the agent runs, and the agent function can read the result:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.annotations.serve import before_labels
+
+labels = before_labels()   # {"sensitive": ["sensitive"]} or {"sensitive": ["other"]}; {} when nothing was classified</code></pre>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot"><a href="assets/tour/connections-tool-call.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/connections-tool-call.webp" width="1600" height="950" loading="lazy" alt="Under the order answer, an Annotations card shows topic: shipping and sensitive: other."></a><figcaption>The annotations card under a reply. You would usually leave it off for end users. Analytics and evaluations read the labels either way.</figcaption></figure>
+<ul>
+<li><b>In the chat:</b> nothing, unless the app registers <code>annotations_card</code>. Then a card under the reply lists each dimension and its label for that turn.</li>
+<li><b>In the console:</b> the <i>Annotation dimensions</i> page lists the dimensions declared in code, read-only. An operator with the manage permission can add <b>configured dimensions</b> there: a label set and a prompt that a model classifies with. A draft can be tried on a sample message before it is saved, and each saved one shows whether it is running.</li>
+<li><b>On other console pages:</b> Analytics counts conversations and spend per label, and Evaluations selects conversations by label.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>&lt;name&gt;=Annotator(...)</code></td><td>none</td><td>One dimension per keyword argument. A value that is not an <code>Annotator</code> raises a <code>TypeError</code> when the app is built.</td></tr>
+<tr><td><code>classify_inline</code></td><td><code>None</code></td><td>Where classification after the reply runs when an epilogue is registered. <code>True</code> runs it on the response stream so the card gets its labels. <code>False</code> keeps it in the background. <code>None</code> follows <code>set_epilogue(classify_inline=...)</code>.</td></tr>
+</tbody></table></div>
+<p>A dimension is configured by the fields of <code>Annotator</code>:</p>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>labels</code></td><td>required</td><td>The closed set. Anything else the classifier returns is dropped and logged.</td></tr>
+<tr><td><code>classify</code></td><td>required</td><td><code>TurnText -&gt; label | [labels] | None</code>. A plain function runs in a worker thread. An <code>async def</code> is awaited, and cancelled if the client disconnects.</td></tr>
+<tr><td><code>render</code></td><td><code>ranked_labels</code></td><td>The shape stored for the turn. <code>ranked_labels</code> keeps the first label as <code>main</code> and the rest as <code>additional</code>. <code>single_label</code> keeps only <code>main</code>.</td></tr>
+<tr><td><code>version</code></td><td><code>"1"</code></td><td>The revision of the label set, stamped on what is stored. Change it when a label's meaning changes, including a rewritten classifier prompt.</td></tr>
+<tr><td><code>phase</code></td><td><code>"after"</code></td><td><code>"after"</code> classifies once the turn is saved and can read the reply. <code>"before"</code> classifies the user's message before the agent answers.</td></tr>
+<tr><td><code>mode</code></td><td><code>"inline"</code></td><td><code>"deferred"</code> is reserved for a batch engine that does not exist yet. A deferred dimension is skipped with a warning.</td></tr>
+</tbody></table></div>
+<p>Configured dimensions need the model client: install <code>rb2-annotations[llm]</code>. A dimension that names no model uses <code>PYDANTIC_AI_MODEL</code>. <code>RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S</code> (20) limits one of their classifications, and <code>RAGBITS_ANNOTATIONS_REFRESH_S</code> (30) is how often a running server re-reads them from the launcher.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> Labels live on the conversation's own row, keyed by tenant and conversation, one record per dimension. The record holds the latest turn's labels, <code>seen</code> (every label the conversation has ever received), the version and the turn that wrote it. Each turn replaces the current labels and <code>seen</code> only grows, so a conversation that was sensitive once stays findable.</li>
+<li><b>Before the turn.</b> Dimensions with <code>phase="before"</code> classify the user's message. Their labels reach the model as a short context block ahead of that message, and are written in the same commit as the turn, so they are kept even when the reply fails.</li>
+<li><b>After the turn commits.</b> The other dimensions classify with the reply and every user message of the conversation to hand. By default this runs as a background task, so the response does not wait for it.</li>
+<li><b>Best effort.</b> A classifier that raises, or returns nothing from its set, is logged and skipped. An annotation never fails a turn.</li>
+<li><b>Retention and erasure.</b> A retention purge deletes a conversation's content and keeps its row, so the labels survive. Erasing a conversation or a tenant removes them.</li>
+<li><b>Configured dimensions.</b> The launcher holds them. Each server pulls them at start and on the refresh interval, and a turn in progress keeps the set it started with. A dimension declared in code wins a name clash.</li>
+<li><b>Routes.</b> <code>POST /api/annotations/preview</code> and <code>GET /api/annotations/status</code> answer only calls the launcher signed. The console page is guarded by <code>admin:annotations:read</code> and <code>admin:annotations:manage</code>.</li>
+<li><b>Off.</b> With no dimension, every hook returns at once. <code>RAGBITS_DISABLE_EXTENSIONS=annotations</code> removes the extension at deploy, and <code>behind_feature_flag(annotations(...))</code> gives an operator a switch on the console's Plugins page.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-analytics.html">analytics</a>: counts conversations and spend per label.</li>
+<li><a href="ext-evaluations.html">evaluations</a>: selects recorded conversations by label and scores them.</li>
+<li><a href="ext-simulations.html">simulations</a>: rehearses scenarios against a test target before customers see a change.</li>
+<li><a href="evaluation.html">Evaluation</a>: how annotations, evaluations and simulations fit together.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-annotations"><code>extensions/rb2-annotations</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

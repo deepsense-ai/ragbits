@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>analytics · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>analytics</h1>
+  <p class="lede">Tables of conversations, turns, tokens, spend and annotation labels, read from the records the server already keeps and shown as pivot panels in the console.</p>
+  <div class="meta"><span>Package <code>rb2-analytics</code></span><span>Shows up in the console</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>What came in this month, and what it cost.</b> Every Monday Acme's support lead asks the same question: how many conversations, on which topics, at what spend.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With analytics installed, the console's Analytics page answers that question from the conversations already recorded. Nothing extra is written per turn, and there is no reporting pipeline to build.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-analytics</code></pre>
+<p>Analytics works as soon as it is installed and needs no configuration: it adds no tables and no step to the turn. Listing it in <code>app.configure([...])</code> states that the app runs it.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.analytics import analytics
+
+app.configure([analytics()])</code></pre>
+<p>The dashboard is a page of the console, which the launcher serves at <code>/admin/analytics</code>. Run the app behind the launcher to see it. A server started on its own announces no panel, because there is no console to draw it in.</p>
+<p>Topics come from <a href="ext-annotations.html">annotations</a>. Each dimension Acme declares there becomes a column on the conversations table, <code>ann_topic</code> and <code>ann_sensitive</code>, which is what lets the lead group spend by topic.</p>
+<p>A new app has little to chart. To try the page with a month of data, write synthetic conversations into a scratch database file, then start the app with <code>RAGBITS_DB_PATH</code> set to that file. <code>--agent</code> is the name the app registers its agent under. Rows for any other name are left out of the app's analytics.</p>
+<pre data-lang="bash"><code>uv run python -m rb2.analytics --db /tmp/analytics.redb seed --conversations 400 --days 30 --agent helpdesk</code></pre>
+<p>To put your own tables next to the built-in ones, pass datasets. A <b>dataset</b> is a table your application describes in code: a namespaced id, typed columns, and a provider, the function that returns its rows.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.analytics import Column, Dataset, DatasetContext, DatasetQuery, DatasetResult, analytics
+
+
+def tickets(query: DatasetQuery, context: DatasetContext) -&gt; DatasetResult:
+    rows = [row for row in load_tickets() if query.matches(row)]
+    return DatasetResult(rows=rows[: query.limit], truncated=len(rows) &gt; query.limit)
+
+
+TICKETS = Dataset(
+    id="acme.tickets",
+    title="Escalated tickets",
+    columns=[
+        Column("opened_at", "datetime", title="Opened", role="time", filters=("gte", "lt")),
+        Column("queue", "string", title="Queue", role="category", filters=("eq", "in")),
+        Column("minutes_to_close", "integer", title="Minutes to close", role="value"),
+    ],
+    provider=tickets,
+)
+
+analytics(datasets=[TICKETS])</code></pre>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot pair"><a href="assets/tour/console-overview.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/console-overview.webp" width="1600" height="950" loading="lazy" alt="The console overview: 429 conversations, 2.2k turns, 5.7M tokens and $5.38 spend, a last-hour chart and deployment details."></a><a href="assets/tour/analytics-console.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/analytics-console.webp" width="1600" height="950" loading="lazy" alt="The Analytics page: a pivot table of conversations grouped by language with cost, tokens, turns and tool calls, and more panels below."></a><figcaption>The overview's totals come from analytics. On the Analytics page, drag a column into <i>Group by</i> or <i>Where</i> to re-cut a panel.</figcaption></figure>
+<ul>
+<li><b>Console overview:</b> the totals for conversations, turns, tokens and spend, and the last-hour chart. Without the extension the overview says to install it.</li>
+<li><b>Console → <i>Analytics</i>:</b> a grid of panels, each a pivot table or a chart over one of the tables. An operator moves and resizes them, adds a panel, and saves the arrangement as their own layout.</li>
+<li><b>Ask analytics:</b> a box on the same page that turns a question into a new panel. It needs <code>rb2-analytics[agent]</code> and uses the model named by <code>PYDANTIC_AI_MODEL</code>.</li>
+<li><b>In the chat:</b> nothing. This is an operator's page.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>datasets</code></td><td><code>()</code></td><td>Your application's own datasets. They are checked when the app is built, and a bad definition fails startup naming itself.</td></tr>
+<tr><td><code>native</code></td><td><code>True</code></td><td><code>False</code> drops the built-in conversation tables and the overview totals, for an app whose analytics are only its datasets.</td></tr>
+<tr><td><code>providers</code></td><td><code>True</code></td><td>Also show the datasets other installed extensions declare under the <code>rb2.analytics.datasets</code> entry point, such as <code>evaluations.scores</code>. Each is served only while its extension is enabled.</td></tr>
+<tr><td><code>layout_import</code></td><td><code>None</code></td><td>A callable that offers the panels saved in a dashboard your app had before, mapped onto your datasets. It needs at least one dataset and only reads.</td></tr>
+</tbody></table></div>
+<p>The seeding command takes these flags after <code>seed</code>. <code>--db</code>, the path of the scratch file, is required and goes before it.</p>
+<div class="table"><table>
+<thead><tr><th>Flag</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>--conversations</code></td><td>400</td><td>How many conversations to write.</td></tr>
+<tr><td><code>--days</code></td><td>45</td><td>How far back they are spread.</td></tr>
+<tr><td><code>--agent</code></td><td>three sample names</td><td>An agent name to write rows for. Repeat it for several.</td></tr>
+<tr><td><code>--tenant</code></td><td><code>demo-tenant</code></td><td>The tenant the rows belong to.</td></tr>
+<tr><td><code>--seed</code></td><td>20260805</td><td>The random seed. The same seed writes the same rows.</td></tr>
+</tbody></table></div>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> None of its own. Every number is worked out on request from records the server writes anyway: conversations, turns, model calls, events and annotation labels.</li>
+<li><b>Six tables.</b> <code>conversations</code>, <code>turns</code>, <code>annotations</code> (one row per label a conversation holds), <code>subagents</code>, <code>subagent_runs</code> and <code>spend</code> (one row per turn and purpose, such as the answer or a title). Money sits only where it can be summed without counting a conversation twice: on turns, on spend and on conversations, never on the annotation rows.</li>
+<li><b>Spend.</b> The price in USD stamped on each model call when it was written. A call that could not be priced is counted beside spend, never added as zero.</li>
+<li><b>One scan per request.</b> A request reads the app's whole database, every tenant and every agent it registers. The scan stops after 10 seconds and returns at most 10,000 rows unless the caller asks for more, up to 100,000. A stopped or capped answer says so, and the totals describe the whole scan, not the rows returned.</li>
+<li><b>Routes.</b> <code>GET /api/analytics/facts</code> returns the tables, <code>GET /api/analytics/pulse</code> the overview totals, <code>POST /api/analytics/query</code> the generated panel, and <code>/api/analytics/datasets</code> your datasets. They ignore who the end user is and cover all tenants, so they answer only calls the launcher signed. The console reads the tables and totals through the app's host process, which runs the same calculation.</li>
+<li><b>Layouts.</b> A dashboard layout is saved by the launcher, one per operator plus one shared layout, not in the app's database.</li>
+<li><b>Retention and erasure.</b> A retention purge deletes a conversation's content and keeps its row, its turn and model-call records and its labels, so the conversation still counts. Analytics keeps no data of its own, so it has nothing to erase.</li>
+<li><b>What an operator can switch.</b> The console page is guarded by <code>admin:analytics:read</code>, <code>admin:analytics:query</code> and <code>admin:analytics:layouts:write</code>. <code>RAGBITS_DISABLE_EXTENSIONS=analytics</code> removes the routes and the page at deploy.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-annotations.html">annotations</a>: the labels analytics counts and groups spend by.</li>
+<li><a href="ext-evaluations.html">evaluations</a>: scores of live conversations appear here as the <code>evaluations.scores</code> dataset.</li>
+<li><a href="ext-otel.html">otel</a>: one trace per turn, for when you need a single turn rather than the totals.</li>
+<li><a href="evaluation.html">Evaluation</a>: how annotations, evaluations and simulations fit together.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-analytics"><code>extensions/rb2-analytics</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>. Datasets are shown in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/analytics_datasets"><code>examples/analytics_datasets</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

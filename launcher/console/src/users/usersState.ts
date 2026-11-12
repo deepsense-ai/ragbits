@@ -58,8 +58,8 @@ export interface SignInProvider {
     /** Which field is missing, when it is not configured. */
     missing: string | null
     /** `developer` for the developer sign-in (ADR 0167), which opens the launcher's own page
-     *  rather than redirecting to an issuer. */
-    kind?: 'oidc' | 'developer'
+     *  rather than redirecting to an issuer. `github` (ADR 0276) redirects as an issuer does. */
+    kind?: 'oidc' | 'developer' | 'github'
 }
 
 /**

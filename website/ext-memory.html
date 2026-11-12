@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>memory · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>memory</h1>
+  <p class="lede">Long-term memory per person: facts and preferences kept across conversations, encrypted at rest, and handed to the model at the start of every turn.</p>
+  <div class="meta"><span>Package <code>rb2-memory</code></span><span>Shows up in the chat and the workspace menu</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Remember who the customer is.</b> Maya manages Acme's Kraków office and wants answers as bullet points. She should not have to say so in every conversation.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With memory on, Maya says it once ("remember that I manage the Kraków office"), the agent confirms what it kept, and every later conversation starts with that fact already in the model's context.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-memory
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"   # the key; keep it secret</code></pre>
+<p>Memory does nothing until it has a cipher. Entries are plain text that lives indefinitely, so the extension refuses to store them unencrypted: installed with no cipher it stays off, and it fails at startup if you ask for it without one.</p>
+<p>What gets remembered is a policy you choose. The shipped <code>explicit_request_extractor</code> is a rule, not a model: it saves a message that is itself a request to remember something.</p>
+<pre data-lang="python" data-file="server.py"><code>import os
+
+from rb2.memory import FernetMemoryCipher, MemoryPolicy, explicit_request_extractor, memory
+
+app.configure(
+    [
+        memory(
+            cipher=FernetMemoryCipher(os.environ["MEMORY_KEY"]),
+            policy=MemoryPolicy(extractor=explicit_request_extractor),
+        )
+    ]
+)</code></pre>
+<p>To have preferences picked up in passing, pass your own extractor: an async function that receives the turn and the person's current entries and returns candidates. This is where an LLM call goes.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.memory import MemoryCandidate, MemoryType
+
+
+async def infer_preferences(turn, existing) -&gt; list[MemoryCandidate]:
+    found = await my_model.extract(turn.user_text, known=[entry.content for entry in existing])
+    return [MemoryCandidate(content=text, type=MemoryType.PREFERENCE) for text in found]
+
+
+memory(cipher=FernetMemoryCipher(os.environ["MEMORY_KEY"]), policy=MemoryPolicy(extractor=infer_preferences))</code></pre>
+<p>The agent function needs no change. Entries reach it as context blocks that every adapter renders for its SDK.</p>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot pair"><a href="assets/tour/memory-saved.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/memory-saved.webp" width="1600" height="950" loading="lazy" alt="The user asks the agent to remember that they manage the Kraków office; a card says Saved to your memory, with a Delete button."></a><a href="assets/tour/memory-panel.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/memory-panel.webp" width="1600" height="950" loading="lazy" alt="The Memory panel: a switch to use memory in conversations and one saved fact."></a><figcaption>In the chat, a save is announced under the reply with a button to undo it. Workspace → <i>Memory</i> lists every entry.</figcaption></figure>
+<ul>
+<li><b>In the turn:</b> a card under the reply names what was saved, with <i>Delete</i>.</li>
+<li><b>In the workspace:</b> the Memory panel, where a person reads, writes, edits and deletes their entries, clears all of them, and switches memory off for themselves or for one conversation.</li>
+<li><b>In Slack:</b> there is no panel to undo a save in, so the agent asks before keeping anything.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>cipher</code></td><td>required</td><td><code>FernetMemoryCipher(key)</code> encrypts every entry. <code>NoMemoryCipher()</code> is for a database that already encrypts every record.</td></tr>
+<tr><td><code>policy</code></td><td><code>MemoryPolicy()</code></td><td>How a turn becomes entries. With no <code>extractor</code> nothing is saved from turns and the panel is the only writer.</td></tr>
+<tr><td><code>consent_default</code></td><td><code>ConsentMode.AUTO</code></td><td>The mode a person starts in: <code>AUTO</code> saves at once, <code>ASK</code> holds each candidate as a proposal to accept or dismiss.</td></tr>
+<tr><td><code>consent_allowed</code></td><td>the default only</td><td>The modes a person may pick. The panel offers the choice when there is more than one.</td></tr>
+</tbody></table></div>
+<p>Limits are attributes of <code>MemoryPolicy</code>; set them on a subclass:</p>
+<div class="table"><table>
+<thead><tr><th>Attribute</th><th>Default</th><th>What it limits</th></tr></thead>
+<tbody>
+<tr><td><code>max_entries_per_user</code></td><td>200</td><td>Stored entries. The least reinforced, then oldest, is evicted first.</td></tr>
+<tr><td><code>max_render_chars</code></td><td>12,000</td><td>What one turn injects. Over budget, entries are left out of the turn, never deleted.</td></tr>
+<tr><td><code>max_candidates_per_turn</code></td><td>3</td><td>Entries one turn may create or update.</td></tr>
+<tr><td><code>min_confidence</code></td><td>0.6</td><td>Candidates the extractor rates lower are dropped.</td></tr>
+<tr><td><code>max_content_chars</code></td><td>280</td><td>The length of one entry.</td></tr>
+<tr><td><code>proposal_ttl_days</code></td><td>7</td><td>How long a proposal waits for an answer in <code>ASK</code> mode.</td></tr>
+</tbody></table></div>
+<p>Without code, <code>RAGBITS_MEMORY_KEY=&lt;fernet key&gt;</code> turns memory on with the default policy. <code>RAGBITS_MEMORY_ENABLED=1</code> with no key is a startup error.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> Entries are kept per tenant and person in the app's own database, encrypted with the cipher. Each has a type: a preference, fact or instruction holds until edited, a decision expires after 180 days and a note after 30.</li>
+<li><b>Before the turn.</b> The person's live entries are selected to fit the budget and handed to the model as a <code>&lt;user_memory&gt;</code> block, marked as context rather than instructions. What the person typed into the panel themselves rides separately as <code>&lt;user_notes&gt;</code>.</li>
+<li><b>After the turn commits.</b> The extractor's candidates are validated, de-duplicated against what is stored (a restatement reinforces the entry instead of adding a twin) and saved. The turn then emits <code>memory.saved</code>, which the chat shows as the card.</li>
+<li><b>Erasure.</b> Deleting a conversation removes its unanswered proposals and its own on/off switch. The entries stay: they belong to the person, not to the conversation. Erasing a tenant removes everything.</li>
+<li><b>Off means off.</b> With no cipher the routes under <code>/api/memory</code> answer 404, no hook runs and the panel never mounts.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-settings.html">settings</a>: preferences a person picks from a form, rather than ones the agent learns.</li>
+<li><a href="ext-search.html">search</a>: find what was said in an earlier conversation.</li>
+<li><a href="channels.html">Channels</a>: how the Slack channel asks before saving.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-memory"><code>extensions/rb2-memory</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

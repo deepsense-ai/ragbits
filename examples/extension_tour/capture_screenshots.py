@@ -1,4 +1,4 @@
-"""Retake the website's extension-tour screenshots from this example, end to end.
+"""Retake the website's extension-page screenshots from this example, end to end.
 
     uv run --with playwright --with pillow examples/extension_tour/capture_screenshots.py
 

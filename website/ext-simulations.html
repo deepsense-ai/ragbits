@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>simulations · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>simulations</h1>
+  <p class="lede">Rehearsals for an agent: a simulated user works through the tasks of a scenario against a test target you register, and a literal check marks each task passed or not.</p>
+  <div class="meta"><span>Package <code>rb2-simulations</code></span><span>Shows up in the console</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Rehearse refunds before customers do.</b> Acme is about to change its refund prompt. Before the change ships, the team wants scripted customers to go through the scenarios that matter and to see every task pass.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With simulations on, an operator (the person who runs the app from the admin console) writes a scenario there: a persona, and an ordered list of tasks, each with a goal and the text the reply must contain. A simulated user plays it against a target, and the run is kept with its transcript and a verdict per turn.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-simulations</code></pre>
+<p>Installing the package turns nothing on. Simulations stay off until the app lists <code>simulations(...)</code> with at least one target, because a run sends generated traffic to an agent and you decide which agent that is.</p>
+<p>A target is the agent under test: an async function that receives the next message and the conversation so far, and returns the reply. Register a test or staging build, never the production agent. Acme's target is a deterministic fixture, so the example makes no model calls:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.simulations import ScriptedSimulatedUser, SimulationTarget, TargetReply, TargetRequest, simulations
+
+
+async def refund_fixture(request: TargetRequest) -&gt; TargetReply:
+    message = request.message.casefold()
+    if "receipt" in message or "proof" in message:
+        answer = "Please provide your receipt as proof of purchase."
+    elif "return" in message or "refund" in message:
+        answer = "You can return your purchase within 30 days."
+    else:
+        answer = "I can explain the return window and the proof of purchase we need."
+    return TargetReply(text=answer, input_tokens=0, output_tokens=0)</code></pre>
+<p>List the extension with the target and a simulated user. <code>ScriptedSimulatedUser</code> needs no model: it sends the task's goal, then a fixed follow-up until the task passes or the turns run out.</p>
+<pre data-lang="python" data-file="server.py"><code>app.configure(
+    [
+        simulations(
+            SimulationTarget(
+                id="refund-fixture",
+                title="Refund policy · offline fixture",
+                description="Scripted customers against a deterministic refund agent. No model calls.",
+                respond=refund_fixture,
+                simulated_user=ScriptedSimulatedUser(),
+            )
+        )
+    ]
+)</code></pre>
+<p>To rehearse a real agent, call it from <code>respond</code> and keep its session in <code>request.state</code>, a dict that is new for every run. To have a model play the customer, pass <code>PydanticSimulatedUser</code> a Pydantic AI agent with text output. It writes each message from the persona, the goal and the recent transcript:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.simulations import PydanticSimulatedUser
+
+simulations(
+    SimulationTarget(id="support-staging", title="Support agent (staging)", respond=respond),
+    simulated_user=PydanticSimulatedUser(customer_agent),   # used by every target without its own
+)</code></pre>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot"><a href="assets/tour/simulations-run.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/simulations-run.webp" width="1600" height="950" loading="lazy" alt="The console's Simulations page: the scenario Late kettle refund with its test target, persona and two tasks, each with a goal and an expected text; the run list shows it as Passed, 2 of 2 tasks in 2 turns."></a><figcaption>Console → <i>Simulations</i>: a persona, ordered tasks with the text each reply must contain, and the finished run.</figcaption></figure>
+<ul>
+<li><b>In the console, the new-run form:</b> the operator picks a test target, names the scenario, writes the persona and the tasks, and sets the turn budget (1 to 30, across all tasks). Scenarios are drafted on the page; a run keeps the scenario it was started with.</li>
+<li><b>In the console, the run history:</b> the latest twenty runs with their status. Opening one shows the tasks passed, the turns, the target's latency, tokens and tool calls, and the transcript. A run that is still queued or running can be cancelled.</li>
+</ul>
+<p>Nothing appears in the chat. End users never meet a simulation.</p>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>*targets</code></td><td>required</td><td>One or more <code>SimulationTarget</code>. Only these can be run; nothing is discovered.</td></tr>
+<tr><td><code>simulated_user</code></td><td><code>None</code></td><td>The simulated user for every target that does not bring its own. A target left without one fails the app at startup.</td></tr>
+<tr><td><code>checker</code></td><td><code>expected_substring</code></td><td>Decides whether a reply completes a task. The default passes when the reply contains the expected text, ignoring case and runs of whitespace. Your own is a synchronous <code>(task, reply_text) -&gt; bool</code>.</td></tr>
+<tr><td><code>store</code></td><td><code>None</code></td><td>Where runs are kept. <code>None</code> is the app's own database, keeping the latest 200 finished runs; <code>DatabaseSimulationStore(retain=...)</code> changes that number. <code>MemorySimulationStore()</code> is for tests.</td></tr>
+<tr><td><code>max_concurrent</code></td><td>2</td><td>Runs that play at the same time, from 1 to 8.</td></tr>
+<tr><td><code>max_queued</code></td><td>8</td><td>Runs that may wait for a slot. A start beyond that is refused with <code>429</code>.</td></tr>
+<tr><td><code>callback_timeout</code></td><td>60.0</td><td>Seconds one call to the target or the simulated user may take.</td></tr>
+<tr><td><code>run_timeout</code></td><td>600.0</td><td>Seconds a whole run may take, counted from when it starts playing.</td></tr>
+<tr><td><code>shutdown_grace</code></td><td>5.0</td><td>Seconds the server waits for running work when it stops.</td></tr>
+</tbody></table></div>
+<p>A <code>clock</code> argument replaces the time source in tests. Each target is a <code>SimulationTarget</code>:</p>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Default</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>required</td><td>The stable key: lower-case letters, digits, <code>-</code> and <code>_</code>, at most 64 characters, unique in the app.</td></tr>
+<tr><td><code>title</code></td><td>required</td><td>The name in the console's target list.</td></tr>
+<tr><td><code>respond</code></td><td>required</td><td><code>async (TargetRequest) -&gt; TargetReply | str</code>. A <code>TargetReply</code> can also report <code>input_tokens</code>, <code>output_tokens</code> and the names of the <code>tool_calls</code> made.</td></tr>
+<tr><td><code>description</code></td><td><code>""</code></td><td>A line shown under the target in the console.</td></tr>
+<tr><td><code>simulated_user</code></td><td><code>None</code></td><td>A simulated user for this target only.</td></tr>
+</tbody></table></div>
+<p>A scenario holds at most 10 tasks, and an expected text at most 500 characters. <code>ScriptedSimulatedUser(follow_up=...)</code> takes the follow-up sentence, with <code>{goal}</code> as a placeholder; <code>PydanticSimulatedUser</code> takes <code>instructions</code>, <code>max_history_turns</code> (10) and <code>max_message_chars</code> (2,000).</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>The run.</b> For the current task the simulated user writes a message, the target answers, and the check reads the reply. A pass moves on to the next task. The run ends <code>passed</code> when every task passed, <code>failed</code> when the turn budget ran out first, <code>cancelled</code> when an operator stopped it, and <code>error</code> when a callback raised, timed out or returned something invalid.</li>
+<li><b>Who sees what.</b> The simulated user gets the persona, the current goal and the transcript. The target gets only the conversation, with a new <code>conversation_id</code> and its own <code>state</code> dict per run. Neither ever receives a task's expected text, so a run cannot pass because the answer was dictated.</li>
+<li><b>The check is literal.</b> It is not a model judge: the same transcript always gets the same verdict, and a paraphrase of the expected text does not pass.</li>
+<li><b>Storage.</b> Runs and their turns go to the extension's own tables in the app's database. Each turn is written as it happens, with the target's latency, token counts and tool-call names, so a cancelled or failed run keeps its partial transcript. The first final status written wins.</li>
+<li><b>Erasure.</b> A run carries no tenant, person or conversation of the agents you serve, so erasing a conversation or a tenant leaves runs in place. The <code>retain</code> count is what bounds them.</li>
+<li><b>Restart.</b> Runs that a previous process left unfinished are ended <code>error</code> on start. That needs one owner, so the default store refuses to open on a database several instances share (PostgreSQL); pass a store of your own there.</li>
+<li><b>Errors.</b> A run's error names the party and the exception type only, such as <code>Target raised ConnectionError</code>. The message and traceback go to the server log.</li>
+<li><b>Routes.</b> Five routes under <code>/api/console/simulations</code> describe the targets, start a run, list runs, read one and cancel one. They answer only tokens minted by the launcher, the process that serves the console. Viewing needs the console permission <code>admin:simulations:read</code>; starting and cancelling need <code>admin:simulations:run</code>.</li>
+<li><b>Off means off.</b> Without a <code>simulations(...)</code> entry there are no routes, and the console page says simulations are not enabled on the project. <code>disabled("simulations")</code> in the list, or <code>RAGBITS_DISABLE_EXTENSIONS=simulations</code> at deploy, removes a configured one.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-evaluations.html">evaluations</a>: score conversations that really happened, rather than generated ones.</li>
+<li><a href="ext-annotations.html">annotations</a>: label every turn, to find the cases worth turning into scenarios.</li>
+<li><a href="ext-workflows.html">workflows</a>: other operations an operator runs from the console.</li>
+<li><a href="evaluation.html#rehearse-with-simulated-users">Evaluation</a>: the guide that puts annotations, evaluations and simulations together, with a target that wraps a staging agent.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-simulations"><code>extensions/rb2-simulations</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a> and <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/agent_simulation"><code>examples/agent_simulation</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

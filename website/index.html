@@ -412,13 +412,13 @@ async def helpdesk(user_input, agui_history, agent_history,
             <svg class="o-track" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="80"/><line x1="100" y1="100" x2="100" y2="20"/></svg>
             <div class="hub"><span class="cyl" aria-hidden="true"></span><b>gateway</b><small>runtime · rb2-db</small></div>
             <button type="button" class="ochip" style="--k:0" data-href="evaluation.html" data-desc="One operator surface for conversations, annotations, evaluations, simulations and workflows.">Admin console</button>
-            <button type="button" class="ochip" style="--k:1" data-href="extensions.html#analytics" data-desc="Label distributions, spend and activity across every conversation.">Analytics</button>
-            <button type="button" class="ochip" style="--k:2" data-href="extensions.html#feedback" data-desc="Thumbs and reasons on every message, delivered to the sinks you provide.">Feedback</button>
-            <button type="button" class="ochip" style="--k:3" data-href="extensions.html#memory" data-desc="Facts the agent keeps about each user, encrypted at rest, across conversations.">Memory</button>
+            <button type="button" class="ochip" style="--k:1" data-href="ext-analytics.html" data-desc="Label distributions, spend and activity across every conversation.">Analytics</button>
+            <button type="button" class="ochip" style="--k:2" data-href="ext-feedback.html" data-desc="Thumbs and reasons on every message, delivered to the sinks you provide.">Feedback</button>
+            <button type="button" class="ochip" style="--k:3" data-href="ext-memory.html" data-desc="Facts the agent keeps about each user, encrypted at rest, across conversations.">Memory</button>
             <button type="button" class="ochip" style="--k:4" data-href="evaluation.html" data-desc="Score recorded conversations with your own metrics, and run simulated users against staging.">Evaluations</button>
-            <button type="button" class="ochip" style="--k:5" data-href="extensions.html#shares" data-desc="Share a conversation with people, the organisation or a link, with its access policy.">Sharing</button>
-            <button type="button" class="ochip" style="--k:6" data-href="extensions.html#connections" data-desc="Per-user OAuth2 and API-key credentials, and the tools that use them.">OAuth tools</button>
-            <button type="button" class="ochip" style="--k:7" data-href="extensions.html#otel" data-desc="An OpenTelemetry span per turn, for Langfuse or any OTLP backend.">Tracing</button>
+            <button type="button" class="ochip" style="--k:5" data-href="ext-shares.html" data-desc="Share a conversation with named people or the whole organisation, with its access policy.">Sharing</button>
+            <button type="button" class="ochip" style="--k:6" data-href="ext-connections.html" data-desc="Per-user OAuth2 and API-key credentials, and the tools that use them.">OAuth tools</button>
+            <button type="button" class="ochip" style="--k:7" data-href="ext-otel.html" data-desc="An OpenTelemetry span per turn, for Langfuse or any OTLP backend.">Tracing</button>
           </div>
             <a class="get" href="evaluation.html" aria-live="polite"><small>what you get</small><b>Admin console</b><span>One operator surface for conversations, annotations, evaluations, simulations and workflows.</span><i class="get-bar"></i></a>
           </div>
@@ -571,14 +571,14 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
           </div>
           <div class="tile-t"><b>Embed it anywhere</b><span>Drop the chat into your product as a widget or a popup.</span></div>
         </a>
-        <a class="tile" href="extensions.html#auth">
+        <a class="tile" href="ext-auth.html">
           <div class="mock m-signin" aria-hidden="true">
             <div class="hatpet" data-loop="hat"><div class="hp-clip"><span class="sp body"></span></div><span class="sp tophat" data-prop="hat"></span></div>
             <div class="si-card"><b>Sign in to Acme</b><span>Continue with GitHub</span><span>Continue with Google</span><span>Continue with Slack</span></div>
           </div>
           <div class="tile-t"><b>Sign-in</b><span>GitHub, Google and Slack providers for the auth extension.</span></div>
         </a>
-        <a class="tile" href="extensions.html#annotations">
+        <a class="tile" href="ext-annotations.html">
           <div class="mock m-annot" aria-hidden="true">
             <div class="turnline"><span class="av">MK</span><p>Can I return shoes I wore once?</p></div>
             <div class="lbls"><span class="l1">intent: returns</span><span class="l2">sentiment: neutral</span><span class="l3">resolved</span></div>
@@ -586,7 +586,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
           </div>
           <div class="tile-t"><b>Annotations</b><span>Every turn labelled with your closed set of labels, as it's written.</span></div>
         </a>
-        <a class="tile" href="extensions.html#simulations">
+        <a class="tile" href="ext-simulations.html">
           <div class="mock m-sim" aria-hidden="true">
             <div class="sim-h"><span></span><span>refund</span><span>track</span><span>address</span><span>angry</span></div>
             <div class="sim-r"><span>new customer</span><i class="p"></i><i class="p"></i><i class="p"></i><i class="f"></i></div>
@@ -597,19 +597,19 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
           </div>
           <div class="tile-t"><b>Simulations</b><span>Simulated users with personas work through scenarios against a test target.</span></div>
         </a>
-        <a class="tile" href="extensions.html#shares">
+        <a class="tile" href="ext-shares.html">
           <div class="mock m-share" aria-hidden="true">
             <div class="sh-card">
-              <b>Share “Order #4182”</b>
-              <label class="r"><i></i>Only people I add</label>
-              <label class="r"><i></i>Everyone at Acme</label>
-              <label class="r on"><i></i>Anyone with the link</label>
-              <div class="sh-link"><span>acme.dev/s/9xk2…</span><em>Copy</em></div>
+              <b>Share conversation</b>
+              <div class="sh-add"><span>Add people by email…</span><em>Share</em></div>
+              <div class="sh-org"><span>Anyone in your organization with the link</span><em>Create link</em></div>
+              <div class="sh-who me"><i>MN</i><span>Maya Nowak (you)</span><small>Owner</small></div>
+              <div class="sh-who"><i>LP</i><span>Lena Park</span><small>View only</small></div>
             </div>
           </div>
-          <div class="tile-t"><b>Shares</b><span>Share a conversation with people, the organisation or a link.</span></div>
+          <div class="tile-t"><b>Shares</b><span>Share a conversation with named people or the whole organisation.</span></div>
         </a>
-        <a class="tile t-wide" href="extensions.html#planner">
+        <a class="tile t-wide" href="ext-breakdown.html">
           <div class="mock m-plan" aria-hidden="true">
             <svg class="plan-wires" viewBox="0 0 600 200" preserveAspectRatio="none"><path d="M150 60 C 220 60, 220 40, 290 40"/><path d="M150 60 C 220 60, 220 140, 290 140"/><path d="M430 40 C 480 40, 480 95, 520 95"/><path d="M430 140 C 480 140, 480 95, 520 95"/></svg>
             <div class="pn n1"><small>goal</small><b>Launch returns portal</b></div>
@@ -617,9 +617,9 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
             <div class="pn n3"><small>workstream · chat</small><b>Courier integration</b><i class="prog" style="--v:35%"></i></div>
             <div class="pn n4"><small>milestone</small><b>Pilot</b></div>
           </div>
-          <div class="tile-t"><b>Planner</b><span>Plans with a conversation per workstream, on an editable canvas.</span></div>
+          <div class="tile-t"><b>Breakdown</b><span>A larger job split into sections on a canvas, each with a conversation of its own.</span></div>
         </a>
-        <a class="tile" href="extensions.html#skills">
+        <a class="tile" href="ext-skills.html">
           <div class="mock m-skills" aria-hidden="true">
             <div class="lab"><span class="pet-lab" data-loop="lab"></span><span class="beaker-s"><span data-prop="beaker"></span><span class="bubbles"><i></i><i></i><i></i></span></span></div>
             <ul class="files"><li>refund-policy.md</li><li>escalation.md</li><li>tone-of-voice.md</li></ul>
@@ -640,7 +640,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
       <div class="focus-grid">
         <a class="focus" href="agents.html"><span class="kicker">guide · agents</span><h3>Set up an agent</h3><p>Register an agent function for your SDK, read the user's identity, attach tools and run it with <code>ragbits up</code>.</p><span class="go">Setting up an agent →</span></a>
         <a class="focus" href="channels.html"><span class="kicker">guide · channels</span><h3>Reach people where they are</h3><p>Brand the web chat, embed it in your product as a widget or popup, or answer in Slack threads and DMs.</p><span class="go">Channels →</span></a>
-        <a class="focus" href="extensions.html"><span class="kicker">catalog · 21 extensions</span><h3>Add features as packages</h3><p>Memory, connections, feedback, files, search, shares, skills and more. Installed means available.</p><span class="go">Available extensions →</span></a>
+        <a class="focus" href="extensions.html"><span class="kicker">catalog · 22 extensions</span><h3>Add features as packages</h3><p>Memory, connections, feedback, files, search, shares, skills and more. Each one has a page with a use case.</p><span class="go">Extensions →</span></a>
         <a class="focus" href="evaluation.html"><span class="kicker">guide · evaluation</span><h3>Measure what happened</h3><p>Label turns as they're written, score recorded conversations with your own metrics, and run simulated users against a staging agent.</p><span class="go">Evaluation →</span></a>
         <a class="focus" href="tutorial-build-extension.html"><span class="kicker">tutorial · build</span><h3>Create your own extension</h3><p>A table, routes, a per-turn capability and erasure, written in the main file and then packaged for any app.</p><span class="go">Build an extension →</span></a>
         <a class="focus" href="skills.html"><span class="kicker">for coding agents</span><h3>Let your coding agent help</h3><p>Six skills for Claude Code, Codex and Pi that teach the API, the rules and the checklists.</p><span class="go">Agent skills →</span></a>
@@ -671,31 +671,31 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
       <div class="section-head">
         <span class="eyebrow">Extensions</span>
         <h2>What ships today</h2>
-        <p>Zero-config extensions turn on when installed. The rest stay inert until your app configures them with <code>app.configure([...])</code>.</p>
+        <p>Every feature beyond the core is a package, listed in one <code>app.configure([...])</code> call. Each has a page with a use case and its setup.</p>
       </div>
-      <div class="ext-legend"><span><i class="pill on">on</i> on when installed</span><span><i class="pill cfg">configure</i> needs <code>app.configure</code></span></div>
       <div class="ext-grid">
-        <a class="ext" href="extensions.html#auth" data-where="chat"><span class="ext-n">auth</span><span class="pill on">on</span><p>Sign-in, sessions and the identity chain.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#memory" data-where="chat"><span class="ext-n">memory</span><span class="pill cfg">configure</span><p>Encrypted long-term memory per user, with consent modes.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#connections" data-where="chat"><span class="ext-n">connections</span><span class="pill cfg">configure</span><p>Per-user and per-tenant credentials and the tools that use them.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#feedback" data-where="chat"><span class="ext-n">feedback</span><span class="pill on">on</span><p>Thumbs and reasons on messages, delivered to your sinks.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#files" data-where="chat"><span class="ext-n">files</span><span class="pill on">on</span><p>Files an agent generates, offered for download.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#search" data-where="chat"><span class="ext-n">search</span><span class="pill on">on</span><p>Search across your own conversations.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#shares" data-where="chat"><span class="ext-n">shares</span><span class="pill on">on</span><p>Share with people, the organisation or a link.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#skills" data-where="chat"><span class="ext-n">skills</span><span class="pill cfg">configure</span><p>Procedures as files the model opens by name.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#permissions" data-where="console"><span class="ext-n">permissions</span><span class="pill cfg">configure</span><p>Scopes, roles and grants.</p><span class="where">in the console</span></a>
-        <a class="ext" href="extensions.html#settings" data-where="chat"><span class="ext-n">settings</span><span class="pill cfg">configure</span><p>A per-user settings form that reaches the agent.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#onboarding" data-where="chat"><span class="ext-n">onboarding</span><span class="pill cfg">configure</span><p>A first-run tour and release notes.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#planner" data-where="chat"><span class="ext-n">planner</span><span class="pill on">on</span><p>Plans with workstream conversations on a canvas.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#bugreports" data-where="chat"><span class="ext-n">bugreports</span><span class="pill on">on</span><p>Bug reports with consented transcript excerpts.</p><span class="where">in the chat</span></a>
-        <a class="ext" href="extensions.html#otel" data-where="ops"><span class="ext-n">otel</span><span class="pill on">on</span><p>An OpenTelemetry span per turn.</p><span class="where">in your traces</span></a>
-        <a class="ext" href="extensions.html#vector_store" data-where="console"><span class="ext-n">vector_store</span><span class="pill cfg">configure</span><p>Vector indexes with a replaceable backend.</p><span class="where">in the console</span></a>
-        <a class="ext" href="extensions.html#workflows" data-where="console"><span class="ext-n">workflows</span><span class="pill cfg">configure</span><p>Operator-triggered jobs, run from the console.</p><span class="where">in the console</span></a>
-        <a class="ext" href="extensions.html#annotations" data-where="console"><span class="ext-n">annotations</span><span class="pill cfg">configure</span><p>Closed-label classification of every turn.</p><span class="where">in the console</span></a>
-        <a class="ext" href="extensions.html#analytics" data-where="console"><span class="ext-n">analytics</span><span class="pill on">on</span><p>The read model behind the console's charts.</p><span class="where">in the console</span></a>
-        <a class="ext" href="extensions.html#evaluations" data-where="console"><span class="ext-n">evaluations</span><span class="pill on">on</span><p>Score recorded conversations with your metrics.</p><span class="where">in the console</span></a>
-        <a class="ext" href="extensions.html#simulations" data-where="console"><span class="ext-n">simulations</span><span class="pill cfg">configure</span><p>Simulated users working through scenarios.</p><span class="where">in the console</span></a>
-        <a class="ext" href="extensions.html#pets" data-where="chat"><span class="ext-n">pets</span><span class="pill on">on</span><p>The pixel rabbit, and friends.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-auth.html" data-where="chat"><span class="ext-n">auth</span><p>Sign-in, sessions and the identity chain.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-memory.html" data-where="chat"><span class="ext-n">memory</span><p>Encrypted long-term memory per user, with consent modes.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-connections.html" data-where="chat"><span class="ext-n">connections</span><p>Per-user and per-tenant credentials and the tools that use them.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-feedback.html" data-where="chat"><span class="ext-n">feedback</span><p>Thumbs and reasons on messages, delivered to your sinks.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-files.html" data-where="chat"><span class="ext-n">files</span><p>Files an agent generates, offered for download.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-search.html" data-where="chat"><span class="ext-n">search</span><p>Search the conversations you can open.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-shares.html" data-where="chat"><span class="ext-n">shares</span><p>Share with named people or the whole organisation.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-skills.html" data-where="chat"><span class="ext-n">skills</span><p>Procedures as files the model opens by name.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-permissions.html" data-where="console"><span class="ext-n">permissions</span><p>Scopes, roles and grants.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-settings.html" data-where="chat"><span class="ext-n">settings</span><p>A per-user settings form that reaches the agent.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-onboarding.html" data-where="chat"><span class="ext-n">onboarding</span><p>A first-run tour and release notes.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-breakdown.html" data-where="chat"><span class="ext-n">breakdown</span><p>A larger job split into sections on a canvas.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-bugreports.html" data-where="chat"><span class="ext-n">bugreports</span><p>Bug reports with consented transcript excerpts.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-otel.html" data-where="ops"><span class="ext-n">otel</span><p>An OpenTelemetry span per turn.</p><span class="where">in your traces</span></a>
+        <a class="ext" href="ext-vector-store.html" data-where="console"><span class="ext-n">vector_store</span><p>Vector indexes with a replaceable backend.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-workflows.html" data-where="console"><span class="ext-n">workflows</span><p>Operator-triggered jobs, run from the console.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-annotations.html" data-where="console"><span class="ext-n">annotations</span><p>Closed-label classification of each conversation.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-analytics.html" data-where="console"><span class="ext-n">analytics</span><p>The read model behind the console's charts.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-evaluations.html" data-where="console"><span class="ext-n">evaluations</span><p>Score recorded conversations with your metrics.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-simulations.html" data-where="console"><span class="ext-n">simulations</span><p>Simulated users working through scenarios.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-pets.html" data-where="chat"><span class="ext-n">pets</span><p>The pixel rabbit, and friends.</p><span class="where">in the chat</span></a>
+        <a class="ext" href="ext-voice.html" data-where="chat"><span class="ext-n">voice</span><p>Speech in and out through a provider.</p><span class="where">in the desktop app</span></a>
       </div>
     </div>
   </section>

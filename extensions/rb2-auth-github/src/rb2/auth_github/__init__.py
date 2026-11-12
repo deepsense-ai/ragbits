@@ -4,8 +4,11 @@ Installing this distribution offers GitHub wherever ``GITHUB_CLIENT_ID``/``GITHU
 are set and the app states no provider list of its own; ``GITHUB_ORG`` admits that organization's
 members only. Register ``{BASE_URL}/api/auth/callback/github`` as the OAuth app's callback URL.
 
-GitHub mints no ID token, so this provider cannot sit behind the launcher's sign-in, which verifies
-one (ADR 0144): the launcher's login hook refuses it as an undeclared provider.
+GitHub mints no ID token, so behind the launcher it is a provider kind of its own (ADR 0276): the
+launcher's ``kind = "github"`` entry runs the redirect and reads identity from GitHub's API, and this
+provider takes the result through the login hook. The callback URL to register is then the
+launcher's, ``{public_url}/api/auth/callback/github``, and ``GITHUB_ORG`` here must be matched by
+``organization`` on that entry, which is where the membership is checked.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ import os
 from rb2.auth.config import base_url, declared_roles
 from rb2.ext.config import configured, load_env
 
-from .provider import GitHubIdentityError, GitHubSignInProvider, github_user_factory
+from .provider import ORGANIZATION_CLAIM, GitHubIdentityError, GitHubSignInProvider, github_user_factory
 
 
 def github_client_id() -> str | None:
@@ -49,6 +52,7 @@ def provider_from_env() -> GitHubSignInProvider | None:
 
 
 __all__ = [
+    "ORGANIZATION_CLAIM",
     "GitHubIdentityError",
     "GitHubSignInProvider",
     "github_client_id",

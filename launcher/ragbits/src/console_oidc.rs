@@ -321,6 +321,8 @@ pub struct ConsoleProvider {
     /// The *cell* is once-only; the keys inside it are not. Endpoints do not rotate and keys do, so
     /// `Jwks` owns its own TTL and refetch floor (ADR 0072).
     jwks: tokio::sync::OnceCell<Jwks>,
+    /// Where GitHub is, for a `kind = "github"` provider (ADR 0276). Fixed, not discovered.
+    github: crate::console_github::Endpoints,
 }
 
 /// Who the issuer says signed in.
@@ -384,9 +386,22 @@ impl ConsoleProvider {
                 .as_deref()
                 .map(expand_env)
                 .filter(|secret| !secret.is_empty()),
+            organization: config
+                .organization
+                .as_deref()
+                // Read literally, never through `${VAR}`: an unset variable expands to empty, and an
+                // empty organization would silently lift the restriction it was written to impose.
+                // Boot validation refuses anything that is not an organization login.
+                .map(|organization| organization.trim().to_lowercase())
+                .filter(|organization| !organization.is_empty()),
             ..config
         };
-        Self { config, endpoints: tokio::sync::OnceCell::new(), jwks: tokio::sync::OnceCell::new() }
+        Self {
+            config,
+            endpoints: tokio::sync::OnceCell::new(),
+            jwks: tokio::sync::OnceCell::new(),
+            github: crate::console_github::Endpoints::default(),
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -403,6 +418,21 @@ impl ConsoleProvider {
         self.config.kind == ConsoleProviderKind::Developer
     }
 
+    /// Sign in with GitHub (ADR 0276): a redirect like an issuer's, with fixed endpoints and
+    /// identity read from GitHub's API instead of an ID token.
+    pub fn is_github(&self) -> bool {
+        self.config.kind == ConsoleProviderKind::Github
+    }
+
+    /// What `describe` and the project's `RAGBITS_AUTH_PROVIDERS` call this provider's kind.
+    pub fn kind(&self) -> &'static str {
+        match self.config.kind {
+            ConsoleProviderKind::Oidc => "oidc",
+            ConsoleProviderKind::Developer => "developer",
+            ConsoleProviderKind::Github => "github",
+        }
+    }
+
     /// Whether this provider can actually sign anyone in. A declared-but-blank entry renders as a
     /// disabled button that says what is missing, rather than a button that fails on click.
     pub fn configured(&self) -> bool {
@@ -412,6 +442,16 @@ impl ConsoleProvider {
     pub fn missing(&self) -> Option<&'static str> {
         if self.is_developer() {
             None
+        } else if self.is_github() {
+            // No issuer to name, and GitHub's token endpoint takes no public client: without the
+            // secret the exchange cannot succeed, so say so on the button rather than after it.
+            if self.config.client_id.trim().is_empty() {
+                Some("client_id")
+            } else if self.config.client_secret.is_none() {
+                Some("client_secret")
+            } else {
+                None
+            }
         } else if self.config.issuer.trim().is_empty() {
             Some("issuer")
         } else if self.config.client_id.trim().is_empty() {
@@ -452,12 +492,45 @@ impl ConsoleProvider {
         port: u16,
         address: IpAddr,
     ) -> std::result::Result<Authorization, StartError> {
-        let endpoints = self.endpoints(client).await.map_err(StartError::Issuer)?;
         let state = random_token();
         let verifier = random_token();
         let nonce = random_token();
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(Sha256::digest(verifier.as_bytes()));
+        if self.is_github() {
+            // No discovery and no nonce (ADR 0276); the state, the verifier and the per-address
+            // cap are the same as an issuer's.
+            let scopes = crate::console_github::scopes(
+                self.config.scopes.as_deref(),
+                self.config.organization.as_deref(),
+            );
+            let url = crate::console_github::authorize_url(
+                &self.github,
+                &self.config.client_id,
+                &self.redirect_uri(public_url, port),
+                &scopes,
+                &state,
+                &challenge,
+            );
+            let mirrored = state.clone();
+            pending
+                .put(
+                    state,
+                    Pending {
+                        application: false,
+                        return_to: None,
+                        link_session: None,
+                        provider: self.config.name.clone(),
+                        verifier,
+                        nonce,
+                        started_at: Instant::now(),
+                        address,
+                    },
+                )
+                .map_err(StartError::Full)?;
+            return Ok(Authorization { url, state: mirrored });
+        }
+        let endpoints = self.endpoints(client).await.map_err(StartError::Issuer)?;
         let scopes = self.config.scopes.as_deref().unwrap_or("openid email profile");
         let url = format!(
             "{}{}response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&nonce={}\
@@ -540,6 +613,25 @@ impl ConsoleProvider {
         port: u16,
     ) -> std::result::Result<ExternalIdentity, CompleteError> {
         let verifier = &flow.verifier;
+        if self.is_github() {
+            // The one provider with no ID token to verify: identity comes from GitHub's API, in
+            // `console_github` and nowhere else (ADR 0276).
+            let github = crate::console_github::Client {
+                name: &self.config.name,
+                client_id: &self.config.client_id,
+                client_secret: self.config.client_secret.as_deref().unwrap_or_default(),
+                organization: self.config.organization.as_deref(),
+            };
+            return crate::console_github::complete(
+                client,
+                &self.github,
+                &github,
+                code,
+                verifier,
+                &self.redirect_uri(public_url, port),
+            )
+            .await;
+        }
         let endpoints = self.endpoints(client).await.map_err(CompleteError::Issuer)?;
         let redirect_uri = self.redirect_uri(public_url, port);
         let mut form = vec![
@@ -694,6 +786,9 @@ pub enum CompleteError {
     Issuer(anyhow::Error),
     /// The exchange worked and the identity it bought did not survive checking.
     Untrusted(anyhow::Error),
+    /// The person is who the provider says and this provider does not admit them: not an active
+    /// member of the organization a GitHub sign-in is restricted to (ADR 0276).
+    Refused(anyhow::Error),
 }
 
 impl CompleteError {
@@ -703,6 +798,9 @@ impl CompleteError {
         match self {
             CompleteError::Issuer(_) => "?signin=exchange_failed",
             CompleteError::Untrusted(_) => "?signin=untrusted_token",
+            // The words the console has for "you are known and not let in" already say what the
+            // person should do next, whoever it was that refused.
+            CompleteError::Refused(_) => "?signin=application_refused",
         }
     }
 }
@@ -710,7 +808,9 @@ impl CompleteError {
 impl std::fmt::Display for CompleteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CompleteError::Issuer(err) | CompleteError::Untrusted(err) => write!(f, "{err:#}"),
+            CompleteError::Issuer(err)
+            | CompleteError::Untrusted(err)
+            | CompleteError::Refused(err) => write!(f, "{err:#}"),
         }
     }
 }
@@ -832,7 +932,7 @@ impl ConsoleProviders {
                     "display_name": provider.display_name(),
                     "configured": provider.configured(),
                     "missing": provider.missing(),
-                    "kind": if provider.is_developer() { "developer" } else { "oidc" },
+                    "kind": provider.kind(),
                 })
             })
             .collect()
@@ -949,7 +1049,63 @@ mod tests {
             subject_claim: None,
             verified_email_domains: Vec::new(),
             forward_claims: Vec::new(),
+            organization: None,
         }
+    }
+
+    fn github(organization: Option<&str>) -> ConsoleProviderConfig {
+        ConsoleProviderConfig {
+            kind: ConsoleProviderKind::Github,
+            issuer: String::new(),
+            client_secret: Some("secret".into()),
+            organization: organization.map(str::to_owned),
+            ..config("github")
+        }
+    }
+
+    /// GitHub has no issuer to name, and its token endpoint takes no public client (ADR 0276).
+    #[test]
+    fn a_github_provider_needs_a_client_and_its_secret_and_no_issuer() {
+        let providers = ConsoleProviders::build(&[github(None)]).unwrap();
+        let described = providers.describe();
+        assert_eq!(described[0]["kind"], "github");
+        assert_eq!(described[0]["configured"], true);
+
+        let mut secretless = github(None);
+        secretless.client_secret = None;
+        assert_eq!(ConsoleProvider::new(secretless).missing(), Some("client_secret"));
+        let mut clientless = github(None);
+        clientless.client_id = String::new();
+        assert_eq!(ConsoleProvider::new(clientless).missing(), Some("client_id"));
+    }
+
+    /// No discovery round trip: the URL is built from GitHub's fixed endpoint, and the flow is held
+    /// in the same pending map, under the same state, as an issuer's.
+    #[tokio::test]
+    async fn a_github_sign_in_starts_at_githubs_own_endpoint_without_discovery() {
+        let provider = ConsoleProvider::new(github(Some(" Acme ")));
+        let pending = PendingLogins::default();
+
+        let authorization = provider
+            .start(issuer_client(), &pending, Some("https://ragbits.example.com"), 8000, addr(1))
+            .await
+            .unwrap();
+
+        assert!(
+            authorization
+                .url
+                .starts_with("https://github.com/login/oauth/authorize?client_id=client&"),
+            "{}",
+            authorization.url
+        );
+        let callback = urlencode("https://ragbits.example.com/api/auth/callback/github");
+        assert!(authorization.url.contains(&format!("&redirect_uri={callback}&")));
+        // The organization is trimmed and lower-cased once, at construction, and asks for read:org.
+        assert_eq!(provider.config.organization.as_deref(), Some("acme"));
+        assert!(authorization.url.contains("&scope=read%3Auser%20user%3Aemail%20read%3Aorg&"));
+        assert!(!authorization.url.contains("nonce="));
+        let flow = pending.take(&authorization.state).expect("the flow is pending under its state");
+        assert_eq!(flow.provider, "github");
     }
 
     #[test]

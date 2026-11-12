@@ -1,13 +1,16 @@
 # rb2-analytics
 
 Project analytics as a serve extension: six flat fact tables over records core already writes,
-one HTTP route, and a drag-and-drop pivot dashboard the launcher serves. **Per project** — a scan covers
-a project's whole database, every agent it registers included.
+launcher-only routes that serve them (`GET /api/analytics/facts`, the `GET /api/analytics/pulse`
+rollup, `POST /api/analytics/query` and the dataset routes below), and a drag-and-drop pivot
+dashboard the launcher serves. **Per project** — a scan covers a project's whole database, every
+agent it registers included.
 
-The distribution ships two independently configurable extension factories: `analytics` for
-reads and `annotations` for optional write-time classification. Annotation imports remain
-`rb2.annotations`; see [the contract](../rb2-annotations/README.md). With no dimensions configured the
-annotation hooks are inert.
+The distribution ships one extension, `analytics`. Write-time annotation is a distribution of its
+own, [`rb2-annotations`](../rb2-annotations/README.md)
+([ADR 0260](../../docs/adr/0260-five-integration-kinds.md)); this one still depends on it for one
+release so that installing `rb2-analytics` keeps it. The `annotations(...)` factory is
+`rb2.annotations.serve.annotations`, and nothing here exports it.
 
 ```bash
 python -m rb2.analytics --db /tmp/analytics.redb seed --conversations 400 --days 45
@@ -69,8 +72,12 @@ repeated per row: filter and group by them, never sum them.
 
 ## Shared calculation
 
-The Python storage reader and launcher aggregate reader use `ragbits-analytics-core`, shipped through
-the existing `rb2-db` wheel. Neither reader prices a call: spend is the `cost_usd` the store
+Both readers use `ragbits-analytics-core`, shipped through the existing `rb2-db` wheel
+(`rb2.db.analytics`): this extension's scan in the project's own process, and the project host's
+console reads (`rb2.host.console_reads`), which is what the console is answered from
+([ADR 0127](../../docs.old/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)).
+The launcher keeps no aggregate copy of its own any more; it takes only the shared row limits from
+the crate. Neither reader prices a call: spend is the `cost_usd` the store
 stamped on each `llm_calls` row when it was written, from the registry (seed plus the application's
 `register_pricing`) in force at that instant, so the two readers sum the same figure by construction.
 See [ADR 0077](../../docs.old/adr/0077-analytics-calculations-are-shared-rust.md) and
@@ -83,7 +90,7 @@ index, because the labels are opaque bytes inside a value field. [ADR 0014](../.
 patterns pay for their own index tables, and none exists yet.
 
 So the scan merge-reads the keyspaces in bounded chunks. A 10-second deadline and client
-disconnect are checked between chunks and rows; `limit` (default 10 000) caps total rows retained
+disconnect are checked between chunks and rows; `limit` (default 10 000, at most 100 000) caps total rows retained
 across the six response tables. Only whole conversations are retained, so their detail remains
 complete, while the streaming summary continues over the project. A stopped scan reports its reason
 and `summary.complete: false`; a capped payload reports `truncated: true` in the panel header.
@@ -107,8 +114,9 @@ dashboard, not from inside a conversation — so it is not a chat plugin. It als
 and a page of its own, which the launcher's hand-written admin HTML has no build step for.
 
 It reads its data through the launcher's own route (`/api/agents/<name>/analytics/facts`), which
-authenticates the operator and signs the call onward, and discovers what it can chart from the
-launcher's registry: a project announcing `features.analytics.panel` gets the dashboard. Install
+authenticates the operator and asks the project's host under the launcher's signature
+(`/api/host/analytics/facts`, ADR 0127) — it does not relay to this extension's `/api/analytics/*`
+routes — and discovers what it can chart from the launcher's registry: a project announcing `features.analytics.panel` gets the dashboard. Install
 this extension in a project and its launcher shows it — no configuration.
 
 **The unit is a project, not an agent.** This repo overloads the word, and the two levels behave
@@ -128,23 +136,25 @@ mise run analytics:dashboard    # seed, build, serve, and print the URL
 ```
 
 The default twelve panels — spend by purpose and sub-agent failure rate and latency among them — are only a starting point. GridStack makes them movable and resizable; a
-panel can be removed, and `add panel` creates a fresh Perspective datagrid from any fact table.
-`save as default` stores the list, geometry and viewer configs for the project in browser `localStorage`;
-`reset` returns to the shipped layout. None of this adds a backend write path.
+panel can be removed, and `Add panel` creates a fresh Perspective datagrid from any fact table or
+dataset the load brought. The **Layout** menu stores the list, geometry and viewer configs on the
+launcher ([ADR 0035](../../docs.old/adr/0035-analytics-dashboard-layouts-are-launcher-state.md)):
+`save as mine` keeps one layout per operator, `save for the project` publishes the starting point
+for every operator without one of their own, and `reset mine` / `reset the project's` delete them,
+falling back to the project's layout and then the shipped one. The writes go to the launcher's
+`/api/analytics/layouts/...` routes and need its `admin:analytics:layouts:write` permission. None
+of this adds a write path to the project or to this extension.
 
-**Important:** `save as default` affects only the current browser. It does not publish a shared
-dashboard for other users; that would require backend persistence and authorization.
+A layout an earlier console saved in browser `localStorage` is still read, as a legacy copy, and is
+removed when a personal layout is saved. Layout authorization does not replace the separate
+cross-tenant analytics access boundary in
+[ADR 0022](../../docs.old/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md).
 
-For a future shared default, keep one versioned layout JSON document behind authenticated
-`GET`/`PUT` launcher endpoints, with writes restricted to an operator. The Rust launcher is the
-natural HTTP seam, and `/api/*` is already behind its admin auth. Embedded redb on a persistent
-volume is sufficient for one launcher instance; multiple GCP replicas need shared storage such as
-Cloud SQL or Firestore. Layout authorization does not replace the separate cross-tenant analytics
-access boundary in [ADR 0022](../../docs.old/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md).
-
-The demo seeds rows for the registered `classifier` agent. A custom scratch setup can repeat
-`--agent NAME` to seed every agent name the target project registers; names outside that registry are
-intentionally filtered from the project's analytics response.
+The demo seeds rows under the agent name `classifier` (`ANALYTICS_SEED_AGENT` changes it), while
+the project it then serves, `examples/trip_concierge`, registers `trip_concierge`. A custom scratch
+setup can repeat `--agent NAME` to seed every agent name the target project registers; names outside
+that registry are intentionally filtered from this extension's own `/api/analytics/facts` and
+`/api/analytics/pulse` responses.
 
 After changing the response contract, restart the launcher and its supervised projects as well as
 rebuilding the frontend. Running Python processes keep the extension version they imported at boot;
@@ -153,11 +163,9 @@ Perspective.
 
 Notes for whoever touches the frontend next:
 
-- **Pinned to `@finos/perspective` 3.8.0**, which is deprecated. Perspective moved scope and continues
-  as `@perspective-dev/*` at 5.x under the same maintainers, and this app was built on 5.1.0 first — but
-  on that line the **chart plugins do not render**: a chart's WebGL canvases stay at their default
-  300×150 and never resize, and `viewer.resize()` never resolves. 3.8.0 draws the same charts through
-  SVG. The upgrade is blocked on that regression, not on us.
+- **Built on `@perspective-dev/*` at `^5.5.1`** (`client`, `server`, `viewer`, `viewer-charts` and
+  `viewer-datagrid` in `launcher/console/package.json`). The earlier pin to the deprecated
+  `@finos/perspective` 3.8.0 is gone.
 - **`perspective-workspace` is not used.** Its dock of linked panels with a global-filter sidebar is the
   obvious fit and was tried; at its only published version against a 5.1.0 engine the layout built and
   tables bound, but panels never painted and `flush()`/`resize()` never resolved. GridStack manages
@@ -174,7 +182,8 @@ Notes for whoever touches the frontend next:
 An application adds its own tables with `app.use(analytics(datasets=[...]))`: typed descriptors
 plus in-process providers, served through two launcher-signed operations
 (`GET /api/analytics/datasets`, `POST /api/analytics/datasets/{id}/query`) and rendered by the same
-console page. `native=False` serves only the datasets. See
+console page; `layout_import=` adds a third, `GET /api/analytics/datasets/imports`. `native=False`
+serves only the datasets. See
 [Application analytics datasets](../../docs.old/how-to/analytics/show_your_own_datasets.md) and
 [`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).
 

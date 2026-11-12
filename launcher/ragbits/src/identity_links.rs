@@ -69,7 +69,9 @@ pub async fn mine(State(state): State<AppState>, headers: HeaderMap) -> Response
                 .console_providers
                 .describe()
                 .into_iter()
-                .filter(|p| p["kind"] == "oidc" && p["configured"] == true)
+                // Every redirect provider links: an issuer, or GitHub (ADR 0276). The developer
+                // sign-in describes a person rather than verifying one, so it never does.
+                .filter(|p| p["kind"] != "developer" && p["configured"] == true)
                 .collect();
             let mut response =
                 Json(serde_json::json!({"identities": identities, "providers": providers}))

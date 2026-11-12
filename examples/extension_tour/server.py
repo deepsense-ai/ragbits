@@ -1,7 +1,7 @@
 """Acme Helpdesk — the extension tour: one support agent with every shipped extension switched on.
 
-The website's *Extension use cases* page walks through this file one extension at a time, and its
-screenshots are taken from it. The model is scripted (``scripted_model.py``), so the tour runs with
+The website's extension pages each turn one extension on in this file, and their screenshots are
+taken from it. The model is scripted (``scripted_model.py``), so the tour runs with
 no API key and answers the same way every time; set ``PYDANTIC_AI_MODEL`` to use a real one.
 
 Run it behind the launcher, which owns sign-in and serves the console:

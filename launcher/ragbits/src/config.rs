@@ -181,6 +181,9 @@ pub enum ConsoleProviderKind {
     /// The developer sign-in (ADR 0167): no issuer, the person is whoever the sign-in page says.
     /// Refused at boot unless the launcher is bound to and served on loopback.
     Developer,
+    /// Sign in with GitHub (ADR 0276): OAuth 2.0 with no ID token, so identity is read from
+    /// GitHub's API with the access token the exchange bought. Takes a client and no issuer.
+    Github,
 }
 
 /// One OIDC issuer the console can sign in against. Only `name` and `issuer` shape the flow; the
@@ -189,7 +192,8 @@ pub enum ConsoleProviderKind {
 pub struct ConsoleProviderConfig {
     /// One path-safe word; it is the `{provider}` in `/api/auth/login/{provider}`.
     pub name: String,
-    /// `oidc` (the default) or `developer` (ADR 0167), which takes no issuer or client.
+    /// `oidc` (the default), `developer` (ADR 0167), which takes no issuer or client, or `github`
+    /// (ADR 0276), which takes a client and no issuer.
     #[serde(default, skip_serializing_if = "is_oidc")]
     pub kind: ConsoleProviderKind,
     /// What the button says. Defaults to `name`.
@@ -244,6 +248,11 @@ pub struct ConsoleProviderConfig {
     /// named claims, and never into a launcher session.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forward_claims: Vec<String>,
+    /// `kind = "github"` only (ADR 0276): the one GitHub organization whose active members this
+    /// provider admits. The launcher then asks for `read:org`, checks the membership itself and
+    /// forwards the organization to the application's hook as the `organization` claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
 }
 
 fn is_oidc(kind: &ConsoleProviderKind) -> bool {
@@ -286,6 +295,52 @@ pub fn refuse_remote_developer_sign_in(server: &ServerConfig) -> Result<()> {
                 "console sign-in provider {name:?} is a developer sign-in and takes no issuer, \
                  client_id, client_secret, scopes or audience"
             );
+        }
+    }
+    Ok(())
+}
+
+/// A GitHub sign-in (ADR 0276) has fixed endpoints and no ID token, so every setting that shapes
+/// discovery or token verification is meaningless on it. Refused at boot rather than ignored, so
+/// an operator who set `audience` or `subject_claim` learns it does nothing here. `organization`
+/// is the reverse: it means something on a GitHub entry only.
+pub fn refuse_misplaced_github_settings(server: &ServerConfig) -> Result<()> {
+    let Some(auth) = &server.console_auth else {
+        return Ok(());
+    };
+    for provider in &auth.providers {
+        let name = provider.name.trim();
+        if provider.kind != ConsoleProviderKind::Github {
+            if provider.organization.is_some() {
+                bail!(
+                    "console sign-in provider {name:?} sets organization, which only a \
+                     kind = \"github\" provider takes"
+                );
+            }
+            continue;
+        }
+        if !provider.issuer.trim().is_empty()
+            || provider.audience.is_some()
+            || provider.subject_claim.is_some()
+            || provider.clock_skew_secs.is_some()
+            || provider.jwks_cache_secs.is_some()
+            || provider.jwks_min_refetch_secs.is_some()
+            || !provider.verified_email_domains.is_empty()
+            || !provider.forward_claims.is_empty()
+        {
+            bail!(
+                "console sign-in provider {name:?} is a GitHub sign-in, which has no ID token: it \
+                 takes no issuer, audience, subject_claim, clock_skew_secs, jwks_cache_secs, \
+                 jwks_min_refetch_secs, verified_email_domains or forward_claims"
+            );
+        }
+        if let Some(organization) = provider.organization.as_deref() {
+            if !crate::console_github::organization_login_ok(organization.trim()) {
+                bail!(
+                    "console sign-in provider {name:?}: {organization:?} is not a GitHub \
+                     organization login"
+                );
+            }
         }
     }
     Ok(())
@@ -1428,6 +1483,7 @@ fn load_at(path: &Path) -> Result<Config> {
         auth.validate()?;
     }
     refuse_remote_developer_sign_in(&config.server)?;
+    refuse_misplaced_github_settings(&config.server)?;
     if !config.server.bind.is_loopback() {
         if config.server.admin_auth.is_none() {
             bail!("a non-loopback server.bind requires server.admin_auth");
@@ -1879,6 +1935,33 @@ mod tests {
         ] {
             let refused = refuse_remote_developer_sign_in(&server(server_line, provider_line));
             assert!(refused.is_err(), "{server_line} {provider_line}");
+        }
+    }
+
+    #[test]
+    fn a_github_sign_in_takes_a_client_and_an_organization_and_nothing_of_an_issuers() {
+        let server = |provider: &str| -> ServerConfig {
+            toml::from_str(&format!(
+                "[[console_auth.providers]]\nname = 'github'\nclient_id = 'id'\n{provider}"
+            ))
+            .unwrap()
+        };
+        refuse_misplaced_github_settings(&server("kind = 'github'")).unwrap();
+        refuse_misplaced_github_settings(&server("kind = 'github'\norganization = 'Acme-Corp'"))
+            .unwrap();
+        for provider in [
+            "kind = 'github'\nissuer = 'https://github.com'",
+            "kind = 'github'\naudience = 'api'",
+            "kind = 'github'\nsubject_claim = 'oid'",
+            "kind = 'github'\nforward_claims = ['login']",
+            "kind = 'github'\nverified_email_domains = ['acme.example']",
+            "kind = 'github'\norganization = 'acme/teams'",
+            // Not expanded from the environment: unset, it would lift the restriction silently.
+            "kind = 'github'\norganization = '${GITHUB_ORG}'",
+            // An organization on an OIDC issuer would be a restriction nothing enforces.
+            "issuer = 'https://accounts.google.com'\norganization = 'acme'",
+        ] {
+            assert!(refuse_misplaced_github_settings(&server(provider)).is_err(), "{provider}");
         }
     }
 

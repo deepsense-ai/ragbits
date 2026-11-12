@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>permissions · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>permissions</h1>
+  <p class="lede">Named scopes your routes and tools check, held through roles or granted and denied per person, and edited by an operator in the console.</p>
+  <div class="meta"><span>Package <code>rb2-permissions</code></span><span>Shows up in the console and the workspace menu</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Only team leads export reports.</b> Any agent may chat, but exporting the weekly report is something the team lead grants.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. A scope is a named permission your code checks: an id such as <code>reports:export</code> and a description. With permissions configured, the app declares that scope, the <code>team-lead</code> role holds it by default, and an operator changes who holds what from the console, with no deploy.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-permissions</code></pre>
+<p>Permissions works as soon as it is installed, but with nothing declared its scope catalog (every scope a tenant may hold) contains only <code>permissions:admin</code>, held by the <code>admin</code> role. List it in <code>app.configure([...])</code> to declare the scopes your code checks and the roles that hold them by default:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.permissions import permissions
+
+app.configure(
+    [
+        permissions(
+            scopes=[("reports:export", "Export support reports"), *conns.scopes()],
+            roles={"team-lead": ["reports:export"]},
+        )
+    ]
+)</code></pre>
+<p><code>conns.scopes()</code> adds one scope for every connection declared with <code>restricted=True</code>, named <code>connections:&lt;id&gt;</code>, so that a role can hold it. Acme's order connection is not restricted, so here the call adds none; see <a href="ext-connections.html">connections</a>.</p>
+<p>Declaring a scope enforces nothing by itself. Check it where the work happens. In a tool or the agent function, the person's scopes are on the user context:</p>
+<pre data-lang="python" data-file="server.py"><code>@agent.tool_plain
+async def export_report(title: str) -&gt; str:
+    """Build this week's support summary as a CSV the user can download."""
+    if "reports:export" not in rb2.current_context().scopes:
+        return "Exporting reports needs the reports:export scope. Ask your team lead."
+    ...</code></pre>
+<p>A route of your own takes one dependency. It answers 403, naming the scope, when the caller does not hold it:</p>
+<pre data-lang="python" data-file="server.py"><code>from fastapi import APIRouter, Depends
+from rb2.permissions import require_scope
+
+router = APIRouter()
+
+
+@router.get("/api/reports", dependencies=[Depends(require_scope("reports:export"))])
+async def reports(): ...</code></pre>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot"><a href="assets/tour/permissions-console.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/permissions-console.webp" width="1600" height="950" loading="lazy" alt="The console's Roles and permissions page, showing the project's roles and the scopes each one grants."></a><figcaption>Console → <i>Roles &amp; permissions</i>: the project roles map onto the scopes the app declared.</figcaption></figure>
+<ul>
+<li><b>Console, Roles &amp; permissions:</b> what each project role confers, from the scopes the app declared. An operator edits a role's scopes here.</li>
+<li><b>Console, Users:</b> one person's direct grants and denies, on their row.</li>
+<li><b>Workspace menu:</b> an <i>Admin console</i> entry in the chat, shown to people who hold <code>permissions:admin</code> when the app publishes the console's address.</li>
+<li><b>Developer sign-in:</b> the page offers the catalog's roles and scopes to tick, so you can sign in as a team lead. See <a href="ext-auth.html">auth</a>.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>scopes</code></td><td><code>()</code></td><td>The scopes your code checks: <code>(id, description)</code> pairs, bare ids or <code>Scope</code> objects. <code>permissions:admin</code> is always added.</td></tr>
+<tr><td><code>roles</code></td><td><code>None</code></td><td>The default role mappings: a role and the scopes it confers. <code>admin</code> holds <code>permissions:admin</code> unless you map it yourself.</td></tr>
+<tr><td><code>role_names</code></td><td><code>()</code></td><td>Further roles the console should offer before anything maps them.</td></tr>
+<tr><td><code>tenants</code></td><td><code>()</code></td><td>The tenants the console administers, the default first. Empty means the deployment's default tenant.</td></tr>
+<tr><td><code>workspace_entry</code></td><td><code>True</code></td><td><code>False</code> removes the <i>Admin console</i> entry, for an app that offers its own way there.</td></tr>
+</tbody></table></div>
+<p>The extension reads no environment variables of its own. A scope id is lower-case, optionally qualified with colons, and at most 64 characters. A malformed id, a scope declared twice or a role mapped to an undeclared scope fails at startup.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>The rule.</b> A person's effective scopes are the scopes of their roles, plus their direct grants, minus their direct denies, within the catalog. A deny wins.</li>
+<li><b>Storage.</b> Kept per tenant in the app's own database: custom scopes added by an administrator, saved role mappings, each person's grants and denies, and the roles recorded for each account. Declared scopes live in code and cannot be deleted through the routes. A saved role mapping replaces the declared default for that role; clearing it restores the default.</li>
+<li><b>Before the turn.</b> A hook reads the caller's effective scopes and publishes them to the turn, where they reach your code as <code>user_context.scopes</code>. If the read fails, or the extension is not in the agent's roster, the turn sees no scopes, so a check withholds.</li>
+<li><b>Never cached.</b> Scopes are evaluated against the store on every request and every turn. A change saved in the console is in force from the next request.</li>
+<li><b>Routes.</b> <code>GET /api/permissions/me</code> tells any signed-in caller their own scopes and roles. The rest of <code>/api/permissions</code> administers scopes, role mappings and per-person grants, and needs <code>permissions:admin</code>; a write that would take that scope from the caller is refused. <code>/api/console/permissions</code> answers the launcher only and is what the console uses.</li>
+<li><b>Tools from other extensions.</b> A capability filters its tools with <code>permitted_tools(scopes_of(ctx), tools, {"hubspot__*": "tools:hubspot"})</code>. A restricted connection or skill checks a scope derived from its own id, and where no extension decides scopes nobody holds it.</li>
+<li><b>Erasure.</b> Erasing a tenant removes all of its permissions rows. Nothing is stored per conversation.</li>
+<li><b>No feature flag.</b> Permissions answers what a caller may reach, so <code>app.configure</code> refuses to put it behind a feature flag. Under <code>RAGBITS_AUTH_DISABLED=1</code> the synthetic developer account holds every scope in the catalog.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-auth.html">auth</a>: who the person is, and the roles an operator assigns them.</li>
+<li><a href="ext-connections.html">connections</a>: a restricted connection offers its tools only to people who hold its scope.</li>
+<li><a href="ext-skills.html">skills</a>: a restricted skill is gated the same way.</li>
+<li><a href="agents.html">Setting up an agent</a>: reading <code>user_context.scopes</code> in the agent function.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-permissions"><code>extensions/rb2-permissions</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

@@ -5,7 +5,8 @@ Configurable, operator-run workflows behind the launcher console — a serve ext
 The application supplies registrations (id, title, configuration and run-parameter schemas, an
 executor) and two storage adapters (saved configuration, run history). The feature serves the
 launcher-only `/api/console/workflows` contract the console's Workflows page reads: catalogue,
-configuration, enable/disable, manual runs, run status, cancellation and history.
+configuration, enable/disable, manual runs, run status, cancellation, history and the success
+time series.
 
 ```python
 from rb2.workflows import Workflow, workflows
@@ -26,6 +27,9 @@ app.use(
 )
 ```
 
-There is no entry point: installing the package turns nothing on. See
+The distribution declares a `rb2.extensions` entry point, but installed alone it is inert
+([ADR 0104](../../docs.old/adr/0104-an-in-scope-feature-is-inert-until-the-application-declares-it.md)):
+no routes and no lifespan, only `features.workflows` announced as `{"enabled": false}`, until the
+application hands over `workflows(...)`. See
 [Configurable workflows](../../docs.old/how-to/console/expose_workflows.md) and
 [`examples/workflow_ops`](../../examples/workflow_ops/README.md).

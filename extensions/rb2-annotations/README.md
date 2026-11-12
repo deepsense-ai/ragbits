@@ -1,8 +1,14 @@
 # Annotation contract
 
-The **write-time annotation contract** ships in `rb2-analytics` and remains importable as
-`rb2.annotations`. Its types and merge functions use only the standard library; the distribution
-also carries the analytics read API and optional LLM classification support.
+The **write-time annotation contract** ships in this distribution, `rb2-annotations`, and imports
+as `rb2.annotations` ([ADR 0260](../../docs/adr/0260-five-integration-kinds.md): one distribution
+ships one extension, so it left `rb2-analytics`, which only depends on it now). The contract
+module's types and merge functions import only the standard library. The same distribution also
+carries the serve extension that runs the contract inside ragbits (`rb2.annotations.serve`: the
+`annotations(...)` factory behind the `rb2.extensions` entry point, and the launcher-only
+`/api/annotations/preview` and `/api/annotations/status` routes) and, behind the `llm` extra, the
+LLM classifier for dimensions declared as data. The analytics read API is not here: it is
+`rb2-analytics`.
 
 Write-time annotations attach **content-free labels** to a conversation as its turn persists —
 topic, language, sensitivity, resolved/unresolved, … — under two contracts:
@@ -21,10 +27,13 @@ The contract module provides:
 - `merge_annotations` — the single definition of the stored-shape semantics (sticky `seen`, stamps).
 - `AnnotationStore` — the persistence **seam**: an injected `async` callable the host provides.
 
-**What lives in the host, not here:** where labels are stored (the `AnnotationStore` implementation),
-and how the classified text is assembled from the host's own history. In this repo the host is the
-`ragbits` serving layer (`AguiStore.astore_annotations` + `serve.events` transcript helpers); another
-host — e.g. internal-rag over an async SQLAlchemy stack — implements the same seam over its own store.
+**What lives in the host, not in the contract module:** where labels are stored (the
+`AnnotationStore` implementation), and how the classified text is assembled from the host's own
+history. In this repo the host is this distribution's own serve extension, `rb2.annotations.serve`:
+it stores through `AguiStore.store_annotations` / `astore_annotations` and assembles the text with
+`user_messages_from_log` / `user_messages_from_run_input` (all three from `rb2.ext.record`).
+Another host — e.g. internal-rag over an async SQLAlchemy stack — implements the same seam over its
+own store.
 
 **Who reads the labels back:** `rb2-analytics` aggregates them per conversation alongside spend
 ([ADR 0022](../../docs.old/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md)). It reads only what this package's `merge_annotations` already stores and adds nothing

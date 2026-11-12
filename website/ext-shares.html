@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>shares · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>shares</h1>
+  <p class="lede">Conversation sharing: the owner gives a colleague, or everyone in the organisation, access to one conversation, and the server decides on every request who may open it.</p>
+  <div class="meta"><span>Package <code>rb2-shares</code></span><span>Shows up in the chat</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Hand a conversation to a colleague.</b> Someone on Acme's support team has worked through a tricky refund with the helpdesk and wants the team lead to look at it. Copying and pasting the transcript loses the tool calls and files, and is out of date the moment the conversation continues.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With shares on, the owner presses <i>Share</i> and types the team lead's email. The conversation then appears in the team lead's own list, to read, with new replies arriving as they are added. Without the extension a conversation is reachable by its owner and nobody else.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-shares</code></pre>
+<p>Sharing is on as soon as the package is installed, with the defaults in the table below. It needs real sign-in: a share names a person, so the app must have an identity extension such as <a href="ext-auth.html">auth</a> that knows who is calling and can look a colleague up by email. Without one, every share route answers 503 and the <i>Share</i> button is not shown.</p>
+<p>Acme lists it to state its choice in code. An organisation link is one link per conversation that every signed-in member of the owner's organisation can open. <code>org_links=True</code> is also the default.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.shares import shares
+
+app.configure(
+    [
+        shares(org_links=True),
+    ]
+)</code></pre>
+<p>Two optional functions connect sharing to systems outside the server. A user suggester answers "who could I mean" while the owner types. A share notifier is told after a share is stored, so you can post a message. Here <code>acme_directory</code> and <code>acme_slack</code> stand for your own clients.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.shares import ShareEvent, SuggestedUser, shares
+
+
+async def suggest_colleagues(principal, query: str, *, limit: int) -&gt; list[SuggestedUser]:
+    people = await acme_directory.search(query, tenant=principal.tenant_key, limit=limit)
+    return [SuggestedUser(email=person.email, name=person.name) for person in people]
+
+
+async def tell_on_slack(event: ShareEvent) -&gt; None:
+    sharer = event.owner_name or event.owner_email or "A colleague"
+    await acme_slack.dm(event.recipient_email, f"{sharer} shared a conversation with you.")
+
+
+shares(org_links=True, suggest_users=suggest_colleagues, notify=tell_on_slack)</code></pre>
+<p>The notifier is an outlet, not a gate: the share exists before it is called. A note the owner adds arrives as raw text in <code>event.note</code>, so escape it for wherever you post it.</p>
+<p>Recipients can read but not reply. To let an owner choose, per share, that a recipient may also continue the conversation, pass <code>allow_reply_grants=True</code>.</p>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot"><a href="assets/tour/shares-dialog.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/shares-dialog.webp" width="1600" height="950" loading="lazy" alt="The Share conversation dialog: an email field, an organisation link option and the list of people with access."></a><figcaption>Share with a person by email, or create the organisation link. The list below shows everyone who has access, the owner first.</figcaption></figure>
+<ul>
+<li><b>For the owner, in the chat header:</b> a <i>Share</i> button on a conversation they own. Once anyone has access it reads <i>Shared</i> and shows who. The conversation list's <i>Share</i> opens the same dialog.</li>
+<li><b>In the dialog:</b> add people by email, create or revoke the organisation link, and remove a person or cancel an invite that is still waiting. With a notifier configured, the owner chooses per invite whether it is announced and may add a note.</li>
+<li><b>For the recipient:</b> the conversation appears under <i>Shared with you</i> in their list, marked as new until first opened. A line above the transcript says who shared it and when, with <i>Remove from my list</i> to leave it.</li>
+<li><b>Nothing is emailed.</b> The server sends no message and hands out no invite token. The recipient finds the share in the app, unless your notifier tells them.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>org_links</code></td><td><code>True</code></td><td>Whether a conversation can carry an organisation link. Off, sharing with named people still works.</td></tr>
+<tr><td><code>allow_reply_grants</code></td><td><code>False</code></td><td>Whether an owner may give <code>write</code> (the recipient can continue the conversation) instead of <code>read</code>. Off, every non-owner is limited to reading and a <code>write</code> request is refused with 403.</td></tr>
+<tr><td><code>suggest_users</code></td><td>none</td><td>The user suggester: an async function given the caller's principal, the text typed and a <code>limit</code>, returning <code>SuggestedUser</code> rows. Without it the dialog offers a plain email field.</td></tr>
+<tr><td><code>notify</code></td><td>none</td><td>The share notifier: an async function given a <code>ShareEvent</code> after the share is stored. It runs off the request; if it raises, the error is logged and the share stands.</td></tr>
+<tr><td><code>recipient_domains</code></td><td>none</td><td>A tuple of email domains that people may be invited at. Any other address is refused. An empty tuple turns invitations by email off.</td></tr>
+<tr><td><code>recipient_note</code></td><td>none</td><td>One line shown in the dialog saying what a recipient will be able to see.</td></tr>
+</tbody></table></div>
+<p>Three environment variables set limits an operator may want to change:</p>
+<div class="table"><table>
+<thead><tr><th>Environment variable</th><th>Default</th><th>What it limits</th></tr></thead>
+<tbody>
+<tr><td><code>RAGBITS_PENDING_SHARE_TTL_DAYS</code></td><td>30</td><td>How long an invite waits for an address that has never signed in.</td></tr>
+<tr><td><code>RAGBITS_SHARE_ACTIONS_PER_HOUR</code></td><td>60</td><td>Invites and organisation links one person may create per hour. 0 removes the limit.</td></tr>
+<tr><td><code>RAGBITS_SHARE_LOOKUPS_PER_HOUR</code></td><td>600</td><td>Organisation links one person may open per hour. 0 removes the limit.</td></tr>
+</tbody></table></div>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Three ways in.</b> A conversation reaches someone who does not own it through a grant to that person, through the organisation link, or through a pending invite to an email that has no account yet. The link is itself the access for every member: nobody redeems it, and revoking it withdraws that access at once.</li>
+<li><b>Storage.</b> The extension's own <code>shares</code> tables. Grants are keyed by tenant, conversation and recipient, pending invites by tenant, conversation and email. An organisation link is keyed by its random token, with at most one live link per conversation.</li>
+<li><b>The access policy.</b> The server asks one access policy whether a caller may reach a conversation they do not own, and may load the images and files stored with it. Shares contributes it. The answer is the highest of ownership, a grant, the live organisation link and a pending invite to the caller's verified email, limited to <code>read</code> for everyone but the owner unless <code>allow_reply_grants</code> is on. It also decides who may continue a conversation, so a recipient with <code>read</code> cannot start a turn in it.</li>
+<li><b>Within one organisation.</b> Sharing never crosses tenants, the organisations people sign in under. Inviting someone who belongs to another organisation is refused.</li>
+<li><b>Pending invites.</b> An invite to an unknown address waits, by default 30 days. It becomes a grant the first time that person loads their conversation list or opens the conversation, signed in with that email verified.</li>
+<li><b>Routes.</b> Under <code>/api/conversations</code>: <code>invites</code>, <code>shares</code>, <code>pending-shares</code>, <code>share-links</code>, <code>share-suggestions</code> and <code>shared</code> (the recipient leaving). <code>GET /api/share-links/{token}</code> turns an organisation link into the conversation to open. Only the owner can manage access; a request from anyone else changes nothing.</li>
+<li><b>Erasure.</b> Erasing a conversation removes its grants, links and pending invites in the same transaction. Erasing a tenant removes all of them.</li>
+<li><b>Switching it off.</b> <code>RAGBITS_DISABLE_EXTENSIONS=shares</code> removes it at deploy, and conversations are owner-only again. Removing or uninstalling the extension leaves the stored shares dormant, not revoked: they apply again when it is back. Shares cannot be put behind a feature flag, because it contributes the access policy.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-auth.html">auth</a>: sign-in and the user directory that sharing needs.</li>
+<li><a href="ext-search.html">search</a>: finds conversations shared with a person along with their own.</li>
+<li><a href="ext-permissions.html">permissions</a>: scopes and roles for what a person may do in the app. A share's <code>read</code> or <code>write</code> is separate and covers one conversation.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: how the app lists what it runs and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-shares"><code>extensions/rb2-shares</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

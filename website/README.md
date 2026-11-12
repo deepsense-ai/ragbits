@@ -27,8 +27,8 @@ own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html
 | `tutorial-first-agent.html` | Tutorial: scaffold, run, brand and extend a first agent |
 | `agents.html` | Setting up an agent on every supported SDK |
 | `channels.html` | Web chat, embedding, Slack, writing a channel |
-| `extensions.html` | The catalog of shipped extensions and how to configure them |
-| `extension-tour.html` | Tutorial: every extension at work in one support agent, with real screenshots |
+| `extensions.html` | Extensions overview: the catalog, the example app, and how to configure them in one place |
+| `ext-<id>.html` | One page per shipped extension (22), all with the same six sections: use case, set it up, what people see, options, how it works, related |
 | `evaluation.html` | Annotations, evaluations and simulations |
 | `tutorial-build-extension.html` | Tutorial: build and package an extension |
 | `extension-reference.html` | Every extension part, hook and contract |
@@ -40,9 +40,18 @@ Preview it with `bin/serve_website.py`, which serves `website/` at `/` and the r
 mise run website            # then open http://localhost:8400/
 ```
 
-The extension-tour screenshots in `assets/tour/` are taken from
+The screenshots on the extension pages, in `assets/tour/`, are taken from
 [`examples/extension_tour`](../examples/extension_tour/README.md) by its `capture_screenshots.py`; rerun
 it when the chat UI or the console changes.
 
 Every snippet is checked against the code as it is. When an API a page shows changes, change the
 page (and the matching skill) in the same pull request.
+
+## Extension pages
+
+The sidebar's *Extensions* category, the catalog's order and each page's Previous / Next come from
+`EXT_GROUPS` in `assets/site.js`. To document a new extension, copy `ext-memory.html` to
+`ext-<id>.html` (an underscore in the id becomes a hyphen), keep the six `<h2>` sections with their
+ids (`use-case`, `set-it-up`, `what-people-see`, `options`, `how-it-works`, `related`), add the id to
+`EXT_GROUPS`, and add a card to the catalog in `extensions.html`. Whether an extension works as
+installed or needs configuring is said in a sentence under *Set it up*, not with a label.

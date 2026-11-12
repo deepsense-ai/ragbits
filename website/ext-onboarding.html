@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>onboarding · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>onboarding</h1>
+  <p class="lede">A guided tour of the chat for someone who has not taken it, and a <i>What's new</i> panel that shows the latest release note to someone coming back after a release.</p>
+  <div class="meta"><span>Package <code>rb2-onboarding</code></span><span>Shows up in the chat and the workspace menu</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>A tour on day one, release notes after.</b> New support staff at Acme get shown around the chat once. Everyone else hears about new features the first time they come back after a release.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With onboarding on, a person's first visit starts a short <b>tour</b>: a card that moves from control to control and says what each is for. After that the tour stays out of the way, and a new <b>release note</b> (one Markdown file you add per release) opens by itself the next time they visit.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-onboarding</code></pre>
+<p>Installing the package changes nothing. Both parts are off until the app declares them: the chat shows nothing and the routes answer 404. Turn on either or both by listing <code>onboarding(...)</code> in <code>app.configure([...])</code>.</p>
+<pre data-lang="python" data-file="server.py"><code>from pathlib import Path
+
+from rb2.onboarding import onboarding
+
+HERE = Path(__file__).resolve().parent
+
+app.configure([onboarding(tour=True, release_notes=HERE / "release_notes")])</code></pre>
+<p>The tour needs nothing more. For <i>What's new</i>, put one Markdown file per release in that directory, named <code>YYYY-MM-DD.md</code> or <code>YYYY-MM-DD-slug.md</code>. A <code>title:</code> line between two <code>---</code> lines at the top is optional.</p>
+<pre data-lang="markdown" data-file="release_notes/2026-11-01-memory-and-voice.md"><code>---
+title: Memory, voice and a breakdown canvas
+---
+
+- **Memory**: say *"remember that …"* and Acme Helpdesk keeps it for your next conversations. Review or delete anything under *Memory*.
+- **Voice**: in the Acme desktop app, hold the hotkey to ask out loud and hear the answer.
+- **Breakdowns**: type `/breakdown` to split a bigger job into sections on a canvas beside the chat.</code></pre>
+<p>The date in the file name is the release date, and the newest one that has arrived is the note shown. To publish a note, add a file: the directory is read on every request, so no restart is needed. A file dated in the future waits for its day.</p>
+<p>Every file is checked when the app starts. A missing directory, a file name that is not a date, an impossible date or a <code>---</code> block that never closes stops the app with a message naming each problem.</p>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot pair"><a href="assets/tour/onboarding-tour.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/onboarding-tour.webp" width="1600" height="950" loading="lazy" alt="The first step of the tour over the chat: Welcome, 1 of 11, with Skip and Next."></a><a href="assets/tour/onboarding-whats-new.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/onboarding-whats-new.webp" width="1600" height="950" loading="lazy" alt="The What's new panel showing the release note."></a><figcaption>The tour starts by itself for someone who has not finished it. <i>What's new</i> opens by itself for a reader returning after a release.</figcaption></figure>
+<ul>
+<li><b>Over the chat:</b> the tour. A welcome card, one stop for each control on screen (new chat, the conversation list, the message box, then the workspace entries), and a closing card. <i>Skip</i> or Esc ends it.</li>
+<li><b>In the workspace menu:</b> <i>Take a tour</i> replays the tour at any time. <i>What's new</i> opens the latest release note and carries a <i>New</i> badge until it has been read.</li>
+<li><b>In a side panel:</b> <i>What's new</i>, which opens over the chat with the note's title and its Markdown rendered.</li>
+<li><b>When the chat is embedded in another page:</b> nothing opens by itself. Both entries still work.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>tour</code></td><td><code>False</code></td><td><code>True</code> offers the tour: the <i>Take a tour</i> entry, and the automatic start for a person who has not finished it.</td></tr>
+<tr><td><code>release_notes</code></td><td><code>None</code></td><td>The directory of release notes, as a <code>str</code> or <code>Path</code>. Setting it turns on <i>What's new</i>.</td></tr>
+</tbody></table></div>
+<p>With neither set, the extension is installed but serves nothing. It reads no environment variables.</p>
+<p>A note's title is its <code>title:</code> line. Without one it is the slug with hyphens turned into spaces (<code>2026-11-01-memory-and-voice.md</code> reads "Memory and voice"), and without a slug it is "Release of 2026-11-01". A slug is lower-case letters and digits separated by single hyphens.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> One row per tenant and person in the app's own database: when they first finished the tour. This is the <b>onboarding milestone</b>. It is kept on the server so it follows the person across devices, and a second completion never moves it.</li>
+<li><b>Starting the tour.</b> The full-page chat asks the server whether the person has the milestone and starts the tour if not. Finishing the tour, <i>Skip</i> and Esc all set it, so the tour does not come back. A visitor with no user id is not offered it unprompted.</li>
+<li><b>Tour stops.</b> The stops are built when the tour starts, from the controls on screen at that moment. An entry whose extension is off (<i>Settings</i>, <i>Memory</i>, <i>Connections</i>, <i>Skills</i>) drops its stop, which is why the number of steps differs between apps.</li>
+<li><b>Which note is new.</b> The browser remembers the newest note it has seen, per application, in local storage and not on the server. A first visit records the current note as seen and shows nothing. A later visit that finds a newer note opens the panel, but never over a running tour.</li>
+<li><b>The turn.</b> Nothing. The extension has no hooks and gives the model no tools or context.</li>
+<li><b>Routes.</b> <code>GET /api/onboarding/tour</code> and <code>POST /api/onboarding/tour/completed</code> read and set the caller's milestone and answer 401 without a user id. <code>GET /api/onboarding/release-notes/latest</code> needs no sign-in, because the notes belong to the deployment, and answers 204 when no note has been released yet.</li>
+<li><b>A note that breaks later.</b> A file that became unreadable after startup is logged and skipped, and the newest good note is shown.</li>
+<li><b>Erasure.</b> Erasing a conversation removes nothing. Erasing a tenant removes its milestones.</li>
+<li><b>When it is off.</b> A part the app did not declare answers 404 on its routes and adds no entry to the workspace menu.</li>
+<li><b>What an operator can switch.</b> <code>RAGBITS_DISABLE_EXTENSIONS=onboarding</code> removes it at deploy. Wrap the entry in <code>behind_feature_flag(...)</code> to let an operator switch it from the console's Plugins page.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-settings.html">settings</a>: a per-person form in the workspace menu, and one of the tour's stops.</li>
+<li><a href="ext-memory.html">memory</a>: what the agent keeps about a person, also a stop on the tour.</li>
+<li><a href="ext-pets.html">pets</a>: companions people earn by using the chat.</li>
+<li><a href="extensions.html#run">Try them in one app</a>: run Acme Helpdesk and see the tour on first sign-in.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-onboarding"><code>extensions/rb2-onboarding</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

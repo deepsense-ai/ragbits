@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>settings · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>settings</h1>
+  <p class="lede">A settings form the app declares once: the chat renders it, each person's answers are stored on the server, and every turn receives them as <code>settings</code>.</p>
+  <div class="meta"><span>Package <code>rb2-settings</code></span><span>Shows up in the workspace menu</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Answer in my language, in my tone.</b> Acme's support staff in Kraków and Berlin want answers in their own language, and some want them short.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With settings on, each person opens <i>Settings</i> once, picks a tone and a language, and every conversation after that is answered that way, on any device. Nothing is inferred: the answers are exactly what the person chose in the form.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-settings</code></pre>
+<p>Installing the package changes nothing. Until the app declares a form there is no <i>Settings</i> entry, nothing is read per turn and nothing can be saved. It is on once the app lists <code>settings(form=...)</code> in <code>app.configure([...])</code>.</p>
+<p>Write the form as a pydantic model. Each field becomes one control; its <code>title</code> is the label and its default is what the form shows before the person saves anything.</p>
+<pre data-lang="python" data-file="server.py"><code>from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class Preferences(BaseModel):
+    """How this person likes their answers."""
+
+    tone: Literal["friendly", "concise", "formal"] = Field("friendly", title="Tone")
+    language: Literal["English", "Polski", "Deutsch"] = Field("English", title="Answer in")
+    cite_sources: bool = Field(True, title="Cite help-centre articles")</code></pre>
+<p>Hand the extension the model's JSON Schema. The example imports the factory as <code>settings_form</code>, which keeps the name <code>settings</code> for the agent function's argument.</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.settings import settings as settings_form
+
+app.configure([settings_form(form=Preferences.model_json_schema())])</code></pre>
+<p>Read the answers in the agent function. <code>settings</code> is a plain dict that holds only what the person saved, so a field they never saved is missing: read it with a default.</p>
+<pre data-lang="python" data-file="server.py"><code>@app.agent(name="helpdesk")
+async def helpdesk(user_input, agui_history, agent_history, user_context, settings: dict):
+    prompt = f"{user_input}\n\n(Answer in {settings.get('language', 'English')}, {settings.get('tone', 'friendly')} tone.)"
+    ...</code></pre>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot"><a href="assets/tour/settings-panel.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/settings-panel.webp" width="1600" height="950" loading="lazy" alt="The Settings dialog with Tone, Answer in, and a Cite help-centre articles checkbox."></a><figcaption>Workspace → <i>Settings</i>. The form is flat: one control per field, with <i>Cancel</i> and <i>Save</i>.</figcaption></figure>
+<ul>
+<li><b>In the workspace menu:</b> a <i>Settings</i> entry that opens the dialog. It is a workspace entry, not a conversation action, because the answers apply to every conversation.</li>
+<li><b>In the dialog:</b> the person's saved answers, or the form's defaults when they have saved none. A field the dialog cannot render is named in a line under the form.</li>
+<li><b>In the chat:</b> nothing of its own. The answers show only in how your agent replies.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>form</code></td><td>required</td><td>The settings form as a JSON Schema object, which is what <code>Model.model_json_schema()</code> returns. <code>None</code> leaves the extension installed but off.</td></tr>
+</tbody></table></div>
+<p>The form must be flat. These field types are rendered and validated:</p>
+<div class="table"><table>
+<thead><tr><th>Field type</th><th>Control</th><th>Limit</th></tr></thead>
+<tbody>
+<tr><td><code>bool</code></td><td>Checkbox</td><td>None.</td></tr>
+<tr><td><code>str</code></td><td>Text input</td><td>2,048 characters.</td></tr>
+<tr><td><code>Literal[...]</code> of strings, or a string <code>Enum</code></td><td>Select</td><td>The value must be one of the choices.</td></tr>
+<tr><td><code>int</code>, <code>float</code></td><td>Number input</td><td>A finite number between -10<sup>12</sup> and 10<sup>12</sup>.</td></tr>
+<tr><td><code>list[str]</code></td><td>A list of text inputs</td><td>128 items and 2,048 characters in total.</td></tr>
+</tbody></table></div>
+<p>Anything else (a nested model, a list of something other than strings) is left out of the form, named in the dialog as not shown, and logged as a warning at startup. The extension reads no environment variables.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> One row per tenant and person in the app's own database: the answers and when they were saved. They are not tied to a conversation, so the same answers apply to all of them. A caller with no user id is refused with 401.</li>
+<li><b>Before the turn.</b> A hook loads the person's stored answers and overlays any settings the client sent with that run, which win for that run only. Both are checked against the form field by field, and a value the form does not accept is dropped. The adapter then passes the result to the agent function as the <code>settings</code> argument.</li>
+<li><b>Not a context block.</b> The extension gives the model no tools and adds nothing to the prompt. The model sees a setting only if your function puts it there.</li>
+<li><b>Routes.</b> <code>GET /api/settings</code> returns the caller's answers, <code>PUT</code> replaces them and <code>PATCH</code> updates only the fields sent. A write with a field the form does not declare, or a value of the wrong type, is refused with 422. The row is keyed by who is asking, never by the payload.</li>
+<li><b>When the form changes.</b> Stored answers are checked again on every read. Remove a field from the model and only that answer is dropped; the rest of the person's answers stay.</li>
+<li><b>Erasure.</b> Erasing a conversation removes nothing, because the answers were never that conversation's content. Erasing a tenant removes every person's answers in it.</li>
+<li><b>When it is off.</b> With no form declared, the hook does nothing, <code>features.settings</code> is empty so the dialog never mounts, and writes answer 404. <code>settings</code> then holds only what the client sent with the run, unchecked.</li>
+<li><b>What an operator can switch.</b> <code>RAGBITS_DISABLE_EXTENSIONS=settings</code> removes it at deploy. Wrap the entry in <code>behind_feature_flag(...)</code> to let an operator switch it from the console's Plugins page.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-memory.html">memory</a>: facts the agent keeps about a person from what they say, rather than answers they pick in a form.</li>
+<li><a href="ext-onboarding.html">onboarding</a>: a tour that points new people at the <i>Settings</i> entry.</li>
+<li><a href="ext-auth.html">auth</a>: sign-in, which gives each person the user id their answers are stored under.</li>
+<li><a href="agents.html">Agents</a>: the agent function and the arguments it receives.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-settings"><code>extensions/rb2-settings</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

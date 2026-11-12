@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>files · ragbits v2 extensions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Extension</div>
+  <h1>files</h1>
+  <p class="lede">Generated files: what a tool produces during a turn is stored for the person who asked, offered as a download in the chat, and kept with the conversation.</p>
+  <div class="meta"><span>Package <code>rb2-files</code></span><span>Shows up in the chat</span></div>
+</header>
+
+<h2 id="use-case">Use case</h2>
+<p class="uc"><b>Hand over the weekly report.</b> The team lead asks for this week's numbers as a spreadsheet, and wants to find it again next week.</p>
+<p>Acme Helpdesk is the support agent every extension page uses as its example. With files on, the tool that builds the report registers it as a generated file: a file the agent produced for one person. A download card appears under the reply, and the conversation's Files list still has it next week.</p>
+
+<h2 id="set-it-up">Set it up</h2>
+<pre data-lang="bash"><code>uv add rb2-files</code></pre>
+<p>Files works as soon as it is installed: the bytes go in the app's database, nothing expires and there are no page previews. List it in <code>app.configure</code> only to change those defaults. Acme deletes files after 30 days:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.files import files
+
+app.configure([files(retention_days=30)])</code></pre>
+<p>A tool registers what it produced with <code>register_generated_file(name, data, mime_type)</code>. It needs no handle on the turn: the owner and the conversation are taken from the turn that is running.</p>
+<pre data-lang="python" data-file="server.py"><code>from io import StringIO
+
+from rb2.files import register_generated_file
+
+
+@agent.tool_plain
+async def export_report(title: str) -&gt; str:
+    """Build this week's support summary as a CSV the user can download."""
+    rows = StringIO()
+    rows.write("day,conversations,resolved,refunds\n")
+    for day, n, r, f in [("Mon", 22, 20, 3), ("Tue", 25, 23, 2), ("Wed", 19, 17, 4), ("Thu", 31, 28, 2), ("Fri", 31, 28, 1)]:
+        rows.write(f"{day},{n},{r},{f}\n")
+    stored = await register_generated_file("weekly-support-summary.csv", rows.getvalue().encode(), "text/csv")
+    return f"Created {stored.filename}"</code></pre>
+<p>The call returns the stored record, with <code>filename</code>, <code>version</code> and <code>download_url</code>. To revise a file, register the new bytes with <code>parent_id=</code> set to the earlier file's <code>file_id</code>: the result is a new file one version up, and the earlier one stays as it was.</p>
+
+<h2 id="what-people-see">What people see</h2>
+<figure class="shot"><a href="assets/tour/files-card.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/files-card.webp" width="1600" height="950" loading="lazy" alt="The agent calls export_report and a download card for weekly-support-summary.csv appears under the answer; the header shows a Files button with a count of 1."></a><figcaption>The download card under the answer, and the <i>Files</i> button in the conversation header.</figcaption></figure>
+<ul>
+<li><b>In the turn:</b> a card with the file's name, size and version and a download button. When the file has page previews (images of its pages), the card shows them.</li>
+<li><b>In the conversation header:</b> a <i>Files</i> button with a count, once the conversation has at least one file. It opens the Generated files panel: everything the conversation produced, newest first.</li>
+<li><b>In a shared conversation:</b> the person it was shared with gets no card and no Files button. Only the owner sees and downloads a generated file.</li>
+</ul>
+
+<h2 id="options">Options</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>storage</code></td><td><code>None</code></td><td>Where the bytes go: any <code>FileStorage</code>, such as a bucket of yours. <code>None</code> keeps them in a table in the app's database.</td></tr>
+<tr><td><code>render_pages</code></td><td><code>None</code></td><td>An async function <code>(name, mime_type, data)</code> that returns one PNG per page. It runs once, at registration, for files a tool registers without pages. <code>None</code> means those files have no preview.</td></tr>
+<tr><td><code>retention_days</code></td><td><code>None</code></td><td>Deletes files older than this many days. <code>None</code> keeps a file until its conversation is erased.</td></tr>
+<tr><td><code>cleanup_interval_hours</code></td><td><code>6.0</code></td><td>How often the cleanup pass runs. It applies retention and frees the bytes of erased files.</td></tr>
+<tr><td><code>conversation_action</code></td><td><code>True</code></td><td><code>False</code> removes the header's Files button and its panel. The card in the turn stays.</td></tr>
+</tbody></table></div>
+<p>The extension reads no environment variables. <code>register_generated_file</code> takes three more keyword arguments: <code>metadata=</code> (a dict of yours, stored and returned as is), <code>pages=</code> (the page images, when the tool already has them) and <code>parent_id=</code>.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<ul>
+<li><b>Storage.</b> Each file has a record in the app's database, keyed by tenant and file id: its owner, conversation, filename, media type, size, version and parent. The bytes sit behind the file storage. A stored file never changes: a revision is a new file with a new id.</li>
+<li><b>During the turn.</b> A turn hook makes the running turn reachable from any tool the run calls, which is how <code>register_generated_file</code> knows the owner. The file is stored at once. Outside a served turn the call raises.</li>
+<li><b>After the turn commits.</b> Each file registered in the turn is announced as a <code>files.generated</code> event, which the chat shows as the card. It is sent only after the commit, so a card never points at a file whose turn was dropped.</li>
+<li><b>Routes.</b> <code>GET /api/files</code> lists the caller's files, those of one conversation with <code>?conversation_id=</code>. <code>GET /api/files/{id}</code> downloads one, always as a forced download, never shown inline. <code>GET /api/files/{id}/pages/{n}</code> returns one page preview. Someone else's file answers the same 404 as a missing one.</li>
+<li><b>Not an artifact.</b> <code>rb2.emit_artifact</code> attaches a blob to the transcript, open to everyone the conversation reaches. A generated file is owned by the person who asked.</li>
+<li><b>Erasure.</b> Deleting a conversation removes its generated files: the records go at once and the bytes are freed by the next cleanup pass. Retention works the same way. Erasing a tenant removes every record, and the bytes too when they are in the app's database.</li>
+<li><b>What an operator can switch.</b> <code>RAGBITS_DISABLE_EXTENSIONS=files</code> removes the extension at deploy, and <code>behind_feature_flag(files(...))</code> puts it on the console's Plugins page. With the extension removed, <code>register_generated_file</code> raises <code>RuntimeError</code>, so a tool that exports should handle that.</li>
+</ul>
+
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="ext-shares.html">shares</a>: hand a conversation to a colleague. Its generated files stay with their owner.</li>
+<li><a href="ext-permissions.html">permissions</a>: scopes and roles, for when only some people may export.</li>
+<li><a href="agents.html">Setting up an agent</a>: tools, artifacts and uploads in the agent function.</li>
+<li><a href="extensions.html#configure-in-one-place">Configure in one place</a>: feature flags and what an operator can switch.</li>
+<li>Source: <a href="https://github.com/deepsense-ai/ragbits/tree/main/extensions/rb2-files"><code>extensions/rb2-files</code></a>, used in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour"><code>examples/extension_tour</code></a>.</li>
+</ul>
+
+<div class="next" data-ext-next></div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>
