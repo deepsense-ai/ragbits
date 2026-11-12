@@ -24,8 +24,9 @@ all three:
 ``version``          1 to 9 digits — the taxonomy revision, stamped by whoever owns the record
 ===================  ===========================================================================
 
-**Imports are deliberately lazy.** ``rb2.annotations`` is a dependency-free contract; pydantic
-arrives with the ``llm`` extra and pydantic-ai with it. Validating a document must not require an
+**Imports are deliberately lazy.** The ``rb2.annotations`` contract module imports only the
+standard library; pydantic is a dependency of the distribution, but pydantic-ai arrives only with
+the ``llm`` extra. Validating a document must not require an
 LLM client to be installed, and importing this module must not drag one in — so ``pydantic_ai`` is
 imported inside :func:`build_annotator` and the model client is built on the first classification,
 not at load. That last part is not tidiness: ``Agent("openai:gpt-4o-mini")`` raises when

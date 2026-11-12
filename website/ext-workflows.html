@@ -33,10 +33,15 @@
 <pre data-lang="bash"><code>uv add rb2-workflows</code></pre>
 <p>Installing the package turns nothing on. Workflows stay off until the app lists <code>workflows(...)</code> with its registrations and two stores.</p>
 <p>Acme borrows its two workflows from <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/workflow_ops"><code>examples/workflow_ops</code></a>. The digest has an inline executor: an async function that the run request waits for. Configuration and parameters are pydantic models, and the console builds its forms from them. A field made with <code>fixed(...)</code> is shown read-only and never saved.</p>
-<pre data-lang="python" data-file="ops.py"><code>from rb2.workflows import RunContext, RunResult, RunUpdate, Workflow, fixed
+<pre data-lang="python" data-file="ops.py"><code>from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+from rb2.workflows import RunContext, RunResult, RunUpdate, Workflow, fixed
 
 
 class DigestConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     audience: str = Field("#releases", title="Audience", min_length=1, max_length=80)
     kinds: list[Literal["feat", "fix", "chore"]] = Field(["feat", "fix"], title="Entry kinds")
     max_items: int = Field(10, title="Maximum entries", ge=1, le=50)
@@ -44,6 +49,8 @@ class DigestConfig(BaseModel):
 
 
 class DigestParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     since_hours: int = Field(72, title="Look back (hours)", ge=1, le=24 * 30)
 
 
@@ -51,7 +58,11 @@ async def release_digest(context: RunContext[DigestConfig, DigestParams]) -&gt; 
     entries = ...   # the changelog entries of the wanted kinds inside the window
     if not entries:
         return RunResult(status="failed", summary="Nothing to announce", error="No matching entries in the window")
-    return RunResult(status="success", summary=f"{len(entries)} entries for {context.config.audience}")</code></pre>
+    return RunResult(
+        status="success",
+        summary=f"{len(entries)} entries for {context.config.audience}",
+        output={"entries": entries, "source": context.config.source},
+    )</code></pre>
 <p>The reindex takes longer than a request should wait, so its executor is a background one: an object that starts the work and answers for it later. Adding <code>cancel</code> is what makes the workflow cancellable.</p>
 <pre data-lang="python" data-file="ops.py"><code>class ReindexJobs:
     async def start(self, context: RunContext[ReindexConfig, ReindexParams]) -&gt; str:

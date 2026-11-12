@@ -10,9 +10,10 @@ dependencies = [
     "pydantic>=2.7",
 ]
 
-# No `rb2.extensions` entry point on purpose: a workflow catalog is nothing without the
-# registrations, schemas, executors and stores an application supplies, so the feature is on only
-# where a main file hands `workflows(...)` to `RagbitsApp.use()`.
+# The `rb2.extensions` entry point makes an installed package discovered, but inert (ADR 0104):
+# a workflow catalog is nothing without the registrations, schemas, executors and stores an
+# application supplies, so the feature serves routes only where a main file hands `workflows(...)`
+# to `RagbitsApp.use()`.
 
 [project.entry-points."rb2.extensions"]
 workflows = "rb2.workflows:extension"

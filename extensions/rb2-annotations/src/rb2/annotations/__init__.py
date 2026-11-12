@@ -21,14 +21,17 @@ the agent answers so its labels can be handed to the agent to inform the respons
 best-effort and both store through the same post-commit write (see below), so a turn writes its
 ``before`` and ``after`` labels together.
 
-**This package is deliberately host-agnostic — it owns the annotation contract, not the storage.**
-It is dependency-free (stdlib only) and never touches a database: classification
+**This module is deliberately host-agnostic — it owns the annotation contract, not the storage.**
+The module itself imports only the standard library and never touches a database: classification
 (:func:`classify_annotations`) is pure compute, the merge semantics (:func:`merge_annotations`) are a
 pure function, and persistence goes through an injected :class:`AnnotationStore` — an ``async``
-callable the host provides. In this repo the host is the ``ragbits`` serving layer
-(``AguiStore.astore_annotations`` writes ``conversations.metadata``); another host (e.g. internal-rag)
-installs this package alone and implements the same callable over its own store. Likewise the *text*
-being classified is handed in by the host (:class:`TurnText`) — this package never reads an event log.
+callable the host provides. The ``rb2-annotations`` distribution is not dependency-free, though: it
+also ships the serve extension (:mod:`rb2.annotations.serve`) and the LLM classifier
+(:mod:`rb2.annotations.llm`), and depends on ``ragbits``, ``fastapi``, ``pydantic`` and ``rb2-db``.
+In this repo the host is the ``ragbits`` serving layer (``AguiStore.astore_annotations`` writes
+``conversations.metadata``); another host can import this module alone and implement the same callable
+over its own store. Likewise the *text* being classified is handed in by the host (:class:`TurnText`)
+— this module never reads an event log.
 
 Per dimension the stored shape is: an annotator-chosen **payload** describing the latest turn's
 labels — by default ``main`` (the primary/most-dominant label) plus ``additional`` (any other
