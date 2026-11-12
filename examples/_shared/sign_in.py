@@ -25,6 +25,7 @@ examples can use it whichever SDK they serve.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 
 import rb2
@@ -41,10 +42,11 @@ from rb2.auth_google import GoogleOAuth2Provider, ggg_token, ggg_url, google_gro
 from rb2.connections.config import google_client_id, google_client_secret
 
 #: The stand-in company IdP: ``examples/_shared/dev_oidc_issuer.py``, started by ``mise run dev``.
-#: Fixed rather than configurable — it is this repo's test fixture, and a login that needs no cloud
-#: account is the point of it. A *real* issuer goes in the OIDC_* slot below, beside it rather than
-#: instead of it, so both can be exercised in one run.
-CORP_ISSUER = "http://localhost:9000"
+#: Not configurable beyond its port — it is this repo's test fixture, and a login that needs no cloud
+#: account is the point of it. ``DEV_OIDC_PORT`` is the port ``mise run dev`` found free for it. A
+#: *real* issuer goes in the OIDC_* slot below, beside it rather than instead of it, so both can be
+#: exercised in one run.
+CORP_ISSUER = f"http://localhost:{os.environ.get('DEV_OIDC_PORT') or 9000}"
 
 
 def sign_in_providers(roles: Sequence[str]) -> list[SignInProvider]:

@@ -1,4 +1,4 @@
-"""A throwaway OIDC issuer on :9000 — enough of the spec to drive a real browser sign-in.
+"""A throwaway OIDC issuer on :9000 (or ``DEV_OIDC_PORT``) — enough of the spec to drive a real browser sign-in.
 
 Stands in for a company IdP (Okta, Auth0, Keycloak, Entra) so the generic OIDC provider
 (`OidcSignInProvider`, ADR 0050) can be exercised end to end with no Docker, no cloud tenant and no
@@ -21,6 +21,7 @@ minute on, works. `OIDC_JWKS_MIN_REFETCH_S` shortens that floor while you are po
 """
 
 import hashlib
+import os
 import time
 
 import jwt
@@ -29,7 +30,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI, Form, Header
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-ISSUER = "http://localhost:9000"
+#: ``mise run dev`` sets ``DEV_OIDC_PORT`` to the first free port from 9000, so a second checkout
+#: runs its own issuer beside the first.
+PORT = int(os.environ.get("DEV_OIDC_PORT") or 9000)
+ISSUER = f"http://localhost:{PORT}"
 
 app = FastAPI(title="dev OIDC issuer")
 
@@ -232,4 +236,4 @@ def userinfo(authorization: str = Header(default="")) -> JSONResponse | dict:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=9000, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

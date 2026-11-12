@@ -9,7 +9,7 @@ node = "22"
 uv = "latest"
 
 [tasks.dev]
-description = "Run an example behind the launcher on :8000 (chat at /, console at /admin/) with the dev SSO issuer on :9000"
+description = "Run an example behind the launcher on :8000 (chat at /, console at /admin/) with the dev SSO issuer on :9000 — or the next free port of each"
 # trip_concierge by default: it serves the built chat UI itself, where the travel examples are
 # headless and expect the Vite dev server (`examples:*`).
 usage = 'arg "[example]" default="trip_concierge" help="A directory under examples/ with a server.py"'
@@ -20,6 +20,30 @@ set -euo pipefail
 project={{config_root}}/examples/${usage_example?}
 [[ -f "$project/server.py" ]] || { echo "examples/${usage_example} has no server.py" >&2; exit 1; }
 cargo build -q -p ragbits
+
+# Each port is its default when free, else the next free one after it, so a second checkout runs
+# beside the first instead of dying on a port in use. Only for what this task starts: the launcher
+# (RAGBITS_PORT), the project behind it (RAGBITS_PROJECT_PORT) and the issuer (DEV_OIDC_PORT, which the
+# project's `sign_in.py` reads too). A port set in the environment already is kept as it is.
+free_port() {
+  python3 -c 'import socket, sys
+start = int(sys.argv[1])
+for port in range(start, start + 100):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            continue
+    print(port)
+    break
+else:
+    sys.exit(f"no free port in {start}..{start + 99}")' "$1"
+}
+export RAGBITS_PORT="${RAGBITS_PORT:-$(free_port 8000)}"
+export RAGBITS_PROJECT_PORT="${RAGBITS_PROJECT_PORT:-$(free_port 8101)}"
+export DEV_OIDC_PORT="${DEV_OIDC_PORT:-$(free_port 9000)}"
+[[ "$RAGBITS_PORT$RAGBITS_PROJECT_PORT$DEV_OIDC_PORT" == 800081019000 ]] ||
+  echo "ports in use — this run takes launcher :$RAGBITS_PORT, project :$RAGBITS_PROJECT_PORT, issuer :$DEV_OIDC_PORT" >&2
 
 # The company IdP the examples sign in against (`examples/_shared/sign_in.py`). A real deployment
 # points OIDC_ISSUER at its own and never starts this one.

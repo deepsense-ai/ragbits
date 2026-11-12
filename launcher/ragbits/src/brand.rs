@@ -4,6 +4,12 @@
 pub const BRAND: &str = "ragbits";
 pub const BRAND_DISPLAY: &str = "Ragbits";
 pub const ENV_HOME: &str = "RAGBITS_HOME";
+/// Overrides `[server] port` — set by `mise run dev` to the first free port from 8000, so a second
+/// checkout runs beside the first instead of dying on a port in use.
+pub const ENV_SERVER_PORT: &str = "RAGBITS_PORT";
+/// Overrides a local `[project] port` — the dev counterpart of [`ENV_SERVER_PORT`] for the
+/// project's upstream.
+pub const ENV_PROJECT_PORT: &str = "RAGBITS_PROJECT_PORT";
 /// Where the per-agent server reads its port from (the scaffold's `server.py` honours it).
 pub const ENV_AGENT_PORT: &str = "PORT";
 /// Unix socket the agent server should bind instead of a TCP port — set by the launcher when the

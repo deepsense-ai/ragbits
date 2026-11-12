@@ -1324,7 +1324,35 @@ pub fn load() -> Result<Config> {
             config.set_project(name, record);
         }
     }
+    apply_port_overrides(&mut config, |key| std::env::var(key).ok())?;
     Ok(config)
+}
+
+/// `RAGBITS_PORT` and `RAGBITS_PROJECT_PORT` over the file's ports. Read in `load`, so every command
+/// run in the same environment — `up`, `status`, `stop` — agrees on where the launcher is.
+fn apply_port_overrides(config: &mut Config, var: impl Fn(&str) -> Option<String>) -> Result<()> {
+    let port = |key: &str| -> Result<Option<u16>> {
+        match var(key).filter(|v| !v.is_empty()) {
+            None => Ok(None),
+            Some(raw) => match raw.parse::<u16>() {
+                Ok(port) if port != 0 => Ok(Some(port)),
+                _ => bail!("{key}={raw:?} is not a port"),
+            },
+        }
+    };
+    if let Some(server) = port(brand::ENV_SERVER_PORT)? {
+        config.server.port = server;
+    }
+    if let Some(project) = port(brand::ENV_PROJECT_PORT)? {
+        if !matches!(config.provider, ProviderConfig::Local) {
+            bail!("{} applies to a local project only", brand::ENV_PROJECT_PORT);
+        }
+        if let Some(p) = &mut config.project {
+            p.record.port = project;
+        }
+        validate_ports(config)?;
+    }
+    Ok(())
 }
 
 /// The project a directory is on its own: every `[project]` field at its default, which runs
@@ -1617,6 +1645,31 @@ mod tests {
         // Round-trips without writing the tables into a file that never asked for them.
         let raw = toml::to_string_pretty(&config).unwrap();
         assert!(!raw.contains("[storage]") && !raw.contains("[execution]"), "{raw}");
+    }
+
+    #[test]
+    fn port_overrides_replace_the_files_ports_and_refuse_a_non_port() {
+        fn vars<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+            move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())
+        }
+        let ports = |c: &Config| (c.server.port, c.project.as_ref().unwrap().record.port);
+        let mut config =
+            deployment("", "", "[project]\nname = \"travel\"\npath = \"/tmp/x\"\nport = 8101");
+        apply_port_overrides(&mut config, vars(&[])).unwrap();
+        assert_eq!(ports(&config), (8000, 8101));
+
+        apply_port_overrides(
+            &mut config,
+            vars(&[("RAGBITS_PORT", "8001"), ("RAGBITS_PROJECT_PORT", "8102")]),
+        )
+        .unwrap();
+        assert_eq!(ports(&config), (8001, 8102));
+
+        for bad in [("RAGBITS_PORT", "0"), ("RAGBITS_PORT", "eighty"), ("RAGBITS_PROJECT_PORT", "70000")]
+        {
+            let err = apply_port_overrides(&mut config, vars(&[bad])).unwrap_err().to_string();
+            assert!(err.contains("is not a port"), "{bad:?} -> {err}");
+        }
     }
 
     #[test]
