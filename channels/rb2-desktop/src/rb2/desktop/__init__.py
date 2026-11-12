@@ -17,6 +17,10 @@ package is the **server half**: what the app talks to.
   server's.
 - ``POST /api/desktop/agui`` — the AG-UI run endpoint, as ``POST /agui`` serves it, except that the
   turn is stamped ``desktop``, so a channel handler can serve it (ADR 0171) and analytics can count it.
+- ``GET /api/desktop/download/<platform>`` — the app for ``linux``, ``macos`` or ``windows``, zipped
+  with settings that name this server (ADR 0275), where the deployment says where that binary is
+  (``downloads``). The platforms offered are public in ``/api/config``'s ``features["desktop"]``, so
+  the web channel's chat links to the download and the console's Channels page lists it.
 
 The channel vouches for nobody: the app presents whatever credential the deployment's identity seam
 recognises (``Authorization: Bearer <token>``), and both routes resolve the caller through it.
@@ -27,11 +31,13 @@ reads both capabilities off the feature config and imports neither extension.
 
 from __future__ import annotations
 
+import os
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from rb2.ext import Extension
+from rb2.ext import Extension, Server
 from rb2.ext.channel import (
     AgentRuntime,
     Channel,
@@ -39,6 +45,7 @@ from rb2.ext.channel import (
     ChannelEndpoint,
     ChannelFact,
     ChannelFile,
+    ChannelLink,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +54,8 @@ if TYPE_CHECKING:
 EXTENSION_ID = "desktop"
 
 DEFAULT_HOTKEY = "Ctrl+Shift+Space"
+
+_PLATFORM_NAMES = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 
 _MODIFIERS = {"ctrl", "control", "shift", "alt", "option", "super", "cmd", "command", "meta"}
 _KEY = re.compile(r"^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4])|space|enter|escape|tab|backquote|slash|period|comma)$")
@@ -78,17 +87,31 @@ class DesktopChannel:
     agent: str | None = None
     #: Whether the app should read replies aloud by default, where the server can speak.
     speak_replies: bool = True
+    #: Where each platform's app binary is — ``linux``, ``macos``, ``windows`` to a path on this
+    #: server or an ``http(s)`` URL (ADR 0275). A platform left out is not offered for download.
+    downloads: Mapping[str, str | os.PathLike[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        from .download import check_downloads
+
         self.hotkey = validate_hotkey(self.hotkey)
         if not self.title.strip():
             raise ValueError("title must not be empty")
+        self.downloads = check_downloads(self.downloads)
 
     def extension(self) -> Extension:
         return Extension(
             EXTENSION_ID,
             channel=Channel(mount=self.mount, describe=self.describe),
+            server=Server(config=self.feature_config),
         )
+
+    def feature_config(self) -> dict[str, Any]:
+        """``features["desktop"]`` in ``/api/config``: the platforms with a download — public, as the
+        download itself is."""
+        from .download import PLATFORMS
+
+        return {"downloads": [platform for platform in PLATFORMS if platform in self.downloads]}
 
     def mount(self, runtime: AgentRuntime, app: FastAPI) -> None:
         from .routes import build_router
@@ -117,6 +140,8 @@ class DesktopChannel:
         whether voice is on, the URLs the app calls, and a starter ``config.toml`` for it."""
         from rb2.ext.config import base_url
 
+        from .download import settings_toml
+
         config = await self.boot_config(runtime)
         voice = config["voice"]
         root = base_url().rstrip("/")
@@ -126,22 +151,16 @@ class DesktopChannel:
                 "Voice is off: install rb2-voice and a provider (rb2-voice-mistral, rb2-voice-elevenlabs) "
                 "and configure it — the pet then takes spoken messages."
             )
-        starter = "\n".join(
-            [
+        starter = settings_toml(
+            self,
+            root,
+            header=[
                 "# The desktop app's settings — save as config.toml in its config directory",
                 "# (Linux ~/.config/ragbits-desktop, macOS ~/Library/Application Support/ai.ragbits.ragbits-desktop,",
                 "#  Windows %APPDATA%\\ragbits\\ragbits-desktop\\config).",
-                f'server = "{root}"',
-                "# Leave empty and sign in from the app's setup screen (ragbits-desktop --setup); or paste",
-                "# an embed token or service account key the deployment's identity seam recognises.",
-                'token = ""',
-                f'hotkey = "{self.hotkey}"',
-                '# symbol_image = "/path/to/logo.png"   # the symbol shown where there is no pet',
-                "voice = true",
-                f"speak_replies = {'true' if self.speak_replies else 'false'}",
-                "",
-            ]
+            ],
         )
+        offered = self.feature_config()["downloads"]
         return ChannelDescription(
             title="Desktop",
             summary="A hotkey on the person's desktop calls up their pet (or a symbol) in the screen's corner: "
@@ -155,12 +174,26 @@ class DesktopChannel:
                     help="The pet comes from the pets extension; without it the app shows a symbol.",
                 ),
                 ChannelFact("Agent", self.agent or "the server's default"),
+                ChannelFact(
+                    "App downloads",
+                    ", ".join(_PLATFORM_NAMES[p] for p in offered) or "none",
+                    help="Zipped with settings that name this server; the chat links to the reader's own. "
+                    "Set desktop(downloads={...}) to offer one.",
+                ),
                 ChannelFact("Transcribes speech", "yes" if voice.get("transcribe") else "no"),
                 ChannelFact("Speaks replies", "yes" if voice.get("speak") else "no"),
             ),
             endpoints=(
                 ChannelEndpoint("App configuration", f"{root}/api/desktop/config"),
                 ChannelEndpoint("Turns", f"{root}/api/desktop/agui"),
+            ),
+            links=tuple(
+                ChannelLink(
+                    f"Download for {_PLATFORM_NAMES[platform]}",
+                    f"{root}/api/desktop/download/{platform}",
+                    help="The desktop app with settings that name this server: start it and sign in.",
+                )
+                for platform in offered
             ),
             files=(
                 ChannelFile(
@@ -181,10 +214,15 @@ def desktop(
     hotkey: str = DEFAULT_HOTKEY,
     agent: str | None = None,
     speak_replies: bool = True,
+    downloads: Mapping[str, str | os.PathLike[str]] | None = None,
 ) -> Extension:
-    """The desktop channel, for ``app.add_channel(desktop(...))``. Every argument is a suggestion the
-    app boots on; ``hotkey`` is modifiers and a key joined by ``+``."""
-    return DesktopChannel(title=title, hotkey=hotkey, agent=agent, speak_replies=speak_replies).extension()
+    """The desktop channel, for ``app.add_channel(desktop(...))``. Every argument but ``downloads`` is
+    a suggestion the app boots on; ``hotkey`` is modifiers and a key joined by ``+``. ``downloads``
+    maps ``linux`` / ``macos`` / ``windows`` to that platform's app binary — a path or an ``http(s)``
+    URL — and offers each one zipped with settings that name this server (ADR 0275)."""
+    return DesktopChannel(
+        title=title, hotkey=hotkey, agent=agent, speak_replies=speak_replies, downloads=downloads or {}
+    ).extension()
 
 
 __all__ = ["DEFAULT_HOTKEY", "EXTENSION_ID", "DesktopChannel", "desktop", "validate_hotkey"]

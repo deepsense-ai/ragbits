@@ -51,6 +51,14 @@ const PATHS = {
             <path d="m7 10 5 5 5-5" />
         </>
     ),
+    /** The desktop app (ADR 0275) — a screen on its stand. */
+    monitor: (
+        <>
+            <rect x="3" y="4" width="18" height="12" rx="2" />
+            <path d="M8 20h8" />
+            <path d="M12 16v4" />
+        </>
+    ),
     'bar-chart': (
         <>
             <path d="M4 20v-7" />

@@ -91,6 +91,7 @@ import { HistoryPanel } from './components/HistoryPanel'
 import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
 import { AccountRow } from './components/AccountRow'
+import { desktopDownloadUrl, readerPlatform } from './desktopDownload'
 import { useConversationController } from './useConversationController'
 import { useConversationRefresh } from './useConversationRefresh'
 import { RAIL_MAX_PX, RAIL_MIN_PX, useRailWidth } from './useRailWidth'
@@ -1149,6 +1150,7 @@ function Chat({
             onCycleTheme={onCycleTheme}
             onSignOut={authGate ? handleSignOut : undefined}
             accountLinksUrl={authGate ? uiConfig.accountLinksUrl : undefined}
+            desktopDownloadUrl={desktopDownloadUrl(uiConfig.features, apiUrl, readerPlatform())}
         />
     )
 

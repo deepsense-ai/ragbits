@@ -1,13 +1,14 @@
-"""The desktop app's two routes (ADR 0263). Built per mount, so each server holds its own turn window."""
+"""The desktop app's routes (ADR 0263) and its download (ADR 0275). Built per mount, so each server
+holds its own turn window and its own built downloads."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from rb2.ext import Principal
-from rb2.ext.config import turns_per_hour
+from rb2.ext.config import base_url, turns_per_hour
 from rb2.ext.http import (
     ClosingStreamingResponse,
     FixedWindowLimit,
@@ -19,6 +20,7 @@ from rb2.ext.http import (
 )
 
 from . import EXTENSION_ID
+from .download import Downloads
 
 if TYPE_CHECKING:
     from rb2.ext.channel import AgentRuntime
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
 def build_router(channel: DesktopChannel, runtime: AgentRuntime) -> APIRouter:
     router = APIRouter()
     turn_cap = FixedWindowLimit(turns_per_hour)
+    downloads = Downloads(channel)
 
     @router.get("/api/desktop/config")
     async def desktop_config(principal: Principal = Depends(get_principal)) -> dict:
@@ -48,5 +51,15 @@ def build_router(channel: DesktopChannel, runtime: AgentRuntime) -> APIRouter:
         return ClosingStreamingResponse(
             relay_turn(runtime, payload, principal, channel=EXTENSION_ID), media_type="text/event-stream"
         )
+
+    @router.get("/api/desktop/download/{platform}")
+    async def desktop_download(platform: str) -> FileResponse:
+        """The app for ``platform``, zipped with settings that name this server. Public: the zip
+        carries the binary and what ``/api/desktop/config`` says — never a credential — and the person
+        downloading it signs in from the app."""
+        if platform not in channel.downloads:
+            raise HTTPException(status_code=404, detail=f"no desktop app download for {platform!r}")
+        path = await downloads.zip_for(platform, base_url().rstrip("/"))
+        return FileResponse(path, media_type="application/zip", filename=f"ragbits-desktop-{platform}.zip")
 
     return router

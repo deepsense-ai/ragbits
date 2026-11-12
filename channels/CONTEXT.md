@@ -418,6 +418,13 @@ type into — in the bottom-right corner of the screen. Its own settings (`confi
 (ADR 0273).
 _Avoid_: desktop channel (the channel is both halves), agent, widget (the web channel's)
 
+**App download** (desktop):
+The desktop app for one platform as the server hands it out — `/api/desktop/download/<platform>`, a
+zip of the binary the deployment named in `desktop(downloads={...})` and a `ragbits-desktop.toml` that
+names the server — linked from the web chat's account row and the console's Channels page. The app
+reads that file until the setup screen has saved `config.toml` (ADR 0275). Never a credential.
+_Avoid_: bundle, installer (there is none), package (a Python wheel)
+
 **Pad** (desktop):
 The desktop figure above the card the reply streams into, in the screen's bottom-right corner; shown
 while the hotkey is held or after a tap, hidden by a tap, Esc or ✕.

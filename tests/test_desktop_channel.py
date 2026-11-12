@@ -4,6 +4,10 @@ carries the voice capability as the ``voice`` extension announces it, and its tu
 
 from __future__ import annotations
 
+import io
+import zipfile
+from pathlib import Path
+
 import pytest
 from ag_ui.core import (
     RunFinishedEvent,
@@ -15,6 +19,7 @@ from ag_ui.core import (
 from fastapi.testclient import TestClient
 from rb2.desktop import DesktopChannel, desktop, validate_hotkey
 from rb2.ext.testing import conformance
+from rb2.pets import extension as pets_extension
 from rb2.serve.app import build_fastapi_app
 from rb2.voice import Audio, voice
 from rb2.web import WebChannel
@@ -138,3 +143,67 @@ async def test_the_console_description_carries_a_starter_config_and_no_secret() 
         "http://localhost:8000/api/desktop/config",
         "http://localhost:8000/api/desktop/agui",
     ]
+    assert description.links == ()
+
+
+@pytest.fixture
+def linux_binary(tmp_path: Path) -> Path:
+    binary = tmp_path / "ragbits-desktop-linux"
+    binary.write_bytes(b"\x7fELF the app")
+    return binary
+
+
+def test_a_download_is_the_app_with_settings_naming_this_server(db_conn, linux_binary: Path) -> None:
+    extensions = {
+        "web": WebChannel().extension(),
+        "desktop": desktop(hotkey="Alt+Space", downloads={"linux": linux_binary}),
+    }
+    with TestClient(build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)) as client:
+        # Public: the person downloading it has not signed the app in yet, and the zip holds no credential.
+        answer = client.get("/api/desktop/download/linux")
+        again = client.get("/api/desktop/download/linux")
+        missing = client.get("/api/desktop/download/windows")
+        features = client.get("/api/config").json()["features"]
+    assert answer.status_code == 200
+    assert answer.headers["content-type"] == "application/zip"
+    assert "ragbits-desktop-linux.zip" in answer.headers["content-disposition"]
+    assert again.content == answer.content
+    assert missing.status_code == 404
+    # The web chat links to the reader's own platform from this.
+    assert features["desktop"] == {"downloads": ["linux"]}
+
+    archive = zipfile.ZipFile(io.BytesIO(answer.content))
+    assert sorted(archive.namelist()) == [
+        "ragbits-desktop/README.txt",
+        "ragbits-desktop/ragbits-desktop",
+        "ragbits-desktop/ragbits-desktop.toml",
+    ]
+    app = archive.getinfo("ragbits-desktop/ragbits-desktop")
+    assert archive.read(app) == b"\x7fELF the app"
+    assert (app.external_attr >> 16) & 0o111, "the app unzips executable"
+    settings = archive.read("ragbits-desktop/ragbits-desktop.toml").decode()
+    assert 'server = "http://localhost:8000"' in settings
+    assert 'hotkey = "Alt+Space"' in settings
+    assert 'token = ""' in settings
+
+
+def test_downloads_are_checked_at_boot(tmp_path: Path, linux_binary: Path) -> None:
+    with pytest.raises(ValueError, match="not a platform"):
+        DesktopChannel(downloads={"amiga": linux_binary})
+    with pytest.raises(ValueError, match="is not a file"):
+        DesktopChannel(downloads={"linux": tmp_path / "absent"})
+    channel = DesktopChannel(downloads={"windows": "https://example.com/ragbits-desktop.exe", "linux": linux_binary})
+    # In the order the web chat and the console list them, whatever order the main file named them in.
+    assert channel.feature_config() == {"downloads": ["linux", "windows"]}
+
+
+async def test_the_console_links_each_download(linux_binary: Path) -> None:
+    class Runtime:
+        async def current_feature_config(self) -> dict:
+            return {}
+
+    description = await DesktopChannel(downloads={"linux": linux_binary}).describe(Runtime())  # type: ignore[arg-type]
+    assert [(link.label, link.url) for link in description.links] == [
+        ("Download for Linux", "http://localhost:8000/api/desktop/download/linux")
+    ]
+    assert dict((fact.label, fact.value) for fact in description.facts)["App downloads"] == "Linux"

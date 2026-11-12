@@ -20,14 +20,17 @@ export function AccountRow({
     onCycleTheme,
     onSignOut,
     accountLinksUrl,
+    desktopDownloadUrl,
 }: {
     username: string | null
     theme?: string
     onCycleTheme?: () => void
     onSignOut?: () => void
     accountLinksUrl?: string
+    /** The desktop app for the reader's platform, set up for this server (ADR 0275). */
+    desktopDownloadUrl?: string | null
 }) {
-    if (!username && !onCycleTheme && !onSignOut) return null
+    if (!username && !onCycleTheme && !onSignOut && !desktopDownloadUrl) return null
     return (
         <div className="agui-account" data-testid="account-row">
             {username && (
@@ -58,6 +61,19 @@ export function AccountRow({
                 >
                     <Icon name="contrast" />
                 </button>
+            )}
+            {desktopDownloadUrl && (
+                <a
+                    href={desktopDownloadUrl}
+                    download
+                    className="agui-button"
+                    data-variant="light"
+                    data-icon-only
+                    aria-label="Get the desktop app"
+                    title="Get the desktop app — set up for this server"
+                >
+                    <Icon name="monitor" />
+                </a>
             )}
             {accountLinksUrl && <a href={accountLinksUrl} className="agui-button" data-variant="light" data-icon-only aria-label="Sign-in methods" title="Sign-in methods"><Icon name="settings" /></a>}
             {onSignOut && (

@@ -2,12 +2,19 @@
 //! `--<key>` flags — each later source wins. A setting left unset takes the server's suggestion
 //! (`GET /api/desktop/config`) where it has one. The setup screen writes `config.toml`; a sign-in is
 //! kept apart from it, in `credentials.json` (see `auth`).
+//!
+//! A download from a server's desktop channel (ADR 0275) carries `ragbits-desktop.toml` beside the
+//! binary: until `config.toml` exists, it stands in for it — the setup screen opens on its server,
+//! and saving writes `config.toml` in the config directory as usual.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SERVER: &str = "http://localhost:8000";
+
+/// The settings a server's download puts beside the binary (ADR 0275).
+pub const DOWNLOAD_FILE: &str = "ragbits-desktop.toml";
 
 /// `config.toml` as written; every key optional.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -102,12 +109,16 @@ fn non_empty(value: Option<String>) -> Option<String> {
 impl Settings {
     /// Read the settings from the file, the environment and `args` (without the program name).
     pub fn load(args: impl IntoIterator<Item = String>) -> Result<Loaded, String> {
-        Self::load_from(args, |name| std::env::var(name).ok())
+        let beside_binary = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join(DOWNLOAD_FILE)));
+        Self::load_from(args, |name| std::env::var(name).ok(), beside_binary)
     }
 
     fn load_from(
         args: impl IntoIterator<Item = String>,
         env: impl Fn(&str) -> Option<String>,
+        beside_binary: Option<PathBuf>,
     ) -> Result<Loaded, String> {
         let args: Vec<String> = args.into_iter().collect();
         let mut flags: Vec<(String, Option<String>)> = Vec::new();
@@ -136,6 +147,10 @@ impl Settings {
         let path =
             explicit_path.clone().or_else(|| config_dir().map(|dir| dir.join("config.toml")));
         let file_exists = path.as_ref().is_some_and(|path| path.exists());
+        // Only on the first start, and never under an explicit `--config`: once the setup screen
+        // has saved, `config.toml` is the person's and the download's file is not read again.
+        let seed =
+            beside_binary.filter(|seed| explicit_path.is_none() && !file_exists && seed.exists());
         let file = match &path {
             Some(path) if path.exists() => {
                 let text = std::fs::read_to_string(path)
@@ -146,7 +161,15 @@ impl Settings {
             Some(path) if explicit_path.is_some() => {
                 return Err(format!("{}: no such settings file", path.display()))
             }
-            _ => FileSettings::default(),
+            _ => match &seed {
+                Some(seed) => {
+                    let text = std::fs::read_to_string(seed)
+                        .map_err(|e| format!("{}: {e}", seed.display()))?;
+                    toml::from_str::<FileSettings>(&text)
+                        .map_err(|e| format!("{}: {e}", seed.display()))?
+                }
+                None => FileSettings::default(),
+            },
         };
 
         let server_named = file.server.is_some()
@@ -162,7 +185,8 @@ impl Settings {
             path,
             setup: false,
         };
-        settings.setup = !file_exists && !server_named;
+        // A download names its server, and the person still signs in and picks a hotkey first.
+        settings.setup = !file_exists && (seed.is_some() || !server_named);
 
         if let Some(v) = env("RAGBITS_DESKTOP_SERVER") {
             settings.server = v;
@@ -264,7 +288,7 @@ mod tests {
         let missing = std::env::temp_dir().join("ragbits-desktop-test-absent.toml");
         let mut all = vec!["--config".to_string(), missing.display().to_string()];
         all.extend(args.iter().map(|a| a.to_string()));
-        match Settings::load_from(all, lookup) {
+        match Settings::load_from(all, lookup, None) {
             Ok(Loaded::Run(settings)) => Ok(settings),
             Ok(Loaded::Help) => Err("help".into()),
             Err(e) => Err(e),
@@ -291,7 +315,7 @@ mod tests {
         };
         let args =
             ["--config", path.to_str().unwrap(), "--hotkey", "Ctrl+J", "--voice"].map(String::from);
-        let Ok(Loaded::Run(settings)) = Settings::load_from(args, lookup) else {
+        let Ok(Loaded::Run(settings)) = Settings::load_from(args, lookup, None) else {
             panic!("settings")
         };
         assert_eq!(settings.server, "https://env.example");
@@ -307,7 +331,7 @@ mod tests {
         std::fs::write(&path, "").unwrap();
         let mut all = vec!["--config".to_string(), path.display().to_string()];
         all.extend(args.iter().map(|a| a.to_string()));
-        let loaded = Settings::load_from(all, |_| None);
+        let loaded = Settings::load_from(all, |_| None, None);
         std::fs::remove_file(path).unwrap();
         loaded
     }
@@ -344,7 +368,7 @@ mod tests {
         };
         save(&path, &choices).unwrap();
         let args = ["--config", path.to_str().unwrap()].map(String::from);
-        let Ok(Loaded::Run(settings)) = Settings::load_from(args, |_| None) else {
+        let Ok(Loaded::Run(settings)) = Settings::load_from(args, |_| None, None) else {
             panic!("settings")
         };
         assert_eq!(settings.server, "https://desk.example");
@@ -358,5 +382,32 @@ mod tests {
     fn a_bad_hotkey_is_refused_at_start() {
         assert!(with_empty_file(&["--hotkey", "Hyper+K"]).is_err());
         assert!(with_empty_file(&["--symbol-image"]).is_err());
+    }
+
+    #[test]
+    fn a_downloads_settings_seed_the_first_start_and_open_the_setup_screen() {
+        let dir = std::env::temp_dir().join(format!("ragbits-desktop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let seed = dir.join(DOWNLOAD_FILE);
+        std::fs::write(&seed, "server = \"https://desk.example/\"\nhotkey = \"Alt+K\"\n").unwrap();
+        let first_start = ["--config", dir.join("absent.toml").to_str().unwrap()].map(String::from);
+        // An explicit --config never falls back to the download's file.
+        assert!(Settings::load_from(first_start, |_| None, Some(seed.clone()))
+            .err()
+            .unwrap()
+            .contains("no such settings file"));
+        // The default config.toml is the machine's own; where a developer has one, it wins and the
+        // seed is rightly ignored, so there is nothing more to check here.
+        if !config_dir().is_some_and(|d| d.join("config.toml").exists()) {
+            let Ok(Loaded::Run(settings)) =
+                Settings::load_from(Vec::<String>::new(), |_| None, Some(seed))
+            else {
+                panic!("settings")
+            };
+            assert_eq!(settings.server, "https://desk.example");
+            assert_eq!(settings.hotkey.as_deref(), Some("Alt+K"));
+            assert!(settings.setup, "the person still signs in");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
