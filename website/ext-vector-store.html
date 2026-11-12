@@ -57,25 +57,40 @@ class HashingEmbedder:
 
 
 app.configure([vector_store(embedding_strategy=HashingEmbedder())])</code></pre>
-<p>The store exists once the server runs. A background task picks it up, creates the index for the default tenant and stores the articles. <code>HELP_CENTRE</code> is a list of <code>(slug, title, body)</code> tuples, and <code>upsert_text</code> embeds each text with your strategy.</p>
-<pre data-lang="python" data-file="server.py"><code>import rb2
+<p>The store exists once the server runs. A background task picks it up, creates the index for the default tenant and stores the articles. A per-tenant lock keeps a turn from searching the index between its creation and its fill. <code>HELP_CENTRE</code> is a list of <code>(slug, title, body)</code> tuples, and <code>upsert_text</code> embeds each text with your strategy.</p>
+<pre data-lang="python" data-file="server.py"><code>import asyncio
+
+import rb2
 from rb2.vector_store import IndexSpec, TextRecord
 
 _help_store = None
+# One lock per tenant: an index exists from `create_index` on but is empty until `upsert_text` commits,
+# so a caller that only checked for the index could search it in between and find nothing.
+_index_locks: dict[str, asyncio.Lock] = {}
 
 
 async def _ensure_index(tenant: str) -&gt; None:
-    if any(index.id == "help-centre" for index in await _help_store.indexes(tenant)):
-        return
-    await _help_store.create_index(
-        tenant,
-        IndexSpec(id="help-centre", dimensions=HashingEmbedder.dimensions, description="Acme help-centre articles"),
-    )
-    await _help_store.upsert_text(
-        tenant,
-        "help-centre",
-        [TextRecord(id=slug, text=f"{title}. {body}", metadata={"title": title}) for slug, title, body in HELP_CENTRE],
-    )
+    """Return once the tenant's help-centre index holds the articles, creating and filling it if not."""
+    async with _index_locks.setdefault(tenant, asyncio.Lock()):
+        index = next((i for i in await _help_store.indexes(tenant) if i.id == "help-centre"), None)
+        if index is not None and index.count:
+            return
+        if index is None:
+            await _help_store.create_index(
+                tenant,
+                IndexSpec(
+                    id="help-centre", dimensions=HashingEmbedder.dimensions, description="Acme help-centre articles"
+                ),
+            )
+        # One write: the index is either empty (a fill that failed, refilled here) or holds every article.
+        await _help_store.upsert_text(
+            tenant,
+            "help-centre",
+            [
+                TextRecord(id=slug, text=f"{title}. {body}", metadata={"title": title})
+                for slug, title, body in HELP_CENTRE
+            ],
+        )
 
 
 async def seed_help_centre(task: rb2.TaskContext) -&gt; None:
@@ -85,7 +100,8 @@ async def seed_help_centre(task: rb2.TaskContext) -&gt; None:
     task.ready()
 
 
-app.background("seed_help_centre", seed_help_centre)</code></pre>
+app.background("seed_help_centre", seed_help_centre)
+help_centre_seeded = app.task("seed_help_centre")</code></pre>
 <p>The agent's tool searches the index. The tenant, the organisation the person belongs to, comes from the turn and never from the model, so one organisation cannot read another's articles.</p>
 <pre data-lang="python" data-file="server.py"><code>from rb2.vector_store import TextSearchQuery
 
@@ -93,6 +109,7 @@ app.background("seed_help_centre", seed_help_centre)</code></pre>
 @agent.tool_plain
 async def search_docs(query: str) -&gt; str:
     """Search the Acme help centre by meaning and return the best matching articles."""
+    await help_centre_seeded.wait(timeout=30)  # a turn can arrive before the task has picked up the store
     tenant = rb2.current_context().tenant_id
     await _ensure_index(tenant)
     hits = await _help_store.search_text(tenant, "help-centre", TextSearchQuery(text=query, limit=3))

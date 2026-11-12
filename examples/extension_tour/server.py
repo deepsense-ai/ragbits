@@ -13,6 +13,7 @@ Sign in on the developer page with the role ``admin`` to see every console page.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -194,6 +195,9 @@ HELP_CENTRE = [
 ]
 
 _help_store: Any = None
+# One lock per tenant: an index exists from `create_index` on but is empty until `upsert_text` commits,
+# so a caller that only checked for the index could search it in between and find nothing.
+_index_locks: dict[str, asyncio.Lock] = {}
 
 
 async def seed_help_centre(task: rb2.TaskContext) -> None:
@@ -205,20 +209,31 @@ async def seed_help_centre(task: rb2.TaskContext) -> None:
 
 
 async def _ensure_index(tenant: str) -> None:
-    if any(index.id == "help-centre" for index in await _help_store.indexes(tenant)):
-        return
-    await _help_store.create_index(
-        tenant,
-        IndexSpec(id="help-centre", dimensions=HashingEmbedder.dimensions, description="Acme help-centre articles"),
-    )
-    await _help_store.upsert_text(
-        tenant,
-        "help-centre",
-        [TextRecord(id=slug, text=f"{title}. {body}", metadata={"title": title}) for slug, title, body in HELP_CENTRE],
-    )
+    """Return once the tenant's help-centre index holds the articles, creating and filling it if not."""
+    async with _index_locks.setdefault(tenant, asyncio.Lock()):
+        index = next((i for i in await _help_store.indexes(tenant) if i.id == "help-centre"), None)
+        if index is not None and index.count:
+            return
+        if index is None:
+            await _help_store.create_index(
+                tenant,
+                IndexSpec(
+                    id="help-centre", dimensions=HashingEmbedder.dimensions, description="Acme help-centre articles"
+                ),
+            )
+        # One write: the index is either empty (a fill that failed, refilled here) or holds every article.
+        await _help_store.upsert_text(
+            tenant,
+            "help-centre",
+            [
+                TextRecord(id=slug, text=f"{title}. {body}", metadata={"title": title})
+                for slug, title, body in HELP_CENTRE
+            ],
+        )
 
 
 app.background("seed_help_centre", seed_help_centre)
+help_centre_seeded = app.task("seed_help_centre")
 
 
 # --------------------------------------------------------------------------------------------------
@@ -233,6 +248,7 @@ agent = Agent(MODEL, instructions=INSTRUCTIONS, defer_model_check=True)
 @agent.tool_plain
 async def search_docs(query: str) -> str:
     """Search the Acme help centre by meaning and return the best matching articles."""
+    await help_centre_seeded.wait(timeout=30)  # a turn can arrive before the task has picked up the store
     tenant = rb2.current_context().tenant_id
     await _ensure_index(tenant)
     hits = await _help_store.search_text(tenant, "help-centre", TextSearchQuery(text=query, limit=3))

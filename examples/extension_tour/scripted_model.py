@@ -46,6 +46,22 @@ def _tool(info: AgentInfo, suffix: str) -> str | None:
     return next((t.name for t in info.function_tools if t.name.endswith(suffix)), None)
 
 
+#: A message that opens with ``/breakdown [template] what to break down``.
+_BREAKDOWN_COMMAND = re.compile(r"\A\s*/breakdown(?:\s+(?P<template>[a-z0-9][\w-]*))?(?P<what>.*)\Z", re.DOTALL)
+
+#: The free breakdown the tour's screenshot shows.
+_PRO_MIGRATION = {
+    "title": "Move the team to Acme Pro",
+    "goal": "Migrate 40 seats from the Basic plan to Pro before the December invoice, without downtime.",
+    "sections": [
+        {"title": "Licences and billing", "brief": "Seat count, proration, who signs the order form."},
+        {"title": "Data migration", "brief": "Export from Basic, import to Pro, verify counts."},
+        {"title": "SSO and permissions", "brief": "Map the four existing groups to Pro roles."},
+        {"title": "Rollout and training", "brief": "Pilot team first, then everyone; a 20-minute walkthrough."},
+    ],
+}
+
+
 def _plan(messages: list[ModelMessage], info: AgentInfo) -> tuple[str, dict] | str:
     """A tool call ``(name, args)`` for this step, or the reply text."""
     returned = _pending_return(messages)
@@ -56,6 +72,16 @@ def _plan(messages: list[ModelMessage], info: AgentInfo) -> tuple[str, dict] | s
         return _after_tool(returned, text)
 
     order = re.search(r"\b(A-?\d{4,})\b", text, re.I)
+    # A `/breakdown` command comes before every keyword: the person asked for a breakdown, whatever it is about.
+    if (command := _BREAKDOWN_COMMAND.match(text)) and (start := _tool(info, "start_breakdown")):
+        if command["template"] == "escalation":
+            what = command["what"].strip()
+            return start, {
+                "template": "escalation",
+                "title": f"Escalation: order {order.group(1).upper()}" if order else "Escalation",
+                "goal": what or "A customer issue that needs more than one team.",
+            }
+        return start, _PRO_MIGRATION
     if "refund" in lowered and (read := _tool(info, "read_skill")) and "skill:" not in lowered:
         return read, {"name": "refund_policy", "arguments": order.group(1) if order else ""}
     if order and (lookup := _tool(info, "lookup_order")):
@@ -67,16 +93,7 @@ def _plan(messages: list[ModelMessage], info: AgentInfo) -> tuple[str, dict] | s
     if any(w in lowered for w in ("break", "migrate", "migration", "launch plan")) and (
         start := _tool(info, "start_breakdown")
     ):
-        return start, {
-            "title": "Move the team to Acme Pro",
-            "goal": "Migrate 40 seats from the Basic plan to Pro before the December invoice, without downtime.",
-            "sections": [
-                {"title": "Licences and billing", "brief": "Seat count, proration, who signs the order form."},
-                {"title": "Data migration", "brief": "Export from Basic, import to Pro, verify counts."},
-                {"title": "SSO and permissions", "brief": "Map the four existing groups to Pro roles."},
-                {"title": "Rollout and training", "brief": "Pilot team first, then everyone; a 20-minute walkthrough."},
-            ],
-        }
+        return start, _PRO_MIGRATION
     if docs := _tool(info, "search_docs"):
         if any(w in lowered for w in ("how do i", "how to", "password", "sso", "invoice")):
             return docs, {"query": text}
@@ -107,6 +124,15 @@ def _after_tool(returned: ToolReturnPart, question: str) -> str:
             "*Generated files* if you need it again."
         )
     if name.endswith("start_breakdown"):
+        if not content.startswith("The breakdown is on the canvas"):
+            return f"I could not start that breakdown: {content}"
+        command = _BREAKDOWN_COMMAND.match(question)
+        if command and command["template"] == "escalation":
+            return (
+                "I have opened an escalation on the canvas beside the chat: *What happened*, *Who owns it* "
+                "and *Reply to the customer*. Its goal is what you told me; tell me who owns it next, and "
+                "the reply waits until the fix is known."
+            )
         return (
             "I have broken the move to Acme Pro into four sections on the canvas beside the chat. "
             "Licences come first because the order form decides the migration date; open any section "
