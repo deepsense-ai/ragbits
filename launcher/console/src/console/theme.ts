@@ -138,3 +138,84 @@ export function useConsoleTheme(theme: ConsoleTheme | null | undefined): void {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key, prefersDark])
 }
+
+/** `/api/plugins`' `themes`: every theme the project added, for the theme menu (ADR 0274). */
+export function parseConsoleThemes(value: unknown): ConsoleTheme[] {
+    if (!Array.isArray(value)) return []
+    const seen = new Set<string>()
+    return value.flatMap((entry) => {
+        const theme = parseConsoleTheme(entry)
+        if (theme === null || seen.has(theme.id)) return []
+        seen.add(theme.id)
+        return [theme]
+    })
+}
+
+/**
+ * What the operator picked in the theme menu (ADR 0274): the project's own pick, the console's
+ * own look, or one of the project's themes worn in a scheme of their choosing.
+ */
+export type ThemeChoice = { kind: 'project' } | { kind: 'console' } | { kind: 'theme'; id: string; scheme: ConsoleScheme }
+
+export const PROJECT_CHOICE: ThemeChoice = { kind: 'project' }
+
+/** The scheme a theme can actually be worn in: one without a dark half is light only. */
+export const schemeFor = (theme: ConsoleTheme, scheme: ConsoleScheme): ConsoleScheme => (theme.tokens.dark === null ? 'light' : scheme)
+
+/**
+ * The theme to wear for `choice`. A theme the project no longer offers falls back to the project's
+ * own pick, so a removed theme never strands the console in a look nobody can see in the menu.
+ */
+export function resolveThemeChoice(choice: ThemeChoice, project: ConsoleTheme | null, themes: ConsoleTheme[]): ConsoleTheme | null {
+    if (choice.kind === 'console') return null
+    if (choice.kind === 'theme') {
+        const theme = themes.find((candidate) => candidate.id === choice.id)
+        if (theme) return { ...theme, scheme: schemeFor(theme, choice.scheme) }
+    }
+    return project
+}
+
+const parseChoice = (value: unknown): ThemeChoice => {
+    if (typeof value !== 'object' || value === null) return PROJECT_CHOICE
+    const { kind, id, scheme } = value as Record<string, unknown>
+    if (kind === 'console') return { kind }
+    if (kind === 'theme' && typeof id === 'string' && /^[a-z][a-z0-9_]*$/.test(id))
+        return { kind, id, scheme: scheme === 'dark' || scheme === 'system' ? scheme : 'light' }
+    return PROJECT_CHOICE
+}
+
+const choiceKey = (project: string) => `ragbits.console.themeChoice:${project}`
+
+/** The menu's pick for `project`, as this browser remembers it. */
+export const rememberedThemeChoice = (project: string): ThemeChoice => {
+    if (!project) return PROJECT_CHOICE
+    try {
+        const raw = localStorage.getItem(choiceKey(project))
+        return raw ? parseChoice(JSON.parse(raw)) : PROJECT_CHOICE
+    } catch {
+        return PROJECT_CHOICE
+    }
+}
+
+/**
+ * The theme menu's pick for `project` — per browser and per project, since each project offers
+ * its own themes. The project's own pick is the default and is stored as nothing at all.
+ */
+export function useThemeChoice(project: string): [ThemeChoice, (choice: ThemeChoice) => void] {
+    const [state, setState] = useState(() => ({ project, choice: rememberedThemeChoice(project) }))
+    const choice = state.project === project ? state.choice : rememberedThemeChoice(project)
+    useEffect(() => {
+        if (state.project !== project) setState({ project, choice: rememberedThemeChoice(project) })
+    }, [project, state.project])
+    const choose = (next: ThemeChoice) => {
+        setState({ project, choice: next })
+        if (!project) return
+        try {
+            if (next.kind === 'project') localStorage.removeItem(choiceKey(project))
+            else localStorage.setItem(choiceKey(project), JSON.stringify(next))
+        } catch {
+            // Storage refused: the pick holds for this page, it just is not remembered.
+        }
+    }
+    return [choice, choose]
+}

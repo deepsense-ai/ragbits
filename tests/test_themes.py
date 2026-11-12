@@ -167,6 +167,25 @@ def test_an_application_names_the_consoles_theme_itself(tmp_path: Path, launcher
         rb2.create_app().set_console_theme("ocean")
 
 
+def test_every_added_theme_is_offered_to_the_consoles_theme_menu(tmp_path: Path, launcher) -> None:
+    forest_like = Extension("forest_like", theme=Theme(label="Woods", light=Palette(accent="#2f6f4e")))
+    app = rb2.create_app().add_theme(acme()).add_theme(forest_like)
+    with serve(tmp_path, app) as client:
+        body = client.get(FEATURE_CONFIG, headers=launcher.headers("features-read")).json()
+    # No theme named for the console: it keeps its own look, but the menu still lists both.
+    assert "theme" not in body
+    offered = {theme["id"]: theme for theme in body["themes"]}
+    assert list(offered) == ["acme", "forest_like"]
+    assert offered["acme"]["scheme"] == "system" and offered["acme"]["tokens"]["dark"] is not None
+    assert offered["forest_like"]["scheme"] == "light" and offered["forest_like"]["tokens"]["dark"] is None
+    assert offered["forest_like"]["label"] == "Woods"
+
+
+def test_a_project_with_no_theme_offers_an_empty_menu(tmp_path: Path, launcher) -> None:
+    with serve(tmp_path, rb2.create_app()) as client:
+        assert client.get(FEATURE_CONFIG, headers=launcher.headers("features-read")).json()["themes"] == []
+
+
 def test_a_theme_without_a_dark_half_is_worn_light_in_the_console() -> None:
     assert console_theme_payload("acme", acme(dark=False).theme, "dark")["scheme"] == "light"
 

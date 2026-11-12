@@ -9,3 +9,15 @@
 .featureSwitch input.switch:checked::after{left:18px}
 .featureSwitch input.switch:disabled{opacity:.5;cursor:not-allowed}
 .featureSwitch input.switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* The theme menu (ADR 0274): one row per look, a swatch, and a scheme select where there is a dark half. */
+.themeList{display:grid}
+.themeRow{display:flex;align-items:center;gap:13px;padding:12px 0;border-bottom:1px solid var(--line-soft);cursor:pointer}
+.themeRow:last-child{border:0}
+.themeRow>label{display:flex;align-items:center;gap:13px;flex:1;min-width:0;cursor:pointer}
+.themeRow input[type=radio]{accent-color:var(--accent);margin:0;flex:none}
+.themeRow h3{margin:0;font-size:14px;color:var(--ink)}
+.themeRow p{margin:3px 0 0;color:var(--ink-faint);font-size:12px}
+.themeRow select{margin-left:auto;flex:none}
+.themeSwatch{display:inline-flex;align-items:flex-end;gap:4px;width:44px;height:30px;padding:5px;border-radius:8px;border:1px solid var(--line);box-sizing:border-box;flex:none}
+.themeSwatch span:first-child{flex:1;height:100%;border-radius:4px;border:1px solid}
+.themeSwatch span:last-child{width:9px;height:9px;border-radius:50%}

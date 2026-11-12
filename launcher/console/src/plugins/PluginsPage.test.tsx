@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { FEATURES_MANAGE, FEATURES_READ, type Permissions } from '../permissions'
-import { type FeatureFlag, PluginsPage } from './PluginsPage'
+import { parseConsoleTheme, type ThemeChoice } from '../console/theme'
+import { type FeatureFlag, PluginsPage, type ThemeMenu } from './PluginsPage'
 
 const permissions = (...ids: string[]): Permissions => ({
     allow: ids.map((permission) => ({ permission, projects: null })),
@@ -60,4 +61,47 @@ it('reads no flags without features.read', async () => {
     await screen.findByText('memory')
     expect(screen.queryByRole('switch')).toBeNull()
     expect(sent).toEqual([])
+})
+
+const ocean = parseConsoleTheme({ id: 'ocean', label: 'Ocean', scheme: 'system', tokens: { light: { '--accent': '#0e7490' }, dark: { '--accent': '#22d3ee' } } })!
+const forest = parseConsoleTheme({ id: 'forest', label: 'Forest', scheme: 'light', tokens: { light: { '--accent': '#2f6f4e' }, dark: null } })!
+
+const menu = (choice: ThemeChoice, chosen: ThemeChoice[]): ThemeMenu => ({
+    offered: [ocean, forest],
+    project: forest,
+    choice,
+    choose: (next) => chosen.push(next),
+})
+
+it("lists the project's themes in a menu and passes on the operator's pick", async () => {
+    const chosen: ThemeChoice[] = []
+    render(<PluginsPage plugins={plugins} project="travel" permissions={permissions()} themes={menu({ kind: 'project' }, chosen)} />)
+    const group = await screen.findByRole('radiogroup', { name: 'Console theme' })
+    expect(group).toBeTruthy()
+    expect(screen.getByRole('radio', { name: /Project default/ })).toBeChecked()
+    expect(screen.getByText('Follows the project: Forest')).toBeTruthy()
+    // A theme without a dark half offers no scheme.
+    expect(screen.queryByRole('combobox', { name: 'Forest scheme' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('radio', { name: /Ocean/ }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Ocean scheme' }), { target: { value: 'dark' } })
+    fireEvent.click(screen.getByRole('radio', { name: /^Console/ }))
+
+    expect(chosen).toEqual([
+        { kind: 'theme', id: 'ocean', scheme: 'system' },
+        { kind: 'theme', id: 'ocean', scheme: 'dark' },
+        { kind: 'console' },
+    ])
+})
+
+it('shows the project default checked when the picked theme is gone', async () => {
+    render(
+        <PluginsPage
+            plugins={plugins}
+            project="travel"
+            permissions={permissions()}
+            themes={menu({ kind: 'theme', id: 'retired', scheme: 'light' }, [])}
+        />,
+    )
+    expect(await screen.findByRole('radio', { name: /Project default/ })).toBeChecked()
 })

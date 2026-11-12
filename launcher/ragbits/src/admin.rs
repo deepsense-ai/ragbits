@@ -393,12 +393,29 @@ fn plugins_listing(live: Option<(&str, &serde_json::Value)>) -> serde_json::Valu
         .filter(|theme| theme.is_object())
         .cloned()
         .unwrap_or(serde_json::Value::Null);
-    serde_json::json!({ "plugins": plugins, "live": live.is_some(), "source": "live-project-config", "theme": theme })
+    // Every theme the project added, for the console's theme menu (ADR 0274): the same data, one
+    // per theme, picked by the operator in place of the project's own pick.
+    let themes = live
+        .and_then(|(_, config)| config.get(CONSOLE_THEMES_KEY))
+        .and_then(serde_json::Value::as_array)
+        .map(|themes| themes.iter().filter(|theme| theme.is_object()).cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    serde_json::json!({
+        "plugins": plugins,
+        "live": live.is_some(),
+        "source": "live-project-config",
+        "theme": theme,
+        "themes": themes,
+    })
 }
 
 /// Where `live` keeps the project's console theme — the feature config's `theme`, renamed so it
 /// cannot be mistaken for the web channel's `ui.themes`.
 const CONSOLE_THEME_KEY: &str = "console_theme";
+
+/// Where `live` keeps every theme the project offers the console's menu — the feature config's
+/// `themes`, renamed for the same reason.
+const CONSOLE_THEMES_KEY: &str = "console_themes";
 
 /// One agent in full: the registry record, live state, and — when the agent answers — what it
 /// announces about itself under `live` ([`fetch_agent_live`]): the installed serve extensions'
@@ -1599,6 +1616,9 @@ fn agent_live(
     let theme = feature_config
         .as_ref()
         .and_then(|body| body.get("theme").filter(|theme| theme.is_object()).cloned());
+    let themes = feature_config
+        .as_ref()
+        .and_then(|body| body.get("themes").filter(|themes| themes.is_array()).cloned());
     let features = feature_config
         .and_then(|body| body.get("features").filter(|features| features.is_object()).cloned());
     let mut live = match (features, config) {
@@ -1611,6 +1631,9 @@ fn agent_live(
     };
     if let (Some(theme), Some(live)) = (theme, live.as_mut().filter(|live| live.is_object())) {
         live[CONSOLE_THEME_KEY] = theme;
+    }
+    if let (Some(themes), Some(live)) = (themes, live.as_mut().filter(|live| live.is_object())) {
+        live[CONSOLE_THEMES_KEY] = themes;
     }
     live
 }
@@ -1691,6 +1714,20 @@ mod agent_live_tests {
         let listing = super::plugins_listing(Some(("demo", &live)));
         assert_eq!(listing["theme"], theme);
         assert_eq!(super::plugins_listing(None)["theme"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn the_themes_the_project_offers_ride_the_feature_config() {
+        let ocean = json!({"id": "ocean", "scheme": "system", "tokens": {"light": {"--accent": "#0e7490"}}});
+        let live = agent_live(
+            Some(json!({"features": {}, "themes": [ocean.clone(), "not a theme"]})),
+            None,
+        )
+        .unwrap();
+        let listing = super::plugins_listing(Some(("demo", &live)));
+        assert_eq!(listing["themes"], json!([ocean]));
+        assert_eq!(listing["theme"], serde_json::Value::Null);
+        assert_eq!(super::plugins_listing(None)["themes"], json!([]));
     }
 
     /// An agent serving `/health` and the feature-config route only — no web channel, so no

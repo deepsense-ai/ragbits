@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { applyConsoleTheme, parseConsoleTheme, safeTokenValue, wearsDark } from './theme'
+import { applyConsoleTheme, parseConsoleTheme, parseConsoleThemes, rememberedThemeChoice, resolveThemeChoice, safeTokenValue, wearsDark } from './theme'
 
 const ocean = {
     id: 'ocean',
@@ -65,5 +65,38 @@ describe('the console theme', () => {
         applyConsoleTheme(null, false, root)
         expect(root.style.getPropertyValue('--accent')).toBe('')
         expect(root.dataset.consoleTheme).toBeUndefined()
+    })
+})
+
+describe('the theme menu', () => {
+    const forest = parseConsoleTheme({ id: 'forest', label: 'Forest', scheme: 'light', tokens: { light: { '--accent': '#2f6f4e' }, dark: null } })!
+    const sea = parseConsoleTheme(ocean)!
+
+    it('keeps each well-formed theme once', () => {
+        const themes = parseConsoleThemes([ocean, { id: 'Bad!' }, ocean, 'x', { ...ocean, id: 'forest' }])
+        expect(themes.map((theme) => theme.id)).toEqual(['ocean', 'forest'])
+        expect(parseConsoleThemes(null)).toEqual([])
+    })
+
+    it("wears the operator's pick over the project's", () => {
+        expect(resolveThemeChoice({ kind: 'project' }, forest, [forest, sea])).toBe(forest)
+        expect(resolveThemeChoice({ kind: 'console' }, forest, [forest, sea])).toBeNull()
+        const worn = resolveThemeChoice({ kind: 'theme', id: 'ocean', scheme: 'dark' }, forest, [forest, sea])
+        expect(worn?.id).toBe('ocean')
+        expect(worn?.scheme).toBe('dark')
+    })
+
+    it('wears a theme with no dark half light, and falls back when a theme is gone', () => {
+        expect(resolveThemeChoice({ kind: 'theme', id: 'forest', scheme: 'dark' }, null, [forest])?.scheme).toBe('light')
+        expect(resolveThemeChoice({ kind: 'theme', id: 'gone', scheme: 'light' }, forest, [sea])).toBe(forest)
+    })
+
+    it('remembers a pick per project', () => {
+        localStorage.setItem('ragbits.console.themeChoice:travel', JSON.stringify({ kind: 'theme', id: 'ocean', scheme: 'system' }))
+        localStorage.setItem('ragbits.console.themeChoice:broken', '{not json')
+        expect(rememberedThemeChoice('travel')).toEqual({ kind: 'theme', id: 'ocean', scheme: 'system' })
+        expect(rememberedThemeChoice('broken')).toEqual({ kind: 'project' })
+        expect(rememberedThemeChoice('other')).toEqual({ kind: 'project' })
+        localStorage.clear()
     })
 })

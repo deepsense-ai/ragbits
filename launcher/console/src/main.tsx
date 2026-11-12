@@ -14,7 +14,7 @@ import { BASE, ROUTE_PATHS, type Route, canonicalPath, parsePath, routeAvailable
 import type { Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
-import { PREFERS_DARK, applyConsoleTheme, parseConsoleTheme, rememberedConsoleTheme, useConsoleTheme, type ConsoleTheme } from './console/theme'
+import { PREFERS_DARK, applyConsoleTheme, parseConsoleTheme, parseConsoleThemes, rememberedConsoleTheme, resolveThemeChoice, useConsoleTheme, useThemeChoice, type ConsoleTheme } from './console/theme'
 
 // Each page is its own chunk, fetched the first time it is opened: the shell loads without the
 // analytics engine, the workflow editor or any page the operator never visits.
@@ -156,7 +156,8 @@ function NotInstalled({route}:{route:Route}) {
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
     // The project's theme (ADR 0272): undefined until /api/plugins first answers, null for none.
     const [consoleTheme,setConsoleTheme]=useState<ConsoleTheme|null|undefined>(undefined)
-    useConsoleTheme(consoleTheme)
+    // Every theme the project added — what the Plugins page's theme menu offers (ADR 0274).
+    const [consoleThemes,setConsoleThemes]=useState<ConsoleTheme[]>([])
     const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[pluginsLive,setPluginsLive]=useState(false),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[denied,setDenied]=useState(false),[route,setRoute]=useState<Route>(routeFromPath)
     const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))
     // Where opening a transcript came from, so leaving it goes back there rather than to a page the
@@ -178,13 +179,17 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions, perm.CONVERSATIONS_READ)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
     // A 403 is a signed-in person without a console role, not a lost session: say so rather than
     // re-checking a session that is fine and rendering the empty project the reads never filled.
-    const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[];live?:boolean;theme?:unknown}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setPluginsLive(p.live===true);if(p.live===true)setConsoleTheme(parseConsoleTheme(p.theme));setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
+    const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[];live?:boolean;theme?:unknown;themes?:unknown}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setPluginsLive(p.live===true);if(p.live===true){setConsoleTheme(parseConsoleTheme(p.theme));setConsoleThemes(parseConsoleThemes(p.themes))}setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
     useEffect(()=>{load();const timer=setInterval(load,5000);return()=>clearInterval(timer)},[])
     // Real usage per project, on its own slow cadence — a pulse costs the project a scan.
     const pulses=usePulses(agents)
     const loadDetail=useMemo(()=>async(name:string)=>json<Detail>(`/api/agents/${encodeURIComponent(name)}`),[])
     const action=async(name:string,verb:'start'|'stop')=>{setBusy(name+verb);try{await json(`/api/agents/${encodeURIComponent(name)}/${verb}`,{method:'POST'});await load()}catch(e){setError(String(e))}finally{setBusy('')}}
     const project=currentProject(agents, overview?.root_project)
+    // The operator's pick in the theme menu, over the project's own: until the project first
+    // answers, the remembered theme holds (undefined).
+    const [themeChoice,chooseTheme]=useThemeChoice(project)
+    useConsoleTheme(consoleTheme===undefined?undefined:resolveThemeChoice(themeChoice,consoleTheme,consoleThemes))
     useEffect(()=>{document.title=project?`${project} · Ragbits console`:'Ragbits console'},[project])
     const selectedProject=agents.find(a=>a.name===project)
     // What this person's permissions let the chrome offer. The server enforces regardless — this
@@ -257,7 +262,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='reports') return <ReportsPage openConversation={openConversation} mayReadConversation={mayReadConversation}/>
         if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
         if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
-        if (route==='plugins') return <PluginsPage plugins={plugins} project={project} permissions={held}/>
+        if (route==='plugins') return <PluginsPage plugins={plugins} project={project} permissions={held} themes={{offered:consoleThemes,project:consoleTheme??null,choice:themeChoice,choose:chooseTheme}}/>
         // Before the first read answers there is no project yet, not "no project".
         if (!project) return overview ? <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main> : null
         if (route==='evaluations') return <EvaluationsPage project={project} permissions={held}/>

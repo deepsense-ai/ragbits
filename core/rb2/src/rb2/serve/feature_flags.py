@@ -87,7 +87,10 @@ def feature_config_router(*, withhold_conversations: bool = False, console_theme
     ``console.conversations`` says whether this host serves the console conversation content —
     ``"served"``, or ``"withheld"`` once the application called ``withhold_conversations()``
     (ADR 0231). ``theme`` is the look the console wears for this project (ADR 0272): present only
-    when ``console_theme`` names a theme the server resolved (an added theme not switched off)."""
+    when ``console_theme`` names a theme the server resolved (an added theme not switched off).
+    ``themes`` lists every resolved theme the same way — what the console's theme menu offers an
+    operator in place of the project's pick (ADR 0274); each is offered following the OS when it
+    has a dark half, light otherwise."""
     router = APIRouter(tags=["console"])
     console = {"conversations": "withheld" if withhold_conversations else "served"}
 
@@ -109,11 +112,13 @@ def feature_config_router(*, withhold_conversations: bool = False, console_theme
                 for permission in extension.console_permissions
             ],
         }
+        themes = themes_of(runtime.extensions)
         if console_theme is not None:
             base, scheme = split_theme_name(console_theme)
-            theme = themes_of(runtime.extensions).get(base)
+            theme = themes.get(base)
             if theme is not None:
                 payload["theme"] = console_theme_payload(base, theme, scheme)
+        payload["themes"] = [console_theme_payload(theme_id, theme, "system") for theme_id, theme in themes.items()]
         return payload
 
     return router

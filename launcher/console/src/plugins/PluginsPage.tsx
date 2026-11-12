@@ -10,9 +10,14 @@
  *
  * A switch applies to the project's server at once: routes, turn hooks and tools. The chat UI reads
  * its configuration when it loads, so an open chat shows the change on its next reload.
+ *
+ * Below them, the theme menu (ADR 0274): the themes the project added, any of which the operator
+ * may wear in the console in place of the project's own pick — in this browser only.
  */
 import { useCallback, useEffect, useState } from 'react'
 
+import type { ConsoleScheme, ConsoleTheme, ThemeChoice } from '../console/theme'
+import { PROJECT_CHOICE, schemeFor } from '../console/theme'
 import { FEATURES_MANAGE, FEATURES_READ, allows, type Permissions } from '../permissions'
 import './plugins.css'
 
@@ -38,7 +43,127 @@ export const flagProvenance = (flag: FeatureFlag): string =>
           }`
         : `Default ${flag.default ? 'on' : 'off'}`
 
-export function PluginsPage({ plugins, project, permissions }: { plugins: Plugin[]; project: string; permissions?: Permissions }) {
+/** What the theme menu needs: the themes on offer, the project's own pick, and the operator's. */
+export type ThemeMenu = {
+    offered: ConsoleTheme[]
+    project: ConsoleTheme | null
+    choice: ThemeChoice
+    choose: (choice: ThemeChoice) => void
+}
+
+const SCHEMES: { value: ConsoleScheme; label: string }[] = [
+    { value: 'light', label: 'Light' },
+    { value: 'dark', label: 'Dark' },
+    { value: 'system', label: 'Follow system' },
+]
+
+/** A small preview of a theme: its ground, a surface and its accent. */
+function Swatch({ theme }: { theme: ConsoleTheme | null }) {
+    const tokens = theme?.tokens.light ?? {}
+    return (
+        <span className="themeSwatch" aria-hidden="true" style={{ background: tokens['--ground'] ?? '#f5f7fb' }}>
+            <span style={{ background: tokens['--surface'] ?? '#fff', borderColor: tokens['--line'] ?? '#e3e8f2' }} />
+            <span style={{ background: tokens['--accent'] ?? '#1b54ff' }} />
+        </span>
+    )
+}
+
+export function ThemesPanel({ menu }: { menu: ThemeMenu }) {
+    const { offered, project, choice, choose } = menu
+    const selected = (option: ThemeChoice['kind'], id?: string) =>
+        choice.kind === option && (choice.kind !== 'theme' || choice.id === id)
+    // A pick of a theme the project no longer offers wears the project's own: show that.
+    const stale = choice.kind === 'theme' && !offered.some((theme) => theme.id === choice.id)
+    const projectLook = project ? `${project.label}${project.tokens.dark ? ` · ${project.scheme}` : ''}` : "the console's own look"
+    return (
+        <section className="panel themesPanel" style={{ marginTop: 18 }}>
+            <div className="panelHead">
+                <div>
+                    <h2>Themes</h2>
+                    <p>
+                        {offered.length
+                            ? `${offered.length} theme${offered.length === 1 ? '' : 's'} added to this project. Pick the look the console wears — in this browser only.`
+                            : 'This project added no theme. Add one with app.add_theme() to offer it here.'}
+                    </p>
+                </div>
+            </div>
+            <div className="themeList" role="radiogroup" aria-label="Console theme">
+                <label className="themeRow">
+                    <input
+                        type="radio"
+                        name="console-theme"
+                        checked={selected('project') || stale}
+                        onChange={() => choose(PROJECT_CHOICE)}
+                    />
+                    <Swatch theme={project} />
+                    <div>
+                        <h3>Project default</h3>
+                        <p>Follows the project: {projectLook}</p>
+                    </div>
+                </label>
+                <label className="themeRow">
+                    <input type="radio" name="console-theme" checked={selected('console')} onChange={() => choose({ kind: 'console' })} />
+                    <Swatch theme={null} />
+                    <div>
+                        <h3>Console</h3>
+                        <p>The console's own look</p>
+                    </div>
+                </label>
+                {offered.map((theme) => {
+                    const on = choice.kind === 'theme' && choice.id === theme.id
+                    const scheme = on ? schemeFor(theme, choice.scheme) : theme.scheme
+                    return (
+                        <div className="themeRow" key={theme.id}>
+                            <label>
+                                <input
+                                    type="radio"
+                                    name="console-theme"
+                                    checked={on}
+                                    onChange={() => choose({ kind: 'theme', id: theme.id, scheme: theme.scheme })}
+                                />
+                                <Swatch theme={theme} />
+                                <div>
+                                    <h3>{theme.label}</h3>
+                                    <p>
+                                        {theme.id}
+                                        {theme.tokens.dark ? '' : ' · light only'}
+                                    </p>
+                                </div>
+                            </label>
+                            {theme.tokens.dark && (
+                                <select
+                                    aria-label={`${theme.label} scheme`}
+                                    value={scheme}
+                                    onChange={(event) =>
+                                        choose({ kind: 'theme', id: theme.id, scheme: event.target.value as ConsoleScheme })
+                                    }
+                                >
+                                    {SCHEMES.map((option) => (
+                                        <option key={option.value} value={option.value}>
+                                            {option.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
+                        </div>
+                    )
+                })}
+            </div>
+        </section>
+    )
+}
+
+export function PluginsPage({
+    plugins,
+    project,
+    permissions,
+    themes,
+}: {
+    plugins: Plugin[]
+    project: string
+    permissions?: Permissions
+    themes?: ThemeMenu
+}) {
     const read = Boolean(project) && allows(permissions, FEATURES_READ)
     const manage = Boolean(project) && allows(permissions, FEATURES_MANAGE)
     const [flags, setFlags] = useState<Record<string, FeatureFlag>>({})
@@ -163,6 +288,7 @@ export function PluginsPage({ plugins, project, permissions }: { plugins: Plugin
                     <div className="empty">Start the project with installed extensions to see them here.</div>
                 )}
             </section>
+            {themes && <ThemesPanel menu={themes} />}
         </main>
     )
 }
