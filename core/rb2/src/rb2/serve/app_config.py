@@ -4,8 +4,9 @@ the console's routes over it.
 The console reads and changes the values through three launcher-only routes, relayed by the
 launcher under the operator's console permissions (``config.read`` / ``config.manage``):
 
-    GET    /api/console/config          every field: its value, default, where the value came from,
-                                        whether it is editable. A secret says only whether it is set.
+    GET    /api/console/config          every field: its group, value, default, where the value came
+                                        from, whether it is editable; and the groups, in order. A
+                                        secret says only whether it is set.
     PUT    /api/console/config/{name}   ``{"value": ..., "updated_by": str?}`` — an editable field's
                                         console value, validated against its annotation.
     DELETE /api/console/config/{name}   forget it: the field is back to its environment variable or
@@ -34,7 +35,7 @@ from rb2.config import install_setting_source
 from rb2.core.app_config import (
     APP_CONFIG_ID,
     CONSOLE_VALUE_TTL_S,
-    FIELD_NAME_RE,
+    FIELD_PATH_RE,
     SCHEMA,
     AppConfig,
     AppConfigError,
@@ -43,6 +44,7 @@ from rb2.core.app_config import (
     clear_console_value,
     describe,
     describe_field,
+    describe_groups,
     editable_field,
     refresh,
     reload,
@@ -80,7 +82,7 @@ def _database(request: Request) -> Database:
 def _editable(config: AppConfig, name: str) -> None:
     """Refuse, before any write, a name that is not an editable field: 404 for none, 409 for a field
     the class did not mark ``Editable``."""
-    if not FIELD_NAME_RE.fullmatch(name):
+    if not FIELD_PATH_RE.fullmatch(name):
         raise HTTPException(status_code=404, detail="no such config field")
     try:
         editable_field(config, name)
@@ -97,7 +99,7 @@ def app_config_router(config: AppConfig) -> APIRouter:
     @router.get("", dependencies=[Depends(launcher_only(SCOPE_CONFIG_READ))])
     async def list_values(db: Database = Depends(_database)) -> dict:
         await refresh(config, db)
-        return {"config": type(config).__name__, "fields": describe(config)}
+        return {"config": type(config).__name__, "groups": describe_groups(config), "fields": describe(config)}
 
     @router.put("/{name}", dependencies=[Depends(launcher_only(SCOPE_CONFIG_MANAGE))])
     async def set_value(name: str, body: ConsoleValueBody, db: Database = Depends(_database)) -> dict:

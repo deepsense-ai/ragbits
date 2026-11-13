@@ -5,6 +5,10 @@ variable with `rb2.Env(...)`: that is how one deployment overrides a value, and 
 secret gets in. A field marked `rb2.Editable()` can also be changed from the console's App config
 page while the project runs; the console's value wins until someone resets it there.
 
+Values are grouped: `config.limits.turns_per_hour` reads the Limits group's field, and the console
+lists each group under its own heading. A group is a `rb2.ConfigGroup` class, declared before
+`Config` and added to it as an annotated field with no default.
+
 Read a value where you need it (`config.house_style`) and a console edit reaches the next request.
 A value handed to something built once at boot (the web channel's welcome copy, an extension's
 factory in extensions/) keeps the one it was given until a restart, so those fields are not
@@ -23,45 +27,30 @@ from pydantic import Field
 load_dotenv()  # this project's .env, on a bare `uv run server.py` too (the launcher hands it down itself)
 
 
-class Config(rb2.AppConfig):
-    # --- the agent -------------------------------------------------------------------------------
+class Welcome(rb2.ConfigGroup):
+    """The landing page: what a visitor sees before the first message. Read at boot by the web channel."""
 
-    model: Annotated[str, rb2.Env("{{model_env}}")] = "{{model_default}}"
-    """The model {{framework_display}} runs on.
+    title: str = "{{name}} is up"
+    """The title above the first message."""
 
-    Read at boot: change it here, or set {{model_env}}, and restart.
-    """
-
-    house_style: {{house_style_type}} = ""
-    """Added to the agent's instructions: tone, language, what to avoid.
-
-    {{house_style_doc}}
-    """
-
-    # --- the landing page, read at boot by the web channel ---------------------------------------
-
-    welcome_title: str = "{{name}} is up"
-    """The title a visitor sees before the first message."""
-
-    welcome_message: str = (
+    message: str = (
         "A freshly scaffolded ragbits agent: for now, a concise general assistant. "
         "Its values live in config.py, its extensions in extensions/, and the console's App config "
         "page changes the editable ones while it runs. "
         "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
     )
-    """The text under the welcome title."""
+    """The text under the title."""
 
     conversation_starters: list[str] = [
         "Introduce yourself: what can you help with?",
         "How do I turn you into a real agent?",
         "Show off: explain something complex, simply.",
     ]
-    """The clickable prompt chips under the welcome message."""
+    """The clickable prompt chips under the message."""
 
-    frontend_dist: Annotated[str | None, rb2.Env("RAGBITS_FRONTEND_DIST")] = None
-    """The built chat UI. The launcher hands it down; unset, the server runs headless."""
 
-    # --- ragbits's own limits: a field bound to a RAGBITS_* variable is what ragbits reads for it --------
+class Limits(rb2.ConfigGroup):
+    """How much one user may do. Each field is bound to the RAGBITS_* variable ragbits reads for it."""
 
     turns_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_TURNS_PER_HOUR"), rb2.Editable()] = 120
     """Chat turns one user may start per hour; 0 lifts the cap. Each turn is a model call you pay for."""
@@ -79,21 +68,48 @@ class Config(rb2.AppConfig):
     pending_share_ttl_days: Annotated[int, Field(ge=1), rb2.Env("RAGBITS_PENDING_SHARE_TTL_DAYS")] = 30
     """Days a share addressed to someone without an account waits for them to sign in."""
 
+
+class Server(rb2.ConfigGroup):
+    """How the server runs. The launcher hands some of these down; the rest are ragbits's own settings."""
+
+    frontend_dist: Annotated[str | None, rb2.Env("RAGBITS_FRONTEND_DIST")] = None
+    """The built chat UI. The launcher hands it down; unset, the server runs headless."""
+
     max_request_bytes: Annotated[int, Field(ge=1), rb2.Env("RAGBITS_MAX_REQUEST_BYTES")] = 40 * 1024 * 1024
     """The largest chat request the server reads, attachments included."""
 
     sse_heartbeat_s: Annotated[float, Field(ge=0), rb2.Env("RAGBITS_SSE_HEARTBEAT_S")] = 5.0
     """Seconds of stream silence before a keep-alive, so a proxy does not close a slow answer; 0 is off."""
 
-    # --- secrets: set in .env or the deployment's environment, never in code ----------------------
-    # The SDKs read these variables themselves; declaring them here lets the console show whether
-    # each is set, and never what it is.
+
+class Secrets(rb2.ConfigGroup):
+    """Set in .env or the deployment's environment, never in code. The SDKs read these variables
+    themselves; declaring them here lets the console show whether each is set, and never what it is."""
 
     openai_api_key: Annotated[str | None, rb2.Env("OPENAI_API_KEY"), rb2.Secret()] = None
     """The OpenAI API key."""
 
     anthropic_api_key: Annotated[str | None, rb2.Env("ANTHROPIC_API_KEY"), rb2.Secret()] = None
     """The Anthropic API key."""
+
+
+class Config(rb2.AppConfig):
+    model: Annotated[str, rb2.Env("{{model_env}}")] = "{{model_default}}"
+    """The model {{framework_display}} runs on.
+
+    Read at boot: change it here, or set {{model_env}}, and restart.
+    """
+
+    house_style: {{house_style_type}} = ""
+    """Added to the agent's instructions: tone, language, what to avoid.
+
+    {{house_style_doc}}
+    """
+
+    welcome: Welcome
+    limits: Limits
+    server: Server
+    secrets: Secrets
 
 
 config = Config()

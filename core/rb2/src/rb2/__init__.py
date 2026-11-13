@@ -31,6 +31,7 @@ from ._brand import BRAND, BRAND_DISPLAY, EVENT_NAMESPACE
 
 if TYPE_CHECKING:
     from .core.app_config import AppConfig as AppConfig
+    from .core.app_config import ConfigGroup as ConfigGroup
     from .core.app_config import Editable as Editable
     from .core.app_config import Env as Env
     from .core.app_config import Secret as Secret
@@ -54,6 +55,7 @@ _PUBLIC: dict[str, str] = {
     # the project's app config and extensions package (ADR 0279)
     "AppConfig": "rb2.core.app_config",
     "Editable": "rb2.core.app_config",
+    "ConfigGroup": "rb2.core.app_config",
     "Env": "rb2.core.app_config",
     "Secret": "rb2.core.app_config",
     "load_extensions": "rb2.serve.extension_package",

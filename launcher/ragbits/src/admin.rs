@@ -5344,20 +5344,25 @@ mod feature_flag_tests {
 ///
 /// The application declares its values in one class (`rb2.AppConfig`) and marks which an operator
 /// may change; the console lists them and sets or resets one through the project's launcher-only
-/// `/api/console/config` routes. The field name rides in the path: the class refuses any name that
-/// is not `[A-Za-z][A-Za-z0-9_]{0,63}`, so anything else is refused here before a token is minted.
+/// `/api/console/config` routes. The field's path rides in the path: a field name is
+/// `[A-Za-z][A-Za-z0-9_]{0,63}`, behind the names of up to three groups it sits in
+/// (`limits.turns_per_hour`), so anything else is refused here before a token is minted.
 /// Who changed it is stamped from the operator's session — the browser's body carries only the value.
 const CONFIG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The largest value the console may send; the project validates it against the field's type.
 pub const CONFIG_BODY_LIMIT: usize = 64 * 1024;
 
-/// A field name as `rb2.AppConfig` accepts one.
-fn is_config_field(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    name.len() <= 64
-        && matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z'))
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+/// A field's path as `rb2.AppConfig` addresses one (`rb2.core.app_config.FIELD_PATH_RE`).
+fn is_config_field(path: &str) -> bool {
+    let segments: Vec<&str> = path.split('.').collect();
+    segments.len() <= 4
+        && segments.iter().all(|name| {
+            let mut bytes = name.bytes();
+            name.len() <= 64
+                && matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z'))
+                && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
 }
 
 /// What the console sends to set one value. Only `value`: an `updated_by` in the browser's body would
@@ -5431,13 +5436,34 @@ mod app_config_tests {
     use crate::admin_auth::AdminPrincipal;
 
     #[test]
-    fn only_a_config_field_name_reaches_the_path() {
-        for name in ["welcome_title", "turns_per_hour", "OPENAI_MODEL", "a1", &"a".repeat(64)] {
-            assert!(is_config_field(name), "{name} is a field name");
+    fn only_a_config_field_path_reaches_the_path() {
+        for name in [
+            "welcome_title",
+            "OPENAI_MODEL",
+            "a1",
+            &"a".repeat(64),
+            "limits.turns_per_hour",
+            "landing.copy.title",
+            "a.b.c.d",
+        ] {
+            assert!(is_config_field(name), "{name} is a field path");
         }
-        for name in
-            ["", "_private", "1st", "welcome-title", "../admin", "a%2Fb", "é", &"a".repeat(65)]
-        {
+        for name in [
+            "",
+            "_private",
+            "1st",
+            "welcome-title",
+            "../admin",
+            "..",
+            "limits.",
+            ".limits",
+            "limits..turns",
+            "limits._hidden",
+            "a.b.c.d.e",
+            "a%2Fb",
+            "é",
+            &"a".repeat(65),
+        ] {
             assert!(!is_config_field(name), "{name:?} must be refused");
         }
     }

@@ -28,14 +28,14 @@ app.configure(rb2.load_extensions(extensions))
 # channel is here because it is added here: none is on by default.
 app.add_channel(
     WebChannel()
-    # The launcher hands down the built chat UI (config.frontend_dist); unset, the server is headless.
-    .set_frontend(config.frontend_dist)
+    # The launcher hands down the built chat UI (config.server.frontend_dist); unset, headless.
+    .set_frontend(config.server.frontend_dist)
     # Branding is configuration the shared chat UI renders — no frontend to fork:
     # .set_title("My assistant")  # unset: the name the launcher serves this agent under
     # .set_logo("brand/logo.svg")  # served by `app.mount_static("/brand", "brand")`
     # .set_themes(["deepsense", "deepsense-dark"], default="deepsense")
-    .set_welcome(title=config.welcome_title, message=config.welcome_message)
-    .set_conversation_starters(config.conversation_starters)
+    .set_welcome(title=config.welcome.title, message=config.welcome.message)
+    .set_conversation_starters(config.welcome.conversation_starters)
 )
 
 

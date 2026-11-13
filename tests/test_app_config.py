@@ -12,7 +12,7 @@ import rb2
 from fastapi.testclient import TestClient
 from pydantic import Field
 from rb2.config import setting
-from rb2.core.app_config import CONSOLE_VALUES, AppConfigError, describe
+from rb2.core.app_config import CONSOLE_VALUES, AppConfigError, describe, describe_groups
 from rb2.core.config import DEFAULT_TURNS_PER_HOUR, turns_per_hour
 from rb2.db import Database
 from rb2.serve import configuration
@@ -260,3 +260,91 @@ def test_a_field_bound_to_a_ragbits_setting_is_what_ragbits_reads_while_the_serv
         assert setting("RAGBITS_TURNS_PER_HOUR") == "5"
         assert setting("RAGBITS_SHARE_LOOKUPS_PER_HOUR") is None
     assert turns_per_hour() == DEFAULT_TURNS_PER_HOUR
+
+
+# --- groups -----------------------------------------------------------------------------------
+
+
+class Copy(rb2.ConfigGroup):
+    """What a visitor reads before the first message."""
+
+    title: Annotated[str, rb2.Editable()] = "Hi there"
+    """The title above the first message."""
+
+    starters: list[str] = ["Hello"]
+
+
+class Caps(rb2.ConfigGroup):
+    turns_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_TURNS_PER_HOUR"), rb2.Editable()] = 30
+
+
+class Landing(rb2.ConfigGroup):
+    """The landing page."""
+
+    copy: Copy
+
+
+class Grouped(rb2.AppConfig):
+    model: str = "openai:gpt-4o-mini"
+
+    landing: Landing
+
+    caps: Caps
+    """Ragbits's own caps."""
+
+
+def test_a_groups_fields_are_read_through_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAGBITS_TURNS_PER_HOUR", "12")
+    config = Grouped()
+    assert (config.landing.copy.title, config.caps.turns_per_hour, config.model) == (
+        "Hi there",
+        12,
+        "openai:gpt-4o-mini",
+    )
+    with pytest.raises(AttributeError, match="read-only"):
+        config.caps.turns_per_hour = 5
+    with pytest.raises(AttributeError, match="no field 'nope'"):
+        config.caps.nope  # noqa: B018
+    assert Grouped(caps={"turns_per_hour": 7}, landing={"copy": {"title": "Yo"}}).landing.copy.title == "Yo"
+
+
+def test_the_console_lists_groups_in_order_with_their_descriptions() -> None:
+    described = describe(Grouped())
+    assert [(row["name"], row["group"], row["label"]) for row in described] == [
+        ("model", "", "Model"),
+        ("landing.copy.title", "landing.copy", "Title"),
+        ("landing.copy.starters", "landing.copy", "Starters"),
+        ("caps.turns_per_hour", "caps", "Turns per hour"),
+    ]
+    assert describe_groups(Grouped()) == [
+        {"name": "landing", "label": "Landing", "description": "The landing page."},
+        {"name": "landing.copy", "label": "Copy", "description": "What a visitor reads before the first message."},
+        {"name": "caps", "label": "Caps", "description": "Ragbits's own caps."},
+    ]
+    assert described[1]["description"] == "The title above the first message."
+
+
+def test_a_group_has_no_default_and_is_never_built_on_its_own() -> None:
+    with pytest.raises(TypeError, match="a group has no default"):
+
+        class Defaulted(rb2.AppConfig):
+            caps: Caps = Caps  # type: ignore[assignment]
+
+    with pytest.raises(TypeError, match="config group"):
+        Caps()
+
+
+def test_an_operator_changes_a_grouped_value_by_its_path(serve, launcher) -> None:
+    config = Grouped()
+    manage = launcher.headers("config-manage")
+    with serve(config) as client:
+        listed = client.get(CONFIG, headers=launcher.headers("config-read")).json()
+        assert [group["name"] for group in listed["groups"]] == ["landing", "landing.copy", "caps"]
+        saved = client.put(f"{CONFIG}/caps.turns_per_hour", json={"value": 4}, headers=manage)
+        assert (saved.status_code, saved.json()["name"], saved.json()["group"]) == (200, "caps.turns_per_hour", "caps")
+        assert config.caps.turns_per_hour == 4
+        assert turns_per_hour() == 4
+        assert client.put(f"{CONFIG}/landing.copy.title", json={"value": "Yo"}, headers=manage).status_code == 200
+        assert config.landing.copy.title == "Yo"
+        assert client.put(f"{CONFIG}/landing.copy.starters", json={"value": []}, headers=manage).status_code == 409
+        assert client.put(f"{CONFIG}/caps", json={"value": 1}, headers=manage).status_code == 404

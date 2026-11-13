@@ -57,14 +57,14 @@ app.add_theme(
 
 app.add_channel(
     WebChannel()
-    .set_frontend(config.frontend_dist)
+    .set_frontend(config.server.frontend_dist)
     .set_title("Acme Helpdesk")
     .set_logo("brand/logo.svg")
     # Acme's theme in both halves, then the stock look — the switcher cycles these, and a fresh
     # browser starts dark. Being the default, `acme-dark` is also what the admin console wears.
     .set_themes(["acme-dark", "acme", "acme-system", "deepsense"], default="acme-dark")
-    .set_welcome(title=config.welcome_title, message=config.welcome_message)
-    .set_conversation_starters(config.conversation_starters)
+    .set_welcome(title=config.welcome.title, message=config.welcome.message)
+    .set_conversation_starters(config.welcome.conversation_starters)
 )
 
 

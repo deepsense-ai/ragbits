@@ -10,8 +10,8 @@ every part of the chat shell a deployment usually wants to own, and nothing else
 | Header title | `WebChannel.set_title("Acme Helpdesk")` |
 | Logo | `brand/logo.svg`, served by `app.mount_static("/brand", ...)` and named by `set_logo("brand/logo.svg")` |
 | Theme | `app.add_theme(Extension("acme", theme=Theme(...)))`, offered by `set_themes(["acme-dark", "acme", "acme-system", "deepsense"], default="acme-dark")` — the admin console wears it too ([Themes](../../docs/concepts/themes.md)) |
-| Welcome text | `welcome_title` / `welcome_message` in `config.py`, handed to `set_welcome(...)` |
-| Conversation starters | `conversation_starters` in `config.py`, handed to `set_conversation_starters(...)` |
+| Welcome text | `Welcome.title` / `Welcome.message` in `config.py`, handed to `set_welcome(...)` |
+| Conversation starters | `Welcome.conversation_starters` in `config.py`, handed to `set_conversation_starters(...)` |
 
 The chat UI is the shared host app (`channels/web/apps/chat`) the launcher builds and hands to every
 project as `RAGBITS_FRONTEND_DIST`; this directory holds no frontend code. Every value above reaches it

@@ -233,13 +233,16 @@ def test_the_console_lists_the_scaffolded_app_config(framework, tmp_path):
 
     status, listed = result[probe]
     assert status == 200
+    assert [group["name"] for group in listed["groups"]] == ["welcome", "limits", "server", "secrets"]
     fields = {field["name"]: field for field in listed["fields"]}
     model_env, model_default = MODEL_SETTINGS[framework]
     assert (fields["model"]["env"], fields["model"]["value"]) == (model_env, model_default)
-    assert fields["welcome_title"]["value"] == "my-agent is up"
-    assert fields["turns_per_hour"]["editable"] and fields["turns_per_hour"]["env"] == "RAGBITS_TURNS_PER_HOUR"
+    assert fields["welcome.title"]["value"] == "my-agent is up"
+    assert (
+        fields["limits.turns_per_hour"]["editable"] and fields["limits.turns_per_hour"]["env"] == "RAGBITS_TURNS_PER_HOUR"
+    )
     assert fields["house_style"]["editable"] is (framework != "claude_agent")
-    assert fields["openai_api_key"]["secret"] and fields["openai_api_key"]["set"] is False
+    assert fields["secrets.openai_api_key"]["secret"] and fields["secrets.openai_api_key"]["set"] is False
 
 
 def test_the_app_configs_limits_are_ragbitss_own_defaults():

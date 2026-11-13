@@ -53,6 +53,9 @@ The application's own values, declared once in a `rb2.AppConfig` class with thei
 and served by `app.set_app_config(config)` ([ADR 0279](../docs/adr/0279-a-project-declares-its-values-in-an-app-config-class-and-its-extensions-one-file-each.md)).
 A field reads the environment only through `rb2.Env`; one bound to a `RAGBITS_*` setting is what
 ragbits reads for it while the server runs. Not the project configuration, which is the launcher's.
+A **config group** (`rb2.ConfigGroup`) is a named section of it: a field annotated with one
+(`limits: Limits`) is read as `config.limits.<name>`, addressed by its path `limits.<name>`, and
+listed under its own heading on the console.
 _Avoid_: settings (a user's answers to the settings form), feature config, config (bare), `.env`
 defaults
 

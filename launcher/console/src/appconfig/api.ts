@@ -12,7 +12,10 @@ export type ConfigSource = 'console' | 'environment' | 'default' | 'argument'
 
 /** One field as the project's `/api/console/config` lists it. A secret's `value` is always null. */
 export interface ConfigField {
+  /** The field's path: its name behind its groups' (`limits.turns_per_hour`). */
   name: string
+  /** The path of the group it sits in, `''` for a field of the config itself. */
+  group: string
   label: string
   description: string
   /** The field's JSON Schema, from its annotation (`{}` for a type pydantic cannot describe). */
@@ -29,10 +32,50 @@ export interface ConfigField {
   updated_by: string | null
 }
 
+/** One `rb2.ConfigGroup` the class declares: a heading on the page. */
+export interface ConfigGroupInfo {
+  name: string
+  label: string
+  description: string
+}
+
 export interface AppConfigListing {
   /** The class's name, e.g. `Config`. */
   config: string
+  /** The groups, in declaration order; nested ones by path (`landing.copy`). */
+  groups: ConfigGroupInfo[]
   fields: ConfigField[]
+}
+
+/** One panel of the page: a group's own fields under its heading. */
+export interface ConfigSection {
+  name: string
+  label: string
+  description: string
+  fields: ConfigField[]
+}
+
+/**
+ * The page's panels, in declaration order: the config's own fields first, as General, then each
+ * group with fields of its own — a nested group headed by its whole path (`Landing · Copy`). A group
+ * holding only groups has no panel of its own.
+ */
+export function sectionsOf(listing: AppConfigListing): ConfigSection[] {
+  const labels = new Map(listing.groups.map((group) => [group.name, group.label]))
+  const heading = (path: string) =>
+    path
+      .split('.')
+      .map((_, depth, parts) => labels.get(parts.slice(0, depth + 1).join('.')) ?? parts[depth])
+      .join(' · ')
+  const general: ConfigSection = { name: '', label: 'General', description: '', fields: [] }
+  const byGroup = new Map<string, ConfigSection>(
+    listing.groups.map((group) => [group.name, { ...group, label: heading(group.name), fields: [] }]),
+  )
+  for (const field of listing.fields) {
+    const section = field.group ? byGroup.get(field.group) : general
+    ;(section ?? general).fields.push(field)
+  }
+  return [general, ...byGroup.values()].filter((section) => section.fields.length > 0)
 }
 
 export class ConfigApiError extends Error {
