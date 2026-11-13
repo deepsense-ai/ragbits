@@ -22,6 +22,7 @@ import contextvars
 import logging
 import re
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
     from rb2.ext import Principal, TurnContext
 
 logger = logging.getLogger("serve")
+
+_WRITING = weakref.WeakKeyDictionary()
 
 #: The CUSTOM event a generated file rides on — extension-id prefixed (ADR 0020, ADR 0001: the
 #: ``ragbits.*`` names are reserved for core's own). Its ``value`` is :meth:`GeneratedFile.to_payload`.
@@ -89,6 +92,25 @@ class FilesService:
     storage: FileStorage
     render_pages: PageRenderer | None = None
     retention_days: int | None = None
+    _writing: set[tuple[str, str]] = field(default_factory=set, init=False, repr=False)
+
+    _uploads: set[asyncio.Task] = field(default_factory=set, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._writing = _WRITING.setdefault(self.db, set())
+
+    def _upload_finished(self, key: tuple[str, str], task: asyncio.Task) -> None:
+        self._uploads.discard(task)
+        self._writing.discard(key)
+        if not task.cancelled():
+            task.exception()  # The durable intent carries recovery, not an unhandled task log.
+
+    async def close(self) -> None:
+        """Stop orphan uploads after the cleanup worker stops; intents survive shutdown."""
+        pending = list(self._uploads)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
     @property
     def store(self) -> GeneratedFileStore:
@@ -118,6 +140,7 @@ class FilesService:
         """
         if not isinstance(data, (bytes, bytearray)):
             raise TypeError("data must be bytes")
+        epochs = await self.store.source_epochs(tenant_id, conversation_id)
         version = 1
         if parent_id is not None:
             parent = await self.store.aget(tenant_id, parent_id)
@@ -126,52 +149,61 @@ class FilesService:
             version = parent.version + 1
         file_id = uuid.uuid4().hex
         owner_key = owner_user_id or ""
-        ref = await self.storage.put(
-            tenant_id, owner_key, f"generated/{file_id}/{_safe_name(name)}", bytes(data), content_type=mime_type
-        )
-        page_refs = await self._store_pages(tenant_id, owner_key, file_id, name, mime_type, bytes(data), pages)
-        return await self.store.ainsert(
-            tenant_id=tenant_id,
-            file_id=file_id,
-            owner_user_id=owner_user_id,
-            conversation_id=conversation_id,
-            filename=name,
-            mime_type=mime_type,
-            ref=ref,
-            pages=page_refs,
-            parent_id=parent_id,
-            version=version,
-            metadata=metadata,
-        )
-
-    async def _store_pages(
-        self,
-        tenant_id: str,
-        owner_key: str,
-        file_id: str,
-        name: str,
-        mime_type: str,
-        data: bytes,
-        pages: Sequence[bytes] | None,
-    ) -> list[FileRef]:
+        # Render before registering addresses; the durable intent precedes every byte write.
         if pages is None and self.render_pages is not None:
             try:
-                pages = list(await self.render_pages(name, mime_type, data))
+                pages = list(await self.render_pages(name, mime_type, bytes(data)))
             except Exception:
-                logger.exception("page renderer failed for %r — stored without a preview", name)
-                pages = None
-        refs: list[FileRef] = []
-        for number, image in enumerate(pages or (), start=1):
-            refs.append(
-                await self.storage.put(
-                    tenant_id,
-                    owner_key,
-                    f"generated/{file_id}/pages/{number}.png",
-                    bytes(image),
-                    content_type="image/png",
+                logger.warning("page renderer failed; storing without preview")
+                pages = []
+        pages = list(pages or ())
+        refs = [FileRef(tenant_id, owner_key, f"generated/{file_id}/{_safe_name(name)}", mime_type, len(data))]
+        refs.extend(
+            FileRef(tenant_id, owner_key, f"generated/{file_id}/pages/{number}.png", "image/png", len(image))
+            for number, image in enumerate(pages, 1)
+        )
+        key = (tenant_id, file_id)
+        self._writing.add(key)
+        detached = False
+        try:
+            await self.store.begin_write(tenant_id, file_id, conversation_id, refs, epochs)
+            for ref, payload in zip(refs, [bytes(data), *pages]):
+                # A cancelled caller must not let cleanup race a still-running storage put.
+                task = asyncio.create_task(
+                    self.storage.put(
+                        ref.tenant_id, ref.owner_id, ref.key, bytes(payload), content_type=ref.content_type
+                    )
                 )
+                self._uploads.add(task)
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    # End the turn immediately, while cleanup waits for the actual upload.
+                    detached = True
+                    task.add_done_callback(lambda finished: self._upload_finished(key, finished))
+                    raise
+                finally:
+                    if not detached:
+                        self._uploads.discard(task)
+            return await self.store.ainsert(
+                tenant_id=tenant_id,
+                file_id=file_id,
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                filename=name,
+                mime_type=mime_type,
+                ref=refs[0],
+                pages=refs[1:],
+                parent_id=parent_id,
+                version=version,
+                metadata=metadata,
             )
-        return refs
+        except BaseException:
+            # Retain the intent on failure: recovery must settle the storage writes before deletion.
+            raise
+        finally:
+            if not detached:
+                self._writing.discard(key)
 
     # --- the owner's reads ----------------------------------------------------------------------
 
@@ -222,6 +254,22 @@ class FilesService:
         """One cleanup pass: expire what retention allows, then hand every tombstoned ref to the
         storage. Returns ``{"expired": n, "deleted_bytes": m}``. Safe to run at any time and
         idempotent — a ref the storage no longer has is a no-op delete."""
+        for key, intent in await self.store.pending_writes():
+            if tuple(key) in self._writing:
+                continue
+            # External backends must fence/settle writes at their boundary after a crash.
+            # Without that acknowledgement keep the obligation durable and visible.
+            from rb2.ext.files import DatabaseFileStorage, LocalDirectoryFileStorage
+
+            from .storage import TableFileStorage
+            from .store import _ref_from_row
+
+            refs = [_ref_from_row(row) for row in intent["refs"]]
+            settled = isinstance(self.storage, (TableFileStorage, DatabaseFileStorage, LocalDirectoryFileStorage))
+            if not settled and (settle := getattr(self.storage, "settle_writes", None)) is not None:
+                settled = await settle(refs)
+            if settled:
+                await self.store.abandon_write(key[0], key[1])
         expired = 0
         if self.retention_days is not None:
             cutoff = (now or now_utc()) - timedelta(days=self.retention_days)
@@ -344,8 +392,8 @@ class FilesHooks(TurnHooks):
 
     async def after_commit(self, ctx: TurnContext, turn_index: int, emit: Callable[[Any], Awaitable[None]]) -> None:
         """Announce each file registered this turn as a live ``files.generated`` event — after the
-        turn is on record. Registration itself happens earlier and can outlive a dropped turn or
-        race with erasure. Live only, as
+        turn is on record. Registration itself happens earlier and can outlive a dropped turn; one
+        that races an erasure is refused by the erase epochs (ADR 0278). Live only, as
         every post-commit event is: a replay lists the conversation's files through
         ``GET /api/files`` instead."""
         turn = ctx.extras.get(EXTENSION_ID)

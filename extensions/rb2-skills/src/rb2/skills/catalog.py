@@ -5,7 +5,9 @@ or bare; a bare name resolves the personal namespace first, because a user who i
 ``refund_policy`` means theirs, and a shipped skill of the same name is still reachable by its
 qualified spelling. The catalog is built once per turn from a snapshot of the user's rows, so
 the menu, invocations and file reads refer to the same revision of each skill. Personal files
-are read lazily, however, and an edit or deletion can remove them during the turn (ADR 0118).
+are read lazily against an execution pin: an edit or deletion retires the previous revision, but
+its files stay until the last pinned reader finishes; only a tenant erasure revokes a pin
+mid-turn (ADR 0278).
 """
 
 from __future__ import annotations

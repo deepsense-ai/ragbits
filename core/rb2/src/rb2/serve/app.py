@@ -251,10 +251,10 @@ def build_fastapi_app(
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
-    ``rb2.history.db.resolve_db_path``). The chat UI's payload and frontend dist
+    ``rb2.history.db.resolve_db_path``). The chat UI's payload and the frontend dist
     are the web channel's (``rb2.web``): add it to a ``RagbitsApp`` (``add_channel(WebChannel()...)``,
     ADR 0168) or pass its extension here (``extensions={"web": WebChannel()...extension()}``).
-    The common ``/agui`` route belongs to serve and is served either way.
+    ``POST /agui`` belongs to ``rb2.serve`` and is served independently of channels.
     ``erase_usage`` is the consumer's policy for a deleted conversation's billing rows —
     ``"tombstone"`` (anonymize, keep sums stable) or ``"delete"``
     (see ``rb2.history.retention.erase_conversation``). Write-time annotation is a serve
@@ -389,6 +389,12 @@ def build_fastapi_app(
         for _router in _ext.routers:
             app.include_router(_router, dependencies=_gate)
     # The console's switch for them, launcher-only; served on every server, empty without flags.
+    from rb2.config import screening_failure_policy
+
+    logger.info("Credential screening policy=%s", screening_failure_policy())
+    from .client_config import client_config_router
+
+    app.include_router(client_config_router(runtime))
     app.include_router(feature_flags_router())
     # What the flags resulted in, for the launcher: core's, so it is served whatever channels the
     # application added — the web channel's `/api/config` is not the only way to read it (ADR 0173).

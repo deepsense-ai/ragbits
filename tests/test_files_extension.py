@@ -380,3 +380,152 @@ def test_the_files_action_is_published_as_the_application_set_it(conversation_ac
         "previews": False,
         "conversation_action": conversation_action,
     }
+
+
+@pytest.mark.asyncio
+async def test_delayed_upload_cannot_publish_after_tenant_erasure(db_conn, tenant):
+    import asyncio
+
+    from rb2.files.store import FILES_MODULE, INTENTS, erase_tenant
+
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    class Delayed(TableFileStorage):
+        async def put(self, *args, **kwargs):
+            started.set()
+            await resume.wait()
+            return await super().put(*args, **kwargs)
+
+    service = FilesService(db=db_conn, storage=Delayed(db_conn))
+    upload = asyncio.create_task(
+        service.register(
+            tenant_id=tenant,
+            owner_user_id="alice",
+            conversation_id="c",
+            name="x",
+            data=b"late",
+            mime_type="text/plain",
+            pages=[b"preview"],
+        )
+    )
+    await started.wait()
+    with db_conn.write_sync(FILES_MODULE.module_id, replicate=False) as txn:
+        erase_tenant(txn, tenant)
+    assert (await service.sweep())["deleted_bytes"] == 0
+    resume.set()
+    with pytest.raises(ValueError, match="erased"):
+        await upload
+    assert await service.store.alist_for_owner(tenant, "alice") == []
+    assert (await service.sweep())["deleted_bytes"] == 2
+    with db_conn.read() as view:
+        assert view.range(INTENTS) == []
+    assert await service.storage.list(tenant, "alice") == []
+
+
+@pytest.mark.asyncio
+async def test_tenant_erasure_keeps_external_cleanup_until_acknowledged(db_conn, tenant):
+    from rb2.files.store import FILES_MODULE, erase_tenant
+
+    class External:
+        def __init__(self):
+            self.inner = TableFileStorage(db_conn)
+            self.fail = True
+
+        async def put(self, *args, **kwargs):
+            return await self.inner.put(*args, **kwargs)
+
+        async def delete(self, ref):
+            if self.fail:
+                raise OSError("offline")
+            await self.inner.delete(ref)
+
+    storage = External()
+    service = FilesService(db=db_conn, storage=storage)
+    await service.register(
+        tenant_id=tenant, owner_user_id="alice", conversation_id=None, name="x", data=b"data", mime_type="text/plain"
+    )
+    with db_conn.write_sync(FILES_MODULE.module_id, replicate=False) as txn:
+        erase_tenant(txn, tenant)
+    await service.sweep()
+    assert len(service.store.take_tombstones()) == 1
+    storage.fail = False
+    assert (await FilesService(db=db_conn, storage=storage).sweep())["deleted_bytes"] == 1
+    assert service.store.take_tombstones() == []
+
+
+@pytest.mark.asyncio
+async def test_interrupted_external_write_waits_for_storage_settlement(db_conn, tenant):
+    from rb2.ext.files import FileRef
+    from rb2.files.store import INTENTS
+
+    class External:
+        ready = False
+
+        def __init__(self):
+            self.data = {}
+
+        async def put(self, tenant_id, owner_id, key, data, *, content_type):
+            ref = FileRef(tenant_id, owner_id, key, content_type, len(data))
+            self.data[ref.key] = data
+            raise OSError("connection lost before acknowledgement")
+
+        async def settle_writes(self, refs):
+            return self.ready
+
+        async def delete(self, ref):
+            self.data.pop(ref.key, None)
+
+    storage = External()
+    with pytest.raises(OSError):
+        await FilesService(db_conn, storage).register(
+            tenant_id=tenant,
+            owner_user_id="alice",
+            conversation_id=None,
+            name="x",
+            data=b"partial",
+            mime_type="text/plain",
+            pages=[b"preview"],
+        )
+    recovered = FilesService(db_conn, storage)
+    assert (await recovered.sweep())["deleted_bytes"] == 0
+    with db_conn.read() as view:
+        assert len(view.range(INTENTS)) == 1
+    assert storage.data
+    storage.ready = True
+    assert (await recovered.sweep())["deleted_bytes"] == 2
+    assert storage.data == {}
+
+
+@pytest.mark.asyncio
+async def test_cancelled_registration_keeps_cleanup_behind_its_upload(db_conn, tenant):
+    import asyncio
+
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    class Delayed(TableFileStorage):
+        async def put(self, *args, **kwargs):
+            started.set()
+            await resume.wait()
+            return await super().put(*args, **kwargs)
+
+    service = FilesService(db_conn, Delayed(db_conn))
+    upload = asyncio.create_task(
+        service.register(
+            tenant_id=tenant,
+            owner_user_id="alice",
+            conversation_id=None,
+            name="x",
+            data=b"late",
+            mime_type="text/plain",
+        )
+    )
+    await started.wait()
+    upload.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await upload
+    assert (await service.sweep())["deleted_bytes"] == 0
+    resume.set()
+    await asyncio.gather(*service._uploads)
+    await asyncio.sleep(0)  # run the upload-completion callback
+    assert (await service.sweep())["deleted_bytes"] == 1
+    assert await service.storage.list(tenant, "alice") == []

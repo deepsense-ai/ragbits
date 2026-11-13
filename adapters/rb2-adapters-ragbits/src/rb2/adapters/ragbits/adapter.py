@@ -55,6 +55,7 @@ from rb2.adapter import (
     drain_artifacts,
     journal_delta,
     last_user_message,
+    require_screenable_path,
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
@@ -346,6 +347,7 @@ class RagbitsAgentAdapter:
         try:
             while True:
                 agent = prepare_agent(self.agent_factory(), base)
+                require_screenable_path(opaque=bool(getattr(agent, "tools", True)))
                 run_arg = self._run_argument(agent, text)
                 handle = None
                 try:
@@ -467,6 +469,7 @@ class RagbitsFunctionAdapter:
         return self._stream(ctx)
 
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
+        require_screenable_path(opaque=True)
         run_input = ctx.run_input
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 

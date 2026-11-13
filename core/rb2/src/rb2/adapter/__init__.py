@@ -8,6 +8,7 @@ adapter that also ships an extension (``ragbits_chat``) builds that half against
 
 from __future__ import annotations
 
+from rb2.config import screening_failure_policy
 from rb2.core.adapter import (
     AdapterCut,
     AppCut,
@@ -50,7 +51,7 @@ from rb2.core.limits import FixedWindowLimit
 from rb2.core.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
 from rb2.core.subagents import SubagentDeclaration, SubagentOutcome
 from rb2.core.tool_declaration import UNSPECIFIED, ToolDeclaration, declare_tool
-from rb2.core.tools import ToolSpec, tool_call_scope
+from rb2.core.tools import ToolSpec, require_screenable_path, tool_call_scope
 from rb2.core.usage import record_llm_calls
 from rb2.history.blobs import BlobStore, is_blob_ref
 from rb2.history.memory_journal import journal_delta
@@ -88,6 +89,8 @@ __all__ = [
     "SubagentProgress",
     "ToolDeclaration",
     "ToolSpec",
+    "require_screenable_path",
+    "screening_failure_policy",
     "TurnContext",
     "TurnResult",
     "UNSPECIFIED",

@@ -251,6 +251,8 @@ class MemoryProposal:
     expires_at: datetime
     #: For an ``update``, the text of the entry it would replace, read when the proposal is.
     previous: str | None = None
+    claim_token: str | None = None
+    generation: int = 0
 
 
 @dataclass(frozen=True)

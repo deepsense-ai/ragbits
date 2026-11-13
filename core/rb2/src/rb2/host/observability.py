@@ -409,10 +409,16 @@ class HostMetrics:
 
     def snapshot(self) -> dict:
         """This host's whole registry, plus what it is — a baseline worth keeping (T29)."""
-        return {"mode": self.mode, "backend": self.backend, **self.registry.snapshot()}
+        from rb2.core.redaction import SCREENING_METRICS
+
+        result = {"mode": self.mode, "backend": self.backend, **self.registry.snapshot()}
+        result["metrics"].update(SCREENING_METRICS.snapshot()["metrics"])
+        return result
 
     def render_prometheus(self) -> str:
-        return self.registry.render_prometheus()
+        from rb2.core.redaction import SCREENING_METRICS
+
+        return self.registry.render_prometheus() + SCREENING_METRICS.render_prometheus()
 
 
 # --- the console read families -------------------------------------------------------------------

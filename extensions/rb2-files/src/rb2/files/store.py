@@ -12,8 +12,9 @@ Deleting a file is two steps in two places: the row goes inside a write transact
 retention sweep), and the bytes go through the storage's async ``delete`` — which cannot run inside
 a redb transaction. So the transaction leaves a **tombstone** naming each ref, and the sweep
 (:meth:`GeneratedFileStore.take_tombstones`) hands them to the storage afterwards. The built-in
-table storage can also be deleted in place. Tenant erasure currently removes the tombstones too,
-so it loses pending cleanup for an external backend (ADR 0116).
+table storage can also be deleted in place. Tenant erasure keeps the tombstones, so pending cleanup
+for an external backend survives it, and advances an erase epoch that a write begun before the
+erasure is refused against (ADR 0278).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from datetime import datetime
 from typing import Any
 
 from rb2.db import Context, Database, KeyColumn, ModuleHandle, ReadView, Schema, WriteView, pack_key
-from rb2.ext.record import now_utc, to_us
+from rb2.ext.files import FileRef
 from rb2.ext.record import CONVERSATIONS, now_utc, to_us
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the
@@ -53,7 +54,10 @@ TOMBSTONES = FILES_MODULE.table("tombstones", key=("tenant_id", "owner_id", "key
 # -> {content_type, size, data} — the built-in table storage's bytes (see ``storage.py``).
 BYTES = FILES_MODULE.table("bytes", key=("tenant_id", "owner_id", "key"), replicate=False)
 
-SCHEMA = Schema(version=1, tables=[GENERATED, BY_OWNER, BY_CONV, BY_CREATED, PAGES, TOMBSTONES, BYTES])
+EPOCHS = FILES_MODULE.table("epochs", key=("tenant_id", "scope"))
+INTENTS = FILES_MODULE.table("intents", key=("tenant_id", "file_id"), replicate=False)
+
+SCHEMA = Schema(version=1, tables=[GENERATED, BY_OWNER, BY_CONV, BY_CREATED, PAGES, TOMBSTONES, BYTES, EPOCHS, INTENTS])
 
 
 def _ref_to_row(ref: FileRef) -> dict[str, Any]:
@@ -176,6 +180,7 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
     it downloadable would leave part of the transcript behind. The bytes are tombstoned for the
     sweep; the rows go now, inside core's erase transaction."""
     counts: dict[str, int] = {}
+    _advance(view, tenant_id, "conversation:" + conversation_id)
     for key, _ in view.prefix(BY_CONV, tenant_id, conversation_id):
         _merge(counts, _delete_file_in(view, tenant_id, key[2]))
     return counts
@@ -186,11 +191,23 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     built-in table storage's rows are keyed by tenant and are swept here directly, so a tenant
     erase leaves no bytes behind even before the cleanup runs."""
     counts: dict[str, int] = {}
+    _advance(view, tenant_id, "tenant")
     for key, _ in view.prefix(GENERATED, tenant_id):
         _merge(counts, _delete_file_in(view, tenant_id, key[1]))
     counts[BYTES.name] = view.delete_prefix(BYTES, tenant_id)
-    view.delete_prefix(TOMBSTONES, tenant_id)
     return counts
+
+
+def _advance(txn: WriteView, tenant_id: str, scope: str) -> None:
+    row = txn.get(EPOCHS, (tenant_id, scope)) or {}
+    txn.put(EPOCHS, (tenant_id, scope), {"value": row.get("value", 0) + 1})
+
+
+def _epochs(txn: ReadView, tenant_id: str, conversation_id: str | None) -> list[int]:
+    return [
+        (txn.get(EPOCHS, (tenant_id, scope)) or {}).get("value", 0)
+        for scope in ("tenant", "conversation:" + (conversation_id or ""))
+    ]
 
 
 class GeneratedFileStore:
@@ -199,6 +216,47 @@ class GeneratedFileStore:
 
     def __init__(self, db: Database) -> None:
         self.db = db
+
+    async def source_epochs(self, tenant_id: str, conversation_id: str | None) -> list[int]:
+        return await self.db.aread(lambda view: _epochs(view, tenant_id, conversation_id))
+
+    async def begin_write(
+        self,
+        tenant_id: str,
+        file_id: str,
+        conversation_id: str | None,
+        refs: list[FileRef],
+        epochs: list[int] | None = None,
+    ) -> None:
+        def begin(txn):
+            conversation = txn.get(CONVERSATIONS, (tenant_id, conversation_id)) if conversation_id else None
+            if (conversation and conversation.get("status") == "deleted") or (
+                epochs is not None and epochs != _epochs(txn, tenant_id, conversation_id)
+            ):
+                raise ValueError("Generated file source was erased")
+            txn.put(
+                INTENTS,
+                (tenant_id, file_id),
+                {
+                    "epochs": _epochs(txn, tenant_id, conversation_id),
+                    "refs": [_ref_to_row(ref) for ref in refs],
+                },
+            )
+
+        await self.db.awrite(begin, FILES_MODULE.module_id, replicate=False)
+
+    async def abandon_write(self, tenant_id: str, file_id: str) -> None:
+        def abandon(txn):
+            row = txn.get(INTENTS, (tenant_id, file_id))
+            if row:
+                for ref in row["refs"]:
+                    _tombstone(txn, _ref_from_row(ref))
+                txn.delete(INTENTS, (tenant_id, file_id))
+
+        await self.db.awrite(abandon, FILES_MODULE.module_id, replicate=False)
+
+    async def pending_writes(self):
+        return await self.db.aread(lambda view: list(view.range(INTENTS)))
 
     # --- writing ------------------------------------------------------------------------------
 
@@ -221,6 +279,12 @@ class GeneratedFileStore:
     ) -> GeneratedFile:
         if txn.get(GENERATED, (tenant_id, file_id)) is not None:
             raise ValueError("Generated file ID already exists")
+        intent = txn.get(INTENTS, (tenant_id, file_id))
+        conversation = txn.get(CONVERSATIONS, (tenant_id, conversation_id)) if conversation_id else None
+        if (conversation and conversation.get("status") == "deleted") or (
+            intent and intent["epochs"] != _epochs(txn, tenant_id, conversation_id)
+        ):
+            raise ValueError("Generated file source was erased")
         now = created_at or now_utc()
         if now.utcoffset() is None:
             raise ValueError("Generated file creation time must include a timezone")
@@ -245,6 +309,8 @@ class GeneratedFileStore:
             txn.put(BY_CONV, (tenant_id, conversation_id, file_id), {})
         for number, page in enumerate(pages, start=1):
             txn.put(PAGES, (tenant_id, file_id, number), {"ref": _ref_to_row(page)})
+        if intent:
+            txn.delete(INTENTS, (tenant_id, file_id))
         return _to_file(tenant_id, file_id, row)
 
     async def ainsert(self, **kwargs: Any) -> GeneratedFile:

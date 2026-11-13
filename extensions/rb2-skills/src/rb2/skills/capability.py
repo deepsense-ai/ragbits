@@ -246,11 +246,13 @@ class SkillsCapability:
             return SkillCatalog.build(shipped)
         service = SkillService(db, self._files_for(db))
         try:
-            personal = await service.list(principal.tenant_key, principal.user_id)
+            token, personal = await service.store.pin(principal.tenant_key, principal.user_id)
         except Exception:
             logger.exception("[skills] could not read personal skills — this turn sees the shipped set only")
             return SkillCatalog.build(shipped)
-        return SkillCatalog.build(shipped, personal, read_personal_file=service.read_file)
+        return SkillCatalog.build(
+            shipped, personal, read_personal_file=lambda record, path: service.store.read_pinned(token, record, path)
+        )
 
     async def for_turn(self, ctx: TurnContext, db: Database) -> Capability:
         catalog = await self.catalog_for(ctx, db)

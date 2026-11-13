@@ -29,6 +29,8 @@ malformed shipped skill naming every problem at once.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
@@ -154,7 +156,21 @@ class Skills:
 
             @asynccontextmanager
             async def lifespan(ctx: ServerContext) -> AsyncIterator[Skills]:
-                yield self
+                store = SkillStore(ctx.db, self.files_for(ctx.db))
+                store.recover()
+
+                async def cleanup():
+                    while True:
+                        await store.collect()
+                        await asyncio.sleep(30)
+
+                worker = asyncio.create_task(cleanup())
+                try:
+                    yield self
+                finally:
+                    worker.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await worker
 
             self._extension = Extension(
                 EXTENSION_ID,

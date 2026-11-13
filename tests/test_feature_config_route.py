@@ -75,3 +75,24 @@ def test_the_web_channel_serves_the_same_features(tmp_path: Path, launcher) -> N
         published = client.get("/api/config").json()["features"]
         assert published == client.get(FEATURE_CONFIG, headers=read).json()["features"]
         assert published["probe"] == {"mode": "full"}
+
+
+def test_public_client_configuration_is_channel_independent(tmp_path: Path) -> None:
+    with serve(tmp_path, channels={}) as client:
+        answer = client.get("/api/client-config")
+        assert answer.status_code == 200
+        assert set(answer.json()) == {"authentication", "features"}
+        assert answer.json()["features"]["probe"] == {"mode": "full"}
+        assert client.get(FEATURE_CONFIG).status_code == 401
+
+
+def test_public_and_web_config_share_live_values(tmp_path: Path, launcher) -> None:
+    with serve(tmp_path, channels={"web": WebChannel().extension()}, default=False) as client:
+        for enabled in (False, True):
+            client.put(
+                "/api/console/features/probe", json={"enabled": enabled}, headers=launcher.headers("features-manage")
+            )
+            common = client.get("/api/client-config").json()
+            web = client.get("/api/config").json()
+            assert all(web[key] == value for key, value in common.items())
+            assert "ui" in web and "ui" not in common

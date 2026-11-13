@@ -316,16 +316,11 @@ class MemoryService:
         try:
             saved = await self._save(proposal)
         except MemoryProposalGone:
-            await self.store.afinish_proposal(tenant_id, user_id, proposal_id)
+            await self.store.afinish_proposal(tenant_id, user_id, proposal_id, proposal.claim_token)
             raise
         except BaseException:
-            await self.store.arelease_proposal(tenant_id, user_id, proposal_id)
+            await self.store.arelease_proposal(tenant_id, user_id, proposal_id, proposal.claim_token)
             raise
-        # The entry and the proposal are two writes, because the policy's ``persist`` is the
-        # application's to override. Should this one fail after the entry landed, the proposal
-        # can be claimed again once its claim lapses (CLAIM_LEASE). A retry may reinforce an
-        # existing entry, but custom persistence need not deduplicate it.
-        await self.store.afinish_proposal(tenant_id, user_id, proposal_id)
         return saved
 
     async def _save(self, proposal: MemoryProposal) -> SavedMemory | None:
@@ -349,7 +344,7 @@ class MemoryService:
                 raise MemoryProposalGone(refusal)
         turn = MemoryTurn(tenant_id, user_id, proposal.conversation_id, "")
         try:
-            saved = await self.policy.persist(self.store, turn, resolved[0], existing)
+            saved = await self.policy.persist(self.store, turn, resolved[0], existing, acceptance=proposal)
         except MemoryWithheld as withheld:
             raise MemoryProposalGone(str(withheld)) from withheld
         if saved is not None or resolved[0].action == "reinforce":

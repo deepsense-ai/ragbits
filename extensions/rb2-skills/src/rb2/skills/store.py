@@ -11,14 +11,15 @@ record carrying it.
 **A revision is immutable and a save is atomic** (decision 7). Every save mints a new revision
 id, writes its files under that id *first*, and only then replaces the row in one transaction
 pointing at it. A turn that read the row sees one revision's files or the other's, never a mix;
-the previous revision's files are removed after the row moved, best-effort — an orphan costs
-storage, a torn bundle would cost a wrong answer.
+the previous revision is retired after the row moves. Execution pins protect it until the last
+reader finishes; collection retries failed deletion (ADR 0278).
 
 There is deliberately no ``on_erase``: a skill is the user's, per tenant, not a conversation's.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Mapping
@@ -58,7 +59,10 @@ SKILLS_MODULE = ModuleHandle(EXTENSION_ID)
 #     created_at, updated_at}
 PERSONAL_SKILLS = SKILLS_MODULE.table("personal_skills", key=("tenant_id", "user_id", "name"))
 
-SCHEMA = Schema(version=1, tables=[PERSONAL_SKILLS])
+PINS = SKILLS_MODULE.table("pins", key=("token", "name"), replicate=False)
+RETIRED = SKILLS_MODULE.table("retired", key=("tenant_id", "user_id", "name", "revision"), replicate=False)
+
+SCHEMA = Schema(version=1, tables=[PERSONAL_SKILLS, PINS, RETIRED])
 
 #: Where a revision's bytes live in file storage, under the owning user.
 FILE_PREFIX = "skills"
@@ -172,6 +176,8 @@ def _put_record(
         "created_at": previous["created_at"] if previous else now,
         "updated_at": now,
     }
+    if previous:
+        txn.put(RETIRED, (tenant_id, user_id, bundle.name, str(previous["revision"])), {})
     txn.put(PERSONAL_SKILLS, (tenant_id, user_id, bundle.name), row)
     return _row_to_record(tenant_id, user_id, bundle.name, row), (str(previous["revision"]) if previous else None)
 
@@ -182,6 +188,65 @@ class SkillStore:
     def __init__(self, db: Database, files: FileStorage) -> None:
         self.db = db
         self.files = files
+
+    async def pin(self, tenant_id: str, user_id: str) -> tuple[str, list[SkillRecord]]:
+        """Select and pin the current revisions in one transaction with retirement."""
+        token = uuid.uuid4().hex
+
+        def select(txn):
+            records = load_records(txn, tenant_id, user_id)
+            for record in records:
+                txn.put(
+                    PINS,
+                    (token, record.name),
+                    {"revision": record.revision, "tenant_id": tenant_id, "user_id": user_id},
+                )
+            return records
+
+        write = asyncio.create_task(self.db.awrite(select, SKILLS_MODULE.module_id, replicate=False))
+        task = asyncio.current_task()
+        if task is not None:
+            # Cancellation may finish the execution before its queued database write. Release
+            # only after that write settles, otherwise it could create a pin after release.
+            task.add_done_callback(lambda _: write.add_done_callback(lambda finished: self.release(token)))
+        records = await asyncio.shield(write)
+        return token, records
+
+    def release(self, token: str) -> None:
+        """Release or explicitly revoke an execution; subsequent reads are refused."""
+        with self.db.write_sync(SKILLS_MODULE.module_id, replicate=False) as txn:
+            txn.delete_prefix(PINS, token)
+
+    def recover(self) -> None:
+        """At exclusive database startup, terminate pins from the former process.
+
+        This runtime does not resume interrupted turns. The database's process ownership
+        prevents the former worker from continuing through this instance.
+        """
+        with self.db.write_sync(SKILLS_MODULE.module_id, replicate=False) as txn:
+            for key, _ in txn.range(PINS):
+                txn.delete(PINS, key)
+
+    async def read_pinned(self, token: str, record: SkillRecord, path: str) -> bytes | None:
+        async def valid():
+            row = await self.db.aread(lambda view: view.get(PINS, (token, record.name)))
+            if row is None or row["revision"] != record.revision:
+                raise SkillError("skill execution has ended or was revoked")
+
+        await valid()
+        data = await self.aread_file(record, path)
+        await valid()
+        return data
+
+    async def collect(self) -> None:
+        def select(txn):
+            held = {(r["tenant_id"], r["user_id"], key[1], r["revision"]) for key, r in txn.range(PINS)}
+            return [key for key, _ in txn.range(RETIRED) if tuple(key) not in held]
+
+        retired = await self.db.awrite(select, SKILLS_MODULE.module_id, replicate=False)
+        for key in retired:
+            if await self._sweep(*key):
+                await self.db.awrite(lambda txn: txn.delete(RETIRED, key), SKILLS_MODULE.module_id, replicate=False)
 
     async def aget(self, tenant_id: str, user_id: str, name: str) -> SkillRecord | None:
         return await self.db.aread(lambda view: load_record(view, tenant_id, user_id, name))
@@ -219,7 +284,7 @@ class SkillStore:
             await self._sweep(tenant_id, user_id, bundle.name, revision)
             raise
         if replaced is not None and replaced != revision:
-            await self._sweep(tenant_id, user_id, bundle.name, replaced)
+            await self.collect()
         return record
 
     async def adelete(self, tenant_id: str, user_id: str, name: str) -> bool:
@@ -229,13 +294,14 @@ class SkillStore:
             row = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, name))
             if row is None:
                 return None
+            txn.put(RETIRED, (tenant_id, user_id, name, str(row["revision"])), {})
             txn.delete(PERSONAL_SKILLS, (tenant_id, user_id, name))
             return str(row["revision"])
 
         revision = await self.db.awrite(remove, PERSONAL_SKILLS.module_id, replicate=Context(tenant_id))
         if revision is None:
             return False
-        await self._sweep(tenant_id, user_id, name, revision)
+        await self.collect()
         return True
 
     async def aread_file(self, record: SkillRecord, path: str) -> bytes | None:
@@ -258,19 +324,24 @@ class SkillStore:
             out[path] = data
         return out
 
-    async def _sweep(self, tenant_id: str, user_id: str, name: str, revision: str) -> None:
+    async def _sweep(self, tenant_id: str, user_id: str, name: str, revision: str) -> bool:
         """Delete one revision's files, best-effort: an orphan is storage, never a wrong answer."""
         try:
             for ref in await self.files.list(tenant_id, user_id, revision_prefix(name, revision)):
                 await self.files.delete(ref)
+            return True
         except Exception:
             logger.exception("[skills] could not sweep revision %s of %s for %s/%s", revision, name, tenant_id, user_id)
+            return False
 
 
 def on_tenant_erase(txn: WriteView, tenant_id: str) -> dict[str, int]:
-    """Every personal skill row of the tenant, inside the tenant erase transaction. The rows'
-    files are the file storage's and are not reachable from a database transaction; a tenant
-    erase that must also drop them sweeps the storage by tenant separately."""
+    """Revoke the tenant's executions and retire its revisions in the erase transaction."""
+    for key, row in txn.prefix(PERSONAL_SKILLS, tenant_id):
+        txn.put(RETIRED, (*key, str(row["revision"])), {})
+    for key, row in txn.range(PINS):
+        if row["tenant_id"] == tenant_id:
+            txn.delete(PINS, key)
     return {"personal_skills": txn.delete_prefix(PERSONAL_SKILLS, tenant_id)}
 
 

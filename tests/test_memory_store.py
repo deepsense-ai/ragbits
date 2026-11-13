@@ -396,10 +396,10 @@ async def test_a_lapsed_proposal_is_neither_listed_nor_claimed_and_the_next_writ
 async def test_a_claimed_proposal_leaves_the_listing_until_it_is_released(store, tenant):
     proposal = await _propose(store, tenant, "alice", "conv-p", "mine")
 
-    await store.aclaim_proposal(tenant, "alice", proposal.id)
+    claim = await store.aclaim_proposal(tenant, "alice", proposal.id)
     assert await store.alist_proposals(tenant, "alice") == []
 
-    await store.arelease_proposal(tenant, "alice", proposal.id)
+    await store.arelease_proposal(tenant, "alice", proposal.id, claim.claim_token)
     assert [p.id for p in await store.alist_proposals(tenant, "alice")] == [proposal.id]
 
 
@@ -425,10 +425,10 @@ async def test_a_proposal_cleared_while_claimed_stays_cleared_after_the_release(
 
 async def test_the_cap_leaves_a_claimed_proposal_to_its_save(store, tenant):
     claimed = await _propose(store, tenant, "alice", "conv-p", "being saved", max_pending=1)
-    await store.aclaim_proposal(tenant, "alice", claimed.id)
+    claimed = await store.aclaim_proposal(tenant, "alice", claimed.id)
 
     await _propose(store, tenant, "alice", "conv-p", "newer", max_pending=1)
-    await store.arelease_proposal(tenant, "alice", claimed.id)
+    await store.arelease_proposal(tenant, "alice", claimed.id, claimed.claim_token)
 
     assert claimed.id in {p.id for p in await store.alist_proposals(tenant, "alice")}
 
@@ -476,10 +476,10 @@ async def test_a_candidate_repeated_across_conversations_never_floods_the_cap(st
 
 async def test_a_repeat_while_the_proposal_is_being_saved_adds_no_second_one(store, tenant):
     first = await _propose(store, tenant, "alice", "conv-a", "Prefers tables.")
-    await store.aclaim_proposal(tenant, "alice", first.id)
+    claim = await store.aclaim_proposal(tenant, "alice", first.id)
 
     again = await _propose(store, tenant, "alice", "conv-b", "Prefers tables.")
-    await store.arelease_proposal(tenant, "alice", first.id)
+    await store.arelease_proposal(tenant, "alice", first.id, claim.claim_token)
 
     [listed] = await store.alist_proposals(tenant, "alice")
     assert again.id == first.id == listed.id
@@ -621,3 +621,40 @@ async def test_an_erased_conversation_takes_no_new_proposals(store, db_conn, ten
     )
 
     assert stored == [] and await store.alist_proposals(tenant, "alice") == []
+
+
+async def test_reclaimed_proposal_fences_old_attempt(store, db_conn, tenant):
+    from rb2.memory.model import MemoryProposalGone, MemoryTurn
+    from rb2.memory.policy import MemoryPolicy
+    from rb2.memory.store import MEMORY_MODULE
+
+    proposal = await _propose(store, tenant, "alice", "conv-p", "Likes tea")
+    old = await store.aclaim_proposal(tenant, "alice", proposal.id)
+    with db_conn.write_sync(MEMORY_MODULE.module_id, replicate=False) as txn:
+        row = txn.get(PROPOSALS, (tenant, "alice", proposal.id))
+        txn.put(PROPOSALS, (tenant, "alice", proposal.id), {**row, "claimed_at": now_utc() - CLAIM_LEASE * 2})
+    new = await store.aclaim_proposal(tenant, "alice", proposal.id)
+    await store.arelease_proposal(tenant, "alice", proposal.id, old.claim_token)
+    await store.afinish_proposal(tenant, "alice", proposal.id, old.claim_token)
+    policy = MemoryPolicy()
+    turn = MemoryTurn(tenant, "alice", "conv-p", "")
+    with pytest.raises(MemoryProposalGone):
+        await policy.persist(store, turn, old.candidate, [], acceptance=old)
+    await policy.persist(store, turn, new.candidate, [], acceptance=new)
+    with pytest.raises(MemoryProposalGone):
+        await policy.persist(store, turn, new.candidate, [], acceptance=new)
+    assert len(await store.alist(tenant, "alice")) == 1
+
+
+async def test_delete_all_invalidates_pending_memory_write(store, tenant):
+    from rb2.memory.model import MemoryProposalGone, MemoryTurn
+    from rb2.memory.policy import MemoryPolicy
+
+    proposal = await _propose(store, tenant, "alice", "conv-p", "Likes tea")
+    claim = await store.aclaim_proposal(tenant, "alice", proposal.id)
+    await store.adelete_all(tenant, "alice")
+    with pytest.raises(MemoryProposalGone):
+        await MemoryPolicy().persist(
+            store, MemoryTurn(tenant, "alice", "conv-p", ""), claim.candidate, [], acceptance=claim
+        )
+    assert await store.alist(tenant, "alice") == []

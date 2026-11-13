@@ -123,3 +123,65 @@ async def test_the_per_user_limit_counts_names_not_revisions(db, files, tenant: 
     with pytest.raises(LimitReached):
         await service.save_bundle(tenant, "alice", bundle("c", "1"))
     assert MAX_PERSONAL_SKILLS >= 2
+
+
+async def test_pins_keep_old_files_until_release_and_reject_revoked_reads(db, files, tenant):
+    from rb2.skills.bundle import SkillError
+
+    store = SkillStore(db, files)
+    await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
+    token, records = await store.pin(tenant, "alice")
+    await store.asave(tenant, "alice", bundle("s", "two", **{"ref.md": b"new"}))
+    assert await store.read_pinned(token, records[0], "ref.md") == b"old"
+    await store.adelete(tenant, "alice", "s")
+    assert await store.alist(tenant, "alice") == []
+    assert await store.read_pinned(token, records[0], "ref.md") == b"old"
+    store.release(token)
+    with pytest.raises(SkillError):
+        await store.read_pinned(token, records[0], "ref.md")
+    await store.collect()
+    assert await files.list(tenant, "alice") == []
+
+
+async def test_recovery_terminates_pins_and_collects_retired_files(db, files, tenant):
+    from rb2.skills.bundle import SkillError
+
+    store = SkillStore(db, files)
+    await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
+    token, records = await store.pin(tenant, "alice")
+    await store.adelete(tenant, "alice", "s")
+    store.recover()
+    await store.collect()
+    with pytest.raises(SkillError):
+        await store.read_pinned(token, records[0], "ref.md")
+    assert await files.list(tenant, "alice") == []
+
+
+async def test_cancelled_execution_releases_its_revision_pin(db, files, tenant, monkeypatch):
+    import asyncio
+
+    store = SkillStore(db, files)
+    await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
+    pinned, released = asyncio.Event(), asyncio.Event()
+    original = store.release
+
+    def release(token):
+        original(token)
+        released.set()
+
+    monkeypatch.setattr(store, "release", release)
+
+    async def execution():
+        await store.pin(tenant, "alice")
+        pinned.set()
+        await asyncio.Future()
+
+    task = asyncio.create_task(execution())
+    await pinned.wait()
+    await store.adelete(tenant, "alice", "s")
+    assert await files.list(tenant, "alice")
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    await released.wait()
+    await store.collect()
+    assert await files.list(tenant, "alice") == []

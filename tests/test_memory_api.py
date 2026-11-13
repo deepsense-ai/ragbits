@@ -865,7 +865,13 @@ def test_a_turn_drops_only_the_candidate_whose_written_text_is_withheld(client, 
 def test_a_proposal_whose_written_text_is_withheld_is_closed_when_saved(ask_client, db_conn, tenant, monkeypatch):
     proposal = _held(ask_client, db_conn, tenant, MemoryCandidate(content="Likes tea"))
     service = ask_client.app.state.extension_states["memory"].service_for(db_conn)
-    monkeypatch.setattr(service.policy, "create", _leaking(service.policy.create, "Likes tea"))
+    original = service.store.create_in
+
+    def leaking(*args, **kwargs):
+        kwargs["content"] = "password=super-secret-value-here"
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service.store, "create_in", leaking)
 
     refused = ask_client.post("/api/memory/proposals/accept", json={"proposal_id": proposal.id})
 

@@ -164,9 +164,9 @@ async def test_the_directory_backend_lays_files_out_where_an_operator_can_find_t
     storage = LocalDirectoryFileStorage(tmp_path)
     await storage.put("acme/eu", "alice@example.com", "skills/refund/SKILL.md", b"body", content_type="text/markdown")
 
-    stored = tmp_path / "acme%2Feu" / "alice%40example.com" / "skills" / "refund" / "SKILL.md"
+    stored = storage._owner_dir("acme/eu", "alice@example.com") / "skills" / "refund" / "SKILL.md"
     assert stored.read_bytes() == b"body"
-    assert decode_scope_dir("acme%2Feu") == "acme/eu"
+    assert decode_scope_dir(stored.parents[3].name) == "acme/eu"
     assert (stored.parent / "SKILL.md.ragbits-meta.json").is_file()
     assert not any(tmp_path.rglob(".tmp-*"))  # the temp-and-rename leaves nothing behind
 
@@ -178,16 +178,17 @@ async def test_the_directory_backend_sweeps_empty_directories_on_delete(tmp_path
 
     await storage.delete(ref)
 
-    assert not (tmp_path / "t" / "alice" / "skills" / "refund").exists()
-    assert (tmp_path / "t" / "alice" / "skills" / "other" / "SKILL.md").is_file()
+    assert not (storage._owner_dir("t", "alice") / "skills" / "refund").exists()
+    assert (storage._owner_dir("t", "alice") / "skills" / "other" / "SKILL.md").is_file()
     assert await storage.get(other) == b"y"
 
 
 async def test_the_directory_backend_ignores_a_file_without_its_sidecar(tmp_path: Path) -> None:
     """A stray file an operator dropped in is not a stored file: it has no media type."""
     storage = LocalDirectoryFileStorage(tmp_path)
-    (tmp_path / "t" / "alice").mkdir(parents=True)
-    (tmp_path / "t" / "alice" / "stray.txt").write_bytes(b"?")
+    storage._ensure_layout(create=True)
+    (storage._owner_dir("t", "alice")).mkdir(parents=True)
+    (storage._owner_dir("t", "alice") / "stray.txt").write_bytes(b"?")
 
     assert await storage.list("t", "alice") == []
     assert await storage.get(FileRef("t", "alice", "stray.txt", "text/plain", 1)) is None
@@ -209,3 +210,87 @@ async def test_the_database_backend_keeps_its_row_in_the_core_files_table(db, te
 def test_both_backends_satisfy_the_protocol(db, tmp_path: Path) -> None:
     assert isinstance(DatabaseFileStorage(db), FileStorage)
     assert isinstance(LocalDirectoryFileStorage(tmp_path), FileStorage)
+
+
+async def test_special_scopes_do_not_alias(storage: FileStorage) -> None:
+    ids = [".", "..", "a/b", "a%2Fb", "żółć"]
+    for tenant_id in ids:
+        for owner in ids:
+            await storage.put(tenant_id, owner, "x", (tenant_id + ":" + owner).encode(), content_type="text/plain")
+    for tenant_id in ids:
+        for owner in ids:
+            refs = await storage.list(tenant_id, owner)
+            assert len(refs) == 1
+            assert await storage.get(refs[0]) == (tenant_id + ":" + owner).encode()
+
+
+@pytest.mark.parametrize("level", ["tenant", "owner", "key", "data", "meta"])
+async def test_directory_links_cannot_read_external_bytes(tmp_path: Path, level: str) -> None:
+    storage = LocalDirectoryFileStorage(tmp_path / "root")
+    ref = await storage.put("t", "u", "nested/x", b"inside", content_type="text/plain")
+    owner = storage._owner_dir("t", "u")
+    target = {
+        "tenant": owner.parent,
+        "owner": owner,
+        "key": owner / "nested",
+        "data": owner / "nested/x",
+        "meta": owner / "nested/x.ragbits-meta.json",
+    }[level]
+    moved = tmp_path / "original"
+    target.rename(moved)
+    target.symlink_to(moved, target_is_directory=moved.is_dir())
+    with pytest.raises((OSError, FileStorageError)):
+        await storage.get(ref)
+    assert (moved / "nested/x").read_bytes() == b"inside" if level == "owner" else moved.exists()
+
+
+async def test_explicit_legacy_migration_retains_originals(tmp_path: Path) -> None:
+    storage = LocalDirectoryFileStorage(tmp_path)
+    legacy = tmp_path / "t/u"
+    legacy.mkdir(parents=True)
+    (legacy / "x").write_bytes(b"old")
+    (legacy / "x.ragbits-meta.json").write_text('{"content_type":"text/plain","size":3}')
+    assert await storage.list("t", "u") == []
+    assert await storage.migrate_legacy("t", "u") == 1
+    assert await storage.get((await storage.list("t", "u"))[0]) == b"old"
+    assert (legacy / "x").read_bytes() == b"old"
+    with pytest.raises(FileStorageError):
+        await storage.migrate_legacy("..", "u")
+
+
+async def test_directory_swap_after_open_does_not_redirect_write(tmp_path, monkeypatch):
+    import os
+
+    storage = LocalDirectoryFileStorage(tmp_path / "root")
+    await storage.put("t", "u", "nested/x", b"original", content_type="text/plain")
+    owner = storage._owner_dir("t", "u")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x").write_bytes(b"untouched")
+    real_open = os.open
+    swapped = False
+
+    def swapping_open(path, flags, *args, **kwargs):
+        nonlocal swapped
+        fd = real_open(path, flags, *args, **kwargs)
+        if path == "nested" and not swapped:
+            swapped = True
+            (owner / "nested").rename(owner / "held")
+            (owner / "nested").symlink_to(outside, target_is_directory=True)
+        return fd
+
+    monkeypatch.setattr(os, "open", swapping_open)
+    await storage.put("t", "u", "nested/x", b"replacement", content_type="text/plain")
+    assert swapped
+    assert (outside / "x").read_bytes() == b"untouched"
+    assert (owner / "held/x").read_bytes() == b"replacement"
+
+
+async def test_legacy_v2_tenant_cannot_be_read_as_new_layout(tmp_path):
+    storage = LocalDirectoryFileStorage(tmp_path)
+    owner = storage._owner_dir("t", "u")
+    owner.mkdir(parents=True)
+    (owner / "x").write_bytes(b"legacy tenant content")
+    (owner / "x.ragbits-meta.json").write_text('{"content_type":"text/plain","size":21}')
+    with pytest.raises(FileStorageError, match="legacy v2"):
+        await storage.list("t", "u")

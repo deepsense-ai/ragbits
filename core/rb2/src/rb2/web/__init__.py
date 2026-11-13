@@ -48,7 +48,7 @@ from rb2.core.extension import Extension, Server
 from rb2.core.registration import CONNECTIONS_FEATURE_KEY
 from rb2.core.runtime import AgentRuntime
 from rb2.core.theme import Theme, chat_stylesheet, split_theme_name, themes_of
-from rb2.serve.identity import sign_in_description
+from rb2.serve.client_config import client_config
 from rb2.web.host_app import host_app_dir
 from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_plugin_ids
 from rb2.web.ui import UIConfig
@@ -343,16 +343,9 @@ class WebChannel:
         @router.get("/api/config")
         async def api_config(request: Request) -> dict:
             payload = copy.deepcopy(_CONFIG_RESPONSE)
-            # Published by the identity extension, served verbatim here (ADR 0039). The
-            # frontend gates its whole sign-in screen on `enabled` (`ChatWidget`'s `authEnabled`),
-            # and `sign_in_description` owns the rule that the no-auth escape hatch reports it off
-            # even with Google fully configured — otherwise the UI demands a login while every
-            # request is already being handed the dev principal.
-            payload["authentication"] = sign_in_description(request.app)
-            # The build-time payload with the feature flags applied (ADR 0166): an extension an
-            # operator switched off reads `{"enabled": false}` and nothing else. The same read core
-            # serves the launcher at `/api/console/feature-config`, so the two cannot drift (ADR 0173).
-            features = await runtime.current_feature_config()
+            common = await client_config(request.app, runtime)
+            payload.update(common)
+            features = common["features"]
             # Catalog only (no per-user status) — this endpoint is unauthenticated and boot-time;
             # the frontend gets each user's connected state from GET /api/connections. The catalog
             # is the connections extension's feature payload (`features.connections.available`),

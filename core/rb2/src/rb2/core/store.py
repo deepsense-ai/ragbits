@@ -33,8 +33,8 @@ from typing import TypeVar
 
 from rb2.db import Database
 
-from rb2.config import event_log_redaction_enabled
-from rb2.core.redaction import redact_value
+from rb2.config import event_log_redaction_enabled, screening_failure_policy
+from rb2.core.redaction import SCREENING_CHECKS, SCREENING_FAILURES, redact_value
 from rb2.history.blobs import extract_blob_refs, record_blob_refs
 from rb2.history.local_first import reader_for, supplemented_get, supplemented_prefix
 from rb2.history.pricing import ModelPrice, call_row_cost_usd, price_call, price_calls
@@ -91,51 +91,53 @@ def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
     passes ``pre_redacted=True`` to ``append_events``; the ``append_events`` default covers any
     caller that skipped this step, at the cost of scanning inside its own transaction.
 
-    **Event by event, deliberately.** Redacting the turn's list in one walk made the detector's node
-    bound a bound on the whole *turn*: a long streamed answer is one delta event per token chunk, so
-    a few thousand of them exceeded it and every event in that turn — including the one holding the
-    secret — was persisted unredacted. Per event, the bound guards what it was written to guard (a
-    single pathological shape) and a failure degrades that one event, which is the convention this
-    codebase already keeps for a degraded path: fail the one thing, never the whole endpoint, and
-    always say so. The known price: a credential split *across* delta events — the model streaming
-    a secret back in its own words, one fragment per token chunk — matches no rule in any single
-    event and persists unredacted (recorded in ADR 0057's consequences). The tool-result screen is
-    can withhold recognized credentials before the model sees a bound tool result; this pass catches
-    content that arrives in one event, not content split across events.
-
-    Fail-open and loud: an event the detector cannot handle is persisted as it came, never dropped.
-    A screening bug that silently ate a user's turn would be a strictly worse outcome than the leak
-    it was meant to prevent. The first failure carries the traceback; the rest are counted, so one
-    bad turn cannot bury the log line an operator needs to see.
-
-    Not to be confused with erasure (ADR 0041): erasure deletes a scope on request, this rewrites
-    one field's content on the way in, and neither substitutes for the other.
+    Delta contents are scanned as logical messages before per-event scanning, so a credential
+    split across stream fragments is detected. Detector failure retains only a safe error in
+    strict mode. Explicit fail_open permits unchecked history. Neither mode guarantees detection
+    of secrets outside the detector's finite pattern set.
     """
     if not events or not event_log_redaction_enabled():
         return events
 
+    mode = screening_failure_policy()
+    SCREENING_CHECKS.inc(policy=mode, boundary="history")
+    events = [dict(event) for event in events]
+    groups: dict[tuple, list[int]] = {}
+    for index, event in enumerate(events):
+        kind = event.get("type")
+        if kind in {"TEXT_MESSAGE_CONTENT", "TOOL_CALL_ARGS", "REASONING_MESSAGE_CONTENT"}:
+            key = (kind, event.get("messageId"), event.get("toolCallId"))
+            if isinstance(event.get("delta"), str):
+                groups.setdefault(key, []).append(index)
+    for indices in groups.values():
+        content = "".join(events[i]["delta"] for i in indices)
+        try:
+            scrubbed, _ = redact_value(content)
+        except Exception:
+            SCREENING_FAILURES.inc(policy=mode, boundary="history")
+            logger.error("Event-log redaction failed; policy=%s", mode)
+            scrubbed = content if mode == "fail_open" else "[Content unavailable: credential screening failed]"
+        if scrubbed != content:
+            events[indices[0]]["delta"] = scrubbed
+            for index in indices[1:]:
+                events[index]["delta"] = ""
     redacted: list[dict] = []
-    found: set[str] = set()
-    failures = 0
     for event in events:
         try:
-            scrubbed, hits = redact_value(event)
+            scrubbed, _ = redact_value(event)
         except Exception:
-            if failures == 0:
-                logger.exception(
-                    "Event-log redaction failed for conversation %s — persisting that event unredacted",
-                    conversation_id,
-                )
-            failures += 1
-            redacted.append(event)
-            continue
-        found.update(hits)
+            SCREENING_FAILURES.inc(policy=mode, boundary="history")
+            logger.error("Event-log redaction failed; policy=%s", mode)
+            scrubbed = (
+                event
+                if mode == "fail_open"
+                else {
+                    "type": "CUSTOM",
+                    "name": "ragbits.screening_error",
+                    "value": {"message": "Content unavailable: credential screening failed"},
+                }
+            )
         redacted.append(scrubbed)
-
-    if failures > 1:
-        logger.error("%d further events in conversation %s were persisted unredacted", failures - 1, conversation_id)
-    if found:
-        logger.warning("Redacted %s out of conversation %s's event log", ", ".join(sorted(found)), conversation_id)
     return redacted
 
 

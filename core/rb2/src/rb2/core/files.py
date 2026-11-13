@@ -29,15 +29,18 @@ this exact content already stored?" versus "what does this owner call this thing
 from __future__ import annotations
 
 import asyncio
+import base64
 import builtins
 import json
 import os
 import re
-import tempfile
+import stat
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from rb2.db import Database
@@ -75,7 +78,13 @@ class FileRef:
 
 @runtime_checkable
 class FileStorage(Protocol):
-    """Owner-scoped bytes under a key. Every method is async — a backend may be a bucket."""
+    """Owner-scoped bytes under a key. Every method is async — a backend may be a bucket.
+
+    External backends used for generated files also implement
+    ``async settle_writes(refs: list[FileRef]) -> bool``: True acknowledges that no earlier
+    write to these addresses can still complete. Recovery retains interrupted write intents
+    until this acknowledgement. Merely checking whether bytes exist is not settlement.
+    """
 
     async def put(self, tenant_id: str, owner_id: str, key: str, data: bytes, *, content_type: str) -> FileRef:
         """Store ``data`` under ``key`` for this owner, replacing whatever the key held."""
@@ -193,44 +202,98 @@ class DatabaseFileStorage:
 
 
 class LocalDirectoryFileStorage:
-    """:class:`FileStorage` over a directory: ``<root>/<tenant>/<owner>/<key>`` holds the bytes and
-    ``<key>.ragbits-meta.json`` beside it holds the media type and size.
+    """Named files below ``v2/<encoded tenant>/<encoded owner>``.
 
-    Tenant and owner ids are percent-encoded into directory names, but dot-segment ids are
-    preserved and can escape their scope. This backend also assumes a trusted directory tree;
-    symlinks can escape it. Keys are relative paths by construction (:func:`validate_key`).
-    Writes land through a temporary file and a rename, so a reader never sees half a file. The
-    filesystem work runs in a worker thread — the protocol is async and the event loop must not
-    block on a disk.
+    Tenant and owner ids are base64-encoded into ``s-`` directory names, so no id — dot segments
+    included — can name a path outside its scope. Keys are relative paths by construction
+    (:func:`validate_key`). All traversal uses directory descriptors and O_NOFOLLOW, including
+    sidecars, so a symlink in the tree is refused rather than followed. Writes land through a
+    temporary file and a rename, so a reader never sees half a file. The filesystem work runs in a
+    worker thread — the protocol is async and the event loop must not block on a disk. Legacy trees
+    are never read implicitly; migrate explicitly with ``migrate_legacy``.
     """
 
     def __init__(self, root: str | Path) -> None:
-        self.root = Path(root)
+        self.root = Path(root).absolute()
+
+    def _ensure_layout(self, *, create: bool = False) -> None:
+        """Do not interpret a legacy tenant named v2 as a new-format storage tree."""
+        try:
+            with self._directory(self.root, create=create) as fd:
+                try:
+                    marker = self._read(fd, ".ragbits-layout")
+                except FileNotFoundError:
+                    if "v2" in os.listdir(fd):
+                        raise FileStorageError("legacy v2 directory requires operator isolation before migration")
+                    if not create:
+                        return
+                    try:
+                        handle = os.open(
+                            ".ragbits-layout", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd
+                        )
+                    except FileExistsError:
+                        marker = self._read(fd, ".ragbits-layout")
+                    else:
+                        with os.fdopen(handle, "wb") as stream:
+                            stream.write(b"ragbits-files-v2")
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        marker = b"ragbits-files-v2"
+                if marker != b"ragbits-files-v2":
+                    raise FileStorageError("unrecognized file storage layout")
+        except FileNotFoundError:
+            if create:
+                raise
 
     def _owner_dir(self, tenant_id: str, owner_id: str) -> Path:
         _validate_scope(tenant_id, owner_id)
-        return self.root / quote(tenant_id, safe="") / quote(owner_id, safe="")
+        return self.root / "v2" / encode_scope_dir(tenant_id) / encode_scope_dir(owner_id)
 
-    def _paths(self, ref_tenant: str, ref_owner: str, key: str) -> tuple[Path, Path]:
-        validate_key(key)
-        target = self._owner_dir(ref_tenant, ref_owner) / key
-        return target, target.with_name(target.name + _META_SUFFIX)
+    @contextmanager
+    def _directory(self, path: Path, *, create: bool = False):
+        fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in path.parts[1:]:
+                if create:
+                    try:
+                        os.mkdir(part, dir_fd=fd)
+                    except FileExistsError:
+                        pass
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            yield fd
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _read(fd: int, name: str) -> bytes:
+        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        with os.fdopen(handle, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise FileStorageError("stored entry is not a regular file")
+            return stream.read()
 
     def _put_sync(self, tenant_id: str, owner_id: str, key: str, data: bytes, content_type: str) -> FileRef:
-        target, meta = self._paths(tenant_id, owner_id, key)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Bytes first, then the sidecar: a listing treats a file without a sidecar as absent, so a
-        # crash between the two leaves nothing half-described.
-        described = json.dumps({"content_type": content_type, "size": len(data)}).encode()
-        for path, payload in ((target, data), (meta, described)):
-            fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
-            try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(payload)
-                os.replace(tmp, path)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
+        self._ensure_layout(create=True)
+        validate_key(key)
+        target = self._owner_dir(tenant_id, owner_id) / key
+        with self._directory(target.parent, create=True) as fd:
+            described = json.dumps({"content_type": content_type, "size": len(data)}).encode()
+            for name, payload in ((target.name, data), (target.name + _META_SUFFIX, described)):
+                tmp = ".tmp-" + uuid.uuid4().hex
+                try:
+                    handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                    with os.fdopen(handle, "wb") as stream:
+                        stream.write(payload)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                finally:
+                    try:
+                        os.unlink(tmp, dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
         return FileRef(tenant_id, owner_id, key, content_type, len(data))
 
     async def put(self, tenant_id: str, owner_id: str, key: str, data: bytes, *, content_type: str) -> FileRef:
@@ -238,26 +301,38 @@ class LocalDirectoryFileStorage:
         return await asyncio.to_thread(self._put_sync, tenant_id, owner_id, key, bytes(data), content_type)
 
     def _get_sync(self, ref: FileRef) -> bytes | None:
-        target, meta = self._paths(ref.tenant_id, ref.owner_id, ref.key)
-        if not meta.is_file() or not target.is_file():
+        self._ensure_layout()
+        validate_key(ref.key)
+        target = self._owner_dir(ref.tenant_id, ref.owner_id) / ref.key
+        try:
+            with self._directory(target.parent) as fd:
+                self._read(fd, target.name + _META_SUFFIX)
+                return self._read(fd, target.name)
+        except FileNotFoundError:
             return None
-        return target.read_bytes()
 
     async def get(self, ref: FileRef) -> bytes | None:
         return await asyncio.to_thread(self._get_sync, ref)
 
     def _delete_sync(self, ref: FileRef) -> None:
-        target, meta = self._paths(ref.tenant_id, ref.owner_id, ref.key)
-        # Sidecar first: without it the file is already invisible to `list` and `get`.
-        meta.unlink(missing_ok=True)
-        target.unlink(missing_ok=True)
-        # Empty directories the key's segments created are swept back up to the owner's, so a
-        # deleted bundle does not leave its skeleton behind. Stops at the first non-empty one.
-        owner_dir = self._owner_dir(ref.tenant_id, ref.owner_id)
+        self._ensure_layout()
+        validate_key(ref.key)
+        target = self._owner_dir(ref.tenant_id, ref.owner_id) / ref.key
+        try:
+            with self._directory(target.parent) as fd:
+                for name in (target.name + _META_SUFFIX, target.name):
+                    try:
+                        os.unlink(name, dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
+        except FileNotFoundError:
+            return
         parent = target.parent
-        while parent != owner_dir and parent.is_relative_to(owner_dir):
+        owner = self._owner_dir(ref.tenant_id, ref.owner_id)
+        while parent != owner:
             try:
-                parent.rmdir()
+                with self._directory(parent.parent) as fd:
+                    os.rmdir(parent.name, dir_fd=fd)
             except OSError:
                 break
             parent = parent.parent
@@ -265,33 +340,77 @@ class LocalDirectoryFileStorage:
     async def delete(self, ref: FileRef) -> None:
         await asyncio.to_thread(self._delete_sync, ref)
 
+    def _entries(self, fd: int, prefix: str = "", *, strict: bool = False):
+        for name in sorted(os.listdir(fd)):
+            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            if stat.S_ISDIR(mode):
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    yield from self._entries(child, prefix + name + "/", strict=strict)
+                finally:
+                    os.close(child)
+            elif name.endswith(_META_SUFFIX) and stat.S_ISREG(mode):
+                key = prefix + name[: -len(_META_SUFFIX)]
+                validate_key(key)
+                described = json.loads(self._read(fd, name))
+                data = self._read(fd, name[: -len(_META_SUFFIX)])
+                yield key, described, data
+            elif strict and not name.endswith(_META_SUFFIX) and name + _META_SUFFIX not in os.listdir(fd):
+                raise FileStorageError("unrecognized legacy entry requires operator review")
+            elif stat.S_ISLNK(mode):
+                raise FileStorageError("symbolic link in stored files")
+
     def _list_sync(self, tenant_id: str, owner_id: str, prefix: str) -> builtins.list[FileRef]:
-        owner_dir = self._owner_dir(tenant_id, owner_id)
-        if not owner_dir.is_dir():
+        self._ensure_layout()
+        try:
+            with self._directory(self._owner_dir(tenant_id, owner_id)) as fd:
+                return [
+                    FileRef(tenant_id, owner_id, key, row["content_type"], len(data))
+                    for key, row, data in self._entries(fd)
+                    if key.startswith(prefix)
+                ]
+        except FileNotFoundError:
             return []
-        refs: list[FileRef] = []
-        for meta in sorted(owner_dir.rglob(f"*{_META_SUFFIX}")):
-            key = str(meta.relative_to(owner_dir)).replace(os.sep, "/")[: -len(_META_SUFFIX)]
-            if not key.startswith(prefix) or not (owner_dir / key).is_file():
-                continue
-            try:
-                described = json.loads(meta.read_text(encoding="utf-8"))
-                refs.append(FileRef(tenant_id, owner_id, key, str(described["content_type"]), int(described["size"])))
-            except (OSError, ValueError, KeyError, TypeError):
-                # A sidecar this code did not write, or one torn mid-write: the file is not
-                # described, so it is not listed — the same rule `get` applies.
-                continue
-        refs.sort(key=lambda ref: ref.key)
-        return refs
 
     async def list(self, tenant_id: str, owner_id: str, prefix: str = "") -> builtins.list[FileRef]:
         return await asyncio.to_thread(self._list_sync, tenant_id, owner_id, prefix)
 
+    async def migrate_legacy(self, tenant_id: str, owner_id: str) -> int:
+        """Explicitly copy one reviewed legacy scope, retaining every original byte.
+
+        Refuses ambiguous scope names, links and destination collisions. Suspicious scopes
+        remain isolated in the legacy tree for operator review. Stop legacy writers first.
+        """
+        _validate_scope(tenant_id, owner_id)
+        if tenant_id in {".", "..", "v2"} or owner_id in {".", ".."}:
+            raise FileStorageError("ambiguous legacy scope requires operator review")
+
+        def migrate() -> int:
+            legacy = self.root / quote(tenant_id, safe="") / quote(owner_id, safe="")
+            with self._directory(legacy) as fd:
+                entries = list(self._entries(fd, strict=True))
+            for key, row, data in entries:
+                ref = FileRef(tenant_id, owner_id, key, row["content_type"], len(data))
+                current = self._get_sync(ref)
+                if current is not None and current != data:
+                    raise FileStorageError("migration destination contains different bytes")
+            for key, row, data in entries:
+                self._put_sync(tenant_id, owner_id, key, data, row["content_type"])
+            return len(entries)
+
+        return await asyncio.to_thread(migrate)
+
+
+def encode_scope_dir(name: str) -> str:
+    return "s-" + base64.urlsafe_b64encode(name.encode()).decode().rstrip("=")
+
 
 def decode_scope_dir(name: str) -> str:
-    """The tenant or owner id a directory name of :class:`LocalDirectoryFileStorage` encodes —
-    for an operator reading the tree, the inverse of the encoding ``put`` applied."""
-    return unquote(name)
+    """Decode a v2 scope directory; legacy names require explicit migration."""
+    if not name.startswith("s-"):
+        raise FileStorageError("not a v2 scope directory")
+    encoded = name[2:]
+    return base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
 
 
 __all__ = [

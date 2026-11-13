@@ -62,6 +62,7 @@ from rb2.adapter import (
     attachment_parts,
     drain_artifacts,
     last_user_message,
+    require_screenable_path,
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
@@ -243,6 +244,7 @@ class PiAgentAdapter:
     # --- the process --------------------------------------------------------------------------------
 
     def _command(self, ctx: TurnContext, workspace: _Workspace, bridge: ToolBridge) -> tuple[list[str], dict[str, str]]:
+        require_screenable_path(opaque=self.tools is None or bool(self.tools) or bool(self.extra_args))
         argv = [
             *self.command,
             "--mode",

@@ -120,6 +120,7 @@ def files(
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+            await service.close()
             hooks.service = None
             reads.service = None
 

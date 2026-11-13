@@ -1,6 +1,6 @@
 """redb store for user memories. This extension owns the ``memory/*`` tables.
 
-Four tables, keyed by **owner**, never by conversation, and one index:
+The corpus and proposals are keyed by **owner**; conversation rows index their sources:
 
 * ``memory/entries`` ``(tenant_id, user_id, memory_id)`` — the corpus. ``content`` is stored as
   ciphertext through the :class:`~rb2.memory.cipher.MemoryCipher` and decrypted only into a
@@ -15,15 +15,17 @@ Four tables, keyed by **owner**, never by conversation, and one index:
   stays on disk until a write of that user's proposals sweeps it, so every read applies
   :func:`proposal_is_live` itself. A save in progress marks its row ``claimed_at``: the row leaves
   the listings and answers "busy" to a second save or a dismissal while its lease is live. A
-  claim older than :data:`CLAIM_LEASE` reads as waiting again, even if its save is still running.
-  ``memory/proposals_by_conversation`` indexes proposals
-  by source conversation for the per-conversation listing and the erasure.
+  claim older than :data:`CLAIM_LEASE` reads as waiting again, even if its save is still running;
+  that save is then refused at its write, which checks the claim token, the lease and the user's
+  memory generation in the same transaction (ADR 0278). ``memory/proposals_by_conversation``
+  indexes proposals by source conversation for the per-conversation listing and the erasure.
 
 Every read and every write names the owner in its key, so a caller holding only an entry id
 can never reach another user's row — the owner scoping is structural, not a ``WHERE`` clause.
 A conversation's erasure leaves the corpus alone (a memory outlives the turn that produced it;
 the panel shows "source deleted" instead) and drops that conversation's switch row and the
-proposals it produced; a tenant's erasure sweeps every table.
+proposals it produced; tenant erasure removes content and switches. Generation fences survive
+erasure so an older acceptance cannot restore content (ADR 0278).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from .model import (
     MemoryLayer,
     MemoryProposal,
     MemoryProposalBusy,
+    MemoryProposalGone,
     MemoryProvenance,
     MemoryType,
     candidate_identity,
@@ -73,7 +76,11 @@ PROPOSALS_BY_CONVERSATION = MEMORY_MODULE.table(
     "proposals_by_conversation", key=("tenant_id", "conversation_id", "proposal_id"), replicate=False
 )
 
-SCHEMA = Schema(version=1, tables=[ENTRIES, USER_SWITCH, CONVERSATION_SWITCH, PROPOSALS, PROPOSALS_BY_CONVERSATION])
+GENERATIONS = MEMORY_MODULE.table("generations", key=("tenant_id", "user_id"))
+
+SCHEMA = Schema(
+    version=1, tables=[ENTRIES, USER_SWITCH, CONVERSATION_SWITCH, PROPOSALS, PROPOSALS_BY_CONVERSATION, GENERATIONS]
+)
 
 
 def proposal_is_live(row: dict, now: datetime) -> bool:
@@ -373,6 +380,8 @@ class MemoryStore:
 
     @staticmethod
     def delete_all_in(txn: WriteView, tenant_id: str, user_id: str) -> int:
+        row = txn.get(GENERATIONS, (tenant_id, user_id)) or {}
+        txn.put(GENERATIONS, (tenant_id, user_id), {"value": row.get("value", 0) + 1})
         return txn.delete_prefix(ENTRIES, tenant_id, user_id)
 
     def evict_to_cap_in(self, txn: WriteView, tenant_id: str, user_id: str, max_entries: int) -> int:
@@ -463,6 +472,8 @@ class MemoryStore:
             created_at=row["created_at"],
             expires_at=row["expires_at"],
             previous=self._previous_in(view, tenant_id, user_id, candidate),
+            claim_token=row.get("claim_token"),
+            generation=row.get("generation", 0),
         )
 
     def _proposal_row(
@@ -549,6 +560,8 @@ class MemoryStore:
                         tenant_id, user_id, conversation_id, candidate, created_at=now, expires_at=expires_at
                     ),
                     "claimed_at": found.get("claimed_at"),
+                    "claim_token": found.get("claim_token"),
+                    "generation": found.get("generation", 0),
                 }
             else:
                 proposal_id = uuid.uuid4().hex
@@ -588,22 +601,46 @@ class MemoryStore:
             return None
         if proposal_is_claimed(row, now):
             raise MemoryProposalBusy(proposal_id)
-        txn.put(PROPOSALS, (tenant_id, user_id, proposal_id), {**row, "claimed_at": now})
+        row = {
+            **row,
+            "claimed_at": now,
+            "claim_token": uuid.uuid4().hex,
+            "generation": (txn.get(GENERATIONS, (tenant_id, user_id)) or {}).get("value", 0),
+        }
+        txn.put(PROPOSALS, (tenant_id, user_id, proposal_id), row)
         return self._proposal(txn, tenant_id, user_id, proposal_id, row)
 
-    def finish_proposal_in(self, txn: WriteView, tenant_id: str, user_id: str, proposal_id: str) -> None:
+    def check_acceptance_in(self, txn: WriteView, proposal: MemoryProposal) -> None:
+        """Fence a write in the transaction that will commit its effect."""
+        row = txn.get(PROPOSALS, (proposal.tenant_id, proposal.user_id, proposal.id))
+        generation = (txn.get(GENERATIONS, (proposal.tenant_id, proposal.user_id)) or {}).get("value", 0)
+        if (
+            row is None
+            or not proposal.claim_token
+            or row.get("claim_token") != proposal.claim_token
+            or generation != proposal.generation
+            or not proposal_is_live(row, now_utc())
+            or not proposal_is_claimed(row, now_utc())
+        ):
+            raise MemoryProposalGone("This memory proposal is no longer available.")
+
+    def finish_proposal_in(
+        self, txn: WriteView, tenant_id: str, user_id: str, proposal_id: str, token: str | None = None
+    ) -> None:
         """Delete a claimed proposal whose save landed, or which can never be saved."""
         row = txn.get(PROPOSALS, (tenant_id, user_id, proposal_id))
-        if row is not None:
+        if row is not None and row.get("claim_token") == token:
             self._drop_proposal_in(txn, tenant_id, user_id, proposal_id, row)
 
     @staticmethod
-    def release_proposal_in(txn: WriteView, tenant_id: str, user_id: str, proposal_id: str) -> None:
+    def release_proposal_in(
+        txn: WriteView, tenant_id: str, user_id: str, proposal_id: str, token: str | None = None
+    ) -> None:
         """Put a claimed proposal back to waiting after its save was refused — only if it is
         still there: a "Delete all" or an erasure that removed it meanwhile stands."""
         row = txn.get(PROPOSALS, (tenant_id, user_id, proposal_id))
-        if row is not None and row.get("claimed_at") is not None:
-            txn.put(PROPOSALS, (tenant_id, user_id, proposal_id), {**row, "claimed_at": None})
+        if row is not None and row.get("claimed_at") is not None and row.get("claim_token") == token:
+            txn.put(PROPOSALS, (tenant_id, user_id, proposal_id), {**row, "claimed_at": None, "claim_token": None})
 
     def drop_proposal_in(self, txn: WriteView, tenant_id: str, user_id: str, proposal_id: str) -> bool:
         """Dismiss one waiting proposal of this user. ``False`` when missing, lapsed or not theirs.
@@ -703,16 +740,16 @@ class MemoryStore:
             replicate=self._ctx(tenant_id),
         )
 
-    async def afinish_proposal(self, tenant_id: str, user_id: str, proposal_id: str) -> None:
+    async def afinish_proposal(self, tenant_id: str, user_id: str, proposal_id: str, token: str | None = None) -> None:
         await self.db.awrite(
-            lambda txn: self.finish_proposal_in(txn, tenant_id, user_id, proposal_id),
+            lambda txn: self.finish_proposal_in(txn, tenant_id, user_id, proposal_id, token),
             MEMORY_MODULE.module_id,
             replicate=self._ctx(tenant_id),
         )
 
-    async def arelease_proposal(self, tenant_id: str, user_id: str, proposal_id: str) -> None:
+    async def arelease_proposal(self, tenant_id: str, user_id: str, proposal_id: str, token: str | None = None) -> None:
         await self.db.awrite(
-            lambda txn: self.release_proposal_in(txn, tenant_id, user_id, proposal_id),
+            lambda txn: self.release_proposal_in(txn, tenant_id, user_id, proposal_id, token),
             MEMORY_MODULE.module_id,
             replicate=self._ctx(tenant_id),
         )

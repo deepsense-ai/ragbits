@@ -49,6 +49,7 @@ from .model import (
     MemoryCandidate,
     MemoryEntry,
     MemoryLayer,
+    MemoryProposal,
     MemoryProvenance,
     MemoryRefused,
     MemoryTurn,
@@ -248,16 +249,69 @@ class MemoryPolicy:
     # --- 4. persist -------------------------------------------------------------------------------
 
     async def persist(
-        self, store: MemoryStore, turn: MemoryTurn, candidate: MemoryCandidate, existing: Sequence[MemoryEntry]
+        self,
+        store: MemoryStore,
+        turn: MemoryTurn,
+        candidate: MemoryCandidate,
+        existing: Sequence[MemoryEntry],
+        *,
+        acceptance: MemoryProposal | None = None,
     ) -> SavedMemory | None:
         """Write one resolved candidate. Returns what the user should be shown, or ``None`` for a
         write with nothing new to show (a reinforce changes a counter, not content) or a create the
         cap leaves no room for.
 
+        Overrides must accept ``acceptance`` and fence token and generation at their actual
+        write boundary, with durable proposal-id idempotency. The default commits the effect
+        and proposal removal together. An external store must provide equivalent fencing;
+        checking the local database before an external await is insufficient. Legacy overrides
+        without this keyword are refused before execution for proposal saves.
+
         Raises :class:`MemoryWithheld` when the store refuses the text it would write (ADR 0192),
         for a new entry and an update alike.
         """
         tenant_id, user_id = turn.tenant_id, turn.user_id
+        if acceptance is not None:
+            if (tenant_id, user_id) != (acceptance.tenant_id, acceptance.user_id):
+                raise ValueError("acceptance belongs to a different memory owner")
+
+            def commit(txn):
+                store.check_acceptance_in(txn, acceptance)
+                saved = None
+                if candidate.action == "reinforce":
+                    store.reinforce_in(txn, tenant_id, user_id, candidate.target_id)
+                elif candidate.action == "update":
+                    entry = store.update_in(
+                        txn,
+                        tenant_id,
+                        user_id,
+                        candidate.target_id,
+                        content=candidate.content,
+                        memory_type=candidate.type,
+                    )
+                    if entry is None:
+                        raise MemoryRefused(MEMORY_UPDATE_TARGET_GONE)
+                    saved = SavedMemory(entry.id, entry.content, "update")
+                else:
+                    store.evict_to_cap_in(txn, tenant_id, user_id, self.max_entries_per_user - 1)
+                    if len(store.list_in(txn, tenant_id, user_id)) >= self.max_entries_per_user:
+                        raise MemoryRefused(MEMORY_FULL)
+                    entry = store.create_in(
+                        txn,
+                        tenant_id,
+                        user_id,
+                        content=candidate.content,
+                        memory_type=candidate.type,
+                        layer=MemoryLayer.INFERRED,
+                        provenance=MemoryProvenance.USER_TURN,
+                        source_conversation_id=turn.conversation_id,
+                        confidence=candidate.confidence,
+                    )
+                    saved = SavedMemory(entry.id, entry.content, "create")
+                store.finish_proposal_in(txn, tenant_id, user_id, acceptance.id, acceptance.claim_token)
+                return saved
+
+            return await store.db.awrite(commit, MEMORY_MODULE.module_id, replicate=Context(tenant_id))
         if candidate.action == "reinforce":
             assert candidate.target_id is not None
             await store.areinforce(tenant_id, user_id, candidate.target_id)

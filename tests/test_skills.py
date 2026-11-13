@@ -546,7 +546,7 @@ def test_the_extension_declares_its_parts(tmp_path: Path) -> None:
     assert ext.id == EXTENSION_ID
     assert ext.capability is not None
     assert ext.skill_set.names == ("refund_policy", "trip_briefing")
-    assert ext.schema is not None and [t.name for t in ext.schema.tables] == ["personal_skills"]
+    assert ext.schema is not None and [t.name for t in ext.schema.tables] == ["personal_skills", "pins", "retired"]
     assert [r.path for r in ext.routers[0].routes] == [
         "/api/skills",
         "/api/skills/skill",
