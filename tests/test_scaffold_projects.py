@@ -53,7 +53,18 @@ MODEL_SETTINGS = {fid: (env, default) for fid, env, default in _rust_table("MODE
 SDK_MODULE = {"pydantic_ai": "pydantic_ai", "openai_agents": "agents", "claude_agent": "claude_agent_sdk"}
 
 #: Rendered name of each shared template, as `scaffold::templates` writes it.
-SHARED = {"pyproject.toml.tmpl": "pyproject.toml", "env.example.tmpl": ".env.example", "gitignore.tmpl": ".gitignore"}
+SHARED = {
+    "pyproject.toml.tmpl": "pyproject.toml",
+    "env.example.tmpl": ".env.example",
+    "gitignore.tmpl": ".gitignore",
+    "config.py.tmpl": "config.py",
+    "extensions/__init__.py.tmpl": "extensions/__init__.py",
+}
+
+#: The house style's annotation per framework, as `scaffold::house_style` writes it: editable only
+#: where a turn reads it (ADR 0279).
+HOUSE_STYLE = {"claude_agent": "str"}
+EDITABLE_HOUSE_STYLE = "Annotated[str, rb2.Editable()]"
 
 
 def render(name: str, framework: str, target: Path) -> Path:
@@ -68,6 +79,9 @@ def render(name: str, framework: str, target: Path) -> Path:
         "framework_display": display,
         "model_env": model_env,
         "model_default": model_default,
+        "house_style_type": HOUSE_STYLE.get(framework, EDITABLE_HOUSE_STYLE),
+        "house_style_doc": "Added to the agent's instructions.",
+        "extension_dependencies": "",
     }
     sources = [(TEMPLATES / src, dst) for src, dst in SHARED.items()]
     sources += [(path, path.name.removesuffix(".tmpl")) for path in sorted((TEMPLATES / framework).glob("*.tmpl"))]
@@ -77,6 +91,7 @@ def render(name: str, framework: str, target: Path) -> Path:
         for placeholder in set(re.findall(r"\{\{(\w+)\}\}", text)):
             assert placeholder in values, f"{source.name} uses {{{{{placeholder}}}}}, which this test does not render"
             text = text.replace(f"{{{{{placeholder}}}}}", values[placeholder])
+        (target / rendered_name).parent.mkdir(parents=True, exist_ok=True)
         (target / rendered_name).write_text(text)
     return target
 
@@ -99,7 +114,10 @@ with TestClient(built) as client:
     out["config"] = client.get("/api/config").json()
     out["index"] = client.get("/").status_code
     for path in sys.argv[1:]:
-        if path == "TURN":
+        if path.startswith("CONSOLE "):
+            response = client.get(path.removeprefix("CONSOLE "), headers=json.loads(os.environ["PROBE_HEADERS"]))
+            out[path] = [response.status_code, response.json()]
+        elif path == "TURN":
             body = {
                 "threadId": "t1", "runId": "r1", "tools": [], "context": [], "state": None,
                 "messages": [{"id": "u1", "role": "user", "content": "hello"}], "forwardedProps": {},
@@ -166,8 +184,11 @@ def test_a_scaffolded_project_names_only_ragbits_its_adapter_and_its_sdk(framewo
         "rb2",
         f"ragbits_adapters_{slug}",
         SDK_MODULE[framework],
-        "agent",  # the project's own module
-        "dotenv",  # python-dotenv and uvicorn are `ragbits` dependencies
+        "agent",  # the project's own modules
+        "config",
+        "extensions",
+        "dotenv",  # python-dotenv, pydantic and uvicorn are `rb2` dependencies
+        "pydantic",
         "uvicorn",
     }
     assert top_level_imports(project) <= allowed, top_level_imports(project) - allowed
@@ -182,12 +203,65 @@ def test_a_scaffolded_project_boots_with_no_optional_extension_and_no_model_key(
     assert result["health"] == 200
     assert result["index"] == 200, "the web channel serves the host app it was handed"
     config = result["config"]
-    assert set(config["features"]) == {"web"}, "an optional extension stayed on (web is the channel the project adds)"
+    # web is the channel the project adds; app_config serves the project's config.py (ADR 0279).
+    assert set(config["features"]) == {"web", "app_config"}, "an optional extension stayed on"
     assert config["authentication"]["enabled"] is False
     ui = config["ui"]
     assert ui["welcome"]["title"] == "my-agent is up"
     assert len(ui["conversation_starters"]) == 3
     assert ui["logo_url"] is None and ui["plugins"] == []
+
+
+@pytest.mark.parametrize("framework", sorted(FRAMEWORKS))
+def test_the_console_lists_the_scaffolded_app_config(framework, tmp_path):
+    """config.py is served to the console: every value with its default, the limits bound to ragbits's
+    own settings, and the secrets reported only as set or not (ADR 0279)."""
+    from launcher_credential import Launcher
+
+    project = render("my-agent", framework, tmp_path / "my-agent")
+    launcher = Launcher()
+    probe = "CONSOLE /api/console/config"
+
+    result = boot(
+        project,
+        tmp_path,
+        probe,
+        RAGBITS_LAUNCHER_PUBLIC_KEY=launcher.public_key,
+        RAGBITS_INSTANCE_ID=launcher.instance,
+        PROBE_HEADERS=json.dumps(launcher.headers("config-read")),
+    )
+
+    status, listed = result[probe]
+    assert status == 200
+    fields = {field["name"]: field for field in listed["fields"]}
+    model_env, model_default = MODEL_SETTINGS[framework]
+    assert (fields["model"]["env"], fields["model"]["value"]) == (model_env, model_default)
+    assert fields["welcome_title"]["value"] == "my-agent is up"
+    assert fields["turns_per_hour"]["editable"] and fields["turns_per_hour"]["env"] == "RAGBITS_TURNS_PER_HOUR"
+    assert fields["house_style"]["editable"] is (framework != "claude_agent")
+    assert fields["openai_api_key"]["secret"] and fields["openai_api_key"]["set"] is False
+
+
+def test_the_app_configs_limits_are_ragbitss_own_defaults():
+    """config.py restates ragbits's limits so a project sees and edits them in one place; a default
+    changed in ragbits and not here would quietly change a scaffolded project's limit."""
+    from rb2.core import config as core_config
+
+    source = (TEMPLATES / "config.py.tmpl").read_text()
+    expected = {
+        "RAGBITS_TURNS_PER_HOUR": core_config.DEFAULT_TURNS_PER_HOUR,
+        "RAGBITS_SHARE_ACTIONS_PER_HOUR": core_config.DEFAULT_SHARE_ACTIONS_PER_HOUR,
+        "RAGBITS_SHARE_LOOKUPS_PER_HOUR": core_config.DEFAULT_SHARE_LOOKUPS_PER_HOUR,
+        "RAGBITS_PENDING_SHARE_TTL_DAYS": core_config.DEFAULT_PENDING_SHARE_TTL_DAYS,
+        "RAGBITS_MAX_REQUEST_BYTES": core_config.DEFAULT_MAX_REQUEST_BYTES,
+        "RAGBITS_SSE_HEARTBEAT_S": core_config.DEFAULT_SSE_HEARTBEAT_S,
+    }
+    bound = {
+        env: eval(default, {})  # noqa: S307 — a literal from our own template
+        for env, default in re.findall(r'rb2\.Env\("(RAGBITS_[A-Z_]+)"\)[^\]]*\]\s*=\s*([^\n]+)', source)
+        if env != "RAGBITS_FRONTEND_DIST"
+    }
+    assert bound == expected
 
 
 def test_the_model_is_chosen_in_the_environment(tmp_path):
@@ -230,7 +304,7 @@ def test_the_branded_example_publishes_its_brand_to_the_shared_ui(tmp_path):
     }
     assert ui["welcome"]["title"] == "How can we help?"
     assert ui["conversation_starters"][0] == "How do I reset my password?"
-    # Every resolved extension announces itself, the channel and the theme included.
-    assert set(result["config"]["features"]) == {"web", "acme"}
+    # Every resolved extension announces itself, the channel, the theme and the app config included.
+    assert set(result["config"]["features"]) == {"web", "acme", "app_config"}
     status, stream = result["turn"]
     assert status == 200 and "RUN_FINISHED" in stream

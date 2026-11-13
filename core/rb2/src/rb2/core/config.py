@@ -14,7 +14,7 @@ import os
 from rb2.config import allowed_origins as allowed_origins
 from rb2.config import base_url_is_local as base_url_is_local
 from rb2.config import cors_origins_defaulted as cors_origins_defaulted
-from rb2.config import load_env
+from rb2.config import load_env, setting
 
 logger = logging.getLogger("serve")
 
@@ -46,7 +46,7 @@ DEFAULT_SHARE_LOOKUPS_PER_HOUR = 600
 def _int_env(name: str, default: int, *, minimum: int) -> int:
     """An integer env override, or ``default`` — with a WARNING when the value is malformed or below
     ``minimum``, so an operator's typo doesn't silently configure something else entirely."""
-    raw = os.getenv(name)
+    raw = setting(name)
     if raw is None:
         return default
     try:
@@ -199,7 +199,7 @@ def sse_heartbeat_s() -> float:
     reads as the off switch: whoever wrote it was trying to disable, not to mistype 20.
     """
     load_env()
-    raw = os.getenv(SSE_HEARTBEAT_ENV)
+    raw = setting(SSE_HEARTBEAT_ENV)
     if raw is None or not raw.strip():
         return DEFAULT_SSE_HEARTBEAT_S
     try:

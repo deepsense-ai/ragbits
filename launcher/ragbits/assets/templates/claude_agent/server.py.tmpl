@@ -7,64 +7,54 @@ or let the ragbits launcher supervise it (`ragbits up`).
 
 from __future__ import annotations
 
-import os
-
 import uvicorn
-from dotenv import load_dotenv
 
+import extensions
 import rb2
+from config import config
 from rb2.core.config import serve_bind_kwargs
 from rb2.web import WebChannel
 from rb2.adapters.claude import ClaudeAgentAdapter
-
-load_dotenv()  # so a .env-only CLAUDE_AGENT_MODEL / API key is respected on a bare run
-
-# The model is configuration, not code: set CLAUDE_AGENT_MODEL in .env (a full model id or an
-# alias the Claude Agent SDK accepts).
-MODEL = os.environ.get("CLAUDE_AGENT_MODEL", "{{model_default}}")
 
 SYSTEM_PROMPT = """\
 You are {{name}}, a freshly scaffolded ragbits agent — for now, a concise, helpful general
 assistant. Answer clearly and briefly.
 
 If asked how you can be customized or turned into a real agent, answer from these facts:
-your system prompt and model, and the landing-page configuration (welcome copy, starter
-chips, themes), all live in server.py of this project; and `ragbits dev {{name}}` opens a
-coding agent in the project to make those changes.
+your system prompt lives in server.py of this project; every value it reads (the model, the
+welcome copy, the limits) lives in config.py, where the console can change the editable ones
+while it runs; its extensions are one file each in extensions/; and `ragbits dev {{name}}` opens
+a coding agent in the project to make those changes.
 """
 
 app = rb2.create_app()
+# Every value this project reads is in config.py. The console's App config page lists them and
+# changes the editable ones while the server runs.
+app.set_app_config(config)
+# One file per configured extension, in extensions/: every module there is loaded.
+app.configure(rb2.load_extensions(extensions))
 # The landing page: what a visitor sees before the first message. Welcome copy and starter
-# chips are the web channel's, served from GET /api/config — edit here, restart, refresh. The
+# chips are the web channel's, served from GET /api/config; their values are in config.py. The
 # channel is here because it is added here: none is on by default.
 app.add_channel(
     WebChannel()
-    # The launcher hands down the built chat UI; the web channel reads nothing from the
-    # environment itself, so pass it on (unset: headless).
-    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    # The launcher hands down the built chat UI (config.frontend_dist); unset, the server is headless.
+    .set_frontend(config.frontend_dist)
     # Branding is configuration the shared chat UI renders — no frontend to fork:
     # .set_title("My assistant")  # unset: the name the launcher serves this agent under
     # .set_logo("brand/logo.svg")  # served by `app.mount_static("/brand", "brand")`
     # .set_themes(["deepsense", "deepsense-dark"], default="deepsense")
-    .set_welcome(
-        title="{{name}} is up",
-        message=(
-            "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
-            "Its behavior (SYSTEM_PROMPT and model) and this page — welcome copy, starter chips, "
-            "themes — are both configured in server.py. "
-            "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
-        ),
-    )
-    .set_conversation_starters(
-        [
-            "Introduce yourself — what can you help with?",
-            "How do I turn you into a real agent?",
-            "Show off: explain something complex, simply.",
-        ]
-    )
+    .set_welcome(title=config.welcome_title, message=config.welcome_message)
+    .set_conversation_starters(config.conversation_starters)
 )
 
-adapter = ClaudeAgentAdapter(model=MODEL, system_prompt=SYSTEM_PROMPT)
+# The model is configuration, not code: config.model (a full model id or an alias the Claude Agent
+# SDK accepts), or {{model_env}} in .env to override it on one machine. The adapter holds its
+# system prompt from boot, so the house style is read once, here.
+adapter = ClaudeAgentAdapter(
+    model=config.model,
+    system_prompt="\n\n".join(part for part in (SYSTEM_PROMPT, config.house_style) if part),
+)
 
 if __name__ == "__main__":
     # serve_bind_kwargs: the launcher's AGUI_PORT (TCP), or AGUI_UDS (unix socket) when the

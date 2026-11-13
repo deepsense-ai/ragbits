@@ -35,6 +35,7 @@ const PetsPage = lazy(() => import('./pets/PetsPage').then(module => ({ default:
 const ToolsPage = lazy(() => import('./tools/ToolsPage').then(module => ({ default: module.ToolsPage })))
 const SubagentsPage = lazy(() => import('./subagents/SubagentsPage').then(module => ({ default: module.SubagentsPage })))
 const ChannelsPage = lazy(() => import('./channels/ChannelsPage').then(module => ({ default: module.ChannelsPage })))
+const AppConfigPage = lazy(() => import('./appconfig/AppConfigPage').then(module => ({ default: module.AppConfigPage })))
 const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({ default: module.PluginsPage })))
 
 
@@ -61,7 +62,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', evaluations:'Evaluations', experiments:'Experiments', simulations:'Simulations', pets:'Pets', tools:'Tools', subagents:'Sub-agents', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', evaluations:'Evaluations', experiments:'Experiments', simulations:'Simulations', pets:'Pets', tools:'Tools', subagents:'Sub-agents', channels:'Channels', 'access-users':'Users', 'access-service':'Service accounts', 'access-roles':'Roles & permissions', annotations:'Annotation dimensions', plugins:'Plugins', 'app-config':'App config'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -237,6 +238,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             {route:'channels',label:'Channels',icon:'channel',show:seeChannels},
             {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
             {route:'pets',label:'Pets',icon:'play',show:perm.allows(held, perm.PETS_READ)},
+            {route:'app-config',label:'App config',icon:'settings',show:perm.allows(held, perm.CONFIG_READ)},
             {route:'plugins',label:'Plugins',icon:'plug',show:true},
         ]},
         {cap:'Access', items:[
@@ -270,6 +272,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
         if (route==='pets') return <PetsPage key={project} project={project} permissions={held}/>
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>
+        if (route==='app-config') return <AppConfigPage project={project} permissions={held}/>
         if (route==='subagents') return <SubagentsPage project={project} permissions={held}/>
         if (route==='channels') return <ChannelsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>

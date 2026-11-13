@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
-use inquire::{Confirm, Select, Text};
+use inquire::{Confirm, MultiSelect, Select, Text};
 
 use crate::config::{self, ProjectRecord};
 use crate::dist::Packages;
@@ -50,8 +50,21 @@ pub async fn create_new() -> Result<()> {
     let tool_choice = Select::new("Develop it with which coding agent?", tool_options).prompt()?;
     let tool = Tool::parse(tool_choice.split_whitespace().next().unwrap_or(""));
 
+    // Each extension chosen is a dependency and a file in extensions/ holding its configuration
+    // (ADR 0279); the rest are a `uv add` and a file away later.
+    let offered: Vec<String> = scaffold::EXTENSIONS
+        .iter()
+        .map(|(id, _, description)| format!("{id} — {description}"))
+        .collect();
+    let extensions: Vec<String> = MultiSelect::new("Extensions to configure:", offered)
+        .with_help_message("space to pick, enter to confirm — each one is a file in extensions/")
+        .prompt()?
+        .iter()
+        .filter_map(|choice| choice.split_whitespace().next().map(str::to_string))
+        .collect();
+
     let packages = Packages::locate()?;
-    scaffold::render(&name, framework, &dir, &packages)?;
+    scaffold::render(&name, framework, &dir, &packages, &extensions)?;
     println!("scaffolded {} (packages from {})", dir.display(), packages.describe());
     scaffold::ensure_chat_dist(&packages)?;
 
@@ -102,6 +115,7 @@ pub async fn create_new() -> Result<()> {
     std::fs::write(&config_path, toml::to_string_pretty(&cfg)?)?;
     config::restrict_to_owner(&config_path)?;
     println!("configured {name:?} on port {port}");
+    println!("its values are in config.py, its extensions one file each in extensions/");
     println!("next: copy .env.example to .env and add your model key");
 
     if let Some(tool) = tool {
@@ -127,7 +141,12 @@ pub async fn create_new() -> Result<()> {
 
 /// Non-interactive scaffold+configure (`ragbits init --name x --framework pydantic_ai`): the same
 /// deterministic path the wizard takes, minus the prompts and the coding-agent hand-off.
-pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Result<()> {
+pub async fn create_scripted(
+    name: &str,
+    framework: &str,
+    dir: Option<PathBuf>,
+    extensions: &[String],
+) -> Result<()> {
     config::validate_name(name)?;
     if !scaffold::FRAMEWORKS.iter().any(|(id, _, _)| *id == framework) {
         bail!("unknown framework {framework:?}");
@@ -138,7 +157,7 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
         None => std::env::current_dir()?.join(name),
     };
     let packages = Packages::locate()?;
-    scaffold::render(name, framework, &dir, &packages)?;
+    scaffold::render(name, framework, &dir, &packages, extensions)?;
     scaffold::ensure_chat_dist(&packages)?;
     for tool in Tool::all() {
         crate::skills::install(&dir, framework, tool)?;

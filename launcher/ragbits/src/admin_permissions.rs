@@ -46,6 +46,10 @@ pub const PROJECTS_READ: &str = "admin:projects:read";
 pub const PROJECTS_OPERATE: &str = "admin:projects:operate";
 pub const FEATURES_READ: &str = "admin:features:read";
 pub const FEATURES_MANAGE: &str = "admin:features:manage";
+/// A project's app config (ADR 0279): read lists every value the application declared and where it
+/// came from; manage sets or resets the ones its class marked editable.
+pub const CONFIG_READ: &str = "admin:config:read";
+pub const CONFIG_MANAGE: &str = "admin:config:manage";
 pub const PETS_READ: &str = "admin:pets:read";
 pub const PETS_MANAGE: &str = "admin:pets:manage";
 pub const TOOLS_READ: &str = "admin:tools:read";
@@ -287,6 +291,23 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Switch feature flags",
         help: "Turn a flagged extension of a project on or off while it runs. Off, its routes, \
                turn hooks and tools are gone for every user until it is switched back.",
+    },
+    // A project's app config (ADR 0279) sits with the project for the same reason its feature flags
+    // do: changing a value while it runs is operating it.
+    PermissionInfo {
+        id: CONFIG_READ,
+        group: "Projects",
+        label: "Read app config",
+        help: "See every value a project's app config declares, where each came from (the console, \
+               the environment or its default) and who last changed it. Secrets show only whether \
+               they are set.",
+    },
+    PermissionInfo {
+        id: CONFIG_MANAGE,
+        group: "Projects",
+        label: "Change app config",
+        help: "Set or reset the values a project's app config marks editable, while it runs. The \
+               new value applies to the running server at once.",
     },
     PermissionInfo {
         id: LOGS_READ,

@@ -109,6 +109,10 @@ pub enum Scope {
     /// launcher reads for the console whatever channels the agent serves.
     FeaturesRead,
     FeaturesManage,
+    /// A project's app config (`/api/console/config`, ADR 0279): list every declared value, or set
+    /// and reset an editable one. Two scopes, mirroring the two console permissions.
+    ConfigRead,
+    ConfigManage,
     /// Pet catalog and per-person unlock administration.
     PetsRead,
     PetsManage,
@@ -183,6 +187,8 @@ impl Scope {
             Self::SimulationsRun => "simulations-run",
             Self::FeaturesRead => "features-read",
             Self::FeaturesManage => "features-manage",
+            Self::ConfigRead => "config-read",
+            Self::ConfigManage => "config-manage",
             Self::PetsRead => "pets-read",
             Self::PetsManage => "pets-manage",
             Self::ToolsRead => "tools-read",
@@ -557,6 +563,16 @@ mod tests {
         let manage = verify(&identity.mint("travel", Scope::FeaturesManage), &public_key).unwrap();
         assert_eq!(read["scope"], "features-read");
         assert_eq!(manage["scope"], "features-manage");
+    }
+
+    #[test]
+    fn app_config_tokens_carry_their_own_read_and_manage_scopes() {
+        let (_dir, identity) = identity();
+        let public_key = identity.public_key();
+        let read = verify(&identity.mint("travel", Scope::ConfigRead), &public_key).unwrap();
+        let manage = verify(&identity.mint("travel", Scope::ConfigManage), &public_key).unwrap();
+        assert_eq!(read["scope"], "config-read");
+        assert_eq!(manage["scope"], "config-manage");
     }
 
     #[test]

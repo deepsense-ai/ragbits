@@ -1132,6 +1132,36 @@ mod gate {
         }
     }
 
+    /// Reading a project's app config is a viewer's; setting or resetting a value is not (ADR 0279).
+    #[tokio::test]
+    async fn changing_app_config_refuses_a_role_that_only_reads() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "viewer@corp", "viewer");
+        for (method, path, refused) in [
+            ("GET", "/api/agents/x/config", false),
+            ("PUT", "/api/agents/x/config/welcome_title", true),
+            ("DELETE", "/api/agents/x/config/welcome_title", true),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"value":"Hi"}"#))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status() == StatusCode::FORBIDDEN, refused, "{method} {path}");
+        }
+    }
+
     #[tokio::test]
     async fn production_business_routes_enforce_action_and_project_permissions() {
         let state = state();

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from ipaddress import ip_address
 from pathlib import Path
@@ -42,6 +42,48 @@ def load_env() -> None:
         return
     load_dotenv(override=False)
     _ENV_LOADED = True
+
+
+# --- the application's app config, ahead of the environment ------------------------------------
+
+#: What the running application's app config answers for a ragbits setting (ADR 0279): a field bound
+#: to ``RAGBITS_TURNS_PER_HOUR`` with ``rb2.Env`` is what ragbits reads for that setting while the
+#: server runs — its console value, else the environment, else the field's default. ``None`` when
+#: no app config is installed, or it binds no field to the name asked about.
+SettingSource = Callable[[str], "str | None"]
+
+_SETTING_SOURCES: list[SettingSource] = []
+
+
+def install_setting_source(source: SettingSource) -> Callable[[], None]:
+    """Make ``source`` the first answer :func:`setting` asks; returns the function that removes it.
+
+    Installed for the lifetime of a server's lifespan, so a test that builds an app with an app
+    config leaves nothing behind for the next one. The most recent installation answers.
+    """
+    _SETTING_SOURCES.append(source)
+
+    def remove() -> None:
+        if source in _SETTING_SOURCES:
+            _SETTING_SOURCES.remove(source)
+
+    return remove
+
+
+def setting(name: str) -> str | None:
+    """A ragbits setting by its environment variable's name: the app config's value for the field
+    bound to it, else ``os.getenv(name)``.
+
+    The reader behind ragbits's user-facing knobs — the hourly caps, the request size cap, the share
+    TTL, the SSE heartbeat — so the project's app config can carry them beside its own values and an
+    operator can change an editable one from the console without a restart.
+    """
+    load_env()
+    if _SETTING_SOURCES:
+        value = _SETTING_SOURCES[-1](name)
+        if value is not None:
+            return value
+    return os.getenv(name)
 
 
 # --- tenancy --------------------------------------------------------------------------------

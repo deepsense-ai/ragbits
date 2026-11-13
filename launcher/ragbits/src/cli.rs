@@ -53,6 +53,10 @@ pub enum Command {
         /// Target directory (default: ./<name>).
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// Non-interactive: extensions to configure, comma-separated — each is a dependency and a
+        /// file in extensions/ (feedback, search, shares, bugreports, onboarding).
+        #[arg(long)]
+        extensions: Option<String>,
     },
     /// Open your coding agent in the project dir, with skills refreshed.
     Dev {

@@ -73,10 +73,13 @@ async fn main() -> Result<()> {
         Some(Command::Up { detached, .. }) => server::up(config::load()?, !detached).await,
         Some(Command::Down) => daemon::down().await,
         Some(Command::Schema) => cli::schema().await,
-        Some(Command::Init { name: Some(name), framework: Some(framework), dir }) => {
-            wizard::create_scripted(&name, &framework, dir).await
+        Some(Command::Init { name: Some(name), framework: Some(framework), dir, extensions }) => {
+            let extensions = scaffold::parse_extensions(extensions.as_deref().unwrap_or(""))?;
+            wizard::create_scripted(&name, &framework, dir, &extensions).await
         }
-        Some(Command::Init { name: None, framework: None, dir: None }) => wizard::run().await,
+        Some(Command::Init { name: None, framework: None, dir: None, extensions: None }) => {
+            wizard::run().await
+        }
         Some(Command::Init { .. }) => {
             bail!("non-interactive `init` needs both --name and --framework")
         }

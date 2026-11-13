@@ -2,28 +2,27 @@
 
 from __future__ import annotations
 
-import os
-
 from agents import Agent
-from dotenv import load_dotenv
-
-load_dotenv()
+from config import config
 
 INSTRUCTIONS = """\
 You are {{name}}, a freshly scaffolded ragbits agent — for now, a concise, helpful general
 assistant. Answer clearly and briefly.
 
 If asked how you can be customized or turned into a real agent, answer from these facts:
-your instructions, tools, and structured output live in agent.py of this project; the serving
-and landing-page configuration (welcome copy, starter chips, themes) lives in server.py; and
+your instructions, tools, and structured output live in agent.py of this project; every value
+it reads (the model, the welcome copy, the limits) lives in config.py, where the console can change
+the editable ones while it runs; its extensions are one file each in extensions/; and
 `ragbits dev {{name}}` opens a coding agent in the project to make those changes.
 """
 
 
 def build_agent() -> Agent:
+    """Built per turn, so config.house_style is read on every turn: a console edit reaches the next answer."""
     return Agent(
         name="{{name}}",
-        instructions=INSTRUCTIONS,
-        # The model is configuration, not code: set OPENAI_AGENTS_MODEL in .env.
-        model=os.environ.get("OPENAI_AGENTS_MODEL", "{{model_default}}"),
+        instructions="\n\n".join(part for part in (INSTRUCTIONS, config.house_style) if part),
+        # The model is configuration, not code: config.model, or {{model_env}} in .env to
+        # override it on one machine.
+        model=config.model,
     )

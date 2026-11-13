@@ -6,45 +6,36 @@ The launcher hands the bind address in via AGUI_PORT (or AGUI_UDS for the unix-s
 
 from __future__ import annotations
 
-import os
 from collections.abc import AsyncIterator
 from typing import Any
 
+import extensions
 import rb2
 from agent import agent
+from config import config
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2.web import WebChannel
 
 app = rb2.create_app()
+# Every value this project reads is in config.py. The console's App config page lists them and
+# changes the editable ones while the server runs.
+app.set_app_config(config)
+# One file per configured extension, in extensions/: every module there is loaded.
+app.configure(rb2.load_extensions(extensions))
 # The landing page: what a visitor sees before the first message. Welcome copy and starter
-# chips are the web channel's, served from GET /api/config — edit here, restart, refresh. The
+# chips are the web channel's, served from GET /api/config; their values are in config.py. The
 # channel is here because it is added here: none is on by default.
 app.add_channel(
     WebChannel()
-    # The launcher hands down the built chat UI; the web channel reads nothing from the
-    # environment itself, so pass it on (unset: headless).
-    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    # The launcher hands down the built chat UI (config.frontend_dist); unset, the server is headless.
+    .set_frontend(config.frontend_dist)
     # Branding is configuration the shared chat UI renders — no frontend to fork:
     # .set_title("My assistant")  # unset: the name the launcher serves this agent under
     # .set_logo("brand/logo.svg")  # served by `app.mount_static("/brand", "brand")`
     # .set_themes(["deepsense", "deepsense-dark"], default="deepsense")
-    .set_welcome(
-        title="{{name}} is up",
-        message=(
-            "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
-            "Its behavior (instructions, tools, structured output) lives in agent.py; "
-            "this page — welcome copy, starter chips, themes — is configured in server.py. "
-            "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
-        ),
-    )
-    .set_conversation_starters(
-        [
-            "Introduce yourself — what can you help with?",
-            "How do I turn you into a real agent?",
-            "Show off: explain something complex, simply.",
-        ]
-    )
+    .set_welcome(title=config.welcome_title, message=config.welcome_message)
+    .set_conversation_starters(config.conversation_starters)
 )
 
 

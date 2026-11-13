@@ -11,7 +11,15 @@ ready chat frontend. The ragbits launcher supervises it and reverse-proxies to i
   lives**: instructions, tools, structured output. It has no serving concerns.
 - `server.py` — the serving shell: `app = rb2.create_app()`, one registered agent, UI config,
   `app.run()`. It rarely needs to change beyond UI config and registrations.
-- `.env` — model credentials and local-dev settings (never commit it).
+- `config.py` — the app config: every value the project reads, in one `rb2.AppConfig` class with
+  its default. A new value is a new field here, read as `config.<name>`, never an
+  `os.environ.get(...)` elsewhere. `rb2.Env("NAME")` lets the environment override it,
+  `rb2.Editable()` lets an operator change it from the console while the project runs (only for
+  a value read per request or per turn), `rb2.Secret()` keeps it off the console.
+- `extensions/` — one file per configured extension, each binding `extension = <factory>(...)`;
+  `server.py` loads them all with `rb2.load_extensions(extensions)`. Configuring a feature is
+  adding a file here, not editing `server.py`.
+- `.env` — model credentials and per-machine overrides of `config.py` fields (never commit it).
 
 ## The contract you are writing against
 

@@ -51,7 +51,10 @@ Never `pip install` into the project, and never copy an extension's source into 
 - A **zero-config** extension (feedback, bugreports, search, pets, a theme…) is on once installed.
   Nothing to write.
 - One that **needs configuration** (memory needs a cipher, connections need connections, auth needs
-  providers) is inert until listed in `app.configure([...])` in the main file (usually `server.py`).
+  providers) is inert until listed in `app.configure([...])`. In a project `ragbits init` made, that is
+  a file `extensions/<id>.py` binding `extension = <factory>(...)`; `server.py` loads every file in
+  `extensions/` with `rb2.load_extensions(extensions)`. Elsewhere it is the `app.configure([...])`
+  list in the main file (usually `server.py`).
 
 The `ragbits-extensions` skill has each extension's factory and arguments; load it for step 4.
 An adapter is not configured here: register the agent as `ragbits-agent-setup` shows. A channel
@@ -78,5 +81,6 @@ this environment or was removed with `disabled("<id>")` / `RAGBITS_DISABLE_EXTEN
 
 ## Removing one
 
-`uv remove ragbits-<name>`, delete its entry from `app.configure([...])`, restart. To keep it
-installed but off in this app, use `disabled("<id>")` instead.
+`uv remove ragbits-<name>`, delete its `extensions/<id>.py` (or its entry in `app.configure([...])`),
+restart. To keep it installed but off in this app, bind `extension = rb2.disabled("<id>")` (or list
+`disabled("<id>")`) instead.

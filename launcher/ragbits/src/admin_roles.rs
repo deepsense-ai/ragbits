@@ -499,6 +499,8 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::PROJECT_SCOPES_READ,
         p::ANNOTATIONS_READ,
         p::FEATURES_READ,
+        // A project's app config, secrets withheld by the project itself (ADR 0279).
+        p::CONFIG_READ,
         // A channel's description says whether a credential is set, never what it is (ADR 0181).
         p::CHANNELS_READ,
     ]);
@@ -511,6 +513,8 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::ANNOTATIONS_MANAGE,
         // Switching a flagged extension is operating the project, the same tier as stopping it.
         p::FEATURES_MANAGE,
+        // Changing an editable value is operating the project too (ADR 0279).
+        p::CONFIG_MANAGE,
         // Enabling the agent in a shared location is operating the project's reach (ADR 0198).
         p::CHANNELS_MANAGE,
         // Deciding what the team accepted is a manager's job, not a reader's: a Viewer reads what
@@ -964,6 +968,18 @@ mod tests {
         let manager = resolve(Some(&by_id("manager")), &[], now());
         assert!(viewer.allows(p::FEATURES_READ) && !viewer.allows(p::FEATURES_MANAGE));
         assert!(manager.allows(p::FEATURES_MANAGE));
+    }
+
+    /// Reading a project's app config is a viewer's, changing an editable value a manager's — the
+    /// tier that may already switch its feature flags (ADR 0279).
+    #[test]
+    fn app_config_is_read_by_viewers_and_changed_by_managers() {
+        let roles = built_in_roles("2026-11-13T00:00:00Z");
+        let by_id = |id: &str| roles.iter().find(|role| role.id == id).unwrap().clone();
+        let viewer = resolve(Some(&by_id("viewer")), &[], now());
+        let manager = resolve(Some(&by_id("manager")), &[], now());
+        assert!(viewer.allows(p::CONFIG_READ) && !viewer.allows(p::CONFIG_MANAGE));
+        assert!(manager.allows(p::CONFIG_MANAGE));
     }
 
     // --- the store -------------------------------------------------------------------------------

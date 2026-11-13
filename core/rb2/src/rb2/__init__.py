@@ -30,12 +30,17 @@ from typing import TYPE_CHECKING, Any
 from ._brand import BRAND, BRAND_DISPLAY, EVENT_NAMESPACE
 
 if TYPE_CHECKING:
+    from .core.app_config import AppConfig as AppConfig
+    from .core.app_config import Editable as Editable
+    from .core.app_config import Env as Env
+    from .core.app_config import Secret as Secret
     from .serve.application import RagbitsApp as RagbitsApp
     from .serve.application import UIConfig as UIConfig
     from .serve.application import behind_feature_flag as behind_feature_flag
     from .serve.application import create_app as create_app
     from .serve.application import disabled as disabled
     from .serve.application import in_debug as in_debug
+    from .serve.extension_package import load_extensions as load_extensions
     from .web import WebChannel as WebChannel
 
 _PUBLIC: dict[str, str] = {
@@ -46,6 +51,12 @@ _PUBLIC: dict[str, str] = {
     "create_app": "rb2.serve.application",
     "disabled": "rb2.serve.application",
     "in_debug": "rb2.serve.application",
+    # the project's app config and extensions package (ADR 0279)
+    "AppConfig": "rb2.core.app_config",
+    "Editable": "rb2.core.app_config",
+    "Env": "rb2.core.app_config",
+    "Secret": "rb2.core.app_config",
+    "load_extensions": "rb2.serve.extension_package",
     "ConsoleTool": "rb2.serve.tool_console",
     "DeclaredToolCatalog": "rb2.serve.tool_console",
     "ToolCatalog": "rb2.serve.tool_console",

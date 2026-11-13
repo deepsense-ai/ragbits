@@ -1,9 +1,9 @@
 """Acme Helpdesk — a scaffolded ragbits agent, branded through configuration alone.
 
 Rendered by `ragbits init --framework pydantic_ai`, then configured: a title, a logo, Acme's own
-theme (worn by the chat and the admin console alike), welcome copy and conversation starters on the
-web channel, and the model in `.env`. The
-chat UI is the shared host app the launcher builds — no frontend code lives in this directory.
+theme (worn by the chat and the admin console alike), and welcome copy and conversation starters
+in config.py. The chat UI is the shared host app the launcher builds — no frontend code lives in
+this directory.
 
 Optional integrations — sign-in hooks, permissions, connections — are not here: each is a
 distribution you install and configure in this file, and the app runs without any of them. The
@@ -14,22 +14,26 @@ Run it behind the launcher (`mise run dev branded_starter`) or bare (`uv run ser
 
 from __future__ import annotations
 
-import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import rb2
 from agent import agent
+from config import config
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2.ext import Extension
 from rb2.ext.theme import Palette, Theme
 from rb2.web import WebChannel
 
+import extensions
+
 HERE = Path(__file__).resolve().parent
 
 app = rb2.create_app()
+app.set_app_config(config)
+app.configure(rb2.load_extensions(extensions))
 
 # The logo is a file this app serves itself. `set_logo` takes a URL relative to the agent's root,
 # so the same string works at `/`, behind the launcher's `/branded-starter/` prefix, and from an
@@ -53,23 +57,14 @@ app.add_theme(
 
 app.add_channel(
     WebChannel()
-    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    .set_frontend(config.frontend_dist)
     .set_title("Acme Helpdesk")
     .set_logo("brand/logo.svg")
     # Acme's theme in both halves, then the stock look — the switcher cycles these, and a fresh
     # browser starts dark. Being the default, `acme-dark` is also what the admin console wears.
     .set_themes(["acme-dark", "acme", "acme-system", "deepsense"], default="acme-dark")
-    .set_welcome(
-        title="How can we help?",
-        message="Ask about your Acme account, orders or products.",
-    )
-    .set_conversation_starters(
-        [
-            "How do I reset my password?",
-            "Where is my order?",
-            "What does the Pro plan include?",
-        ]
-    )
+    .set_welcome(title=config.welcome_title, message=config.welcome_message)
+    .set_conversation_starters(config.conversation_starters)
 )
 
 

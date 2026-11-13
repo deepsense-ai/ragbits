@@ -805,6 +805,18 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/features/{id}",
             axum::routing::put(admin::project_feature_switch.layer(need(perm::FEATURES_MANAGE))),
         )
+        // A project's app config (ADR 0279): read under `config.read`, an editable value set or
+        // reset under `config.manage`.
+        .route(
+            "/api/agents/{name}/config",
+            get(admin::project_config.layer(need(perm::CONFIG_READ))),
+        )
+        .route(
+            "/api/agents/{name}/config/{field}",
+            axum::routing::put(admin::project_config_set.layer(need(perm::CONFIG_MANAGE)))
+                .delete(admin::project_config_reset.layer(need(perm::CONFIG_MANAGE)))
+                .layer(axum::extract::DefaultBodyLimit::max(admin::CONFIG_BODY_LIMIT)),
+        )
         // A project's declared tools (ADR 0169): listed under `tools.read`, called under
         // `tools.run` with the operator stamped as the caller.
         .route("/api/agents/{name}/pets", get(admin::project_pets.layer(need(perm::PETS_READ))))

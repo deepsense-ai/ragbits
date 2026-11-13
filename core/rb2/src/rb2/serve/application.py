@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 from pydantic import BaseModel
 
 from rb2.core.after_reply import AfterReplyProducer
+from rb2.core.app_config import AppConfig
 from rb2.core.artifacts import UploadLimits
 from rb2.core.config import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
@@ -153,6 +154,7 @@ class RagbitsApp:
         self._declarations: dict[str, dict[str, Any]] = {}
         self._feature_flags: dict[str, bool] = {}
         self._background = BackgroundTasks()
+        self._app_config: AppConfig | None = None
 
     # --- the application's own HTTP surface --------------------------------------------------
 
@@ -730,6 +732,32 @@ class RagbitsApp:
     def feature_flags(self) -> dict[str, bool]:
         """``{extension id: default}`` for every extension this app put behind a feature flag."""
         return dict(self._feature_flags)
+
+    # --- the app config ----------------------------------------------------------------------
+
+    def set_app_config(self, config: AppConfig) -> RagbitsApp:
+        """Serve the project's app config (ADR 0279): its editable fields become the console's App
+        config page, and the fields it binds to ragbits's own settings are what ragbits reads for them.
+
+            class Config(rb2.AppConfig):
+                welcome_title: Annotated[str, rb2.Editable()] = "Hi there"
+
+            config = Config()
+            app.set_app_config(config)
+
+        The values are the config's from the moment it is built; the server loads the console's
+        values over them when it starts, and keeps them current while it runs.
+        """
+        if not isinstance(config, AppConfig):
+            raise TypeError(f"set_app_config() takes a rb2.AppConfig instance, got {type(config).__name__}")
+        from .app_config import app_config_extension
+
+        self._app_config = config
+        return self.use(app_config_extension(config))
+
+    def app_config(self) -> AppConfig | None:
+        """The app config :meth:`set_app_config` was given, or ``None``."""
+        return self._app_config
 
     def _resolve_extensions(self) -> dict[str, Extension]:
         from .configuration import resolve_extensions

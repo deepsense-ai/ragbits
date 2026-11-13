@@ -1,0 +1,9 @@
+"""Thumbs up or down on an answer, with an optional reason (rb2-feedback).
+
+The ratings land on the console's Reports page. `sinks=[...]` also hands each rating on, to a
+tracker or a channel: see the rb2.feedback package for the sinks it ships.
+"""
+
+from rb2.feedback import feedback
+
+extension = feedback()

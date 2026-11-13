@@ -1,0 +1,8 @@
+"""Share a conversation with a colleague, or with everyone in the organisation (rb2-shares)."""
+
+from rb2.shares import shares
+
+extension = shares(
+    org_links=True,  # a conversation may carry one link that opens it to everyone in the tenant
+    allow_reply_grants=False,  # a recipient reads a shared conversation; True lets an owner allow replies
+)

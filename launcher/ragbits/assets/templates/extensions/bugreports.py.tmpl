@@ -1,0 +1,10 @@
+"""Report a problem with an answer, with an excerpt of the conversation when the user agrees
+(rb2-bugreports). Reports land on the console's Reports page; `deliveries=[...]` also files each
+one to an issue tracker or a channel."""
+
+from rb2.bugreports import bugreports
+
+extension = bugreports(
+    max_transcript_turns=10,  # how much of a consented conversation a report carries
+    default_include_conversation=True,  # the report dialog's consent box starts ticked
+)

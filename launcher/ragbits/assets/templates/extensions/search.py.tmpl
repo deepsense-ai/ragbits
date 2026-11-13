@@ -1,0 +1,8 @@
+"""Search across a user's own conversations from the chat sidebar (rb2-search)."""
+
+from rb2.search import search
+
+extension = search(
+    conversation_limit=100,  # how many of a user's most recent conversations one search reaches
+    result_limit=30,  # how many matches one search returns
+)

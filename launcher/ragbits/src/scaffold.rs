@@ -24,6 +24,47 @@ pub const MODEL_SETTINGS: &[(&str, &str, &str)] = &[
     ("openai_agents", "OPENAI_AGENTS_MODEL", "gpt-4o-mini"),
 ];
 
+/// The extensions `ragbits init` offers to configure (ADR 0279): (extension id, distribution, what it
+/// does). Each one chosen is a dependency in the pyproject and a file `extensions/<id>.py` holding its
+/// configuration; the template is `assets/templates/extensions/<id>.py.tmpl`.
+pub const EXTENSIONS: &[(&str, &str, &str)] = &[
+    ("feedback", "rb2-feedback", "thumbs up or down on an answer"),
+    ("search", "rb2-search", "search across a user's own conversations"),
+    ("shares", "rb2-shares", "share a conversation with a colleague"),
+    ("bugreports", "rb2-bugreports", "report a problem with an answer"),
+    ("onboarding", "rb2-onboarding", "a guided tour for a first-time user"),
+];
+
+fn extension_template(id: &str) -> Result<&'static str> {
+    Ok(match id {
+        "feedback" => include_str!("../assets/templates/extensions/feedback.py.tmpl"),
+        "search" => include_str!("../assets/templates/extensions/search.py.tmpl"),
+        "shares" => include_str!("../assets/templates/extensions/shares.py.tmpl"),
+        "bugreports" => include_str!("../assets/templates/extensions/bugreports.py.tmpl"),
+        "onboarding" => include_str!("../assets/templates/extensions/onboarding.py.tmpl"),
+        other => bail!(
+            "unknown extension {other:?} — ragbits init offers {}",
+            EXTENSIONS.iter().map(|(id, _, _)| *id).collect::<Vec<_>>().join(", ")
+        ),
+    })
+}
+
+/// The app config's house style, per framework: (its annotation, its docstring). Editable only where
+/// the template reads it on every turn — Pydantic AI through `@agent.instructions`, the OpenAI
+/// template by building its agent per turn. The Claude adapter holds its system prompt from boot, so
+/// there a console edit would change nothing until a restart, and the field says so instead.
+fn house_style(framework: &str) -> (&'static str, &'static str) {
+    match framework {
+        "claude_agent" => {
+            ("str", "The Claude adapter holds its prompt from boot: change it here and restart.")
+        }
+        _ => (
+            "Annotated[str, rb2.Editable()]",
+            "Read on every turn: a console edit reaches the next answer.",
+        ),
+    }
+}
+
 fn model_setting(framework: &str) -> Result<(&'static str, &'static str)> {
     MODEL_SETTINGS
         .iter()
@@ -140,6 +181,14 @@ fn templates(framework: &str) -> Result<Vec<Template>> {
             relative_path: ".gitignore",
             content: include_str!("../assets/templates/gitignore.tmpl"),
         },
+        Template {
+            relative_path: "config.py",
+            content: include_str!("../assets/templates/config.py.tmpl"),
+        },
+        Template {
+            relative_path: "extensions/__init__.py",
+            content: include_str!("../assets/templates/extensions/__init__.py.tmpl"),
+        },
     ];
     all.extend(
         per_framework
@@ -154,31 +203,68 @@ fn templates(framework: &str) -> Result<Vec<Template>> {
 const SOURCES_MARKER: &str = "# ragbits:package-sources";
 const INDEX_SOURCES: &str = include_str!("../assets/templates/pyproject.index.toml.tmpl");
 
+/// Parse a comma-separated `--extensions` list into the ids [`EXTENSIONS`] offers, refusing any
+/// other and dropping repeats.
+pub fn parse_extensions(list: &str) -> Result<Vec<String>> {
+    let mut chosen: Vec<String> = Vec::new();
+    for id in list.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+        extension_template(id)?;
+        if !chosen.iter().any(|seen| seen == id) {
+            chosen.push(id.to_string());
+        }
+    }
+    Ok(chosen)
+}
+
 /// Render the project into `target` (must not already contain a pyproject/server.py).
 /// `packages` says where uv resolves ragbits from: path sources into a checkout, or the site's index.
-pub fn render(name: &str, framework: &str, target: &Path, packages: &Packages) -> Result<()> {
+/// `extensions` are the ids from [`EXTENSIONS`] to configure: each is a dependency and a file in
+/// `extensions/`.
+pub fn render(
+    name: &str,
+    framework: &str,
+    target: &Path,
+    packages: &Packages,
+    extensions: &[String],
+) -> Result<()> {
     if target.join("pyproject.toml").exists() || target.join("server.py").exists() {
         bail!("{} already looks like a project — refusing to scaffold over it", target.display());
+    }
+    let mut per_extension = Vec::new();
+    let mut dependencies = String::new();
+    for id in extensions {
+        let content = extension_template(id)?;
+        let (_, distribution, _) = EXTENSIONS
+            .iter()
+            .find(|(known, _, _)| known == id)
+            .expect("a template implies an entry");
+        dependencies.push_str(&format!("    \"{distribution}\",\n"));
+        per_extension.push((format!("extensions/{id}.py"), content));
     }
     fs::create_dir_all(target)?;
     let slug = adapter_slug(framework)?;
     let (model_env, model_default) = model_setting(framework)?;
+    let (house_style_type, house_style_doc) = house_style(framework);
     let fn_name = name.replace('-', "_");
     let (ragbits_repo, dist_url) = match packages {
         Packages::Checkout(repo) => (repo.display().to_string(), String::new()),
         Packages::Index(url) => (String::new(), url.clone()),
     };
-    for template in templates(framework)? {
-        let content = match (template.relative_path, packages) {
+    let mut all: Vec<(String, &str)> = templates(framework)?
+        .into_iter()
+        .map(|template| (template.relative_path.to_string(), template.content))
+        .collect();
+    all.extend(per_extension);
+    for (relative_path, template) in all {
+        let content = match (relative_path.as_str(), packages) {
             ("pyproject.toml", Packages::Index(_)) => {
                 let head = template
-                    .content
                     .split_once(SOURCES_MARKER)
                     .map(|(head, _)| head)
                     .context("pyproject.toml.tmpl lost its package-sources marker")?;
                 format!("{head}{INDEX_SOURCES}")
             }
-            _ => template.content.to_string(),
+            _ => template.to_string(),
         };
         let rendered = content
             .replace("{{name}}", name)
@@ -188,8 +274,14 @@ pub fn render(name: &str, framework: &str, target: &Path, packages: &Packages) -
             .replace("{{dist_url}}", &dist_url)
             .replace("{{framework_display}}", framework_display(framework))
             .replace("{{model_env}}", model_env)
-            .replace("{{model_default}}", model_default);
-        let path = target.join(template.relative_path);
+            .replace("{{model_default}}", model_default)
+            .replace("{{house_style_type}}", house_style_type)
+            .replace("{{house_style_doc}}", house_style_doc)
+            .replace("{{extension_dependencies}}", &dependencies);
+        let path = target.join(&relative_path);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
         fs::write(&path, rendered).with_context(|| format!("writing {}", path.display()))?;
     }
     Ok(())
@@ -228,21 +320,42 @@ mod tests {
         FRAMEWORKS.iter().map(|(id, _, _)| *id)
     }
 
+    /// Every extension the wizard offers, so a new template cannot ship unrendered.
+    fn every_extension() -> Vec<&'static str> {
+        EXTENSIONS.iter().map(|(id, _, _)| *id).collect()
+    }
+
     fn rendered(framework: &str) -> Vec<(String, String)> {
+        rendered_with(framework, &[])
+    }
+
+    /// Every file the scaffold wrote, by its path relative to the project (`extensions/search.py`).
+    fn rendered_with(framework: &str, extensions: &[&str]) -> Vec<(String, String)> {
         let dir = tempfile::tempdir().expect("tempdir");
-        render("my-agent", framework, dir.path(), &checkout()).expect("render");
-        let mut files: Vec<_> = fs::read_dir(dir.path())
-            .expect("read_dir")
-            .map(|entry| {
-                let entry = entry.expect("entry");
-                (
-                    entry.file_name().to_string_lossy().into_owned(),
-                    fs::read_to_string(entry.path()).expect("read"),
-                )
-            })
-            .collect();
+        let extensions: Vec<String> = extensions.iter().map(|id| id.to_string()).collect();
+        render("my-agent", framework, dir.path(), &checkout(), &extensions).expect("render");
+        fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
+            for entry in fs::read_dir(dir).expect("read_dir") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    walk(root, &path, files);
+                } else {
+                    let relative = path.strip_prefix(root).expect("under root");
+                    files.push((
+                        relative.to_string_lossy().replace('\\', "/"),
+                        fs::read_to_string(&path).expect("read"),
+                    ));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(dir.path(), dir.path(), &mut files);
         files.sort();
         files
+    }
+
+    fn file<'a>(files: &'a [(String, String)], name: &str) -> &'a str {
+        &files.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no {name}")).1
     }
 
     #[test]
@@ -251,7 +364,7 @@ mod tests {
         // `{{fn_name}}` in someone's server.py — a syntax error on the first run, and one nothing
         // here was watching for.
         for framework in frameworks() {
-            for (name, content) in rendered(framework) {
+            for (name, content) in rendered_with(framework, &every_extension()) {
                 assert!(
                     !content.contains("{{"),
                     "{framework}/{name} still has an unsubstituted placeholder"
@@ -264,7 +377,14 @@ mod tests {
     fn every_framework_renders_a_pyproject_and_a_server() {
         for framework in frameworks() {
             let names: Vec<_> = rendered(framework).into_iter().map(|(name, _)| name).collect();
-            for required in ["pyproject.toml", "server.py", ".env.example", ".gitignore"] {
+            for required in [
+                "pyproject.toml",
+                "server.py",
+                ".env.example",
+                ".gitignore",
+                "config.py",
+                "extensions/__init__.py",
+            ] {
                 assert!(
                     names.iter().any(|n| n == required),
                     "{framework} rendered no {required} (got {names:?})"
@@ -292,24 +412,95 @@ mod tests {
     }
 
     #[test]
-    fn the_model_is_one_named_setting_the_agent_actually_reads() {
-        // Choosing a model is a `.env` edit: `.env.example` names the variable, and the template
-        // has to read that same variable — a rename on one side would leave the documented
-        // setting doing nothing.
+    fn the_model_is_one_app_config_field_the_agent_actually_reads() {
+        // The model's default is in config.py, bound to the variable `.env.example` names, and the
+        // agent reads the field — a rename on one side would leave the documented setting doing
+        // nothing (ADR 0279).
         for framework in frameworks() {
             let (env, default) = model_setting(framework).expect("every framework has one");
             let files = rendered(framework);
-            let env_example = &files.iter().find(|(n, _)| n == ".env.example").expect(".env").1;
             assert!(
-                env_example.contains(&format!("# {env}={default}")),
+                file(&files, ".env.example").contains(&format!("# {env}={default}")),
                 "{framework}: .env.example does not name {env}"
+            );
+            assert!(
+                file(&files, "config.py")
+                    .contains(&format!("model: Annotated[str, rb2.Env(\"{env}\")] = \"{default}\"")),
+                "{framework}: config.py does not bind the model to {env} with the documented default"
             );
             let reads = files
                 .iter()
-                .filter(|(n, _)| n.ends_with(".py"))
-                .any(|(_, c)| c.contains(&format!("os.environ.get(\"{env}\", \"{default}\")")));
-            assert!(reads, "{framework}: no template reads {env} with the documented default");
+                .filter(|(n, _)| n.ends_with(".py") && n != "config.py")
+                .any(|(_, c)| c.contains("config.model"));
+            assert!(reads, "{framework}: the agent does not read config.model");
+            assert!(
+                files.iter().all(|(_, c)| !c.contains(&format!("os.environ.get(\"{env}\""))),
+                "{framework}: a template still reads {env} around the app config"
+            );
         }
+    }
+
+    #[test]
+    fn the_server_serves_the_app_config_and_loads_the_extensions_package() {
+        for framework in frameworks() {
+            let server = file(&rendered(framework), "server.py").to_string();
+            for wired in
+                ["app.set_app_config(config)", "app.configure(rb2.load_extensions(extensions))"]
+            {
+                assert!(server.contains(wired), "{framework}/server.py does not call {wired}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_house_style_is_editable_only_where_a_turn_reads_it() {
+        // Pydantic AI reads it through `@agent.instructions` and the OpenAI template builds its agent
+        // per turn; the Claude adapter holds its prompt from boot, where a console edit would change
+        // nothing until a restart.
+        for framework in frameworks() {
+            let config = file(&rendered(framework), "config.py").to_string();
+            let editable = config.contains("house_style: Annotated[str, rb2.Editable()]");
+            assert_eq!(editable, framework != "claude_agent", "{framework}");
+        }
+    }
+
+    #[test]
+    fn each_chosen_extension_is_a_dependency_and_a_file_of_its_own() {
+        let files = rendered_with("pydantic_ai", &["search", "feedback"]);
+        let pyproject: toml::Value =
+            toml::from_str(file(&files, "pyproject.toml")).expect("valid TOML");
+        let dependencies: Vec<&str> = pyproject["project"]["dependencies"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|dependency| dependency.as_str().expect("a string"))
+            .collect();
+        assert_eq!(
+            dependencies,
+            ["ragbits", "rb2-adapters-pydantic", "rb2-search", "rb2-feedback"]
+        );
+        assert!(file(&files, "extensions/search.py").contains("extension = search("));
+        assert!(file(&files, "extensions/feedback.py").contains("extension = feedback("));
+        assert!(!files.iter().any(|(n, _)| n == "extensions/shares.py"), "only what was chosen");
+    }
+
+    #[test]
+    fn every_offered_extension_renders_a_file_binding_its_extension() {
+        let ids: Vec<&str> = EXTENSIONS.iter().map(|(id, _, _)| *id).collect();
+        let files = rendered_with("pydantic_ai", &ids);
+        for (id, distribution, _) in EXTENSIONS {
+            let module = distribution.replace('-', "_");
+            let source = file(&files, &format!("extensions/{id}.py"));
+            assert!(source.contains(&format!("from {module} import")), "{id} imports {module}");
+            assert!(source.contains("\nextension = "), "{id} binds `extension`");
+        }
+    }
+
+    #[test]
+    fn an_unknown_extension_is_named_in_the_refusal() {
+        let refusal = parse_extensions("feedback, nope").expect_err("refuse");
+        assert!(refusal.to_string().contains("\"nope\""), "{refusal}");
+        assert_eq!(parse_extensions(" search,search ,feedback,").unwrap(), ["search", "feedback"]);
     }
 
     #[test]
@@ -319,7 +510,7 @@ mod tests {
         // template names the public surface — `rb2`, `rb2.web`, `rb2.core.config` — and
         // configures the model itself; demo and storage internals are not its to reach into.
         for framework in frameworks() {
-            for (name, content) in rendered(framework) {
+            for (name, content) in rendered_with(framework, &every_extension()) {
                 for forbidden in ["rb2.demo", "rb2.history", "rb2.serve."] {
                     assert!(
                         !content.contains(forbidden),
@@ -335,7 +526,7 @@ mod tests {
         // The name is a URL segment (`[a-z0-9-]+`) and the function name is derived from it, so a
         // hyphen has to survive into the URL and not into the `def`.
         let dir = tempfile::tempdir().expect("tempdir");
-        render("trip-concierge", "pydantic_ai", dir.path(), &checkout()).expect("render");
+        render("trip-concierge", "pydantic_ai", dir.path(), &checkout(), &[]).expect("render");
         let server = fs::read_to_string(dir.path().join("server.py")).expect("server.py");
 
         assert!(server.contains("trip_concierge"), "the function name is the underscored form");
@@ -347,8 +538,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(dir.path().join("server.py"), "# mine\n").expect("write");
 
-        let refusal =
-            render("my-agent", "pydantic_ai", dir.path(), &checkout()).expect_err("must refuse");
+        let refusal = render("my-agent", "pydantic_ai", dir.path(), &checkout(), &[])
+            .expect_err("must refuse");
 
         assert!(refusal.to_string().contains("already looks like a project"));
         assert_eq!(fs::read_to_string(dir.path().join("server.py")).unwrap(), "# mine\n");
@@ -382,7 +573,7 @@ mod tests {
     fn from_the_site_the_pyproject_names_the_index_and_no_checkout() {
         let dir = tempfile::tempdir().expect("tempdir");
         let site = Packages::Index("https://site.example".into());
-        render("my-agent", "pydantic_ai", dir.path(), &site).expect("render");
+        render("my-agent", "pydantic_ai", dir.path(), &site, &[]).expect("render");
         let pyproject = fs::read_to_string(dir.path().join("pyproject.toml")).expect("pyproject");
 
         let parsed: toml::Value = toml::from_str(&pyproject).expect("valid TOML");
@@ -400,7 +591,8 @@ mod tests {
     #[test]
     fn an_unknown_framework_is_named_in_the_refusal() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let refusal = render("my-agent", "langchain", dir.path(), &checkout()).expect_err("refuse");
+        let refusal =
+            render("my-agent", "langchain", dir.path(), &checkout(), &[]).expect_err("refuse");
         assert!(refusal.to_string().contains("langchain"), "{refusal}");
     }
 }

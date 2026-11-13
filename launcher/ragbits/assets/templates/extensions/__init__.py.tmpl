@@ -1,0 +1,15 @@
+"""{{name}}'s extensions, one file each. server.py loads every module in this package.
+
+A file configures one installed extension and binds the result to `extension`:
+
+    # extensions/search.py
+    from rb2.search import search
+
+    extension = search(result_limit=20)
+
+To add a feature, `uv add ragbits-<name>` and add a file here with its configuration. To turn one
+off, write `extension = rb2.disabled("<id>")` or `uv remove` it. An installed extension with no
+file here is on, with its defaults. A file whose name starts with an underscore is a helper, not
+an extension. A value from config.py may be passed in (`from config import config`); it is read
+once, when the server starts.
+"""

@@ -216,6 +216,13 @@ or extension sources, `disabled(id)`, `behind_feature_flag(...)`, `in_debug(...)
 _Avoid_: install (that is pip), enable (installed is available; configuring or a flag switches),
 register (the deprecated helpers), declare (deprecated)
 
+**Extensions package**:
+A project's `extensions/` package, one file per configured extension, each binding `extension` to
+one `configure` entry; `rb2.load_extensions(package)` loads every file into `app.configure`
+([ADR 0279](../docs/adr/0279-a-project-declares-its-values-in-an-app-config-class-and-its-extensions-one-file-each.md)).
+A file whose name starts with an underscore is a helper, not an entry.
+_Avoid_: plugins directory, extension registry
+
 **Inert**:
 Installed but not configured: the entry point answers `rb2.ext.inert(id)` or its own off state —
 no routes, no hooks, `features[id]` as `{"enabled": false}` — until the application configures it

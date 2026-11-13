@@ -48,6 +48,21 @@ file and provider settings; every field has a default for a local project, and t
 may be absent (ADR 0194). The project's stable name still scopes its history and permissions.
 _Avoid_: registration, declaration, submission, project registry
 
+**App config**:
+The application's own values, declared once in a `rb2.AppConfig` class with their defaults in code
+and served by `app.set_app_config(config)` ([ADR 0279](../docs/adr/0279-a-project-declares-its-values-in-an-app-config-class-and-its-extensions-one-file-each.md)).
+A field reads the environment only through `rb2.Env`; one bound to a `RAGBITS_*` setting is what
+ragbits reads for it while the server runs. Not the project configuration, which is the launcher's.
+_Avoid_: settings (a user's answers to the settings form), feature config, config (bare), `.env`
+defaults
+
+**Editable value**:
+An app config field marked `rb2.Editable()`: an operator with `config.manage` sets or resets it on
+the console's App config page while the project runs. The set value is its **console value**, stored
+in `app_config/console_values` and winning over the environment and the default until reset. A
+`rb2.Secret()` field is never editable and never shown.
+_Avoid_: override, runtime setting, feature flag (that switches an extension)
+
 **Agent image**:
 An OCI image containing the project's code, dependencies, frontend and HTTP server.
 _Avoid_: registration image

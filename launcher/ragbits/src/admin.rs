@@ -1320,6 +1320,8 @@ async fn relay_to_project(
             | Scope::ChannelsMemoryManage
             | Scope::ExperimentsRead
             | Scope::ExperimentsManage
+            | Scope::ConfigRead
+            | Scope::ConfigManage
     ) {
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
@@ -5334,6 +5336,127 @@ mod feature_flag_tests {
         assert_eq!(
             feature_switch_body(&principal, &body),
             serde_json::json!({"enabled": false, "updated_by": "ada@example.com"})
+        );
+    }
+}
+
+/// A project's app config, relayed (ADR 0279).
+///
+/// The application declares its values in one class (`rb2.AppConfig`) and marks which an operator
+/// may change; the console lists them and sets or resets one through the project's launcher-only
+/// `/api/console/config` routes. The field name rides in the path: the class refuses any name that
+/// is not `[A-Za-z][A-Za-z0-9_]{0,63}`, so anything else is refused here before a token is minted.
+/// Who changed it is stamped from the operator's session — the browser's body carries only the value.
+const CONFIG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The largest value the console may send; the project validates it against the field's type.
+pub const CONFIG_BODY_LIMIT: usize = 64 * 1024;
+
+/// A field name as `rb2.AppConfig` accepts one.
+fn is_config_field(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    name.len() <= 64
+        && matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z'))
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+/// What the console sends to set one value. Only `value`: an `updated_by` in the browser's body would
+/// be a claim about who is asking, and the session already answers that.
+#[derive(Debug, Deserialize)]
+pub struct ConfigValueBody {
+    pub value: serde_json::Value,
+}
+
+/// The body relayed to the project: the operator's value, stamped with the operator.
+fn config_value_body(principal: &AdminPrincipal, body: ConfigValueBody) -> serde_json::Value {
+    serde_json::json!({"value": body.value, "updated_by": principal.subject})
+}
+
+pub async fn project_config(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/config",
+        None,
+        Scope::ConfigRead,
+        CONFIG_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_config_set(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, field)): Path<(String, String)>,
+    Json(body): Json<ConfigValueBody>,
+) -> Response {
+    if !is_config_field(&field) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &format!("/api/console/config/{field}"),
+        Some(config_value_body(&principal, body)),
+        Scope::ConfigManage,
+        CONFIG_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_config_reset(
+    State(state): State<AppState>,
+    Path((name, field)): Path<(String, String)>,
+) -> Response {
+    if !is_config_field(&field) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::DELETE,
+        &format!("/api/console/config/{field}"),
+        None,
+        Scope::ConfigManage,
+        CONFIG_TIMEOUT,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod app_config_tests {
+    use super::{config_value_body, is_config_field, ConfigValueBody};
+    use crate::admin_auth::AdminPrincipal;
+
+    #[test]
+    fn only_a_config_field_name_reaches_the_path() {
+        for name in ["welcome_title", "turns_per_hour", "OPENAI_MODEL", "a1", &"a".repeat(64)] {
+            assert!(is_config_field(name), "{name} is a field name");
+        }
+        for name in
+            ["", "_private", "1st", "welcome-title", "../admin", "a%2Fb", "é", &"a".repeat(65)]
+        {
+            assert!(!is_config_field(name), "{name:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn the_value_is_stamped_with_the_operator_not_the_browser() {
+        let principal = AdminPrincipal {
+            subject: "ada@example.com".into(),
+            display_name: "Ada".into(),
+            role: "manager".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        };
+        let body: ConfigValueBody = serde_json::from_value(
+            serde_json::json!({"value": {"nested": [1, 2]}, "updated_by": "mallory"}),
+        )
+        .unwrap();
+        assert_eq!(
+            config_value_body(&principal, body),
+            serde_json::json!({"value": {"nested": [1, 2]}, "updated_by": "ada@example.com"})
         );
     }
 }

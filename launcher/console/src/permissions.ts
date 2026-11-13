@@ -42,6 +42,9 @@ export const PROJECT_USERS_MANAGE = 'admin:auth:users:manage'
 // A project's runtime feature flags (ADR 0166): the switch on the Plugins page.
 export const FEATURES_READ = 'admin:features:read'
 export const FEATURES_MANAGE = 'admin:features:manage'
+// A project's app config (ADR 0279): the App config page, and changing an editable value on it.
+export const CONFIG_READ = 'admin:config:read'
+export const CONFIG_MANAGE = 'admin:config:manage'
 
 /** One permission a role or an override holds. */
 export interface Grant {
