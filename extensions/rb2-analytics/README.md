@@ -150,11 +150,12 @@ removed when a personal layout is saved. Layout authorization does not replace t
 cross-tenant analytics access boundary in
 [ADR 0022](../../docs.old/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md).
 
-The demo seeds rows under the agent name `classifier` (`ANALYTICS_SEED_AGENT` changes it), while
-the project it then serves, `examples/trip_concierge`, registers `trip_concierge`. A custom scratch
-setup can repeat `--agent NAME` to seed every agent name the target project registers; names outside
-that registry are intentionally filtered from this extension's own `/api/analytics/facts` and
-`/api/analytics/pulse` responses.
+The demo seeds rows under `trip_concierge`, the agent the project it serves
+(`examples/trip_concierge`) registers. It gives the launcher the seeded file as `[storage] path`
+through a scratch `RAGBITS_CONFIG`, because the launcher hands its project the record store its own
+configuration names. A custom scratch setup can repeat `--agent NAME` to seed every agent name the
+target project registers. Names outside that registry are intentionally filtered from this
+extension's own `/api/analytics/facts` and `/api/analytics/pulse` responses.
 
 After changing the response contract, restart the launcher and its supervised projects as well as
 rebuilding the frontend. Running Python processes keep the extension version they imported at boot;

@@ -266,16 +266,24 @@ depends = ["console:build"]
 # The dashboard is a launcher-served page, not a chat plugin: it is an operator surface, and it reads
 # the project through the launcher's own proxy.
 #
-# RAGBITS_DB_PATH is exported so the supervised project inherits it and opens the seeded file rather
-# than its own state dir. The analytics route itself is launcher-only and reads every tenant.
+# The launcher hands the supervised project the record store its own `[storage]` names (ADR 0239)
+# and overrides any RAGBITS_DB_PATH in the environment, so the seeded file reaches the project only
+# as `[storage] path`: a scratch RAGBITS_CONFIG copies the example's ragbits.toml and adds it.
+#
+# The rows are seeded under `trip_concierge`, the agent the example registers: the extension's own
+# facts and pulse routes keep only a project's registered agents, so rows under any other name
+# would drop out of them. The analytics route itself is launcher-only and reads every tenant.
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-export RAGBITS_DB_PATH="${RAGBITS_DB_PATH:-/tmp/rb2-analytics.redb}"
+# Absolute: the launcher starts in the example's directory, and a relative path would move with it.
+export RAGBITS_DB_PATH="$(realpath -m "${RAGBITS_DB_PATH:-/tmp/rb2-analytics.redb}")"
 export RAGBITS_TENANT_ID="${RAGBITS_TENANT_ID:-demo-tenant}"
-export ANALYTICS_SEED_AGENT="${ANALYTICS_SEED_AGENT:-classifier}"
+export ANALYTICS_SEED_AGENT="${ANALYTICS_SEED_AGENT:-trip_concierge}"
 export RAGBITS_AUTH_DISABLED=1
 mise run analytics:seed
+export RAGBITS_CONFIG="$RAGBITS_DB_PATH.ragbits.toml"
+{ cat examples/trip_concierge/ragbits.toml; printf "\\n[storage]\\npath = '%s'\\n" "$RAGBITS_DB_PATH"; } > "$RAGBITS_CONFIG"
 cargo build -q -p ragbits
 echo "dashboard: http://127.0.0.1:8000/admin/analytics"
 cd examples/trip_concierge
