@@ -39,8 +39,8 @@ AUTH = ModuleHandle("auth")
 # ``email`` is the account's current primary address, denormalized here so the directory listing
 # and the share lookup need no join; ``addresses`` is authoritative and this is maintained beside
 # it. ``pending`` marks a row an operator pre-created for someone who has not signed in yet; the
-# first verified sign-in clears the flag in place — the grant row IS the account row (retired record 0069; current contract: ADR 0237,
-# which this table's key change supersedes in part).
+# first verified sign-in clears the flag in place — the grant row IS the account row (retired record 0069;
+# current contract: ADR 0237, which this table's key change supersedes in part).
 USERS = AUTH.table("users", key=("user_id",))
 
 # -> {user_id, is_primary, verified_at, superseded_at} — every address that has ever named an
@@ -160,8 +160,9 @@ _ALL = [
 ]
 
 # v3: the account key changed meaning again, and for the last time. v2 keyed ``users`` by the
-# normalized verified email (retired record 0069; current contract: ADR 0237); an address is not stable — issuers change them — so a key
-# made of one silently forked a person into two accounts, with two tenants, the first time theirs
+# normalized verified email (retired record 0069; current contract: ADR 0237); an address is not stable —
+# issuers change them — so a key made of one silently forked a person into two accounts, with two tenants, the
+# first time theirs
 # changed and they used a second provider (ADR 0071). The key is now an opaque account id and the
 # address is an attribute in ``addresses``.
 #

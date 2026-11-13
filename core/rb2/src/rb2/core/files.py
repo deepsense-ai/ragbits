@@ -14,8 +14,9 @@ knowing which one it got:
   media type. For a deployment with a volume to put bytes on, and for reading what was stored
   with ordinary tools.
 
-Files are addressed by ``(tenant_id, owner_id, key)``: an owner is whoever the feature says it is — a user id for a personal skill, a
-conversation id for a generated file. The protocol is deliberately small (put, get, delete,
+Files are addressed by ``(tenant_id, owner_id, key)``: an owner is whoever the feature says it is — a user id
+for a personal skill, a conversation id for a generated file. The protocol is deliberately small (put, get,
+delete,
 list) and has no notion of access: *who may read a file* is the feature's decision, taken on its
 own rows before it asks for bytes, exactly as blob downloads are authorized through conversation
 links and never through the blob store (ADR 0011).

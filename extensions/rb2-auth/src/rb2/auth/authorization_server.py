@@ -649,7 +649,12 @@ def _consent_page(request_id: str, row: dict[str, Any], person: Principal) -> HT
         "<button type='submit' name='decision' value='allow' class='primary'>Allow</button>"
         "</div></form>"
     )
-    return _page(f"Connect {row.get('client_name') or 'an application'}", body)
+    response = _page(f"Connect {row.get('client_name') or 'an application'}", body)
+    # no-referrer can serialize a form POST's Origin as "null", which our CSRF check
+    # correctly rejects. Keep the origin for this same-origin form without sending
+    # the consent URL to the client's cross-origin callback.
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
 
 
 def _sign_in_page(request: Request, request_id: str) -> HTMLResponse:

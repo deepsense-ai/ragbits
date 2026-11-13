@@ -144,8 +144,9 @@ def oidc_user_factory(name: str) -> Callable[[dict[str, Any]], User]:
     """A ``user_factory`` for standard OIDC claims, namespaced under provider ``name``.
 
     ``sub`` is the only claim OIDC guarantees, so its absence is an error. It is no longer the
-    account key, though — under retired record 0069; current contract: ADR 0237 the account is the verified email and ``sub`` is the
-    *identity* that links to it, so a person who signs in here and with a password is one row.
+    account key, though — under retired record 0069; current contract: ADR 0237 the account is the verified
+    email and ``sub`` is the *identity* that links to it, so a person who signs in here and with a password is
+    one row.
     A missing email is an error for the same reason: without one there is nothing to link on, and
     an account keyed on an unlinkable subject is exactly the duplicate this decision removes.
 

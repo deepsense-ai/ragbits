@@ -152,7 +152,9 @@ async def test_a_password_session_carries_the_accounts_stored_tenant(db_conn):
 
 @pytest.mark.parametrize("raw", ["Alice@Example.com", " alice@example.com ", "ALICE@EXAMPLE.COM"])
 def test_addresses_normalize_to_one_account(raw):
-    """One person is one account (retired record 0069; current contract: ADR 0237), so the spelling of their address cannot fork it."""
+    """One person is one account (retired record 0069; current contract: ADR 0237), so the spelling of their
+    address cannot fork it.
+    """
     assert validate_username(raw) == "alice@example.com"
 
 
@@ -338,7 +340,7 @@ def test_the_config_advertises_password_without_an_oauth2_provider(password_clie
     assert authentication["oauth2_providers"] == []
 
 
-# --- which provider a login names (retired record 0053; current contract: ADR 0195) ------------------------------------------------------
+# --- which provider a login names (retired record 0053; current contract: ADR 0195)
 
 
 class _StubCredentialsProvider:

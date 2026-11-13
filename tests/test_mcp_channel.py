@@ -271,6 +271,28 @@ def test_signing_in_first_offers_the_launchers_providers_with_a_way_back(env, db
         assert page.headers["x-frame-options"] == "DENY"
 
 
+@pytest.mark.parametrize("foreign_origin", ["null", "https://evil.example"])
+def test_consent_preserves_its_origin_and_rejects_foreign_posts(env, db_conn, person, foreign_origin):
+    _, headers = person
+    with TestClient(_app(db_conn)) as client:
+        client_id = _register(client)
+        _, challenge = _pkce()
+        page = client.get("/oauth/authorize", params=_authorize_query(client_id, challenge), headers=headers)
+        assert page.status_code == 200
+        assert page.headers["referrer-policy"] == "same-origin"
+        request_id = re.search(r"name='request' value='([0-9a-f]+)'", page.text).group(1)
+        form = {"request": request_id, "decision": "allow"}
+        rejected = client.post(
+            "/oauth/authorize", data=form, headers={**headers, "Origin": foreign_origin}, follow_redirects=False
+        )
+        assert rejected.status_code == 403
+        accepted = client.post(
+            "/oauth/authorize", data=form, headers={**headers, "Origin": BASE}, follow_redirects=False
+        )
+        assert accepted.status_code == 303
+        assert "code" in parse_qs(urlparse(accepted.headers["location"]).query)
+
+
 def test_a_denied_consent_returns_access_denied(env, db_conn, person):
     _, headers = person
     with TestClient(_app(db_conn)) as client:

@@ -119,7 +119,8 @@ async def test_expired_oauth_state_is_rejected_and_removed(db, store):
 
 
 async def test_get_by_email_resolves_the_one_account_that_address_owns(store):
-    """One address is one account (retired record 0069; current contract: ADR 0237), so there is nothing to disambiguate.
+    """One address is one account (retired record 0069; current contract: ADR 0237), so there is nothing to
+    disambiguate.
 
     This used to pick "the newest verified row" among several, because an address could appear on
     a row per provider. It cannot any more — the address *is* the key — so the only question left
@@ -439,7 +440,7 @@ async def test_set_password_still_creates_a_fresh_account_in_the_local_shape(sto
     assert tenant == resolved.user_id, "a local account is its own tenant, named by its account id"
 
 
-# -- address locking, relinking and the verified-claim gate (retired record 0069; current contract: ADR 0237) ---------------------------
+# -- address locking, relinking and the verified-claim gate (retired record 0069; current contract: ADR 0237)
 
 
 async def test_a_reset_cannot_staple_a_password_onto_a_locked_address(store):
@@ -652,7 +653,8 @@ async def test_first_verified_sign_in_claims_the_grant_and_keeps_its_roles(store
 
 
 async def test_a_grant_is_claimed_by_whichever_provider_verifies_the_address(store):
-    """The inversion this decision is for (retired record 0069; current contract: ADR 0237 superseding ADR 0048's provider pairing).
+    """The inversion this decision is for (retired record 0069; current contract: ADR 0237 superseding
+    ADR 0048's provider pairing).
 
     A grant is written for a *person*. Any provider that verifies the address proves that person,
     so the operator no longer has to predict which one they will use.

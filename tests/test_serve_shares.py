@@ -903,8 +903,9 @@ def _seed_user(
     """
     with db_conn.write_sync("auth") as txn:
         # `provider` is named only for a verified row: a provider-named write is a *sign-in*, and a
-        # sign-in cannot reach an account with an unverified address (retired record 0069; current contract: ADR 0237). An unverified row
-        # is therefore a direct store write, which is exactly what this seeding helper is.
+        # sign-in cannot reach an account with an unverified address (retired record 0069; current contract:
+        # ADR 0237). An unverified row is therefore a direct store write, which is exactly what this seeding
+        # helper is.
         resolved = AuthSessionStore._upsert_user_in(
             txn,
             email,

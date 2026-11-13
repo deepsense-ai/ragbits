@@ -319,7 +319,9 @@ async def test_a_providers_extra_params_cannot_displace_the_request_itself():
 
 
 def test_the_user_factory_keys_the_account_on_the_address(_clean_env):
-    """The account is the address; the subject is the identity that links to it (retired record 0069; current contract: ADR 0237)."""
+    """The account is the address; the subject is the identity that links to it (retired record 0069; current
+    contract: ADR 0237).
+    """
     user = oidc_user_factory("corp")({"sub": "abc", "email": "Ada@Corp.example", "name": "Ada", "email_verified": True})
     # The factory still proposes the normalized address; the store ignores it and allocates an
     # account id (ADR 0071). Kept because it is what `oidc_user_factory` puts on the User model
@@ -349,7 +351,8 @@ def test_a_userinfo_without_a_subject_is_an_error():
 
 
 def test_a_subject_without_an_email_is_refused(_clean_env):
-    """There is nothing to key an account on, and nothing to link against (retired record 0069; current contract: ADR 0237).
+    """There is nothing to key an account on, and nothing to link against (retired record 0069; current
+    contract: ADR 0237).
 
     This used to mint ``corp_abc`` with no address — an account no other provider could ever be
     recognised as, which is exactly the duplicate this decision removes.

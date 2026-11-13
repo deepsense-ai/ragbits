@@ -96,8 +96,9 @@ class AddressSuperseded(Exception):
 class UnverifiedIdentity(Exception):
     """A sign-in tried to reach an account by an address its issuer will not call verified.
 
-    Linking is by address (retired record 0069; current contract: ADR 0237), so the issuer's assertion that this signer owns it is the
-    entire basis of the match — an issuer that will not make that assertion may not use the
+    Linking is by address (retired record 0069; current contract: ADR 0237), so the issuer's assertion that
+    this signer owns it is the entire basis of the match — an issuer that will not make that assertion may not
+    use the
     address, whether to join an existing account, to claim a pre-created grant, or to open a new
     one. Its own type because the router answers it with something the person can act on, which is
     a different thing from a provider that simply failed.
@@ -113,8 +114,9 @@ class ServiceAccountSignInRefused(UnverifiedIdentity):
 class AccountLinkRequired(Exception):
     """A first sign-in through this identity asserts an address another account already uses (ADR 0237).
 
-    Under retired record 0069; current contract: ADR 0237 it would have joined that account. It no longer does: two identities asserting one
-    address are two statements by two issuers, and only the person — signed in the way they were
+    Under retired record 0069; current contract: ADR 0237 it would have joined that account. It no longer
+    does: two identities asserting one address are two statements by two issuers, and only the person — signed
+    in the way they were
     before — or an operator may say they are one account. Nothing is written. The person signs in
     with the identity they already have and links this one, or an operator links it or grants the
     link (:meth:`AuthSessionStore.grant_link`).
@@ -425,8 +427,8 @@ class AuthSessionStore(SessionStore):
         This is how an operator grants access ahead of time. It is a real account — so it lists,
         edits, replicates and erases exactly like any other — with the address recorded against it,
         and it is *claimed* by :meth:`upsert_user` the first time that address authenticates
-        through **any** provider that verifies it (retired record 0069; current contract: ADR 0237), which is where the roles set here
-        become live.
+        through **any** provider that verifies it (retired record 0069; current contract: ADR 0237), which is
+        where the roles set here become live.
 
         The address is deliberately written **unverified**: nobody has proved they own it yet. That
         is what keeps :meth:`get_user_by_email` from resolving it, so typing an address here can

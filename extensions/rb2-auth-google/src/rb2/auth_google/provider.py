@@ -34,8 +34,8 @@ def google_id_token_factory(claims: dict[str, Any]) -> User:
         raise ValueError(f"the Google id token is missing the required claim 'sub': {sorted(claims)}")
     if not email:
         raise ValueError(f"the Google id token is missing the required claim 'email' for subject {subject}")
-    # The account is the address, not ``google_<sub>`` (retired record 0069; current contract: ADR 0237): one person is one row whichever
-    # provider they arrive through. The opaque id rides along as ``subject``.
+    # The account is the address, not ``google_<sub>`` (retired record 0069; current contract: ADR 0237): one
+    # person is one row whichever provider they arrive through. The opaque id rides along as ``subject``.
     return User(
         user_id=normalize_email(str(email)),
         subject=str(subject),

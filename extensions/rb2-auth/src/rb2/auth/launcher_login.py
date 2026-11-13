@@ -251,7 +251,8 @@ def launcher_login_router(
     @hook.post(HOOK_PATH, dependencies=[Depends(launcher_only(HOOK_SCOPE))])
     async def login(request: Request, identity: VerifiedLogin) -> dict[str, str]:
         # A launcher-verified address is required even when it used its own password form:
-        # an address nobody vouched for reaches no application account (retired record 0069; current contract: ADR 0237).
+        # an address nobody vouched for reaches no application account (retired record 0069; current contract:
+        # ADR 0237).
         if not identity.email_verified:
             raise HTTPException(status_code=403, detail="This application admits verified addresses only")
         provider = registry_of(request).by_name(identity.provider)

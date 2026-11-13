@@ -296,8 +296,9 @@ class OAuth2AuthenticationBackend:
             mapping = self.provider.group_roles
 
             # The account this sign-in resolves to may not be the one the factory proposed: an
-            # identity linked earlier wins over the address (retired record 0069; current contract: ADR 0237). Take the id back and stamp
-            # the session with it, or ownership and the session would name an account that is not
+            # identity linked earlier wins over the address (retired record 0069; current contract: ADR 0237).
+            # Take the id back and stamp the session with it, or ownership and the session would name an
+            # account that is not
             # the one the directory actually holds.
             resolved = await self.session_store.upsert_user(
                 email=user.email,
@@ -379,8 +380,9 @@ class OAuth2AuthenticationBackend:
 
         except UnverifiedIdentity as exc:
             # Not an error in this server: the issuer authenticated someone and would not vouch for
-            # the address, so there is no account this sign-in may reach (retired record 0069; current contract: ADR 0237). A refusal the
-            # person can act on — ask an administrator — rather than a 500 that reads like a bug.
+            # the address, so there is no account this sign-in may reach (retired record 0069; current
+            # contract: ADR 0237). A refusal the person can act on — ask an administrator — rather than a 500
+            # that reads like a bug.
             logger.warning("Refused a %s sign-in: %s", self.provider.name, exc)
             return AuthenticationResponse(success=False, error_message=str(exc))
 

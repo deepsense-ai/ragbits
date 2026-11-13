@@ -2,8 +2,9 @@
 
 The feature under test, stated as the model these tests hold it to:
 
-**The grant state machine** (retired record 0069; current contract: ADR 0237). An operator writes a grant against an *address* before its
-owner has ever signed in. It is `pending`, carries roles, and is the very row that address will
+**The grant state machine** (retired record 0069; current contract: ADR 0237). An operator writes a grant
+against an *address* before its owner has ever signed in. It is `pending`, carries roles, and is the very row
+that address will
 own — one person is one account, whichever provider they arrive through.
 
     PENDING --(verified sign-in, matching address, ANY provider)--> CLAIMED (roles kept, in place)
@@ -189,7 +190,9 @@ async def directory(store: AuthSessionStore) -> dict[str, dict]:
 
 @pytest.mark.asyncio
 async def test_a1_verified_sign_in_claims_the_grant(client, store):
-    """The grant row *is* the account row now (retired record 0069; current contract: ADR 0237), so claiming it is clearing `pending`."""
+    """The grant row *is* the account row now (retired record 0069; current contract: ADR 0237), so claiming
+    it is clearing `pending`.
+    """
     grant = await store.create_pending_user(email="a1-carol@corp.example", name="Carol", roles=["admin"])
     assert grant["pending"] is True
     assert grant["email"] == "a1-carol@corp.example", "the grant names the address"
@@ -253,7 +256,9 @@ async def test_a4_a_later_verified_sign_in_still_claims_the_grant(client, store)
 
 @pytest.mark.asyncio
 async def test_a5_a_second_provider_links_to_the_same_account(client, store):
-    """The requirement retired record 0069; current contract: ADR 0237 exists for: one person, one row, several ways in."""
+    """The requirement retired record 0069; current contract: ADR 0237 exists for: one person, one row,
+    several ways in.
+    """
     sign_in(client, "corp", {"sub": "a5-corp", "email": "a5@corp.example", "email_verified": True})
     sign_in(
         client, "other", {"sub": "a5-other", "email": "a5@corp.example", "email_verified": True}, issuer=GOOGLE_ISSUER
@@ -391,7 +396,8 @@ async def test_c4_a_homoglyph_domain_is_a_different_address(client, store):
 
 @pytest.mark.asyncio
 async def test_d1_any_provider_that_verifies_the_address_claims_the_grant(client, store):
-    """The inversion (retired record 0069; current contract: ADR 0237 superseding ADR 0048's `(address, provider)` pairing).
+    """The inversion (retired record 0069; current contract: ADR 0237 superseding ADR 0048's `(address,
+    provider)` pairing).
 
     A grant names a person, and any issuer that verifies the address proves that person — so an
     operator no longer has to predict which provider they will use. What still protects the grant

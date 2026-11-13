@@ -138,7 +138,8 @@ async def test_upsert_user_updates_on_conflict(db_conn, auth_ids):
             hd="corp.example",
             provider="google",
             # A provider-named write is a sign-in, and a sign-in reaches an account only with a
-            # verified address (retired record 0069; current contract: ADR 0237) — this row stands for one that succeeded.
+            # verified address (retired record 0069; current contract: ADR 0237) — this row stands for one
+            # that succeeded.
             email_verified=True,
         )
         with db_conn.read() as view:
@@ -952,7 +953,8 @@ def test_creating_a_user_returns_a_pending_directory_row(provisioning_client, la
 
 def test_a_created_user_is_editable_through_the_existing_patch_route(provisioning_client, launcher, address):
     """The id a create hands back has to survive the launcher's path check (`[A-Za-z0-9_.-@]`
-    since retired record 0069; current contract: ADR 0237 — the id is an address now), or the console would list a row it could never
+    since retired record 0069; current contract: ADR 0237 — the id is an address now), or the console would
+    list a row it could never
     edit."""
     created = _create(provisioning_client, launcher, address).json()
     assert all(char.isalnum() or char in "_-.@" for char in created["user_id"])
