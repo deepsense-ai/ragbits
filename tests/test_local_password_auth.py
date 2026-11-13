@@ -152,7 +152,7 @@ async def test_a_password_session_carries_the_accounts_stored_tenant(db_conn):
 
 @pytest.mark.parametrize("raw", ["Alice@Example.com", " alice@example.com ", "ALICE@EXAMPLE.COM"])
 def test_addresses_normalize_to_one_account(raw):
-    """One person is one account (ADR 0069), so the spelling of their address cannot fork it."""
+    """One person is one account (retired record 0069; current contract: ADR 0237), so the spelling of their address cannot fork it."""
     assert validate_username(raw) == "alice@example.com"
 
 
@@ -167,7 +167,7 @@ def test_malformed_addresses_are_refused(raw):
 def test_a_local_login_is_an_address_so_it_can_link(_unused=None):
     """The old rule banned `_` so a local id could never spell `google_<sub>`. That collision is
     gone because it is now the *point*: a password account and a Google sign-in at one address are
-    one account, resolved through `auth/identities` (ADR 0069)."""
+    one account, resolved through `auth/identities` (retired record 0069; current contract: ADR 0237)."""
     assert validate_username("Ada.Lovelace@Corp.example") == "ada.lovelace@corp.example"
 
 
@@ -338,7 +338,7 @@ def test_the_config_advertises_password_without_an_oauth2_provider(password_clie
     assert authentication["oauth2_providers"] == []
 
 
-# --- which provider a login names (ADR 0053) ------------------------------------------------------
+# --- which provider a login names (retired record 0053; current contract: ADR 0195) ------------------------------------------------------
 
 
 class _StubCredentialsProvider:

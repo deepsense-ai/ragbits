@@ -14,9 +14,9 @@ Four tables, keyed by **owner**, never by conversation, and one index:
   answer in ``ask`` mode, text sealed like an entry's, each with an ``expires_at``. A lapsed row
   stays on disk until a write of that user's proposals sweeps it, so every read applies
   :func:`proposal_is_live` itself. A save in progress marks its row ``claimed_at``: the row leaves
-  the listings and answers "busy" to a second save or a dismissal until the save deletes it (it
-  landed) or unmarks it (it was refused). A claim older than :data:`CLAIM_LEASE` reads as waiting
-  again, so a save that died midway never strands its proposal. ``memory/proposals_by_conversation`` indexes them
+  the listings and answers "busy" to a second save or a dismissal while its lease is live. A
+  claim older than :data:`CLAIM_LEASE` reads as waiting again, even if its save is still running.
+  ``memory/proposals_by_conversation`` indexes proposals
   by source conversation for the per-conversation listing and the erasure.
 
 Every read and every write names the owner in its key, so a caller holding only an entry id
@@ -82,7 +82,7 @@ def proposal_is_live(row: dict, now: datetime) -> bool:
     return row["expires_at"] > now
 
 
-#: How long a claim holds a proposal for its save; an older claim belongs to a save that died.
+#: How long a claim holds a proposal; an older save may still be running.
 CLAIM_LEASE: Final = timedelta(minutes=5)
 
 

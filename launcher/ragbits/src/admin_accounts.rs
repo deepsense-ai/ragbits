@@ -42,7 +42,7 @@ const CREDENTIALS: TableDefinition<&str, &str> = TableDefinition::new("admin/cre
 /// Keyed by [`session_key`], the digest of the cookie's id — never the id itself.
 const SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("admin/sessions");
 /// Key `{provider}\0{subject}` -> `{user_id, linked_at}` — one row per way a person can prove they
-/// are `user_id` (ADR 0069). NUL-joined: neither half can contain it, so no pair can straddle.
+/// are `user_id` (retired record 0069; current contract: ADR 0233). NUL-joined: neither half can contain it, so no pair can straddle.
 const IDENTITIES: TableDefinition<&str, &str> = TableDefinition::new("admin/identities");
 /// Key `{address}` -> `{subject, superseded_at?}` — every address that has ever named a console
 /// account (ADR 0071). The console's account key is the operator-chosen subject, so unlike the
@@ -171,7 +171,7 @@ pub struct Account {
     /// entries. `#[serde(default)]` is what keeps the field additive.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<crate::admin_roles::Override>,
-    /// The redirect providers linked to this account so far (ADR 0069) — informational, for the
+    /// The redirect providers linked to this account so far (retired record 0069; current contract: ADR 0233) — informational, for the
     /// console to display. The authoritative map is `admin/identities`; this list is refreshed
     /// beside it so a listing needs no join.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -204,7 +204,7 @@ struct Credential {
 ///
 /// The forced change asks "has this person replaced the password an operator set for them?", and
 /// only someone who signed in *with* that password is in a position to answer. An account may hold
-/// a credential and still be reached by a redirect provider (ADR 0069: one person, one account,
+/// a credential and still be reached by a redirect provider (retired record 0069; current contract: ADR 0233: one person, one account,
 /// several ways in), and reading `must_change_password` off the credential row alone held such a
 /// sign-in at a form demanding a current password they were never given, with every other route
 /// 409ing — a lockout with no way out. The project plane already gates the identical read on
@@ -251,7 +251,7 @@ fn expiry_key(expires_at_ms: u64, session_id: &str) -> String {
 /// The canonical form of an address: surrounding space dropped, lower-cased.
 ///
 /// The single spelling, matching `ragbits_auth.credentials.normalize_email` on the project side.
-/// Under ADR 0069 the address *is* the account key for every provider, so a second copy of this
+/// Under retired record 0069; current contract: ADR 0233 the address *is* the account key for every provider, so a second copy of this
 /// rule inlined at a call site is a way for two paths to disagree about which row an address
 /// names — a claim keyed on `Ada@Example.com` finding no account the console can see.
 pub fn normalize_address(raw: &str) -> String {
@@ -1190,7 +1190,7 @@ pub fn credential_for_login(registry: &Registry, subject: &str) -> Result<Option
 /// Why a redirect sign-in was refused. Each is a different fact, and the console says which.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ClaimRefusal {
-    /// The issuer would not say the address is verified. Linking is by address (ADR 0069), so the
+    /// The issuer would not say the address is verified. Linking is by address (retired record 0069; current contract: ADR 0233), so the
     /// issuer's assertion that this signer owns it is the entire basis of the match.
     Unverified,
     /// No console account holds this address. **Sign-in never creates one**: otherwise turning on
@@ -1212,7 +1212,7 @@ pub enum ClaimRefusal {
 /// address *claims* the account an operator created for it, whichever provider the operator
 /// expected, but only while no identity signs in to that account yet. An account somebody already
 /// signs in to is never reached by a second identity's address: that is
-/// [`ClaimRefusal::LinkRequired`] (ADR 0233, replacing ADR 0069's join on the console plane).
+/// [`ClaimRefusal::LinkRequired`] (ADR 0233, replacing retired record 0069; current contract: ADR 0233's join on the console plane).
 pub fn account_for_claim(
     registry: &Registry,
     provider: &str,

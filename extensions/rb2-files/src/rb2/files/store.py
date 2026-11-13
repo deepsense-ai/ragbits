@@ -12,8 +12,8 @@ Deleting a file is two steps in two places: the row goes inside a write transact
 retention sweep), and the bytes go through the storage's async ``delete`` — which cannot run inside
 a redb transaction. So the transaction leaves a **tombstone** naming each ref, and the sweep
 (:meth:`GeneratedFileStore.take_tombstones`) hands them to the storage afterwards. The built-in
-table storage would allow deleting in place; the seam is the same for both so an application
-bringing a bucket gets the same guarantee.
+table storage can also be deleted in place. Tenant erasure currently removes the tombstones too,
+so it loses pending cleanup for an external backend (ADR 0116).
 """
 
 from __future__ import annotations

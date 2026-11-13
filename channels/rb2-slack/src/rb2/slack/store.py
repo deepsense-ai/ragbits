@@ -675,7 +675,7 @@ class ThreadStore:
 
     async def note_pending(self, token: str, **fields: Any) -> bool:
         """Add ``fields`` to what an unexpired button's row stands for — the view a form was opened as
-        and where to answer its click (ADR 0212). ``False`` when the row is gone or expired."""
+        and where to answer its click (ADR 0215). ``False`` when the row is gone or expired."""
 
         def body(txn: WriteView) -> bool:
             row = txn.get(PENDING, (token,))

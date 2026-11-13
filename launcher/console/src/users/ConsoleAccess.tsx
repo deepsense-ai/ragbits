@@ -77,7 +77,7 @@ async function send<T>(url: string, init: RequestInit): Promise<T> {
  * reasoning that a grant is claimed by a verified sign-in and a password account is a different
  * identity — but that left a password-only project impossible to provision from this screen at
  * all, which is most of them. It is not a different identity: the local login *is* the person's
- * email address (ADR 0069), so the account a password creates is the one a later issuer sign-in
+ * email address (retired record 0069; current contract: ADR 0233), so the account a password creates is the one a later issuer sign-in
  * resolves to.
  */
 async function projectDirectory(project: string): Promise<ProjectDirectory> {
@@ -389,7 +389,7 @@ export function CreateUser({ projects, roles, catalogue, signInProviders, onCrea
                     </div>
                 </div>
                 {signInProviders.length > 0 && (
-                    <p className="accessCreateNote">One account, every sign-in method (ADR 0069): the password above <b>or</b> any of {signInProviders.map((p) => p.display_name).join(', ')} — whichever verifies their address lands on this same account.</p>
+                    <p className="accessCreateNote">One account, every sign-in method (retired record 0069; current contract: ADR 0233): the password above <b>or</b> any of {signInProviders.map((p) => p.display_name).join(', ')} — whichever verifies their address lands on this same account.</p>
                 )}
 
                 <div className="formStep"><span className="formStepNo">2</span><div>

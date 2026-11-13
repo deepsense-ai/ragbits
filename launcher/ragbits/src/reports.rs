@@ -14,7 +14,7 @@
 //!
 //! **`include_conversation` is a hint, not a gate.** It records that the filer wanted the team to
 //! read the conversation, which is why the console shows a link only where it is set. It is not what
-//! authorizes the read: the operator's own role is (ADR 0062), and that decision does not belong to
+//! authorizes the read: the operator's own role is (ADR 0231), and that decision does not belong to
 //! a checkbox on somebody's bug report.
 //!
 //! A filer may share only some messages (ADR 0180). The host's row then carries

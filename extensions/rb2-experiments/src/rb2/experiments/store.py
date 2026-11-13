@@ -6,9 +6,11 @@
   variant a user was put in, kept so later conversations land in the same one. About a person, not a
   conversation: it survives a conversation erase and goes with the tenant.
 - ``exposures`` — ``(tenant, conversation_id)`` → ``{experiment_id, variant, agent, user_id,
-  assigned_at}``: which experiment pinned this conversation's agent. Goes with the conversation.
+  assigned_at}``: the assignment attempted before conversation admission. It does not prove the
+  conversation was admitted or pinned to that agent. Goes with the conversation.
 
-Nothing here quotes a user: ids, variant names and timestamps only.
+Definitions can contain operator-authored text, segment criteria and member identifiers. Tenant
+erasure removes assignments and exposures, but does not rewrite segments in global definitions.
 """
 
 from __future__ import annotations

@@ -46,7 +46,7 @@ ANSWER_CHOICE = "ragbits_slack_answer"
 DECLINE_ANSWER = "ragbits_slack_decline"
 #: A suggested next question the asker picked (:func:`followup_control`).
 FOLLOW_UP = "ragbits_slack_follow_up"
-#: The asker's *Answer in a form*, which opens the combined answer form (``forms.py``, ADR 0212).
+#: The asker's *Answer in a form*, which opens the combined answer form (``forms.py``, ADR 0215).
 OPEN_FORM = "ragbits_slack_open_form"
 BUILTIN_ACTIONS = frozenset(
     {

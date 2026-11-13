@@ -14,7 +14,7 @@ Home of `extensions/rb2-auth`; also speaks for `rb2.core.identity`, `rb2.core.pr
 **Principal**:
 Who one request is *for*, resolved fresh on every request: a user id, the tenant it reads and
 writes under, an email and whether it was verified, its groups, and its *kind* — a person's account
-or a location's (ADR 0197). Never who *spoke* a turn when that is someone else: that is the turn's
+or a service account assigned to a location (ADR 0197). Never who *spoke* a turn when that is someone else: that is the turn's
 speaker.
 _Avoid_: user (bare), caller, identity (bare), `tenant_key` / `tenant_id` (code names)
 
@@ -284,7 +284,7 @@ _Avoid_: global logout, single logout / SLO (a different protocol), RP-initiated
 issuer's spelling of it)
 
 **Owner**:
-The account within a tenant a conversation belongs to — a person's, or a location's — stamped once from
+The account within a tenant a conversation belongs to — a person's or a service account's — stamped once from
 the authorised principal on the first turn and never reassigned; only the owner administers —
 renames, deletes, grants.
 _Avoid_: creator, author (a turn's author may be a grantee), admin
@@ -383,7 +383,7 @@ _Avoid_: `local-admin` (as a credential), localhost user, loopback bypass (it is
 A person who can sign in to the launcher's console — subject (an address, save for the seeded
 `admin`), display name, one console role, any console overrides, optionally an argon2id
 credential — provisioned in the console or created through the single-use installation-owner setup link, and signable-in by password or by
-any configured provider that verifies the address (ADR 0069). With shared browser authentication (ADR 0144), the application and console use one launcher
+any configured provider that verifies the address (retired record 0069; current contract: ADR 0233). With shared browser authentication (ADR 0144), the application and console use one launcher
 session. Ordinary application accounts can be registered by verified OIDC login but receive no
 console role. A person is one row in the console whichever planes they exist on, joined by a
 *project account link* (ADR 0222).

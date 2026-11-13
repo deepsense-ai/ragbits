@@ -286,7 +286,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
     ``link`` records a subject for an account the caller has already authenticated by other means —
     a signed-in browser finishing a connection's consent round trip. The rule is this project's:
     a live, same-tenant account, and an address the provider calls verified that the account already
-    holds (ADR 0069's trust statement about an issuer's verified address, applied to a link). A
+    holds (retired record 0069; current contract: ADR 0237's trust statement about an issuer's verified address, applied to a link). A
     refusal is :class:`~rb2.serve.identity.LinkRefused` with a reason the surface shows the person.
 
     Service accounts (ADR 0220) are kept here too — :class:`~rb2.core.identity.ServiceAccounts`: an

@@ -868,7 +868,7 @@ mod gate {
     /// The hold is on the *door*, not on the account. An account provisioned with a password who
     /// arrives through a redirect provider instead never saw that password, so holding them at a
     /// form that asks for it — with every other route 409ing behind it — locks them out for good.
-    /// ADR 0069 makes this the ordinary case: one account, a credential and an issuer both.
+    /// retired record 0069; current contract: ADR 0233 makes this the ordinary case: one account, a credential and an issuer both.
     #[tokio::test]
     async fn a_redirect_sign_in_is_not_held_by_a_password_it_never_used() {
         let state = state();

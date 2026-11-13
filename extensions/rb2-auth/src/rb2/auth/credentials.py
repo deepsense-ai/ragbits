@@ -31,13 +31,8 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 #: the stored row and the wire contract cannot drift apart.
 PASSWORD_PROVIDER = "password"
 
-#: A local account's login, which is an email address (ADR 0069).
-#:
-#: It used to be a bare username, and the underscore was banned so that a local id could never be
-#: spelled to land on ``google_<sub>``. That defence is gone because the collision it prevented is
-#: gone: every provider now resolves to an account keyed by the *same* normalized email, and
-#: landing on the same row is the point. What replaces it is the verification rule — a redirect
-#: provider only links when its issuer says the address is verified (``session_store``).
+#: A local account's login is an email address, resolved to an opaque account id (ADR 0071).
+#: An address alone does not authorize linking a redirect identity (ADR 0237).
 #:
 #: Deliberately permissive rather than an RFC 5322 parser: this is a *normalization and sanity*
 #: check, not a decision about whether mail would be delivered. It refuses whitespace, a missing
@@ -94,14 +89,9 @@ class Credential:
 def normalize_email(raw: str) -> str:
     """The canonical form of an address: surrounding space dropped, lowercased.
 
-    Applied on *every* path that names a user — login, set, change, the directory, a pending
-    grant — so that ``Alice@x.com``, ``alice@x.com`` and `` alice@x.com `` are one account rather
-    than three, and so a login can never miss a credential that a differently-cased set-password
-    call wrote.
-
-    The single spelling on purpose. Under ADR 0069 the address *is* the account key across every
-    provider, so a second copy of this rule anywhere — a bare ``.strip().lower()`` inlined at a
-    call site — is a way for two paths to disagree about which row an address names.
+    Address lookup uses one spelling so differently cased inputs resolve consistently. The
+    normalized address is lookup data, not the account key or authorization to link identities
+    (ADR 0071, ADR 0237).
     """
     return raw.strip().lower()
 
@@ -110,9 +100,7 @@ def validate_username(raw: str) -> str:
     """Normalize and check a local account's login address, or raise
     :class:`InvalidCredentialError`.
 
-    Kept under its old name because it is the same slot in every caller — what changed is that the
-    value is an email (ADR 0069), which is what lets a password account and a Google account be one
-    person.
+    The historical function name refers to the login slot; its value is an email address.
     """
     address = normalize_email(raw)
     if len(address) > MAX_EMAIL_LENGTH:

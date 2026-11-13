@@ -393,7 +393,7 @@ class SignInRegistry:
             if provider.kind == "redirect" and provider.name == PASSWORD_PROVIDER:
                 # `create_local_user` links identities under ("password", <address>); a redirect
                 # issuer wearing that name could resolve those links with its own `sub` claims and
-                # no verification (the linked-identity exemption, ADR 0069). Reserved at boot for
+                # no verification (the linked-identity exemption, retired record 0069; current contract: ADR 0237). Reserved at boot for
                 # the same reason a duplicate is: finding out from a sign-in is worse.
                 raise DuplicateProviderError(f"{PASSWORD_PROVIDER!r} is reserved for the local credentials provider")
             seen.add(provider.name)

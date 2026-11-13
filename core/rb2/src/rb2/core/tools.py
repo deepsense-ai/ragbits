@@ -554,7 +554,7 @@ def _argument_errors(exc: ValidationError) -> str:
 
 
 def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callable[..., Awaitable[Any]]:
-    """One tool's bound method, wrapped so a credential in its result never reaches the model (ADR 0057).
+    """Screen a bound tool's result for known credential patterns before it reaches the model (ADR 0057).
 
     The motivating case: a user asks for one line out of a file and the tool hands back the whole
     file, secrets included. The model did not need them, cannot unsee them, and everything
@@ -567,7 +567,7 @@ def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Calla
     It sits beside :func:`guarded`, in :func:`bind`, for the same reason that one does: a boundary
     every edge must remember is a boundary that gets forgotten. Four SDKs render these specs and
     two of them already proved the point with error handling — so the screen wraps the bound method
-    *before* either handler form is built, and no adapter, present or future, can route around it.
+    *before* either handler form is built. Direct handlers and SDK-native tools can bypass bind.
 
     Fail-open, loudly. A screening bug is not a reason to fail a user's turn: the exception is
     logged with a traceback and the **unscreened** value is returned, which is the same trade the

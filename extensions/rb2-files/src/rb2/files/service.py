@@ -344,7 +344,8 @@ class FilesHooks(TurnHooks):
 
     async def after_commit(self, ctx: TurnContext, turn_index: int, emit: Callable[[Any], Awaitable[None]]) -> None:
         """Announce each file registered this turn as a live ``files.generated`` event — after the
-        turn is on record, so a card never points at a file whose turn was dropped. Live only, as
+        turn is on record. Registration itself happens earlier and can outlive a dropped turn or
+        race with erasure. Live only, as
         every post-commit event is: a replay lists the conversation's files through
         ``GET /api/files`` instead."""
         turn = ctx.extras.get(EXTENSION_ID)

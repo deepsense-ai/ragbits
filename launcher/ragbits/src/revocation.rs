@@ -64,8 +64,8 @@ fn parse(raw: &str) -> Result<BTreeSet<String>> {
 
 /// Whether this subject is denied.
 ///
-/// No subject is exempt. The loopback administrator is not spared by being named here — it is
-/// spared because `crate::admin_auth` never asks about a loopback request in the first place.
+/// No authenticated subject is exempt, including one connecting over loopback. The recovery
+/// endpoint checks the peer address separately and does not grant an administrator identity.
 pub fn is_denied(registry: &Registry, subject: &str) -> Result<bool> {
     Ok(denied(registry)?.contains(subject))
 }
@@ -161,8 +161,7 @@ mod tests {
 
     /// No subject is privileged here. `local-admin` is a display name the edge can assert from
     /// `user_header`, so exempting it by string would have made an edge-asserted `local-admin`
-    /// permanently un-revocable. The real loopback administrator is spared structurally instead —
-    /// `admin_auth` never asks about a loopback request (see its `revocation_gate` tests).
+    /// permanently un-revocable. The loopback recovery gate is separate from authenticated identity checks.
     #[test]
     fn an_edge_asserted_local_admin_is_revocable_like_any_other_subject() {
         let (_dir, registry) = registry();

@@ -383,7 +383,7 @@ async def create_admin_user(body: AdminUserCreate, request: Request) -> dict:
 async def _create_local_user(store: AuthSessionStore, body: AdminUserCreate, roles: list[str]) -> dict:
     """A complete local account: address, secret and roles, usable the moment this returns.
 
-    The login is an email under ADR 0069, so this account is the same row a later Google or OIDC
+    The login is an email under retired record 0069; current contract: ADR 0237, so this account is the same row a later Google or OIDC
     sign-in for that address will resolve to. A row an operator already pre-created for the address
     is adopted rather than refused — it is the same person, now being given a password.
     """
@@ -413,7 +413,7 @@ async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, r
     """A grant held against an address until its owner first signs in."""
     name = (body.name or "").strip()
     # The same validation a credential address goes through, not a looser one. A pending row is
-    # keyed by the normalized address (ADR 0069), so anything this accepts that a sign-in would
+    # keyed by the normalized address (retired record 0069; current contract: ADR 0237), so anything this accepts that a sign-in would
     # normalize differently — or reject outright — is a grant nobody can ever claim: `ada@localhost`
     # and `Ada@Example.com ` both wrote rows no first sign-in matched.
     try:

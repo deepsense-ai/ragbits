@@ -323,7 +323,8 @@ class MemoryService:
             raise
         # The entry and the proposal are two writes, because the policy's ``persist`` is the
         # application's to override. Should this one fail after the entry landed, the proposal
-        # comes back once its claim lapses (CLAIM_LEASE), and saving it again reinforces the entry.
+        # can be claimed again once its claim lapses (CLAIM_LEASE). A retry may reinforce an
+        # existing entry, but custom persistence need not deduplicate it.
         await self.store.afinish_proposal(tenant_id, user_id, proposal_id)
         return saved
 

@@ -13,8 +13,8 @@ Slack user makes is Identity's.
 The extension part a user reaches the application through — a transport that admits a user, feeds
 the runtime one user message per turn and renders the resulting events however its medium can; or,
 like the MCP channel, serves the application's tools to a client that calls them itself. One
-extension is at most one channel, named by the extension's id; it imports only the runtime and
-never vouches for a principal. None is on by default: an application adds its channels —
+extension is at most one channel, named by the extension's id; it uses the runtime and, for
+HTTP transports, the public HTTP SDK. It never invents principal authority. None is on by default: an application adds its channels —
 `add_channel(...)`, one per id — and reads one back with `channel(id)` (ADR 0168). An app with no
 channel is allowed and serves the welcome screen.
 _Avoid_: endpoint, transport (bare), adapter (how an agent runs), frontend

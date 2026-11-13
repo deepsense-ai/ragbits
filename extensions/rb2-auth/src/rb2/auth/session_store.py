@@ -69,7 +69,7 @@ class ResolvedAccount(NamedTuple):
     snapshot — not the row — is what :class:`Principal` is built from on every later request.
     A session stamped with the *provider's* freshly-derived tenant instead of the account's
     stored one splits one person's data across two isolation boundaries (P0-1 of the linking
-    review), which is the defect ADR 0069 exists to remove.
+    review), which is the defect retired record 0069; current contract: ADR 0237 exists to remove.
     """
 
     user_id: str
@@ -96,7 +96,7 @@ class AddressSuperseded(Exception):
 class UnverifiedIdentity(Exception):
     """A sign-in tried to reach an account by an address its issuer will not call verified.
 
-    Linking is by address (ADR 0069), so the issuer's assertion that this signer owns it is the
+    Linking is by address (retired record 0069; current contract: ADR 0237), so the issuer's assertion that this signer owns it is the
     entire basis of the match — an issuer that will not make that assertion may not use the
     address, whether to join an existing account, to claim a pre-created grant, or to open a new
     one. Its own type because the router answers it with something the person can act on, which is
@@ -113,7 +113,7 @@ class ServiceAccountSignInRefused(UnverifiedIdentity):
 class AccountLinkRequired(Exception):
     """A first sign-in through this identity asserts an address another account already uses (ADR 0237).
 
-    Under ADR 0069 it would have joined that account. It no longer does: two identities asserting one
+    Under retired record 0069; current contract: ADR 0237 it would have joined that account. It no longer does: two identities asserting one
     address are two statements by two issuers, and only the person — signed in the way they were
     before — or an operator may say they are one account. Nothing is written. The person signs in
     with the identity they already have and links this one, or an operator links it or grants the
@@ -425,7 +425,7 @@ class AuthSessionStore(SessionStore):
         This is how an operator grants access ahead of time. It is a real account — so it lists,
         edits, replicates and erases exactly like any other — with the address recorded against it,
         and it is *claimed* by :meth:`upsert_user` the first time that address authenticates
-        through **any** provider that verifies it (ADR 0069), which is where the roles set here
+        through **any** provider that verifies it (retired record 0069; current contract: ADR 0237), which is where the roles set here
         become live.
 
         The address is deliberately written **unverified**: nobody has proved they own it yet. That

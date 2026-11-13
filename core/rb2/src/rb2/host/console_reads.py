@@ -1,8 +1,8 @@
 """The console's reads, answered by the host over the authoritative record store (ADR 0127 §2).
 
 Every console read the launcher used to answer from its aggregate copy — the analytics facts and
-pulse (ADR 0044), the per-user usage behind the Access tab, the conversation index and transcript
-(ADR 0062), the blobs a transcript links, the reports listing, and the operator's history-table
+pulse (ADR 0022), the per-user usage behind the Access tab, the conversation index and transcript
+(ADR 0231), the blobs a transcript links, the reports listing, and the operator's history-table
 browser — has one operation here with the same answer shape, computed over the host's own record
 instead of a replica. There is no second source of truth to keep fresh: a read is a snapshot of the
 store the turn just committed to.
@@ -573,7 +573,7 @@ def _matches(summary: dict, row: dict, query: ListQuery) -> bool:
 
 def list_conversations(db: Database, query: ListQuery) -> dict:
     """Every conversation of the project, newest activity first, filtered over the whole record and
-    then cut to the page — the index behind the console's list (ADR 0062).
+    then cut to the page — the index behind the console's list (ADR 0231).
 
     An erased conversation is listed rather than hidden, marked ``erased`` with nothing behind it
     (ADR 0063); a purged one is marked ``purged``. ``total`` is the size of the filtered set.
@@ -748,7 +748,7 @@ def _report_row(tenant_id: str, key: tuple, value: dict) -> dict:
         "user_id": value.get("user_id"),
         "conversation_id": value.get("conversation_id"),
         # The filer's consent for a reviewer to read the conversation — a hint for the console's
-        # link, never the gate (ADR 0062). An erasure forces it false and nulls the id with it.
+        # link, never the gate (ADR 0231). An erasure forces it false and nulls the id with it.
         "include_conversation": value.get("include_conversation"),
         # How many messages the filer selected to share, 0 for the whole conversation (ADR 0180).
         # A count, not the ids: the console only has to say the share is partial, and a page holds

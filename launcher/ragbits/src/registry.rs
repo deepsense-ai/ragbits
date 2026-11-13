@@ -1,7 +1,7 @@
 //! Durable launcher state: operator accounts, sessions, signing keys and runtime metadata.
 //! Project configuration is never persisted here. Existing project rows are ignored.
 //!
-//! The rows live in the deployment's one store ([`crate::store`], ADR 0239): `state/registry.redb`
+//! The rows live in the launcher store ([`crate::store`], ADR 0239): `state/registry.redb`
 //! for a file deployment, the launcher's schema of the record database for a PostgreSQL one. A
 //! PostgreSQL store that is still empty takes over an existing `registry.redb` once at boot, so a
 //! deployment moving off its volume keeps its operators, sessions and signing seed.

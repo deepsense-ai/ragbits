@@ -4,8 +4,8 @@ Two namespaces (ADR 0118), one lookup. A name is spelled ``personal/<name>``, ``
 or bare; a bare name resolves the personal namespace first, because a user who imported
 ``refund_policy`` means theirs, and a shipped skill of the same name is still reachable by its
 qualified spelling. The catalog is built once per turn from a snapshot of the user's rows, so
-every read within the turn — the menu, a slash invocation, a ``read_skill`` call, a
-``read_skill_file`` call — sees the same revision of each skill (decision 7).
+the menu, invocations and file reads refer to the same revision of each skill. Personal files
+are read lazily, however, and an edit or deletion can remove them during the turn (ADR 0118).
 """
 
 from __future__ import annotations

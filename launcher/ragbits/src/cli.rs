@@ -157,7 +157,7 @@ impl RemoteArg {
     }
 }
 
-/// `ragbits schema`: what the active provider accepts in the `--spec` half of a registration.
+/// `ragbits schema`: the active provider's project configuration schema.
 ///
 /// Asked of the running launcher when one answers, because the provider is its to know. Without one
 /// the answer is the local provider's own schema — the only one reachable from this binary alone.

@@ -1198,7 +1198,7 @@ pub async fn set_agent_user_password(
 /// chose rather than the one written above.
 ///
 /// `.`, `@` and `+` stay legal *inside* an id: a project's account key is an email address under
-/// ADR 0069 (plus-addressing included), and none of them can steer a request. The charset here and
+/// retired record 0069; current contract: ADR 0233 (plus-addressing included), and none of them can steer a request. The charset here and
 /// the project's `EMAIL_PATTERN` are the same set on purpose — anything the project can create,
 /// the console can address. Only a segment that is nothing but dots is refused.
 pub(crate) fn is_relayable_user_id(user_id: &str) -> bool {
@@ -2239,7 +2239,7 @@ mod relay_path_tests {
         assert!(is_relayable_user_id("ada.lovelace-1"));
         assert!(is_relayable_user_id("google_1234567890"));
         // The shapes the charset was widened for: an address is a user id on the project plane
-        // (ADR 0069), and an allocated account id is what the console holds (ADR 0071). Asserted
+        // (retired record 0069; current contract: ADR 0233), and an allocated account id is what the console holds (ADR 0071). Asserted
         // rather than assumed — the guard is only as good as the ids it does not refuse, and a
         // narrowing here would take out every address-shaped relay without failing a hostile test.
         assert!(is_relayable_user_id("ada@example.com"));
@@ -3004,7 +3004,7 @@ pub async fn create_admin(
         subject: subject.clone(),
         display_name: body.display_name.clone().unwrap_or_else(|| subject.clone()),
         role,
-        // Filled in as providers actually link (ADR 0069): the operator no longer predicts which
+        // Filled in as providers actually link (retired record 0069; current contract: ADR 0233): the operator no longer predicts which
         // one the person will use — any issuer that verifies the address proves them.
         role_source: Some(admin_accounts::RoleSource::Operator),
         identities: Vec::new(),
@@ -3153,7 +3153,7 @@ pub async fn update_admin(
         overrides: None,
     };
     // Canonicalised the same way `create` and the password `PUT` canonicalise it. The store keys
-    // rows on the normalized address (ADR 0069) and does no normalizing of its own, so a subject
+    // rows on the normalized address (retired record 0069; current contract: ADR 0233) and does no normalizing of its own, so a subject
     // taken raw from the body meant `Ada@Example.com` 404'd on this route while the same string
     // worked on the one beside it.
     let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
@@ -4177,7 +4177,7 @@ mod cookie_tests {
     use axum::response::IntoResponse;
 
     /// The three routes that name an existing account by subject must canonicalise it the one way
-    /// the store keys rows (ADR 0069), or an operator pasting `Ada@Example.com` gets a 404 from
+    /// the store keys rows (retired record 0069; current contract: ADR 0233), or an operator pasting `Ada@Example.com` gets a 404 from
     /// two of them and a success from the third. They take only `State` and `Json`, so this drives
     /// the real handlers rather than asserting on a helper they might stop calling.
     #[tokio::test]

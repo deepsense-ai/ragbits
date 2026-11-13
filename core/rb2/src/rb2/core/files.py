@@ -14,8 +14,7 @@ knowing which one it got:
   media type. For a deployment with a volume to put bytes on, and for reading what was stored
   with ordinary tools.
 
-Every file is scoped by ``(tenant_id, owner_id, key)``: a tenant never sees another tenant's
-bytes, and an owner is whoever the feature says it is — a user id for a personal skill, a
+Files are addressed by ``(tenant_id, owner_id, key)``: an owner is whoever the feature says it is — a user id for a personal skill, a
 conversation id for a generated file. The protocol is deliberately small (put, get, delete,
 list) and has no notion of access: *who may read a file* is the feature's decision, taken on its
 own rows before it asks for bytes, exactly as blob downloads are authorized through conversation
@@ -197,8 +196,9 @@ class LocalDirectoryFileStorage:
     """:class:`FileStorage` over a directory: ``<root>/<tenant>/<owner>/<key>`` holds the bytes and
     ``<key>.ragbits-meta.json`` beside it holds the media type and size.
 
-    Tenant and owner ids are percent-encoded into directory names, so an id holding ``/`` or
-    ``..`` cannot escape the root; keys are relative paths by construction (:func:`validate_key`).
+    Tenant and owner ids are percent-encoded into directory names, but dot-segment ids are
+    preserved and can escape their scope. This backend also assumes a trusted directory tree;
+    symlinks can escape it. Keys are relative paths by construction (:func:`validate_key`).
     Writes land through a temporary file and a rename, so a reader never sees half a file. The
     filesystem work runs in a worker thread — the protocol is async and the event loop must not
     block on a disk.

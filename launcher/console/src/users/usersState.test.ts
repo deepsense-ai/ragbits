@@ -76,7 +76,7 @@ describe('validateNewUser', () => {
         expect(validateNewUser(draft).password).toBeUndefined()
     })
 
-    // A password is optional under linking (ADR 0069): an account with none signs in through any
+    // A password is optional under linking (retired record 0069; current contract: ADR 0233): an account with none signs in through any
     // provider that verifies its address, so the form must not demand one.
     it('accepts an account with no password at all', () => {
         const draft = { ...emptyDraft(), subject: 'a@b.c' }
@@ -137,7 +137,7 @@ describe('createUserBody', () => {
             roles: ['admin'],
         })
         // A project serving both takes the password shape: it gives them something usable today,
-        // and the address is what a later Google sign-in resolves onto (ADR 0069).
+        // and the address is what a later Google sign-in resolves onto (retired record 0069; current contract: ADR 0233).
         const acme = body.projects.find((entry) => entry.project === 'acme')!.user
         expect(acme).toEqual({ provider: 'google', email: 'test@gmail.com', name: 'Vlad', roles: ['analyst'] })
     })

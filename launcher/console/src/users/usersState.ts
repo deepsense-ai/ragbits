@@ -35,7 +35,7 @@ export interface ConsoleAccount {
     /** Whether a password credential exists — sent beside the account by `list_admins`, so the
      *  listing never implies a password sign-in an account does not have. */
     has_password?: boolean
-    /** The redirect providers that have linked to this account so far (ADR 0069). Informational:
+    /** The redirect providers that have linked to this account so far (retired record 0069; current contract: ADR 0233). Informational:
      *  any provider that verifies the address can sign this account in, listed or not. */
     identities?: string[]
     disabled: boolean
@@ -140,7 +140,7 @@ export const PASSWORD_PROVIDER = 'password'
  *
  * A project that serves *both* takes the password shape: it gives the person something they can use
  * today, and — because the login is their email address — a later verified sign-in through the
- * issuer resolves to that same account rather than a second one (ADR 0069). Preferring the grant
+ * issuer resolves to that same account rather than a second one (retired record 0069; current contract: ADR 0233). Preferring the grant
  * there would hand them an invitation they cannot act on until SSO is set up for them.
  */
 export function grantShape(providers: string[] | undefined): GrantShape {
@@ -169,7 +169,7 @@ export interface NewUserDraft {
     displayName: string
     role: ConsoleRole
     /** The console password. Optional: an account with none signs in through any configured
-     *  provider that verifies its address (ADR 0069). */
+     *  provider that verifies its address (retired record 0069; current contract: ADR 0233). */
     password: string
     mustChangePassword: boolean
     /** The marker: whether this person also works inside the project. Off, and the account is for
@@ -210,7 +210,7 @@ export function validateNewUser(draft: NewUserDraft): UserDraftErrors {
     else if (/\s/.test(subject)) errors.subject = 'A subject cannot contain spaces.'
     else if (subject === 'local-admin') errors.subject = 'That name is the loopback bootstrap principal.'
     // A password is optional: an account with none signs in through any configured provider that
-    // verifies its address (ADR 0069). A typed one must meet the launcher's floor.
+    // verifies its address (retired record 0069; current contract: ADR 0233). A typed one must meet the launcher's floor.
     if (draft.password && draft.password.length < MIN_PASSWORD_LENGTH)
         errors.password = `At least ${MIN_PASSWORD_LENGTH} characters.`
     // A project's local account signs in with an email *address* and the project enforces that
@@ -254,7 +254,7 @@ export const shapeOf = (draft: NewUserDraft, project: string): GrantShape =>
  *   at first verified sign-in (ADR 0048).
  *
  * The address is the same either way, which is what makes them one person: a later verified sign-in
- * through any issuer resolves to the account the password created (ADR 0069).
+ * through any issuer resolves to the account the password created (retired record 0069; current contract: ADR 0233).
  */
 export function createUserBody(draft: NewUserDraft): Record<string, unknown> {
     const subject = draft.subject.trim().toLowerCase()

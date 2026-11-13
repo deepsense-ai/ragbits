@@ -136,9 +136,8 @@ pub struct RevisionStatus {
     pub revision_id: String,
     pub desired: u16,
     pub ready: u16,
-    /// The digest-pinned image the revision's instances run, once the provider has one — what
-    /// lets the launcher attach the stored build context to the image it produced (#144). A
-    /// provider that runs code it is pointed at leaves it out.
+    /// The digest-pinned image the revision's instances run, once the provider has one.
+    /// A provider that runs code it is pointed at leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 }

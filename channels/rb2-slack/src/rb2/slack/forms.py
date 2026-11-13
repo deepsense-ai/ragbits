@@ -1,5 +1,5 @@
 """The combined answer form: several questions a turn stopped on, answered together in one Slack
-modal (ADR 0212, ADR 0215, issue #426).
+modal (ADR 0215, issue #426).
 
 A turn whose interrupts each carry a ``response_schema`` Slack can collect — an object of plain
 fields, or a bare enum or boolean — is offered *Answer in a form* beside Decline, to the asker alone.

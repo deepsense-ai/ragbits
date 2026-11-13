@@ -100,8 +100,8 @@ def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
     always say so. The known price: a credential split *across* delta events — the model streaming
     a secret back in its own words, one fragment per token chunk — matches no rule in any single
     event and persists unredacted (recorded in ADR 0057's consequences). The tool-result screen is
-    what keeps a secret out of the model's mouth in the first place; this pass catches content that
-    arrives in one event, not content the model retells.
+    can withhold recognized credentials before the model sees a bound tool result; this pass catches
+    content that arrives in one event, not content split across events.
 
     Fail-open and loud: an event the detector cannot handle is persisted as it came, never dropped.
     A screening bug that silently ate a user's turn would be a strictly worse outcome than the leak

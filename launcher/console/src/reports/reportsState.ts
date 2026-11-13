@@ -145,12 +145,12 @@ export function reportsEndpoint(
  *
  * `include_conversation` is the filer's own "let the team read this", and an erasure forces it
  * false while nulling the id — so a scrubbed report links nowhere. It is a hint about what the
- * filer wanted, not the authorization: the operator's role is that (ADR 0062). Showing a link
+ * filer wanted, not the authorization: the operator's role is that (ADR 0231). Showing a link
  * against a report whose filer declined would put the console at odds with what they were asked.
  *
  * A filer who selected messages shared part of the conversation, and a link to the source would
  * present that as the whole of it, so a selection offers none (ADR 0180). An administrator can
- * still find the conversation in the index (ADR 0062).
+ * still find the conversation in the index (ADR 0231).
  */
 export function reportOpensConversation(report: ReportRow): boolean {
   if (!report.conversation_id || !report.tenant_id) return false;

@@ -976,15 +976,15 @@ def purge(
 def delete_tenant(
     db: Database, tenant_id: str, *, extension_erasers: dict[str, TenantEraser] | None = None
 ) -> dict[str, int]:
-    """Remove every core row of one tenant — the GDPR-style tenant deletion (and the test
-    suite's cleanup primitive). ONE unrestricted write transaction.
+    """Delete tenant-keyed history rows and supplied extension data in one write transaction.
 
-    Core tables only, plus whatever each installed extension sweeps through its own
-    ``on_tenant_erase`` hook (step 7 / ADR 0059): this function must not need to know which
-    extensions exist, or what their tables are called. Returns ``{table: deleted_count}``.
+    Only tables in ``TENANT_KEYED`` and explicitly supplied callbacks are visited. Host-session
+    tables and data belonging to extensions without a supplied eraser are not swept. Returns
+    ``{table: deleted_count}``.
 
     Replication-wise this is one ``erase`` of the tenant (ADR 0033): the body is not
-    journaled, the tenant's queued envelopes are dropped, and the aggregate sweeps its own copy.
+    journaled and the tenant's queued envelopes are dropped. An installed outbox may enqueue an
+    erase envelope; this does not establish deletion from a remote store.
     """
     counts: dict[str, int] = {}
     # Unrestricted: tenant erasure is infrastructure, like schema DDL.

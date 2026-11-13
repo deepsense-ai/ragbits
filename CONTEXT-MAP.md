@@ -39,8 +39,7 @@ agent editing one of these paths reads the context named here.
 | Analytics | `analytics/` | `core/rb2-db/analytics` (the shared calculation); `launcher/ragbits/src/analytics_layout.rs`; `launcher/console/src/analytics` |
 
 Identity and Analytics are *contexts*, not packages: `rb2-auth` and `rb2-analytics`
-are distributions under `extensions/` and contexts by vocabulary. Adapters live under
-`extensions/` because they install the same way (entry points), but their words are Conversation's.
+are distributions under `extensions/` and contexts by vocabulary. Adapters live under `adapters/`; their words are Conversation's.
 
 ## Relationships
 

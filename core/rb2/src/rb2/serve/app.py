@@ -251,10 +251,10 @@ def build_fastapi_app(
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
-    ``rb2.history.db.resolve_db_path``). The chat UI's payload, the frontend dist and ``/agui``
+    ``rb2.history.db.resolve_db_path``). The chat UI's payload and frontend dist
     are the web channel's (``rb2.web``): add it to a ``RagbitsApp`` (``add_channel(WebChannel()...)``,
     ADR 0168) or pass its extension here (``extensions={"web": WebChannel()...extension()}``).
-    ``/agui`` is served either way.
+    The common ``/agui`` route belongs to serve and is served either way.
     ``erase_usage`` is the consumer's policy for a deleted conversation's billing rows —
     ``"tombstone"`` (anonymize, keep sums stable) or ``"delete"``
     (see ``rb2.history.retention.erase_conversation``). Write-time annotation is a serve

@@ -330,7 +330,7 @@ pub struct ExternalIdentity {
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
     pub expires_in: Option<u64>,
-    /// The issuer's opaque id for this person — the key of `admin/identities` (ADR 0069).
+    /// The issuer's opaque id for this person — the key of `admin/identities` (retired record 0069; current contract: ADR 0233).
     pub subject: String,
     pub email: String,
     pub email_verified: bool,

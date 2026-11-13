@@ -441,7 +441,7 @@ class MessageHandler:
         """The asker clicked *Answer in a form*: open the modal on the click's ``trigger_id`` (it lives
         three seconds, so nothing slow runs first — one read of the row) and bind the row to the view
         Slack opened, so only a submission of that very view answers it. Someone else's click opens
-        nothing (ADR 0212)."""
+        nothing (ADR 0215)."""
         response_url = str(payload.get("response_url") or "")
         token = str(action.get("value") or "")
         offered = await store.peek_pending(token)
@@ -1285,7 +1285,7 @@ class MessageHandler:
         choice = single is not None and choices_of(single) is not None
         schemas = [getattr(interrupt, "response_schema", None) for interrupt in interrupts]
         # Several questions, or one Slack can collect only as a form: answered together in a modal
-        # (ADR 0212) — the schemas stay here, behind the token.
+        # (ADR 0215) — the schemas stay here, behind the token.
         fields = None if choice else form_fields(schemas)
         data = {
             "interrupts": [interrupt.id for interrupt in interrupts],
