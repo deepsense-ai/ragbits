@@ -21,7 +21,7 @@
 <header>
   <div class="eyebrow">Guide</div>
   <h1>Channels</h1>
-  <p class="lede">A channel is how a person reaches your agent: the web chat, a widget in your own product, or Slack. The same agent and the same conversation record serve them all.</p>
+  <p class="lede">A channel is how a person reaches your agent: the web chat, a widget in your own product, Slack, a desktop app, or an MCP client. The same agent and the same conversation record serve them all.</p>
 </header>
 
 <h2>Installed means available, added means served</h2>
@@ -33,6 +33,15 @@ app.add_channel(WebChannel().set_title("Travel"))         # the web chat, config
 app.add_channel(slack(signing_secret=..., bot_token=..., team_id=...))   # Slack, credentials passed in code
 
 app.channel("web").set_conversation_starters(["Find me a flight to Tokyo"])   # read one back</code></pre>
+<p>Four channels ship. This page introduces the web chat and Slack; each of the others has a page of its own:</p>
+<div class="table"><table>
+<thead><tr><th>Channel</th><th>Package</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td>Web chat</td><td><code>ragbits</code> (<code>rb2.web</code>)</td><td>The chat UI in the browser, full page or <a href="embed.html">embedded in your product</a>.</td></tr>
+<tr><td><a href="channel-slack.html">Slack</a></td><td><code>rb2-slack</code></td><td>The agent as a Slack bot, in DMs and channels.</td></tr>
+<tr><td><a href="channel-desktop.html">Desktop app</a></td><td><code>ragbits-desktop</code></td><td>A native app that talks to your server.</td></tr>
+<tr><td><a href="channel-mcp.html">MCP</a></td><td><code>rb2-mcp</code></td><td>Your application's tools and resources, served to MCP clients.</td></tr>
+</tbody></table></div>
 <p>One channel per id: adding a second under an id already added is refused. An app with no channel still serves <code>POST /agui</code> and the HTTP API, and a welcome page at <code>/</code> that says how to add one.</p>
 
 <h2>The web chat</h2>
@@ -45,20 +54,20 @@ app.channel("web").set_conversation_starters(["Find me a flight to Tokyo"])   # 
 <tr><td><code>set_logo(url)</code></td><td>The mark beside the title. Relative URLs resolve against the agent's root: serve the file with <code>app.mount_static("/brand", "brand")</code> and pass <code>"brand/logo.svg"</code>.</td></tr>
 <tr><td><code>set_welcome(title=, message=)</code></td><td>The empty-state header before the first message.</td></tr>
 <tr><td><code>set_conversation_starters([...])</code></td><td>Clickable prompt chips.</td></tr>
-<tr><td><code>set_themes([...], default=)</code></td><td>The switcher's cycle and a fresh browser's theme, from <code>ragbits</code>, <code>deepsense-dark</code>, <code>deepsense-system</code>, <code>default</code>.</td></tr>
+<tr><td><code>set_themes([...], default=)</code></td><td>The switcher's cycle and a fresh browser's theme, from <code>deepsense</code>, <code>deepsense-dark</code>, <code>deepsense-system</code>, <code>default</code>, or a <a href="themes.html">theme</a> you install or write.</td></tr>
 </tbody></table></div>
 <p>Two settings stay on the app because they apply to every channel: <code>app.set_uploads(...)</code> for attachments, and <code>app.set_console_url(url)</code> for the <em>Admin console</em> link (<code>None</code> hides it).</p>
-<p>Which UI plugins load is never configured by hand. It follows from the installed extensions that ship a web surface.</p>
+<p>Which UI plugins load is never configured by hand. It follows from the installed extensions that ship a web surface. <a href="chat-plugins.html">Extend the chat UI</a> is the reference for writing one.</p>
 
 <h2>Embed the chat in your product</h2>
 <p><code>@ragbits/chat</code> is the complete chat experience as React components. The full-page app is the same component your product can host.</p>
 <pre data-lang="tsx" data-file="App.tsx"><code>import { ChatPopup, ChatWidget } from "@ragbits/chat";
 
 // In a panel or card, sized by its container:
-&lt;ChatWidget url="https://agents.example.com/support/agui" variant="embedded" /&gt;
+&lt;ChatWidget url="https://helpdesk.acme.dev/agui" variant="embedded" /&gt;
 
 // Or as a messenger-style launcher in a corner:
-&lt;ChatPopup url="https://agents.example.com/support/agui" position="bottom-right" /&gt;</code></pre>
+&lt;ChatPopup url="https://helpdesk.acme.dev/agui" position="bottom-right" /&gt;</code></pre>
 <div class="table"><table>
 <thead><tr><th>Prop</th><th>Meaning</th></tr></thead>
 <tbody>
@@ -69,11 +78,11 @@ app.channel("web").set_conversation_starters(["Find me a flight to Tokyo"])   # 
 <tr><td><code>plugins</code></td><td>Host plugins, always on. Pass a stable array.</td></tr>
 <tr><td><code>shareToken</code></td><td>A conversation share token to open on mount.</td></tr>
 </tbody></table></div>
-<p>Each widget scrolls and themes its own subtree, so several can share a page without leaking state into it.</p>
+<p>Each widget scrolls and themes its own subtree, so several can share a page without leaking state into it. <a href="embed.html">Embed the chat</a> has the installation steps, every prop and the cross-origin rules.</p>
 <div class="note warn"><span class="glyph">!</span><p>Browser sign-in belongs to the launcher. Point the widget at the launcher's address, so its requests carry the launcher's session, and never at an application instance directly. The old host-minted embed token no longer authenticates requests.</p></div>
 
 <h2>Slack</h2>
-<p><code>rb2-slack</code> puts the agent in Slack: people DM the bot or <code>@mention</code> it, and every Slack thread is a conversation of the project, visible in the web history and the console.</p>
+<p><code>rb2-slack</code> puts the agent in Slack: people DM the bot or <code>@mention</code> it, and every Slack thread is a conversation of the project, visible in the console. A person's own DM threads also appear in their web history. <a href="channel-slack.html">Slack</a> is the full guide: every argument, the scopes the app asks for, the tools the agent gets and troubleshooting.</p>
 <pre data-lang="python"><code>import os
 
 from rb2.slack import slack
@@ -101,7 +110,7 @@ app.add_channel(
 <h3>Who a turn runs as</h3>
 <div class="cards">
   <div class="card"><span class="id">1:1 DM</span><p>The person's own. They link Slack once from the connections panel; turns use their connections, memory and permissions, and the agent can read Slack as them.</p></div>
-  <div class="card"><span class="id">Channel or group DM</span><p>A <em>location</em>. An administrator enables it in the console, and it runs as a service account with its own roles and connections. Everyone there is answered.</p><span class="cfg">auto_enable_channels=True enables a channel on its first mention</span></div>
+  <div class="card"><span class="id">Channel or group DM</span><p>A <em>location</em>. An administrator enables it in the console, and it runs as a service account with its own roles and connections. Everyone there is answered.</p><span class="cfg">auto_enable_channels=True enables a channel on its first mention; auto_enable_group_dms=True does the same for a group DM</span></div>
 </div>
 <p>The bot always answers in the thread. A turn waiting for confirmation offers Confirm and Cancel only to the person who asked, and Slack's Stop button stops the reply for them.</p>
 
@@ -134,8 +143,8 @@ email = "ragbits_email:email"</code></pre>
 </ul>
 
 <div class="next">
-  <a href="agents.html"><small>Previous</small>Setting up an agent</a>
-  <a class="fwd" href="evaluation.html"><small>Next</small>Evaluation →</a>
+  <a href="analytics-datasets.html"><small>Previous</small>Analytics datasets</a>
+  <a class="fwd" href="channel-slack.html"><small>Next</small>Slack →</a>
 </div>
 </main>
 <nav id="toc"></nav>

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>App hooks · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Guide</div>
+  <h1>App hooks</h1>
+  <p class="lede">What you can do from your main file with the object <code>rb2.create_app()</code> returns: your own routes, a service mounted beside the agents, events after the reply, background work, your tools in the console and the project's values.</p>
+</header>
+
+<h2>When an app hook is the right kind</h2>
+<p>An <b>app hook</b> is code in your main file (<code>server.py</code> in a scaffolded project) that calls a method of the app object, a <code>RagbitsApp</code>. Nothing is installed and nothing is discovered: the hook exists because the main file declares it.</p>
+<p>Use one for anything specific to this deployment: a route your product calls, your MCP server, the wording of a follow-up. When a second application wants the same thing, move it into an <a href="tutorial-build-extension.html">extension</a>, which carries its own id, tables and console pages.</p>
+
+<h2>The app object</h2>
+<p>Every method below exists on <code>RagbitsApp</code> today. The ones that configure something return the app, so they chain.</p>
+<div class="table"><table>
+<thead><tr><th>Method</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>agent(...)</code></td><td>Registers an agent function, as a decorator or with <code>handler=</code>. See <a href="agents.html">Setting up an agent</a>.</td></tr>
+<tr><td><code>subagent(...)</code></td><td>Registers an agent another agent can call. Returns the declaration. See <a href="subagents.html">Sub-agents</a>.</td></tr>
+<tr><td><code>add_channel(channel)</code><br><code>channel(id)</code></td><td>Serves a channel, and reads one back to configure it. See <a href="channels.html">Channels</a>.</td></tr>
+<tr><td><code>configure([...])</code></td><td>Lists the configured extensions. An entry is a factory's result, <code>rb2.disabled(id)</code>, <code>rb2.behind_feature_flag(ext)</code> or <code>rb2.in_debug(normal, debug=...)</code>. See <a href="extensions.html">Extensions</a>.</td></tr>
+<tr><td><code>use(extension)</code><br><code>disable(id)</code></td><td>One entry at a time. <code>configure</code> calls these for each item of its list.</td></tr>
+<tr><td><code>declare(id, **options)</code></td><td>Deprecated. Pass options to the extension's factory in <code>configure</code>.</td></tr>
+<tr><td><code>set_app_config(config)</code></td><td>Serves the project's values to the console. <a href="#app-config">Below</a>.</td></tr>
+<tr><td><code>set_uploads(...)</code></td><td>Accepts attachments on every channel, with optional <code>max_bytes</code>, <code>max_count</code>, <code>max_total_bytes</code> and <code>allowed_mime_types</code>. Off by default.</td></tr>
+<tr><td><code>set_console_url(url)</code></td><td>Where the chat's <em>Admin console</em> link points. Defaults to <code>/admin/</code>; <code>None</code> hides the link.</td></tr>
+<tr><td><code>withhold_conversations()</code></td><td>Stops serving conversation content to the console. It takes no argument and cannot be undone at run time.</td></tr>
+<tr><td><code>add_theme(theme)</code><br><code>set_console_theme(name)</code></td><td>Adds a look, and picks the one the console wears. See <a href="themes.html">Themes</a>.</td></tr>
+<tr><td><code>use_router(router)</code></td><td>Serves your own FastAPI router.</td></tr>
+<tr><td><code>mount(path, app)</code><br><code>mount_static(path, dir)</code></td><td>Serves a whole ASGI application, or a directory of built files, under a path.</td></tr>
+<tr><td><code>set_epilogue(...)</code><br><code>set_after_reply(...)</code></td><td>Adds events to a turn's response after the reply.</td></tr>
+<tr><td><code>background(name, work)</code><br><code>task(name)</code></td><td>Starts work alongside the server, and returns its handle.</td></tr>
+<tr><td><code>inspect_features()</code></td><td>Resolves and validates the extension set without starting the server.</td></tr>
+<tr><td><code>fastapi(...)</code><br><code>run(...)</code></td><td>Builds the HTTP application, or builds it and serves it.</td></tr>
+</tbody></table></div>
+<p>Each declaration can be read back: <code>agents()</code>, <code>subagents()</code>, <code>channels()</code>, <code>routers()</code>, <code>mounts()</code>, <code>tasks()</code>, <code>themes()</code>, <code>feature_flags()</code> and <code>app_config()</code>.</p>
+
+<h2>Add your own routes</h2>
+<p><code>app.use_router(router, prefix="")</code> serves a FastAPI <code>APIRouter</code> beside the routes ragbits v2 already serves.</p>
+<pre data-lang="python" data-file="server.py"><code>from fastapi import APIRouter, Depends
+from rb2.ext import Principal
+from rb2.ext.http import get_principal
+
+router = APIRouter(prefix="/api/acme")
+
+
+@router.get("/saved-questions")
+async def saved_questions(principal: Principal = Depends(get_principal)) -&gt; list[dict]:
+    return await load_saved_questions(principal.tenant_key, principal.user_id)
+
+
+app.use_router(router)</code></pre>
+<ul>
+<li>Your routers are included after every route the server and its extensions serve, and before the channels.</li>
+<li>A method and path the server already serves, or that two of your routers both declare, is refused when the app is built. The error lists every conflict at once. Pass <code>prefix=</code> to move a router out of the way.</li>
+<li>The server adds no authentication to your routes. Depend on <code>get_principal</code> to require a recognised caller: it returns the same <code>Principal</code> the built-in routes use and answers <code>401</code> when no caller is recognised.</li>
+<li>A <code>Principal</code> carries <code>user_id</code>, <code>tenant_key</code>, <code>email</code>, <code>email_verified</code>, <code>roles</code>, <code>groups</code>, <code>anonymous</code> and <code>kind</code>. Decide on <code>roles</code>, which your project's administrator assigns. <code>groups</code> holds the identity provider's names.</li>
+</ul>
+
+<h2>Mount a service or a static site next to the agents</h2>
+<p>A mount is a whole ASGI application under a path, with its own startup and shutdown. Two common ones are an MCP server of your own and a built documentation site:</p>
+<pre data-lang="python" data-file="server.py"><code>from fastmcp import FastMCP
+
+tools = FastMCP("tools")
+app.mount("/mcp/tools", tools.http_app(path="/"))        # any ASGI application
+
+app.mount_static("/manual", "site", required=False)      # a built MkDocs or Sphinx site</code></pre>
+<p>This serves an MCP server you wrote. To offer the agents themselves over MCP, add the <a href="channel-mcp.html">MCP channel</a> instead.</p>
+<div class="table"><table>
+<thead><tr><th>Argument</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>path</code></td><td>One or more <code>/segment</code> parts of letters, digits, <code>.</code>, <code>_</code>, <code>~</code> and <code>-</code>. No parameters. <code>/</code> is refused: the root belongs to the web chat.</td></tr>
+<tr><td><code>name=None</code></td><td>Used in logs. Defaults to the path with dots, such as <code>mcp.tools</code>. Unique per app, as is the path.</td></tr>
+<tr><td><code>lifespan=True</code></td><td><code>mount</code> only. <code>True</code> enters the mounted Starlette or FastAPI application's own lifespan. <code>False</code> enters none. A callable <code>lifespan(app)</code> returning an async context manager replaces it.</td></tr>
+<tr><td><code>html=True</code></td><td><code>mount_static</code> only. Serves <code>index.html</code> for a directory request.</td></tr>
+<tr><td><code>required=True</code></td><td><code>mount_static</code> only. A missing directory fails the boot, naming the path. With <code>False</code> it logs a warning and the path stays unclaimed.</td></tr>
+</tbody></table></div>
+<p>The server decides where a mount lands and keeps it alive:</p>
+<ul>
+<li><b>Order.</b> Mounts come after every HTTP route (the server's, your routers', the channels') and before the web chat's catch-all. Among mounts the most specific path is registered first, so <code>/mcp</code> and <code>/mcp/tools</code> are both reachable in whichever order you declare them.</li>
+<li><b>No shadowing.</b> A mount whose path equals a served route, or is a prefix of one, is refused when the app is built, naming the route. That covers <code>/api</code>, <code>/agui</code>, <code>/blobs</code>, <code>/health</code> and <code>/docs</code>, which is FastAPI's own API page. Put a documentation site under another path.</li>
+<li><b>Bare path.</b> A request to <code>/manual</code> is redirected to <code>/manual/</code> with a 307, for every method and with the query kept, so a client that POSTs to the bare path re-POSTs to the root.</li>
+<li><b>Lifespan.</b> Each mounted application's lifespan is entered once the database and every extension are up, in declaration order, and left in reverse at shutdown. A mount that fails to start stops the boot and unwinds what started before it.</li>
+</ul>
+<div class="note warn"><span class="glyph">!</span><p>The server does not authenticate, rate-limit or otherwise wrap a mounted application. An MCP server brings its own authentication.</p></div>
+
+<h2>Add something after the reply</h2>
+<p>Two hooks add AG-UI events to a turn's response stream once the agent has finished. They differ in when they start and what they can read.</p>
+<div class="table"><table>
+<thead><tr><th></th><th>After-reply producer</th><th>Epilogue producer</th></tr></thead>
+<tbody>
+<tr><td>Registered with</td><td><code>app.set_after_reply(...)</code></td><td><code>app.set_epilogue(...)</code></td></tr>
+<tr><td>Starts</td><td>when the run ends cleanly, while the turn is being saved</td><td>after the turn is saved and the extensions' after-commit hooks ran</td></tr>
+<tr><td>Receives</td><td><code>rb2.AfterReply</code>: the question and the reply</td><td><code>rb2.Epilogue</code>: also the turn index and this turn's labels</td></tr>
+<tr><td>Runs</td><td>all at once</td><td>one after another, in the order registered</td></tr>
+<tr><td>Stopped by</td><td>the client leaving, or the conversation's next turn</td><td>the client leaving (the producers are skipped)</td></tr>
+<tr><td>Use for</td><td>what needs only the question and the reply, such as suggested replies</td><td>what needs the saved turn, such as a card of its labels</td></tr>
+</tbody></table></div>
+<p>Both are async callables that return a list of events or <code>None</code>. Both are best-effort: a producer that raises is logged and skipped, and the turn is unaffected. Neither runs for a turn that was cancelled or failed.</p>
+<div class="note"><span class="pet" data-pet="head"></span><p>Events from either hook go to the live stream only. They are not stored with the conversation, so reloading it does not show them again. Keep anything durable somewhere else.</p></div>
+
+<h3>The turn epilogue</h3>
+<pre data-lang="python" data-file="server.py"><code>import rb2
+from rb2 import Epilogue, annotations_card
+
+
+async def billing_handoff(epilogue: Epilogue):
+    now = (epilogue.annotations.get("topic") or [None])[0]
+    before = ((epilogue.previous_annotations or {}).get("topic") or [None])[0]
+    if now == "billing" and before != "billing":
+        return rb2.text_message("Billing questions can also go to billing@acme.example.")
+    return None
+
+
+app.set_epilogue(annotations_card, billing_handoff, classify_inline=True)</code></pre>
+<p>An <code>Epilogue</code> holds <code>tenant_id</code>, <code>conversation_id</code>, <code>turn_index</code>, <code>user_text</code>, <code>assistant_text</code>, <code>annotations</code>, <code>previous_annotations</code> and <code>status</code>, which is always <code>"active"</code> today. Labels are <code>{dimension: [label, ...]}</code>, and <code>previous_annotations</code> is what the conversation held before this turn.</p>
+<ul>
+<li><code>classify_inline</code> (default <code>False</code>) says where the <a href="ext-annotations.html">annotations</a> extension classifies the turn. Left off, it classifies in the background and <code>annotations</code> is <code>{}</code>. Set it when a producer reads this turn's labels: the response then stays open for the classifier.</li>
+<li><code>budget_s</code> (default 15 seconds) bounds the whole follow-up: the after-commit hooks, any inline classification and every producer. What is unfinished when it elapses is dropped and the stream closes.</li>
+<li>A client that leaves after the reply skips the producers. The turn is still saved and the after-commit hooks still run.</li>
+<li><code>annotations_card</code> is the built-in producer: the turn's labels as a card under the reply.</li>
+</ul>
+
+<h3>After-reply producers</h3>
+<p>Suggested replies read nothing the save produces, so they do not wait for it:</p>
+<pre data-lang="python" data-file="server.py"><code>from ag_ui.core import BaseEvent, CustomEvent
+from rb2 import AfterReply
+
+
+async def suggest_replies(reply: AfterReply) -&gt; list[BaseEvent] | None:
+    if not reply.assistant_text:
+        return None
+    suggestions = await my_suggester(reply.user_text or "", reply.assistant_text)   # your own model call
+    return [CustomEvent(name="ragbits.followup_messages", value={"messages": suggestions})]
+
+
+app.set_after_reply(suggest_replies)</code></pre>
+<p>The web chat shows <code>ragbits.followup_messages</code> as clickable suggestions. An <code>AfterReply</code> holds <code>tenant_id</code>, <code>conversation_id</code>, <code>user_text</code>, <code>assistant_text</code> and <code>extras</code>, a read-only view of the values extensions left on the turn. It has no turn index, because the turn is not saved yet.</p>
+<ul>
+<li>The producers are cancelled when the client leaves after the reply, and when the conversation's next turn is admitted. Compute and return events only; write no state.</li>
+<li>Together they run under a budget of the same length as the epilogue's, on a clock that starts when the run ends.</li>
+<li>Model calls a producer reports with <code>rb2.record_llm_calls</code> are billed to the turn once it is saved.</li>
+</ul>
+
+<h2>Run background work</h2>
+<p><code>app.background(name, work)</code> starts a coroutine with the server without holding up its startup: requests are answered while the work is still running.</p>
+<pre data-lang="python" data-file="server.py"><code>import asyncio
+
+import rb2
+
+
+async def fill_index(task: rb2.TaskContext) -&gt; None:
+    await index.load()
+    task.ready()                      # what the work promised is usable from here on
+    while True:                       # a task may keep running after it is ready
+        await asyncio.sleep(3600)
+        await index.refresh()
+
+
+app.background("search_index", fill_index)
+index_task = app.task("search_index")
+
+
+# in a tool, a route or a hook that cannot answer before the first load:
+await index_task.wait(timeout=30)</code></pre>
+<ul>
+<li>The name matches <code>[a-z][a-z0-9_]*</code> and is unique per app.</li>
+<li>The work starts once every extension and mount is up, and is cancelled at shutdown before they stop. It receives a <code>TaskContext</code> with the live <code>runtime</code> and <code>ready()</code>. Returning also makes the task ready.</li>
+<li>The handle has <code>state</code> (<code>pending</code>, <code>running</code>, <code>finished</code>, <code>failed</code>, <code>cancelled</code>), <code>is_ready</code>, <code>error</code> and <code>wait(timeout=None)</code>. <code>wait</code> raises <code>rb2.BackgroundTaskFailed</code> when the task ends before becoming ready, and <code>asyncio.TimeoutError</code> when the timeout passes first.</li>
+<li>A failure is logged and kept on the handle. It never stops the server.</li>
+</ul>
+
+<h2>Declare your tools for the console</h2>
+<p>The console's <b>Tools</b> page lists the tools you declare and lets an operator call one with chosen arguments, outside any conversation. Describe each tool, then hand the console a catalog:</p>
+<pre data-lang="python" data-file="server.py"><code>from functools import partial
+
+import rb2
+
+
+@rb2.annotate_tool(title="Find an order", group="Orders", read_only=True)
+async def find_order(order_id: str, *, user: str) -&gt; dict:
+    """Look an order up by its id.
+
+    Args:
+        order_id: The order number, such as A-1042.
+        user: Trusted: who is asking.
+    """
+    ...
+
+
+find = rb2.declare_tool(find_order, name="find_order", hidden_parameters={"user"})
+refund = rb2.declare_tool(refund_order, name="refund_order", hidden_parameters={"user"})   # a second tool of yours
+
+HANDLERS = {"find_order": find_order, "refund_order": refund_order}
+catalog = rb2.DeclaredToolCatalog(
+    [find, rb2.ConsoleTool(refund, title="Refund an order", group="Orders", confirm=True)],
+    lambda declared, operator: partial(HANDLERS[declared.name], user=operator or "console"),
+)
+
+app.configure([rb2.tool_console(catalog)])</code></pre>
+<ul>
+<li><code>declare_tool</code> reads the schemas from the type annotations and the descriptions from the docstring's <code>Args:</code> section, without calling the function.</li>
+<li><code>hidden_parameters</code> are the ones your application supplies itself, such as a client or the caller. They never become arguments. The catalog's second argument returns the handler for one call with those filled in, or <code>None</code> to refuse. <code>operator</code> is the console user's sign-in subject, set by the launcher.</li>
+<li>Annotations are <code>title</code>, <code>group</code>, <code>read_only</code>, <code>destructive</code>, <code>idempotent</code>, <code>open_world</code> and <code>scope</code>, set with <code>rb2.annotate_tool</code> or <code>annotations=rb2.ToolAnnotations(...)</code>. They are claims: nothing checks that a <code>read_only</code> tool writes nothing.</li>
+<li>The console asks for a second click before calling a tool that claims <code>destructive</code>. <code>rb2.ConsoleTool(declaration, confirm=True)</code> asks for one without that claim, and can override <code>title</code> and <code>group</code> for the console alone.</li>
+<li>At server start every listed tool's input schema is checked against what all adapters can serve. A parameter outside that set, such as an open <code>dict</code>, a <code>set</code> or a tuple, stops the start and is named.</li>
+<li>Tools that extensions contribute are listed after yours, and a name you list stays yours. <code>rb2.tool_console()</code> with no catalog lists only theirs, and <code>include_extensions=False</code> only yours.</li>
+</ul>
+<p>Listing needs the console permission <code>admin:tools:read</code> and calling needs <code>admin:tools:run</code>. Of the built-in roles only Administrator holds them, because a call reaches the tool's live integrations. The operator fills a form drawn from the input schema, or JSON. Invalid arguments are refused before the tool runs, and a tool that raises shows its exception type and message, screened for credentials.</p>
+
+<h2 id="app-config">Keep the project's values in one class</h2>
+<p>The <a href="tutorial-first-agent.html">first tutorial</a> introduces <code>config.py</code>. The class declares every value the project reads, and <code>app.set_app_config(config)</code> serves it to the console's <b>App config</b> page.</p>
+<pre data-lang="python" data-file="config.py"><code>from typing import Annotated
+
+import rb2
+from pydantic import Field
+
+
+class Config(rb2.AppConfig):
+    model: Annotated[str, rb2.Env("PYDANTIC_AI_MODEL")] = "openai:gpt-4o-mini"
+    """The model the agent runs on."""
+
+    turns_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_TURNS_PER_HOUR"), rb2.Editable()] = 120
+    """Turns one user may start per hour; 0 lifts the cap."""
+
+    openai_api_key: Annotated[str | None, rb2.Env("OPENAI_API_KEY"), rb2.Secret()] = None
+
+
+config = Config()</code></pre>
+<ul>
+<li><b>Resolution order.</b> A field's value is the first of: the console's value (an <code>Editable</code> field, while the server runs), the environment variable its <code>Env</code> names, its default. A field without <code>Env</code> reads nothing from the environment. An empty variable counts as unset.</li>
+<li><b>Validation.</b> Pydantic checks every value against the annotation: the default when the class is defined, the environment's value when <code>Config()</code> is built, the console's when it is written. A malformed variable, or a field with neither a default nor a value, fails the boot. Fields are read as attributes; assigning one raises.</li>
+<li><b>What editable means.</b> Code that reads the field when it needs it sees a console change at once on the instance that took the edit, and within about five seconds on another instance sharing the database. A value handed to something built at boot, such as the welcome copy or an extension's factory, keeps what it was given until a restart. Mark editable only what is read per request or per turn. A <code>Secret</code> cannot be editable.</li>
+<li><b>Server settings.</b> A field bound to one of the server's own variables, as <code>turns_per_hour</code> is above, is what the server enforces while it runs. Marked editable, an operator changes the cap without a restart.</li>
+<li><b>On the console.</b> The string under a field is its description, and the page shows where each value came from and who last changed it.</li>
+</ul>
+<p>Reading the page needs <code>admin:config:read</code>, which the built-in Viewer role holds. Changing or resetting a value needs <code>admin:config:manage</code>, held from Manager up.</p>
+
+<h2>Run or build: app.run() and app.fastapi()</h2>
+<div class="table"><table>
+<thead><tr><th>Call</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>app.run()</code></td><td>Builds the application and serves it with uvicorn. It binds <code>AGUI_HOST</code> (default <code>127.0.0.1</code>) and <code>AGUI_PORT</code> (default <code>8100</code>), or the unix socket in <code>AGUI_UDS</code> when the launcher passes one. <code>host=</code>, <code>port=</code> and <code>uds=</code> win over the environment.</td></tr>
+<tr><td><code>app.fastapi()</code></td><td>Returns the FastAPI application without serving it, for your own server process or a test client. Pass <code>adapters={agent name: adapter}</code> to serve a class adapter such as Claude's or Pi's.</td></tr>
+</tbody></table></div>
+<p>The build is where everything declared above is checked: the extension set is resolved, route conflicts and shadowing mounts are refused, and a missing required static site fails by name. The database opens later, when the server starts.</p>
+
+<div class="next">
+  <a href="agents.html"><small>Previous</small>Setting up an agent</a>
+  <a class="fwd" href="subagents.html"><small>Next</small>Sub-agents →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

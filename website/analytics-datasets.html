@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Your own analytics datasets · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Guide</div>
+  <h1>Your own analytics datasets</h1>
+  <p class="lede">Show your application's own data, such as tickets or orders, on the console's Analytics page. You describe a table and write the function that returns its rows. The console draws it without any change to the launcher or the page.</p>
+</header>
+
+<h2>Two ways to contribute a dataset</h2>
+<p>A <b>dataset</b> is a table described in code: a namespaced id, typed columns, and a <b>provider</b>, the function that returns its rows. The <a href="ext-analytics.html">analytics</a> extension serves it and the Analytics page renders it beside the built-in tables.</p>
+<div class="cards">
+  <div class="card"><span class="id">From the application</span><p>Pass your datasets to the factory in <code>server.py</code>: <code>analytics(datasets=[...])</code>.</p></div>
+  <div class="card"><span class="id">From another extension</span><p>An extension package lists a function under the <code>rb2.analytics.datasets</code> entry-point group. Installing the package is enough. <code>rb2-experiments</code> and <code>rb2-evaluations</code> do this.</p></div>
+</div>
+
+<h2>Declare a dataset</h2>
+<p>Acme Helpdesk keeps the tickets its agent escalated to a person. This puts them on the Analytics page with one default panel:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.analytics import (
+    Column,
+    Dataset,
+    DatasetContext,
+    DatasetQuery,
+    DatasetResult,
+    DefaultPanel,
+    Metric,
+    TimeBucket,
+    analytics,
+)
+
+
+def tickets(query: DatasetQuery, context: DatasetContext) -&gt; DatasetResult:
+    matched = []
+    for ticket in load_tickets():  # your own data source
+        if context.cancelled():
+            return DatasetResult(
+                rows=matched[: query.limit],
+                truncated=len(matched) &gt; query.limit,
+                complete=False,
+                stop_reason=context.stop_reason(),
+            )
+        if query.matches(ticket):
+            matched.append(ticket)
+    closed = [t["minutes_to_close"] for t in matched if t["minutes_to_close"] is not None]
+    return DatasetResult(
+        rows=matched[: query.limit],
+        truncated=len(matched) &gt; query.limit,
+        total_rows=len(matched),
+        metrics={
+            "tickets": len(matched),
+            "mean_minutes": sum(closed) / len(closed) if closed else None,
+        },
+    )
+
+
+TICKETS = Dataset(
+    id="acme.tickets",
+    title="Escalated tickets",
+    description="One row per ticket the helpdesk agent escalated to a person.",
+    columns=[
+        Column("ticket_id", "string", title="Ticket", role="identifier"),
+        Column("opened_at", "datetime", title="Opened", role="time", filters=("gte", "lt")),
+        Column("queue", "string", title="Queue", role="category", filters=("eq", "in")),
+        Column("minutes_to_close", "integer", title="Minutes to close", role="value"),
+    ],
+    metrics=[
+        Metric("tickets", "tickets"),
+        Metric("mean_minutes", "mean minutes to close"),
+    ],
+    panels=[
+        DefaultPanel(
+            id="tickets-per-week",
+            title="Tickets per week by queue",
+            plugin="Y Bar",
+            columns=("ticket_id",),
+            group_by=("week",),
+            split_by=("queue",),
+            aggregates={"ticket_id": "count"},
+            time_bucket=TimeBucket("opened_at", "W", name="week"),
+            width=12,
+        ),
+    ],
+    provider=tickets,
+    default_limit=1000,
+)
+
+app.configure([analytics(datasets=[TICKETS])])</code></pre>
+<p>A definition is checked when the app is built. A bad one raises <code>DatasetDefinitionError</code>, naming the dataset and the problem, and the server does not start. What reaches the browser is the description only: ids, titles, column types, panels. The provider stays in your process.</p>
+
+<h3>Dataset</h3>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Default</th><th>Rules</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>required</td><td>Two or three lower-case segments joined by dots, such as <code>acme.tickets</code>. The dot keeps it apart from the built-in table names. Saved dashboard layouts store the id, so do not rename it.</td></tr>
+<tr><td><code>title</code>, <code>description</code></td><td>required, <code>""</code></td><td>Shown on the page. At most 160 and 2,000 characters.</td></tr>
+<tr><td><code>columns</code></td><td>required</td><td>1 to 128 <code>Column</code>s with unique names.</td></tr>
+<tr><td><code>provider</code></td><td>required</td><td>A callable, plain or <code>async</code>. See <a href="#write-the-provider">Write the provider</a>.</td></tr>
+<tr><td><code>metrics</code></td><td><code>()</code></td><td>Up to 32 <code>Metric</code>s the provider computes.</td></tr>
+<tr><td><code>panels</code></td><td><code>()</code></td><td>Up to 32 <code>DefaultPanel</code>s a fresh dashboard opens with.</td></tr>
+<tr><td><code>default_limit</code>, <code>max_limit</code></td><td>10,000 and 100,000</td><td>The rows of one read when the caller names no limit, and the most it may ask for. <code>1 ≤ default_limit ≤ max_limit ≤ 100,000</code>.</td></tr>
+<tr><td><code>deadline_seconds</code></td><td><code>10.0</code></td><td>How long one read may take. At most 30.</td></tr>
+<tr><td><code>version</code></td><td><code>1</code></td><td>A positive integer for your own schema changes. It is returned with every read.</td></tr>
+</tbody></table></div>
+
+<h3>Column</h3>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Rules</th></tr></thead>
+<tbody>
+<tr><td><code>name</code></td><td>Letters, digits and underscores, at most 64 characters, not starting with a digit.</td></tr>
+<tr><td><code>type</code></td><td><code>string</code>, <code>integer</code>, <code>float</code>, <code>boolean</code> or <code>datetime</code>.</td></tr>
+<tr><td><code>title</code>, <code>description</code></td><td>Optional. The title defaults to the name.</td></tr>
+<tr><td><code>role</code></td><td>Optional, what the column means: <code>time</code> (must be a <code>datetime</code>), <code>value</code>, <code>category</code> or <code>identifier</code>. The pair <code>conversation_tenant</code> and <code>conversation_id</code>, both strings and declared together, lets a row link to its conversation in the console.</td></tr>
+<tr><td><code>filters</code></td><td>The server-side filters your provider accepts on this column: <code>eq</code>, <code>in</code>, and <code>gte</code> and <code>lt</code> on <code>integer</code>, <code>float</code> and <code>datetime</code> columns. A filter you did not declare is refused before the provider runs. Finer slicing happens in the browser over the returned rows.</td></tr>
+</tbody></table></div>
+
+<h3>Metric, DefaultPanel and TimeBucket</h3>
+<div class="table"><table>
+<thead><tr><th>Type</th><th>Fields</th><th>Rules</th></tr></thead>
+<tbody>
+<tr><td><code>Metric</code></td><td><code>id</code>, <code>title</code>, <code>format</code>, <code>description</code></td><td>A total the provider computes and returns in <code>DatasetResult.metrics</code>. <code>format</code> is <code>number</code> (default), <code>currency_usd</code>, <code>percent</code> (a fraction, shown times 100) or <code>duration_ms</code>.</td></tr>
+<tr><td><code>DefaultPanel</code></td><td><code>id</code>, <code>title</code>, <code>plugin</code>, <code>columns</code>, <code>group_by</code>, <code>split_by</code>, <code>aggregates</code>, <code>sort</code>, <code>filter</code>, <code>time_bucket</code>, <code>width</code>, <code>height</code></td><td><code>plugin</code> is <code>Datagrid</code> (default), <code>Y Bar</code>, <code>X Bar</code>, <code>Y Line</code>, <code>Y Area</code>, <code>Y Scatter</code>, <code>X/Y Scatter</code>, <code>Treemap</code> or <code>Sunburst</code>. <code>aggregates</code> maps a column to <code>sum</code>, <code>count</code>, <code>avg</code>, <code>min</code>, <code>max</code>, <code>last</code> or <code>distinct count</code>. <code>sort</code> entries are <code>(column, "asc" | "desc")</code>. <code>filter</code> entries are <code>(column, operator, value)</code> with <code>==</code>, <code>!=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>contains</code>, <code>is null</code> or <code>is not null</code>. <code>width</code> is 1 to 12 (default 6) and <code>height</code> 3 to 24 (default 5). Every column a panel names must be declared.</td></tr>
+<tr><td><code>TimeBucket</code></td><td><code>column</code>, <code>unit</code>, <code>name</code></td><td>Groups a <code>datetime</code> column by <code>m</code>, <code>h</code>, <code>D</code> (default), <code>W</code>, <code>M</code> or <code>Y</code>. The panel refers to the result as <code>name</code> (default <code>bucket</code>), which must not be an existing column.</td></tr>
+</tbody></table></div>
+
+<h2 id="write-the-provider">Write the provider</h2>
+<p>A provider takes <code>(query, context)</code> and returns a <code>DatasetResult</code>. A plain function runs in a worker thread. An <code>async def</code> is awaited.</p>
+<div class="table"><table>
+<thead><tr><th>You receive</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><code>query.limit</code></td><td>The most rows to return, already checked against <code>max_limit</code>.</td></tr>
+<tr><td><code>query.filters</code></td><td>The filters asked for, each with <code>column</code>, <code>op</code> and <code>value</code>, already checked against the columns' declarations and converted to the column's type.</td></tr>
+<tr><td><code>query.matches(row)</code></td><td>Applies every filter to one row, for a provider that filters in memory. A missing or <code>None</code> value never matches.</td></tr>
+<tr><td><code>context.operator</code></td><td>The console account that asked, as the launcher authenticated it, or <code>None</code>.</td></tr>
+<tr><td><code>context.db</code></td><td>The project's database, for a provider over data the project already stores.</td></tr>
+<tr><td><code>context.cancelled()</code></td><td>True once the caller has gone or the deadline has passed. Check it between chunks of work.</td></tr>
+<tr><td><code>context.stop_reason()</code></td><td><code>"cancelled"</code>, <code>"deadline"</code> or <code>None</code>.</td></tr>
+</tbody></table></div>
+<p>The context carries no tenant and no end user. A dataset read is an operator's read across the whole application, so narrow it yourself if your data needs that.</p>
+<div class="table"><table>
+<thead><tr><th>You return</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>rows</code></td><td>required</td><td>A sequence of mappings keyed by column name. A key you did not declare is an error. A declared column you leave out is <code>None</code>.</td></tr>
+<tr><td><code>truncated</code></td><td><code>False</code></td><td>More rows matched than you returned.</td></tr>
+<tr><td><code>complete</code></td><td><code>True</code></td><td><code>False</code> when you stopped before seeing every row. Your metrics then describe only what you saw.</td></tr>
+<tr><td><code>total_rows</code></td><td><code>None</code></td><td>How many rows matched, when you know.</td></tr>
+<tr><td><code>stop_reason</code></td><td><code>None</code></td><td>Why you stopped early. Pass <code>context.stop_reason()</code>.</td></tr>
+<tr><td><code>metrics</code></td><td><code>{}</code></td><td>A finite number or <code>None</code> for each declared metric id.</td></tr>
+</tbody></table></div>
+<p>Every answer is checked against the declaration. Each value must have its column's type, a <code>datetime</code> may be a <code>datetime</code>, a <code>date</code> or an ISO string and is read as UTC when it has no zone, and a string is at most 1,024 characters. If you return more rows than the limit, the answer is cut to the limit and marked truncated. A plain function cannot be interrupted, only told: a provider that never checks <code>context.cancelled()</code> keeps running after the caller has gone.</p>
+
+<h2>Provide datasets from an extension</h2>
+<p>An extension that keeps data worth charting declares a function in its own package. The function takes no arguments and returns a list of <code>Dataset</code>s. The entry-point name is the extension's id:</p>
+<pre data-lang="toml" data-file="pyproject.toml"><code>[project.entry-points."rb2.analytics.datasets"]
+experiments = "rb2.experiments.analytics:datasets"</code></pre>
+<ul>
+<li>Every id starts with that name: <code>experiments.assignments</code>, not <code>assignments</code>.</li>
+<li>The datasets are discovered when the app is built and added after the application's own. <code>analytics(providers=False)</code> leaves them out.</li>
+<li>A dataset is listed and readable only while its extension is installed and switched on. This is checked on every request, so switching a feature flag needs no restart.</li>
+<li>A package whose function fails to load, or declares an invalid dataset, is logged and left out. If one of its ids is also declared by the application, the package's whole set is left out.</li>
+<li>Being listed does not mean the data behind it is ready. A provided dataset can still fail when read.</li>
+</ul>
+
+<h2>Access control</h2>
+<p>The dataset routes on your server answer only calls the launcher signed. The console reaches them through the launcher, which checks the operator's permission first:</p>
+<div class="table"><table>
+<thead><tr><th>Permission</th><th>Allows</th></tr></thead>
+<tbody>
+<tr><td><code>admin:analytics:read</code></td><td>List the datasets and read their rows, with the built-in tables and saved layouts.</td></tr>
+<tr><td><code>admin:analytics:query</code></td><td>The <em>Ask analytics</em> box, which spends the project's model budget.</td></tr>
+<tr><td><code>admin:analytics:layouts:write</code></td><td>Save and delete dashboard layouts.</td></tr>
+</tbody></table></div>
+<p>To add a stricter rule of your own, raise <code>DatasetAccessDenied</code> in the provider. It can narrow access and never widen it:</p>
+<pre data-lang="python"><code>from rb2.analytics import DatasetAccessDenied
+
+
+def tickets(query, context):
+    if context.operator not in SUPPORT_LEADS:
+        raise DatasetAccessDenied("ticket data is limited to support leads")
+    ...</code></pre>
+<p>The app's public configuration says only that datasets exist. Their ids, columns and panels are answered to the launcher alone.</p>
+
+<h2>Outcomes and error codes</h2>
+<p>A failed read is never shown as an empty table. Each outcome has its own answer:</p>
+<div class="table"><table>
+<thead><tr><th>Outcome</th><th>Status</th><th><code>error</code></th><th>On the Analytics page</th></tr></thead>
+<tbody>
+<tr><td>Rows, or none</td><td>200</td><td>&nbsp;</td><td>The panels, and a status line with the row count and metrics. <b>TRUNCATED</b> and <b>INCOMPLETE</b> are flagged there.</td></tr>
+<tr><td>No such dataset, or its extension is switched off</td><td>404</td><td><code>unknown_dataset</code></td><td><em>unknown dataset</em> beside the dataset's title.</td></tr>
+<tr><td>A limit or filter the declaration does not allow</td><td>422</td><td><code>invalid_query</code></td><td>The reason, such as the filter the column does not accept.</td></tr>
+<tr><td>The provider raised <code>DatasetAccessDenied</code></td><td>403</td><td><code>access_denied</code></td><td><em>access refused</em>, with your message.</td></tr>
+<tr><td>The provider raised anything else</td><td>502</td><td><code>provider_failed</code></td><td><em>provider failed</em>. The cause is in the server log, not in the answer.</td></tr>
+<tr><td>The provider answered outside its declaration</td><td>502</td><td><code>provider_contract</code></td><td><em>provider failed</em>, naming the row and column.</td></tr>
+<tr><td>The provider ran past its deadline</td><td>504</td><td><code>provider_timeout</code></td><td><em>provider timed out</em>.</td></tr>
+</tbody></table></div>
+<p>The launcher itself refuses a dataset id of the wrong shape or a query that is not a JSON object with 422, and a query body over 16 KiB with 413.</p>
+
+<h2>Limits</h2>
+<div class="table"><table>
+<thead><tr><th>Limit</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Datasets per application, and per providing extension</td><td>32</td></tr>
+<tr><td>Rows in one read</td><td><code>default_limit</code> when unnamed, at most <code>max_limit</code>, never above 100,000</td></tr>
+<tr><td>Time for one read</td><td><code>deadline_seconds</code>, at most 30, plus 2 seconds before the read is abandoned</td></tr>
+<tr><td>Filters in one read</td><td>16, and 100 values in one <code>in</code> filter</td></tr>
+<tr><td>Columns, metrics, default panels per dataset</td><td>128, 32, 32</td></tr>
+</tbody></table></div>
+<p>A read is one snapshot: there is no paging and no streaming. Datasets are answered by a running instance, so a stopped project shows none.</p>
+
+<h2>What is already there</h2>
+<p>With <code>native=True</code>, the default, the page also has six built-in tables read from the conversation record:</p>
+<div class="table"><table>
+<thead><tr><th>Table</th><th>One row per</th></tr></thead>
+<tbody>
+<tr><td><code>conversations</code></td><td>Conversation, with turns, tokens, spend and each annotation dimension's primary label as <code>ann_&lt;name&gt;</code>.</td></tr>
+<tr><td><code>turns</code></td><td>Turn, with messages, duration, reported and billed tokens, and cost.</td></tr>
+<tr><td><code>annotations</code></td><td>Label a conversation holds: conversation, dimension, label and role.</td></tr>
+<tr><td><code>subagents</code></td><td>Sub-agent that was active in a turn.</td></tr>
+<tr><td><code>subagent_runs</code></td><td>Sub-agent run, with its outcome and duration.</td></tr>
+<tr><td><code>spend</code></td><td>Turn and purpose: model calls split by what each was for.</td></tr>
+</tbody></table></div>
+<p>Two shipped extensions provide datasets: <code>evaluations.scores</code> from <a href="ext-evaluations.html">evaluations</a>, and <code>experiments.assignments</code>, <code>experiments.conversations</code> and <code>experiments.scores</code> from <a href="ext-experiments.html">experiments</a>.</p>
+<p><code>analytics(datasets=[...], native=False)</code> drops the six tables and the console overview's totals, for an application whose analytics are only its own data.</p>
+
+<h2>Read the numbers honestly</h2>
+<ul>
+<li><b>Compute totals in the provider.</b> A total worked out in the browser from a truncated table describes a sample as if it were everything. A metric is for the whole matching population, and the status line prints it beside the row count.</li>
+<li><b>Say when you stopped.</b> Return <code>complete=False</code> with a <code>stop_reason</code> when a read ends early. The page then states that the totals cover only what was read.</li>
+<li><b>A truncated table is a sample.</b> When more rows match than the limit, the page says so, with <code>total_rows</code> when you gave it. Sort before you cut, so the rows kept are the ones that matter, such as the newest.</li>
+<li><b>Unknown is not zero.</b> Return <code>None</code> for a metric you cannot compute, such as a rate over no rows. The page shows it as unknown.</li>
+<li><b>Sum only what adds up.</b> On the built-in <code>annotations</code> table a conversation has a row for each label, so its <code>conv_turns</code> repeats: filter and group by it, never sum it. Spend is kept off that table for the same reason and lives on <code>conversations</code>, <code>turns</code> and <code>spend</code>.</li>
+<li><b>An unpriced call is not free.</b> On the built-in tables <code>cost_usd</code> is empty when nothing could be priced, and <code>unpriced_calls</code> sits beside it.</li>
+<li><b>History is not kept per turn.</b> A conversation keeps the latest labels of each dimension and the set it ever held. Rows with the role <code>seen_only</code> carry an approximate time, marked <code>time_exact = 0</code>.</li>
+<li><b>The data is the provider's.</b> The console draws what your function returns and cannot tell stale or partial source data from correct data.</li>
+</ul>
+
+<h2>The worked example</h2>
+<p><a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/analytics_datasets"><code>examples/analytics_datasets</code></a> holds two small applications. <code>support_desk.py</code> keeps the built-in tables, uses an <code>async</code> provider and links rows to conversations. <code>shop_orders.py</code> serves only its dataset, with a plain provider and an access rule. Run one behind the launcher, as in <a href="operate.html">Run a project</a>, and open <code>/admin/analytics</code>.</p>
+
+<div class="next">
+  <a href="annotation-dimensions.html"><small>Previous</small>Annotation dimensions</a>
+  <a class="fwd" href="channels.html"><small>Next</small>Channels →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

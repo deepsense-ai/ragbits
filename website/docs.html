@@ -31,9 +31,9 @@
 <div class="table"><table>
 <thead><tr><th>Layer</th><th>What it is</th><th>You touch it when</th></tr></thead>
 <tbody>
-<tr><td><b>Serving core</b><br><code>ragbits</code></td><td><code>rb2.create_app()</code>: agent registration behind the adapter seam, the conversation record in an embedded redb file, the AG-UI endpoint and the HTTP API.</td><td>Always. Your <code>server.py</code> builds one <code>RagbitsApp</code>.</td></tr>
+<tr><td><b>Serving core</b><br><code>ragbits</code></td><td><code>rb2.create_app()</code>: agent registration behind the adapter seam, the <a href="conversation-record.html">conversation record</a>, kept in an embedded redb file unless the deployment <a href="operate-configure.html#storage">chooses SQLite or PostgreSQL</a>, the AG-UI endpoint and the HTTP API.</td><td>Always. Your <code>server.py</code> builds one <code>RagbitsApp</code>.</td></tr>
 <tr><td><b>Web channel</b><br><code>@ragbits/chat</code></td><td>The chat UI: a React <code>ChatWidget</code> that folds the AG-UI stream into the transcript. Ships as a full-page app, an embeddable widget and a popup.</td><td>You brand it from Python, embed it in a product, or ship an extension's UI into it.</td></tr>
-<tr><td><b>Launcher</b><br><code>ragbits</code> CLI</td><td>A Rust binary that runs one project per deployment, supervises its server processes, proxies them and serves the operator console at <code>/admin/</code>.</td><td>You run <code>ragbits init</code>, <code>ragbits up</code>, or open the console to run evaluations and manage users.</td></tr>
+<tr><td><b>Launcher</b><br><code>ragbits</code> CLI</td><td>A Rust binary that runs one project per deployment, supervises its server processes, proxies them and serves the operator console at <code>/admin/</code>.</td><td>You run <code>ragbits init</code>, <code>ragbits up</code>, or open the console to run evaluations and manage users. See <a href="operate.html">Run a project</a>.</td></tr>
 </tbody></table></div>
 
 <h2>A turn, end to end</h2>
@@ -43,7 +43,7 @@
 <li>Extensions on the agent's <b>roster</b> run their <code>before_turn</code> hooks, then hand the model a per-turn <b>capability</b>: tools and context blocks.</li>
 <li>Your agent function runs and yields its SDK's native events. The <b>adapter</b> for that SDK translates them into AG-UI events and streams them to the channel.</li>
 <li>The turn commits as one transaction: the event log, the agent's new memory, usage, and anything extensions write in <code>in_commit</code>.</li>
-<li>After commit, extensions run <code>after_commit</code>: labels, follow-up suggestions, an epilogue card.</li>
+<li>After commit, extensions run <code>after_commit</code> and the app's epilogue producers add what belongs under the reply, such as a labels card. Follow-up suggestions come from after-reply producers, which start when the run ends.</li>
 </ol>
 
 <h2>Two histories</h2>
@@ -53,11 +53,12 @@
   <div class="card"><span class="id">agent_history</span><p>What the model remembers: the SDK's own memory (a Pydantic AI <code>ModelMessage</code> list, an OpenAI input-item list). Opaque to everything but the adapter.</p></div>
 </div>
 
-<h2>Five ways to integrate</h2>
-<p>Everything that plugs into ragbits v2 is one of five kinds. Pick the kind before writing code:</p>
+<h2>Six ways to integrate</h2>
+<p>Everything that plugs into ragbits v2 is one of six kinds. Pick the kind before writing code:</p>
 <ol>
 <li>It turns an agent framework's events into AG-UI and keeps that framework's memory: an <b>adapter</b>.</li>
 <li>It carries a conversation over a transport such as the browser, Slack or email: a <b>channel</b>.</li>
+<li>It changes only how the chat and the console look: a <b>theme</b>.</li>
 <li>It only fills a slot another extension defines, such as a sign-in provider, a feedback sink or a vector backend: a <b>provider</b>.</li>
 <li>It is specific to one deployment and would not be reused: an <b>app hook</b>, written in your main file.</li>
 <li>Otherwise: an <b>extension</b>.</li>
@@ -65,11 +66,12 @@
 <div class="table"><table>
 <thead><tr><th>Kind</th><th>Contract</th><th>Found by</th><th>Builds on</th></tr></thead>
 <tbody>
-<tr><td>Adapter</td><td><code>AgentAdapter</code></td><td>entry point <code>rb2.adapters</code>, keyed by framework</td><td><code>rb2.adapter</code></td></tr>
-<tr><td>Extension</td><td><code>Extension</code></td><td>entry point <code>rb2.extensions</code></td><td><code>rb2.ext</code></td></tr>
-<tr><td>Channel</td><td><code>Extension(channel=...)</code></td><td>entry point <code>rb2.channels</code></td><td><code>rb2.ext.channel</code></td></tr>
+<tr><td><a href="write-an-adapter.html">Adapter</a></td><td><code>AgentAdapter</code></td><td>entry point <code>rb2.adapters</code>, keyed by framework</td><td><code>rb2.adapter</code></td></tr>
+<tr><td><a href="tutorial-build-extension.html">Extension</a></td><td><code>Extension</code></td><td>entry point <code>rb2.extensions</code></td><td><code>rb2.ext</code></td></tr>
+<tr><td><a href="channels.html">Channel</a></td><td><code>Extension(channel=...)</code></td><td>entry point <code>rb2.channels</code></td><td><code>rb2.ext.channel</code></td></tr>
+<tr><td><a href="themes.html">Theme</a></td><td><code>Extension(theme=Theme(...))</code></td><td>entry point <code>rb2.themes</code></td><td><code>rb2.ext.theme</code></td></tr>
 <tr><td>Provider</td><td>the host extension's</td><td><code>ragbits.&lt;extension&gt;.&lt;kind&gt;</code>, or a factory keyword</td><td>the host's package</td></tr>
-<tr><td>App hook</td><td><code>RagbitsApp</code> methods</td><td>written in the main file</td><td><code>ragbits</code></td></tr>
+<tr><td><a href="app-hooks.html">App hook</a></td><td><code>RagbitsApp</code> methods</td><td>written in the main file</td><td><code>ragbits</code></td></tr>
 </tbody></table></div>
 
 <h2>Vocabulary</h2>

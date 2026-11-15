@@ -146,9 +146,13 @@ fastapi_app = app.fastapi(adapters={"pi": adapter})
 
 ## Tools, files and context
 
-- Tools that extensions give the model (connections, skills, memory) arrive through the turn's
-  capability. Pydantic AI and Claude pick them up through the adapter; with OpenAI Agents call
-  `rb2.adapters.openai.build_tools()`.
+- What extensions give the model (connection tools, the skills menu, remembered facts) arrives
+  through the turn's capability: tools plus context blocks. The Claude and Pi adapters attach both
+  themselves. With Pydantic AI, OpenAI Agents and Ragbits the agent function passes them in with
+  its adapter package's `build_tools()` and `build_context()`, e.g.
+  `agent.run_stream_events(..., toolsets=build_tools() or None, instructions=build_context() or None)`.
+  Without `build_context()` a tool such as `skills__read_skill` is offered but its menu is not, and
+  memory's entries never reach the model.
 - `rb2.emit_artifact(name, data, mime_type)` from inside a tool hands a file to the user; outside
   a served turn it logs and does nothing.
 - `rb2.current_context()` gives a tool the turn's identity; `rb2.current_capabilities()` the

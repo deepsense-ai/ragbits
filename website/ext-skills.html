@@ -52,12 +52,18 @@ from rb2.skills import skills
 HERE = Path(__file__).resolve().parent
 
 app.configure([skills(HERE / "skills")])</code></pre>
-<p>The model opens a skill through a tool, so the agent function must attach the tools extensions offer for the turn. With Pydantic AI that is <code>build_tools()</code>:</p>
-<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import build_tools
+<p>The model opens a skill through a tool, and it learns which skills exist from a menu the extension adds to the prompt. The agent function must attach both. With Pydantic AI that is <code>build_tools()</code> and <code>build_context()</code>:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import build_context, build_tools
 
-async with agent.run_stream_events(user_input, message_history=agent_history, toolsets=build_tools() or None) as events:
+async with agent.run_stream_events(
+    user_input,
+    message_history=agent_history,
+    toolsets=build_tools() or None,
+    instructions=build_context("system") or None,   # the skills menu
+) as events:
     async for event in events:
         yield event</code></pre>
+<p>Without the <code>instructions</code> line the read tool is offered and the menu is not, so the model never opens a skill. The Claude and Pi adapters attach both themselves. See <a href="agents.html#tools-that-work-on-every-sdk">Tools that work on every SDK</a>.</p>
 
 <h2 id="what-people-see">What people see</h2>
 <figure class="shot pair"><a href="assets/tour/skills-refund.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/skills-refund.webp" width="1600" height="950" loading="lazy" alt="A refund request: the agent calls skills__read_skill, then answers with the refund timeline."></a><a href="assets/tour/skills-panel.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/skills-panel.webp" width="1600" height="950" loading="lazy" alt="The Skills panel: personal skills (none yet, with New skill, Import zip and Import folder) and the shipped /refund_policy skill."></a><figcaption>The model reads <code>refund_policy</code> before answering. Workspace → <i>Skills</i> lists a person's own skills and the shipped ones.</figcaption></figure>

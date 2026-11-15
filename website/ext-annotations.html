@@ -71,6 +71,7 @@ app.configure(
 <pre data-lang="python" data-file="server.py"><code>from rb2 import annotations_card
 
 app.set_epilogue(annotations_card, classify_inline=True)</code></pre>
+<p>The card is sent on the live response only. It is not part of the event log, so it does not come back when the conversation is reloaded. The labels themselves are stored with the conversation.</p>
 <p>To let a label shape the answer, declare the dimension with <code>phase="before"</code>. It is then classified before the agent runs, and the agent function can read the result:</p>
 <pre data-lang="python" data-file="server.py"><code>from rb2.annotations.serve import before_labels
 
@@ -118,6 +119,8 @@ labels = before_labels()   # {"sensitive": ["sensitive"]} or {"sensitive": ["oth
 
 <h2 id="related">Related</h2>
 <ul>
+<li><a href="annotation-dimensions.html">Annotation dimensions</a>: the operator's guide to defining dimensions in the console.</li>
+<li><a href="app-hooks.html">App hooks</a>: the epilogue the labels card is registered with.</li>
 <li><a href="ext-analytics.html">analytics</a>: counts conversations and spend per label.</li>
 <li><a href="ext-evaluations.html">evaluations</a>: selects recorded conversations by label and scores them.</li>
 <li><a href="ext-simulations.html">simulations</a>: rehearses scenarios against a test target before customers see a change.</li>

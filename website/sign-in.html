@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sign-in providers · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Operate</div>
+  <h1>Sign-in providers</h1>
+  <p class="lede">Choose how people sign in to the chat and the console: the built-in password form, Microsoft 365, or any OpenID Connect issuer. Then let one person use several of them for the same account.</p>
+</header>
+
+<h2>Who signs people in</h2>
+<p>The launcher, the process that runs your app and serves the console, owns browser sign-in. A person signs in once for the chat and the console alike. The launcher keeps the session and forwards each request to the app with a signed statement of who is asking. The app serves no login, callback or logout route of its own.</p>
+<p>That splits the configuration in two:</p>
+<div class="table"><table>
+<thead><tr><th>Where</th><th>What it decides</th></tr></thead>
+<tbody>
+<tr><td><code>ragbits.toml</code>, under <code>[server.console_auth]</code></td><td>Which providers the sign-in screen offers, each provider's client and issuer, which address domains are let in, and how long a session lasts. The launcher runs the redirect and verifies the result.</td></tr>
+<tr><td>The app's <code>auth(...)</code>, in <code>app.configure([...])</code></td><td>Which of those providers the app admits, the tenant each person lands in, the roles a sign-in derives, and the console role a new account starts with. It needs no client id, secret or redirect URI.</td></tr>
+</tbody></table></div>
+<p>After it has verified a sign-in, the launcher asks the app whether it admits that person. An app that lists no providers accepts whoever the launcher verified. A stated <code>providers</code> list is closed: a sign-in through a provider that is not on it is refused. The <a href="ext-auth.html">auth extension</a> page covers <code>auth(...)</code> itself, and Google, GitHub and Slack.</p>
+<p>The first time a verified person signs in through a provider, the launcher creates an account for them with no console role. They can use the chat; the console opens nothing for them until an operator assigns a role. See <a href="operate-access.html">Operator access</a>.</p>
+<div class="note warn"><span class="glyph">!</span><p>An issuer that lets anyone register lets anyone sign in. Restrict it with <code>allowed_domains</code> under <code>[server.console_auth]</code>, which admits only addresses in the listed domains whatever the provider, or with the app's own provider list.</p></div>
+
+<h3>The console role a sign-in sets</h3>
+<p><code>auth(console_role=...)</code> takes a function from the signed-in user to a console role. The launcher applies its answer only while nobody has decided that account's role. The first answer is recorded and later ones are ignored, so a role an operator sets in the console survives every sign-in. <code>None</code> is no opinion yet; <code>""</code> is a decision for no role. On a deployment with no account at all, an answer naming a role that can administer users and roles creates the first owner, in place of the setup link. A role name the console does not have refuses the sign-in.</p>
+
+<h2 id="password">Password sign-in</h2>
+<p>The password form is on by default and needs no provider entry. Its accounts are the launcher's own.</p>
+<ul>
+<li><b>The first owner.</b> While no account exists, <code>ragbits up</code> logs a setup link that expires in 30 minutes. Opening it lets you create the owner with an email address and a password, or by signing in with a provider you configured. <a href="operate-access.html">Operator access</a> walks through it.</li>
+<li><b>Everyone else.</b> An operator adds people and resets passwords on the console's <b>Access → Users</b> page. A person whose password an operator reset must change it at their next sign-in. A password is at least 12 characters.</li>
+<li><b>Session length.</b> <code>session_ttl_hours</code> under <code>[server.console_auth]</code> applies to every sign-in, password or provider: 24 hours by default, at most 90 days.</li>
+</ul>
+<div class="note warn"><span class="glyph">!</span><p>An app that declares a login hook, which is any of <code>providers</code>, <code>console_role</code> or <code>on_login</code> on <code>auth(...)</code>, admits verified addresses only. A password proves no address, so that app refuses password sign-ins. Give such a deployment an identity provider.</p></div>
+
+<h2 id="openid-connect">A generic OpenID Connect issuer</h2>
+<p>Any issuer that publishes an OpenID Connect discovery document can be a provider: a Keycloak realm or a Cognito user pool, for example. Declare it for the launcher:</p>
+<pre data-lang="toml" data-file="ragbits.toml"><code>[server.console_auth]
+allowed_domains = ["acme.example"]      # optional
+
+[[server.console_auth.providers]]
+name = "company"
+display_name = "Acme SSO"
+issuer = "https://identity.acme.example"
+client_id = "${OIDC_CLIENT_ID}"
+client_secret = "${OIDC_CLIENT_SECRET}"</code></pre>
+<p>Register one redirect URI at the issuer: <code>/api/auth/callback/company</code> on the launcher's public address (<code>server.public_url</code>). <code>issuer</code>, <code>client_id</code> and <code>client_secret</code> accept <code>${NAME}</code>, read from the launcher's environment or the project's env file. With the variable unset, the provider is shown as not configured.</p>
+<div class="table"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>name</code></td><td>required</td><td>One path-safe word. It is the <code>{provider}</code> in the callback URL and the name the app's provider must carry.</td></tr>
+<tr><td><code>display_name</code></td><td>the name</td><td>What the button says.</td></tr>
+<tr><td><code>issuer</code></td><td>required</td><td>The issuer URL. Its discovery document names every other endpoint.</td></tr>
+<tr><td><code>client_id</code>, <code>client_secret</code></td><td></td><td>The client registered at the issuer. Omit the secret for a public client; PKCE is then the whole proof.</td></tr>
+<tr><td><code>scopes</code></td><td><code>openid email profile</code></td><td>The scopes requested.</td></tr>
+<tr><td><code>audience</code></td><td>the client id</td><td>What the issuer's ID tokens name as <code>aud</code>, for an issuer that mints for a named resource.</td></tr>
+<tr><td><code>clock_skew_secs</code></td><td>60</td><td>Tolerance on the token's time claims.</td></tr>
+<tr><td><code>jwks_cache_secs</code>, <code>jwks_min_refetch_secs</code></td><td>3600, 60</td><td>How long the issuer's signing keys are cached, and the least time between refetches.</td></tr>
+<tr><td><code>subject_claim</code></td><td><code>sub</code></td><td>The claim that names the person, for an issuer whose <code>sub</code> is not stable. A token without the named claim is refused.</td></tr>
+<tr><td><code>verified_email_domains</code></td><td>none</td><td>Domains whose addresses count as verified when the token does not say so itself.</td></tr>
+<tr><td><code>forward_claims</code></td><td>none</td><td>Verified claims passed on to the app's provider, beside the subject, the address and the issuer. Only the claims named here are forwarded.</td></tr>
+</tbody></table></div>
+
+<h3>What the launcher verifies</h3>
+<ul>
+<li><b>Issuer.</b> The discovery document must name the issuer you configured, every discovered endpoint must be HTTPS (plain HTTP is accepted on loopback only), and the token's <code>iss</code> must match.</li>
+<li><b>Signature.</b> The ID token is checked against the keys the issuer publishes. Only asymmetric algorithms are accepted. Identity is never read from the userinfo endpoint.</li>
+<li><b>Audience and expiry.</b> <code>aud</code> must be the client id or the configured <code>audience</code>; <code>exp</code>, <code>nbf</code> and <code>iat</code> are checked with the clock tolerance.</li>
+<li><b>State.</b> A single-use value, good for ten minutes, mirrored in a cookie so the callback must come from the browser that started the sign-in.</li>
+<li><b>Nonce and PKCE.</b> The nonce the launcher minted must come back inside the token, and every code exchange carries a PKCE verifier.</li>
+<li><b>Address.</b> The token must carry an <code>email</code> that is shaped like an address and counts as verified. A sign-in without one is refused.</li>
+</ul>
+<p>On the app side, a generic issuer needs nothing when <code>auth(...)</code> lists no providers: the person is accepted as verified. To give everyone the issuer signs in a tenant of their own, also set <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code> and <code>OIDC_NAME</code> in the app's environment, with <code>OIDC_NAME</code> equal to the launcher entry's <code>name</code> (it defaults to <code>oidc</code>).</p>
+
+<h2 id="microsoft-365">Microsoft 365 (Entra ID)</h2>
+<p>Microsoft 365 sign-in is Microsoft Entra ID, an OpenID Connect issuer with two differences the settings below account for: its <code>sub</code> differs per app registration, and it never states that an address is verified.</p>
+<ol>
+<li><b>Register the application in Entra.</b> In the tenant's app registrations, create a web application whose redirect URI is <code>https://helpdesk.acme.example/api/auth/callback/microsoft</code>, with your launcher's address. Under <em>Token configuration</em>, add the optional <code>email</code> claim to the ID token; without it every sign-in is refused. Add the optional <code>acct</code> claim too if the tenant has guest accounts.</li>
+<li><b>Define app roles</b> if you want to map access, for example <code>Analysts</code>, and assign groups to them under the enterprise application. The ID token then carries them as <code>roles</code>.</li>
+<li><b>Declare the provider for the launcher.</b> The issuer must name one tenant by its directory id. <code>common</code>, <code>organizations</code> and <code>consumers</code> name no single issuer and do not work.
+<pre data-lang="toml" data-file="ragbits.toml"><code>[[server.console_auth.providers]]
+name = "microsoft"
+display_name = "Microsoft"
+issuer = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0"
+client_id = "${ENTRA_CLIENT_ID}"
+client_secret = "${ENTRA_CLIENT_SECRET}"
+subject_claim = "oid"                         # the person's stable object id
+verified_email_domains = ["acme.example"]     # domains this tenant controls
+forward_claims = ["tid", "oid", "roles", "acct"]</code></pre></li>
+<li><b>Admit the tenant in the app.</b>
+<pre data-lang="python" data-file="extensions/auth.py"><code>from rb2.auth import GroupRoleMapping, auth, entra_id_provider
+
+extension = auth(
+    providers=[
+        entra_id_provider(
+            tenant_id="00000000-0000-0000-0000-000000000000",
+            verified_domains=["acme.example"],
+            group_roles=GroupRoleMapping({"Analysts": ["analyst"]}),
+        )
+    ]
+)</code></pre></li>
+</ol>
+<ul>
+<li><code>subject_claim = "oid"</code> can be added to a provider people already use. At each person's next sign-in their identity moves from the old <code>sub</code> to the <code>oid</code> the same token names, and the account and its data stay.</li>
+<li><code>verified_email_domains</code> is what lets a sign-in through: the launcher refuses an address nobody vouched for. A guest account, marked <code>acct = 1</code>, is never counted as verified, because its address belongs to another organisation.</li>
+</ul>
+
+<h3>entra_id_provider</h3>
+<div class="table"><table>
+<thead><tr><th>Argument</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>tenant_id</code></td><td>required</td><td>The directory (tenant) id, a GUID. A token from any other tenant is refused.</td></tr>
+<tr><td><code>name</code>, <code>display_name</code></td><td><code>"microsoft"</code>, <code>"Microsoft"</code></td><td><code>name</code> must equal the launcher entry's.</td></tr>
+<tr><td><code>group_claim</code></td><td><code>"roles"</code></td><td>Which claim is mapped: app roles, or <code>"groups"</code> for group object ids.</td></tr>
+<tr><td><code>group_roles</code></td><td><code>None</code></td><td>A <code>GroupRoleMapping</code>. Without one, a sign-in derives no roles.</td></tr>
+<tr><td><code>verified_domains</code></td><td><code>()</code></td><td>The domains the tenant controls. Pass the same list as the launcher's <code>verified_email_domains</code>.</td></tr>
+<tr><td><code>tenant_from</code></td><td>one tenant named after the provider</td><td>A function from the user to the tenant a new account is stamped with.</td></tr>
+<tr><td><code>user_factory</code></td><td>the Entra factory</td><td>Builds the user from the verified claims. Replacing it also replaces the tenant check and the group rule.</td></tr>
+<tr><td><code>session_expiry_hours</code></td><td>24</td><td>How long the app's session record lasts.</td></tr>
+</tbody></table></div>
+
+<h3 id="groups-to-roles">Map directory groups to roles</h3>
+<p><code>GroupRoleMapping({"Analysts": ["analyst"]})</code> says which app role or group grants which project role. A group with no entry grants nothing. Every role it names must be declared in <code>AUTH_ROLES</code>, or <code>auth(...)</code> refuses to build. Mapped roles sit beside the roles an operator assigned and never replace them.</p>
+<div class="table"><table>
+<thead><tr><th>Case</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td>Each sign-in</td><td>The mapped roles are recomputed from that token and replace the ones the previous sign-in derived.</td></tr>
+<tr><td>An assignment removed in Entra</td><td>Stops granting at the person's next sign-in, or when <code>max_age</code> passes since the last one, whichever comes first. <code>max_age</code> is a <code>timedelta</code>, 24 hours by default. Disable the account to stop it at once.</td></tr>
+<tr><td>The token cannot state the groups</td><td>With <code>on_unknown="clear"</code> (the default) the person signs in with no mapped roles. With <code>on_unknown="refuse"</code> the sign-in is refused. Previous roles are never kept.</td></tr>
+<tr><td>An operator sets the person's access in the console</td><td>That record, kept by the <a href="ext-permissions.html">permissions</a> extension, replaces every role, mapped or not, and no sign-in overwrites it.</td></tr>
+</tbody></table></div>
+<p>App roles are the better claim to map. Entra replaces the <code>groups</code> claim with a pointer once someone belongs to too many groups, which counts as "cannot state the groups". To map groups anyway, pass <code>group_claim="groups"</code>, key the mapping by group object id, and forward <code>groups</code> and <code>_claim_names</code> from the launcher.</p>
+
+<h2 id="tenants">How a person's tenant is derived</h2>
+<p>A tenant is the boundary data is kept within. The provider a person first signs in through decides theirs, and it is stamped on the account when the account is created. A request's tenant always comes from the authenticated account, never from the request itself.</p>
+<div class="table"><table>
+<thead><tr><th>Signed in through</th><th>Tenant</th></tr></thead>
+<tbody>
+<tr><td>No provider listed in the app</td><td>The app's default tenant: <code>RAGBITS_TENANT_ID</code>, or <code>demo-tenant</code> when unset.</td></tr>
+<tr><td>Microsoft 365, or a generic issuer configured with <code>OIDC_*</code></td><td>One tenant for everyone the issuer signs in, named after the provider.</td></tr>
+<tr><td>Google</td><td>The verified Workspace domain. A personal account is a tenant of one.</td></tr>
+<tr><td>GitHub</td><td><code>github:&lt;org&gt;</code> when the launcher's entry names an <code>organization</code>, else a tenant of one.</td></tr>
+<tr><td>Slack</td><td><code>slack:&lt;team id&gt;</code>.</td></tr>
+<tr><td>Developer sign-in</td><td>The address's domain.</td></tr>
+</tbody></table></div>
+<p>Pass <code>tenant_from=</code> to a provider to decide otherwise.</p>
+
+<h2 id="identity-linking">One account, several providers</h2>
+<p>An account is reached by its linked identity, the pair of provider and subject. An address never joins two identities. When someone who already has an account signs in through a second provider under the same address, the sign-in is refused and nothing changes. Linking is a deliberate act, by the person or by an operator.</p>
+<h3>The person links it</h3>
+<ol>
+<li>Signed in the way they already can, the person opens <em>Sign-in methods</em> from the account row in the chat. The entry appears when the deployment offers more than one way to sign in and at least one is an identity provider.</li>
+<li>On the <em>Your sign-in methods</em> page they choose <em>Link</em> for a provider and verify themselves there.</li>
+<li>They return to the same account, which now accepts both.</li>
+</ol>
+<p>The launcher refuses the link when the session that started it changed or ended, when the address is not verified, or when the identity already belongs to another account. An identity is never moved. The developer sign-in cannot be linked.</p>
+<h3>An operator links it</h3>
+<p>On <b>Access → Users</b>, expand the person's row. Two panels manage the two halves of the account:</p>
+<div class="table"><table>
+<thead><tr><th>Panel</th><th>Controls</th><th>Permission to edit</th></tr></thead>
+<tbody>
+<tr><td><em>Console sign-in identities</em></td><td><em>Link identity</em> by exact provider name and subject. <em>Unlink</em> ends every launcher session for the account, and is refused when it would remove the last way to sign in.</td><td><code>admin:console:users:manage</code></td></tr>
+<tr><td><em>Project sign-in identities</em></td><td><em>Link identity</em> by provider and subject. <em>Grant one-time link</em> names a provider and a verified address: the next verified sign-in through that provider with that address joins the account, once, before the grant expires. <em>Withdraw grant</em> cancels it. <em>Unlink</em> ends the sessions that identity opened.</td><td><code>admin:auth:users:manage</code></td></tr>
+</tbody></table></div>
+<p>Link by subject when you know the person's id at the provider, such as an Entra object id. Use the grant when you know only their address. An account an operator created before anyone signed in to it is claimed by the first verified sign-in with its address, with no link needed.</p>
+
+<h2 id="developer-sign-in">What the developer sign-in changes</h2>
+<p>The developer sign-in, set up on the <a href="ext-auth.html">auth extension</a> page, signs you in as a person you describe. It also writes to the account it resolves to:</p>
+<ul>
+<li>The roles you pick replace the account's project roles, and the scopes you pick replace its direct grants.</li>
+<li>A scope the project does not know refuses the sign-in. So do picked scopes on a project with no extension that records grants per user.</li>
+<li>The person has no tokens from a real provider, so tools that act with their Google or Slack credential do not work.</li>
+</ul>
+
+<h2 id="api-access">API access without a browser</h2>
+<p>A program does not sign in. It sends a bearer credential that the auth extension resolves to an account on every request. A <b>service-account key</b> (<code>ragbits_sk_…</code>) is minted by an operator for a service account, an account that is not a person; it has no expiry and is revoked by deleting it. An <b>OAuth access token</b> is issued to a client a signed-in person approved, when the app is configured with <code>auth(authorization_server=True)</code>; it lasts an hour and is renewed with a refresh token. Either way, the account's current roles and scopes decide what the caller reaches, and disabling the account stops it. <a href="channel-mcp.html">MCP channel</a> shows both in use, and <a href="operate-access.html">Operator access</a> covers signing the <code>ragbits</code> CLI in to a remote launcher.</p>
+
+<div class="next">
+  <a href="operate-access.html"><small>Previous</small>Operator access</a>
+  <a class="fwd" href="retention.html"><small>Next</small>Retention and erasure →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

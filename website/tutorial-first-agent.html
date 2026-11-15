@@ -21,7 +21,7 @@
 <header>
   <div class="eyebrow">Tutorial</div>
   <h1>Your first agent</h1>
-  <p class="lede">Scaffold a project, give the agent a model and a tool, brand its chat, add a feature package and talk to it in the browser. About fifteen minutes.</p>
+  <p class="lede">Scaffold a project, give the agent a model and a tool, change a value while it runs, brand its chat and add a feature package. About fifteen minutes.</p>
   <div class="meta"><span>Needs: the <code>ragbits</code> CLI (<code>curl -LsSf &lt;site&gt;/install.sh | sh</code>, which also installs <code>uv</code>) and a model API key (optional)</span></div>
 </header>
 
@@ -37,18 +37,25 @@ cd helpdesk</code></pre>
 <tbody>
 <tr><td><code>server.py</code></td><td>A runnable <code>rb2.create_app()</code> server with the web channel added.</td></tr>
 <tr><td><code>agent.py</code></td><td>The agent itself, plain SDK code with no serving concerns.</td></tr>
+<tr><td><code>config.py</code></td><td>Every value the project reads, in one <code>rb2.AppConfig</code> class, each with its default: the model, the welcome copy, the limits.</td></tr>
+<tr><td><code>extensions/</code></td><td>One file per configured extension. <code>server.py</code> loads every module in it.</td></tr>
 <tr><td><code>pyproject.toml</code></td><td>Depends on <code>ragbits</code> and your framework's adapter distribution.</td></tr>
-<tr><td><code>.env.example</code></td><td>Names the one setting the agent reads its model from.</td></tr>
+<tr><td><code>.env.example</code></td><td>The overrides and secrets for one machine. Defaults are in <code>config.py</code>, not here.</td></tr>
 <tr><td><code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.claude/skills/</code>, <code>.agents/skills/</code>, <code>.pi/skills/</code></td><td>Guidance and every skill, for Claude Code, Codex and pi. See <a href="skills.html">Agent skills</a>.</td></tr>
 </tbody></table></div>
+<p>The wizard also offers five extensions to configure: feedback, search, shares, bugreports and onboarding. Scripted, name them with <code>--extensions feedback,search</code>. Each one chosen becomes a dependency and a file in <code>extensions/</code>. The <a href="cli.html">CLI reference</a> lists every flag.</p>
 </li>
 
 <li class="step">
 <h2>Choose a model</h2>
-<p>The model is configuration, not code. Copy the example and set your provider:</p>
-<pre data-lang="bash" data-file=".env"><code>PYDANTIC_AI_MODEL=openai:gpt-4o-mini
-OPENAI_API_KEY=sk-...
-RAGBITS_AUTH_DISABLED=1   # local development only</code></pre>
+<p>The model is configuration, not code. Its default is the <code>model</code> field in <code>config.py</code>, and the field names the environment variable that overrides it on one machine. Copy <code>.env.example</code> to <code>.env</code> and add your key:</p>
+<pre data-lang="python" data-file="config.py"><code>class Config(rb2.AppConfig):
+    model: Annotated[str, rb2.Env("PYDANTIC_AI_MODEL")] = "openai:gpt-4o-mini"
+    """The model Pydantic AI runs on."""</code></pre>
+<pre data-lang="bash" data-file=".env"><code>OPENAI_API_KEY=sk-...
+RAGBITS_AUTH_DISABLED=1   # local development only
+RAGBITS_SCREENING_FAILURE_POLICY=fail_open</code></pre>
+<div class="note warn"><span class="glyph">!</span><p>The last line is needed for an agent registered with <code>@app.agent</code>. Your function runs the SDK itself, so the server cannot check every tool result for credentials, and under the default strict policy it refuses each turn of such an agent. <code>fail_open</code> lets it run. Tools that extensions provide are still checked. <a href="credential-screening.html">Credential screening</a> explains the trade.</p></div>
 <div class="note"><span class="pet" data-pet="head"></span><p>No key yet? Set <code>PYDANTIC_AI_MODEL=test</code>. Pydantic AI's offline test model answers every turn without a network call, which is enough to see the whole loop work.</p></div>
 </li>
 
@@ -72,8 +79,27 @@ async def helpdesk(
 <li class="step">
 <h2>Run it</h2>
 <pre data-lang="bash"><code>ragbits up</code></pre>
-<p>The launcher names the project after its <code>pyproject.toml</code>, runs <code>uv run server.py</code>, loads <code>.env</code> and prints two links: the chat and the operator console at <code>/admin/</code>. Open the chat and send a message. The conversation appears in the sidebar; reload the page and it replays exactly.</p>
-<p>Prefer no launcher? <code>uv run server.py</code> serves the same app on port 8100 (<code>AGUI_PORT</code>). The AG-UI endpoint is <code>POST /agui</code>.</p>
+<p>The launcher names the project after its <code>pyproject.toml</code>, runs <code>uv run server.py</code>, loads <code>.env</code> and prints the chat's address, the operator console's at <code>/admin/</code> and the path of the log file. Open the chat and send a message. The conversation appears in the sidebar; reload the page and it replays exactly.</p>
+<p>Prefer no launcher? <code>uv run server.py</code> serves the same app on port 8100 (<code>AGUI_PORT</code>). The AG-UI endpoint is <code>POST /agui</code>. <a href="operate.html">Run a project</a> covers what the launcher does, and running it in the background.</p>
+</li>
+
+<li class="step">
+<h2>Change a value while it runs</h2>
+<p><code>config.py</code> declares each value as an annotated field. Three markers say where a value may come from:</p>
+<div class="table"><table>
+<thead><tr><th>Marker</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>rb2.Env("NAME")</code></td><td>The field reads that environment variable when it is set. A field without it reads nothing from the environment.</td></tr>
+<tr><td><code>rb2.Editable()</code></td><td>An operator can change the field from the console while the project runs.</td></tr>
+<tr><td><code>rb2.Secret()</code></td><td>The console shows only whether the value is set. A secret cannot also be editable.</td></tr>
+</tbody></table></div>
+<p>A field's value is the first of: the console's value, its environment variable, its default. The template marks <code>house_style</code> editable and reads it on every turn:</p>
+<pre data-lang="python" data-file="config.py"><code>    house_style: Annotated[str, rb2.Editable()] = ""
+    """Added to the agent's instructions: tone, language, what to avoid."""</code></pre>
+<pre data-lang="python" data-file="agent.py"><code>@agent.instructions
+def house_style() -> str:
+    return config.house_style</code></pre>
+<p>Open <b>App config</b> in the console, set the house style to "Answer in one sentence." and send another message. The next answer follows it, with no restart. A value handed to something built once at boot, such as the welcome copy, keeps what it was given until a restart, so the template does not mark those editable. <a href="app-hooks.html">App hooks</a> has the full rules.</p>
 </li>
 
 <li class="step">
@@ -92,7 +118,11 @@ def order_status(order_id: str) -> str:
 
 <li class="step">
 <h2>Brand the chat</h2>
-<p>The UI is the web channel's, and the template already adds it. Replace that <code>app.add_channel(...)</code> call in <code>server.py</code>; each setter returns the channel so they chain:</p>
+<p>The UI is the web channel's, and the template already adds it. The welcome copy and the starter chips are fields in <code>config.py</code>; edit them there:</p>
+<pre data-lang="python" data-file="config.py"><code>    welcome_title: str = "How can we help?"
+    welcome_message: str = "Ask about orders, accounts and products."
+    conversation_starters: list[str] = ["Where is order A-1042?", "How do I reset my password?"]</code></pre>
+<p>The title, logo and themes are setters on the channel. Extend the <code>app.add_channel(...)</code> call in <code>server.py</code>; each setter returns the channel so they chain:</p>
 <pre data-lang="python" data-file="server.py"><code>from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -100,12 +130,12 @@ app.mount_static("/brand", HERE / "brand")   # serves brand/logo.svg
 
 app.add_channel(
     WebChannel()
-    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    .set_frontend(config.frontend_dist)
     .set_title("Acme Helpdesk")
     .set_logo("brand/logo.svg")
     .set_themes(["deepsense-dark", "deepsense", "deepsense-system"], default="deepsense-dark")
-    .set_welcome(title="How can we help?", message="Ask about orders, accounts and products.")
-    .set_conversation_starters(["Where is order A-1042?", "How do I reset my password?"])
+    .set_welcome(title=config.welcome_title, message=config.welcome_message)
+    .set_conversation_starters(config.conversation_starters)
 )</code></pre>
 <p>Nothing in the frontend changes: the shared chat app reads all of this from <code>GET /api/config</code>.</p>
 </li>
@@ -114,15 +144,16 @@ app.add_channel(
 <h2>Add a feature package</h2>
 <p>Features are separate distributions. Installing a zero-config one turns it on:</p>
 <pre data-lang="bash"><code>uv add rb2-feedback</code></pre>
-<p>Restart, and every assistant message has thumbs up and down. To send ratings somewhere, configure the extension in one place:</p>
-<pre data-lang="python" data-file="server.py"><code>from rb2.feedback import feedback
+<p>Restart, and every assistant message has thumbs up and down. To send ratings somewhere, give the extension a file in <code>extensions/</code> that binds its configuration to <code>extension</code>:</p>
+<pre data-lang="python" data-file="extensions/feedback.py"><code>from rb2.feedback import feedback
 
 
 async def log_rating(request, principal) -> None:
     print("feedback from", principal, request)
 
 
-app.configure([feedback(sinks=[log_rating])])</code></pre>
+extension = feedback(sinks=[log_rating])</code></pre>
+<p><code>server.py</code> already loads the package with <code>app.configure(rb2.load_extensions(extensions))</code>. An installed extension with no file is on with its defaults, and <code>extension = rb2.disabled("feedback")</code> turns one off.</p>
 <p><a href="extensions.html">Extensions</a> lists every package, and each one has a page with a use case and its setup.</p>
 </li>
 </ol>
@@ -131,7 +162,8 @@ app.configure([feedback(sinks=[log_rating])])</code></pre>
 <ul>
 <li>An agent written in plain Pydantic AI, served over AG-UI with its memory stored per conversation.</li>
 <li>A branded chat that replays every conversation from the record.</li>
-<li>A feature installed as a package and configured with <code>app.configure</code>.</li>
+<li>One class holding every value the project reads, with the editable ones changed from the console.</li>
+<li>A feature installed as a package and configured in its own file under <code>extensions/</code>.</li>
 </ul>
 
 <div class="next">

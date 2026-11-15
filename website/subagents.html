@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sub-agents · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Guide</div>
+  <h1>Sub-agents</h1>
+  <p class="lede">Let one agent hand part of a turn to another, written in the same SDK or a different one. The person watches the delegated run in the chat, and an operator can run it on its own from the console.</p>
+</header>
+
+<h2>What a sub-agent is</h2>
+<p>A <b>sub-agent</b> is an agent you build with its own SDK and declare to the app under a name. The agent that answers the conversation, the <b>parent</b>, calls it as a tool and gets its structured output back. Each call is a run of its own, nested in the turn: it streams while it happens, it is stored with the conversation, and its model calls are billed to the turn.</p>
+<p>A sub-agent sees nothing of the conversation except the input the parent passes it.</p>
+
+<h2>Declare a sub-agent</h2>
+<p>Build the agent the way its SDK expects, with the type it answers in, and register it with <code>app.subagent</code>:</p>
+<pre data-lang="python" data-file="agent.py"><code>import rb2
+from pydantic import BaseModel, Field
+from pydantic_ai import Agent
+
+app = rb2.create_app()
+
+
+class Brief(BaseModel):
+    question: str = Field(description="The one question to research, phrased so it stands on its own.")
+    angle: str = Field(description="What to focus on, such as 'costs' or 'risks'.")
+
+
+class Findings(BaseModel):
+    headline: str
+    key_points: list[str]
+    sources: list[str]
+
+
+researcher = app.subagent(
+    Agent("openai:gpt-4o-mini", output_type=Findings, tools=[web_search]),
+    name="researcher",
+    label="Researcher",
+    description="Research one question from one angle and return sourced findings.",
+    input_type=Brief,
+)</code></pre>
+<div class="table"><table>
+<thead><tr><th>Keyword</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>name</code></td><td>Required. The sub-agent's id, its tool name and its path segment in the console, so it must match <code>[A-Za-z0-9_-]{1,64}</code>. A second sub-agent of the same name is refused.</td></tr>
+<tr><td><code>description</code></td><td>Required. What the parent's model reads when it decides to delegate.</td></tr>
+<tr><td><code>label</code></td><td>The name people see in the chat and the console.</td></tr>
+<tr><td><code>input_type</code></td><td>A Pydantic model of what it takes. Without one, the input is a single <code>task</code> string.</td></tr>
+<tr><td><code>prompt</code></td><td>A function from the validated input to the prompt the SDK agent runs on. Without one, a <code>task</code> string is used as it is and any other input is sent as JSON.</td></tr>
+<tr><td><code>framework</code></td><td>The adapter that runs it. Defaults to the first installed adapter that accepts the agent object.</td></tr>
+<tr><td><code>driver</code></td><td>Your own runner, for an SDK no adapter covers. See <a href="#another-sdk">Another SDK</a>.</td></tr>
+</tbody></table></div>
+<p>The output schema comes from the SDK agent's own output type. The input schema is checked at declaration: one that some adapter could not offer a model is refused there, not in the middle of a turn.</p>
+<p><code>app.subagent</code> returns a declaration, used in the sections below. <code>rb2.declare_subagent</code> takes the same arguments and only declares, for a sub-agent the console should not list.</p>
+
+<h3>What to pass, per SDK</h3>
+<div class="table"><table>
+<thead><tr><th>SDK</th><th>The agent object</th><th>What it answers</th></tr></thead>
+<tbody>
+<tr><td>Pydantic AI</td><td>a <code>pydantic_ai.Agent</code></td><td>its <code>output_type</code></td></tr>
+<tr><td>OpenAI Agents SDK</td><td>an <code>agents.Agent</code></td><td>its <code>output_type</code>, or the final message's text when it has none</td></tr>
+<tr><td>Claude Agent SDK</td><td>a <code>ClaudeSubagent(options, output_type=...)</code>, or bare <code>ClaudeAgentOptions</code></td><td>the <code>output_type</code>, or the run's final text</td></tr>
+<tr><td>Ragbits v1</td><td>a <code>ragbits.agents.Agent</code></td><td>its <code>Prompt</code> class's output type, or text for a <code>str</code> prompt</td></tr>
+</tbody></table></div>
+<p>The Claude Agent SDK has no agent object, so <code>ClaudeSubagent</code> pairs the options a run is made of with the type it answers in:</p>
+<pre data-lang="python"><code>from claude_agent_sdk import ClaudeAgentOptions
+from rb2.adapters.claude import ClaudeSubagent
+
+
+class Verdict(BaseModel):
+    verdict: str
+    problems: list[str]
+
+
+critic = app.subagent(
+    ClaudeSubagent(
+        ClaudeAgentOptions(model="claude-haiku-4-5", system_prompt="Critique the draft."),
+        output_type=Verdict,
+    ),
+    name="critic",
+    description="Critique a draft answer.",
+)</code></pre>
+<ul>
+<li><b>Claude.</b> A typed <code>output_type</code> becomes the run's <code>output_format</code>, and the structured output is validated into it. The run streams token by token and does not read the host machine's Claude settings unless the options set <code>setting_sources</code>.</li>
+<li><b>Ragbits v1.</b> An agent with a <code>Prompt</code> class takes a model, not text: declare the sub-agent with that model as its <code>input_type</code>. Each call runs a copy of the agent that keeps no history, so concurrent calls share no state. A tool confirmation inside the sub-agent fails the run, because nothing can answer it.</li>
+<li><b>Pi.</b> The Pi adapter ships no driver, so a Pi agent cannot be declared as a sub-agent.</li>
+</ul>
+
+<h2>Give it to the parent as a tool</h2>
+<p>The parent's SDK does not have to match the sub-agent's. The adapter package for the parent's SDK turns a declaration into one of that SDK's tools:</p>
+<pre data-lang="python" data-file="agent.py"><code>from rb2.adapters.pydantic import subagent_tool
+
+helpdesk_agent = Agent(
+    "openai:gpt-4o-mini",
+    instructions="Call `researcher` once per angle, then answer with the sources.",
+    tools=[subagent_tool(researcher)],
+)</code></pre>
+<div class="table"><table>
+<thead><tr><th>Parent</th><th>How it takes a sub-agent</th></tr></thead>
+<tbody>
+<tr><td>Pydantic AI</td><td><code>rb2.adapters.pydantic.subagent_tool(decl)</code> in the agent's <code>tools</code></td></tr>
+<tr><td>OpenAI Agents SDK</td><td><code>rb2.adapters.openai.subagent_tool(decl)</code> in the agent's <code>tools</code></td></tr>
+<tr><td>Ragbits v1</td><td><code>rb2.adapters.ragbits.subagent_tool(decl)</code> in the agent's <code>tools</code></td></tr>
+<tr><td>Claude, served by <code>ClaudeAgentAdapter</code></td><td><code>decl.tool_spec()</code> in the adapter's <code>tools</code></td></tr>
+<tr><td>Claude, with options you build</td><td><code>rb2.adapters.claude.subagent_tool(decl)</code> in an in-process MCP server</td></tr>
+</tbody></table></div>
+<p>A Claude parent served by the adapter takes sub-agents next to the tools extensions hand the turn:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.claude import ClaudeAgentAdapter
+
+helpdesk = ClaudeAgentAdapter(
+    model="claude-haiku-4-5",
+    system_prompt="Call `researcher` once per angle, then answer.",
+    tools=[researcher.tool_spec()],
+)
+api = app.fastapi(adapters={"helpdesk": helpdesk})   # keyed by agent name</code></pre>
+<ul>
+<li>If the adapter sets <code>allowed_tools</code>, the sub-agents are added to it. Two tools with one name are refused.</li>
+<li>A Claude agent whose options you build yourself, such as a <code>ClaudeSubagent</code> that delegates further, puts <code>subagent_tool(decl)</code> in <code>create_sdk_mcp_server("subagents", tools=[...])</code> and names that server in its <code>mcp_servers</code>.</li>
+<li><code>decl.tool_spec()</code> is the SDK-neutral form: a <code>ToolSpec</code> with the declared input and output schemas.</li>
+</ul>
+<p>When the model calls the tool, the sub-agent runs and the model receives its output as JSON. If the sub-agent fails, the model is told the tool call failed and the turn continues.</p>
+
+<h2>Run one directly</h2>
+<p>Inside an agent function or a tool, call the declaration and get the typed output back:</p>
+<pre data-lang="python"><code>findings = await researcher.run(question="Heat pumps in old houses", angle="costs")</code></pre>
+<p><code>run</code> takes keyword fields, a model instance, a mapping, or a task string for a sub-agent with the default input. Inside a served turn the run streams into the conversation and bills the turn. Outside one it only runs. A failed run raises what the SDK raised.</p>
+
+<h2>What the person sees</h2>
+<p>Each run streams into the turn while it happens, before the tool call that started it returns.</p>
+<div class="cards">
+  <div class="card"><span class="id">Tray</span><p>Above the composer, the latest turn's sub-agents with their status: running, done, failed or cancelled. It stays until the next turn replaces it.</p></div>
+  <div class="card"><span class="id">Panel</span><p>Opened from the tray or the timeline: the run's input, its own text and tool calls, and its structured output. It fills in live.</p></div>
+  <div class="card"><span class="id">Timeline</span><p>A card marks where each sub-agent started.</p></div>
+</div>
+<p>A sub-agent that calls another sub-agent nests inside it, and the panel steps into the inner run. A run started through <code>subagent_tool</code>, or through <code>tools</code> on <code>ClaudeAgentAdapter</code>, names the tool call that started it, so the chat shows it under that call. In Slack, where progress shows as task cards, the run takes over that call's card with its label and status.</p>
+<p>The runs are part of the conversation record. A reload shows the same thing, and so does a read-only view of the conversation.</p>
+
+<h3>A progress card for a fan-out you run yourself</h3>
+<p><code>rb2.SubagentProgress</code> is the older, hand-driven form: a card of rows that your agent function updates while it runs several SDK agents itself. Each row shows a label, a status, a one-line summary and optional detail. The agents' own text and tool calls are not shown.</p>
+<pre data-lang="python"><code>progress = rb2.SubagentProgress()
+progress.add("flights", "Flights", status="in_progress", summary="searching…")
+yield progress.snapshot()                    # after adding rows
+...
+yield progress.mark("flights", "completed", summary="3 options under 400 EUR")</code></pre>
+<p>Statuses are <code>pending</code>, <code>in_progress</code>, <code>completed</code> and <code>failed</code>. With Pydantic AI, also yield each inner run's <code>AgentRunResultEvent</code>, so its usage counts toward the turn. Only the Pydantic AI adapter forwards events an agent function yields this way. Prefer a declared sub-agent, which works on every SDK in the table above and records the whole run. <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/trip_concierge"><code>examples/trip_concierge</code></a> uses the card.</p>
+
+<h2>What is recorded</h2>
+<ul>
+<li><b>The run.</b> Every event of a sub-agent run is stored in the conversation, wrapped in a <code>ragbits.subagent</code> custom event that carries the run's id, the sub-agent's name and, at its start, its label, framework and validated input. The run ends with its structured output, or with an error message screened for credentials.</li>
+<li><b>The cost.</b> Every model call a sub-agent makes is billed to the turn that called it, with <code>purpose="subagent"</code> and the sub-agent's name as <code>agent_id</code>. <a href="ext-analytics.html">Analytics</a> groups spend by purpose, so delegation is a line of its own.</li>
+<li><b>Analytics tables.</b> <code>subagents</code> has one row per distinct sub-agent per turn. <code>subagent_runs</code> has one row per run, with its <code>outcome</code> (<code>completed</code>, <code>failed</code> or <code>cancelled</code>), <code>duration_ms</code> and <code>depth</code>, which is 0 for a run the parent started and 1 for one a sub-agent started.</li>
+</ul>
+
+<h2>Cancellation and time limits</h2>
+<ul>
+<li>A sub-agent run belongs to the call that started it. When the person stops the turn, the run is torn down with it: the driver closes the SDK's run, which for Claude ends the CLI process behind it. Analytics records such a run as <code>cancelled</code>.</li>
+<li>The server sets no time limit of its own on a sub-agent run inside a turn. Bound a run in the SDK agent itself.</li>
+<li>A run started from the console is relayed for at most 15 minutes. Past that the launcher ends the stream, the project cancels the run and the page says why it ended.</li>
+</ul>
+
+<h2>Run it from the console</h2>
+<p>The console's <b>Sub-agents</b> page lists every sub-agent registered with <code>app.subagent</code>: its description, framework, and input and output schemas. An operator can run one on its own.</p>
+<ol>
+<li>Pick a sub-agent and fill its input, as a form drawn from the input schema or as JSON.</li>
+<li>Run it. The trace fills in while the run streams, and the structured output or the error follows with the duration.</li>
+<li><em>Stop</em> cancels the run. So does leaving the page or picking another sub-agent.</li>
+</ol>
+<p>Listing needs the console permission <code>admin:subagents:read</code> and running needs <code>admin:subagents:run</code>. Of the built-in roles only Administrator holds them, because a run reaches the same models and tools as a conversation. A console run happens outside any conversation: nothing is billed to a turn, and <code>rb2.current_context()</code> returns <code>None</code> inside it.</p>
+
+<h2 id="another-sdk">Another SDK</h2>
+<p>A sub-agent's SDK needs a <b>driver</b>, which each adapter package above exports as <code>subagent_driver</code>. For an SDK without one, pass your own object as <code>driver=</code>. It has four members:</p>
+<div class="table"><table>
+<thead><tr><th>Member</th><th>Contract</th></tr></thead>
+<tbody>
+<tr><td><code>framework</code></td><td>The framework id, a string.</td></tr>
+<tr><td><code>accepts(agent)</code></td><td>Whether <code>agent</code> is an agent object of this SDK.</td></tr>
+<tr><td><code>output_type(agent)</code></td><td>The Python type of the agent's output, for its schema, or <code>rb2.UNSPECIFIED</code>.</td></tr>
+<tr><td><code>stream(agent, prompt, *, name)</code></td><td>An async iterator of the run's AG-UI events, then one <code>rb2.SubagentOutcome(output=..., llm_calls=[...])</code>. A failed run raises. Closing the iterator must tear the run down.</td></tr>
+</tbody></table></div>
+<p>The driver does not emit the run's start, finish or error events. The server adds those and drops any the driver yields.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>A run gets none of the conversation's history and cannot be resumed. Everything the sub-agent needs goes in its input.</li>
+<li>Sub-agents are declared in code. The console lists and runs them and cannot create or edit one.</li>
+<li>The Pi adapter ships neither a driver nor a <code>subagent_tool</code>.</li>
+</ul>
+<p>A complete application with a Pydantic AI parent and sub-agents in two SDKs is in <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/research_desk"><code>examples/research_desk</code></a>.</p>
+
+<div class="next">
+  <a href="app-hooks.html"><small>Previous</small>App hooks</a>
+  <a class="fwd" href="conversation-record.html"><small>Next</small>The conversation record →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

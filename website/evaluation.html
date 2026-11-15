@@ -63,7 +63,7 @@ app.configure(
 <tr><td><code>phase</code></td><td><code>"after"</code> (default) classifies the whole conversation after commit, off the latency path. <code>"before"</code> classifies the user's message before the agent answers, and the labels reach the model as a context block (<code>before_labels()</code> in agent code).</td></tr>
 <tr><td><code>version</code></td><td>The taxonomy revision. Bump it when a dimension's meaning changes, including a rewritten classifier prompt.</td></tr>
 </tbody></table></div>
-<p>Operators can also declare dimensions from the console. A dimension declared in code wins if both claim a name. With no dimension declared, the extension costs nothing per turn.</p>
+<p>Operators can also declare dimensions from the console, as <a href="annotation-dimensions.html">Annotation dimensions</a> describes. A dimension declared in code wins if both claim a name. With no dimension declared, the extension costs nothing per turn.</p>
 
 <h2>Score recorded conversations</h2>
 <p>Install <code>rb2-evaluations</code> and the console gets an <b>Evaluations</b> page. Nothing runs until an operator queues a saved definition, and runs never start agent turns on real users.</p>
@@ -160,8 +160,8 @@ app.configure(
 </ol>
 
 <div class="next">
-  <a href="channels.html"><small>Previous</small>Channels</a>
-  <a class="fwd" href="extensions.html"><small>Next</small>Extensions →</a>
+  <a href="context-limits.html"><small>Previous</small>Context limits</a>
+  <a class="fwd" href="annotation-dimensions.html"><small>Next</small>Annotation dimensions →</a>
 </div>
 </main>
 <nav id="toc"></nav>

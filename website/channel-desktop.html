@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Desktop app · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Guide</div>
+  <h1>Desktop app</h1>
+  <p class="lede">Put your agent one hotkey away on a person's desktop: add the desktop channel, hand out the app set up for your server, and know what it shows itself and what it leaves to the web chat.</p>
+</header>
+
+<h2>What it is</h2>
+<p>The desktop channel has two halves. The <b>server half</b> is the Python package <code>ragbits-desktop</code>, added to your app like any channel. The <b>app</b> is a native program for Linux, macOS and Windows that runs on the person's machine.</p>
+<p>The app starts hidden and waits for a global hotkey. On the hotkey a small <em>pad</em> comes up in the bottom-right corner of the screen: a figure and a card. <b>Tap</b> the hotkey to type a message. <b>Hold</b> it to talk, where the server offers <a href="ext-voice.html">voice</a>: the recording is sent when you let go. The reply streams into the card and can be read aloud.</p>
+<p>The figure is the person's pet where the <a href="ext-pets.html">pets</a> extension is installed and they have not hidden it. Otherwise it is a symbol: an image you give the app, or a plain badge.</p>
+<p>It suits a quick question to an agent people already use in the web chat. Turns from the app are ordinary turns of the same agent, recorded with the channel id <code>desktop</code>.</p>
+
+<h2>Add the channel</h2>
+<pre data-lang="bash"><code>uv add ragbits-desktop</code></pre>
+<pre data-lang="python" data-file="server.py"><code>import os
+
+import rb2
+from rb2.web import WebChannel
+from rb2.auth import auth
+from rb2.desktop import desktop
+
+app = rb2.create_app()
+app.configure([auth(authorization_server=True)])  # lets the app sign people in
+app.add_channel(  # the sidebar shows the web chat
+    WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST")).set_title("Acme Helpdesk")
+)
+app.add_channel(
+    desktop(
+        title="Acme Helpdesk",
+        hotkey="Ctrl+Shift+Space",
+        agent="helpdesk",
+        downloads={
+            "linux": "/opt/ragbits-desktop/ragbits-desktop-linux",  # a path on the server
+            "macos": "https://downloads.example.com/ragbits-desktop-macos",  # or an http(s) URL
+            "windows": "/opt/ragbits-desktop/ragbits-desktop-windows.exe",
+        },
+    )
+)</code></pre>
+<div class="table"><table>
+<thead><tr><th>Argument</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>title</code></td><td><code>"Assistant"</code></td><td>The name the app shows. Must not be empty.</td></tr>
+<tr><td><code>hotkey</code></td><td><code>"Ctrl+Shift+Space"</code></td><td>The suggested hotkey: modifiers and one key joined by <code>+</code>. A hotkey the app cannot bind fails at boot.</td></tr>
+<tr><td><code>agent</code></td><td><code>None</code></td><td>The agent the app's turns ask for. Unset, the server's default. A request that names an agent itself keeps its own.</td></tr>
+<tr><td><code>speak_replies</code></td><td><code>True</code></td><td>Whether the app reads replies aloud by default, where the server can speak.</td></tr>
+<tr><td><code>downloads</code></td><td><code>None</code></td><td>Where each platform's app binary is: <code>linux</code>, <code>macos</code>, <code>windows</code> mapped to a path on the server or an <code>http(s)</code> URL. A platform left out is not offered.</td></tr>
+</tbody></table></div>
+<p>Everything but <code>downloads</code> is a suggestion the app boots on. A person's own settings win. <code>app.add_channel("desktop")</code> adds the channel with the defaults.</p>
+<p>The channel owns neither the pet nor voice. It reports whether each is on, and the app calls the pets and voice routes itself. To offer voice, configure the <a href="ext-voice.html">voice</a> extension.</p>
+
+<h3>The routes</h3>
+<div class="table"><table>
+<thead><tr><th>Route</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><code>GET /api/desktop/config</code></td><td>What the app boots on: the title, the suggested hotkey, the agent, whether pets is on, and what voice offers. Needs a credential.</td></tr>
+<tr><td><code>POST /api/desktop/agui</code></td><td>The run endpoint, the same as <code>POST /agui</code> with the turn stamped <code>desktop</code>. Needs a credential, and holds each person to the hourly turn cap (<code>RAGBITS_TURNS_PER_HOUR</code>).</td></tr>
+<tr><td><code>GET /api/desktop/download/{platform}</code></td><td>The app for <code>linux</code>, <code>macos</code> or <code>windows</code>, zipped. Public. 404 for a platform that is not offered.</td></tr>
+</tbody></table></div>
+
+<h2>How a person gets the app</h2>
+<p>With <code>downloads</code> set, the server hands the app out set up for itself. <code>GET /api/desktop/download/&lt;platform&gt;</code> answers <code>ragbits-desktop-&lt;platform&gt;.zip</code> holding three files:</p>
+<ul>
+<li>the app binary;</li>
+<li><code>ragbits-desktop.toml</code>, settings that name this server: its address, the suggested hotkey, and an empty token;</li>
+<li><code>README.txt</code>, how to start it on that platform.</li>
+</ul>
+<p>The zip holds no credential, which is why the route is public. People find it in two places: the web chat's account row shows <em>Get the desktop app</em> to a reader on an offered platform, and the console's <b>Channels → Desktop</b> page links every download. The same console page offers a starter <code>config.toml</code> for an app obtained some other way.</p>
+<p>A path is checked when the server starts. A URL is fetched on the first download, without credentials, so a private repository's release assets belong in the image as paths. Each zip is built once per process; restart the server after changing a binary.</p>
+<div class="note warn"><span class="glyph">!</span><p>The server does not verify the binary it hands out: there is no checksum or signature check, and no size limit on a fetched URL. Point <code>downloads</code> only at binaries you built or trust.</p></div>
+
+<h2>First start and sign-in</h2>
+<p>The app reads <code>ragbits-desktop.toml</code> beside itself until its own settings exist, so the first start opens the <em>setup screen</em> on your server. The person:</p>
+<ol>
+<li>Chooses <em>Sign in…</em>. The project's own sign-in and consent page opens inside the app. <em>Use my browser</em> does the same in the default browser, for an identity provider that refuses embedded pages.</li>
+<li>Presses the hotkey they want, and chooses whether to use voice.</li>
+<li>Chooses <em>Save and start</em>. The app writes <code>config.toml</code> and waits hidden for the hotkey.</li>
+</ol>
+<p>Sign-in needs <code>auth(authorization_server=True)</code>: the app registers itself as an OAuth client of the project and receives a token for the project's <code>/api</code> routes, which covers the desktop, pets and voice routes and nothing outside <code>/api</code>. The <a href="channel-mcp.html#how-a-client-authenticates">MCP channel</a> page describes the same authorization server. Where a deployment serves none, the setup screen takes a pasted bearer token instead, for a deployment whose identity setup issues one. The app refuses to send a pasted token to a plain <code>http://</code> server that is not localhost.</p>
+<p>A sign-in is kept in <code>credentials.json</code> in the app's config directory, readable only by the person on Linux and macOS. It is not stored in the operating system's keychain. <em>Sign out</em> on the setup screen deletes it. <code>ragbits-desktop --setup</code> opens the setup screen again at any time.</p>
+
+<h2>What works there, compared with the web chat</h2>
+<p>The card draws text and names the tools as they run. Anything richer opens the <em>sidebar</em>: the web chat's view of the same conversation, up the right edge of the screen.</p>
+<div class="table"><table>
+<thead><tr><th>In a reply</th><th>In the desktop app</th></tr></thead>
+<tbody>
+<tr><td>Text</td><td>Streams into the card; read aloud with voice on.</td></tr>
+<tr><td>A tool call</td><td>The tool's name, as a status cue.</td></tr>
+<tr><td>Images, artifacts, references, document sources</td><td>Open the sidebar.</td></tr>
+<tr><td>A sub-agent's run, an activity such as a plan</td><td>Open the sidebar.</td></tr>
+<tr><td>A turn waiting for a confirmation or an answer</td><td>Opens the sidebar, where the person answers it.</td></tr>
+<tr><td>An extension's own turn event, such as a connection to connect</td><td>Opens the sidebar.</td></tr>
+</tbody></table></div>
+<ul>
+<li>The sidebar needs the web channel: it shows that channel's <code>/conversation/&lt;id&gt;</code> page.</li>
+<li>The sidebar is the web chat, with its own browser session. Signing in inside the app signs the sidebar in too. <em>Use my browser</em> and a pasted token do not.</li>
+<li>The conversation continues across hotkey presses until the person presses <em>New</em>.</li>
+<li>To answer the desktop differently, register <code>app.agent(name="helpdesk", channel="desktop", handler=...)</code>, or read <code>user_context.channel_id</code>.</li>
+</ul>
+
+<h2>The app's settings</h2>
+<p>Settings live in <code>config.toml</code> in the app's config directory: <code>~/.config/ragbits-desktop</code> on Linux, <code>~/Library/Application Support/ai.ragbits.ragbits-desktop</code> on macOS, <code>%APPDATA%\ragbits\ragbits-desktop\config</code> on Windows. Each key can be overridden by an environment variable, and that by a flag.</p>
+<div class="table"><table>
+<thead><tr><th>Key</th><th>Environment</th><th>Flag</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>server</code></td><td><code>RAGBITS_DESKTOP_SERVER</code></td><td><code>--server</code></td><td>The server's address. Default <code>http://localhost:8000</code>.</td></tr>
+<tr><td><code>token</code></td><td><code>RAGBITS_DESKTOP_TOKEN</code></td><td><code>--token</code></td><td>A pasted bearer token. Empty when the person signed in.</td></tr>
+<tr><td><code>hotkey</code></td><td><code>RAGBITS_DESKTOP_HOTKEY</code></td><td><code>--hotkey</code></td><td>Unset, the server's suggestion.</td></tr>
+<tr><td><code>symbol_image</code></td><td><code>RAGBITS_DESKTOP_SYMBOL_IMAGE</code></td><td><code>--symbol-image</code></td><td>The PNG shown where there is no pet. Unset, a plain badge.</td></tr>
+<tr><td><code>voice</code></td><td><code>RAGBITS_DESKTOP_VOICE</code></td><td><code>--voice</code>, <code>--no-voice</code></td><td>Use voice where the server offers it. Default on.</td></tr>
+<tr><td><code>speak_replies</code></td><td><code>RAGBITS_DESKTOP_SPEAK_REPLIES</code></td><td><code>--speak</code>, <code>--quiet</code></td><td>Read replies aloud. Unset, the server's suggestion.</td></tr>
+</tbody></table></div>
+<p><code>--config &lt;path&gt;</code> or <code>RAGBITS_DESKTOP_CONFIG</code> names another settings file.</p>
+
+<h2>Build the app</h2>
+<p>The app is a Rust program in <a href="https://github.com/deepsense-ai/ragbits/tree/main/channels/rb2-desktop/app"><code>channels/rb2-desktop/app</code></a>, with its own Cargo workspace.</p>
+<pre data-lang="bash"><code>cd channels/rb2-desktop/app
+cargo run --release                          # voice and the sidebar
+cargo run --release --no-default-features    # text only; rich replies and sign-in open the browser</code></pre>
+<p>Voice and the sidebar are the build features <code>voice</code> and <code>sidebar</code>, both on by default. On Linux, voice needs ALSA's headers (<code>libasound2-dev</code>) and the sidebar needs WebKitGTK's (<code>libwebkit2gtk-4.1-dev</code>, <code>libgtk-3-dev</code>).</p>
+<p>The repository's <em>Desktop app</em> workflow builds the three binaries: Linux (x86_64), macOS (Apple silicon) and Windows (x86_64). A tag <code>desktop-v&lt;version&gt;</code> attaches them to a GitHub release as <code>ragbits-desktop-linux</code>, <code>ragbits-desktop-macos</code> and <code>ragbits-desktop-windows.exe</code>; a manual run uploads them as workflow artifacts. Point <code>downloads</code> at those assets, or copy them into your image.</p>
+<p>To try the whole thing locally, <a href="https://github.com/deepsense-ai/ragbits/tree/main/examples/desktop_assistant"><code>examples/desktop_assistant</code></a> serves an agent on both channels with voice and the pet.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>The download is a zipped binary, not an installer, and the app does not update itself.</li>
+<li>The macOS build is not notarized, so macOS asks the person to confirm the first start, and Windows SmartScreen may ask too. The zip's <code>README.txt</code> says how.</li>
+<li>On Linux the app is an X11 client. Under Wayland it runs through XWayland, and <code>DISPLAY</code> must be set.</li>
+<li>Without the web channel, or in a build without the <code>sidebar</code> feature, there is no sidebar. The second opens rich replies in the default browser.</li>
+<li>The check that refuses a plain <code>http://</code> server covers a pasted token only. Serve a deployment over HTTPS.</li>
+</ul>
+
+<div class="next">
+  <a href="channel-mcp.html"><small>Previous</small>MCP channel</a>
+  <a class="fwd" href="embed.html"><small>Next</small>Embed the chat →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

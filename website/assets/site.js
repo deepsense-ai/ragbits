@@ -201,7 +201,7 @@
     ["In the conversation", ["connections", "skills", "memory", "vector_store", "files", "breakdown"]],
     ["Around the chat", ["settings", "onboarding", "pets", "search", "shares", "voice"]],
     ["Hearing back", ["feedback", "bugreports"]],
-    ["Quality and operations", ["annotations", "analytics", "evaluations", "simulations", "workflows", "otel"]]
+    ["Quality and operations", ["annotations", "analytics", "evaluations", "experiments", "simulations", "workflows", "otel"]]
   ];
   function extPage(id) { return "ext-" + id.replace(/_/g, "-") + ".html"; }
   var EXT_ITEMS = [["extensions.html", "Overview"]];
@@ -216,14 +216,40 @@
     ] },
     { title: "Guides", items: [
       ["agents.html", "Setting up an agent"],
-      ["channels.html", "Channels"],
-      ["evaluation.html", "Evaluation"]
+      ["app-hooks.html", "App hooks"],
+      ["subagents.html", "Sub-agents"],
+      ["conversation-record.html", "The conversation record"],
+      ["context-limits.html", "Context limits"],
+      ["evaluation.html", "Evaluation"],
+      ["annotation-dimensions.html", "Annotation dimensions"],
+      ["analytics-datasets.html", "Analytics datasets"]
+    ] },
+    { title: "Channels", items: [
+      ["channels.html", "Overview"],
+      ["channel-slack.html", "Slack"],
+      ["channel-mcp.html", "MCP"],
+      ["channel-desktop.html", "Desktop app"],
+      ["embed.html", "Embed the chat"]
     ] },
     /* folded: away from the extension pages the sidebar shows only the first entry */
     { title: "Extensions", folded: true, items: EXT_ITEMS },
     { title: "Build", items: [
       ["tutorial-build-extension.html", "Build an extension", "Tutorial"],
-      ["extension-reference.html", "Extension reference"]
+      ["extension-reference.html", "Extension reference"],
+      ["chat-plugins.html", "Extend the chat UI"],
+      ["themes.html", "Themes"],
+      ["write-an-adapter.html", "Write an adapter"]
+    ] },
+    { title: "Operate", items: [
+      ["operate.html", "Run a project"],
+      ["operate-configure.html", "Configure a deployment"],
+      ["operate-rollouts.html", "Revisions and rollouts"],
+      ["operate-access.html", "Operator access"],
+      ["sign-in.html", "Sign-in providers"],
+      ["retention.html", "Retention and erasure"],
+      ["credential-screening.html", "Credential screening"],
+      ["operate-health.html", "Health and metrics"],
+      ["cli.html", "CLI reference"]
     ] },
     { title: "Coding agents", items: [
       ["skills.html", "Agent skills"]
@@ -236,8 +262,12 @@
   function header() {
     var el = document.getElementById("site-header");
     if (!el) return;
-    var docsPages = ["docs.html", "agents.html", "channels.html", "evaluation.html", "extension-reference.html"];
     var tutPages = ["tutorial-first-agent.html", "tutorial-build-extension.html"];
+    var docsPages = [];
+    NAV.forEach(function (sec) {
+      if (sec.folded) return;
+      sec.items.forEach(function (it) { if (tutPages.indexOf(it[0]) === -1 && it[0] !== "skills.html") docsPages.push(it[0]); });
+    });
     function cur(list) { return list.indexOf(here) !== -1 ? ' aria-current="page"' : ""; }
     var isDocs = !!document.querySelector(".docs");
     el.className = "site-header";

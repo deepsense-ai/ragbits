@@ -1,6 +1,6 @@
 ---
 name: ragbits-v2
-description: Orientation for any work on a ragbits v2 (package name ragbits) application — what the framework is, its vocabulary, the five integration kinds, which module to import from, the CLIs, and which sibling ragbits skill to load. Use first whenever a task touches `import rb2`, `rb2.ext`, `ragbits_*` packages, server.py of a ragbits app, or the words agent, adapter, extension, channel or provider in a ragbits v2 project.
+description: Orientation for any work on a ragbits v2 (package rb2) application — what the framework is, its vocabulary, the six integration kinds, which module to import from, the CLIs, and which sibling ragbits skill to load. Use first whenever a task touches `import rb2`, `rb2.ext`, `ragbits_*` packages, server.py of a ragbits app, or the words agent, adapter, extension, channel or provider in a ragbits v2 project.
 ---
 
 # ragbits v2
@@ -38,7 +38,7 @@ Use these words exactly; they are the names in the code.
 | **launcher** | The Rust CLI (`ragbits`) that runs one project per deployment, proxies it and serves the operator console at `/admin/`. |
 | **console** | The launcher's operator UI: evaluations, simulations, users, feature flags, tools. |
 
-## The five integration kinds
+## The six integration kinds
 
 Decide which kind you are writing before writing it:
 
@@ -46,10 +46,12 @@ Decide which kind you are writing before writing it:
    (`rb2.adapters` entry point, builds on `rb2.adapter`).
 2. It carries a conversation over a transport (browser, Slack, email) → **channel**
    (`rb2.channels` entry point, builds on `rb2.ext` + `rb2.ext.channel`).
-3. It only fills a slot another extension defines → **provider**
+3. It changes only how the chat and the console look → **theme**
+   (`rb2.themes` entry point, builds on `rb2.ext` + `rb2.ext.theme`).
+4. It only fills a slot another extension defines → **provider**
    (`rb2.<extension id>.<kind>` entry point, or a keyword on the host's factory).
-4. It belongs to one deployment and would not be reused → **app hook** (code in `server.py`).
-5. Otherwise → **extension** (`rb2.extensions` entry point, builds on `rb2.ext`).
+5. It belongs to one deployment and would not be reused → **app hook** (code in `server.py`).
+6. Otherwise → **extension** (`rb2.extensions` entry point, builds on `rb2.ext`).
 
 An app hook that a second application would also want gets promoted to an extension.
 

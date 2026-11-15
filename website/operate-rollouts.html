@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Revisions and rollouts · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Operate</div>
+  <h1>Revisions and rollouts</h1>
+  <p class="lede">Run two builds of a project side by side, move people from one to the other a share at a time, and take them back if it goes wrong. Then choose where the launcher runs the project's processes: on its own machine, or on Kubernetes.</p>
+</header>
+
+<h2>Declare revisions</h2>
+<p>A <b>revision</b> is one build of your project that the launcher keeps running: its own code or image, a share of the traffic and a number of replicas. Each replica is one server process, called an <b>instance</b>. A project with no revisions declared is one instance of one revision named <code>default</code>.</p>
+<p>Revisions are tables under <code>[project]</code> in <code>ragbits.toml</code> (see <a href="operate-configure.html">Configure a deployment</a> for the file itself):</p>
+<pre data-lang="toml" data-file="ragbits.toml"><code>[storage]
+backend = "postgres"            # the DSN comes from RAGBITS_DB_DSN
+
+[project]
+name = "helpdesk"
+
+[[project.revisions]]
+id = "v1"
+weight = 90
+
+[[project.revisions]]
+id = "v2"
+weight = 10
+path = "/srv/helpdesk-next"     # another checkout; v1 runs in the project's own directory
+ports = [8111]                  # optional: a fixed port for its one replica</code></pre>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td>required</td><td>Lower-case letters, digits and hyphens; unique in the project. Instances are named <code>&lt;project&gt;--&lt;id&gt;-&lt;replica&gt;</code>, and that name may be at most 63 characters.</td></tr>
+<tr><td><code>weight</code></td><td><code>1</code></td><td>The revision's relative share of traffic. <code>0</code> keeps its instances running and assigns nobody to it.</td></tr>
+<tr><td><code>replicas</code></td><td><code>1</code></td><td>How many instances the revision runs. At least 1.</td></tr>
+<tr><td><code>ports</code></td><td>allocated</td><td>Local runs only: one TCP port per replica. Left out, ports are picked on each start, above the project's own. List them when a replica needs a stable address.</td></tr>
+<tr><td><code>path</code>, <code>command</code>, <code>env_file</code></td><td>the project's</td><td>Local runs only: the directory, start command and env file of this revision. Use an absolute <code>path</code>; <code>env_file</code> is relative to it.</td></tr>
+<tr><td><code>config</code></td><td><code>[project.config]</code></td><td>The provider's settings for this revision, such as its image. See <a href="#image-based-projects">Image-based projects</a>.</td></tr>
+</tbody></table></div>
+<p>The launcher refuses to start when two revisions share an <code>id</code>, when every weight is <code>0</code>, or when the project also sets <code>socket</code>: revisions listen on TCP.</p>
+<div class="note warn"><span class="glyph">!</span><p>The default embedded store is one file that one server process owns, and the launcher hands every local instance the same file. Run more than one instance on <code>backend = "postgres"</code>. With <code>redb</code> or <code>sqlite</code> the launcher refuses a revision with <code>replicas</code> above 1, and refuses a remote execution provider altogether.</p></div>
+
+<h2>How a request reaches a revision</h2>
+<p>The launcher gives every caller a stable <b>cohort key</b>, an opaque string it hashes to pick first a revision and then a replica. The same key lands on the same instance for as long as the weights stay as they are and the instance is reachable. Nothing is stored: the choice is computed again on every request.</p>
+<ol>
+<li>The key is the <code>ragbits_cohort</code> cookie when the request carries one. Otherwise it is the <code>session_id</code> cookie, and otherwise the <code>Authorization</code> header. These are used only as hash input.</li>
+<li>A request with none of the three gets a new random key, returned as <code>ragbits_cohort</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, one year). The cookie is only set when there is more than one instance to choose from.</li>
+<li>The key, salted with the project name, is hashed into a number below the sum of all weights. Revisions own consecutive ranges of those numbers in the order they are declared, each as wide as its weight.</li>
+<li>Inside the revision, the replica is chosen by a second hash of the key against each instance name. Changing <code>replicas</code> never moves anyone to another revision.</li>
+<li>If no instance of the assigned revision accepts a connection, the request is served by another reachable instance, of any revision, instead of being refused.</li>
+</ol>
+<p>Every proxied response reports who answered it:</p>
+<div class="table"><table>
+<thead><tr><th>Response header</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td><code>x-ragbits-revision</code></td><td>The revision id, or <code>default</code> for a project without revisions.</td></tr>
+<tr><td><code>x-ragbits-instance</code></td><td>The instance name, for example <code>helpdesk--v2-0</code>.</td></tr>
+</tbody></table></div>
+<p>No request header forces a revision. To reach a particular one, vary the <code>ragbits_cohort</code> cookie (8 to 64 letters, digits, hyphens or underscores) until the response names it, or give it all the weight on a staging deployment.</p>
+
+<h2>Three rules for the weight table</h2>
+<p>A rollout is an edit to the weights. A cohort's revision follows from the sum of the weights and their order, so the shape of the edit decides who moves. Nothing checks these rules for you.</p>
+<div class="cards">
+  <div class="card"><span class="id">Keep the total</span><p>Pick a budget, such as 100, and only move weight between revisions. A different total reshuffles everyone, including people who were meant to stay.</p></div>
+  <div class="card"><span class="id">Append, never reorder</span><p>Ranges follow the declared order. Inserting or swapping a revision shifts every range after it. Add new revisions at the end, at weight 0.</p></div>
+  <div class="card"><span class="id">Remove only at weight 0</span><p>A revision at weight 0 owns an empty range, so removing it moves nobody. Removing a weighted one breaks both rules above at once.</p></div>
+</div>
+
+<h2>Roll out and roll back</h2>
+<p>Weights are read from <code>ragbits.toml</code> when the launcher starts. The console and the CLI do not change them, so each step is an edit of the file followed by a restart of the launcher.</p>
+<div class="table"><table>
+<thead><tr><th>Step</th><th>Weights</th><th>Who moves</th></tr></thead>
+<tbody>
+<tr><td>Before</td><td><code>v1: 100</code></td><td>Nobody.</td></tr>
+<tr><td>1. Add the new build</td><td><code>v1: 100</code>, <code>v2: 0</code></td><td>Nobody. <code>v2</code> runs and receives no traffic.</td></tr>
+<tr><td>2. Canary</td><td><code>v1: 90</code>, <code>v2: 10</code></td><td>About a tenth of the cohorts move to <code>v2</code>.</td></tr>
+<tr><td>3. Widen</td><td><code>v1: 50</code>, <code>v2: 50</code></td><td>About four more tenths move. The first canary cohorts stay on <code>v2</code>.</td></tr>
+<tr><td>4. Cut over</td><td><code>v1: 0</code>, <code>v2: 100</code></td><td>The rest move. <code>v1</code> still runs.</td></tr>
+<tr><td>5. Retire</td><td><code>v2: 100</code></td><td>Nobody. Delete the <code>v1</code> table.</td></tr>
+</tbody></table></div>
+<ol>
+<li>Edit the weights in <code>ragbits.toml</code>, keeping the three rules.</li>
+<li>Restart the launcher: <code>ragbits down</code> then <code>ragbits up --daemon</code>, or whatever restarts it in your deployment.</li>
+<li>Check the result. A revision at weight 0 receives no routed requests, so before giving it weight ask its instance directly: on a local run, request <code>/health</code> on the replica's port (pin it with <code>ports</code>), and read its log in <code>state/agents/&lt;instance&gt;.log</code>. The answer names the instance. Once it has weight, read <code>x-ragbits-revision</code> on real responses.</li>
+</ol>
+<pre data-lang="bash"><code>curl -s http://127.0.0.1:8111/health                     # the v2 replica, on its pinned port
+curl -s -o /dev/null -D - https://helpdesk.example.com/api/config | grep -i x-ragbits</code></pre>
+<p><b>To roll back</b>, walk the table backwards. From step 3, setting <code>v1: 100</code>, <code>v2: 0</code> returns exactly the cohorts that moved and nobody else. Do not roll back by deleting a revision that still has weight.</p>
+<div class="note warn"><span class="glyph">!</span><p>A canary whose instances are down is silent: its cohorts are served by the other revision. Read <code>x-ragbits-revision</code> after every step.</p></div>
+
+<h2>What a rollout keeps and what it does not move</h2>
+<ul>
+<li><b>A reply that is streaming stays where it started.</b> The instance is chosen before the request body is read and is never changed mid-request. A cohort moves on its next request.</li>
+<li><b>A restart cuts streams.</b> Replies passing through the launcher end when it restarts. With local processes the launcher also stops its instances on the way down: it signals each one to terminate and kills it after 5 seconds.</li>
+<li><b>Conversations are not moved, because they are not per revision.</b> With local processes the launcher hands every instance the deployment's one store, so a person who changes revision keeps their history, and a rollback finds what they wrote on the new build. A remote provider's instances receive the project's <code>env</code> and nothing from <code>[storage]</code>: point every revision at the same database yourself, through <code>[project.env]</code> or the provider's secrets.</li>
+<li><b>An instance's own state directory is not shared.</b> Each instance gets a private directory (<code>RAGBITS_STATE_DIR</code>). Files your code writes there stay with that instance and do not follow a cohort to another revision. On Kubernetes the directory is a volume that is deleted when its revision is removed.</li>
+</ul>
+
+<h2>Execution providers</h2>
+<p>An <b>execution provider</b> is where the launcher runs a project's instances. It starts them, reports their addresses and health, and stops them. The launcher still decides which cohort reaches which instance and proxies the traffic.</p>
+<div class="cards">
+  <div class="card"><span class="id">local</span><p>The default, built into the launcher. Each instance is a child process on the launcher's machine, with its log in <code>state/agents/&lt;instance&gt;.log</code> under the deployment home.</p></div>
+  <div class="card"><span class="id">remote</span><p>A separate service the launcher calls over HTTP. It runs container images instead of directories. A Kubernetes provider ships in the repository.</p></div>
+</div>
+<p>One provider is chosen at startup and kept for the life of the process. A second environment is a second deployment.</p>
+
+<h3>Point the launcher at a provider</h3>
+<pre data-lang="toml" data-file="ragbits.toml"><code>[provider]
+kind = "remote"
+url = "https://ragbits-provider.internal"
+
+[provider.timeouts]         # all optional
+startup_s = 900</code></pre>
+<div class="table"><table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>kind</code></td><td><code>local</code></td><td><code>local</code> or <code>remote</code>.</td></tr>
+<tr><td><code>url</code></td><td>required for <code>remote</code></td><td>The provider's base URL. Must be <code>https://</code> unless the host is loopback.</td></tr>
+<tr><td><code>credential</code></td><td>none</td><td>Sent unchanged as the <code>Authorization</code> header of every call. Prefer the <code>RAGBITS_PROVIDER_CREDENTIAL</code> environment variable, which wins over the file.</td></tr>
+<tr><td><code>insecure</code></td><td><code>false</code></td><td>Allows plain <code>http://</code> to another host and a missing credential. For a development provider only.</td></tr>
+<tr><td><code>timeouts.reachability_ms</code></td><td>1000</td><td>The connection check per instance when the proxy picks one.</td></tr>
+<tr><td><code>timeouts.health_ms</code></td><td>5000</td><td>One <code>/health</code> request to an instance.</td></tr>
+<tr><td><code>timeouts.startup_s</code></td><td>600</td><td>How long a newly applied project may take to become healthy.</td></tr>
+<tr><td><code>timeouts.request_s</code></td><td>15</td><td>One call to the provider itself.</td></tr>
+</tbody></table></div>
+<p>The local provider uses fixed budgets: 250 ms, 2 s and 30 s for the first three.</p>
+<p>At startup the launcher asks the provider who it is and which version of the provider contract it speaks. It refuses to start when the provider is unreachable, rejects the credential or speaks another version. The credential is required because your project's environment, secrets included, crosses this connection.</p>
+
+<h3 id="image-based-projects">Image-based projects</h3>
+<p>With a remote provider the project has no directory on the launcher's machine. <code>path</code>, <code>command</code>, <code>framework</code>, <code>socket</code> and <code>env_file</code> do not apply, and <code>name</code> is required. What to run goes in <code>[project.config]</code>, a table the launcher forwards to the provider without reading it:</p>
+<pre data-lang="toml" data-file="ragbits.toml"><code>[provider]
+kind = "remote"
+url = "https://ragbits-provider.internal"
+
+[storage]
+backend = "postgres"
+
+[project]
+name = "helpdesk"
+
+[project.config]
+source = { kind = "image", ref = "ghcr.io/acme/helpdesk:1.4.0" }
+resources = { cpu = "500m", memory = "1Gi" }
+storage = "10Gi"</code></pre>
+<ul>
+<li><code>ragbits schema</code> prints the JSON Schema of <code>[project.config]</code> for the active provider. It asks the running launcher (sign in first with <code>ragbits login --local</code>); with no launcher running it prints the local provider's schema.</li>
+<li>Nothing builds the image for you. Build and push it with your own pipeline, then name it in <code>ref</code>. A new image is an edit of the file and a restart, or a new revision with its own <code>config</code>.</li>
+<li>The image must follow the <a href="https://github.com/deepsense-ai/ragbits/tree/main/contract/agent-image/v2.md">agent-image contract</a>. <code>ragbits-conform --image &lt;ref&gt;</code>, installed with the <code>ragbits</code> package, checks a built image against it.</li>
+<li><code>ragbits stop</code> is refused on a remote provider, because removing the workloads would delete their volumes. Give a revision weight 0 to take it out of service.</li>
+</ul>
+
+<h3>The Kubernetes provider</h3>
+<p><code>rb2-provider-kubernetes</code> is the provider service for one namespace of one cluster. It turns each revision into a StatefulSet with a headless Service, one pod and one volume per replica, and keeps what the launcher asked for in a ConfigMap per project. It holds no database.</p>
+<pre data-lang="bash"><code>RAGBITS_PROVIDER_CREDENTIAL="Bearer $(openssl rand -hex 32)" \
+RAGBITS_REGISTRY="ghcr.io/acme" RAGBITS_REGISTRY_AUTH=none \
+python -m rb2.provider_kubernetes</code></pre>
+<p>Inside a pod it uses the pod's service account; elsewhere, your kubeconfig.</p>
+<div class="table"><table>
+<thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>RAGBITS_PROVIDER_CREDENTIAL</code></td><td>required</td><td>Compared with the <code>Authorization</code> header of every call. Give the launcher the same value.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_INSECURE</code></td><td>off</td><td><code>1</code> serves without a credential. Development only.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_NAMESPACE</code></td><td><code>POD_NAMESPACE</code>, else <code>default</code></td><td>The one namespace the service owns.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_BIND</code>, <code>RAGBITS_PROVIDER_PORT</code></td><td><code>0.0.0.0</code>, <code>8080</code></td><td>Where the service listens.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_INSTANCE_PORT</code></td><td><code>8000</code></td><td>The container port every instance listens on.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_DEFAULT_STORAGE</code></td><td><code>1Gi</code></td><td>Volume size for a revision whose <code>config</code> has no <code>storage</code>.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_STORAGE_CLASS</code></td><td>cluster default</td><td>Storage class of instance volumes.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_FS_GROUP</code></td><td><code>1000</code></td><td>Group the volume is writable to; <code>none</code> skips it.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_IMAGE_PULL_SECRET</code></td><td>none</td><td>Pull secret for instance pods, also used to resolve an image tag to its digest.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_TERMINATION_GRACE_S</code></td><td><code>30</code></td><td>Seconds a stopping pod gets before it is killed.</td></tr>
+<tr><td><code>RAGBITS_PROVIDER_RESYNC_INTERVAL_S</code></td><td><code>60</code></td><td>How often every stored project is re-applied.</td></tr>
+<tr><td><code>RAGBITS_REGISTRY</code></td><td>required on a cluster</td><td>The repository prefix project images are pushed under.</td></tr>
+<tr><td><code>RAGBITS_REGISTRY_AUTH</code>, <code>RAGBITS_REGISTRY_SECRET</code></td><td><code>secret</code></td><td><code>secret</code> (needs the secret's name), <code>gcp-metadata</code> or <code>none</code>.</td></tr>
+</tbody></table></div>
+<ul>
+<li>A tag in <code>ref</code> is resolved to a digest once, and the digest is what runs. Moving the tag later changes nothing.</li>
+<li>Pods are never rolled inside a revision. A new image is a new revision, and traffic moves by weight.</li>
+<li>A revision dropped from <code>ragbits.toml</code> is removed with its volumes. Scaling <code>replicas</code> down keeps them.</li>
+<li>Give every deployment its own namespace and its own provider.</li>
+</ul>
+
+<h2>The Helm chart</h2>
+<p>The repository carries a chart at <a href="https://github.com/deepsense-ai/ragbits/tree/main/infra/helm/ragbits"><code>infra/helm/ragbits</code></a>. It deploys the launcher as one pod with a persistent volume, renders the launcher's configuration file from values, and deploys the Kubernetes provider beside it when <code>provider.enabled</code> is set.</p>
+<pre data-lang="bash"><code>helm install ragbits infra/helm/ragbits -n ragbits -f my-values.yaml
+kubectl -n ragbits rollout status statefulset/ragbits
+helm -n ragbits test ragbits</code></pre>
+<ul>
+<li>Required values: <code>image.repository</code>, <code>server.publicUrl</code> and <code>adminAuth.trustedProxies</code>. With the provider enabled: <code>provider.image.repository</code>, <code>provider.credentialSecret.name</code> and <code>provider.registry.repository</code>.</li>
+<li>There is no stock image. You build one that holds the launcher, your project and the chat UI from <a href="https://github.com/deepsense-ai/ragbits/tree/main/infra/docker"><code>infra/docker</code></a>.</li>
+<li><code>replicaCount</code> must be 1. The launcher itself does not scale out; an upgrade replaces the pod and drops streams in flight.</li>
+<li>The chart accepts one project per release. With the provider enabled, set <code>storage.backend: postgres</code>: the launcher refuses a file store beside a remote provider.</li>
+</ul>
+
+<div class="next">
+  <a href="operate-configure.html"><small>Previous</small>Configure a deployment</a>
+  <a class="fwd" href="operate-access.html"><small>Next</small>Operator access →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

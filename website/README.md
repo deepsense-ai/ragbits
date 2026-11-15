@@ -23,15 +23,35 @@ own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html
 | Page | What it covers |
 | --- | --- |
 | `index.html` | Landing page |
-| `docs.html` | Overview: the pieces, a turn end to end, the two histories, the five integration kinds |
+| `docs.html` | Overview: the pieces, a turn end to end, the two histories, the six integration kinds |
 | `tutorial-first-agent.html` | Tutorial: scaffold, run, brand and extend a first agent |
 | `agents.html` | Setting up an agent on every supported SDK |
-| `channels.html` | Web chat, embedding, Slack, writing a channel |
+| `app-hooks.html` | The `RagbitsApp` reference: routers, mounts, epilogue and after-reply, console tools, app config |
+| `subagents.html` | Delegating part of a turn to another agent |
+| `conversation-record.html` | Turn lifecycle, failure and cancellation, limits, `RUN_ERROR` codes |
+| `context-limits.html` | Compaction and what each SDK does at the context window |
+| `channels.html` | The channels overview: web chat, embedding, Slack, writing a channel |
+| `channel-slack.html`, `channel-mcp.html`, `channel-desktop.html` | One page per non-web channel |
+| `embed.html` | Hosting the chat in a React product: install, every prop, cross-origin rules |
 | `extensions.html` | Extensions overview: the catalog, the example app, and how to configure them in one place |
-| `ext-<id>.html` | One page per shipped extension (22), all with the same six sections: use case, set it up, what people see, options, how it works, related |
+| `ext-<id>.html` | One page per shipped extension (23), all with the same six sections: use case, set it up, what people see, options, how it works, related |
 | `evaluation.html` | Annotations, evaluations and simulations |
+| `annotation-dimensions.html` | Defining annotation dimensions from the console |
+| `analytics-datasets.html` | Showing an application's own data on the Analytics page |
 | `tutorial-build-extension.html` | Tutorial: build and package an extension |
 | `extension-reference.html` | Every extension part, hook and contract |
+| `chat-plugins.html` | Chat plugins, the extension UI shell and the frontend build |
+| `themes.html` | What a theme is, choosing one, writing one |
+| `write-an-adapter.html` | Connecting a new agent SDK |
+| `operate.html` | The launcher end to end: `ragbits up`, the daemon, what it hands the server |
+| `operate-configure.html` | `ragbits.toml`, storage backends, the server's environment |
+| `operate-rollouts.html` | Revisions, rollouts and execution providers |
+| `operate-access.html` | Console roles, the remote CLI, service accounts, lock-out |
+| `sign-in.html` | Password, Microsoft 365, generic OIDC, identity linking |
+| `retention.html` | What is kept, deleting, erasing and the retention purge |
+| `credential-screening.html` | Screening tool results and the event log, and the failure policy |
+| `operate-health.html` | Probe and metrics routes |
+| `cli.html` | Every `ragbits` command and the Python entry points |
 | `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md) |
 
 The website also serves the installer (ADR 0277). `bin/serve_website.py` answers `/install.sh` with
@@ -57,7 +77,8 @@ page (and the matching skill) in the same pull request.
 ## Extension pages
 
 The sidebar's *Extensions* category, the catalog's order and each page's Previous / Next come from
-`EXT_GROUPS` in `assets/site.js`. To document a new extension, copy `ext-memory.html` to
+`EXT_GROUPS` in `assets/site.js`. Every other page's place in the sidebar is `NAV` in the same file, and its
+Previous / Next links follow that order. To document a new extension, copy `ext-memory.html` to
 `ext-<id>.html` (an underscore in the id becomes a hyphen), keep the six `<h2>` sections with their
 ids (`use-case`, `set-it-up`, `what-people-see`, `options`, `how-it-works`, `related`), add the id to
 `EXT_GROUPS`, and add a card to the catalog in `extensions.html`. Whether an extension works as

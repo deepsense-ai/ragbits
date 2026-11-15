@@ -52,7 +52,7 @@ Extension(
 <tr><td><code>Server</code></td><td><code>conversation_reads</code></td><td><code>ConversationReads</code></td><td>the conversation list and replay</td></tr>
 <tr><td><code>Console</code></td><td><code>permissions</code></td><td><code>ConsolePermission</code>s, <code>admin:&lt;id&gt;:&lt;action&gt;</code></td><td>the launcher's permission catalogue</td></tr>
 <tr><td><code>Console</code></td><td><code>tools</code></td><td>a <code>ToolCatalog</code></td><td>the console's Tools page</td></tr>
-<tr><td><code>Policy</code></td><td><code>identity</code> | <code>access</code> | <code>scope_source</code></td><td>factories, one contributor per slot</td><td>every request</td></tr>
+<tr><td><code>Policy</code></td><td><code>identity</code> | <code>access</code> | <code>scope_source</code> | <code>agent_assignment</code></td><td>factories, one contributor per slot</td><td>every request</td></tr>
 <tr><td>—</td><td><code>surfaces</code></td><td><code>{channel id: value}</code></td><td>each channel</td></tr>
 <tr><td>—</td><td><code>channel</code></td><td><code>Channel</code></td><td>the runtime, once the app adds it</td></tr>
 </tbody></table></div>
@@ -65,6 +65,7 @@ Extension(
 <li>A schema without a tenant erasure is refused by <code>conformance</code>. If rows must outlive a tenant on purpose, say why with <code>Erasure.retained(reason)</code>.</li>
 <li>Erase callbacks run inside the erase transaction and return <code>{table name: rows deleted}</code>.</li>
 </ul>
+<p><a href="retention.html">Retention and erasure</a> describes what a delete, a purge and an erase each remove from the operator's side.</p>
 
 <h2>Server state and routes</h2>
 <pre data-lang="python"><code>@asynccontextmanager
@@ -176,16 +177,16 @@ Extension(
 <p>Permission ids are <code>admin:&lt;extension id&gt;:&lt;action&gt;</code>; the boot refuses one outside the extension's branch. Routes admit only calls the launcher signed, with <code>launcher_only(&lt;relay scope&gt;)</code>.</p>
 
 <h2>Policy slots</h2>
-<p>Three slots take at most one contributor each: <code>identity</code> (who a request is for, today <code>auth</code>), <code>access</code> (what a principal may reach, today <code>shares</code>) and <code>scope_source</code> (which scopes a principal holds, today <code>permissions</code>). Two contributors to one slot is a boot error, and a policy cannot be behind a feature flag.</p>
+<p>Four slots take at most one contributor each: <code>identity</code> (who a request is for, today <code>auth</code>), <code>access</code> (what a principal may reach, today <code>shares</code>), <code>scope_source</code> (which scopes a principal holds, today <code>permissions</code>) and <code>agent_assignment</code> (which agent a new conversation is pinned to, today <code>experiments</code>). Two contributors to one slot is a boot error. The first three cannot be behind a feature flag. <code>agent_assignment</code> follows its extension's flag: switched off, the request's own choice of agent stands.</p>
 
 <h2>Web surface</h2>
 <p>A web surface is a <code>ChatPlugin</code> shipped as source in the Python package and compiled into the chat at image build. A plugin has three sides:</p>
 <ul>
 <li><code>events</code> fold its custom events into the store.</li>
 <li><code>renderers</code> draw a custom event or block in the transcript.</li>
-<li><code>Ui</code> places controls in named slots: <code>headerActions</code>, <code>sidebar</code> or <code>menu</code>, <code>composerAbove</code>, <code>conversationTop</code> and the docked panel.</li>
+<li><code>Ui</code> places controls in named slots: <code>headerActions</code>, <code>headerCenter</code> or <code>navigation</code>, <code>sidebar</code> or <code>menu</code>, <code>composerAbove</code>, <code>composerBar</code>, <code>conversationTop</code> and the docked panel.</li>
 </ul>
-<p><code>npm run build:extensions</code> in <code>channels/web</code> builds every surface; <code>ragbits-ui build</code> composes them into the chat, and the server checks the built manifest against the installed extensions at boot.</p>
+<p><code>ragbits-ui build</code> composes the surfaces of the installed extensions into the chat, and the server checks the built manifest against the enabled extensions at boot. <a href="chat-plugins.html">Extend the chat UI</a> is the full reference: the plugin shape, every slot and context field, the shell components and the build.</p>
 
 <h2>Providers</h2>
 <pre data-lang="bash"><code>uv run ragbits-extension new okta --provider-of auth --dir extensions</code></pre>
@@ -205,7 +206,7 @@ okta = "ragbits_auth_okta:provider_from_env"</code></pre>
 
 <div class="next">
   <a href="tutorial-build-extension.html"><small>Previous</small>Tutorial: build an extension</a>
-  <a class="fwd" href="skills.html"><small>Next</small>Agent skills →</a>
+  <a class="fwd" href="chat-plugins.html"><small>Next</small>Extend the chat UI →</a>
 </div>
 </main>
 <nav id="toc"></nav>

@@ -804,8 +804,8 @@ img, svg { max-width: 100%; }
 .focus .go { font-size: 14.5px; color: var(--blue-ink); font-weight: 500; margin-top: 4px; }
 
 /* integration map */
-.kinds-map { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 1000px) { .kinds-map { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kinds-map { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1100px) { .kinds-map { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .kinds-map { grid-template-columns: minmax(0, 1fr); } }
 .kind { position: relative; border-radius: 12px; padding: 18px; background: var(--bg); border: 1px solid var(--line); display: grid; gap: 8px; align-content: start; }
 .kind::after { content: ""; position: absolute; left: 50%; bottom: -13px; width: 2px; height: 12px; background: var(--line-strong); }

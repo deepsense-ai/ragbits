@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Configure a deployment · ragbits v2</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<script src="assets/brand.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<header id="site-header"></header>
+<div class="wrap docs">
+<nav id="sidebar"></nav>
+<main class="article">
+<header>
+  <div class="eyebrow">Operate</div>
+  <h1>Configure a deployment</h1>
+  <p class="lede">The reference for everything a deployment can set: the launcher's <code>ragbits.toml</code>, the storage backend, the environment the Python server reads, and the values an operator can change from the console.</p>
+</header>
+
+<h2>Where the launcher looks</h2>
+<p>Every <code>ragbits</code> command starts from the <b>project directory</b>: the working directory or its nearest ancestor that holds <code>.ragbits/</code>, <code>ragbits.toml</code>, <code>pyproject.toml</code>, <code>server.py</code>, <code>Cargo.toml</code> or <code>.git</code>. The <b>deployment home</b>, where the launcher keeps its state, is <code>.ragbits/</code> inside it, or the directory <code>RAGBITS_HOME</code> names.</p>
+<p>The configuration file is the first of these:</p>
+<ol>
+<li>The file <code>RAGBITS_CONFIG</code> names, resolved against the working directory.</li>
+<li><code>ragbits.toml</code> in the project directory. Check this one in beside the code.</li>
+<li><code>config.toml</code> in the deployment home. <code>ragbits init</code> writes this one.</li>
+</ol>
+<p>None of them has to exist: a directory with a <code>server.py</code> runs on defaults. Every command reads the file again, and <code>ragbits up</code> never writes it. To change a setting, edit the file and restart the launcher (<code>ragbits down &amp;&amp; ragbits up -d</code>, or ctrl-c and <code>ragbits up</code>). <a href="operate.html">Run a project</a> describes what the launcher does with these settings.</p>
+<pre data-lang="toml" data-file="ragbits.toml"><code>[project]
+name = "helpdesk"
+command = ["uv", "run", "python", "-m", "helpdesk.app"]
+env = { RAGBITS_TENANT_ID = "acme" }
+
+[server]
+port = 8000</code></pre>
+
+<h2>The [project] table</h2>
+<p>Write only what differs from the default.</p>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>name</code></td><td><code>pyproject.toml</code>'s <code>[project] name</code>, else the directory name</td><td>The project's identity: its log file and its state directory carry it. Lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most 63 characters. State it when the directory may be renamed.</td></tr>
+<tr><td><code>path</code></td><td>The configuration file's directory</td><td>The directory the command runs in, relative to the configuration file. <code>ragbits init</code> writes it as an absolute path.</td></tr>
+<tr><td><code>command</code></td><td><code>["uv", "run", "server.py"]</code></td><td>What starts the project's server.</td></tr>
+<tr><td><code>port</code></td><td><code>8101</code></td><td>The port the server listens on, handed down as <code>PORT</code> and <code>AGUI_PORT</code>. <code>RAGBITS_PROJECT_PORT</code> overrides it.</td></tr>
+<tr><td><code>socket</code></td><td>unset</td><td>A Unix socket the server binds instead of the port, relative to <code>path</code> and handed down as <code>AGUI_UDS</code>. The full path may be at most 100 bytes. It cannot be combined with <code>revisions</code>.</td></tr>
+<tr><td><code>env_file</code></td><td><code>.env</code> when the project has one</td><td>A file of <code>KEY=VALUE</code> lines, relative to <code>path</code>, added to the server's environment. A named file that is missing fails the start.</td></tr>
+<tr><td><code>env</code></td><td>none</td><td>Variables for the server, applied over <code>env_file</code>. The names the launcher sets itself are refused: <code>PORT</code>, <code>AGUI_PORT</code>, <code>AGUI_UDS</code>, <code>RAGBITS_LAUNCHER</code>, <code>RAGBITS_INSTANCE_ID</code>, <code>RAGBITS_REVISION</code>, <code>RAGBITS_REPLICA</code> and <code>RAGBITS_LAUNCHER_PUBLIC_KEY</code>.</td></tr>
+<tr><td><code>autostart</code></td><td><code>true</code></td><td><code>false</code> starts the launcher and the console without the server. Start it later with <code>ragbits start</code>.</td></tr>
+<tr><td><code>framework</code></td><td>Detected from <code>pyproject.toml</code> and <code>server.py</code></td><td>The agent SDK's id: <code>pydantic_ai</code>, <code>claude_agent</code>, <code>openai_agents</code> or <code>ragbits</code>. Shown by <code>ragbits status</code> and used by <code>ragbits dev</code>. Empty when nothing is detected.</td></tr>
+<tr><td><code>revisions</code></td><td>one implicit revision</td><td><code>[[project.revisions]]</code> entries with weights and replicas. See <a href="operate-rollouts.html">Revisions, rollouts and execution providers</a>.</td></tr>
+<tr><td><code>config</code></td><td>none</td><td>Settings for a remote execution provider, passed through unread. Same page.</td></tr>
+<tr><td><code>withhold_conversations</code></td><td><code>false</code></td><td><code>true</code> keeps conversation content out of the console for every operator, administrators included.</td></tr>
+</tbody></table></div>
+
+<h2>The [server] table</h2>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>bind</code></td><td><code>127.0.0.1</code></td><td>The address the launcher listens on. Any other address needs <code>public_url</code> and <code>[server.admin_auth]</code>; see <a href="operate.html#loopback-and-public-binds">Loopback and public binds</a>.</td></tr>
+<tr><td><code>port</code></td><td><code>8000</code></td><td>The one port a browser uses. <code>RAGBITS_PORT</code> overrides it.</td></tr>
+<tr><td><code>public_url</code></td><td>unset</td><td>The address browsers reach the launcher at, such as <code>https://helpdesk.acme.dev</code>. It becomes the server's <code>BASE_URL</code>.</td></tr>
+<tr><td><code>[server.admin_auth]</code></td><td>unset</td><td>The authenticating proxy whose identity headers the launcher accepts. See <a href="operate-access.html">Operator access</a>.</td></tr>
+<tr><td><code>[server.console_auth]</code></td><td>unset</td><td>Redirect sign-in providers and the session lifetime. See <a href="sign-in.html">Sign-in providers</a>.</td></tr>
+</tbody></table></div>
+<p>The rest of the file is documented where it is used: <code>[execution]</code> and <code>[provider]</code> on <a href="operate-rollouts.html">Revisions, rollouts and execution providers</a>, and <code>[remotes.&lt;name&gt;]</code> with <code>default_remote</code> on <a href="operate-access.html">Operator access</a>.</p>
+
+<h2 id="storage">The [storage] table</h2>
+<p>A deployment has one store. It holds the project's record (conversations, turns and every extension's data) and the launcher's own state (console accounts, sessions and its signing key). <code>[storage]</code> chooses the engine.</p>
+<div class="table"><table>
+<thead><tr><th><code>backend</code></th><th>Project's record</th><th>Launcher's state</th><th>Server processes</th></tr></thead>
+<tbody>
+<tr><td><code>redb</code> (default)</td><td><code>.ragbits/state/ragbits.redb</code></td><td><code>.ragbits/state/registry.redb</code></td><td>one</td></tr>
+<tr><td><code>sqlite</code></td><td><code>.ragbits/state/ragbits.sqlite</code></td><td><code>.ragbits/state/registry.redb</code></td><td>one</td></tr>
+<tr><td><code>postgres</code></td><td>a schema, <code>ragbits</code> by default</td><td>a second schema, <code>ragbits_launcher</code> by default</td><td>any number</td></tr>
+</tbody></table></div>
+<div class="cards">
+  <div class="card"><span class="id">redb</span><p>An embedded file with nothing to install or run. The right choice for one machine, and what you get with no <code>[storage]</code> table.</p></div>
+  <div class="card"><span class="id">sqlite</span><p>The same single-machine shape with the record in a SQLite file. A home that already holds <code>state/ragbits.sqlite</code> stays on it while <code>backend</code> is unset.</p></div>
+  <div class="card"><span class="id">postgres</span><p>The shared store. Required for a revision with more than one replica and for a remote execution provider. Nothing durable stays on the launcher's disk.</p></div>
+</div>
+<div class="table"><table>
+<thead><tr><th>Field</th><th>Applies to</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>backend</code></td><td>all</td><td><code>redb</code>, <code>sqlite</code> or <code>postgres</code>.</td></tr>
+<tr><td><code>path</code></td><td>file backends</td><td>Another location for the record file. A relative path resolves against the launcher's working directory.</td></tr>
+<tr><td><code>dsn</code></td><td>postgres</td><td>The connection string, for a development file. Prefer <code>RAGBITS_DB_DSN</code> in the launcher's environment, which wins and keeps the credential out of the file.</td></tr>
+<tr><td><code>schema</code></td><td>postgres</td><td>The schema of the project's record. Default <code>ragbits</code>.</td></tr>
+<tr><td><code>launcher_schema</code></td><td>postgres</td><td>The schema of the launcher's state. Default <code>&lt;schema&gt;_launcher</code>. It must differ from <code>schema</code>.</td></tr>
+<tr><td><code>pool_size</code></td><td>postgres</td><td>Connections one server process may hold. Default 8. Must be stated when <code>[server] bind</code> is not loopback.</td></tr>
+</tbody></table></div>
+<pre data-lang="toml" data-file="ragbits.toml"><code>[storage]
+backend = "postgres"
+schema = "acme_helpdesk"     # the launcher's state goes to acme_helpdesk_launcher
+pool_size = 8</code></pre>
+<pre data-lang="bash"><code>export RAGBITS_DB_DSN=postgresql://helpdesk:...@db.internal/helpdesk
+ragbits up -d</code></pre>
+<ul>
+<li>The project needs the PostgreSQL driver: <code>uv add "rb2-db[postgres]"</code>.</li>
+<li>Schema names are lowercase identifiers. <code>public</code> and names starting with <code>pg_</code> are refused. Both schemas are created on first use, so the database role needs the right to create them.</li>
+<li>The launcher's own connection accepts <code>sslmode</code> <code>disable</code>, <code>prefer</code> or <code>require</code>. Other modes are refused.</li>
+<li>On its first PostgreSQL start the launcher copies an existing <code>state/registry.redb</code> into the empty launcher schema and renames the file <code>registry.redb.imported</code>, so console accounts carry over. The project's record is not moved for you.</li>
+<li>Mismatches are refused at start: PostgreSQL fields with a file backend, <code>path</code> with <code>postgres</code>, or a file one engine wrote offered to the other. A store is never converted in place.</li>
+</ul>
+<p>The launcher hands the choice to the server as <code>RAGBITS_DB_BACKEND</code>, plus <code>RAGBITS_DB_PATH</code> for a file or <code>RAGBITS_DB_DSN</code>, <code>RAGBITS_POSTGRES_SCHEMA</code> and <code>RAGBITS_DB_POOL_SIZE</code> for PostgreSQL. A server run without the launcher reads the same variables. With none set it opens <code>./.ragbits/ragbits.redb</code>.</p>
+
+<h3>The state key</h3>
+<p>The launcher signs its calls to the project with a key it keeps in the store. Set <code>RAGBITS_STATE_KEY</code> (at least 32 characters) in the launcher's environment and the key is stored encrypted, which matters once the store is a database that is dumped and backed up. Keep the value with the deployment's other secrets: once the key is encrypted, the launcher refuses to start without it. The project never receives it.</p>
+
+<h2>The launcher's environment</h2>
+<div class="table"><table>
+<thead><tr><th>Variable</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>RAGBITS_HOME</code></td><td>The deployment home, instead of <code>.ragbits/</code> in the project directory.</td></tr>
+<tr><td><code>RAGBITS_CONFIG</code></td><td>The configuration file.</td></tr>
+<tr><td><code>RAGBITS_PORT</code>, <code>RAGBITS_PROJECT_PORT</code></td><td>Override <code>[server] port</code> and <code>[project] port</code>. Every command in the same shell agrees on them.</td></tr>
+<tr><td><code>RAGBITS_DB_DSN</code></td><td>The PostgreSQL connection string.</td></tr>
+<tr><td><code>RAGBITS_STATE_KEY</code></td><td>Encrypts the launcher's signing key at rest.</td></tr>
+<tr><td><code>RAGBITS_FRONTEND_DIST</code></td><td>A built chat UI to hand the project instead of the installed one.</td></tr>
+<tr><td><code>RUST_LOG</code></td><td>The launcher's log filter. Default <code>info,hyper=warn</code>.</td></tr>
+</tbody></table></div>
+
+<h2 id="server-environment">The server's environment</h2>
+<p>These are the variables the Python server reads. Set them in the project's <code>.env</code>, in <code>[project] env</code>, or in the environment of a server you run yourself. Under the launcher, the port or socket, <code>BASE_URL</code> and, on a public address, <code>AGUI_ALLOWED_ORIGINS</code> are set for you.</p>
+<div class="table"><table>
+<thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>AGUI_HOST</code>, <code>AGUI_PORT</code></td><td><code>127.0.0.1</code>, <code>8100</code></td><td>The address and port <code>app.run()</code> binds.</td></tr>
+<tr><td><code>AGUI_UDS</code></td><td>unset</td><td>A Unix socket to bind instead.</td></tr>
+<tr><td><code>BASE_URL</code></td><td><code>http://&lt;AGUI_HOST&gt;:&lt;AGUI_PORT&gt;</code></td><td>The address a browser reaches the server at. OAuth callbacks are built on it, and an <code>https://</code> value makes session cookies <code>Secure</code>.</td></tr>
+<tr><td><code>AGUI_ALLOWED_ORIGINS</code></td><td><code>http://localhost:5173,http://localhost:5175</code></td><td>Comma-separated origins allowed to call the server cross-origin with credentials. <code>*</code> is refused. An empty value means same-origin only. Left unset with a <code>BASE_URL</code> that is not local, the server refuses to boot unless <code>RAGBITS_AUTH_DISABLED</code> is set.</td></tr>
+<tr><td><code>AGUI_AGENT</code></td><td>the first registered agent</td><td>The agent that serves a request which names none.</td></tr>
+<tr><td><code>RAGBITS_TENANT_ID</code></td><td><code>demo-tenant</code></td><td>The tenant a request belongs to when its identity supplies none.</td></tr>
+<tr><td><code>RAGBITS_AUTH_DISABLED</code></td><td>unset</td><td><code>1</code>, <code>true</code> or <code>yes</code> answers every request as one synthetic user (<code>RAGBITS_USER_ID</code>, default <code>dev</code>). For local development only. A boot error when <code>BASE_URL</code> is a non-localhost <code>http://</code> address.</td></tr>
+<tr><td><code>RAGBITS_DISABLE_EXTENSIONS</code></td><td>unset</td><td>Comma-separated extension ids to turn off in this process.</td></tr>
+<tr><td><code>RAGBITS_TURNS_PER_HOUR</code></td><td><code>120</code></td><td>Turns one user may start on <code>POST /agui</code> per hour. <code>0</code> lifts the cap.</td></tr>
+<tr><td><code>RAGBITS_SHARE_ACTIONS_PER_HOUR</code></td><td><code>60</code></td><td>Invites and share links one user may create per hour. <code>0</code> lifts the cap.</td></tr>
+<tr><td><code>RAGBITS_SHARE_LOOKUPS_PER_HOUR</code></td><td><code>600</code></td><td>Share links one user may open per hour. <code>0</code> lifts the cap.</td></tr>
+<tr><td><code>RAGBITS_PENDING_SHARE_TTL_DAYS</code></td><td><code>30</code></td><td>Days a share addressed to someone without an account waits for their first sign-in.</td></tr>
+<tr><td><code>RAGBITS_MAX_REQUEST_BYTES</code></td><td><code>41943040</code> (40 MiB)</td><td>The largest <code>POST /agui</code> body, attachments included. A larger one answers <code>413</code>.</td></tr>
+<tr><td><code>RAGBITS_SSE_HEARTBEAT_S</code></td><td><code>5</code></td><td>Seconds of silence before the server writes a keep-alive comment into an open reply stream, so a proxy on the path does not close it. <code>0</code> turns it off.</td></tr>
+<tr><td><code>RAGBITS_SHUTDOWN_BUDGET_S</code></td><td>unset</td><td>Seconds the server has between SIGTERM and exit. Unset, the shutdown is not bounded.</td></tr>
+<tr><td><code>RAGBITS_METRICS_OPEN</code></td><td>unset</td><td>Serves the server's metrics without a launcher-signed call. See <a href="operate-health.html">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<ul>
+<li>A cap that is spent answers <code>429</code> with a <code>Retry-After</code> header. The counters of the three hourly caps above live in the server process: they reset on restart, and each replica grants the full allowance.</li>
+<li>A malformed number is ignored with a warning in the log, and the default applies.</li>
+<li>Two extensions add caps of their own: <code>RAGBITS_SIGN_IN_STARTS_PER_HOUR</code> (600, <a href="ext-auth.html">auth</a>) and <code>RAGBITS_BUG_REPORTS_PER_HOUR</code> (20, <a href="ext-bugreports.html">bugreports</a>).</li>
+<li>Uploads have no variable. The app turns them on in code with <code>app.set_uploads(True, max_bytes=..., max_count=..., max_total_bytes=..., allowed_mime_types=[...])</code>, and they are off by default.</li>
+<li>The storage variables are in <a href="#storage">the storage section</a>, and the three that control credential screening are on <a href="credential-screening.html">Credential screening</a>.</li>
+</ul>
+
+<h2>Values an operator can change: config.py</h2>
+<p>A project made with <code>ragbits init</code> declares its values in one class, the <b>app config</b>. Each field has its default in code. Three markers decide where else a value may come from:</p>
+<pre data-lang="python" data-file="config.py"><code>from typing import Annotated
+
+import rb2
+from pydantic import Field
+
+
+class Config(rb2.AppConfig):
+    model: Annotated[str, rb2.Env("PYDANTIC_AI_MODEL")] = "openai:gpt-4o-mini"
+    """The model the agent runs on."""
+
+    turns_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_TURNS_PER_HOUR"), rb2.Editable()] = 120
+    """Chat turns one user may start per hour; 0 lifts the cap."""
+
+    max_request_bytes: Annotated[int, Field(ge=1), rb2.Env("RAGBITS_MAX_REQUEST_BYTES")] = 40 * 1024 * 1024
+    """The largest chat request the server reads, attachments included."""
+
+    openai_api_key: Annotated[str | None, rb2.Env("OPENAI_API_KEY"), rb2.Secret()] = None
+    """The OpenAI API key."""
+
+
+config = Config()</code></pre>
+<div class="table"><table>
+<thead><tr><th>Marker</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>rb2.Env("NAME")</code></td><td>The field reads that environment variable when it is set. A field without it reads nothing from the environment.</td></tr>
+<tr><td><code>rb2.Editable()</code></td><td>An operator may change the field from the console while the project runs.</td></tr>
+<tr><td><code>rb2.Secret()</code></td><td>The console shows only whether the field is set. A secret cannot be editable.</td></tr>
+</tbody></table></div>
+<p>A field's value is the first of: the console's value, the environment variable, the default. <code>server.py</code> serves the class with <code>app.set_app_config(config)</code>.</p>
+<p>A field bound to one of the server's own variables is what the server uses for that setting. This works for the settings the server reads through the app config: <code>RAGBITS_TURNS_PER_HOUR</code>, <code>RAGBITS_SHARE_ACTIONS_PER_HOUR</code>, <code>RAGBITS_SHARE_LOOKUPS_PER_HOUR</code>, <code>RAGBITS_PENDING_SHARE_TTL_DAYS</code>, <code>RAGBITS_MAX_REQUEST_BYTES</code> and <code>RAGBITS_SSE_HEARTBEAT_S</code>. The scaffold declares all six and marks the three hourly caps editable, so you can raise a cap without a restart. The other variables in the table above are read from the environment only.</p>
+<h3>The App config page</h3>
+<p>In the console, <b>Configuration → App config</b> lists every field with its value, where the value came from and who last changed it. The page appears when the project calls <code>set_app_config</code>.</p>
+<ul>
+<li>Reading the page needs the <code>admin:config:read</code> permission, which the Viewer role has. Changing or resetting a value needs <code>admin:config:manage</code>, which the Manager role has.</li>
+<li>Every value is validated against the field's annotation, and a value the field does not accept is refused.</li>
+<li>An edit applies at once on the instance that received it, and within five seconds on other instances that share the database.</li>
+<li>Resetting a field returns it to the environment's value or the default.</li>
+<li>A value that is read once at boot, such as the web channel's welcome text, keeps what it was given until a restart. The class decides what is editable, not the console.</li>
+</ul>
+
+<div class="next">
+  <a href="operate.html"><small>Previous</small>Run a project</a>
+  <a class="fwd" href="operate-rollouts.html"><small>Next</small>Revisions and rollouts →</a>
+</div>
+</main>
+<nav id="toc"></nav>
+</div>
+<footer id="site-footer"></footer>
+</body>
+</html>

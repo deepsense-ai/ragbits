@@ -11,7 +11,7 @@ your code imports today.
 
 | Skill | Load it when you… |
 | --- | --- |
-| [`ragbits-v2`](ragbits-v2/SKILL.md) | start any ragbits v2 task: vocabulary, the five integration kinds, the import map, the CLIs, and which skill to load next |
+| [`ragbits-v2`](ragbits-v2/SKILL.md) | start any ragbits v2 task: vocabulary, the six integration kinds, the import map, the CLIs, and which skill to load next |
 | [`ragbits-agent-setup`](ragbits-agent-setup/SKILL.md) | create the app, register an agent written with Pydantic AI, OpenAI Agents, Claude Agent SDK, ragbits v1 or pi, and run it |
 | [`ragbits-channels`](ragbits-channels/SKILL.md) | configure the web chat, embed the widget in another app, answer in Slack, or write a new channel |
 | [`ragbits-extensions`](ragbits-extensions/SKILL.md) | switch on and configure shipped features: feedback, memory, connections, skills, auth, permissions, search, files and the rest |

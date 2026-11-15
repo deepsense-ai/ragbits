@@ -268,7 +268,7 @@
         <ol class="qs-steps">
           <li><span class="n">1</span><div><b>Install the CLI</b><div class="install"><span data-install>curl -LsSf &lt;site&gt;/install.sh | sh</span><button class="copy" type="button">Copy</button></div></div></li>
           <li><span class="n">2</span><div><b>Create a sample project</b><div class="install"><span>ragbits init --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div><p>Already have a project? <code>ragbits skills</code> in its directory adds the skills for Claude Code, Codex and pi.</p></div></li>
-          <li><span class="n">3</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
+          <li><span class="n">3</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; cp .env.example .env &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
           <li><span class="n">4</span><div><b>Open the links it prints</b><p>The chat for your users, and the operator console at <code>/admin/</code>. Then make the agent yours: <a href="tutorial-first-agent.html">the first-agent tutorial</a> picks up from here.</p></div></li>
         </ol>
       </div>
@@ -280,7 +280,7 @@
             <div class="ql ok" style="--d:1">  ✓ ragbits → ~/.local/bin/ragbits</div>
             <div class="ql" style="--d:2"><b>$</b> ragbits init --name helpdesk --framework pydantic_ai</div>
             <div class="ql ok" style="--d:3">  ✓ created helpdesk/ · pydantic_ai · web chat · console · skills</div>
-            <div class="ql" style="--d:4"><b>$</b> cd helpdesk &amp;&amp; ragbits up</div>
+            <div class="ql" style="--d:4"><b>$</b> cd helpdesk &amp;&amp; cp .env.example .env &amp;&amp; ragbits up</div>
             <div class="ql dim" style="--d:5">  helpdesk is up</div>
             <div class="ql link" style="--d:6">  chat     → http://localhost/…</div>
             <div class="ql link" style="--d:7">  console  → http://localhost/admin/</div>
@@ -641,7 +641,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
       <div class="focus-grid">
         <a class="focus" href="agents.html"><span class="kicker">guide · agents</span><h3>Set up an agent</h3><p>Register an agent function for your SDK, read the user's identity, attach tools and run it with <code>ragbits up</code>.</p><span class="go">Setting up an agent →</span></a>
         <a class="focus" href="channels.html"><span class="kicker">guide · channels</span><h3>Reach people where they are</h3><p>Brand the web chat, embed it in your product as a widget or popup, or answer in Slack threads and DMs.</p><span class="go">Channels →</span></a>
-        <a class="focus" href="extensions.html"><span class="kicker">catalog · 22 extensions</span><h3>Add features as packages</h3><p>Memory, connections, feedback, files, search, shares, skills and more. Each one has a page with a use case.</p><span class="go">Extensions →</span></a>
+        <a class="focus" href="extensions.html"><span class="kicker">catalog · 23 extensions</span><h3>Add features as packages</h3><p>Memory, connections, feedback, files, search, shares, skills and more. Each one has a page with a use case.</p><span class="go">Extensions →</span></a>
         <a class="focus" href="evaluation.html"><span class="kicker">guide · evaluation</span><h3>Measure what happened</h3><p>Label turns as they're written, score recorded conversations with your own metrics, and run simulated users against a staging agent.</p><span class="go">Evaluation →</span></a>
         <a class="focus" href="tutorial-build-extension.html"><span class="kicker">tutorial · build</span><h3>Create your own extension</h3><p>A table, routes, a per-turn capability and erasure, written in the main file and then packaged for any app.</p><span class="go">Build an extension →</span></a>
         <a class="focus" href="skills.html"><span class="kicker">for coding agents</span><h3>Let your coding agent help</h3><p>Six skills for Claude Code, Codex and Pi that teach the API, the rules and the checklists.</p><span class="go">Agent skills →</span></a>
@@ -653,13 +653,14 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Architecture</span>
-        <h2>Everything plugs in one of five ways</h2>
+        <h2>Everything plugs in one of six ways</h2>
         <p>Each kind has one contract, one way of being found and one home in the repository. Decide which one you're writing and the rest of the docs follow the same split.</p>
       </div>
       <div class="kinds-map">
         <div class="kind"><span class="tag">adapter</span><h3>Below the turn</h3><p>Translates one agent SDK into AG-UI and keeps its memory. Owns no state.</p><code>rb2.adapters</code></div>
         <div class="kind"><span class="tag">extension</span><h3>A feature</h3><p>One durable id and grouped parts: turn, data, server, console, policy, surfaces.</p><code>rb2.extensions</code></div>
         <div class="kind"><span class="tag">channel</span><h3>A transport</h3><p>Carries the conversation: the web chat, Slack. Off until the app adds it.</p><code>rb2.channels</code></div>
+        <div class="kind"><span class="tag">theme</span><h3>A look</h3><p>Palettes the chat and the console wear, shipped as a package.</p><code>rb2.themes</code></div>
         <div class="kind"><span class="tag">provider</span><h3>Fills a slot</h3><p>Plugs into one extension: a sign-in IdP, a feedback sink, a vector backend.</p><code>ragbits.&lt;ext&gt;.&lt;kind&gt;</code></div>
         <div class="kind"><span class="tag">app hook</span><h3>Your code</h3><p>Lives in the main file: <code>app.agent</code>, <code>use_router</code>, <code>mount</code>, <code>set_epilogue</code>.</p><code>RagbitsApp</code></div>
       </div>
@@ -694,6 +695,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
         <a class="ext" href="ext-annotations.html" data-where="console"><span class="ext-n">annotations</span><p>Closed-label classification of each conversation.</p><span class="where">in the console</span></a>
         <a class="ext" href="ext-analytics.html" data-where="console"><span class="ext-n">analytics</span><p>The read model behind the console's charts.</p><span class="where">in the console</span></a>
         <a class="ext" href="ext-evaluations.html" data-where="console"><span class="ext-n">evaluations</span><p>Score recorded conversations with your metrics.</p><span class="where">in the console</span></a>
+        <a class="ext" href="ext-experiments.html" data-where="console"><span class="ext-n">experiments</span><p>A/B tests across variant agents.</p><span class="where">in the console</span></a>
         <a class="ext" href="ext-simulations.html" data-where="console"><span class="ext-n">simulations</span><p>Simulated users working through scenarios.</p><span class="where">in the console</span></a>
         <a class="ext" href="ext-pets.html" data-where="chat"><span class="ext-n">pets</span><p>The pixel rabbit, and friends.</p><span class="where">in the chat</span></a>
         <a class="ext" href="ext-voice.html" data-where="chat"><span class="ext-n">voice</span><p>Speech in and out through a provider.</p><span class="where">in the desktop app</span></a>

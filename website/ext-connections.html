@@ -107,11 +107,13 @@ conns.add(
 <li><b>Tool results.</b> Core screens what a tool returns and replaces a credential with a labelled placeholder before the result reaches the model.</li>
 <li><b>Routes.</b> Under <code>/api/connections</code>: the person's status for each connection, <code>/{id}/authorize</code> and <code>/authorize-all</code> to start a consent, <code>/callback</code> for the service's redirect, and <code>DELETE /{id}</code> to disconnect. All need a signed-in person except the callback, which trusts a single-use state valid for ten minutes. Under <code>RAGBITS_AUTH_DISABLED=1</code> every route answers 503.</li>
 <li><b>Erasure.</b> A grant belongs to the person, not to a conversation, so deleting a conversation removes nothing. <i>Disconnect</i> deletes the grant. Erasing a tenant removes the bindings of its service accounts; grants are keyed by the resolver's own key and are not swept by it.</li>
-<li><b>What an operator can switch.</b> List the catalog as <code>behind_feature_flag(conns)</code> and an operator can switch it from the console's Plugins page: off, the routes answer 404 and the tools sit out every turn. <code>RAGBITS_TOOL_RESULT_SCREEN=off</code> turns the result screening off.</li>
+<li><b>What an operator can switch.</b> List the catalog as <code>behind_feature_flag(conns)</code> and an operator can switch it from the console's Plugins page: off, the routes answer 404 and the tools sit out every turn. The result screening is strict by default: if the detector fails, the result is withheld from the model. <code>RAGBITS_SCREENING_FAILURE_POLICY=fail_open</code> lets an unchecked result through instead, and <code>RAGBITS_TOOL_RESULT_SCREEN=off</code> turns the screening off. Turning it off without also setting <code>fail_open</code> is refused when the server starts.</li>
 </ul>
 
 <h2 id="related">Related</h2>
 <ul>
+<li><a href="credential-screening.html">Credential screening</a>: what is checked before a tool result reaches the model, and the policy when the check fails.</li>
+<li><a href="channel-slack.html">Slack</a>: the Slack connection and the tools it gives the agent.</li>
 <li><a href="ext-permissions.html">permissions</a>: decide who may use a restricted connection.</li>
 <li><a href="ext-auth.html">auth</a>: sign-in. Connections need a signed-in person to key a grant on.</li>
 <li><a href="ext-skills.html">skills</a>: written procedures that tell the agent when to use these tools.</li>
