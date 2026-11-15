@@ -10,15 +10,25 @@ mod app;
 #[cfg(feature = "voice")]
 mod audio;
 mod auth;
+mod compositor;
 mod config;
 mod figure;
 mod hotkey;
+mod local_tools;
+mod process;
 mod server;
 mod sidebar;
 
 use eframe::egui;
 
 fn main() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .with_writer(std::io::stderr)
+        .try_init();
     let settings = match config::Settings::load(std::env::args().skip(1)) {
         Ok(config::Loaded::Run(settings)) => settings,
         Ok(config::Loaded::Help) => {
@@ -55,12 +65,14 @@ fn main() {
     }
 
     x11_only();
-    sidebar::init_platform();
     let options = eframe::NativeOptions {
+        #[cfg(target_os = "linux")]
+        renderer: eframe::Renderer::Wgpu,
         // Hidden until the hotkey (or the setup screen) calls it up: tiny, off-screen, see `app`.
         viewport: egui::ViewportBuilder::default()
             .with_title("ragbits desktop")
             .with_app_id("ragbits-desktop")
+            .with_window_type(egui::X11WindowType::Utility)
             .with_inner_size(app::HIDDEN_SIZE)
             .with_position(egui::Pos2::new(-10_000.0, -10_000.0))
             .with_decorations(false)
@@ -93,8 +105,7 @@ fn main() {
 
 /// On Linux the app is an X11 client — under Wayland, through XWayland. A Wayland client may not
 /// place its own window (the pad would open wherever the compositor puts it, usually the middle of
-/// the screen) nor grab a key for the whole desktop, and the sidebar's webview is an X11 child
-/// window. GTK is told the same before it starts.
+/// the screen) nor grab a key for the whole desktop, so the app uses XWayland.
 fn x11_only() {
     #[cfg(target_os = "linux")]
     {
@@ -104,6 +115,5 @@ fn x11_only() {
             );
             std::process::exit(1);
         }
-        std::env::set_var("GDK_BACKEND", "x11");
     }
 }

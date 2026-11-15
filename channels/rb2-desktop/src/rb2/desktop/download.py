@@ -15,8 +15,10 @@ directory; a deployment that changes a binary restarts.
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import shutil
+import tarfile
 import tempfile
 import zipfile
 from collections.abc import Mapping
@@ -74,18 +76,23 @@ def settings_toml(channel: DesktopChannel, server: str, *, header: list[str]) ->
 
 
 def _readme(channel: DesktopChannel, platform: str, server: str) -> str:
-    binary = PLATFORMS[platform]
     start = {
-        "linux": f"  ./{binary}\n\nVoice needs ALSA and the sidebar WebKitGTK (libasound2, libwebkit2gtk-4.1).",
-        "macos": f"  ./{binary}\n\nThe app is not notarized: the first time, right-click it in Finder and "
-        f"choose Open, or run\n  xattr -d com.apple.quarantine {binary}",
-        "windows": f"  Double-click {binary}.\n\nSmartScreen may ask first: More info, then Run anyway.",
+        "linux": (
+            "  sh install.sh\n\nThen open Ragbits Desktop from your applications menu. Voice needs ALSA (libasound2)."
+        ),
+        "macos": (
+            "  sh install.sh\n\nThen open ~/Applications/Ragbits Desktop.app. "
+            "Unsigned builds may require right-click > Open."
+        ),
+        "windows": (
+            "  Right-click install.ps1 and choose Run with PowerShell.\n\nThen open Ragbits Desktop from the Start menu."
+        ),
     }[platform]
     return (
         f"{channel.title} on your desktop\n\n"
         f"This is the ragbits desktop app, set up for {server}. Start it:\n\n{start}\n\n"
         "The first start opens the setup screen on that server: sign in, press the hotkey you want\n"
-        f"(suggested: {channel.hotkey}) and choose Save and start. From then on the app waits hidden;\n"
+        f"(suggested: {channel.hotkey}) and choose Save and start. Your pet then stays in the corner;\n"
         "hold the hotkey to talk, tap it to type.\n\n"
         f"Keep {DOWNLOAD_FILE} beside the app until you have saved the setup screen once.\n"
     )
@@ -119,6 +126,42 @@ class Downloads:
             await asyncio.to_thread(self._write, target, platform, binary, server)
             self._built[(platform, server)] = target
             return target
+
+    async def installer_for(self, platform: str, server: str) -> Path:
+        """A self-extracting Linux installer; other platforms keep the portable ZIP bundle."""
+        if platform != "linux" or platform not in self._channel.downloads:
+            raise KeyError(platform)
+        bundle = await self.zip_for(platform, server)
+        target = bundle.with_suffix(".run")
+        async with self._locks[platform]:
+            if not target.exists():
+                await asyncio.to_thread(self._write_installer, target, bundle)
+        return target
+
+    @staticmethod
+    def _write_installer(target: Path, bundle: Path) -> None:
+        script = b"""#!/bin/sh
+set -eu
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/ragbits-install.XXXXXXXX")
+trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
+payload_line=$(awk '/^__RAGBITS_PAYLOAD__$/ { print NR + 1; exit }' "$0")
+tail -n +"$payload_line" "$0" | tar -xz -C "$work_dir"
+sh "$work_dir/ragbits-desktop/install.sh"
+exit 0
+__RAGBITS_PAYLOAD__
+"""
+        partial = target.with_suffix(".part")
+        with partial.open("wb") as output:
+            output.write(script)
+            with tarfile.open(fileobj=output, mode="w:gz") as payload, zipfile.ZipFile(bundle) as source:
+                for member in source.infolist():
+                    content = source.read(member)
+                    info = tarfile.TarInfo(member.filename)
+                    info.size = len(content)
+                    info.mode = 0o755 if member.filename.endswith(("/ragbits-desktop", "/install.sh")) else 0o644
+                    payload.addfile(info, io.BytesIO(content))
+        partial.chmod(0o755)
+        partial.replace(target)
 
     async def _fetch(self, platform: str, url: str) -> Path:
         import httpx
@@ -156,6 +199,12 @@ class Downloads:
                 shutil.copyfileobj(src, dst, 1 << 20)
             archive.writestr(f"{_FOLDER}/{DOWNLOAD_FILE}", settings)
             archive.writestr(f"{_FOLDER}/README.txt", _readme(channel, platform, server))
+            installer = "install.ps1" if platform == "windows" else "install.sh"
+            script = Path(__file__).parent / "installers" / installer
+            info = zipfile.ZipInfo(f"{_FOLDER}/{installer}")
+            info.create_system = 3
+            info.external_attr = 0o100755 << 16
+            archive.writestr(info, script.read_bytes())
         partial.replace(target)
 
 

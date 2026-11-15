@@ -170,11 +170,12 @@ def test_a_download_is_the_app_with_settings_naming_this_server(db_conn, linux_b
     assert again.content == answer.content
     assert missing.status_code == 404
     # The web chat links to the reader's own platform from this.
-    assert features["desktop"] == {"downloads": ["linux"]}
+    assert features["desktop"] == {"downloads": ["linux"], "installers": ["linux"]}
 
     archive = zipfile.ZipFile(io.BytesIO(answer.content))
     assert sorted(archive.namelist()) == [
         "ragbits-desktop/README.txt",
+        "ragbits-desktop/install.sh",
         "ragbits-desktop/ragbits-desktop",
         "ragbits-desktop/ragbits-desktop.toml",
     ]
@@ -194,7 +195,7 @@ def test_downloads_are_checked_at_boot(tmp_path: Path, linux_binary: Path) -> No
         DesktopChannel(downloads={"linux": tmp_path / "absent"})
     channel = DesktopChannel(downloads={"windows": "https://example.com/ragbits-desktop.exe", "linux": linux_binary})
     # In the order the web chat and the console list them, whatever order the main file named them in.
-    assert channel.feature_config() == {"downloads": ["linux", "windows"]}
+    assert channel.feature_config() == {"downloads": ["linux", "windows"], "installers": ["linux"]}
 
 
 async def test_the_console_links_each_download(linux_binary: Path) -> None:
@@ -204,6 +205,53 @@ async def test_the_console_links_each_download(linux_binary: Path) -> None:
 
     description = await DesktopChannel(downloads={"linux": linux_binary}).describe(Runtime())  # type: ignore[arg-type]
     assert [(link.label, link.url) for link in description.links] == [
-        ("Download for Linux", "http://localhost:8000/api/desktop/download/linux")
+        ("Download for Linux", "http://localhost:8000/api/desktop/install/linux")
     ]
     assert dict((fact.label, fact.value) for fact in description.facts)["App downloads"] == "Linux"
+
+
+def test_linux_installer_adds_application_entry_without_touching_saved_settings(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    from rb2.desktop import download
+
+    extracted = tmp_path / "download with spaces"
+    extracted.mkdir()
+    (extracted / "ragbits-desktop").write_bytes(b"test binary")
+    (extracted / "ragbits-desktop.toml").write_text('server = "https://atsu.example"\n')
+    script = Path(download.__file__).parent / "installers" / "install.sh"
+    data = tmp_path / "data with spaces"
+    environment = dict(os.environ, XDG_DATA_HOME=str(data))
+    (extracted / "install.sh").write_bytes(script.read_bytes())
+    for _ in range(2):
+        subprocess.run(["sh", str(extracted / "install.sh")], env=environment, check=True, capture_output=True)
+    installed = data / "ragbits-desktop"
+    assert (installed / "ragbits-desktop").read_bytes() == b"test binary"
+    assert 'server = "https://atsu.example"' in (installed / "ragbits-desktop.toml").read_text()
+    entry = (data / "applications" / "ragbits-desktop.desktop").read_text()
+    assert f'Exec="{installed}/ragbits-desktop"' in entry
+    assert (installed / "ragbits-desktop").stat().st_mode & 0o111
+
+
+def test_single_file_installer_installs_the_prefilled_endpoint(db_conn, linux_binary, tmp_path):
+    import os
+    import subprocess
+
+    ext = desktop(downloads={"linux": linux_binary})
+    with TestClient(build_fastapi_app(adapters={}, db=db_conn, extensions={"desktop": ext})) as client:
+        response = client.get("/api/desktop/install/linux")
+        assert response.status_code == 200
+        assert "ragbits-desktop-linux.run" in response.headers["content-disposition"]
+        assert client.get("/api/desktop/install/windows").status_code == 404
+    installer = tmp_path / "atsu.run"
+    installer.write_bytes(response.content)
+    data = tmp_path / "data with spaces"
+    result = subprocess.run(
+        ["sh", str(installer)], env=dict(os.environ, XDG_DATA_HOME=str(data)), capture_output=True, check=True
+    )
+    assert b"Installed in" in result.stdout
+    installed = data / "ragbits-desktop"
+    assert (installed / "ragbits-desktop").read_bytes() == linux_binary.read_bytes()
+    assert 'server = "http://localhost:8000"' in (installed / "ragbits-desktop.toml").read_text()
+    assert (data / "applications" / "ragbits-desktop.desktop").exists()

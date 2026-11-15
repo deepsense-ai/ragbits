@@ -63,6 +63,8 @@ pub enum TurnEvent {
     /// Something the card cannot show — an image, an artifact, a source, a plan, a confirmation
     /// waiting for a click, an extension's turn event: the sidebar opens on the conversation.
     Rich,
+    Session(String),
+    Content(Value),
 }
 
 /// How the app proves who the person is.
@@ -261,6 +263,7 @@ impl Server {
         thread_id: &str,
         text: &str,
         agent: Option<&str>,
+        local_tools: bool,
         mut on: impl FnMut(TurnEvent),
     ) -> Result<(), String> {
         let new_id = || uuid::Uuid::new_v4().to_string();
@@ -268,6 +271,8 @@ impl Server {
         if let Some(agent) = agent {
             forwarded["agent"] = json!(agent);
         }
+        forwarded["desktop_capabilities"] =
+            if local_tools { json!(["screenshot", "run_command"]) } else { json!([]) };
         let body = json!({
             "threadId": thread_id,
             "runId": new_id(),
@@ -282,6 +287,56 @@ impl Server {
             self.send(|http| http.post(&url).header("Accept", "text/event-stream").json(&body))?;
         let response = self.check(response, "turn")?;
         read_stream(response, &mut on)
+    }
+
+    pub fn blob(&self, id: &str) -> Result<(Vec<u8>, String), String> {
+        let response = self.send(|http| {
+            http.get(format!("{}/api/desktop/blobs/{id}", self.base))
+                .timeout(Duration::from_secs(30))
+        })?;
+        let response = self.check(response, "artifact")?;
+        let mime = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let mut bytes = Vec::new();
+        response.take(10 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() > 10 * 1024 * 1024 {
+            return Err("Artifact exceeds the desktop's 10 MB limit".into());
+        }
+        Ok((bytes, mime))
+    }
+
+    pub fn cancel_session(&self, session: &str) -> Result<(), String> {
+        let response = self.send(|http| {
+            http.post(format!("{}/api/desktop/sessions/{session}/cancel", self.base))
+                .timeout(Duration::from_secs(15))
+        })?;
+        self.check(response, "stop")?;
+        Ok(())
+    }
+
+    pub fn local_request(&self, session: &str) -> Result<Value, String> {
+        let response = self.send(|http| {
+            http.get(format!("{}/api/desktop/sessions/{session}/request", self.base))
+                .timeout(Duration::from_secs(15))
+        })?;
+        self.check(response, "desktop request")?.json().map_err(|e| e.to_string())
+    }
+
+    pub fn local_result(&self, session: &str, id: &str, result: &Value) -> Result<(), String> {
+        let response = self.send(|http| {
+            http.post(format!("{}/api/desktop/sessions/{session}/results/{id}", self.base))
+                .timeout(Duration::from_secs(15))
+                .json(&json!({"result":result}))
+        })?;
+        self.check(response, "desktop result")?;
+        Ok(())
     }
 
     /// The person's pets: which one they show and the collection to choose from.
@@ -391,14 +446,19 @@ fn interpret(data: &str) -> Option<TurnEvent> {
         }
         "CUSTOM" => {
             let name = text("name")?;
-            if name == "ragbits.turn_waiting" {
+            if name == "ragbits.desktop_session" {
+                event
+                    .pointer("/value/id")
+                    .and_then(Value::as_str)
+                    .map(|id| TurnEvent::Session(id.to_string()))
+            } else if name == "ragbits.turn_waiting" {
                 Some(TurnEvent::Waiting)
             } else if RICH_CUSTOM.contains(&name.as_str())
                 || !(name.starts_with("ragbits.") || name.starts_with("ragbits."))
             {
                 // A reserved custom event the card cannot draw, or an extension's turn event
                 // (`connections.required`, …) that asks for the web channel's rendering.
-                Some(TurnEvent::Rich)
+                Some(TurnEvent::Content(event.get("value").cloned().unwrap_or(Value::Null)))
             } else {
                 None
             }
@@ -444,7 +504,10 @@ mod tests {
 
     fn events(stream: &str) -> Vec<TurnEvent> {
         let mut seen = Vec::new();
-        read_stream(stream.as_bytes(), &mut |e| seen.push(e)).unwrap();
+        read_stream(stream.as_bytes(), &mut |e| {
+            seen.push(if matches!(e, TurnEvent::Content(_)) { TurnEvent::Rich } else { e })
+        })
+        .unwrap();
         seen
     }
 

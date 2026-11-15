@@ -111,7 +111,10 @@ class DesktopChannel:
         download itself is."""
         from .download import PLATFORMS
 
-        return {"downloads": [platform for platform in PLATFORMS if platform in self.downloads]}
+        return {
+            "downloads": [platform for platform in PLATFORMS if platform in self.downloads],
+            "installers": ["linux"] if "linux" in self.downloads else [],
+        }
 
     def mount(self, runtime: AgentRuntime, app: FastAPI) -> None:
         from .routes import build_router
@@ -190,7 +193,7 @@ class DesktopChannel:
             links=tuple(
                 ChannelLink(
                     f"Download for {_PLATFORM_NAMES[platform]}",
-                    f"{root}/api/desktop/download/{platform}",
+                    f"{root}/api/desktop/{'install' if platform == 'linux' else 'download'}/{platform}",
                     help="The desktop app with settings that name this server: start it and sign in.",
                 )
                 for platform in offered

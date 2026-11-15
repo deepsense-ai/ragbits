@@ -25,6 +25,8 @@ struct FileSettings {
     hotkey: Option<String>,
     symbol_image: Option<PathBuf>,
     voice: Option<bool>,
+    transcriber: Option<String>,
+    local_tools: Option<bool>,
     speak_replies: Option<bool>,
 }
 
@@ -41,6 +43,8 @@ pub struct Settings {
     pub symbol_image: Option<PathBuf>,
     /// Use voice where the server offers it.
     pub voice: bool,
+    pub transcriber: String,
+    pub local_tools: bool,
     /// `None`: the server's suggestion.
     pub speak_replies: Option<bool>,
     /// Where the settings were read from, and where the setup screen saves them.
@@ -58,6 +62,8 @@ pub struct Choices {
     pub token: Option<String>,
     pub hotkey: String,
     pub voice: bool,
+    pub transcriber: String,
+    pub local_tools: bool,
     pub speak_replies: bool,
 }
 
@@ -75,6 +81,7 @@ OPTIONS:
     --symbol-image <PATH>  the PNG shown where there is no pet (default: a plain badge)
     --voice / --no-voice   use voice where the server offers it (default: on)
     --speak / --quiet      read replies aloud (default: the server's suggestion)
+    --transcriber <NAME>   server or voxtype (local transcription)
     --setup                open the setup screen (it opens by itself on the first start)
     -h, --help             print this and exit
 
@@ -129,7 +136,8 @@ impl Settings {
                 "--voice" | "--no-voice" | "--speak" | "--quiet" | "--setup" => {
                     flags.push((arg, None))
                 }
-                "--config" | "--server" | "--token" | "--hotkey" | "--symbol-image" => {
+                "--config" | "--server" | "--token" | "--hotkey" | "--symbol-image"
+                | "--transcriber" => {
                     let value =
                         iter.next().ok_or_else(|| format!("{arg} needs a value\n\n{USAGE}"))?;
                     flags.push((arg, Some(value)));
@@ -181,6 +189,8 @@ impl Settings {
             hotkey: non_empty(file.hotkey),
             symbol_image: file.symbol_image,
             voice: file.voice.unwrap_or(true),
+            transcriber: file.transcriber.unwrap_or_else(|| "server".into()),
+            local_tools: file.local_tools.unwrap_or(false),
             speak_replies: file.speak_replies,
             path,
             setup: false,
@@ -207,8 +217,16 @@ impl Settings {
             settings.speak_replies = Some(parse_bool("RAGBITS_DESKTOP_SPEAK_REPLIES", &v)?);
         }
 
+        if let Some(v) = env("RAGBITS_DESKTOP_TRANSCRIBER") {
+            settings.transcriber = v;
+        }
+        if let Some(v) = env("RAGBITS_DESKTOP_LOCAL_TOOLS") {
+            settings.local_tools = parse_bool("RAGBITS_DESKTOP_LOCAL_TOOLS", &v)?;
+        }
+
         for (name, value) in flags {
             match (name.as_str(), value) {
+                ("--transcriber", Some(v)) => settings.transcriber = v,
                 ("--server", Some(v)) => settings.server = v,
                 ("--token", Some(v)) => settings.token = non_empty(Some(v)),
                 ("--hotkey", Some(v)) => settings.hotkey = non_empty(Some(v)),
@@ -222,6 +240,9 @@ impl Settings {
             }
         }
 
+        if !matches!(settings.transcriber.as_str(), "server" | "voxtype") {
+            return Err("transcriber must be server or voxtype".into());
+        }
         settings.server = checked_server(&settings.server, settings.token.as_deref())?;
         if let Some(hotkey) = &settings.hotkey {
             crate::hotkey::parse(hotkey)?;
@@ -254,6 +275,8 @@ pub fn save(path: &Path, choices: &Choices) -> Result<(), String> {
     file.token = choices.token.clone().filter(|t| !t.trim().is_empty());
     file.hotkey = Some(choices.hotkey.clone());
     file.voice = Some(choices.voice);
+    file.transcriber = Some(choices.transcriber.clone());
+    file.local_tools = Some(choices.local_tools);
     file.speak_replies = Some(choices.speak_replies);
     let text = format!(
         "# ragbits desktop — written by the setup screen (ragbits-desktop --setup opens it again).\n{}",
@@ -364,6 +387,8 @@ mod tests {
             token: None,
             hotkey: "Ctrl+Alt+Space".into(),
             voice: false,
+            transcriber: "voxtype".into(),
+            local_tools: false,
             speak_replies: true,
         };
         save(&path, &choices).unwrap();

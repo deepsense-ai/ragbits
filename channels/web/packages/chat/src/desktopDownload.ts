@@ -42,5 +42,7 @@ export function desktopDownloadUrl(
     if (typeof desktop !== 'object' || desktop === null) return null
     const offered = (desktop as { downloads?: unknown }).downloads
     if (!Array.isArray(offered) || !offered.includes(platform) || !PLATFORMS.includes(platform)) return null
-    return `${apiRoot.replace(/\/$/, '')}/api/desktop/download/${platform}`
+    const installers = (desktop as { installers?: unknown }).installers
+    const route = Array.isArray(installers) && installers.includes(platform) ? 'install' : 'download'
+    return `${apiRoot.replace(/\/$/, '')}/api/desktop/${route}/${platform}`
 }

@@ -1,16 +1,11 @@
 # ragbits-desktop
 
-The desktop channel for ragbits: a project's agent one hotkey away. The app stays hidden until you
-press the hotkey anywhere on your desktop; then your **pet** comes up in the bottom-right corner of
-the screen. **Hold** the hotkey to talk where the server offers voice — let go and what you said is
-sent, and the reply is read back — or **tap** it to type. The pet is the one you chose in the
-[`pets`](../../extensions/rb2-pets) extension, drawn from the same pixel frames as in the web
-widget; where the server runs no `pets` (or you hid your pet) it is a **symbol**: the project's logo,
-or a plain badge. A reply with more than text — an image, an artifact, sources, a plan, a
-confirmation to click — opens the **sidebar** on the conversation, rendered by the web channel. See
-[ADR 0263](../../docs/adr/0263-the-desktop-channel-is-a-native-app-over-its-own-agui-route.md),
-[ADR 0273](../../docs/adr/0273-the-desktop-app-starts-hidden-signs-in-itself-and-opens-a-sidebar-for-rich-replies.md) and
-[ADR 0275](../../docs/adr/0275-the-desktop-channel-offers-the-app-zipped-with-settings-that-name-the-server.md).
+The desktop channel for ragbits: a project's agent one hotkey away. After setup, your pet stays
+in the bottom-right corner. **Hold** the hotkey to talk, **tap** it or click the pet to type.
+Short answers appear beside the pet; longer text, code and rich content open a native overlay
+sidebar. The pet is the one selected in the [`pets`](../../extensions/rb2-pets) extension;
+without a selected pet the app shows the project's symbol. Authentication and interactive web
+content open in the person's default browser. There is no embedded browser.
 
 It has two halves:
 
@@ -71,7 +66,7 @@ repository's release assets belong in the image as paths. The **Desktop app** wo
 
 For the app to sign people in, serve the project as an OAuth authorization server —
 `auth(authorization_server=True)` ([ADR 0267](../../docs/adr/0267-the-project-is-an-oauth-authorization-server-for-the-clients-a-person-connects.md)).
-For the sidebar, add the web channel too: the sidebar shows its `/conversation/<id>`.
+Add the web channel too for interactive content opened from the sidebar at `/conversation/<id>`.
 
 A complete application — the agent, both channels, voice from whichever keys are set, and the pet —
 is [`examples/desktop_assistant`](../../examples/desktop_assistant/README.md):
@@ -81,21 +76,26 @@ is [`examples/desktop_assistant`](../../examples/desktop_assistant/README.md):
 
 ```sh
 cd channels/rb2-desktop/app
-cargo run --release                          # voice and the sidebar
-cargo run --release --no-default-features    # text only, no webview: rich replies open the browser
+cargo run --release                          # voice and the native sidebar
+cargo run --release --no-default-features    # text only, with the native sidebar
 ```
 
-On Linux, voice needs ALSA's headers (`libasound2-dev`) and the sidebar WebKitGTK's
-(`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`).
+On Linux, voice needs ALSA's headers (`libasound2-dev`). The sidebar is native; no browser engine
+or WebKit packages are required. The Linux app renders with wgpu (Vulkan or EGL) to avoid the
+GLX startup path that can abort with `GLXBadWindow` under XWayland; select a backend with
+`WGPU_BACKEND=vulkan` or `WGPU_BACKEND=gl`, and set `RUST_LOG=debug` for graphics and window
+diagnostics. First start opens setup with the server address already filled
+from the download. **Sign in…** opens the default browser for Google or whichever identity provider
+the server offers. The loopback callback returns credentials to the app. **Save and start** saves
+the choices; the pet remains in the corner. Settings can be reopened from ⚙ or `--setup`.
 
-**The first start opens the setup screen**: the server's address, **Sign in…** (the server's own
-sign-in and consent page, inside the app; *Use my browser* where your identity provider refuses
-embedded pages) or a pasted token where the server has no sign-in, the hotkey (press the keys you
-want), your pet, and voice. **Save and start** writes `config.toml`; the pad shows once, then waits
-for the hotkey. ⚙ on the pad, or `--setup`, opens the screen again.
+The Linux web download is a single `.run` installer: run `sh ragbits-desktop-linux.run`. It carries
+the app and settings and installs for the current user. The portable ZIP remains available at
+`/api/desktop/download/linux`; other platforms use their ZIP bundle.
 
-Started from a server's download, the app reads `ragbits-desktop.toml` beside itself until the setup
-screen has saved; the setup screen opens on that server.
+The platform ZIP contains `install.sh` (Linux/macOS) or `install.ps1` (Windows). Run it to install
+for the current user and add an applications/Start menu entry. These are unsigned packages;
+release signing and native installer packaging are not supplied by the scripts.
 
 Settings live in `config.toml` in the app's config directory (`~/.config/ragbits-desktop` on Linux,
 `~/Library/Application Support/ai.ragbits.ragbits-desktop` on macOS, `%APPDATA%\ragbits\ragbits-desktop\config`
@@ -106,7 +106,9 @@ server = "https://assistant.example.com"
 token = ""                 # a pasted token (Authorization: Bearer); empty when you signed in
 hotkey = "Ctrl+Shift+Space" # unset: the server's suggestion
 symbol_image = "/path/to/logo.png"  # shown where there is no pet; unset: a plain badge
-voice = true               # use voice where the server offers it
+voice = true               # enable hold-to-talk
+transcriber = "server"     # or "voxtype": local CLI, only text is sent to the server
+local_tools = false        # allow device action requests; each asks for approval
 speak_replies = true       # read replies aloud
 ```
 
@@ -116,7 +118,7 @@ screen deletes it.
 
 The hotkey: **hold** it to talk (with voice on) — recording starts as you press and is sent when you
 let go, and the pad does not take the keyboard from what you are doing; **tap** it to type — the pad
-shows with the text box focused; tap again, press **Esc** or ✕ to hide it. With voice on you can
+shows with the text box focused; tap again, press **Esc** or ✕ to return to the floating pet. With voice on you can
 also hold the 🎤 button. The reply streams into the card and, with `speak_replies`, is read aloud;
 when it holds more than text the sidebar opens up the right edge of the screen (◧ opens and closes
 it). The conversation continues until you press **New**.
@@ -124,3 +126,40 @@ it). The conversation continues until you press **New**.
 Platform notes: on Linux the app is an X11 client — under Wayland it runs through XWayland
 (`DISPLAY` must be set), because a Wayland client can neither place its window in the corner nor grab
 a global hotkey. The pad is a transparent window, so it needs a compositor.
+
+## Local device tools
+
+Register SDK tool wrappers that call `rb2.desktop.local_tools.request_local_tool(name, arguments)`.
+Supported names are `screenshot` and `run_command` (`command`, optional `cwd`). They require a
+current desktop turn with capabilities enabled by the app. The hosted server never executes them.
+Every action asks in the app; declining returns a tool error. Commands have a 60-second deadline
+and return at most 64 KB each of stdout/stderr. On Linux screenshots need `grim` on Wayland or
+`scrot` on X11; macOS uses `screencapture`, Windows uses its drawing APIs. Screenshots are capped at
+1920×1080 and returned as `image_base64` with `media_type`. Treat their content as untrusted input.
+
+Short replies stay in the card. Long text, code and rich events open the native sidebar. The sidebar renders Markdown tables, image previews and text artifacts natively; files can be saved
+to Downloads. Interactive extension panels open the system browser from the content card. See
+[ADR 0280](../../docs/adr/0280-desktop-sign-in-uses-the-browser-and-device-tools-stay-on-the-device.md).
+
+
+For a native GUI smoke test without touching the real desktop, install Xvfb, `python-xlib` and
+Pillow in a test environment, build the app, then run:
+
+```sh
+python bin/check_desktop_gui.py --binary channels/rb2-desktop/app/target/debug/ragbits-desktop \
+  --xvfb Xvfb --output /tmp/desktop-gui-check
+```
+
+It starts its own virtual display and fake local agent, checks the pet/card/sidebar transitions,
+loads a chart through the artifact route and saves screenshots for inspection.
+
+On Sway, the app identifies itself as an X11 utility window and uses the local compositor IPC to
+keep its own window floating, sticky and in the corner. It targets only its own process id and
+window class; it does not change the user's Sway configuration or other windows. The hotkey backend
+captures press and release times before GUI work, keeping tap/hold detection independent of UI lag.
+To check placement on a separate headless compositor:
+
+```sh
+python bin/check_desktop_sway.py --binary channels/rb2-desktop/app/target/debug/ragbits-desktop \
+  --output /tmp/desktop-sway-check
+```

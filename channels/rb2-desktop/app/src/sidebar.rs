@@ -1,183 +1,158 @@
-//! The sidebar: the system webview (wry) as a child of the pad's window, showing what the card
-//! cannot — the conversation as the web channel renders it, rich items and all — and the server's
-//! sign-in and consent pages during setup. One webview, kept for the app's life, with its own
-//! persistent data directory, so signing in once inside it is also the web channel's session.
-//!
-//! Built without the `sidebar` feature, there is no webview: the same calls open the default
-//! browser instead.
-
+//! Native reply sidebar. Authentication and interactive web content use the person's browser.
 use eframe::egui;
 
-/// Where the webview keeps its cookies and storage.
-#[cfg(feature = "sidebar")]
-fn data_dir() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("ai", "ragbits", "ragbits-desktop")
-        .map(|dirs| dirs.data_local_dir().join("webview"))
+pub fn needs_sidebar(text: &str) -> bool {
+    text.chars().count() > 420 || text.lines().count() > 7 || text.contains("```")
 }
 
-/// Before the window exists: on Linux, GTK, which WebKitGTK runs on, on the X11 display the window
-/// is on.
-pub fn init_platform() {
-    #[cfg(all(feature = "sidebar", target_os = "linux"))]
-    if let Err(e) = gtk::init() {
-        eprintln!("ragbits-desktop: GTK did not start, so there is no sidebar: {e}");
-    }
+pub fn markdown(ui: &mut egui::Ui, cache: &mut egui_commonmark::CommonMarkCache, text: &str) {
+    // No file or HTTP image loaders are installed. Server-owned image artifacts use scoped auth.
+    egui_commonmark::CommonMarkViewer::new().show(ui, cache, text);
 }
 
-#[cfg(feature = "sidebar")]
-pub struct Sidebar {
-    context: wry::WebContext,
-    view: Option<wry::WebView>,
-    url: Option<String>,
-    visible: bool,
-    broken: bool,
+pub fn blob_id(value: &serde_json::Value) -> Option<String> {
+    let id = value.get("url")?.as_str()?.strip_prefix("/blobs/")?;
+    (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+        .then(|| id.to_string())
 }
 
-#[cfg(feature = "sidebar")]
-impl Sidebar {
-    pub fn new() -> Self {
-        Self {
-            context: wry::WebContext::new(data_dir()),
-            view: None,
-            url: None,
-            visible: false,
-            broken: false,
+pub enum Preview {
+    Loading,
+    Image(egui::TextureHandle),
+    Text(String),
+    Download,
+    Failed(String),
+}
+
+impl Preview {
+    pub fn from_bytes(
+        ctx: &egui::Context,
+        id: &str,
+        bytes: &[u8],
+        mime: &str,
+    ) -> Result<Self, String> {
+        if mime.starts_with("image/") {
+            let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                .with_guessed_format()
+                .map_err(|e| e.to_string())?;
+            let (width, height) = reader.into_dimensions().map_err(|e| e.to_string())?;
+            if width as u64 * height as u64 > 16_777_216 {
+                return Err("Image is too large to preview".into());
+            }
+            let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
+            let size = [image.width() as usize, image.height() as usize];
+            let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+            return Ok(Self::Image(ctx.load_texture(id, color, egui::TextureOptions::LINEAR)));
         }
-    }
-
-    /// Whether pages open inside the app (rather than in the browser).
-    pub fn embedded(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        if !gtk::is_initialized_main_thread() {
-            return false;
+        if mime.starts_with("text/")
+            || matches!(mime, "application/json" | "application/xml" | "application/yaml")
+        {
+            let text = String::from_utf8_lossy(&bytes[..bytes.len().min(65_536)]).into_owned();
+            return Ok(Self::Text(text));
         }
-        !self.broken
+        Ok(Self::Download)
     }
 
-    pub fn visible(&self) -> bool {
-        self.visible
-    }
-
-    /// Run GTK's pending work: WebKitGTK paints and loads from GTK's main loop, which nothing else
-    /// turns while eframe owns the thread.
-    pub fn pump(&self) {
-        #[cfg(target_os = "linux")]
-        if gtk::is_initialized_main_thread() {
-            while gtk::events_pending() {
-                gtk::main_iteration_do(false);
+    pub fn show(&self, ui: &mut egui::Ui) {
+        match self {
+            Self::Loading => {
+                ui.spinner();
+            }
+            Self::Image(texture) => {
+                let size = texture.size_vec2();
+                let scale = (ui.available_width() / size.x).min(400.0 / size.y).min(1.0);
+                ui.image((texture.id(), size * scale));
+            }
+            Self::Text(text) => {
+                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+            }
+            Self::Download => {}
+            Self::Failed(error) => {
+                ui.label(error);
             }
         }
     }
+}
 
-    /// Show `url` in `rect` (the window's points). The page is loaded again only when it is another
-    /// URL or `reload` asks — a turn that ended in the open conversation.
-    pub fn show(
-        &mut self,
-        frame: &eframe::Frame,
-        url: &str,
-        rect: egui::Rect,
-        reload: bool,
-    ) -> Result<(), String> {
-        if !self.embedded() {
-            self.url = Some(url.to_string());
-            return crate::auth::open_in_browser(url);
-        }
-        let bounds = bounds(rect);
-        match &self.view {
-            Some(view) => {
-                if reload || self.url.as_deref() != Some(url) {
-                    view.load_url(url).map_err(|e| format!("sidebar: {e}"))?;
+pub fn save_file(name: &str, id: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    let dirs = directories::UserDirs::new().ok_or("No user directory is available")?;
+    let destination = dirs
+        .download_dir()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| dirs.home_dir().join("Downloads"));
+    std::fs::create_dir_all(&destination).map_err(|e| e.to_string())?;
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c))
+        .take(160)
+        .collect();
+    let name = if name.trim().is_empty() { "artifact" } else { name.trim() };
+    for index in 0..100 {
+        let prefix = if index == 0 {
+            format!("ragbits-{}", &id[..8])
+        } else {
+            format!("ragbits-{}-{index}", &id[..8])
+        };
+        let path = destination.join(format!("{prefix}-{name}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(error.to_string());
                 }
-                view.set_bounds(bounds).map_err(|e| format!("sidebar: {e}"))?;
-                view.set_visible(true).map_err(|e| format!("sidebar: {e}"))?;
+                return Ok(path);
             }
-            None => {
-                let built = wry::WebViewBuilder::new_with_web_context(&mut self.context)
-                    .with_url(url)
-                    .with_bounds(bounds)
-                    .with_focused(false)
-                    .build_as_child(frame);
-                match built {
-                    Ok(view) => self.view = Some(view),
-                    Err(e) => {
-                        self.broken = true;
-                        eprintln!("ragbits-desktop: no webview here ({e}); opening the browser");
-                        self.url = Some(url.to_string());
-                        return crate::auth::open_in_browser(url);
-                    }
-                }
-            }
-        }
-        self.url = Some(url.to_string());
-        self.visible = true;
-        Ok(())
-    }
-
-    /// Follow the window: the sidebar's place after a resize.
-    pub fn place(&self, rect: egui::Rect) {
-        if let (Some(view), true) = (&self.view, self.visible) {
-            let _ = view.set_bounds(bounds(rect));
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
         }
     }
-
-    pub fn hide(&mut self) {
-        if let Some(view) = &self.view {
-            let _ = view.set_visible(false);
-            let _ = view.focus_parent();
-        }
-        self.visible = false;
-    }
+    Err("Could not choose a new download filename".into())
 }
 
-#[cfg(feature = "sidebar")]
-fn bounds(rect: egui::Rect) -> wry::Rect {
-    wry::Rect {
-        position: wry::dpi::LogicalPosition::new(rect.min.x as f64, rect.min.y as f64).into(),
-        size: wry::dpi::LogicalSize::new(
-            rect.width().max(1.0) as f64,
-            rect.height().max(1.0) as f64,
-        )
-        .into(),
-    }
-}
-
-/// Without a webview: every page opens in the default browser, once per URL.
-#[cfg(not(feature = "sidebar"))]
-pub struct Sidebar {
-    url: Option<String>,
-}
-
-#[cfg(not(feature = "sidebar"))]
-impl Sidebar {
-    pub fn new() -> Self {
-        Self { url: None }
-    }
-
-    pub fn embedded(&self) -> bool {
-        false
-    }
-
-    pub fn visible(&self) -> bool {
-        false
-    }
-
-    pub fn pump(&self) {}
-
-    pub fn show(
-        &mut self,
-        _frame: &eframe::Frame,
-        url: &str,
-        _rect: egui::Rect,
-        reload: bool,
-    ) -> Result<(), String> {
-        if !reload && self.url.as_deref() == Some(url) {
-            return Ok(());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn previews_use_only_server_blob_references() {
+        let id = "a".repeat(64);
+        assert_eq!(blob_id(&serde_json::json!({"url":format!("/blobs/{id}")})), Some(id));
+        for url in [
+            "https://other.example/blobs/a",
+            "file:///etc/passwd",
+            "/blobs/../other",
+            "/blobs/abcd",
+        ] {
+            assert!(blob_id(&serde_json::json!({"url":url})).is_none());
         }
-        self.url = Some(url.to_string());
-        crate::auth::open_in_browser(url)
     }
 
-    pub fn place(&self, _rect: egui::Rect) {}
+    #[test]
+    fn image_and_text_are_rendered_without_a_browser() {
+        let ctx = egui::Context::default();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        assert!(matches!(
+            Preview::from_bytes(&ctx, "image", &png.into_inner(), "image/png").unwrap(),
+            Preview::Image(_)
+        ));
+        assert!(
+            matches!(Preview::from_bytes(&ctx, "text", b"hello", "text/plain").unwrap(), Preview::Text(text) if text=="hello")
+        );
+        assert!(Preview::from_bytes(&ctx, "invalid", b"not an image", "image/png").is_err());
+    }
 
-    pub fn hide(&mut self) {}
+    #[test]
+    fn short_replies_stay_by_the_pet() {
+        assert!(!needs_sidebar("The lights are off."));
+        assert!(needs_sidebar(&"a".repeat(421)));
+        assert!(needs_sidebar("```python\nprint('hello')\n```"));
+        assert!(needs_sidebar(&"line\n".repeat(8)));
+    }
 }

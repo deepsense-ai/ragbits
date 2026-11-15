@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -7,7 +7,7 @@ resolution-markers = [
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform != 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.11.*' or (python_full_version == '3.12.*' and sys_platform != 'emscripten')",
+    "(python_full_version >= '3.11' and python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version == '3.11.*' and sys_platform == 'emscripten')",
     "python_full_version < '3.11'",
 ]
 
@@ -53,6 +53,7 @@ members = [
     "rb2-voice",
     "rb2-voice-elevenlabs",
     "rb2-voice-mistral",
+    "rb2-voice-voxtype",
     "rb2-workflows",
 ]
 overrides = [{ name = "griffelib", marker = "sys_platform == 'never'" }]
@@ -3731,6 +3732,7 @@ dependencies = [
     { name = "rb2-voice" },
     { name = "rb2-voice-elevenlabs" },
     { name = "rb2-voice-mistral" },
+    { name = "rb2-voice-voxtype" },
     { name = "rb2-workflows" },
 ]
 
@@ -3798,6 +3800,7 @@ requires-dist = [
     { name = "rb2-voice", editable = "extensions/rb2-voice" },
     { name = "rb2-voice-elevenlabs", editable = "extensions/rb2-voice-elevenlabs" },
     { name = "rb2-voice-mistral", editable = "extensions/rb2-voice-mistral" },
+    { name = "rb2-voice-voxtype", editable = "extensions/rb2-voice-voxtype" },
     { name = "rb2-workflows", editable = "extensions/rb2-workflows" },
 ]
 
@@ -4932,6 +4935,17 @@ requires-dist = [
 ]
 
 [[package]]
+name = "rb2-voice-voxtype"
+version = "0.1.0"
+source = { editable = "extensions/rb2-voice-voxtype" }
+dependencies = [
+    { name = "rb2-voice" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rb2-voice", editable = "extensions/rb2-voice" }]
+
+[[package]]
 name = "rb2-workflows"
 version = "0.1.0"
 source = { editable = "extensions/rb2-workflows" }
@@ -5083,7 +5097,7 @@ resolution-markers = [
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform != 'win32'",
     "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.11.*' or (python_full_version == '3.12.*' and sys_platform != 'emscripten')",
+    "(python_full_version >= '3.11' and python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version == '3.11.*' and sys_platform == 'emscripten')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/aa/2a/9618a122aeb2a169a28b03889a2995fe297588964333d4a7d67bdf46e147/rpds_py-2026.6.3.tar.gz", hash = "sha256:1cebd1337c242e4ec2293e541f712b2da849b29f48f0c293684b71c0632625d4", size = 64051, upload-time = "2026-06-30T07:17:53.009Z" }
 wheels = [

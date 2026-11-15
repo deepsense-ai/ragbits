@@ -150,9 +150,81 @@ pub fn play(bytes: Vec<u8>, stop: Arc<AtomicBool>) -> Result<(), String> {
     Ok(())
 }
 
+fn voxtype_transcript(output: &str) -> String {
+    let lines: Vec<_> = output.trim().lines().collect();
+    let start = if lines.len() >= 3
+        && lines[0].starts_with("Loading audio file: \"")
+        && lines[1].starts_with("Audio format: ")
+        && lines[2].starts_with("Processing ")
+    {
+        3
+    } else {
+        0
+    };
+    lines[start..].join("\n").trim().to_string()
+}
+
+/// VoxType consumes mono 16 kHz WAV, without touching its dictation daemon or keyboard output.
+pub fn voxtype(wav: Vec<u8>, cancelled: &AtomicBool) -> Result<String, String> {
+    let mut reader = hound::WavReader::new(Cursor::new(wav)).map_err(|e| e.to_string())?;
+    let rate = reader.spec().sample_rate;
+    let samples =
+        reader.samples::<i16>().collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    let count = samples.len() as u64 * 16_000 / rate as u64;
+    let resampled: Vec<i16> = (0..count)
+        .map(|i| {
+            let position = i as f64 * rate as f64 / 16_000.0;
+            let left = position as usize;
+            let fraction = position.fract();
+            let a = samples[left] as f64;
+            let b = samples.get(left + 1).copied().unwrap_or(samples[left]) as f64;
+            (a + (b - a) * fraction) as i16
+        })
+        .collect();
+    let path = std::env::temp_dir().join(format!("ragbits-voice-{}.wav", uuid::Uuid::new_v4()));
+    let result = (|| {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(&path)
+            .and_then(|mut f| {
+                f.write_all(&encode_wav(&resampled, 16_000).map_err(std::io::Error::other)?)
+            })
+            .map_err(|e| e.to_string())?;
+        let output = crate::process::run(
+            std::process::Command::new("voxtype")
+                .args(["--quiet", "--flash-attention", "transcribe"])
+                .arg(&path),
+            cancelled,
+            Duration::from_secs(90),
+        )?;
+        if output.code != Some(0) {
+            return Err("VoxType transcription failed; check its local model configuration".into());
+        }
+        String::from_utf8(output.stdout).map(|s| voxtype_transcript(&s)).map_err(|e| e.to_string())
+    })();
+    let _ = std::fs::remove_file(path);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voxtype_diagnostics_are_not_sent_as_speech() {
+        assert_eq!(voxtype_transcript("Loading audio file: \"test.wav\"\nAudio format: 16000 Hz\nProcessing 16000 samples...\n\nhello"), "hello");
+        assert_eq!(
+            voxtype_transcript("Processing the invoices is my job"),
+            "Processing the invoices is my job"
+        );
+    }
 
     #[test]
     fn a_recording_is_a_mono_16_bit_wav() {

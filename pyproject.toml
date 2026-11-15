@@ -46,6 +46,7 @@ dependencies = [
     "rb2-voice",
     "rb2-voice-mistral",
     "rb2-voice-elevenlabs",
+    "rb2-voice-voxtype",
     "rb2-theme-forest",
 ]
 
@@ -78,6 +79,7 @@ rb2-desktop = { workspace = true }
 rb2-voice = { workspace = true }
 rb2-voice-mistral = { workspace = true }
 rb2-voice-elevenlabs = { workspace = true }
+rb2-voice-voxtype = { workspace = true }
 rb2-auth = { workspace = true }
 rb2-auth-github = { workspace = true }
 rb2-auth-google = { workspace = true }

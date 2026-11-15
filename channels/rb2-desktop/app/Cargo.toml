@@ -10,38 +10,40 @@ publish = false
 [workspace]
 
 [features]
-default = ["voice", "sidebar"]
+default = ["voice"]
 # Recording (cpal) and playback (rodio). Off, the app is text only and needs no audio system
 # libraries to build (on Linux, ALSA's headers: libasound2-dev).
 voice = ["dep:cpal", "dep:rodio", "dep:hound"]
-# The sidebar: the system webview (wry) showing the conversation through the web channel, and
-# sign-in inside the app. Off, rich replies and sign-in open the default browser instead, and the
-# app needs no webview libraries (on Linux, WebKitGTK's: libwebkit2gtk-4.1-dev).
-sidebar = ["dep:wry", "dep:gtk"]
 
 [dependencies]
-eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
-global-hotkey = "0.6"
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "x11"] }
+egui_commonmark = { version = "0.18", default-features = false, features = ["pulldown_cmark"] }
+global-hotkey = "0.7"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 directories = "6"
 uuid = { version = "1", features = ["v4"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 cpal = { version = "0.15", optional = true }
 rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-wav"], optional = true }
 hound = { version = "3.5", optional = true }
-wry = { version = "0.57", optional = true }
 sha2 = "0.10"
 base64 = "0.22"
 webbrowser = "1"
+libc = "0.2"
 
 # The app runs on X11 (or XWayland) on Linux: a Wayland client can neither place its own window in
-# the screen's corner nor grab a global hotkey, and the sidebar's webview is an X11 child window.
+# the screen's corner nor grab a global hotkey, so the app uses XWayland.
 [target.'cfg(target_os = "linux")'.dependencies]
+# Avoid glutin's GLX startup path on X11; wgpu uses Vulkan or EGL instead.
+eframe = { version = "0.29", default-features = false, features = ["wgpu"] }
 winit = { version = "0.30", default-features = false, features = ["x11"] }
-gtk = { version = "0.18", optional = true }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+eframe = { version = "0.29", default-features = false, features = ["glow"] }
 
 [profile.release]
 strip = true

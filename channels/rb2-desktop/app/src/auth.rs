@@ -2,8 +2,7 @@
 //! when the server serves one (`auth(authorization_server=True)`).
 //!
 //! The app registers itself with a loopback redirect (RFC 8252 §7.3), sends the person to the
-//! consent page — inside its own webview where it has one, so the sidebar shares the session, else
-//! in the default browser — and catches the code on `127.0.0.1`. The token it asks for names the
+//! consent page in the default browser — and catches the code on `127.0.0.1`. The token it asks for names the
 //! project's `/api` as its resource (RFC 8707): the desktop channel's routes, the person's pet and
 //! voice, and nothing outside `/api` (ADR 0273).
 //!

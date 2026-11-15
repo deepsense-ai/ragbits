@@ -1,11 +1,12 @@
-//! The app's one window, in three shapes:
+//! The app's one window, in four shapes:
 //!
-//! - **hidden** — the start, and after Esc: a 1×1 transparent window off-screen that lets the mouse
+//! - **hidden** — while starting: a 1×1 transparent window off-screen that lets the mouse
 //!   through. It is moved and shrunk rather than unmapped, because a hidden window stops receiving
 //!   frames on some platforms and the frame loop is what reacts to the hotkey.
+//! - **the pet** — the resting figure, after boot and when the card is collapsed.
 //! - **the pad** — the figure and the card in the bottom-right corner of the screen, while the hotkey
 //!   is held or after a tap. With the **sidebar** open, the window grows up the right edge of the
-//!   screen and the webview fills it above the pad.
+//!   screen and native content fills it above the pad.
 //! - **setup** — the configuration screen, on the first start and from ⚙: the server, signing in,
 //!   the hotkey, the pet, voice.
 //!
@@ -20,8 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Color32, Key, Layout, Pos2, Rect, RichText, Sense, TextureHandle, Vec2,
-    ViewportCommand,
+    self, Align, Color32, Key, Layout, Pos2, RichText, Sense, TextureHandle, Vec2, ViewportCommand,
 };
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -31,14 +31,11 @@ use crate::config::{self, Choices, Settings};
 use crate::figure::{self, Figure, Mood, Pet};
 use crate::hotkey::{self, DEFAULT_HOTKEY};
 use crate::server::{BootConfig, CallError, Credential, PetCollection, Server, TurnEvent};
-use crate::sidebar::Sidebar;
 
 /// The pad: the figure above the card.
-pub const PAD_SIZE: Vec2 = Vec2::new(380.0, 360.0);
+pub const PAD_SIZE: Vec2 = Vec2::new(380.0, 250.0);
 const SIDEBAR_WIDTH: f32 = 460.0;
 const SETUP_SIZE: Vec2 = Vec2::new(560.0, 660.0);
-/// The setup window's header above the sign-in page.
-const SETUP_HEADER: f32 = 56.0;
 const PET_SIZE: f32 = 84.0;
 /// The longest pause between two attempts to reach a server that is not answering yet.
 const BOOT_RETRY_MAX: Duration = Duration::from_secs(5);
@@ -59,7 +56,7 @@ enum Msg {
     WaitingForServer(u64, String),
     /// The pet the person shows, `None` when they hid it.
     PetFound(Result<Option<String>, String>),
-    Hotkey(GlobalHotKeyEvent),
+    Hotkey(GlobalHotKeyEvent, Instant),
     Turn(TurnEvent),
     TurnDone(Result<(), String>),
     Transcribed(Result<String, String>),
@@ -70,6 +67,9 @@ enum Msg {
     SignInUrl(u64, String),
     SignedIn(u64, Result<Credentials, String>),
     PetSaved(Result<(), String>),
+    LocalRequest(serde_json::Value, Sender<bool>),
+    Preview(String, String, Result<(Vec<u8>, String), String>),
+    Saved(Result<std::path::PathBuf, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +85,7 @@ enum Phase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
     Hidden,
+    Pet,
     Pad,
     Setup,
 }
@@ -124,11 +125,13 @@ struct Setup {
     generation: u64,
     checking: bool,
     probe: Option<Result<Probe, String>>,
-    /// A sign-in in progress, and whether its page is in the sidebar.
+    /// A sign-in in progress in the system browser.
     signing_in: Option<bool>,
     hotkey: String,
     capturing: bool,
     voice: bool,
+    transcriber: String,
+    local_tools: bool,
     speak_replies: bool,
     pet: Option<String>,
     pet_enabled: bool,
@@ -149,6 +152,10 @@ pub struct DesktopApp {
     view: View,
     /// The window's place and size as last asked for.
     geometry: Option<(Pos2, Vec2)>,
+    hittest_size: Option<Vec2>,
+    card_height: f32,
+    last_placement: Option<Instant>,
+    compositor: crate::compositor::Compositor,
     focus_input: bool,
     input: String,
     lines: Vec<Line>,
@@ -158,18 +165,20 @@ pub struct DesktopApp {
     thread_id: String,
     /// The turn in flight sent something the card cannot show.
     rich_turn: bool,
-    sidebar: Sidebar,
+    has_rich_content: bool,
+    rich_items: Vec<serde_json::Value>,
+    previews: std::collections::HashMap<String, crate::sidebar::Preview>,
     sidebar_open: bool,
-    /// Load the conversation again on the next frame (a turn ended).
-    sidebar_reload: bool,
+    markdown_cache: egui_commonmark::CommonMarkCache,
     setup: Option<Setup>,
-    /// The sign-in page the sidebar shows during setup.
-    pending_sign_in: Option<String>,
     /// Set to stop waiting for the sign-in in flight.
     sign_in_cancel: Arc<AtomicBool>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     stop_speaking: Arc<AtomicBool>,
+    stop_tools: Arc<AtomicBool>,
+    active_session: Option<String>,
+    local_request: Option<(serde_json::Value, Sender<bool>)>,
     #[cfg(feature = "voice")]
     recording: Option<(crate::audio::Recording, RecordedBy)>,
     figure: Figure,
@@ -184,7 +193,7 @@ impl DesktopApp {
         {
             let (tx, ctx) = (Mutex::new(tx.clone()), cc.egui_ctx.clone());
             GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-                let _ = tx.lock().expect("hotkey sender").send(Msg::Hotkey(event));
+                let _ = tx.lock().expect("hotkey sender").send(Msg::Hotkey(event, Instant::now()));
                 ctx.request_repaint();
             }));
         }
@@ -209,6 +218,10 @@ impl DesktopApp {
             press: None,
             view: View::Hidden,
             geometry: None,
+            hittest_size: None,
+            card_height: PAD_SIZE.y - PET_SIZE - 8.0,
+            last_placement: None,
+            compositor: crate::compositor::Compositor::new(),
             focus_input: false,
             input: String::new(),
             lines: Vec::new(),
@@ -217,15 +230,19 @@ impl DesktopApp {
             phase: Phase::Idle,
             thread_id: uuid::Uuid::new_v4().to_string(),
             rich_turn: false,
-            sidebar: Sidebar::new(),
+            has_rich_content: false,
+            rich_items: Vec::new(),
+            previews: Default::default(),
             sidebar_open: false,
-            sidebar_reload: false,
+            markdown_cache: Default::default(),
             setup: None,
-            pending_sign_in: None,
             sign_in_cancel: Arc::new(AtomicBool::new(false)),
             tx,
             rx,
             stop_speaking: Arc::new(AtomicBool::new(false)),
+            stop_tools: Arc::new(AtomicBool::new(false)),
+            active_session: None,
+            local_request: None,
             #[cfg(feature = "voice")]
             recording: None,
             figure: Figure::Symbol,
@@ -316,7 +333,8 @@ impl DesktopApp {
     fn voice_in(&self) -> bool {
         cfg!(feature = "voice")
             && self.settings.voice
-            && self.boot.as_ref().is_some_and(|b| b.voice.enabled && b.voice.transcribe)
+            && (self.settings.transcriber == "voxtype"
+                || self.boot.as_ref().is_some_and(|b| b.voice.enabled && b.voice.transcribe))
     }
 
     fn voice_out(&self) -> bool {
@@ -350,9 +368,6 @@ impl DesktopApp {
             self.fetch_pet(ctx);
         }
         self.view = View::Pad;
-        if self.sidebar_open {
-            self.sidebar_reload = true;
-        }
         ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
         self.place(ctx);
         if focus {
@@ -366,20 +381,31 @@ impl DesktopApp {
     }
 
     fn hide(&mut self, ctx: &egui::Context) {
-        self.view = View::Hidden;
+        self.view = View::Pet;
         self.press = None;
         self.stop_speaking.store(true, Ordering::Relaxed);
         self.cancel_recording();
-        self.sidebar.hide();
-        ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(true));
+        ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
         self.place(ctx);
     }
 
     /// The window's place and size for the current view: the pad in the bottom-right corner,
     /// growing up the screen's right edge with the sidebar; setup in the middle; hidden off-screen.
+    fn pad_height(&self) -> f32 {
+        if self.local_request.is_some() {
+            // Leave room for the bounded command preview and both decisions.
+            return 320.0;
+        }
+        (self.card_height + PET_SIZE + 8.0).clamp(170.0, 320.0)
+    }
+
     fn geometry(&self, monitor: Vec2) -> (Pos2, Vec2) {
         match self.view {
             View::Hidden => (OFF_SCREEN, HIDDEN_SIZE),
+            View::Pet => {
+                let size = Vec2::splat(PET_SIZE + 12.0);
+                ((monitor - size - MARGIN).max(Vec2::ZERO).to_pos2(), size)
+            }
             View::Setup => {
                 let size = SETUP_SIZE.min(monitor - Vec2::splat(2.0 * MARGIN.x));
                 (((monitor - size) / 2.0).max(Vec2::ZERO).to_pos2(), size)
@@ -388,7 +414,7 @@ impl DesktopApp {
                 let size = if self.sidebar_open {
                     Vec2::new(SIDEBAR_WIDTH, (monitor.y - MARGIN.y - TOP_MARGIN).max(PAD_SIZE.y))
                 } else {
-                    PAD_SIZE
+                    Vec2::new(PAD_SIZE.x, self.pad_height())
                 };
                 ((monitor - size - MARGIN).max(Vec2::ZERO).to_pos2(), size)
             }
@@ -405,50 +431,39 @@ impl DesktopApp {
             (_, None) => return,
         };
         if self.geometry == Some(wanted) {
-            return;
+            // Some window managers center a utility window when it is first mapped,
+            // after our initial configure request. Reapply the corner once it is visible.
+            let displaced = matches!(self.view, View::Pet | View::Pad)
+                && ctx
+                    .input(|i| i.viewport().outer_rect)
+                    .is_some_and(|rect| rect.min.distance(wanted.0) > 2.0);
+            if !displaced
+                || self.last_placement.is_some_and(|at| at.elapsed() < Duration::from_millis(500))
+            {
+                return;
+            }
         }
         let (position, size) = wanted;
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(position));
         self.geometry = Some(wanted);
-    }
-
-    fn sidebar_rect(&self) -> Rect {
-        let size = self.geometry.map_or(PAD_SIZE, |(_, size)| size);
-        match self.view {
-            View::Setup => Rect::from_min_max(Pos2::new(0.0, SETUP_HEADER), size.to_pos2()),
-            _ => Rect::from_min_size(Pos2::ZERO, Vec2::new(size.x, (size.y - PAD_SIZE.y).max(1.0))),
+        self.last_placement = Some(Instant::now());
+        if self.view != View::Hidden {
+            self.compositor.place(position, size);
         }
     }
 
     fn open_sidebar(&mut self) {
-        if !self.web_channel {
-            self.status = Some(
-                "This reply has more than text, and the server has no web channel to show it."
-                    .to_string(),
-            );
-            return;
-        }
-        if !self.sidebar.embedded() {
-            // No webview in this build (or on this system): the conversation opens in the browser.
-            let url = self.server.conversation_url(&self.thread_id);
-            if let Err(e) = auth::open_in_browser(&url) {
-                self.error = Some(e);
-            }
-            return;
-        }
         self.sidebar_open = true;
-        self.sidebar_reload = true;
     }
 
     fn close_sidebar(&mut self) {
         self.sidebar_open = false;
-        self.sidebar.hide();
     }
 
     // ---- the hotkey ----
 
-    fn on_hotkey(&mut self, ctx: &egui::Context, event: GlobalHotKeyEvent) {
+    fn on_hotkey(&mut self, ctx: &egui::Context, event: GlobalHotKeyEvent, at: Instant) {
         if Some(event.id) != self.bound.map(|b| b.id()) || self.view == View::Setup {
             return;
         }
@@ -466,11 +481,11 @@ impl DesktopApp {
                 if self.voice_in() && matches!(self.phase, Phase::Idle | Phase::Speaking) {
                     self.start_recording(RecordedBy::Hotkey);
                 }
-                self.press = Some(Press { at: Instant::now(), was_shown });
+                self.press = Some(Press { at, was_shown });
             }
             HotKeyState::Released => {
                 let Some(press) = self.press.take() else { return };
-                let held = press.at.elapsed() >= TAP;
+                let held = at.saturating_duration_since(press.at) >= TAP;
                 if self.recording_by() == Some(RecordedBy::Hotkey) {
                     if held {
                         self.finish_recording(ctx);
@@ -492,7 +507,7 @@ impl DesktopApp {
     fn drain(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Hotkey(event) => self.on_hotkey(ctx, event),
+                Msg::Hotkey(event, at) => self.on_hotkey(ctx, event, at),
                 Msg::Booted(generation, _) | Msg::WaitingForServer(generation, _)
                     if generation != self.generation.load(Ordering::SeqCst) => {}
                 Msg::Booted(_, Ok((boot, web_channel))) => {
@@ -504,6 +519,9 @@ impl DesktopApp {
                     }
                     let suggested = boot.hotkey.clone();
                     self.boot = Some(boot);
+                    if self.view == View::Hidden {
+                        self.hide(ctx);
+                    }
                     if self.bound.is_none() {
                         self.bind_hotkey(&suggested);
                     }
@@ -548,21 +566,70 @@ impl DesktopApp {
                 }
                 Msg::Turn(TurnEvent::Error(message)) => self.error = Some(message),
                 Msg::Turn(TurnEvent::Rich) => self.rich_turn = true,
+                Msg::Turn(TurnEvent::Content(value)) => {
+                    self.rich_turn = true;
+                    self.rich_items.push(value);
+                }
+                Msg::Turn(TurnEvent::Session(id)) => {
+                    self.active_session = Some(id.clone());
+                    if self.stop_tools.load(Ordering::Relaxed) {
+                        self.cancel_turn();
+                        continue;
+                    }
+                    if self.settings.local_tools {
+                        self.poll_local_tools(ctx, id);
+                    }
+                }
+                Msg::Preview(conversation, id, result) => {
+                    if conversation == self.thread_id {
+                        let preview = result
+                            .and_then(|(bytes, mime)| {
+                                crate::sidebar::Preview::from_bytes(ctx, &id, &bytes, &mime)
+                            })
+                            .unwrap_or_else(crate::sidebar::Preview::Failed);
+                        self.previews.insert(id, preview);
+                    }
+                }
+                Msg::Saved(result) => match result {
+                    Ok(path) => self.status = Some(format!("Saved to {}", path.display())),
+                    Err(error) => self.error = Some(error),
+                },
+                Msg::LocalRequest(request, response) => {
+                    if self.local_request.is_some() || self.phase != Phase::Thinking {
+                        let _ = response.send(false);
+                    } else {
+                        self.local_request = Some((request, response));
+                        self.show_pad(ctx, false);
+                    }
+                }
                 Msg::TurnDone(result) => {
+                    self.active_session = None;
+                    self.stop_tools.store(true, Ordering::Relaxed);
+                    self.local_request = None;
                     self.phase = Phase::Idle;
                     self.status = None;
                     // The stored turn is what the web channel shows, so the sidebar opens (or
                     // catches up) once the turn has ended.
-                    if std::mem::take(&mut self.rich_turn) {
+                    let rich = std::mem::take(&mut self.rich_turn);
+                    self.has_rich_content |= rich;
+                    self.load_previews(ctx);
+                    if rich
+                        || self.lines.last().is_some_and(|line| {
+                            !line.mine && crate::sidebar::needs_sidebar(&line.text)
+                        })
+                    {
                         self.open_sidebar();
-                    } else if self.sidebar_open {
-                        self.sidebar_reload = true;
+                        self.show_pad(ctx, false);
                     }
                     if let Err(e) = result {
                         self.error = Some(e);
                     } else if self.voice_out() && self.error.is_none() {
                         self.speak_last(ctx);
                     }
+                }
+                Msg::Transcribed(_) if self.stop_tools.load(Ordering::Relaxed) => {
+                    self.phase = Phase::Idle;
+                    self.status = None;
                 }
                 Msg::Transcribed(Ok(text)) if !text.is_empty() => {
                     self.phase = Phase::Idle;
@@ -600,24 +667,16 @@ impl DesktopApp {
                     }
                 }
                 Msg::SignInUrl(generation, url) => {
-                    let embedded = self.sidebar.embedded();
                     let Some(setup) = self.setup.as_mut().filter(|s| s.generation == generation)
                     else {
                         continue;
                     };
-                    setup.signing_in = Some(embedded);
-                    if !embedded {
-                        if let Err(e) = auth::open_in_browser(&url) {
-                            setup.error = Some(format!("{e} — open {url} yourself."));
-                        }
-                    } else {
-                        self.sidebar_reload = true;
-                        self.pending_sign_in = Some(url);
+                    setup.signing_in = Some(false);
+                    if let Err(e) = auth::open_in_browser(&url) {
+                        setup.error = Some(format!("{e} — open {url} yourself."));
                     }
                 }
                 Msg::SignedIn(generation, result) => {
-                    self.sidebar.hide();
-                    self.pending_sign_in = None;
                     let Some(setup) = self.setup.as_mut().filter(|s| s.generation == generation)
                     else {
                         continue;
@@ -638,6 +697,91 @@ impl DesktopApp {
         }
     }
 
+    fn load_previews(&mut self, ctx: &egui::Context) {
+        for item in &self.rich_items {
+            let Some(id) = crate::sidebar::blob_id(item) else {
+                continue;
+            };
+            if self.previews.contains_key(&id) || self.previews.len() >= 16 {
+                continue;
+            }
+            self.previews.insert(id.clone(), crate::sidebar::Preview::Loading);
+            let (server, tx, ctx, conversation) =
+                (self.server.clone(), self.tx.clone(), ctx.clone(), self.thread_id.clone());
+            thread::spawn(move || {
+                let result = server.blob(&id);
+                let _ = tx.send(Msg::Preview(conversation, id, result));
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    fn save_artifact(&self, ctx: &egui::Context, id: String, name: String) {
+        let (server, tx, ctx) = (self.server.clone(), self.tx.clone(), ctx.clone());
+        thread::spawn(move || {
+            let result = server
+                .blob(&id)
+                .and_then(|(bytes, _)| crate::sidebar::save_file(&name, &id, &bytes));
+            let _ = tx.send(Msg::Saved(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn cancel_turn(&mut self) {
+        self.stop_tools.store(true, Ordering::Relaxed);
+        self.stop_speaking.store(true, Ordering::Relaxed);
+        self.local_request = None;
+        if let Some(id) = self.active_session.take() {
+            let server = self.server.clone();
+            thread::spawn(move || {
+                let _ = server.cancel_session(&id);
+            });
+        }
+        self.status = Some("Stopping…".into());
+    }
+
+    fn poll_local_tools(&self, ctx: &egui::Context, session: String) {
+        let (server, tx, ctx, stop) =
+            (self.server.clone(), self.tx.clone(), ctx.clone(), self.stop_tools.clone());
+        thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let request = match server.local_request(&session) {
+                    Ok(r) => r,
+                    Err(_) => break,
+                };
+                let Some(id) = request["id"].as_str().map(str::to_string) else {
+                    continue;
+                };
+                let (approve, decision) = mpsc::channel();
+                if tx.send(Msg::LocalRequest(request.clone(), approve)).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+                let started = Instant::now();
+                let approved = loop {
+                    if stop.load(Ordering::Relaxed) || started.elapsed() > Duration::from_secs(100)
+                    {
+                        break false;
+                    }
+                    match decision.recv_timeout(Duration::from_millis(100)) {
+                        Ok(answer) => break answer,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break false,
+                        Err(_) => {}
+                    }
+                };
+                let result = if approved && !stop.load(Ordering::Relaxed) {
+                    // Let the approval prompt disappear before capturing the desktop.
+                    thread::sleep(Duration::from_millis(200));
+                    crate::local_tools::execute(&request, &stop)
+                        .unwrap_or_else(|e| serde_json::json!({"error": e}))
+                } else {
+                    serde_json::json!({"error": "The person declined the desktop action"})
+                };
+                let _ = server.local_result(&session, &id, &result);
+            }
+        });
+    }
+
     // ---- a turn ----
 
     fn send(&mut self, ctx: &egui::Context, text: String) {
@@ -654,11 +798,14 @@ impl DesktopApp {
         let (server, tx, ctx) = (self.server.clone(), self.tx.clone(), ctx.clone());
         let thread_id = self.thread_id.clone();
         let agent = self.boot.as_ref().and_then(|b| b.agent.clone());
+        let local_tools = self.settings.local_tools;
+        self.stop_tools = Arc::new(AtomicBool::new(false));
         thread::spawn(move || {
-            let result = server.run_turn(&thread_id, &text, agent.as_deref(), |event| {
-                let _ = tx.send(Msg::Turn(event));
-                ctx.request_repaint();
-            });
+            let result =
+                server.run_turn(&thread_id, &text, agent.as_deref(), local_tools, |event| {
+                    let _ = tx.send(Msg::Turn(event));
+                    ctx.request_repaint();
+                });
             let _ = tx.send(Msg::TurnDone(result));
             ctx.request_repaint();
         });
@@ -709,6 +856,7 @@ impl DesktopApp {
             return;
         }
         self.stop_speaking.store(true, Ordering::Relaxed);
+        self.stop_tools = Arc::new(AtomicBool::new(false));
         match crate::audio::Recording::start() {
             Ok(recording) => {
                 self.recording = Some((recording, by));
@@ -733,8 +881,16 @@ impl DesktopApp {
         self.phase = Phase::Transcribing;
         self.status = Some("Transcribing…".to_string());
         let (server, tx, ctx) = (self.server.clone(), self.tx.clone(), ctx.clone());
+        let local = self.settings.transcriber == "voxtype";
+        let cancelled = self.stop_tools.clone();
         thread::spawn(move || {
-            let result = recording.finish().and_then(|wav| server.transcribe(wav));
+            let result = recording.finish().and_then(|wav| {
+                if local {
+                    crate::audio::voxtype(wav, &cancelled)
+                } else {
+                    server.transcribe(wav)
+                }
+            });
             let _ = tx.send(Msg::Transcribed(result));
             ctx.request_repaint();
         });
@@ -756,6 +912,9 @@ impl DesktopApp {
         self.stop_speaking.store(true, Ordering::Relaxed);
         self.thread_id = uuid::Uuid::new_v4().to_string();
         self.lines.clear();
+        self.has_rich_content = false;
+        self.rich_items.clear();
+        self.previews.clear();
         self.error = None;
         self.status = None;
         self.focus_input = true;
@@ -795,6 +954,8 @@ impl DesktopApp {
             hotkey,
             capturing: false,
             voice: self.settings.voice,
+            transcriber: self.settings.transcriber.clone(),
+            local_tools: self.settings.local_tools,
             speak_replies: self.settings.speak_replies.unwrap_or(suggested_speak),
             pet: None,
             pet_enabled: true,
@@ -870,6 +1031,8 @@ impl DesktopApp {
             token: token.clone(),
             hotkey: setup.hotkey.clone(),
             voice: setup.voice,
+            transcriber: setup.transcriber.clone(),
+            local_tools: setup.local_tools,
             speak_replies: setup.speak_replies,
         };
         let path = self
@@ -923,7 +1086,7 @@ impl DesktopApp {
         self.hide(ctx);
     }
 
-    fn setup_ui(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    fn setup_ui(&mut self, ctx: &egui::Context, _frame: &eframe::Frame) {
         // Capture the hotkey from the next combination pressed.
         if self.setup.as_ref().is_some_and(|s| s.capturing) {
             let pressed = ctx.input(|i| {
@@ -955,19 +1118,6 @@ impl DesktopApp {
             return;
         }
 
-        let signing_in_here = self.setup.as_ref().is_some_and(|s| s.signing_in == Some(true));
-        if signing_in_here {
-            if let Some(url) = self.pending_sign_in.clone() {
-                let rect = self.sidebar_rect();
-                let reload = std::mem::take(&mut self.sidebar_reload);
-                if let Err(e) = self.sidebar.show(frame, &url, rect, reload) {
-                    if let Some(setup) = self.setup.as_mut() {
-                        setup.error = Some(e);
-                    }
-                }
-            }
-        }
-
         let visuals = ctx.style().visuals.clone();
         egui::CentralPanel::default()
             .frame(
@@ -978,33 +1128,6 @@ impl DesktopApp {
                     .inner_margin(16.0),
             )
             .show(ctx, |ui| {
-                if signing_in_here {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Sign in").strong().size(18.0));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Cancel").clicked() {
-                                self.cancel_sign_in();
-                            }
-                            if ui
-                                .button("Use my browser")
-                                .on_hover_text("Sign in in your default browser instead")
-                                .clicked()
-                            {
-                                if let Some(url) = self.pending_sign_in.take() {
-                                    self.sidebar.hide();
-                                    if let Some(setup) = self.setup.as_mut() {
-                                        setup.signing_in = Some(false);
-                                        if let Err(e) = auth::open_in_browser(&url) {
-                                            setup.error =
-                                                Some(format!("{e} — open {url} yourself."));
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    });
-                    return;
-                }
                 egui::ScrollArea::vertical().show(ui, |ui| self.setup_form(ui, ctx));
             });
         ctx.request_repaint_after(Duration::from_millis(100));
@@ -1021,8 +1144,6 @@ impl DesktopApp {
             setup.signing_in = None;
             setup.generation += 1;
         }
-        self.pending_sign_in = None;
-        self.sidebar.hide();
     }
 
     fn setup_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -1180,6 +1301,19 @@ impl DesktopApp {
         );
         ui.add_space(12.0);
 
+        ui.horizontal(|ui| {
+            ui.label("Transcription");
+            ui.selectable_value(&mut setup.transcriber, "server".into(), "Server provider");
+            ui.selectable_value(
+                &mut setup.transcriber,
+                "voxtype".into(),
+                "VoxType (on this computer)",
+            );
+        });
+        ui.checkbox(&mut setup.local_tools, "Allow requests for screenshots and local commands");
+        ui.small("Each device action asks for approval here. Commands run as your desktop user.");
+        ui.add_space(12.0);
+
         // 4. The pet.
         if let Some(Ok(Probe { pets: Some(pets), .. })) = setup.probe.as_ref() {
             ui.label(RichText::new("Pet").strong());
@@ -1245,13 +1379,13 @@ impl DesktopApp {
             ui.label(RichText::new("Voice").strong());
             if !cfg!(feature = "voice") {
                 ui.label(RichText::new("This build of the app is text only.").color(weak));
-            } else if !boot.voice.enabled {
+            } else if !boot.voice.enabled && setup.transcriber != "voxtype" {
                 ui.label(
-                    RichText::new("This server offers no voice — the pad is text only.")
+                    RichText::new("Select VoxType for local transcription, or configure a server voice provider.")
                         .color(weak),
                 );
             } else {
-                if boot.voice.transcribe {
+                if boot.voice.transcribe || setup.transcriber == "voxtype" {
                     ui.checkbox(&mut setup.voice, "Hold the hotkey to talk");
                 }
                 if boot.voice.speak {
@@ -1279,7 +1413,8 @@ impl DesktopApp {
             }
             if first_start {
                 ui.label(
-                    RichText::new("Then the pad hides until you press the hotkey.").color(weak),
+                    RichText::new("Your pet stays in the corner; click it or press the hotkey.")
+                        .color(weak),
                 );
             }
         });
@@ -1312,7 +1447,7 @@ impl DesktopApp {
 
     fn card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let visuals = ui.visuals().clone();
-        egui::Frame::none()
+        let rendered = egui::Frame::none()
             .fill(visuals.window_fill)
             .stroke(visuals.window_stroke)
             .rounding(14.0)
@@ -1329,14 +1464,18 @@ impl DesktopApp {
                             .unwrap_or_else(|| "ragbits".into());
                         ui.label(RichText::new(title).strong());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button("✕").on_hover_text("Hide (Esc)").clicked() {
+                            if ui.small_button("x").on_hover_text("Hide (Esc)").clicked() {
                                 self.hide(ctx);
                             }
-                            if ui.small_button("⚙").on_hover_text("Settings").clicked() {
+                            if ui
+                                .add_enabled(!self.busy(), egui::Button::new("...").small())
+                                .on_hover_text("Settings")
+                                .clicked()
+                            {
                                 self.open_setup(ctx);
                             }
                             if ui
-                                .small_button("New")
+                                .add_enabled(!self.busy(), egui::Button::new("New").small())
                                 .on_hover_text("Start a new conversation")
                                 .clicked()
                             {
@@ -1344,9 +1483,9 @@ impl DesktopApp {
                             }
                             if self.web_channel {
                                 let (text, hover) = if self.sidebar_open {
-                                    ("◨", "Close the sidebar")
+                                    ("-", "Close the sidebar")
                                 } else {
-                                    ("◧", "Show the conversation in the sidebar")
+                                    ("+", "Show the conversation in the sidebar")
                                 };
                                 if ui.small_button(text).on_hover_text(hover).clicked() {
                                     if self.sidebar_open {
@@ -1359,22 +1498,19 @@ impl DesktopApp {
                         });
                     });
 
-                    if !self.lines.is_empty() {
-                        egui::ScrollArea::vertical().max_height(150.0).stick_to_bottom(true).show(
+                    if let Some(line) = self.lines.last().filter(|_| !self.sidebar_open) {
+                        egui::ScrollArea::vertical().max_height(80.0).stick_to_bottom(true).show(
                             ui,
                             |ui| {
-                                for line in &self.lines {
-                                    let text = if line.mine {
-                                        RichText::new(&line.text).color(visuals.weak_text_color())
-                                    } else {
-                                        RichText::new(&line.text)
-                                    };
-                                    ui.add(egui::Label::new(text).wrap());
-                                    ui.add_space(4.0);
-                                }
+                                let text = if line.mine {
+                                    RichText::new(&line.text).color(visuals.weak_text_color())
+                                } else {
+                                    RichText::new(&line.text)
+                                };
+                                ui.add(egui::Label::new(text).wrap());
                             },
                         );
-                    } else if self.error.is_none() && self.status.is_none() {
+                    } else if !self.sidebar_open && self.error.is_none() && self.status.is_none() {
                         let hint = match (self.hotkey_label.is_empty(), self.voice_in()) {
                             (true, _) => "Ask me anything.".to_string(),
                             (false, true) => {
@@ -1395,25 +1531,37 @@ impl DesktopApp {
                     }
 
                     ui.add_space(4.0);
+                    if self.busy() && ui.button("Stop").clicked() {
+                        self.cancel_turn();
+                    }
                     let (voice_in, busy, phase) = (self.voice_in(), self.busy(), self.phase);
                     ui.horizontal(|ui| {
                         let mic_width = if voice_in { 36.0 } else { 0.0 };
+                        let input_id = egui::Id::new("desktop-message-input");
+                        if self.focus_input
+                            && !busy
+                            && phase != Phase::Recording
+                            && ctx.input(|i| i.focused)
+                        {
+                            // Set focus before the widget consumes this frame's keys. OS focus
+                            // arrives asynchronously after the global hotkey reveals the window.
+                            ui.memory_mut(|memory| memory.request_focus(input_id));
+                            self.focus_input = false;
+                        }
                         let edit = egui::TextEdit::singleline(&mut self.input)
+                            .id(input_id)
                             .hint_text(if voice_in {
-                                "Type, or hold 🎤 to talk"
+                                "Type, or hold Talk to speak"
                             } else {
                                 "Type a message"
                             })
                             .desired_width(ui.available_width() - 44.0 - mic_width);
                         let field = ui.add_enabled(!busy && phase != Phase::Recording, edit);
-                        if self.focus_input {
-                            field.request_focus();
-                            self.focus_input = false;
-                        }
                         let submitted =
                             field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                         if voice_in {
-                            let label = if self.phase == Phase::Recording { "⏺" } else { "🎤" };
+                            let label =
+                                if self.phase == Phase::Recording { "Release" } else { "Talk" };
                             let mic = ui
                                 .add_enabled(
                                     matches!(
@@ -1439,28 +1587,129 @@ impl DesktopApp {
                     });
                 });
             });
+        self.card_height = rendered.response.rect.height();
     }
 
-    fn pad_ui(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    fn pad_ui(&mut self, ctx: &egui::Context, _frame: &eframe::Frame) {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.hide(ctx);
             return;
         }
+        let mut save_requests = Vec::new();
         if self.sidebar_open {
-            let rect = self.sidebar_rect();
-            if self.sidebar_reload || !self.sidebar.visible() {
-                let reload = std::mem::take(&mut self.sidebar_reload);
-                let url = self.server.conversation_url(&self.thread_id);
-                if let Err(e) = self.sidebar.show(frame, &url, rect, reload) {
-                    self.error = Some(e);
-                }
-                // The webview would not start: the conversation opened in the browser instead.
-                if !self.sidebar.embedded() {
-                    self.sidebar_open = false;
-                }
-            } else {
-                self.sidebar.place(rect);
-            }
+            egui::TopBottomPanel::top("reply_sidebar")
+                .exact_height((ctx.screen_rect().height() - self.pad_height()).max(120.0))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong("Conversation");
+                        if ui.button("Open in browser").clicked() {
+                            if let Err(e) = auth::open_in_browser(
+                                &self.server.conversation_url(&self.thread_id),
+                            ) {
+                                self.error = Some(e);
+                            }
+                        }
+                        if ui.button("Close").clicked() {
+                            self.close_sidebar();
+                        }
+                    });
+                    egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
+                        for line in &self.lines {
+                            if line.mine {
+                                ui.strong(&line.text);
+                            } else {
+                                crate::sidebar::markdown(ui, &mut self.markdown_cache, &line.text);
+                            }
+                            ui.add_space(10.0);
+                        }
+                        for item in &self.rich_items {
+                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                let title = item
+                                    .get("name")
+                                    .or_else(|| item.get("title"))
+                                    .and_then(serde_json::Value::as_str);
+                                ui.strong(title.unwrap_or("Content from your assistant"));
+                                if let Some(text) = item
+                                    .get("description")
+                                    .or_else(|| item.get("text"))
+                                    .and_then(serde_json::Value::as_str)
+                                {
+                                    crate::sidebar::markdown(ui, &mut self.markdown_cache, text);
+                                }
+                                if let Some(kind) =
+                                    item.get("mimeType").and_then(serde_json::Value::as_str)
+                                {
+                                    ui.small(kind);
+                                }
+                                if let Some(id) = crate::sidebar::blob_id(item) {
+                                    if let Some(preview) = self.previews.get(&id) {
+                                        preview.show(ui);
+                                    }
+                                    if ui.button("Save file to Downloads").clicked() {
+                                        save_requests
+                                            .push((id, title.unwrap_or("artifact").to_string()));
+                                    }
+                                }
+                                ui.hyperlink_to(
+                                    "Open in browser",
+                                    self.server.conversation_url(&self.thread_id),
+                                );
+                            });
+                        }
+                        if self.rich_turn || self.has_rich_content {
+                            ui.label("More content is available in the web conversation.");
+                            ui.hyperlink_to(
+                                "View content and respond",
+                                self.server.conversation_url(&self.thread_id),
+                            );
+                        }
+                    });
+                });
+        }
+
+        for (id, name) in save_requests {
+            self.save_artifact(ctx, id, name);
+        }
+
+        if self.local_request.is_some() {
+            egui::Window::new("Desktop action")
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .default_width(330.0)
+                .collapsible(false)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    let (request, _) = self.local_request.as_ref().expect("request");
+                    ui.label(if request["name"] == "screenshot" {
+                        "Share a screenshot with the agent?"
+                    } else {
+                        "Run this command on your computer?"
+                    });
+                    if let Some(command) =
+                        request.pointer("/arguments/command").and_then(serde_json::Value::as_str)
+                    {
+                        egui::ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(command).monospace())
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
+                    }
+                    if let Some(cwd) =
+                        request.pointer("/arguments/cwd").and_then(serde_json::Value::as_str)
+                    {
+                        ui.label(format!("Folder: {cwd}"));
+                    }
+                    ui.horizontal(|ui| {
+                        for (label, answer) in [("Allow once", true), ("Decline", false)] {
+                            if ui.button(label).clicked() {
+                                if let Some((_, response)) = self.local_request.take() {
+                                    let _ = response.send(answer);
+                                }
+                            }
+                        }
+                    });
+                });
         }
 
         egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
@@ -1480,7 +1729,11 @@ impl DesktopApp {
                     self.focus_input = true;
                 }
                 ui.add_space(4.0);
-                self.card(ui, ctx);
+                ui.allocate_ui_with_layout(
+                    ui.available_size(),
+                    Layout::top_down(Align::Min),
+                    |ui| self.card(ui, ctx),
+                );
             });
         });
         // The figure is always a little alive.
@@ -1509,19 +1762,54 @@ fn probe(server: &str, token: Option<String>) -> Result<Probe, String> {
     Ok(Probe { server, metadata, boot, pets })
 }
 
+impl Drop for DesktopApp {
+    fn drop(&mut self) {
+        self.stop_tools.store(true, Ordering::Relaxed);
+        self.stop_speaking.store(true, Ordering::Relaxed);
+        self.sign_in_cancel.store(true, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.local_request = None;
+        crate::process::cancel_all();
+    }
+}
+
 impl eframe::App for DesktopApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.sidebar.pump();
         self.drain(ctx);
         self.place(ctx);
+        let size = ctx.input(|i| i.viewport().inner_rect.map(|rect| rect.size()));
+        if self.view != View::Hidden && size != self.hittest_size {
+            // winit restores X11's input shape using its current cached size.
+            // A later Sway resize needs the shape refreshed at the actual size.
+            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
+            self.hittest_size = size;
+        }
         match self.view {
             View::Hidden => {
                 // The hotkey wakes the loop itself; this slow tick only keeps it turning.
                 ctx.request_repaint_after(Duration::from_millis(500));
+            }
+            View::Pet => {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::splat(PET_SIZE), Sense::click());
+                    figure::paint_figure(
+                        ui.painter(),
+                        rect,
+                        self.figure,
+                        self.mood(),
+                        self.started.elapsed().as_secs_f32(),
+                        self.symbol.as_ref(),
+                    );
+                    if response.on_hover_text("Talk to your assistant").clicked() {
+                        self.show_pad(ctx, true);
+                    }
+                });
+                ctx.request_repaint_after(Duration::from_millis(33));
             }
             View::Setup => self.setup_ui(ctx, frame),
             View::Pad => self.pad_ui(ctx, frame),

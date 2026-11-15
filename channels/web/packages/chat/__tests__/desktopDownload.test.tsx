@@ -31,6 +31,12 @@ describe('the download link', () => {
         )
     })
 
+    it('prefers an endpoint-prefilled installer when the server offers one', () => {
+        expect(desktopDownloadUrl({ desktop: { downloads: ['linux'], installers: ['linux'] } }, '', 'linux')).toBe(
+            '/api/desktop/install/linux',
+        )
+    })
+
     it.each([
         ['a platform the server does not offer', features, 'macos'],
         ['a reader on no desktop', features, null],

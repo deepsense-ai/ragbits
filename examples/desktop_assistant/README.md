@@ -41,9 +41,9 @@ RAGBITS_AUTH_DISABLED=1 uv run examples/desktop_assistant/server.py
 cargo run --release --manifest-path channels/rb2-desktop/app/Cargo.toml -- --server http://localhost:8100
 ```
 
-The default build needs ALSA's headers (`libasound2-dev`) for voice and WebKitGTK's
-(`libwebkit2gtk-4.1-dev`) for the sidebar on Linux; `--no-default-features` builds the app text-only,
-with rich replies opening the browser. On Linux the app runs on X11 (through XWayland under Wayland).
+The default build needs ALSA's headers (`libasound2-dev`) for voice on Linux;
+`--no-default-features` builds the app text-only. Both builds have a native sidebar.
+Sign-in and interactive web content open in the system browser. On Linux the app runs on X11 (through XWayland under Wayland).
 Without `--server` the app's first start is its setup screen; `--setup` opens it any time.
 
 ## Things to try
