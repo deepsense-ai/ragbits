@@ -33,7 +33,7 @@ from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2 import annotations_card
 from rb2.web import WebChannel
-from rb2.adapters.pydantic import build_tools
+from rb2.core.capability import Capability, ContextBlock, reset_turn_capabilities, set_turn_capabilities
 
 # --- the extensions, one import each ---------------------------------------------------------------
 from rb2.analytics import analytics
@@ -237,12 +237,14 @@ help_centre_seeded = app.task("seed_help_centre")
 
 
 # --------------------------------------------------------------------------------------------------
-# The agent: plain Pydantic AI, with the turn's capability tools attached
+# The agent: plain Pydantic AI, with the turn's capability attached
 # --------------------------------------------------------------------------------------------------
 
 INSTRUCTIONS = "You are Acme Helpdesk, the support assistant for Acme's customers."
 
-agent = Agent(MODEL, instructions=INSTRUCTIONS, defer_model_check=True)
+# RagbitsTools() gives the agent every tool an extension offers this turn; context=True also hands it
+# their context blocks — the person's memory, the skill menu, a /skill they picked, the breakdown.
+agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(context=True)], defer_model_check=True)
 
 
 @agent.tool_plain
@@ -280,14 +282,13 @@ async def helpdesk(
     user_context: rb2.UserContext,
     settings: dict,
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
-    """One turn. ``settings`` is the user's Preferences; the tools come from every extension that offers some."""
+    """One turn. ``settings`` is the user's Preferences; the tools and context come from ``RagbitsTools``."""
     prompt = (
         f"{user_input}\n\n(Answer in {settings.get('language', 'English')}, {settings.get('tone', 'friendly')} tone.)"
     )
     async with agent.run_stream_events(
         prompt if os.getenv("PYDANTIC_AI_MODEL") else user_input,
         message_history=agent_history,
-        toolsets=build_tools() or None,
     ) as events:
         async for event in events:
             yield event

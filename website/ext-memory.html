@@ -56,17 +56,11 @@ async def infer_preferences(turn, existing) -&gt; list[MemoryCandidate]:
 
 
 memory(cipher=FernetMemoryCipher(os.environ["MEMORY_KEY"]), policy=MemoryPolicy(extractor=infer_preferences))</code></pre>
-<p>Entries reach the model as context blocks. The Claude and Pi adapters add them to the prompt themselves. With Pydantic AI, OpenAI Agents and Ragbits the agent function owns its prompt, so it passes them in with its adapter package's <code>build_context()</code>:</p>
-<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import build_context
+<p>Entries reach the model as a context block ahead of the person's message, so the agent must hand its model the turn's context blocks. The Claude and Pi adapters add them to the prompt themselves. Acme Helpdesk is a Pydantic AI agent and attaches <code>RagbitsTools(context=True)</code>:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import RagbitsTools
 
-async with agent.run_stream_events(
-    user_input,
-    message_history=agent_history,
-    instructions=build_context() or None,   # what memory wants said this turn
-) as events:
-    async for event in events:
-        yield event</code></pre>
-<p>Without that line entries are still saved and shown in the Memory panel, but the model never sees them. See <a href="agents.html#tools-that-work-on-every-sdk">Tools that work on every SDK</a>.</p>
+agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(context=True)])</code></pre>
+<p>An OpenAI Agents or Ragbits agent function, or a Pydantic AI one without that option, splices <code>build_context()</code> from its adapter package into its prompt. Without either, entries are still saved and shown in the Memory panel, but the model never sees them. See <a href="agents.html#tools-that-work-on-every-sdk">Tools that work on every SDK</a>.</p>
 
 <h2 id="what-people-see">What people see</h2>
 <figure class="shot pair"><a href="assets/tour/memory-saved.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/memory-saved.webp" width="1600" height="950" loading="lazy" alt="The user asks the agent to remember that they manage the Kraków office; a card says Saved to your memory, with a Delete button."></a><a href="assets/tour/memory-panel.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/memory-panel.webp" width="1600" height="950" loading="lazy" alt="The Memory panel: a switch to use memory in conversations and one saved fact."></a><figcaption>In the chat, a save is announced under the reply with a button to undo it. Workspace → <i>Memory</i> lists every entry.</figcaption></figure>

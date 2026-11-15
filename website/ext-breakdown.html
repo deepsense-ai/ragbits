@@ -61,17 +61,18 @@ app.configure(
 )</code></pre>
 <p>A person starts one by opening a message with the command. The first word picks a template when it is the id of one the person may start; the rest says what to break down.</p>
 <pre data-lang="text"><code>/breakdown escalation Order A-10432 arrived damaged and the refund has not come through</code></pre>
-<p>The model keeps a breakdown through tools, so the agent function must pass the turn's tools to its model. Acme Helpdesk is a Pydantic AI agent and does it with <code>build_tools()</code>:</p>
-<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import build_tools
+<p>The model keeps a breakdown through tools, and reads the breakdown itself, and a <code>/breakdown</code> request, as context blocks. So the agent must get both the turn's tools and its context blocks. Acme Helpdesk is a Pydantic AI agent, and <code>RagbitsTools(context=True)</code> gives it both:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import RagbitsTools
+
+agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(context=True)])
 
 
 @app.agent(name="helpdesk")
 async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
-    async with agent.run_stream_events(
-        user_input, message_history=agent_history, toolsets=build_tools() or None
-    ) as events:
+    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
         async for event in events:
             yield event</code></pre>
+<p>Another SDK's agent function passes its adapter package's <code>build_tools()</code> and splices <code>build_context()</code> into its prompt itself.</p>
 
 <h2 id="what-people-see">What people see</h2>
 <figure class="shot"><a href="assets/tour/breakdown-canvas.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/breakdown-canvas.webp" width="1600" height="950" loading="lazy" alt="The breakdown canvas docked beside the chat: Move the team to Acme Pro, with a goal, a summary and four sections, each with Focus, Edit and Deep dive actions."></a><figcaption>The canvas beside the chat. <i>Focus</i> shows a section's brief, <i>Edit</i> changes the section, and <i>Deep dive</i> opens a conversation of its own that writes back into it.</figcaption></figure>

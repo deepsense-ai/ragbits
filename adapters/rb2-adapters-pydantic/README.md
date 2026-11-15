@@ -22,6 +22,12 @@ description and `parameters` as the JSON schema, nothing re-inferred from the ha
 - **`RagbitsTools()`** — the same tools as a capability, for an agent built once:
   `Agent(model, capabilities=[RagbitsTools()])`. Use it or `build_tools()`, not both.
 
+The turn's context blocks (memory, the skill menu, a picked `/skill`, the breakdown, before-phase
+labels) are not spliced by the function adapter. Either splice **`build_context()`** yourself
+(`instructions=build_context("system") or None`, and `build_context("turn")` ahead of the message), or
+attach **`RagbitsTools(context=True)`**: it adds `system` blocks to the agent's instructions and puts
+`turn` blocks ahead of the user's message (ADR 0282). Off by default; do not do both.
+
 An application's own `pydantic_ai.Tool`s become Ragbits declarations (for the console, ADR 0169) with
 **`declare_pydantic_tool(tool, **declare_kwargs)`** — the `RunContext` argument hidden, a bare
 `ToolReturn` return declared as no output — and are bound for one call outside a run with

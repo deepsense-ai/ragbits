@@ -2,8 +2,10 @@
 way every time — which is what the website's screenshots are taken from.
 
 It is a Pydantic AI ``FunctionModel``: it reads the last user message, picks a tool the turn offers
-by keyword, and answers in prose once that tool has returned. Set ``PYDANTIC_AI_MODEL`` (and the
-provider's key) to talk to a real model instead; nothing else in the tour changes.
+by keyword, and answers in prose once that tool has returned. It matches on the person's own
+words: the context blocks ``RagbitsTools(context=True)`` puts ahead of the message are left out
+first. Set ``PYDANTIC_AI_MODEL`` (and the provider's key) to talk to a real model instead; nothing
+else in the tour changes.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from rb2 import current_capabilities
 
 
 def _last_user_text(messages: list[ModelMessage]) -> str:
@@ -31,6 +34,18 @@ def _last_user_text(messages: list[ModelMessage]) -> str:
                 if isinstance(part, UserPromptPart) and isinstance(part.content, str):
                     return part.content
     return ""
+
+
+def _own_words(text: str) -> str:
+    """The person's message without this turn's context blocks, which ride ahead of it."""
+    turn_context = current_capabilities().render("turn")
+    return text.removeprefix(turn_context).lstrip() if turn_context else text
+
+
+def _invoked_skill() -> str | None:
+    """The skill the person picked with ``/name`` this turn, if any — its instructions are already in."""
+    block = current_capabilities().block("skills.invoked")
+    return block.data.name if block is not None else None
 
 
 def _pending_return(messages: list[ModelMessage]) -> ToolReturnPart | None:
@@ -65,7 +80,7 @@ _PRO_MIGRATION = {
 def _plan(messages: list[ModelMessage], info: AgentInfo) -> tuple[str, dict] | str:
     """A tool call ``(name, args)`` for this step, or the reply text."""
     returned = _pending_return(messages)
-    text = _last_user_text(messages)
+    text = _own_words(_last_user_text(messages))
     lowered = text.casefold()
 
     if returned is not None:
@@ -82,7 +97,9 @@ def _plan(messages: list[ModelMessage], info: AgentInfo) -> tuple[str, dict] | s
                 "goal": what or "A customer issue that needs more than one team.",
             }
         return start, _PRO_MIGRATION
-    if "refund" in lowered and (read := _tool(info, "read_skill")) and "skill:" not in lowered:
+    if _invoked_skill() == "refund_policy":
+        return REFUND_REPLY
+    if "refund" in lowered and (read := _tool(info, "read_skill")):
         return read, {"name": "refund_policy", "arguments": order.group(1) if order else ""}
     if order and (lookup := _tool(info, "lookup_order")):
         return lookup, {"order_id": order.group(1).upper()}
@@ -100,16 +117,19 @@ def _plan(messages: list[ModelMessage], info: AgentInfo) -> tuple[str, dict] | s
     return _small_talk(text)
 
 
+REFUND_REPLY = (
+    "I checked our refund procedure. Order **A-10432** (Acme Kettle Pro, €89) was delivered on "
+    "3 November and is unused, so it is well inside the 30-day window.\n\n"
+    "**What happens next:** I have flagged it for a refund to your original card. You will see "
+    "€89.00 back within **3–5 business days**, and a confirmation e-mail within the hour."
+)
+
+
 def _after_tool(returned: ToolReturnPart, question: str) -> str:
     name = returned.tool_name
     content = returned.model_response_str()
     if name.endswith("read_skill"):
-        return (
-            "I checked our refund procedure. Order **A-10432** (Acme Kettle Pro, €89) was delivered on "
-            "3 November and is unused, so it is well inside the 30-day window.\n\n"
-            "**What happens next:** I have flagged it for a refund to your original card. You will see "
-            "€89.00 back within **3–5 business days**, and a confirmation e-mail within the hour."
-        )
+        return REFUND_REPLY
     if name.endswith("lookup_order"):
         data = json.loads(content) if content.startswith("{") else {}
         return (

@@ -144,7 +144,7 @@ async with agent.run_stream_events(
 ) as events:
     async for event in events:
         yield event</code></pre>
-<p>Both read the current turn and return nothing outside a served one, so the same agent code runs standalone. Without <code>build_tools()</code> the model is offered no extension tool. Without <code>build_context()</code> a tool such as <code>skills__read_skill</code> is offered but its menu is not, and remembered facts never reach the model. <code>build_context("system")</code> or <code>build_context("turn")</code> returns one placement only. For OpenAI Agents and Ragbits, build the agent per turn with <code>tools=[*your_tools, *build_tools()]</code> and add <code>build_context()</code> to its instructions.</p>
+<p>Both read the current turn and return nothing outside a served one, so the same agent code runs standalone. Without <code>build_tools()</code> the model is offered no extension tool. Without <code>build_context()</code> a tool such as <code>skills__read_skill</code> is offered but its menu is not, and remembered facts never reach the model. <code>build_context("system")</code> or <code>build_context("turn")</code> returns one placement only. For OpenAI Agents and Ragbits, build the agent per turn with <code>tools=[*your_tools, *build_tools()]</code> and add <code>build_context()</code> to its instructions. A Pydantic AI agent built once can attach <code>capabilities=[RagbitsTools(context=True)]</code> instead: it offers the turn's tools and hands the model its context blocks on every run, so the function passes neither (do not combine the two, or the model reads every block twice).</p>
 
 <h2>Files and events from tools</h2>
 <pre data-lang="python"><code>import rb2

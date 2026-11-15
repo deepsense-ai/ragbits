@@ -54,12 +54,10 @@ class OrderTools:
         return json.dumps({"order_id": order_id.upper(), **order}) if order else f"No order {order_id}."</code></pre>
 <p>List the catalog. A broken tool class or resolver fails the server start, not a turn:</p>
 <pre data-lang="python" data-file="server.py"><code>app.configure([conns])</code></pre>
-<p>The agent picks up the turn's tools with <code>build_tools()</code> from its adapter package, so it gets <code>acme-orders__lookup_order</code> only when the key resolves:</p>
-<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import build_tools
+<p>The agent picks up the turn's tools through its adapter package, so it gets <code>acme-orders__lookup_order</code> only when the key resolves. Acme Helpdesk attaches <code>RagbitsTools</code> to its Pydantic AI agent. An agent function can pass <code>toolsets=build_tools() or None</code> to each run instead:</p>
+<pre data-lang="python" data-file="server.py"><code>from rb2.adapters.pydantic import RagbitsTools
 
-async with agent.run_stream_events(user_input, message_history=agent_history, toolsets=build_tools() or None) as events:
-    async for event in events:
-        yield event</code></pre>
+agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(context=True)])</code></pre>
 <p>For a service each person signs in to, such as Google Calendar, use <code>OAuth2Resolver</code>. The person connects once from the chat, and the tokens are stored and refreshed on the server:</p>
 <pre data-lang="python" data-file="server.py"><code>from rb2.connections import GOOGLE, OAuth2Resolver
 
