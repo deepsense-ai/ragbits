@@ -9,7 +9,7 @@ from contextlib import aclosing, suppress
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from rb2.ext import Principal
 from rb2.ext.config import base_url, turns_per_hour
@@ -25,6 +25,7 @@ from rb2.ext.http import (
 
 from . import EXTENSION_ID
 from .download import Downloads
+from .install import install_script
 from .local_tools import close_session, create_session, get_session
 
 if TYPE_CHECKING:
@@ -161,12 +162,12 @@ def build_router(channel: DesktopChannel, runtime: AgentRuntime) -> APIRouter:
             headers={"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"},
         )
 
-    @router.get("/api/desktop/install/{platform}")
-    async def desktop_installer(platform: str) -> FileResponse:
-        if platform != "linux" or platform not in channel.downloads:
-            raise HTTPException(404, "No desktop installer for this platform")
-        path = await downloads.installer_for(platform, base_url().rstrip("/"))
-        return FileResponse(path, media_type="application/octet-stream", filename="ragbits-desktop-linux.run")
+    @router.get("/api/desktop/install/{platform}.sh", response_class=PlainTextResponse)
+    async def desktop_install_script(platform: str) -> PlainTextResponse:
+        if platform not in {"linux", "macos"} or platform not in channel.downloads:
+            raise HTTPException(status_code=404, detail="no desktop installer for this platform")
+        url = f"{base_url().rstrip('/')}/api/desktop/download/{platform}"
+        return PlainTextResponse(install_script(platform, url), headers={"Cache-Control": "no-store"})
 
     @router.get("/api/desktop/download/{platform}")
     async def desktop_download(platform: str) -> FileResponse:

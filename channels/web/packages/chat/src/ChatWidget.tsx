@@ -90,7 +90,7 @@ import { featureEnabled } from './extension/features'
 import { HistoryPanel } from './components/HistoryPanel'
 import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
-import { AccountRow } from './components/AccountRow'
+import { AccountRow, DesktopInstallSurface } from './components/AccountRow'
 import { desktopDownloadUrl, readerPlatform } from './desktopDownload'
 import { useConversationController } from './useConversationController'
 import { useConversationRefresh } from './useConversationRefresh'
@@ -1143,6 +1143,8 @@ function Chat({
     }, [apiUrl, endSelection, handleSessionChange, shell])
     // Who the account row names; reported by the sign-in gate, so only the auth-gated full variant has one.
     const [username, setUsername] = useState<string | null>(null)
+    const desktopUrl = desktopDownloadUrl(uiConfig.features, apiUrl, readerPlatform())
+    const [desktopInstallOpen, setDesktopInstallOpen] = useState(false)
     const accountRow = (
         <AccountRow
             username={authGate ? username : null}
@@ -1150,7 +1152,8 @@ function Chat({
             onCycleTheme={onCycleTheme}
             onSignOut={authGate ? handleSignOut : undefined}
             accountLinksUrl={authGate ? uiConfig.accountLinksUrl : undefined}
-            desktopDownloadUrl={desktopDownloadUrl(uiConfig.features, apiUrl, readerPlatform())}
+            desktopDownloadUrl={desktopUrl}
+            onOpenDesktopInstall={() => setDesktopInstallOpen(true)}
         />
     )
 
@@ -1683,6 +1686,14 @@ function Chat({
                 </div>
             </div>
             {/* Effects and overlays belong to the authenticated subtree, not just their portals. */}
+            {desktopUrl && (
+                <DesktopInstallSurface
+                    shell={shell}
+                    open={desktopInstallOpen}
+                    onClose={() => setDesktopInstallOpen(false)}
+                    desktopDownloadUrl={desktopUrl}
+                />
+            )}
             {documentSource && documentSource.store === store && documentSource.threadId === threadId && renderDocumentSource && (
                 <DocumentSourcePanel
                     key={documentSource.source.key}

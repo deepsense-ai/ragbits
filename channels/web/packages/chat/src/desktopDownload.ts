@@ -1,6 +1,6 @@
 /**
  * The desktop app's download (ADR 0275): where the server runs the desktop channel and offers the
- * app for the reader's own platform, the account row links to it — a zip of the app with settings
+ * app for the reader's own platform, the account row opens installation instructions for it — an app with settings
  * that name this server, so the person starts it and signs in.
  *
  * The platforms offered are public in `/api/config`'s `features.desktop.downloads`; the zip is
@@ -45,4 +45,12 @@ export function desktopDownloadUrl(
     const installers = (desktop as { installers?: unknown }).installers
     const route = Array.isArray(installers) && installers.includes(platform) ? 'install' : 'download'
     return `${apiRoot.replace(/\/$/, '')}/api/desktop/${route}/${platform}`
+}
+
+/** A shell-quoted, absolute URL, including the agent's reverse-proxy prefix. */
+export function desktopInstallCommand(downloadUrl: string): string | null {
+    if (!/\/(?:download|install)\/(linux|macos)$/.test(downloadUrl)) return null
+    const url = new URL(downloadUrl.replace(/\/(?:download|install)\/(linux|macos)$/, '/install/$1.sh'), window.location.href)
+    const quoted = "'" + url.href.replace(/'/g, "'\"'\"'") + "'"
+    return `curl -fsSL ${quoted} | bash`
 }

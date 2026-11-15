@@ -210,6 +210,19 @@ async def test_the_console_links_each_download(linux_binary: Path) -> None:
     assert dict((fact.label, fact.value) for fact in description.facts)["App downloads"] == "Linux"
 
 
+def test_public_desktop_installer(db_conn, linux_binary: Path) -> None:
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"desktop": desktop(downloads={"linux": linux_binary})})
+    with TestClient(app) as client:
+        response = client.get("/api/desktop/install/linux.sh")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/plain")
+        assert response.headers["cache-control"] == "no-store"
+        assert "/api/desktop/download/linux" in response.text
+        assert "set -euo pipefail" in response.text
+        assert client.get("/api/desktop/install/macos.sh").status_code == 404
+        assert client.get("/api/desktop/install/windows.sh").status_code == 404
+
+
 def test_linux_installer_adds_application_entry_without_touching_saved_settings(tmp_path, monkeypatch):
     import os
     import subprocess
