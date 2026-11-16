@@ -18,6 +18,7 @@ voice = ["dep:cpal", "dep:rodio", "dep:hound"]
 [dependencies]
 eframe = { version = "0.29", default-features = false, features = ["default_fonts", "x11"] }
 egui_commonmark = { version = "0.18", default-features = false, features = ["pulldown_cmark"] }
+egui-phosphor = { version = "0.7.3", default-features = false, features = ["light"] }
 global-hotkey = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }

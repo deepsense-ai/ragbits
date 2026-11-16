@@ -7,7 +7,7 @@
 //! - **the pad** — the figure and the card in the bottom-right corner of the screen, while the hotkey
 //!   is held or after a tap. With the **sidebar** open, the window grows up the right edge of the
 //!   screen and native content fills it above the pad.
-//! - **setup** — the configuration screen, on the first start and from ⚙: the server, signing in,
+//! - **setup** — the configuration screen, on the first start and from the settings button: the server, signing in,
 //!   the hotkey, the pet, voice.
 //!
 //! The hotkey: **hold** it to talk where voice is on — recording starts on the press and the
@@ -21,7 +21,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Color32, Key, Layout, Pos2, RichText, Sense, TextureHandle, Vec2, ViewportCommand,
+    self, Align, Color32, Key, Layout, Margin, Pos2, Rounding, Sense, TextureHandle, Vec2,
+    ViewportCommand,
 };
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -31,12 +32,19 @@ use crate::config::{self, Choices, Settings};
 use crate::figure::{self, Figure, Mood, Pet};
 use crate::hotkey::{self, DEFAULT_HOTKEY};
 use crate::server::{BootConfig, CallError, Credential, PetCollection, Server, TurnEvent};
+use crate::theme::{self, icon, stroke, Look, Weight};
 
-/// The pad: the figure above the card.
-pub const PAD_SIZE: Vec2 = Vec2::new(380.0, 250.0);
+/// The card above the pet.
+const CARD_WIDTH: f32 = 400.0;
+/// The conversation panel, and the message box and pet below it.
 const SIDEBAR_WIDTH: f32 = 460.0;
-const SETUP_SIZE: Vec2 = Vec2::new(560.0, 660.0);
-const PET_SIZE: f32 = 84.0;
+const SETUP_SIZE: Vec2 = Vec2::new(560.0, 740.0);
+/// The figure's box: the pets' 14×18 frames drawn at three screen pixels a pixel.
+const PET: Vec2 = Vec2::new(60.0, 64.0);
+/// From the pet box's right edge to the drawn pet's, so the card lines up with the pet.
+const PET_INSET: f32 = 9.0;
+/// Transparent room left and above the cards for their shadow.
+const SHADOW_ROOM: f32 = 24.0;
 /// The longest pause between two attempts to reach a server that is not answering yet.
 const BOOT_RETRY_MAX: Duration = Duration::from_secs(5);
 /// Room left for a taskbar or dock below the pad, and above the sidebar.
@@ -119,6 +127,7 @@ pub struct Probe {
 }
 
 /// The setup screen's state.
+#[derive(Default)]
 struct Setup {
     server: String,
     token: String,
@@ -127,6 +136,7 @@ struct Setup {
     probe: Option<Result<Probe, String>>,
     /// A sign-in in progress in the system browser.
     signing_in: Option<bool>,
+    auto_sign_in_server: Option<String>,
     hotkey: String,
     capturing: bool,
     voice: bool,
@@ -136,6 +146,25 @@ struct Setup {
     pet: Option<String>,
     pet_enabled: bool,
     error: Option<String>,
+    /// The server address as typed is not one.
+    server_hint: Option<String>,
+    /// "Use a token instead", open or closed; `None` until first shown, then decided by the probe.
+    token_open: Option<bool>,
+}
+
+impl Setup {
+    /// Consume the first-run attempt, including failures: retries require a click.
+    fn take_auto_sign_in(&mut self) -> bool {
+        let Some(origin) = self.auto_sign_in_server.take() else { return false };
+        self.server == origin
+            && self.token.trim().is_empty()
+            && self.signing_in.is_none()
+            && self.probe.as_ref().is_some_and(|result| {
+                result.as_ref().is_ok_and(|probe| {
+                    probe.metadata.is_some() && matches!(probe.boot, Err(CallError::Refused(_)))
+                })
+            })
+    }
 }
 
 pub struct DesktopApp {
@@ -188,6 +217,7 @@ pub struct DesktopApp {
 
 impl DesktopApp {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, server: Server) -> Self {
+        theme::install(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
         // The hotkey wakes the frame loop at once rather than at the next slow tick.
         {
@@ -219,7 +249,7 @@ impl DesktopApp {
             view: View::Hidden,
             geometry: None,
             hittest_size: None,
-            card_height: PAD_SIZE.y - PET_SIZE - 8.0,
+            card_height: 100.0,
             last_placement: None,
             compositor: crate::compositor::Compositor::new(),
             focus_input: false,
@@ -257,6 +287,10 @@ impl DesktopApp {
         app.connect(&cc.egui_ctx);
         if setup_first {
             app.open_setup(&cc.egui_ctx);
+            if auth::load(&app.settings.server).is_none() {
+                app.setup.as_mut().expect("setup").auto_sign_in_server =
+                    app.settings.first_sign_in_server.clone();
+            }
         }
         app
     }
@@ -318,8 +352,9 @@ impl DesktopApp {
                 self.hotkey_label = spec.to_string();
             }
             Err(e) => {
-                self.error =
-                    Some(format!("Could not bind {spec}: {e} — choose another hotkey in ⚙."))
+                self.error = Some(format!(
+                    "Could not bind {spec}: {e} — choose another hotkey in the settings."
+                ))
             }
         }
     }
@@ -392,18 +427,14 @@ impl DesktopApp {
     /// The window's place and size for the current view: the pad in the bottom-right corner,
     /// growing up the screen's right edge with the sidebar; setup in the middle; hidden off-screen.
     fn pad_height(&self) -> f32 {
-        if self.local_request.is_some() {
-            // Leave room for the bounded command preview and both decisions.
-            return 320.0;
-        }
-        (self.card_height + PET_SIZE + 8.0).clamp(170.0, 320.0)
+        (SHADOW_ROOM + self.card_height + 8.0 + PET.y).clamp(170.0, 560.0)
     }
 
     fn geometry(&self, monitor: Vec2) -> (Pos2, Vec2) {
         match self.view {
             View::Hidden => (OFF_SCREEN, HIDDEN_SIZE),
             View::Pet => {
-                let size = Vec2::splat(PET_SIZE + 12.0);
+                let size = PET + Vec2::splat(12.0);
                 ((monitor - size - MARGIN).max(Vec2::ZERO).to_pos2(), size)
             }
             View::Setup => {
@@ -412,9 +443,10 @@ impl DesktopApp {
             }
             View::Pad => {
                 let size = if self.sidebar_open {
-                    Vec2::new(SIDEBAR_WIDTH, (monitor.y - MARGIN.y - TOP_MARGIN).max(PAD_SIZE.y))
+                    let height = (monitor.y - MARGIN.y - TOP_MARGIN).max(self.pad_height());
+                    Vec2::new(SHADOW_ROOM + SIDEBAR_WIDTH, height)
                 } else {
-                    Vec2::new(PAD_SIZE.x, self.pad_height())
+                    Vec2::new(SHADOW_ROOM + CARD_WIDTH + PET_INSET, self.pad_height())
                 };
                 ((monitor - size - MARGIN).max(Vec2::ZERO).to_pos2(), size)
             }
@@ -664,6 +696,9 @@ impl DesktopApp {
                             }
                         }
                         setup.probe = Some(result);
+                        if setup.take_auto_sign_in() {
+                            self.start_sign_in(ctx);
+                        }
                     }
                 }
                 Msg::SignInUrl(generation, url) => {
@@ -672,6 +707,7 @@ impl DesktopApp {
                         continue;
                     };
                     setup.signing_in = Some(false);
+                    eprintln!("ragbits-desktop: sign-in: opening the browser");
                     if let Err(e) = auth::open_in_browser(&url) {
                         setup.error = Some(format!("{e} — open {url} yourself."));
                     }
@@ -682,8 +718,9 @@ impl DesktopApp {
                         continue;
                     };
                     setup.signing_in = None;
-                    match result.and_then(|creds| auth::save(&creds)) {
-                        Ok(()) => {
+                    // The worker saved the credentials before it told the browser it was done.
+                    match result {
+                        Ok(_) => {
                             setup.token.clear();
                             self.probe(ctx);
                         }
@@ -951,6 +988,7 @@ impl DesktopApp {
             checking: false,
             probe: None,
             signing_in: None,
+            auto_sign_in_server: None,
             hotkey,
             capturing: false,
             voice: self.settings.voice,
@@ -960,6 +998,8 @@ impl DesktopApp {
             pet: None,
             pet_enabled: true,
             error: None,
+            server_hint: None,
+            token_open: None,
         });
         self.close_sidebar();
         self.view = View::Setup;
@@ -972,14 +1012,23 @@ impl DesktopApp {
     /// Check the server the setup screen names: whether it answers, whether it offers sign-in,
     /// whether the person is signed in (or the token works), and their pets.
     fn probe(&mut self, ctx: &egui::Context) {
+        // A new check outdates a sign-in in progress (its answer would be dropped as stale and the
+        // screen would wait on it forever), so it is cancelled here, visibly.
+        if self.setup.as_ref().is_some_and(|s| s.signing_in.is_some()) {
+            eprintln!("ragbits-desktop: sign-in: cancelled by a new check of the server");
+            self.sign_in_cancel.store(true, Ordering::SeqCst);
+        }
         let Some(setup) = self.setup.as_mut() else { return };
+        setup.signing_in = None;
         setup.generation += 1;
         setup.error = None;
+        setup.server_hint = None;
         let token = Some(setup.token.trim().to_string()).filter(|t| !t.is_empty());
         let server = match config::checked_server(&setup.server, token.as_deref()) {
             Ok(server) => server,
             Err(e) => {
-                setup.probe = Some(Err(e));
+                setup.probe = None;
+                setup.server_hint = Some(e);
                 return;
             }
         };
@@ -997,6 +1046,7 @@ impl DesktopApp {
         let Some(setup) = self.setup.as_mut() else { return };
         let Some(Ok(probe)) = &setup.probe else { return };
         let Some(metadata) = probe.metadata.clone() else { return };
+        setup.auto_sign_in_server = None;
         setup.generation += 1;
         setup.error = None;
         setup.signing_in = Some(false);
@@ -1118,15 +1168,32 @@ impl DesktopApp {
             return;
         }
 
-        let visuals = ctx.style().visuals.clone();
+        let screen = ctx.screen_rect();
+        ctx.layer_painter(egui::LayerId::background()).rect(
+            screen.shrink(0.5),
+            12.0,
+            theme::BG,
+            stroke(1.0, theme::SURFACE),
+        );
+        egui::TopBottomPanel::top("setup-header")
+            .frame(egui::Frame::none().inner_margin(Margin {
+                left: 24.0,
+                right: 16.0,
+                top: 14.0,
+                bottom: 12.0,
+            }))
+            .show_separator_line(false)
+            .show(ctx, |ui| self.setup_header(ui, ctx));
+        egui::TopBottomPanel::bottom("setup-footer")
+            .frame(egui::Frame::none().inner_margin(Margin::symmetric(24.0, 16.0)))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                let top = ui.max_rect().top() - 16.0;
+                ui.painter().hline(screen.x_range().shrink(1.0), top, stroke(1.0, theme::SURFACE));
+                self.setup_footer(ui, ctx);
+            });
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::none()
-                    .fill(visuals.window_fill)
-                    .stroke(visuals.window_stroke)
-                    .rounding(12.0)
-                    .inner_margin(16.0),
-            )
+            .frame(egui::Frame::none().inner_margin(Margin::symmetric(24.0, 0.0)))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.setup_form(ui, ctx));
             });
@@ -1142,282 +1209,405 @@ impl DesktopApp {
         self.sign_in_cancel.store(true, Ordering::SeqCst);
         if let Some(setup) = self.setup.as_mut() {
             setup.signing_in = None;
+            setup.auto_sign_in_server = None;
             setup.generation += 1;
         }
     }
 
-    fn setup_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let first_start = self.first_start();
-        let bound_label = self.hotkey_label.clone();
-        let mut capture: Option<bool> = None;
-        let weak = ui.visuals().weak_text_color();
-        let (mut connect, mut sign_in, mut sign_out, mut save, mut cancel) =
-            (false, false, false, false, false);
-        let t = self.started.elapsed().as_secs_f32();
-        let symbol = self.symbol.clone();
-        let Some(setup) = self.setup.as_mut() else { return };
-
+    /// The figure that will sit in the corner, the title, Quit and — once there are settings to
+    /// go back to — closing without saving.
+    fn setup_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let figure = match self.setup.as_ref() {
+            Some(setup) if setup.pet_enabled => {
+                setup.pet.as_deref().and_then(Pet::from_id).map_or(self.figure, Figure::Pet)
+            }
+            Some(_) => Figure::Symbol,
+            None => self.figure,
+        };
+        let mut cancel = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("ragbits desktop").strong().size(20.0));
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(LOGO), Sense::hover());
+            figure::paint_figure(
+                ui.painter(),
+                rect,
+                figure,
+                Mood::Idle,
+                self.started.elapsed().as_secs_f32(),
+                self.symbol.as_ref(),
+            );
+            ui.add_space(4.0);
+            ui.label(theme::text("ragbits desktop", Weight::SemiBold, 18.0, theme::TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !first_start
-                    && ui.small_button("✕").on_hover_text("Close without saving (Esc)").clicked()
+                if !self.first_start()
+                    && theme::icon_button(ui, icon::MINUS, "Close without saving (Esc)").clicked()
                 {
                     cancel = true;
                 }
-                if ui.small_button("Quit").on_hover_text("Quit ragbits desktop").clicked() {
+                if theme::button(ui, "Quit", Look::ghost(), true)
+                    .on_hover_text("Quit ragbits desktop")
+                    .clicked()
+                {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             });
         });
-        ui.label(
-            RichText::new("Your project's agent, one hotkey away. Set it up once.").color(weak),
-        );
-        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.add_space(LOGO + 8.0);
+            ui.label(theme::text(
+                "Your project's agent, one hotkey away. Set it up once.",
+                Weight::Light,
+                13.0,
+                theme::MUTED,
+            ));
+        });
+        if cancel {
+            self.cancel_setup(ctx);
+        }
+    }
+
+    /// What saving does, or why it cannot, and Save and start.
+    fn setup_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(setup) = self.setup.as_ref() else { return };
+        let connected = matches!(&setup.probe, Some(Ok(p)) if p.boot.is_ok());
+        let ready = connected && !setup.checking && !setup.capturing;
+        let mut save = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let look = Look::primary().height(40.0).pill().sized(14.0);
+                let pad = Look { pad: 20.0, ..look };
+                save = theme::button(ui, "Save and start", pad, ready)
+                    .on_disabled_hover_text("Connect to the server first")
+                    .clicked();
+                ui.add_space(8.0);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| match &setup.error {
+                    Some(error) => {
+                        theme::notice(ui, icon::WARNING_CIRCLE, error, theme::WARN);
+                    }
+                    None => {
+                        ui.add(
+                            egui::Label::new(theme::text(
+                                "Your pet stays in the corner; click it or press the hotkey.",
+                                Weight::Light,
+                                12.0,
+                                theme::MUTED,
+                            ))
+                            .wrap(),
+                        );
+                    }
+                });
+            });
+        });
+        if save {
+            self.finish_setup(ctx);
+        }
+    }
+
+    fn setup_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let bound_label = self.hotkey_label.clone();
+        let mut capture: Option<bool> = None;
+        let (mut connect, mut sign_in, mut sign_out) = (false, false, false);
+        let t = self.started.elapsed().as_secs_f32();
+        let symbol = self.symbol.clone();
+        let Some(setup) = self.setup.as_mut() else { return };
+        let connected = matches!(&setup.probe, Some(Ok(p)) if p.boot.is_ok());
+        let signed_in = matches!(&setup.probe, Some(Ok(p)) if p.server.signed_in());
 
         // 1. The server.
-        ui.label(RichText::new("Server").strong());
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut setup.server)
-                    .hint_text("https://assistant.example.com")
-                    .desired_width(ui.available_width() - 90.0),
-            );
-            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if ui.add_enabled(!setup.checking, egui::Button::new("Connect")).clicked() || entered {
-                connect = true;
+        setting_row(ui, "Server", 8.0, |ui| {
+            ui.horizontal(|ui| {
+                let connect_width = 84.0;
+                let width = (ui.available_width() - connect_width - 8.0).max(0.0);
+                let entered = ui
+                    .allocate_ui(Vec2::new(width, 36.0), |ui| {
+                        ui.set_width(width);
+                        let edit = egui::TextEdit::singleline(&mut setup.server)
+                            .hint_text("https://assistant.example.com");
+                        let field = theme::field(ui, edit, egui::Id::new("setup-server"), 36.0);
+                        field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+                    })
+                    .inner;
+                if theme::button(ui, "Connect", Look::outline(), !setup.checking).clicked()
+                    || entered
+                {
+                    connect = true;
+                }
+            });
+            if let Some(hint) = &setup.server_hint {
+                theme::notice(ui, icon::WARNING_CIRCLE, hint, theme::WARN);
+            }
+            match &setup.probe {
+                _ if setup.checking => {
+                    theme::notice(ui, icon::CIRCLE_NOTCH, "Checking…", theme::MUTED);
+                }
+                None => {}
+                Some(Err(e)) => unreachable_box(ui, e),
+                Some(Ok(p)) => match &p.boot {
+                    Ok(boot) => {
+                        let text = format!("Connected to {}", boot.title);
+                        theme::notice(ui, icon::CHECK_CIRCLE, &text, theme::OK);
+                    }
+                    Err(CallError::Unreachable(e)) => unreachable_box(ui, e),
+                    Err(CallError::Refused(_)) if !signed_in && p.metadata.is_some() => {
+                        let text = "This server needs you to sign in.";
+                        theme::notice(ui, icon::LOCK_SIMPLE, text, theme::WARN);
+                    }
+                    Err(CallError::Refused(e)) => {
+                        theme::notice(ui, icon::WARNING_CIRCLE, e, theme::WARN);
+                    }
+                },
             }
         });
-        ui.add_space(4.0);
-        let probe = setup.probe.as_ref();
-        let connected = matches!(probe, Some(Ok(p)) if p.boot.is_ok());
-        match probe {
-            _ if setup.checking => {
-                ui.label(RichText::new("Checking…").italics().color(weak));
-            }
-            None => {}
-            Some(Err(e)) => {
-                ui.colored_label(ERROR, e);
-            }
-            Some(Ok(p)) => match &p.boot {
-                Ok(boot) => {
-                    ui.colored_label(OK, format!("✔ Connected to {}", boot.title));
-                }
-                Err(CallError::Unreachable(e)) => {
-                    ui.colored_label(ERROR, e);
-                }
-                Err(CallError::Refused(e)) => {
-                    ui.colored_label(ERROR, e);
-                }
-            },
-        }
-        ui.add_space(12.0);
 
         // 2. The account.
-        if let Some(Ok(p)) = setup.probe.as_ref() {
-            ui.label(RichText::new("Account").strong());
-            let signed_in = p.server.signed_in();
-            if signed_in {
-                ui.horizontal(|ui| {
-                    ui.label(if connected { "Signed in." } else { "Signed in, but refused." });
-                    if ui.small_button("Sign out").clicked() {
-                        sign_out = true;
-                    }
-                });
-            } else if p.metadata.is_some() {
-                if connected && setup.token.trim().is_empty() {
-                    ui.label(
-                        RichText::new("This server lets you in without signing in.").color(weak),
-                    );
-                }
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(setup.signing_in.is_none(), egui::Button::new("Sign in…"))
-                        .on_hover_text("Sign in with the server's own page and allow ragbits desktop")
-                        .clicked()
-                    {
-                        sign_in = true;
-                    }
-                    if setup.signing_in == Some(false) {
-                        ui.label(
-                            RichText::new("Finish signing in in your browser…")
-                                .italics()
-                                .color(weak),
-                        );
-                    }
-                });
-            } else if connected && setup.token.trim().is_empty() {
-                ui.label(RichText::new("This server needs no sign-in.").color(weak));
-            }
-            if !signed_in {
-                egui::CollapsingHeader::new("Use a token instead")
-                    .default_open(!setup.token.is_empty() || (p.metadata.is_none() && !connected))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new("An embed token or a service account key your administrator gave you.")
-                                .color(weak),
-                        );
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut setup.token)
-                                    .password(true)
-                                    .desired_width(ui.available_width() - 90.0),
-                            );
-                            if ui.button("Check").clicked() {
-                                connect = true;
+        if let Some(Ok(p)) = &setup.probe {
+            let account = p.boot.as_ref().ok().and_then(|b| b.account.clone());
+            setting_row(ui, "Account", 6.0, |ui| {
+                if signed_in {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        avatar(ui, account.as_deref());
+                        let mut job = egui::text::LayoutJob::default();
+                        let state = if connected { "Signed in" } else { "Signed in, but refused" };
+                        append(&mut job, state, Weight::Regular, theme::TEXT);
+                        if let Some(account) = &account {
+                            append(&mut job, &format!(" · {account}"), Weight::Light, theme::MUTED);
+                        }
+                        ui.label(job);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if theme::button(ui, "Sign out", Look::ghost(), true).clicked() {
+                                sign_out = true;
                             }
                         });
                     });
-            }
-            ui.add_space(12.0);
+                } else if p.metadata.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let label = format!("Sign in {}", icon::ARROW_UP_RIGHT);
+                        if theme::button(ui, &label, Look::primary(), setup.signing_in.is_none())
+                            .on_hover_text(
+                                "Sign in with the server's own page and allow ragbits desktop",
+                            )
+                            .clicked()
+                        {
+                            sign_in = true;
+                        }
+                        if setup.signing_in.is_some() {
+                            spinner_line(ui, "Finish signing in in your browser…", t);
+                        }
+                    });
+                    if connected && setup.token.trim().is_empty() {
+                        let text = "This server lets you in without signing in.";
+                        ui.label(theme::text(text, Weight::Light, 12.0, theme::MUTED));
+                    }
+                } else if connected && setup.token.trim().is_empty() {
+                    let text = "This server needs no sign-in.";
+                    ui.label(theme::text(text, Weight::Light, 13.0, theme::MUTED));
+                }
+                if !signed_in {
+                    let open = *setup.token_open.get_or_insert(
+                        !setup.token.is_empty() || (p.metadata.is_none() && !connected),
+                    );
+                    let caret = if open { icon::CARET_DOWN } else { icon::CARET_RIGHT };
+                    let disclosure = ui
+                        .add(
+                            egui::Label::new(theme::text(
+                                format!("{caret}  Use a token instead"),
+                                Weight::Regular,
+                                13.0,
+                                theme::SOFT,
+                            ))
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if disclosure.clicked() {
+                        setup.token_open = Some(!open);
+                    }
+                    if open {
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            ui.vertical(|ui| {
+                                ui.label(theme::text(
+                                    "An embed token or a service account key your administrator gave you.",
+                                    Weight::Light,
+                                    12.0,
+                                    theme::MUTED,
+                                ));
+                                ui.horizontal(|ui| {
+                                    let width = (ui.available_width() - 72.0 - 8.0).max(0.0);
+                                    ui.allocate_ui(Vec2::new(width, 36.0), |ui| {
+                                        ui.set_width(width);
+                                        let edit = egui::TextEdit::singleline(&mut setup.token)
+                                            .password(true);
+                                        theme::field(ui, edit, egui::Id::new("setup-token"), 36.0);
+                                    });
+                                    if theme::button(ui, "Check", Look::outline(), true).clicked() {
+                                        connect = true;
+                                    }
+                                });
+                            });
+                        });
+                    }
+                }
+            });
         }
 
         // 3. The hotkey.
-        ui.label(RichText::new("Hotkey").strong());
-        ui.horizontal(|ui| {
-            let label = if setup.capturing {
-                RichText::new("Press the keys…").italics()
-            } else {
-                RichText::new(&setup.hotkey).monospace()
-            };
-            ui.label(label);
-            let text = if setup.capturing { "Cancel" } else { "Change…" };
-            if ui.small_button(text).clicked() {
-                setup.capturing = !setup.capturing;
-                capture = Some(setup.capturing);
-            }
-        });
         let voice_offered = matches!(
-            setup.probe.as_ref(),
+            &setup.probe,
             Some(Ok(Probe { boot: Ok(b), .. })) if b.voice.enabled && b.voice.transcribe
         ) && cfg!(feature = "voice");
-        ui.label(
-            RichText::new(if voice_offered && setup.voice {
+        setting_row(ui, "Hotkey", 6.0, |ui| {
+            if setup.capturing {
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 70.0).max(0.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::hover());
+                    ui.painter().rect_filled(rect, 8.0, theme::blue_tint());
+                    dashed_rect(ui.painter(), rect.shrink(0.5), theme::BLUE);
+                    ui.painter().text(
+                        rect.left_center() + Vec2::new(12.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{}  Press the keys…", icon::KEYBOARD),
+                        theme::font(Weight::Regular, 13.0),
+                        theme::TEXT,
+                    );
+                    if theme::button(ui, "Cancel", Look::ghost().height(32.0), true).clicked() {
+                        setup.capturing = false;
+                        capture = Some(false);
+                    }
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for key in setup.hotkey.split('+').map(str::trim).filter(|k| !k.is_empty()) {
+                        theme::keycap(ui, key);
+                    }
+                    ui.add_space(6.0);
+                    if theme::button(ui, "Change", Look::ghost(), true).clicked() {
+                        setup.capturing = true;
+                        capture = Some(true);
+                    }
+                });
+            }
+            let hint = if voice_offered && setup.voice {
                 "Hold it to talk, tap it to type. Tap again (or Esc) to hide."
             } else {
                 "Tap it to type. Tap again (or Esc) to hide."
-            })
-            .color(weak),
-        );
-        ui.add_space(12.0);
+            };
+            ui.label(theme::text(hint, Weight::Light, 12.0, theme::MUTED));
+        });
 
-        ui.horizontal(|ui| {
-            ui.label("Transcription");
-            ui.selectable_value(&mut setup.transcriber, "server".into(), "Server provider");
-            ui.selectable_value(
+        // 4. Where speech becomes text.
+        setting_row(ui, "Transcription", 7.0, |ui| {
+            theme::segmented(
+                ui,
                 &mut setup.transcriber,
-                "voxtype".into(),
-                "VoxType (on this computer)",
+                &[("server", "Server provider"), ("voxtype", "VoxType (on this computer)")],
             );
         });
-        ui.checkbox(&mut setup.local_tools, "Allow requests for screenshots and local commands");
-        ui.small("Each device action asks for approval here. Commands run as your desktop user.");
-        ui.add_space(12.0);
 
-        // 4. The pet.
-        if let Some(Ok(Probe { pets: Some(pets), .. })) = setup.probe.as_ref() {
-            ui.label(RichText::new("Pet").strong());
-            ui.horizontal_wrapped(|ui| {
-                for pet in pets.pets.iter().filter(|p| p.unlocked) {
-                    let chosen = setup.pet_enabled && setup.pet.as_deref() == Some(pet.id.as_str());
-                    ui.vertical(|ui| {
-                        let (rect, response) =
-                            ui.allocate_exact_size(Vec2::splat(64.0), Sense::click());
-                        if chosen {
-                            ui.painter().rect_stroke(
-                                rect,
-                                8.0,
-                                (2.0, ui.visuals().selection.bg_fill),
-                            );
-                        }
+        // 5. What the agent may do on this computer.
+        setting_row(ui, "Device access", 0.0, |ui| {
+            ui.horizontal_top(|ui| {
+                let width = (ui.available_width() - 34.0 - 12.0).max(0.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.label(theme::text(
+                            "Allow requests for screenshots and local commands",
+                            Weight::Regular,
+                            13.0,
+                            theme::TEXT,
+                        ));
+                        ui.add(
+                            egui::Label::new(theme::text(
+                                "Each device action asks for approval here. Commands run as your desktop user.",
+                                Weight::Light,
+                                12.0,
+                                theme::MUTED,
+                            ))
+                            .wrap(),
+                        );
+                    },
+                );
+                ui.add_space(4.0);
+                theme::toggle(ui, &mut setup.local_tools, true);
+            });
+        });
+
+        // 6. The pet.
+        if let Some(Ok(Probe { pets: Some(pets), .. })) = &setup.probe {
+            setting_row(ui, "Pet", 0.0, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                    for pet in pets.pets.iter().filter(|p| p.unlocked) {
+                        let chosen =
+                            setup.pet_enabled && setup.pet.as_deref() == Some(pet.id.as_str());
                         let shown = Pet::from_id(&pet.id).map_or(Figure::Symbol, Figure::Pet);
                         let mood = if chosen { Mood::Speaking } else { Mood::Idle };
-                        figure::paint_figure(
-                            ui.painter(),
-                            rect.shrink(6.0),
-                            shown,
-                            mood,
-                            t,
-                            symbol.as_ref(),
-                        );
-                        if response.on_hover_text(&pet.name).clicked() {
+                        let clicked = pet_card(ui, &pet.name, chosen, |painter, rect| {
+                            figure::paint_figure(painter, rect, shown, mood, t, symbol.as_ref());
+                        });
+                        if clicked {
                             setup.pet = Some(pet.id.clone());
                             setup.pet_enabled = true;
                         }
-                        ui.label(RichText::new(&pet.name).small());
-                    });
-                }
-                ui.vertical(|ui| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(Vec2::splat(64.0), Sense::click());
-                    if !setup.pet_enabled {
-                        ui.painter().rect_stroke(rect, 8.0, (2.0, ui.visuals().selection.bg_fill));
                     }
-                    figure::paint_figure(
-                        ui.painter(),
-                        rect.shrink(6.0),
-                        Figure::Symbol,
-                        Mood::Idle,
-                        t,
-                        symbol.as_ref(),
-                    );
-                    if response.on_hover_text("No pet: show the symbol").clicked() {
+                    let clicked = pet_card(ui, "None", !setup.pet_enabled, |painter, rect| {
+                        let center = rect.center() + Vec2::new(0.0, 2.0);
+                        painter.circle_filled(center, 20.0, theme::BLUE);
+                        painter.text(
+                            center,
+                            egui::Align2::CENTER_CENTER,
+                            icon::CHAT_DOTS,
+                            theme::font(Weight::Regular, 22.0),
+                            theme::TEXT,
+                        );
+                    });
+                    if clicked {
                         setup.pet_enabled = false;
                     }
-                    ui.label(RichText::new("None").small());
                 });
+                ui.label(theme::text(
+                    "The same pet as in the web chat; you earn more by using it.",
+                    Weight::Light,
+                    12.0,
+                    theme::MUTED,
+                ));
             });
-            ui.label(
-                RichText::new("The same pet as in the web chat; you earn more by using it.")
-                    .color(weak),
-            );
-            ui.add_space(12.0);
         }
 
-        // 5. Voice.
-        if let Some(Ok(Probe { boot: Ok(boot), .. })) = setup.probe.as_ref() {
-            ui.label(RichText::new("Voice").strong());
-            if !cfg!(feature = "voice") {
-                ui.label(RichText::new("This build of the app is text only.").color(weak));
-            } else if !boot.voice.enabled && setup.transcriber != "voxtype" {
-                ui.label(
-                    RichText::new("Select VoxType for local transcription, or configure a server voice provider.")
-                        .color(weak),
-                );
-            } else {
-                if boot.voice.transcribe || setup.transcriber == "voxtype" {
-                    ui.checkbox(&mut setup.voice, "Hold the hotkey to talk");
-                }
-                if boot.voice.speak {
-                    ui.add_enabled(
-                        setup.voice,
-                        egui::Checkbox::new(&mut setup.speak_replies, "Read replies aloud"),
+        // 7. Voice.
+        if let Some(Ok(Probe { boot: Ok(boot), .. })) = &setup.probe {
+            setting_row(ui, "Voice", 0.0, |ui| {
+                let quiet = |ui: &mut egui::Ui, text: &str| {
+                    ui.add(
+                        egui::Label::new(theme::text(text, Weight::Light, 13.0, theme::MUTED))
+                            .wrap(),
                     );
+                };
+                if !cfg!(feature = "voice") {
+                    quiet(ui, "This build of the app is text only.");
+                } else if !boot.voice.enabled && setup.transcriber != "voxtype" {
+                    quiet(
+                        ui,
+                        "Select VoxType for local transcription, or configure a server voice provider.",
+                    );
+                } else {
+                    if boot.voice.transcribe || setup.transcriber == "voxtype" {
+                        switch_line(ui, "Hold the hotkey to talk", &mut setup.voice, true);
+                    }
+                    if boot.voice.speak {
+                        let enabled = setup.voice;
+                        switch_line(ui, "Read replies aloud", &mut setup.speak_replies, enabled);
+                    }
                 }
-            }
-            ui.add_space(12.0);
-        }
-
-        if let Some(error) = &setup.error {
-            ui.colored_label(ERROR, error);
+            });
         }
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let ready = connected && !setup.checking && !setup.capturing;
-            if ui
-                .add_enabled(ready, egui::Button::new(RichText::new("Save and start").strong()))
-                .on_disabled_hover_text("Connect to the server first")
-                .clicked()
-            {
-                save = true;
-            }
-            if first_start {
-                ui.label(
-                    RichText::new("Your pet stays in the corner; click it or press the hotkey.")
-                        .color(weak),
-                );
-            }
-        });
 
         // The current hotkey is let go while a new one is pressed, or its grab would swallow it.
         match capture {
@@ -1435,159 +1625,507 @@ impl DesktopApp {
             auth::forget();
             self.probe(ctx);
         }
-        if save {
-            self.finish_setup(ctx);
-        }
-        if cancel {
-            self.cancel_setup(ctx);
-        }
     }
 
     // ---- the pad ----
 
-    fn card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let visuals = ui.visuals().clone();
-        let rendered = egui::Frame::none()
-            .fill(visuals.window_fill)
-            .stroke(visuals.window_stroke)
-            .rounding(14.0)
-            .shadow(visuals.window_shadow)
-            .inner_margin(12.0)
+    /// The card above the pet. `compact` — while the conversation panel is open — is only what
+    /// needs an answer (a desktop action, an error) and the message box.
+    fn card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, compact: bool, width: f32) {
+        // Laid out at last frame's height, so it sits right in a bottom-up or sideways column
+        // too; the window is sized from the same measure.
+        let size = Vec2::new(width, self.card_height);
+        let rendered = ui
+            .allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                egui::Frame::none()
+                    .fill(theme::BG)
+                    .stroke(stroke(1.0, theme::SURFACE))
+                    .rounding(12.0)
+                    .shadow(theme::card_shadow())
+                    .inner_margin(if compact { Margin::same(8.0) } else { Margin::ZERO })
+                    .show(ui, |ui| {
+                        ui.set_width((width - if compact { 18.0 } else { 2.0 }).max(0.0));
+                        self.card_inside(ui, ctx, compact);
+                    })
+                    .response
+                    .rect
+            })
+            .inner;
+        if (rendered.height() - self.card_height).abs() > 0.5 {
+            self.card_height = rendered.height();
+            ctx.request_repaint();
+        }
+    }
+
+    fn card_inside(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, compact: bool) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if !compact {
+            self.card_header(ui, ctx);
+        }
+        let body = if compact {
+            Margin { left: 4.0, right: 4.0, top: 4.0, bottom: 4.0 }
+        } else {
+            Margin { left: 16.0, right: 16.0, top: 2.0, bottom: 12.0 }
+        };
+        // With nothing to say the message box follows the header directly.
+        if self.has_body(compact) {
+            egui::Frame::none().inner_margin(body).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.set_width(ui.available_width());
+                self.card_body(ui, compact);
+            });
+        }
+        let pad = if compact {
+            Margin::ZERO
+        } else {
+            Margin { left: 10.0, right: 10.0, top: 0.0, bottom: 10.0 }
+        };
+        egui::Frame::none().inner_margin(pad).show(ui, |ui| self.message_box(ui, ctx));
+    }
+
+    fn card_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let title = self.boot.as_ref().map_or_else(|| "ragbits".to_string(), |b| b.title.clone());
+        egui::Frame::none()
+            .inner_margin(Margin { left: 16.0, right: 10.0, top: 10.0, bottom: 6.0 })
             .show(ui, |ui| {
-                ui.set_width(PAD_SIZE.x - 40.0);
-                ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    ui.horizontal(|ui| {
-                        let title = self
-                            .boot
-                            .as_ref()
-                            .map(|b| b.title.clone())
-                            .unwrap_or_else(|| "ragbits".into());
-                        ui.label(RichText::new(title).strong());
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button("x").on_hover_text("Hide (Esc)").clicked() {
-                                self.hide(ctx);
-                            }
-                            if ui
-                                .add_enabled(!self.busy(), egui::Button::new("...").small())
-                                .on_hover_text("Settings")
-                                .clicked()
-                            {
-                                self.open_setup(ctx);
-                            }
-                            if ui
-                                .add_enabled(!self.busy(), egui::Button::new("New").small())
-                                .on_hover_text("Start a new conversation")
-                                .clicked()
-                            {
-                                self.new_conversation();
-                            }
-                            if self.web_channel {
-                                let (text, hover) = if self.sidebar_open {
-                                    ("-", "Close the sidebar")
-                                } else {
-                                    ("+", "Show the conversation in the sidebar")
-                                };
-                                if ui.small_button(text).on_hover_text(hover).clicked() {
-                                    if self.sidebar_open {
-                                        self.close_sidebar();
-                                    } else {
-                                        self.open_sidebar();
-                                    }
-                                }
-                            }
-                        });
-                    });
-
-                    if let Some(line) = self.lines.last().filter(|_| !self.sidebar_open) {
-                        egui::ScrollArea::vertical().max_height(80.0).stick_to_bottom(true).show(
-                            ui,
-                            |ui| {
-                                let text = if line.mine {
-                                    RichText::new(&line.text).color(visuals.weak_text_color())
-                                } else {
-                                    RichText::new(&line.text)
-                                };
-                                ui.add(egui::Label::new(text).wrap());
-                            },
-                        );
-                    } else if !self.sidebar_open && self.error.is_none() && self.status.is_none() {
-                        let hint = match (self.hotkey_label.is_empty(), self.voice_in()) {
-                            (true, _) => "Ask me anything.".to_string(),
-                            (false, true) => {
-                                format!("Hold {} to talk, or type.", self.hotkey_label)
-                            }
-                            (false, false) => {
-                                format!("Ask me anything. {} shows or hides me.", self.hotkey_label)
-                            }
-                        };
-                        ui.label(RichText::new(hint).color(visuals.weak_text_color()));
-                    }
-
-                    if let Some(status) = &self.status {
-                        ui.label(RichText::new(status).italics().color(visuals.weak_text_color()));
-                    }
-                    if let Some(error) = &self.error {
-                        ui.label(RichText::new(error).color(ERROR));
-                    }
-
-                    ui.add_space(4.0);
-                    if self.busy() && ui.button("Stop").clicked() {
-                        self.cancel_turn();
-                    }
-                    let (voice_in, busy, phase) = (self.voice_in(), self.busy(), self.phase);
-                    ui.horizontal(|ui| {
-                        let mic_width = if voice_in { 36.0 } else { 0.0 };
-                        let input_id = egui::Id::new("desktop-message-input");
-                        if self.focus_input
-                            && !busy
-                            && phase != Phase::Recording
-                            && ctx.input(|i| i.focused)
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(theme::text(title, Weight::SemiBold, 13.0, theme::TEXT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if theme::icon_button(ui, icon::X, "Hide (Esc)").clicked() {
+                            self.hide(ctx);
+                        }
+                        if theme::icon_button(ui, icon::GEAR_SIX, "Settings").clicked()
+                            && !self.busy()
                         {
-                            // Set focus before the widget consumes this frame's keys. OS focus
-                            // arrives asynchronously after the global hotkey reveals the window.
-                            ui.memory_mut(|memory| memory.request_focus(input_id));
-                            self.focus_input = false;
+                            self.open_setup(ctx);
                         }
-                        let edit = egui::TextEdit::singleline(&mut self.input)
-                            .id(input_id)
-                            .hint_text(if voice_in {
-                                "Type, or hold Talk to speak"
-                            } else {
-                                "Type a message"
-                            })
-                            .desired_width(ui.available_width() - 44.0 - mic_width);
-                        let field = ui.add_enabled(!busy && phase != Phase::Recording, edit);
-                        let submitted =
-                            field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                        if voice_in {
-                            let label =
-                                if self.phase == Phase::Recording { "Release" } else { "Talk" };
-                            let mic = ui
-                                .add_enabled(
-                                    matches!(
-                                        self.phase,
-                                        Phase::Idle | Phase::Recording | Phase::Speaking
-                                    ),
-                                    egui::Button::new(label).sense(Sense::click_and_drag()),
-                                )
-                                .on_hover_text("Hold to talk");
-                            let holding = mic.is_pointer_button_down_on();
-                            if holding && self.recording_by().is_none() && !self.busy() {
-                                self.start_recording(RecordedBy::Button);
-                            } else if !holding && self.recording_by() == Some(RecordedBy::Button) {
-                                self.finish_recording(ctx);
-                            }
+                        if theme::icon_button(ui, icon::SIDEBAR_SIMPLE, "Open conversation")
+                            .clicked()
+                        {
+                            self.open_sidebar();
                         }
-                        let send = ui.add_enabled(!self.busy(), egui::Button::new("Send"));
-                        if (submitted || send.clicked()) && !self.input.trim().is_empty() {
-                            let text = std::mem::take(&mut self.input);
-                            self.send(ctx, text);
-                            self.focus_input = true;
+                        if theme::icon_button(ui, icon::NOTE_PENCIL, "New conversation").clicked()
+                            && !self.busy()
+                        {
+                            self.new_conversation();
                         }
                     });
                 });
             });
-        self.card_height = rendered.response.rect.height();
+    }
+
+    /// Whether [`Self::card_body`] has anything to show.
+    fn has_body(&self, compact: bool) -> bool {
+        self.local_request.is_some()
+            || self.busy()
+            || (!compact && self.lines.last().is_some_and(|line| !line.mine))
+            || self.phase == Phase::Recording
+            || self.status.is_some()
+            || self.error.is_some()
+    }
+
+    /// Between the header and the message box: what the agent is doing or said, a desktop action
+    /// to answer, an error.
+    fn card_body(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let t = self.started.elapsed().as_secs_f32();
+        if self.local_request.is_some() {
+            self.approval(ui);
+        }
+        let reply = self.lines.last().filter(|line| !line.mine).map(|line| line.text.clone());
+        let asked = self.lines.iter().rev().find(|line| line.mine).map(|line| line.text.clone());
+        let streaming = self.phase == Phase::Thinking
+            && reply.is_some()
+            && self.lines.len() >= 2
+            && self.lines[self.lines.len() - 2].mine;
+        if !compact {
+            if self.busy() {
+                if let Some(asked) = &asked {
+                    ui.add(
+                        egui::Label::new(theme::text(asked, Weight::Light, 13.0, theme::MUTED))
+                            .wrap(),
+                    );
+                }
+                if let (true, Some(reply)) = (streaming, &reply) {
+                    egui::ScrollArea::vertical()
+                        .max_height(200.0)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| streaming_text(ui, reply, t));
+                } else {
+                    self.working(ui, t);
+                }
+            } else if let Some(reply) = &reply {
+                let rich = crate::sidebar::needs_sidebar(reply);
+                if rich {
+                    let summary = crate::sidebar::summary(reply);
+                    ui.label(theme::text(summary, Weight::Light, 13.0, theme::MUTED));
+                } else {
+                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                        crate::sidebar::markdown(ui, &mut self.markdown_cache, reply);
+                    });
+                }
+                if (rich || self.has_rich_content) && rich_link(ui).clicked() {
+                    self.open_sidebar();
+                }
+            }
+        } else if self.busy() {
+            self.working(ui, t);
+        }
+        if self.phase == Phase::Recording {
+            let text = self.status.clone().unwrap_or_else(|| "Listening…".into());
+            theme::notice(ui, icon::MICROPHONE, &text, theme::BLUE);
+        } else if let Some(status) = self.status.clone().filter(|_| !self.busy()) {
+            ui.add(egui::Label::new(theme::text(status, Weight::Light, 13.0, theme::MUTED)).wrap());
+        }
+        if let Some(error) = self.error.clone() {
+            theme::notice(ui, icon::WARNING_CIRCLE, &error, theme::WARN);
+        }
+    }
+
+    /// Thinking — or what the agent is doing — and Stop.
+    fn working(&mut self, ui: &mut egui::Ui, t: f32) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            theme::thinking_dots(ui, t);
+            let doing = self.status.clone().unwrap_or_else(|| "Thinking".into());
+            ui.label(theme::text(doing, Weight::Regular, 13.0, theme::SOFT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let look = Look {
+                    stroke: theme::LINE,
+                    color: theme::TEXT,
+                    height: 26.0,
+                    size: 12.0,
+                    lead: 14.0,
+                    ..Look::ghost()
+                }
+                .pill();
+                let stop = theme::button(ui, "Stop", look, true);
+                // A filled square: Phosphor Light's stop is an outline.
+                let square = egui::Rect::from_center_size(
+                    stop.rect.left_center() + Vec2::new(look.pad + 4.0, 0.0),
+                    Vec2::splat(8.0),
+                );
+                ui.painter().rect_filled(square, 1.5, theme::TEXT);
+                if stop.clicked() {
+                    self.cancel_turn();
+                }
+            });
+        });
+    }
+
+    /// A desktop action waiting for the person's answer.
+    fn approval(&mut self, ui: &mut egui::Ui) {
+        let Some((request, _)) = self.local_request.as_ref() else { return };
+        let screenshot = request["name"] == "screenshot";
+        let command = request
+            .pointer("/arguments/command")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let cwd = request
+            .pointer("/arguments/cwd")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let (glyph, question) = if screenshot {
+            (icon::MONITOR, "Share a screenshot with the agent?")
+        } else {
+            (icon::TERMINAL_WINDOW, "Run this command on your computer?")
+        };
+        theme::notice(ui, glyph, question, theme::TEXT);
+        if let Some(command) = command {
+            egui::Frame::none()
+                .fill(theme::SURFACE)
+                .rounding(8.0)
+                .inner_margin(Margin::symmetric(10.0, 8.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(theme::text(command, Weight::Mono, 12.0, theme::TEXT))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+                });
+        }
+        if let Some(cwd) = cwd {
+            ui.label(theme::text(format!("Folder: {cwd}"), Weight::Light, 12.0, theme::MUTED));
+        }
+        let mut answer = None;
+        ui.horizontal(|ui| {
+            if theme::button(ui, "Allow once", Look::primary(), true).clicked() {
+                answer = Some(true);
+            }
+            if theme::button(ui, "Decline", Look::outline().height(32.0), true).clicked() {
+                answer = Some(false);
+            }
+        });
+        if let Some(answer) = answer {
+            if let Some((_, response)) = self.local_request.take() {
+                let _ = response.send(answer);
+            }
+        }
+    }
+
+    /// The message box: the text, the microphone where voice is on, and send.
+    fn message_box(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (voice_in, busy, phase) = (self.voice_in(), self.busy(), self.phase);
+        let input_id = egui::Id::new("desktop-message-input");
+        let focused = ui.memory(|m| m.has_focus(input_id));
+        let typed = !self.input.trim().is_empty();
+        egui::Frame::none()
+            .fill(theme::SURFACE)
+            .stroke(stroke(1.0, if focused { theme::BLUE } else { theme::LINE }))
+            .rounding(10.0)
+            .inner_margin(Margin { left: 12.0, right: 4.0, top: 4.0, bottom: 4.0 })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let mic_width = if voice_in { 30.0 } else { 0.0 };
+                    if self.focus_input
+                        && !busy
+                        && phase != Phase::Recording
+                        && ctx.input(|i| i.focused)
+                    {
+                        // Set focus before the widget consumes this frame's keys. OS focus
+                        // arrives asynchronously after the global hotkey reveals the window.
+                        ui.memory_mut(|memory| memory.request_focus(input_id));
+                        self.focus_input = false;
+                    }
+                    let hint = if voice_in {
+                        "Type, or hold the microphone to speak"
+                    } else {
+                        "Type a message"
+                    };
+                    let edit = egui::TextEdit::singleline(&mut self.input)
+                        .id(input_id)
+                        .frame(false)
+                        .font(theme::font(Weight::Regular, 14.0))
+                        .text_color(theme::TEXT)
+                        .hint_text(theme::text(hint, Weight::Regular, 14.0, theme::MUTED))
+                        .vertical_align(Align::Center)
+                        .min_size(Vec2::new(0.0, 30.0))
+                        .desired_width((ui.available_width() - 36.0 - mic_width).max(0.0));
+                    let field = ui.add_enabled(!busy && phase != Phase::Recording, edit);
+                    let submitted = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if voice_in {
+                        let recording = self.phase == Phase::Recording;
+                        let (rect, mic) =
+                            ui.allocate_exact_size(Vec2::splat(30.0), Sense::click_and_drag());
+                        let usable =
+                            matches!(self.phase, Phase::Idle | Phase::Recording | Phase::Speaking);
+                        let color = if recording {
+                            theme::BLUE
+                        } else if usable && mic.hovered() {
+                            theme::TEXT
+                        } else {
+                            theme::MUTED
+                        };
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            icon::MICROPHONE,
+                            theme::font(Weight::Regular, 18.0),
+                            color,
+                        );
+                        let holding =
+                            usable && mic.on_hover_text("Hold to talk").is_pointer_button_down_on();
+                        if holding && self.recording_by().is_none() && !self.busy() {
+                            self.start_recording(RecordedBy::Button);
+                        } else if !holding && self.recording_by() == Some(RecordedBy::Button) {
+                            self.finish_recording(ctx);
+                        }
+                    }
+                    let ready = typed && !self.busy();
+                    let (rect, send) = ui.allocate_exact_size(
+                        Vec2::splat(30.0),
+                        if ready { Sense::click() } else { Sense::hover() },
+                    );
+                    let fill = match (ready, send.hovered()) {
+                        (true, true) => theme::BLUE_DARK,
+                        (true, false) => theme::BLUE,
+                        _ => theme::LINE,
+                    };
+                    ui.painter().rect_filled(rect, 8.0, fill);
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        icon::ARROW_UP,
+                        theme::font(Weight::Regular, 16.0),
+                        theme::TEXT,
+                    );
+                    let send = send.on_hover_text("Send (Enter)");
+                    if (submitted || send.clicked()) && ready {
+                        let text = std::mem::take(&mut self.input);
+                        self.send(ctx, text);
+                        self.focus_input = true;
+                    }
+                });
+            });
+    }
+
+    /// The conversation panel: every message, user's on the right in a bubble, the agent's as
+    /// rendered Markdown, then content the reply carried.
+    fn conversation_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut save_requests = Vec::new();
+        let title =
+            self.boot.as_ref().map_or_else(|| "Conversation".to_string(), |b| b.title.clone());
+        let t = self.started.elapsed().as_secs_f32();
+        egui::Frame::none()
+            .fill(theme::BG)
+            .stroke(stroke(1.0, theme::SURFACE))
+            .rounding(12.0)
+            .shadow(theme::card_shadow())
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(ui.available_height());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let header = egui::Frame::none()
+                    .inner_margin(Margin { left: 16.0, right: 10.0, top: 12.0, bottom: 12.0 })
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.label(theme::text(&title, Weight::SemiBold, 14.0, theme::TEXT));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if theme::icon_button(ui, icon::X, "Close the conversation")
+                                    .clicked()
+                                {
+                                    self.close_sidebar();
+                                }
+                                if self.web_channel {
+                                    let label = format!("Open in browser {}", icon::ARROW_UP_RIGHT);
+                                    if theme::button(ui, &label, Look::ghost(), true).clicked() {
+                                        let url = self.server.conversation_url(&self.thread_id);
+                                        if let Err(e) = auth::open_in_browser(&url) {
+                                            self.error = Some(e);
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                    });
+                let rect = header.response.rect;
+                ui.painter().hline(rect.x_range(), rect.bottom(), stroke(1.0, theme::SURFACE));
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::none().inner_margin(16.0).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 14.0;
+                            if self.lines.is_empty() {
+                                ui.label(theme::text(
+                                    "Nothing here yet — ask something below.",
+                                    Weight::Light,
+                                    14.0,
+                                    theme::MUTED,
+                                ));
+                            }
+                            let streaming = self.phase == Phase::Thinking;
+                            let count = self.lines.len();
+                            for (index, line) in self.lines.iter().enumerate() {
+                                if line.mine {
+                                    bubble(ui, &line.text);
+                                } else if streaming && index + 1 == count {
+                                    streaming_text(ui, &line.text, t);
+                                } else {
+                                    crate::sidebar::markdown(
+                                        ui,
+                                        &mut self.markdown_cache,
+                                        &line.text,
+                                    );
+                                }
+                            }
+                            if self.busy() && self.lines.last().is_some_and(|l| l.mine) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    theme::thinking_dots(ui, t);
+                                    let doing =
+                                        self.status.clone().unwrap_or_else(|| "Thinking".into());
+                                    ui.label(theme::text(
+                                        doing,
+                                        Weight::Regular,
+                                        13.0,
+                                        theme::SOFT,
+                                    ));
+                                });
+                            }
+                            for item in &self.rich_items {
+                                egui::Frame::none()
+                                    .stroke(stroke(1.0, theme::SURFACE))
+                                    .rounding(8.0)
+                                    .inner_margin(12.0)
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.spacing_mut().item_spacing.y = 8.0;
+                                        let title = item
+                                            .get("name")
+                                            .or_else(|| item.get("title"))
+                                            .and_then(serde_json::Value::as_str);
+                                        ui.label(theme::text(
+                                            title.unwrap_or("Content from your assistant"),
+                                            Weight::SemiBold,
+                                            13.0,
+                                            theme::TEXT,
+                                        ));
+                                        if let Some(text) = item
+                                            .get("description")
+                                            .or_else(|| item.get("text"))
+                                            .and_then(serde_json::Value::as_str)
+                                        {
+                                            crate::sidebar::markdown(
+                                                ui,
+                                                &mut self.markdown_cache,
+                                                text,
+                                            );
+                                        }
+                                        if let Some(kind) =
+                                            item.get("mimeType").and_then(serde_json::Value::as_str)
+                                        {
+                                            ui.label(theme::text(
+                                                kind,
+                                                Weight::Mono,
+                                                11.0,
+                                                theme::MUTED,
+                                            ));
+                                        }
+                                        if let Some(id) = crate::sidebar::blob_id(item) {
+                                            if let Some(preview) = self.previews.get(&id) {
+                                                preview.show(ui);
+                                            }
+                                            let label = format!(
+                                                "{} Save to Downloads",
+                                                icon::DOWNLOAD_SIMPLE
+                                            );
+                                            let look = Look::outline().height(32.0);
+                                            if theme::button(ui, &label, look, true).clicked() {
+                                                save_requests.push((
+                                                    id,
+                                                    title.unwrap_or("artifact").to_string(),
+                                                ));
+                                            }
+                                        }
+                                    });
+                            }
+                            if (self.rich_turn || self.has_rich_content) && self.web_channel {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(theme::text(
+                                        "More content is available in the web conversation.",
+                                        Weight::Light,
+                                        13.0,
+                                        theme::MUTED,
+                                    ));
+                                    ui.hyperlink_to(
+                                        "View content and respond",
+                                        self.server.conversation_url(&self.thread_id),
+                                    );
+                                });
+                            }
+                        });
+                    });
+            });
+        for (id, name) in save_requests {
+            self.save_artifact(ctx, id, name);
+        }
     }
 
     fn pad_ui(&mut self, ctx: &egui::Context, _frame: &eframe::Frame) {
@@ -1595,154 +2133,267 @@ impl DesktopApp {
             self.hide(ctx);
             return;
         }
-        let mut save_requests = Vec::new();
+        let t = self.started.elapsed().as_secs_f32();
+        let room = Margin { left: SHADOW_ROOM, right: 0.0, top: SHADOW_ROOM, bottom: 0.0 };
         if self.sidebar_open {
-            egui::TopBottomPanel::top("reply_sidebar")
-                .exact_height((ctx.screen_rect().height() - self.pad_height()).max(120.0))
+            // The message box sits left of the pet, the panel above both.
+            egui::TopBottomPanel::bottom("pad-bottom")
+                .frame(
+                    egui::Frame::none().inner_margin(Margin { left: SHADOW_ROOM, ..Margin::ZERO }),
+                )
+                .show_separator_line(false)
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong("Conversation");
-                        if ui.button("Open in browser").clicked() {
-                            if let Err(e) = auth::open_in_browser(
-                                &self.server.conversation_url(&self.thread_id),
-                            ) {
-                                self.error = Some(e);
-                            }
-                        }
-                        if ui.button("Close").clicked() {
-                            self.close_sidebar();
-                        }
-                    });
-                    egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-                        for line in &self.lines {
-                            if line.mine {
-                                ui.strong(&line.text);
-                            } else {
-                                crate::sidebar::markdown(ui, &mut self.markdown_cache, &line.text);
-                            }
-                            ui.add_space(10.0);
-                        }
-                        for item in &self.rich_items {
-                            egui::Frame::group(ui.style()).show(ui, |ui| {
-                                let title = item
-                                    .get("name")
-                                    .or_else(|| item.get("title"))
-                                    .and_then(serde_json::Value::as_str);
-                                ui.strong(title.unwrap_or("Content from your assistant"));
-                                if let Some(text) = item
-                                    .get("description")
-                                    .or_else(|| item.get("text"))
-                                    .and_then(serde_json::Value::as_str)
-                                {
-                                    crate::sidebar::markdown(ui, &mut self.markdown_cache, text);
-                                }
-                                if let Some(kind) =
-                                    item.get("mimeType").and_then(serde_json::Value::as_str)
-                                {
-                                    ui.small(kind);
-                                }
-                                if let Some(id) = crate::sidebar::blob_id(item) {
-                                    if let Some(preview) = self.previews.get(&id) {
-                                        preview.show(ui);
-                                    }
-                                    if ui.button("Save file to Downloads").clicked() {
-                                        save_requests
-                                            .push((id, title.unwrap_or("artifact").to_string()));
-                                    }
-                                }
-                                ui.hyperlink_to(
-                                    "Open in browser",
-                                    self.server.conversation_url(&self.thread_id),
-                                );
-                            });
-                        }
-                        if self.rich_turn || self.has_rich_content {
-                            ui.label("More content is available in the web conversation.");
-                            ui.hyperlink_to(
-                                "View content and respond",
-                                self.server.conversation_url(&self.thread_id),
-                            );
-                        }
+                    ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        self.pet(ui, ctx, t);
+                        self.card(ui, ctx, true, SIDEBAR_WIDTH - PET.x - 2.0);
                     });
                 });
-        }
-
-        for (id, name) in save_requests {
-            self.save_artifact(ctx, id, name);
-        }
-
-        if self.local_request.is_some() {
-            egui::Window::new("Desktop action")
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .default_width(330.0)
-                .collapsible(false)
-                .resizable(true)
-                .show(ctx, |ui| {
-                    let (request, _) = self.local_request.as_ref().expect("request");
-                    ui.label(if request["name"] == "screenshot" {
-                        "Share a screenshot with the agent?"
-                    } else {
-                        "Run this command on your computer?"
-                    });
-                    if let Some(command) =
-                        request.pointer("/arguments/command").and_then(serde_json::Value::as_str)
-                    {
-                        egui::ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(command).monospace())
-                                    .wrap()
-                                    .selectable(true),
-                            );
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().inner_margin(Margin {
+                    bottom: 16.0,
+                    right: PET_INSET,
+                    ..room
+                }))
+                .show(ctx, |ui| self.conversation_panel(ui, ctx));
+        } else {
+            egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(room)).show(
+                ctx,
+                |ui| {
+                    ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
+                        self.pet(ui, ctx, t);
+                        ui.add_space(8.0);
+                        let size = Vec2::new(CARD_WIDTH + PET_INSET, self.card_height);
+                        ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                            self.card(ui, ctx, false, CARD_WIDTH);
                         });
-                    }
-                    if let Some(cwd) =
-                        request.pointer("/arguments/cwd").and_then(serde_json::Value::as_str)
-                    {
-                        ui.label(format!("Folder: {cwd}"));
-                    }
-                    ui.horizontal(|ui| {
-                        for (label, answer) in [("Allow once", true), ("Decline", false)] {
-                            if ui.button(label).clicked() {
-                                if let Some((_, response)) = self.local_request.take() {
-                                    let _ = response.send(answer);
-                                }
-                            }
-                        }
                     });
-                });
+                },
+            );
         }
-
-        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
-            ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
-                let (rect, figure_response) =
-                    ui.allocate_exact_size(Vec2::splat(PET_SIZE), Sense::click());
-                let t = self.started.elapsed().as_secs_f32();
-                figure::paint_figure(
-                    ui.painter(),
-                    rect,
-                    self.figure,
-                    self.mood(),
-                    t,
-                    self.symbol.as_ref(),
-                );
-                if figure_response.on_hover_text("Click to type").clicked() {
-                    self.focus_input = true;
-                }
-                ui.add_space(4.0);
-                ui.allocate_ui_with_layout(
-                    ui.available_size(),
-                    Layout::top_down(Align::Min),
-                    |ui| self.card(ui, ctx),
-                );
-            });
-        });
         // The figure is always a little alive.
         ctx.request_repaint_after(Duration::from_millis(33));
     }
+
+    /// The figure in the pad's corner; a click focuses the message box.
+    fn pet(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context, t: f32) {
+        let (rect, response) = ui.allocate_exact_size(PET, Sense::click());
+        figure::paint_figure(ui.painter(), rect, self.figure, self.mood(), t, self.symbol.as_ref());
+        if response.on_hover_text("Click to type").clicked() {
+            self.focus_input = true;
+        }
+    }
 }
 
-const ERROR: Color32 = Color32::from_rgb(220, 80, 60);
-const OK: Color32 = Color32::from_rgb(60, 160, 90);
+/// A figure box that draws the pets at two screen pixels a pixel (`paint_figure` keeps 8% a side).
+const LOGO: f32 = 44.0;
+
+/// One row of the settings: the label in a fixed column, the controls beside it, a line above.
+fn setting_row(ui: &mut egui::Ui, label: &str, label_top: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let top = ui.cursor().top();
+    ui.painter().hline(ui.max_rect().x_range(), top, stroke(1.0, theme::SURFACE));
+    ui.add_space(16.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 16.0;
+        ui.allocate_ui_with_layout(Vec2::new(112.0, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(112.0);
+            ui.add_space(label_top);
+            ui.label(theme::text(label, Weight::SemiBold, 13.0, theme::TEXT));
+        });
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+    });
+    ui.add_space(16.0);
+}
+
+/// A server that did not answer, with the error in full.
+fn unreachable_box(ui: &mut egui::Ui, error: &str) {
+    egui::Frame::none()
+        .fill(theme::SURFACE)
+        .stroke(stroke(1.0, theme::LINE))
+        .rounding(8.0)
+        .inner_margin(Margin::symmetric(12.0, 10.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            theme::notice(ui, icon::WARNING_CIRCLE, "Could not reach this server", theme::WARN);
+            ui.add(egui::Label::new(theme::text(error, Weight::Mono, 11.0, theme::MUTED)).wrap());
+        });
+}
+
+/// The signed-in person's initial on a blue disc.
+fn avatar(ui: &mut egui::Ui, account: Option<&str>) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 14.0, theme::BLUE);
+    let initial = account
+        .and_then(|a| a.chars().find(|c| c.is_alphanumeric()))
+        .map(|c| c.to_uppercase().to_string());
+    let (glyph, weight) = match &initial {
+        Some(initial) => (initial.as_str(), Weight::SemiBold),
+        None => (icon::USER, Weight::Regular),
+    };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        theme::font(weight, if initial.is_some() { 12.0 } else { 15.0 }),
+        theme::TEXT,
+    );
+}
+
+fn append(job: &mut egui::text::LayoutJob, text: &str, weight: Weight, color: Color32) {
+    let format =
+        egui::TextFormat { font_id: theme::font(weight, 13.0), color, ..Default::default() };
+    job.append(text, 0.0, format);
+}
+
+/// A muted line behind a turning circle: something is under way elsewhere.
+fn spinner_line(ui: &mut egui::Ui, text: &str, t: f32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+        let start = t * 5.0;
+        let points: Vec<Pos2> = (0..=16)
+            .map(|i| {
+                let a = start + i as f32 / 16.0 * std::f32::consts::PI * 1.4;
+                rect.center() + Vec2::angled(a) * 5.5
+            })
+            .collect();
+        ui.painter().add(egui::Shape::line(points, stroke(1.2, theme::MUTED)));
+        ui.label(theme::text(text, Weight::Light, 13.0, theme::MUTED));
+    });
+    ui.ctx().request_repaint();
+}
+
+fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let points = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+        rect.left_top(),
+    ];
+    painter.extend(egui::Shape::dashed_line(&points, stroke(1.0, color), 5.0, 3.0));
+}
+
+/// A pet to choose: the figure over its name, outlined in blue when it is the chosen one.
+fn pet_card(
+    ui: &mut egui::Ui,
+    name: &str,
+    chosen: bool,
+    paint: impl FnOnce(&egui::Painter, egui::Rect),
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(80.0, 80.0), Sense::click());
+    let painter = ui.painter();
+    if chosen {
+        painter.rect(rect.shrink(1.0), 12.0, theme::blue_tint(), stroke(2.0, theme::BLUE));
+    } else {
+        let edge = if response.hovered() { theme::LINE } else { theme::SURFACE };
+        painter.rect_stroke(rect.shrink(1.0), 12.0, stroke(2.0, edge));
+    }
+    let figure = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 6.0 + LOGO / 2.0),
+        Vec2::splat(LOGO),
+    );
+    paint(painter, figure);
+    let (weight, color) =
+        if chosen { (Weight::Medium, theme::TEXT) } else { (Weight::Regular, theme::SOFT) };
+    painter.text(
+        egui::pos2(rect.center().x, rect.bottom() - 8.0),
+        egui::Align2::CENTER_BOTTOM,
+        name,
+        theme::font(weight, 12.0),
+        color,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked()
+}
+
+/// A labelled switch.
+fn switch_line(ui: &mut egui::Ui, label: &str, on: &mut bool, enabled: bool) {
+    ui.horizontal(|ui| {
+        ui.label(theme::text(
+            label,
+            Weight::Regular,
+            13.0,
+            if enabled { theme::TEXT } else { theme::MUTED },
+        ));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| theme::toggle(ui, on, enabled));
+    });
+}
+
+/// The user's message: right-aligned, in a bubble.
+fn bubble(ui: &mut egui::Ui, text: &str) {
+    let max = ui.available_width() * 0.8;
+    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+        egui::Frame::none()
+            .fill(theme::SURFACE)
+            .rounding(Rounding { nw: 12.0, ne: 12.0, sw: 12.0, se: 4.0 })
+            .inner_margin(Margin::symmetric(12.0, 8.0))
+            .show(ui, |ui| {
+                ui.set_max_width(max - 24.0);
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.add(
+                        egui::Label::new(theme::text(text, Weight::Regular, 14.0, theme::TEXT))
+                            .wrap(),
+                    );
+                });
+            });
+    });
+}
+
+/// A reply still arriving: plain text and a blue caret after its last character.
+fn streaming_text(ui: &mut egui::Ui, text: &str, t: f32) {
+    let galley = egui::WidgetText::from(theme::text(text, Weight::Light, 14.0, theme::READ))
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Wrap),
+            (ui.available_width() - 4.0).max(0.0),
+            egui::TextStyle::Body,
+        );
+    let (rect, _) = ui.allocate_exact_size(galley.size() + Vec2::new(4.0, 0.0), Sense::hover());
+    let end = galley.rows.last().map_or(Pos2::ZERO, |row| row.rect.right_center());
+    ui.painter().galley(rect.min, galley, theme::READ);
+    if (t * 2.0).fract() < 0.6 {
+        let caret = egui::Rect::from_center_size(
+            rect.min + end.to_vec2() + Vec2::new(3.0, 0.0),
+            Vec2::new(2.0, 15.0),
+        );
+        ui.painter().rect_filled(caret, 0.0, theme::BLUE);
+    }
+}
+
+/// The pad's way to a reply it leaves to the conversation panel.
+fn rich_link(ui: &mut egui::Ui) -> egui::Response {
+    let response = egui::Frame::none()
+        .stroke(stroke(1.0, theme::SURFACE))
+        .rounding(8.0)
+        .inner_margin(Margin::symmetric(10.0, 8.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(theme::text(icon::SIDEBAR_SIMPLE, Weight::Regular, 16.0, theme::BLUE));
+                ui.label(theme::text(
+                    "Rich reply opened in the conversation panel",
+                    Weight::Regular,
+                    13.0,
+                    theme::SOFT,
+                ));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(theme::text(icon::ARROW_RIGHT, Weight::Regular, 14.0, theme::SOFT));
+                });
+            });
+        })
+        .response;
+    let response = ui.interact(response.rect, ui.id().with("rich-link"), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(response.rect, 8.0, Color32::from_white_alpha(6));
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
 
 /// The setup screen's check, on a worker thread.
 fn probe(server: &str, token: Option<String>) -> Result<Probe, String> {
@@ -1795,8 +2446,7 @@ impl eframe::App for DesktopApp {
             }
             View::Pet => {
                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(Vec2::splat(PET_SIZE), Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(PET, Sense::click());
                     figure::paint_figure(
                         ui.painter(),
                         rect,
@@ -1823,4 +2473,78 @@ fn load_logo(ctx: &egui::Context, path: &std::path::Path) -> Result<TextureHandl
     let size = [image.width() as usize, image.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
     Ok(ctx.load_texture("symbol", color, egui::TextureOptions::LINEAR))
+}
+
+#[cfg(test)]
+mod first_sign_in_tests {
+    use super::*;
+
+    fn first_run() -> Setup {
+        Setup {
+            server: "https://desk.example".into(),
+            auto_sign_in_server: Some("https://desk.example".into()),
+            probe: Some(Ok(Probe {
+                server: Arc::new(Server::new("https://desk.example", Credential::None).unwrap()),
+                metadata: Some(Metadata {
+                    issuer: "https://desk.example".into(),
+                    authorization_endpoint: "https://desk.example/authorize".into(),
+                    token_endpoint: "https://desk.example/token".into(),
+                    registration_endpoint: "https://desk.example/register".into(),
+                }),
+                boot: Err(CallError::Refused("Sign in".into())),
+                pets: None,
+            })),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn first_run_starts_sign_in_once_and_does_not_retry_a_failure() {
+        let mut setup = first_run();
+        assert!(setup.take_auto_sign_in());
+        assert!(!setup.take_auto_sign_in());
+        setup.error = Some("Cancelled or timed out".into());
+        assert!(!setup.take_auto_sign_in());
+    }
+
+    #[test]
+    fn changing_server_or_supplying_credentials_requires_a_click() {
+        let mut setup = first_run();
+        setup.server = "https://other.example".into();
+        assert!(!setup.take_auto_sign_in());
+        setup.server = "https://desk.example".into();
+        assert!(!setup.take_auto_sign_in());
+        let mut setup = first_run();
+        setup.token = "my-token".into();
+        assert!(!setup.take_auto_sign_in());
+        let mut setup = first_run();
+        setup.signing_in = Some(false);
+        assert!(!setup.take_auto_sign_in());
+    }
+
+    #[test]
+    fn offline_or_non_oauth_servers_do_not_open_the_browser() {
+        let mut setup = first_run();
+        setup.probe = Some(Err("Offline".into()));
+        assert!(!setup.take_auto_sign_in());
+        let mut setup = first_run();
+        setup.probe.as_mut().unwrap().as_mut().unwrap().metadata = None;
+        assert!(!setup.take_auto_sign_in());
+        let mut setup = first_run();
+        setup.probe.as_mut().unwrap().as_mut().unwrap().boot =
+            Err(CallError::Unreachable("Offline".into()));
+        assert!(!setup.take_auto_sign_in());
+    }
+
+    #[test]
+    fn already_connected_or_reopened_setup_does_not_sign_in() {
+        let mut setup = first_run();
+        setup.probe.as_mut().unwrap().as_mut().unwrap().boot =
+            Ok(serde_json::from_value(serde_json::json!({"title":"Desk", "hotkey":"Ctrl+K"}))
+                .unwrap());
+        assert!(!setup.take_auto_sign_in());
+        let mut setup = first_run();
+        setup.auto_sign_in_server = None;
+        assert!(!setup.take_auto_sign_in());
+    }
 }

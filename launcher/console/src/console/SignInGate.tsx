@@ -54,12 +54,25 @@ async function admittedWithoutSession(): Promise<boolean> {
     }
 }
 
-/** The gate's identity line: the console's mark over its name. The mark is decorative — the
+/** ragbits's pixel rabbit — the pets extension's sitting frame, the figure ragbits desktop shows —
+ *  one path per colour of its 14×18 grid. */
+const RABBIT: ReadonlyArray<readonly [string, string]> = [
+    ['#17171e', 'M3 0h2v1h-2zM9 0h2v1h-2zM2 1h1v1h-1zM5 1h1v1h-1zM8 1h1v1h-1zM11 1h1v1h-1zM2 2h1v1h-1zM5 2h1v1h-1zM8 2h1v1h-1zM11 2h1v1h-1zM2 3h1v1h-1zM5 3h1v1h-1zM8 3h1v1h-1zM11 3h1v1h-1zM2 4h1v1h-1zM5 4h1v1h-1zM8 4h1v1h-1zM11 4h1v1h-1zM2 5h1v1h-1zM5 5h1v1h-1zM8 5h1v1h-1zM11 5h1v1h-1zM3 6h1v1h-1zM6 6h2v1h-2zM10 6h1v1h-1zM2 7h1v1h-1zM11 7h1v1h-1zM1 8h1v1h-1zM12 8h1v1h-1zM1 9h1v1h-1zM4 9h1v1h-1zM9 9h1v1h-1zM12 9h1v1h-1zM1 10h1v1h-1zM12 10h1v1h-1zM2 11h1v1h-1zM11 11h1v1h-1zM2 12h1v1h-1zM11 12h1v1h-1zM1 13h1v1h-1zM12 13h1v1h-1zM0 14h1v1h-1zM13 14h1v1h-1zM0 15h1v1h-1zM13 15h1v1h-1zM1 16h1v1h-1zM3 16h2v1h-2zM10 16h2v1h-2zM13 16h1v1h-1zM2 17h2v1h-2zM5 17h5v1h-5zM11 17h2v1h-2z'],
+    ['#f7f4ff', 'M3 1h1v1h-1zM9 1h1v1h-1zM3 2h1v1h-1zM9 2h1v1h-1zM3 3h1v1h-1zM9 3h1v1h-1zM3 4h1v1h-1zM9 4h1v1h-1zM3 5h2v1h-2zM9 5h2v1h-2zM4 6h2v1h-2zM8 6h2v1h-2zM3 7h8v1h-8zM2 8h10v1h-10zM2 9h2v1h-2zM5 9h4v1h-4zM10 9h2v1h-2zM2 10h4v1h-4zM8 10h4v1h-4zM3 11h8v1h-8zM3 12h8v1h-8zM2 13h10v1h-10zM1 14h2v1h-2zM4 14h6v1h-6zM11 14h2v1h-2zM1 15h12v1h-12zM2 16h1v1h-1zM5 16h5v1h-5zM12 16h1v1h-1z'],
+    ['#1b54ff', 'M4 1h1v1h-1zM10 1h1v1h-1zM4 2h1v1h-1zM10 2h1v1h-1zM4 3h1v1h-1zM10 3h1v1h-1zM4 4h1v1h-1zM10 4h1v1h-1zM6 10h2v1h-2z'],
+    ['#ddd5f8', 'M3 14h1v1h-1zM10 14h1v1h-1z'],
+]
+
+/** The gate's identity line: the console's mark beside its name. The mark is decorative — the
  *  eyebrow already says whose console this is — so it is hidden from assistive tech. */
 function GateBrand() {
     return (
         <div className="gateBrand">
-            <span className="gateMark" aria-hidden="true">R</span>
+            <span className="gateMark" aria-hidden="true">
+                <svg viewBox="0 0 14 18" shapeRendering="crispEdges">
+                    {RABBIT.map(([fill, d]) => <path key={fill} fill={fill} d={d} />)}
+                </svg>
+            </span>
             <p className="eyebrow">Ragbits console</p>
         </div>
     )
@@ -244,7 +257,7 @@ function SignIn({ session, error, returnTo, onSignedIn }: { session: SessionInfo
                 </div>}
                 {providers.length > 0 && (session.password_login || session.setup) && <p className="gateOr"><span>or</span></p>}
                 {!(session.password_login || session.setup) ? null : <>
-                <label><span>Subject</span>
+                <label><span>Email</span>
                     <input autoFocus autoComplete="username" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="you@company.com" />
                 </label>
                 <label><span>Password</span>

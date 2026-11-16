@@ -349,6 +349,24 @@ async def _signed_in(request: Request) -> Principal | Rejected | None:
         return Rejected(str(exc.detail), status_code=exc.status_code)
     if principal.kind != PERSON:
         return Rejected("Only a person can connect an application.", status_code=403)
+    # In the launcher's no-hook mode the verified browser assertion is the account
+    # authority; no local sign-in has written USERS. Record that same account before
+    # issuing a grant, so code exchange, refresh and bearer reads can enforce revocation.
+    if request.headers.get("x-ragbits-user-token") and principal.application_session_id is None:
+        from .session_store import IdentityLinkRefused
+        from .state import auth_state
+
+        state = auth_state(request)
+        if state is not None and not state.requires_hook:
+            try:
+                await AuthSessionStore(database(request)).record_launcher_person(
+                    user_id=principal.user_id,
+                    tenant_key=principal.tenant_key,
+                    email=principal.email,
+                    email_verified=principal.email_verified,
+                )
+            except IdentityLinkRefused as exc:
+                return Rejected(str(exc), status_code=403)
     return principal
 
 
@@ -597,51 +615,114 @@ class OAuthAccessTokenProvider:
 # --- pages -----------------------------------------------------------------------------------------
 
 _STYLE = """
-:root { color-scheme: light dark; --fg: #1d1d1f; --muted: #5f6368; --bg: #f6f7f9; --card: #fff;
-  --line: #dcdfe4; --accent: #1f5eff; --accent-fg: #fff; }
-@media (prefers-color-scheme: dark) { :root { --fg: #ececf1; --muted: #a0a4ab; --bg: #111316;
-  --card: #1b1e23; --line: #2e333a; --accent: #6c95ff; --accent-fg: #0b0d10; } }
+:root { --ink: #1a1a1a; --body: #444; --muted: #707070; --ground: #f7f7f7; --card: #fff;
+  --line: #e6e6e6; --accent: #1b54ff; --accent-hover: #003781;
+  --sans: Outfit, "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
-main { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--line);
-  border-radius: 12px; padding: 28px; }
-h1 { font-size: 20px; margin: 0 0 12px; }
-p { margin: 0 0 12px; color: var(--muted); }
-p b, dd { color: var(--fg); }
-dl { margin: 16px 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+  font: 15px/1.5 var(--sans); background: var(--ground); color: var(--ink); }
+main { width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 4px 16px rgba(26, 26, 26, .08); padding: 32px;
+  display: grid; gap: 20px; }
+main > * { margin: 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px;
+  background: var(--ink); color: #fff; font-weight: 600; flex: none; }
+.brand .mark { width: 33px; height: 35px; border-radius: 8px; }
+.mark svg { width: 21px; height: 27px; }
+.brand .mark svg { width: 21px; height: 27px; }
+.mark.project { background: var(--accent); }
+.pair { display: flex; align-items: center; gap: 12px; color: #aaa; }
+h1 { font-size: 25px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; }
+.lead { display: grid; gap: 8px; }
+p { margin: 0; color: var(--body); font-weight: 300; }
+.lead p { font-size: 15px; }
+p b { color: var(--ink); font-weight: 600; }
+.note { font-size: 13px; }
+dl { margin: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px;
+  font-size: 13px; padding: 14px 16px; background: var(--ground); border-radius: 8px; }
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
-.actions { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
-button, a.button { flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line);
-  background: transparent; color: var(--fg); font: inherit; cursor: pointer; text-align: center;
+dd.code { font: 12px/1.6 var(--mono); }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+button, a.button { flex: 1; min-width: 120px; height: 44px; display: inline-flex; align-items: center;
+  justify-content: center; padding: 0 20px; border-radius: 999px; border: 1px solid var(--ink);
+  background: var(--card); color: var(--ink); font: 600 15px var(--sans); cursor: pointer;
   text-decoration: none; }
-button.primary, a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+button:hover, a.button:hover { background: var(--ground); }
+button.primary, a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover, a.button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+:is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 """
 
+# The pixel rabbit ragbits desktop shows in the corner, as inline markup: the page's CSP admits no images.
+_RABBIT = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 18' shape-rendering='crispEdges' aria-hidden='true'>"
+    "<path fill='#17171e' d='"
+    "M3 0h2v1h-2zM9 0h2v1h-2zM2 1h1v1h-1zM5 1h1v1h-1zM8 1h1v1h-1zM11 1h1v1h-1zM2 2h1v1h-1zM5 2h"
+    "1v1h-1zM8 2h1v1h-1zM11 2h1v1h-1zM2 3h1v1h-1zM5 3h1v1h-1zM8 3h1v1h-1zM11 3h1v1h-1zM2 4h1v1h"
+    "-1zM5 4h1v1h-1zM8 4h1v1h-1zM11 4h1v1h-1zM2 5h1v1h-1zM5 5h1v1h-1zM8 5h1v1h-1zM11 5h1v1h-1zM"
+    "3 6h1v1h-1zM6 6h2v1h-2zM10 6h1v1h-1zM2 7h1v1h-1zM11 7h1v1h-1zM1 8h1v1h-1zM12 8h1v1h-1zM1 9"
+    "h1v1h-1zM4 9h1v1h-1zM9 9h1v1h-1zM12 9h1v1h-1zM1 10h1v1h-1zM12 10h1v1h-1zM2 11h1v1h-1zM11 1"
+    "1h1v1h-1zM2 12h1v1h-1zM11 12h1v1h-1zM1 13h1v1h-1zM12 13h1v1h-1zM0 14h1v1h-1zM13 14h1v1h-1z"
+    "M0 15h1v1h-1zM13 15h1v1h-1zM1 16h1v1h-1zM3 16h2v1h-2zM10 16h2v1h-2zM13 16h1v1h-1zM2 17h2v1"
+    "h-2zM5 17h5v1h-5zM11 17h2v1h-2z"
+    "'/>"
+    "<path fill='#f7f4ff' d='"
+    "M3 1h1v1h-1zM9 1h1v1h-1zM3 2h1v1h-1zM9 2h1v1h-1zM3 3h1v1h-1zM9 3h1v1h-1zM3 4h1v1h-1zM9 4h1"
+    "v1h-1zM3 5h2v1h-2zM9 5h2v1h-2zM4 6h2v1h-2zM8 6h2v1h-2zM3 7h8v1h-8zM2 8h10v1h-10zM2 9h2v1h-"
+    "2zM5 9h4v1h-4zM10 9h2v1h-2zM2 10h4v1h-4zM8 10h4v1h-4zM3 11h8v1h-8zM3 12h8v1h-8zM2 13h10v1h"
+    "-10zM1 14h2v1h-2zM4 14h6v1h-6zM11 14h2v1h-2zM1 15h12v1h-12zM2 16h1v1h-1zM5 16h5v1h-5zM12 1"
+    "6h1v1h-1z"
+    "'/>"
+    "<path fill='#1b54ff' d='"
+    "M4 1h1v1h-1zM10 1h1v1h-1zM4 2h1v1h-1zM10 2h1v1h-1zM4 3h1v1h-1zM10 3h1v1h-1zM4 4h1v1h-1zM10"
+    " 4h1v1h-1zM6 10h2v1h-2z"
+    "'/>"
+    "<path fill='#ddd5f8' d='"
+    "M3 14h1v1h-1zM10 14h1v1h-1z"
+    "'/>"
+    "</svg>"
+)
+_BRAND = f"<div class='brand'><span class='mark'>{_RABBIT}</span>Ragbits</div>"
 
-def _page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
+
+def _page(title: str, body: str, status_code: int = 200, *, heading: bool = True, brand: bool = True) -> HTMLResponse:
+    top = (_BRAND if brand else "") + (f"<h1>{html.escape(title)}</h1>" if heading else "")
     document = (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         f"<title>{html.escape(title)}</title><style>{_STYLE}</style></head>"
-        f"<body><main><h1>{html.escape(title)}</h1>{body}</main></body></html>"
+        f"<body><main>{top}{body}</main></body></html>"
     )
     return HTMLResponse(document, status_code=status_code, headers=_PAGE_HEADERS)
 
 
 def _consent_page(request_id: str, row: dict[str, Any], person: Principal) -> HTMLResponse:
-    client = html.escape(row.get("client_name") or "An application")
+    name = row.get("client_name") or "An application"
+    client = html.escape(name)
     returns_to = urlparse(row["redirect_uri"])
     destination = returns_to.netloc or f"{returns_to.scheme}:"
     who = html.escape(person.email or person.user_id)
+    # ragbits desktop's own mark is its pixel rabbit; any other application shows its initial.
+    initial = html.escape((name.strip()[:1] or "?").upper())
+    app_mark = _RABBIT if name == "ragbits desktop" else initial
+    title = f"Connect {row.get('client_name') or 'an application'}"
     body = (
-        f"<p><b>{client}</b> wants to act as you on this project, with everything you can reach here.</p>"
+        f"<div class='pair'><span class='mark'>{app_mark}</span>"
+        "<svg width='18' height='18' viewBox='0 0 256 256' aria-hidden='true'><path fill='none' stroke='currentColor'"
+        " stroke-width='12' stroke-linecap='round' stroke-linejoin='round' d='M176 144l32 32-32 32M48 176h160M80 112"
+        " 48 80l32-32M208 80H48'/></svg><span class='mark project'>R</span></div>"
+        f"<div class='lead'><h1>{html.escape(title)}</h1>"
+        f"<p><b>{client}</b> wants to act as you on this project, with everything you can reach here.</p></div>"
         "<dl>"
         f"<dt>Signed in as</dt><dd>{who}</dd>"
-        f"<dt>Endpoint</dt><dd>{html.escape(row['resource'])}</dd>"
-        f"<dt>Returns to</dt><dd>{html.escape(destination)}</dd>"
+        f"<dt>Endpoint</dt><dd class='code'>{html.escape(row['resource'])}</dd>"
+        f"<dt>Returns to</dt><dd class='code'>{html.escape(destination)}</dd>"
         "</dl>"
-        "<p>Only allow applications you trust. You can sign out of them by revoking their access with an operator.</p>"
+        "<p class='note'>Only allow applications you trust. You can sign out of them by revoking their access"
+        " with an operator.</p>"
         f"<form method='post' action='{AUTHORIZE_PATH}'>"
         f"<input type='hidden' name='request' value='{html.escape(request_id)}'>"
         "<div class='actions'>"
@@ -649,7 +730,7 @@ def _consent_page(request_id: str, row: dict[str, Any], person: Principal) -> HT
         "<button type='submit' name='decision' value='allow' class='primary'>Allow</button>"
         "</div></form>"
     )
-    response = _page(f"Connect {row.get('client_name') or 'an application'}", body)
+    response = _page(title, body, heading=False, brand=False)
     # no-referrer can serialize a form POST's Origin as "null", which our CSRF check
     # correctly rejects. Keep the origin for this same-origin form without sending
     # the consent URL to the client's cross-origin callback.
@@ -674,7 +755,8 @@ def _sign_in_page(request: Request, request_id: str) -> HTMLResponse:
     if not links:
         links.append(f"<a class='button primary' href='{html.escape(back)}'>I have signed in — continue</a>")
     body = (
-        "<p>Sign in to this project first; you will come back here to decide whether to connect the application.</p>"
+        "<p class='note'>Sign in to this project first; you will come back here to decide whether to connect"
+        " the application.</p>"
         f"<div class='actions'>{''.join(links)}</div>"
     )
     return _page("Sign in to continue", body)

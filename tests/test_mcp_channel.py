@@ -497,3 +497,84 @@ def test_a_declaration_without_bind_is_refused_at_construction():
 
     with pytest.raises(ValueError, match="needs `bind`"):
         mcp(tools=[declare_tool(greet, name="greet")])
+
+
+def test_launcher_only_person_can_exchange_refresh_and_revoke(env, db_conn, application_launcher):
+    """The launcher owns this id; no application login hook has created a local row."""
+    from rb2.auth.tables import AUTH, USERS
+
+    account = f"launcher-{uuid.uuid4().hex}"
+    headers = application_launcher.application_headers(
+        {
+            "user_id": account,
+            "tenant_key": "launcher-tenant",
+            "session_id": "",
+            "email": f"{account}@example.com",
+            "email_verified": True,
+            "permissions": {"allow": [], "deny": []},
+        }
+    )
+    with TestClient(_app(db_conn)) as client:
+        client_id, issued = _tokens(client, headers)
+        _, called = _rpc(client, "tools/call", {"name": "whoami"}, token=issued["access_token"])
+        assert json.loads(called["result"]["content"][0]["text"])["user_id"] == account
+        refreshed = client.post(
+            "/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": issued["refresh_token"],
+            },
+        )
+        assert refreshed.status_code == 200, refreshed.text
+
+        async def disable():
+            await db_conn.awrite(
+                lambda txn: txn.put(
+                    USERS,
+                    (account,),
+                    {
+                        **txn.get(USERS, (account,)),
+                        "disabled": True,
+                    },
+                ),
+                AUTH.module_id,
+            )
+
+        asyncio.run(disable())
+        # A still-valid browser assertion must never re-enable the account.
+        denied = client.get("/oauth/authorize", params=_authorize_query(client_id, _pkce()[1]), headers=headers)
+        assert denied.status_code == 403
+        refused = client.post(
+            "/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": refreshed.json()["refresh_token"],
+            },
+        )
+        assert refused.status_code == 400
+        assert "not admitted" in refused.text
+
+
+def test_launcher_person_does_not_claim_another_accounts_address(env, db_conn, person, application_launcher):
+    user, _ = person
+    from rb2.auth.tables import USERS
+
+    with db_conn.read() as view:
+        email = view.get(USERS, (user.user_id,))["email"]
+    headers = application_launcher.application_headers(
+        {
+            "user_id": f"different-{uuid.uuid4().hex}",
+            "tenant_key": "other-tenant",
+            "session_id": "",
+            "email": email,
+            "email_verified": True,
+            "permissions": {"allow": [], "deny": []},
+        }
+    )
+    with TestClient(_app(db_conn)) as client:
+        client_id = _register(client)
+        page = client.get("/oauth/authorize", params=_authorize_query(client_id, _pkce()[1]), headers=headers)
+        assert page.status_code == 403
+        assert "another application account" in page.text

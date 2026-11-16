@@ -15,26 +15,32 @@
 /* --- The sign-in gate: one white card on the ground, the console's mark over its name. The
    buttons are `.btn`s — the card sits outside `main`, so the shell's element rules do not reach
    it and the classes have to be explicit. */
-.gate{min-height:100vh;display:grid;place-items:center;background:var(--ground);padding:24px}
-.gatePanel{width:min(420px,94vw);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:34px 32px;display:grid;gap:16px;box-shadow:var(--shadow)}
-.gateBrand{display:grid;gap:14px;justify-items:start}
-.gateBrand .eyebrow{margin:0}
-.gateMark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-weight:700;font-size:14px;letter-spacing:.5px}
-.gatePanel h1{font-size:28px;margin:0;letter-spacing:-.6px;color:var(--ink)}
+/* The sign-in gate, on the deepsense.ai system: a white card on a light ground, Outfit, one blue. */
+.gate{min-height:100vh;display:grid;place-items:center;background:#f7f7f7;padding:24px;font-family:'Outfit','Segoe UI',system-ui,sans-serif}
+.gatePanel{width:min(380px,94vw);background:#fff;border:1px solid #e6e6e6;border-radius:12px;padding:32px;display:grid;gap:16px;box-shadow:0 4px 16px rgba(26,26,26,.08);color:#1a1a1a}
+.gateBrand{display:flex;align-items:center;gap:10px}
+.gateBrand .eyebrow{margin:0;font:600 12px/1 'Outfit','Segoe UI',system-ui,sans-serif;letter-spacing:.08em;color:#1b54ff!important}
+.gateMark{display:grid;place-items:center;width:33px;height:35px;border-radius:8px;background:#1a1a1a;flex:none}
+.gateMark svg{width:21px;height:27px}
+.gatePanel h1{font-size:32px;font-weight:600;margin:0;letter-spacing:-.02em;line-height:1.15;color:#1a1a1a}
 .gatePanel label{display:grid;gap:6px}
-.gatePanel label>span{font:500 10px var(--font-mono);letter-spacing:1.3px;text-transform:uppercase;color:var(--ink-faint)}
-.gatePanel input{min-height:var(--ctl-h);border:1px solid var(--line);background:var(--surface);border-radius:var(--ctl-radius);padding:var(--ctl-pad);font-size:14px;color:var(--ink);width:100%}
-.gatePanel input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.gatePanel label>span{font-size:13px;font-weight:600;color:#1a1a1a}
+.gatePanel input{height:40px;border:1px solid #e6e6e6;background:#fff;border-radius:8px;padding:0 12px;font-size:14px;color:#1a1a1a;width:100%}
+.gatePanel input::placeholder{color:#aaa}
+.gatePanel input:focus-visible{outline:none;border-color:#1b54ff;box-shadow:0 0 0 3px rgba(27,84,255,.15)}
 .gatePanel input[aria-invalid=true]{border-color:var(--bad);background:var(--bad-wash)}
-.gatePanel :is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.gateNote{margin:0;color:var(--ink-dim);font-size:13px;line-height:1.55}
-.gateError{margin:0;font-style:normal;font-size:12px;color:var(--bad)}
-.gatePrimary{width:100%;font-size:14px}
+.gatePanel :is(button,a):focus-visible{outline:2px solid #1b54ff;outline-offset:2px}
+.gateNote{margin:0;color:#444;font-size:14px;font-weight:300;line-height:1.55}
+.gateNote b{font-weight:600;color:#1a1a1a}
+.gateError{margin:0;font-style:normal;font-size:13px;color:var(--bad)}
+.gatePanel .btn.primary.gatePrimary{width:100%;height:44px;margin-top:4px;border:none;border-radius:999px;background:#1b54ff;color:#fff;font-size:15px;font-weight:600;justify-content:center}
+.gatePanel .btn.primary.gatePrimary:hover:not(:disabled){background:#003781}
+.gatePanel .btn.primary.gatePrimary:disabled{opacity:.45}
 .gateQuiet{justify-self:center;font-size:12px}
 .gateProviders{display:grid;gap:8px}
-.gateProvider{width:100%;font-size:14px}
+.gateProvider{width:100%;height:44px;border-radius:999px;font-size:15px;font-weight:600;justify-content:center}
 .gateProvider.disabled{color:var(--ink-mute);background:var(--wash);border-style:dashed;cursor:not-allowed}
-.gateOr{display:flex;align-items:center;gap:12px;margin:0;color:var(--ink-mute);font-size:12px}.gateOr::before,.gateOr::after{content:'';flex:1;height:1px;background:var(--line)}
+.gateOr{display:flex;align-items:center;gap:12px;margin:0;color:#707070;font-size:12px}.gateOr::before,.gateOr::after{content:'';flex:1;height:1px;background:#e6e6e6}
 /* The developer sign-in (ADR 0167): remembered users as one-click rows above the form. */
 .developerPanel{width:min(520px,94vw)}
 .developerUsers{list-style:none;margin:0;padding:0;display:grid;gap:6px}

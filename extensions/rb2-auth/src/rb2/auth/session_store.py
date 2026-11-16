@@ -486,6 +486,51 @@ class AuthSessionStore(SessionStore):
         roles, disabled, _kind = await self.get_account_access(user_id)
         return roles, disabled
 
+    async def record_launcher_person(
+        self, *, user_id: str, tenant_key: str, email: str | None, email_verified: bool
+    ) -> None:
+        """Record an already authenticated launcher's account, retaining its assigned id.
+
+        This is the no-login-hook mode: the launcher owns the account and its id. Never
+        join by address or overwrite an operator's existing account state.
+        """
+
+        def write(txn: WriteView) -> None:
+            if txn.get(USERS, (user_id,)) is not None:
+                return
+            address = normalize_email(email) if email else None
+            held = txn.get(ADDRESSES, (address,)) if address else None
+            if held is not None and held.get("user_id") != user_id:
+                raise IdentityLinkRefused("This address belongs to another application account.")
+            now = now_utc()
+            txn.put(
+                USERS,
+                (user_id,),
+                {
+                    "email": address,
+                    "name": address or user_id,
+                    "provider": "launcher",
+                    "tenant_key": tenant_key,
+                    "created_at": now,
+                    "updated_at": now,
+                    "roles": [],
+                    "disabled": False,
+                },
+            )
+            if address:
+                txn.put(
+                    ADDRESSES,
+                    (address,),
+                    {
+                        "user_id": user_id,
+                        "is_primary": True,
+                        "verified_at": now if email_verified else None,
+                        "superseded_at": None,
+                    },
+                )
+
+        await self.db.awrite(write, AUTH.module_id)
+
     async def get_account_access(self, user_id: str) -> tuple[list[str], bool, str]:
         """``(roles, disabled, kind)`` of one account — what admitting a caller reads; an unknown
         account is a roleless, enabled person, as before kinds existed."""

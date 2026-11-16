@@ -18,6 +18,7 @@ mod local_tools;
 mod process;
 mod server;
 mod sidebar;
+mod theme;
 
 use eframe::egui;
 

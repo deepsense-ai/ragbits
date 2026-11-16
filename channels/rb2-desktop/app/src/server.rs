@@ -41,6 +41,9 @@ pub struct BootConfig {
     pub speak_replies: bool,
     #[serde(default)]
     pub voice: VoiceCapability,
+    /// Who the server takes the app to be — their email — for the settings' account row.
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 fn yes() -> bool {
@@ -216,9 +219,9 @@ impl Server {
             .and_then(|body| body.get("detail").and_then(Value::as_str).map(str::to_string));
         Err(CallError::Refused(match status.as_u16() {
             401 if self.signed_in() => {
-                "Your sign-in has ended — sign in again from the settings (⚙).".to_string()
+                "Your sign-in has ended — sign in again in the settings.".to_string()
             }
-            401 => "This server needs you to sign in — open the settings (⚙).".to_string(),
+            401 => "This server needs you to sign in — open the settings.".to_string(),
             403 => "The server refused this account.".to_string(),
             404 if what == "config" => {
                 "This server has no desktop channel — add it with app.add_channel(desktop(...))."

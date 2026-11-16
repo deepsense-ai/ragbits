@@ -234,15 +234,22 @@ fn register(http: &Client, metadata: &Metadata, redirect_uri: &str) -> Result<St
 }
 
 impl Pending {
-    /// Wait for the browser to come back with the code, then exchange it. Blocks; run it on a worker
-    /// thread. Gives up when `cancelled` is set, or after ten minutes, as the server forgets the
-    /// request then.
+    /// Wait for the browser to come back with the code, exchange it and save the credentials, then
+    /// tell the browser how it went. Blocks; run it on a worker thread. Gives up when `cancelled` is
+    /// set, or after ten minutes, as the server forgets the request then.
+    ///
+    /// The browser's page is answered only once the outcome is known: a page saying "you can go
+    /// back" while the app is still exchanging the code — or failed to — is a sign-in that looks
+    /// finished in one window and hangs in the other.
     pub fn finish(self, http: &Client, cancelled: &AtomicBool) -> Result<Credentials, String> {
         self.listener
             .set_nonblocking(true)
             .map_err(|e| format!("could not listen for the sign-in: {e}"))?;
         let deadline = std::time::Instant::now() + Duration::from_secs(600);
-        let query = loop {
+        // Each connection is read on its own thread: a browser opens speculative connections it may
+        // never send on, and one of those must not hold up the one carrying the code.
+        let (requests, arrived) = std::sync::mpsc::channel::<(TcpStream, String)>();
+        let (stream, query) = loop {
             if cancelled.load(Ordering::SeqCst) {
                 return Err("The sign-in was cancelled.".to_string());
             }
@@ -251,19 +258,44 @@ impl Pending {
             }
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    let _ = stream.set_nonblocking(false);
-                    // A favicon request or a probe is answered and the wait goes on.
-                    if let Some(query) = answer_callback(stream) {
-                        break query;
-                    }
+                    let requests = requests.clone();
+                    std::thread::spawn(move || {
+                        if let Some(read) = read_request(stream) {
+                            let _ = requests.send(read);
+                        }
+                    });
+                    continue;
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(200));
-                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(e) => return Err(format!("the sign-in listener failed: {e}")),
             }
+            if let Ok((stream, target)) = arrived.recv_timeout(Duration::from_millis(100)) {
+                let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+                if path == CALLBACK_PATH {
+                    eprintln!("ragbits-desktop: sign-in: the browser came back");
+                    break (stream, query.to_string());
+                }
+                // A favicon request or a probe is answered and the wait goes on.
+                respond(stream, "404 Not Found", None);
+            }
         };
-        let params: Vec<(String, String)> = url_query(&query);
+        let result = self.complete(http, &query);
+        match &result {
+            Ok(_) => {
+                eprintln!("ragbits-desktop: sign-in: signed in");
+                respond(stream, "200 OK", Some(Ok(())));
+            }
+            Err(e) => {
+                eprintln!("ragbits-desktop: sign-in failed: {e}");
+                respond(stream, "400 Bad Request", Some(Err(e)));
+            }
+        }
+        result
+    }
+
+    /// Check what the browser brought back, exchange the code and save what it bought.
+    fn complete(self, http: &Client, query: &str) -> Result<Credentials, String> {
+        let params: Vec<(String, String)> = url_query(query);
         let get = |key: &str| params.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
         if get("state").as_deref() != Some(self.state.as_str()) {
             return Err("The sign-in came back for another request — start it again.".to_string());
@@ -292,40 +324,94 @@ impl Pending {
                 ("resource", resource(&self.server).as_str()),
             ],
         )?;
-        Ok(Credentials {
+        let credentials = Credentials {
             server: self.server,
             client_id: self.client_id,
             redirect_uri: self.redirect_uri,
             access_token: tokens.access_token,
             expires_at: now() + tokens.expires_in.unwrap_or(3600),
             refresh_token: tokens.refresh_token.ok_or("the server issued no refresh token")?,
-        })
+        };
+        save(&credentials)?;
+        Ok(credentials)
     }
 }
 
-/// Read one request off the loopback listener. A `GET /callback?…` is answered with a page telling
-/// the person to go back to the app and its query is returned; anything else gets a 404.
-fn answer_callback(mut stream: TcpStream) -> Option<String> {
+/// Read one request's line and headers off a loopback connection: its stream and request target.
+/// `None` when nothing complete arrives within ten seconds (a speculative connection left idle).
+fn read_request(stream: TcpStream) -> Option<(TcpStream, String)> {
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut reader = BufReader::new(&stream);
     let mut first = String::new();
-    BufReader::new(&stream).read_line(&mut first).ok()?;
-    let target = first.split_whitespace().nth(1).unwrap_or("");
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != CALLBACK_PATH {
-        let _ = stream
-            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-        return None;
+    reader.read_line(&mut first).ok()?;
+    let target = first.split_whitespace().nth(1)?.to_string();
+    // Drain the headers, so closing the connection after the answer is not a reset the browser
+    // shows instead of the page.
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) if line == "\r\n" || line == "\n" => break,
+            Ok(_) => {}
+        }
     }
-    let page = "<!doctype html><meta charset=utf-8><title>ragbits desktop</title>\
-        <body style=\"font:16px system-ui;margin:3em;color:#333\">\
-        <h2>You can go back to ragbits desktop.</h2><p>This page can be closed.</p>";
+    drop(reader);
+    Some((stream, target))
+}
+
+/// Answer a loopback request: `outcome` is the sign-in's, shown as a page; `None` sends no body.
+fn respond(mut stream: TcpStream, status: &str, outcome: Option<Result<(), &String>>) {
+    let page = match outcome {
+        None => String::new(),
+        Some(outcome) => callback_page(outcome),
+    };
     let _ = write!(
         stream,
-        "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\n\
+        "HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\n\
          content-length: {}\r\nconnection: close\r\n\r\n{page}",
         page.len()
     );
-    Some(query.to_string())
+    let _ = stream.flush();
+}
+
+/// The page the browser shows when the app has finished with the sign-in: a blue check (or an
+/// orange mark) over what happened, on the design system's light ground.
+fn callback_page(outcome: Result<(), &String>) -> String {
+    let (title, body, mark, fill) = match outcome {
+        Ok(()) => (
+            "Signed in to ragbits desktop",
+            "You can close this tab and go back to ragbits desktop.".to_string(),
+            "<path d='M10 21l7 7 15-15'/>",
+            "#1b54ff",
+        ),
+        Err(e) => (
+            "Sign-in did not finish",
+            format!("{} Start the sign-in again from ragbits desktop.", html_escape(e)),
+            "<path d='M21 12v11M21 29.5v.5'/>",
+            "#ff9601",
+        ),
+    };
+    format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">\
+         <title>{title}</title><style>*{{box-sizing:border-box}}\
+         body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;\
+         background:#f7f7f7;color:#1a1a1a;font:16px/1.5 Outfit,\"Segoe UI\",system-ui,sans-serif}}\
+         main{{display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;\
+         max-width:380px}}\
+         .mark{{width:56px;height:56px;border-radius:999px;background:{fill};display:grid;\
+         place-items:center}}\
+         h1{{margin:0;font-size:32px;font-weight:600;letter-spacing:-.02em;line-height:1.2}}\
+         p{{margin:0;font-weight:300;color:#444}}</style>\
+         <main><div class=mark><svg width=28 height=28 viewBox=\"0 0 42 42\" fill=none \
+         stroke=#fff stroke-width=2.5 stroke-linecap=round stroke-linejoin=round>{mark}</svg></div>\
+         <h1>{title}</h1><p>{body}</p></main>"
+    )
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 fn url_query(query: &str) -> Vec<(String, String)> {
@@ -451,11 +537,55 @@ mod tests {
             answer
         });
         let (stream, _) = listener.accept().unwrap();
-        let query = answer_callback(stream).unwrap();
-        assert!(client.join().unwrap().starts_with("HTTP/1.1 200"));
-        let params = url_query(&query);
+        let (stream, target) = read_request(stream).unwrap();
+        respond(stream, "200 OK", Some(Ok(())));
+        let answer = client.join().unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"));
+        assert!(answer.contains("Signed in to ragbits desktop"));
+        let params = url_query(target.split_once('?').unwrap().1);
         assert!(params.contains(&("code".to_string(), "c+1".to_string())));
         assert!(params.contains(&("state".to_string(), "s".to_string())));
+    }
+
+    #[test]
+    fn an_idle_connection_does_not_hold_up_the_callback() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let metadata = Metadata {
+            issuer: "http://127.0.0.1:1".into(),
+            authorization_endpoint: "http://127.0.0.1:1/authorize".into(),
+            token_endpoint: "http://127.0.0.1:1/token".into(),
+            registration_endpoint: "http://127.0.0.1:1/register".into(),
+        };
+        let pending = Pending {
+            authorize_url: String::new(),
+            listener,
+            server: "http://127.0.0.1:1".into(),
+            metadata,
+            client_id: "c".into(),
+            redirect_uri: format!("http://127.0.0.1:{port}/callback"),
+            verifier: verifier(),
+            state: "s".into(),
+        };
+        // A preconnect that never speaks, then the real callback — declined, so no token call.
+        let _idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let browser = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .write_all(b"GET /callback?error=access_denied&state=s HTTP/1.1\r\nhost: x\r\n\r\n")
+                .unwrap();
+            let mut answer = String::new();
+            std::io::Read::read_to_string(&mut stream, &mut answer).unwrap();
+            answer
+        });
+        let started = std::time::Instant::now();
+        let http = Client::new();
+        let result = pending.finish(&http, &AtomicBool::new(false));
+        assert_eq!(result.unwrap_err(), "You declined the sign-in.");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        let answer = browser.join().unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+        assert!(answer.contains("Sign-in did not finish"));
     }
 
     #[test]

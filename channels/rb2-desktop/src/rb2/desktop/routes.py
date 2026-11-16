@@ -46,8 +46,10 @@ def build_router(channel: DesktopChannel, runtime: AgentRuntime) -> APIRouter:
     @router.get("/api/desktop/config")
     async def desktop_config(principal: Principal = Depends(get_principal)) -> dict:
         """What the desktop app boots on. Behind the identity seam like everything the app calls, so
-        a misconfigured token shows at start rather than at the first message."""
-        return await channel.boot_config(runtime)
+        a misconfigured token shows at start rather than at the first message. ``account`` names the
+        caller (their email, when the account has one) for the app's settings, and only here: the
+        installer bundles :meth:`DesktopChannel.boot_config`, which stays free of personal data."""
+        return {**await channel.boot_config(runtime), "account": principal.email}
 
     @router.post("/api/desktop/agui")
     async def desktop_agui(request: Request, principal: Principal = Depends(get_principal)) -> StreamingResponse:

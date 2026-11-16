@@ -85,9 +85,12 @@ or WebKit packages are required. The Linux app renders with wgpu (Vulkan or EGL)
 GLX startup path that can abort with `GLXBadWindow` under XWayland; select a backend with
 `WGPU_BACKEND=vulkan` or `WGPU_BACKEND=gl`, and set `RUST_LOG=debug` for graphics and window
 diagnostics. First start opens setup with the server address already filled
-from the download. **Sign in…** opens the default browser for Google or whichever identity provider
-the server offers. The loopback callback returns credentials to the app. **Save and start** saves
-the choices; the pet remains in the corner. Settings can be reopened from ⚙ or `--setup`.
+from the download. On a fresh installation, if that server requires sign-in and offers OAuth,
+the app opens the default browser automatically. An existing browser session can be reused;
+the browser still asks permission to connect this desktop. The download carries no credentials.
+The automatic attempt runs once; after cancellation or failure, use **Sign in…** to retry.
+Reopening setup, supplying a token, or changing the downloaded server keeps sign-in manual. The loopback callback returns credentials to the app. **Save and start** saves
+the choices; the pet remains in the corner. Settings can be reopened from the gear on the pad or `--setup`.
 
 The Linux web download is a single `.run` installer: run `sh ragbits-desktop-linux.run`. It carries
 the app and settings and installs for the current user. The portable ZIP remains available at

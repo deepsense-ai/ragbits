@@ -52,6 +52,8 @@ pub struct Settings {
     /// Open the setup screen first: there is no settings file and nothing named a server, or the
     /// person asked (`--setup`).
     pub setup: bool,
+    /// First-run sign-in is limited to the server supplied by this download.
+    pub first_sign_in_server: Option<String>,
 }
 
 /// What the setup screen chose, saved over `config.toml`.
@@ -180,6 +182,7 @@ impl Settings {
             },
         };
 
+        let seed_server = seed.as_ref().and(file.server.clone());
         let server_named = file.server.is_some()
             || env("RAGBITS_DESKTOP_SERVER").is_some()
             || flags.iter().any(|(name, _)| name == "--server");
@@ -194,6 +197,7 @@ impl Settings {
             speak_replies: file.speak_replies,
             path,
             setup: false,
+            first_sign_in_server: None,
         };
         // A download names its server, and the person still signs in and picks a hotkey first.
         settings.setup = !file_exists && (seed.is_some() || !server_named);
@@ -244,6 +248,10 @@ impl Settings {
             return Err("transcriber must be server or voxtype".into());
         }
         settings.server = checked_server(&settings.server, settings.token.as_deref())?;
+        settings.first_sign_in_server =
+            seed_server.and_then(|server| checked_server(&server, None).ok()).filter(|server| {
+                settings.setup && settings.token.is_none() && *server == settings.server
+            });
         if let Some(hotkey) = &settings.hotkey {
             crate::hotkey::parse(hotkey)?;
         }
@@ -374,6 +382,7 @@ mod tests {
         assert!(named.setup, "--setup opens it");
         let Ok(Loaded::Run(configured)) = with_empty_file(&[]) else { panic!("settings") };
         assert!(!configured.setup, "a settings file means set up already");
+        assert!(configured.first_sign_in_server.is_none());
     }
 
     #[test]
@@ -425,13 +434,27 @@ mod tests {
         // seed is rightly ignored, so there is nothing more to check here.
         if !config_dir().is_some_and(|d| d.join("config.toml").exists()) {
             let Ok(Loaded::Run(settings)) =
-                Settings::load_from(Vec::<String>::new(), |_| None, Some(seed))
+                Settings::load_from(Vec::<String>::new(), |_| None, Some(seed.clone()))
             else {
                 panic!("settings")
             };
             assert_eq!(settings.server, "https://desk.example");
             assert_eq!(settings.hotkey.as_deref(), Some("Alt+K"));
             assert!(settings.setup, "the person still signs in");
+            assert_eq!(settings.first_sign_in_server.as_deref(), Some("https://desk.example"));
+            for (key, value) in [
+                ("RAGBITS_DESKTOP_SERVER", "https://other.example"),
+                ("RAGBITS_DESKTOP_TOKEN", "explicit-token"),
+            ] {
+                let Ok(Loaded::Run(overridden)) = Settings::load_from(
+                    Vec::<String>::new(),
+                    |name| (name == key).then(|| value.to_string()),
+                    Some(seed.clone()),
+                ) else {
+                    panic!("settings")
+                };
+                assert!(overridden.first_sign_in_server.is_none());
+            }
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
