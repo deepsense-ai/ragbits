@@ -171,6 +171,8 @@ def build_router(channel: DesktopChannel, runtime: AgentRuntime) -> APIRouter:
         url = f"{base_url().rstrip('/')}/api/desktop/download/{platform}"
         return PlainTextResponse(install_script(platform, url), headers={"Cache-Control": "no-store"})
 
+    # Registered after the ``.sh`` route so ``linux.sh`` resolves to the script, not here. The web
+    # account row links here whenever ``features.desktop.installers`` lists the platform (ADR 0281).
     @router.get("/api/desktop/install/{platform}")
     async def desktop_installer(platform: str) -> FileResponse:
         if platform != "linux" or platform not in channel.downloads:
