@@ -33,8 +33,9 @@ from typing import TypeVar
 
 from rb2.db import Database
 
-from rb2.config import event_log_redaction_enabled, screening_failure_policy
-from rb2.core.redaction import SCREENING_CHECKS, SCREENING_FAILURES, redact_value
+from rb2.config import event_log_redaction_enabled
+from rb2.core.redaction import redact_value
+from rb2.core.screening_metrics import SCREENING_CHECKS, SCREENING_FAILURES
 from rb2.history.blobs import extract_blob_refs, record_blob_refs
 from rb2.history.local_first import reader_for, supplemented_get, supplemented_prefix
 from rb2.history.pricing import ModelPrice, call_row_cost_usd, price_call, price_calls
@@ -92,15 +93,14 @@ def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
     caller that skipped this step, at the cost of scanning inside its own transaction.
 
     Delta contents are scanned as logical messages before per-event scanning, so a credential
-    split across stream fragments is detected. Detector failure retains only a safe error in
-    strict mode. Explicit fail_open permits unchecked history. Neither mode guarantees detection
-    of secrets outside the detector's finite pattern set.
+    split across stream fragments is detected. Fail-open and loud: content the detector cannot
+    handle is persisted as it came, never dropped, and the failure is logged and counted. No
+    detection is promised for secrets outside the detector's finite pattern set.
     """
     if not events or not event_log_redaction_enabled():
         return events
 
-    mode = screening_failure_policy()
-    SCREENING_CHECKS.inc(policy=mode, boundary="history")
+    SCREENING_CHECKS.inc(boundary="history")
     events = [dict(event) for event in events]
     groups: dict[tuple, list[int]] = {}
     for index, event in enumerate(events):
@@ -114,9 +114,9 @@ def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
         try:
             scrubbed, _ = redact_value(content)
         except Exception:
-            SCREENING_FAILURES.inc(policy=mode, boundary="history")
-            logger.error("Event-log redaction failed; policy=%s", mode)
-            scrubbed = content if mode == "fail_open" else "[Content unavailable: credential screening failed]"
+            SCREENING_FAILURES.inc(boundary="history")
+            logger.error("Event-log redaction failed for conversation %s — persisting it unredacted", conversation_id)
+            scrubbed = content
         if scrubbed != content:
             events[indices[0]]["delta"] = scrubbed
             for index in indices[1:]:
@@ -126,17 +126,9 @@ def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
         try:
             scrubbed, _ = redact_value(event)
         except Exception:
-            SCREENING_FAILURES.inc(policy=mode, boundary="history")
-            logger.error("Event-log redaction failed; policy=%s", mode)
-            scrubbed = (
-                event
-                if mode == "fail_open"
-                else {
-                    "type": "CUSTOM",
-                    "name": "ragbits.screening_error",
-                    "value": {"message": "Content unavailable: credential screening failed"},
-                }
-            )
+            SCREENING_FAILURES.inc(boundary="history")
+            logger.error("Event-log redaction failed for conversation %s — persisting it unredacted", conversation_id)
+            scrubbed = event
         redacted.append(scrubbed)
     return redacted
 

@@ -389,9 +389,6 @@ def build_fastapi_app(
         for _router in _ext.routers:
             app.include_router(_router, dependencies=_gate)
     # The console's switch for them, launcher-only; served on every server, empty without flags.
-    from rb2.config import screening_failure_policy
-
-    logger.info("Credential screening policy=%s", screening_failure_policy())
     from .client_config import client_config_router
 
     app.include_router(client_config_router(runtime))

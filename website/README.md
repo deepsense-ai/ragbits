@@ -49,7 +49,7 @@ own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html
 | `operate-access.html` | Console roles, the remote CLI, service accounts, lock-out |
 | `sign-in.html` | Password, Microsoft 365, generic OIDC, identity linking |
 | `retention.html` | What is kept, deleting, erasing and the retention purge |
-| `credential-screening.html` | Screening tool results and the event log, and the failure policy |
+| `credential-screening.html` | Screening tool results and the event log, and what happens when the detector fails |
 | `operate-health.html` | Probe and metrics routes |
 | `cli.html` | Every `ragbits` command and the Python entry points |
 | `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md) |

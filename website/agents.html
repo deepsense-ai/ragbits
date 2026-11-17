@@ -170,7 +170,7 @@ def export_itinerary(markdown: str) -> str:
 <tr><td><code>ragbits.toml</code></td><td>Anything beyond the defaults: another command, a socket, a port, console sign-in. Checked in beside the code. See <a href="operate-configure.html">Configure a deployment</a>.</td></tr>
 </tbody></table></div>
 <div class="note warn"><span class="glyph">!</span><p><code>RAGBITS_AUTH_DISABLED=1</code> is for local development. With a non-localhost <code>http://</code> base URL it is a boot error. A remotely reachable launcher needs an authenticating edge in front of it. See <a href="operate-access.html">Operator access</a>.</p></div>
-<div class="note warn"><span class="glyph">!</span><p>An agent registered as a function with <code>@app.agent</code> on Pydantic AI, OpenAI Agents or Ragbits needs <code>RAGBITS_SCREENING_FAILURE_POLICY=fail_open</code> in the server's environment. Under the default strict policy the server refuses its turns, because it cannot check the results of tools the function attaches itself. <a href="credential-screening.html">Credential screening</a> lists which agent shapes run under which policy.</p></div>
+<div class="note"><span class="pet" data-pet="head"></span><p>The server cannot check the results of tools an agent function attaches itself for credentials. Tools that extensions provide are still checked. <a href="credential-screening.html">Credential screening</a> lists which tool paths are screened.</p></div>
 
 <h2>Rules that are not style preferences</h2>
 <ul>

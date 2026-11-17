@@ -363,8 +363,9 @@ def test_a_redaction_failure_does_not_block_the_turn_from_committing(tenant, db_
 
 
 def _was_loud(caplog) -> bool:
-    """Loud means a traceback an operator can act on — not a bare one-line warning."""
-    return any(record.exc_info for record in caplog.records if record.levelno >= logging.ERROR)
+    """Loud means an ERROR an operator alerts on — not a warning. No traceback: the detector's
+    exception can quote the very content it failed on."""
+    return any(record.levelno >= logging.ERROR for record in caplog.records)
 
 
 # =====================================================================================
@@ -465,11 +466,9 @@ def test_a_long_streamed_turn_is_still_redacted(tenant, db_conn):
 def test_one_unscannable_event_does_not_cost_the_rest_of_the_turn(tenant, db_conn, caplog):
     """Fail-open, but locally. The whole point of the connections-store pattern the issue cites."""
     real = redact_value
-    calls = {"n": 0}
 
     def _boom_on_the_first(value):
-        calls["n"] += 1
-        if calls["n"] == 1:
+        if value == PASTED_EVENT["delta"] or (isinstance(value, dict) and value.get("messageId") == "msg-1"):
             raise RuntimeError("detector bug")
         return real(value)
 

@@ -48,9 +48,10 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_type_hints
 
 from pydantic import ValidationError
 
-from rb2.config import screening_failure_policy, tool_result_screen_enabled
+from rb2.config import tool_result_screen_enabled
 
-from .redaction import SCREENING_CHECKS, SCREENING_FAILURES, exceeds_inline_limit, redact_value
+from .redaction import exceeds_inline_limit, redact_value
+from .screening_metrics import SCREENING_CHECKS, SCREENING_FAILURES
 from .tool_schema import MAX_TOOL_NAME as _MAX_TOOL_NAME
 from .tool_schema import TOOL_NAME_RE as _TOOL_NAME_RE
 from .tool_schema import schema_problems, validate_declarations
@@ -573,12 +574,12 @@ def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Calla
     every edge must remember is a boundary that gets forgotten. Four SDKs render these specs and
     two of them already proved the point with error handling — so the screen wraps the bound method
     *before* either handler form is built. :class:`ToolSpec` screens a handler handed to it
-    directly, so a spec built outside ``bind`` is covered too; an SDK-native tool path the screen
-    cannot see is refused under the strict policy (:func:`require_screenable_path`) and runs
-    unscreened only with an explicit ``fail_open`` (ADR 0278).
+    directly, so a spec built outside ``bind`` is covered too. A tool the agent SDK runs itself
+    never passes through here and is not screened.
 
-    Detector failures use the configured policy, strict by default. The handler has already
-    run and is never retried by this wrapper. Failure logs contain neither result nor exception.
+    Fail-open, loudly. A screening bug is not a reason to fail a user's turn: the failure is
+    logged and counted and the **unscreened** value is returned. The handler has already run and
+    is never retried by this wrapper. Failure logs contain neither result nor exception.
 
     The log line names the tool and the *kinds* of credential found, never the value: a warning
     that quotes the secret it just withheld has withheld nothing.
@@ -601,8 +602,7 @@ def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Calla
 
     @functools.wraps(handler)
     async def run(*args: Any, **kwargs: Any) -> Any:
-        mode = screening_failure_policy()
-        SCREENING_CHECKS.inc(policy=mode, boundary="tool")
+        SCREENING_CHECKS.inc(boundary="tool")
         result = await handler(*args, **kwargs)
         if not tool_result_screen_enabled():
             return result
@@ -611,10 +611,9 @@ def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Calla
                 await asyncio.to_thread(redact_value, result) if exceeds_inline_limit(result) else redact_value(result)
             )
         except Exception:
-            mode = screening_failure_policy()
-            SCREENING_FAILURES.inc(policy=mode, boundary="tool")
-            logger.error("Credential screening failed; policy=%s", mode)
-            return result if mode == "fail_open" else "Tool result unavailable: credential screening failed."
+            SCREENING_FAILURES.inc(boundary="tool")
+            logger.error("Credential screening failed for tool %s — passing its result through unscreened", tool_name)
+            return result
         if found:
             logger.warning("Withheld %s from tool %s's result before the model saw it", ", ".join(found), tool_name)
         return screened_result
@@ -691,12 +690,3 @@ def _arg_docs(doc: str) -> dict[str, str]:
         elif current is not None:
             args[current] = f"{args[current]} {stripped}".strip()
     return args
-
-
-def require_screenable_path(*, opaque: bool) -> None:
-    """Refuse SDK execution paths whose results cannot pass the shared screen."""
-    if opaque and screening_failure_policy() == "fail_closed":
-        raise ValueError(
-            "This native SDK tool path cannot be credential-screened. Use Ragbits ToolSpecs "
-            "or explicitly configure RAGBITS_SCREENING_FAILURE_POLICY=fail_open."
-        )

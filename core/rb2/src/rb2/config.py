@@ -357,25 +357,15 @@ def _enabled(name: str) -> bool:
     return True
 
 
-def screening_failure_policy() -> str:
-    """Strict by default. fail_open explicitly permits unchecked content on detector failure."""
-    mode = os.environ.get("RAGBITS_SCREENING_FAILURE_POLICY", "fail_closed").strip().lower()
-    if mode not in {"fail_closed", "fail_open"}:
-        raise ValueError("RAGBITS_SCREENING_FAILURE_POLICY must be fail_closed or fail_open")
-    if mode == "fail_closed" and any(
-        not _enabled(name) for name in ("RAGBITS_TOOL_RESULT_SCREEN", "RAGBITS_EVENT_LOG_REDACTION")
-    ):
-        raise ValueError("disabled screening requires RAGBITS_SCREENING_FAILURE_POLICY=fail_open")
-    return mode
-
-
 def tool_result_screen_enabled() -> bool:
-    screening_failure_policy()
+    """Whether a tool result is screened for credentials before it reaches the model
+    (``RAGBITS_TOOL_RESULT_SCREEN=off`` to disable). See :mod:`rb2.core.redaction`."""
     return _enabled("RAGBITS_TOOL_RESULT_SCREEN")
 
 
 def event_log_redaction_enabled() -> bool:
-    screening_failure_policy()
+    """Whether credentials are redacted out of the persisted AG-UI event log
+    (``RAGBITS_EVENT_LOG_REDACTION=off`` to disable). Never touches agent memory — ADR 0057."""
     return _enabled("RAGBITS_EVENT_LOG_REDACTION")
 
 

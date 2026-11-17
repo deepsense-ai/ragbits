@@ -209,7 +209,6 @@ def build_context(placement: Placement | None = None) -&gt; str:
 <li>Fill <code>llm_calls</code>, <code>usage</code>, <code>provider</code> and <code>model</code>, and yield <code>usage_event(...)</code> so the chat can show per-model usage.</li>
 <li>Install an <code>ArtifactSink</code> for the turn and yield <code>drain_artifacts(ctx)</code> before <code>RUN_FINISHED</code>, so <code>rb2.emit_artifact</code> works in tools.</li>
 <li>Report a failure by raising. The runtime turns the exception into a <code>RUN_ERROR</code> event and records the turn as failed. Raise <code>ContextWindowExceededError</code>, with a message written for the person, when the conversation no longer fits the model; see <a href="context-limits.html">Context limits and compaction</a>.</li>
-<li>Call <code>require_screenable_path(opaque=True)</code> before running tools the SDK executes itself, whose results cannot pass <a href="credential-screening.html">credential screening</a>. It refuses the turn when the deployment's screening policy is fail-closed.</li>
 <li>Clean up on cancellation.</li>
 </ol>
 
@@ -221,7 +220,7 @@ def build_context(placement: Placement | None = None) -&gt; str:
 <tr><td>The turn</td><td><code>TurnContext</code>, <code>AgentRegistration</code>, <code>AgentFunction</code>, <code>user_context_from</code>, <code>settings_for</code></td></tr>
 <tr><td>Reading the run input</td><td><code>last_user_message</code>, <code>newest_user_messages</code>, <code>attachment_parts</code>, <code>replayed_attachment_parts</code>, <code>reject_attachments</code>, <code>resume_approved</code></td></tr>
 <tr><td>Memory</td><td><code>MemoryPolicy</code>, <code>MemoryOutcome</code>, <code>AppCut</code>, <code>AdapterCut</code>, <code>Rewritten</code>, <code>SelfManaged</code>, <code>NoMemory</code>, <code>NoMemoryReason</code>, <code>MemoryStamp</code>, <code>journal_delta</code>, <code>sdk_version</code></td></tr>
-<tr><td>The capability</td><td><code>Capability</code>, <code>Placement</code>, <code>current_capabilities</code>, <code>ToolSpec</code>, <code>ToolDeclaration</code>, <code>declare_tool</code>, <code>UNSPECIFIED</code>, <code>tool_call_scope</code>, <code>require_screenable_path</code>, <code>screening_failure_policy</code></td></tr>
+<tr><td>The capability</td><td><code>Capability</code>, <code>Placement</code>, <code>current_capabilities</code>, <code>ToolSpec</code>, <code>ToolDeclaration</code>, <code>declare_tool</code>, <code>UNSPECIFIED</code>, <code>tool_call_scope</code></td></tr>
 <tr><td>Events</td><td><code>new_id</code>, <code>flatten_tool_result</code>, <code>usage_event</code>, <code>usage_by_model_from_calls</code>, <code>context_usage_event</code>, <code>compaction_started_event</code>, <code>compaction_event</code>, <code>SubagentProgress</code></td></tr>
 <tr><td>Usage</td><td><code>record_llm_calls</code>, to bill the turn for a model call the run's own result does not report</td></tr>
 <tr><td>Files</td><td><code>ArtifactSink</code>, <code>set_artifact_sink</code>, <code>reset_artifact_sink</code>, <code>drain_artifacts</code>, <code>emit_artifact</code>, <code>BlobStore</code>, <code>is_blob_ref</code>, <code>parse_data_uri</code>, <code>to_data_uri</code></td></tr>

@@ -409,14 +409,14 @@ class HostMetrics:
 
     def snapshot(self) -> dict:
         """This host's whole registry, plus what it is — a baseline worth keeping (T29)."""
-        from rb2.core.redaction import SCREENING_METRICS
+        from rb2.core.screening_metrics import SCREENING_METRICS
 
         result = {"mode": self.mode, "backend": self.backend, **self.registry.snapshot()}
         result["metrics"].update(SCREENING_METRICS.snapshot()["metrics"])
         return result
 
     def render_prometheus(self) -> str:
-        from rb2.core.redaction import SCREENING_METRICS
+        from rb2.core.screening_metrics import SCREENING_METRICS
 
         return self.registry.render_prometheus() + SCREENING_METRICS.render_prometheus()
 

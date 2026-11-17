@@ -31,7 +31,6 @@ from rb2.adapter import (
     attachment_parts,
     drain_artifacts,
     last_user_message,
-    require_screenable_path,
     reset_artifact_sink,
     set_artifact_sink,
     usage_by_model_from_calls,
@@ -140,10 +139,6 @@ class ClaudeAgentAdapter:
         return self._stream(ctx)
 
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
-        require_screenable_path(opaque=bool(self.allowed_tools))
-        from rb2.adapter import screening_failure_policy
-
-        strict = screening_failure_policy() == "fail_closed"
         run_input = ctx.run_input
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 
@@ -176,9 +171,6 @@ class ClaudeAgentAdapter:
         # an in-process MCP server, so (unlike Pydantic/OpenAI, whose agent carries its own tools)
         # wrap them here, per turn. No tools => no server, and the turn runs exactly as before.
         server, allowed = build_tools(ctx.capabilities, self.tools)
-        if strict:
-            options_kwargs["tools"] = []
-            options_kwargs["allowed_tools"] = allowed
         if server is not None:
             # Same constant the allow-list names are built from — see connected_tools.SERVER_NAME.
             options_kwargs["mcp_servers"] = {SERVER_NAME: server}

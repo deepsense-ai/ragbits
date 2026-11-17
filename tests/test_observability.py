@@ -124,7 +124,7 @@ class TestBoundedLabels:
             obs.ADMISSION_OUTCOMES,
             obs.POOLS,
             obs.CLAIM_OUTCOMES,
-            ("fail_closed", "fail_open", "tool", "history"),
+            ("tool", "history"),
             ("read", "write", "commit", "abort", "closed", "error", "total", "idle", "size"),
             ("transaction", "claim", "placed", "capacity", "not_ready", "unavailable", "refused"),
         ):

@@ -54,7 +54,6 @@ from rb2.adapter import (
     drain_artifacts,
     journal_delta,
     last_user_message,
-    require_screenable_path,
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
@@ -205,11 +204,6 @@ class OpenAIAgentAdapter:
 
         mapper = OpenAIAguiMapper()
         agent = self.agent if self.agent is not None else _build_agent(self.model)
-        require_screenable_path(
-            opaque=bool(
-                getattr(agent, "tools", True) or getattr(agent, "mcp_servers", ()) or getattr(agent, "handoffs", ())
-            )
-        )
         token = set_artifact_sink(ArtifactSink())
         compacted = False
         streamed_content = False
@@ -297,7 +291,6 @@ class OpenAIFunctionAdapter:
         return self._stream(ctx)
 
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
-        require_screenable_path(opaque=True)
         run_input = ctx.run_input
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 

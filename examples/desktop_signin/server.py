@@ -24,11 +24,6 @@ from rb2.desktop import desktop
 
 load_env()
 
-# A function-shaped agent is a path ragbits cannot credential-screen, and is refused by default. This
-# agent has no tools, so there is nothing to screen; say so explicitly (a real deployment with tools
-# uses Ragbits ToolSpecs instead).
-os.environ.setdefault("RAGBITS_SCREENING_FAILURE_POLICY", "fail_open")
-
 # `test` answers offline, so the example runs without a model key.
 MODEL = os.environ.get("PYDANTIC_AI_MODEL") or ("openai:gpt-4o-mini" if os.environ.get("OPENAI_API_KEY") else "test")
 

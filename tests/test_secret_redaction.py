@@ -302,7 +302,6 @@ class _Screenable:
 
 
 def test_the_screen_fails_open_loudly(monkeypatch, caplog):
-    monkeypatch.setenv("RAGBITS_SCREENING_FAILURE_POLICY", "fail_open")
     """A detector bug must cost a log line, never a user's turn."""
 
     def _boom(_value):
@@ -316,7 +315,6 @@ def test_the_screen_fails_open_loudly(monkeypatch, caplog):
 
 
 def test_the_screen_can_be_turned_off(monkeypatch):
-    monkeypatch.setenv("RAGBITS_SCREENING_FAILURE_POLICY", "fail_open")
     monkeypatch.setenv("RAGBITS_TOOL_RESULT_SCREEN", "off")
     assert "super-secret-value-here" in asyncio.run(_spec().handler())
 
@@ -373,7 +371,6 @@ def test_agent_memory_is_never_redacted(db_conn, tenant):
 
 
 def test_event_log_redaction_fails_open_loudly(db_conn, tenant, monkeypatch, caplog):
-    monkeypatch.setenv("RAGBITS_SCREENING_FAILURE_POLICY", "fail_open")
 
     def _boom(_value):
         raise RuntimeError("detector bug")
@@ -389,7 +386,6 @@ def test_event_log_redaction_fails_open_loudly(db_conn, tenant, monkeypatch, cap
 
 
 def test_event_log_redaction_can_be_turned_off(db_conn, tenant, monkeypatch):
-    monkeypatch.setenv("RAGBITS_SCREENING_FAILURE_POLICY", "fail_open")
     monkeypatch.setenv("RAGBITS_EVENT_LOG_REDACTION", "off")
     store = AguiStore(db_conn, sdk="pydantic_ai")
     with store.turn(tenant, "c-off"):
@@ -403,7 +399,6 @@ def test_event_log_redaction_can_be_turned_off(db_conn, tenant, monkeypatch):
 
 @pytest.mark.parametrize("value", ["off", "OFF", "0", "false", "No", " off "])
 def test_every_off_spelling_disables_a_screen(monkeypatch, value):
-    monkeypatch.setenv("RAGBITS_SCREENING_FAILURE_POLICY", "fail_open")
     monkeypatch.setenv("RAGBITS_TOOL_RESULT_SCREEN", value)
     assert tool_result_screen_enabled() is False
 
@@ -849,7 +844,7 @@ def test_multibyte_text_survives_redaction_intact():
     assert scrubbed.endswith(" 日本語")
 
 
-def test_strict_failure_withholds_result_and_never_retries(monkeypatch, caplog):
+def test_a_screening_failure_passes_the_result_through_and_never_retries(monkeypatch, caplog):
     from rb2.core.tools import screened
 
     calls = []
@@ -862,52 +857,31 @@ def test_strict_failure_withholds_result_and_never_retries(monkeypatch, caplog):
         raise RuntimeError("sensitive-result")
 
     monkeypatch.setattr("rb2.core.tools.redact_value", broken)
-    result = asyncio.run(screened(handler, tool_name="probe")())
-    assert "unavailable" in result and calls == [1]
+    with caplog.at_level(logging.ERROR):
+        result = asyncio.run(screened(handler, tool_name="probe")())
+    assert result == "sensitive-result" and calls == [1]
+    assert "Credential screening failed" in caplog.text
     assert "sensitive-result" not in caplog.text
 
 
-def test_strict_history_failure_and_fragmented_secret(monkeypatch):
+def test_a_secret_fragmented_across_deltas_is_redacted():
     from rb2.core.store import redacted_events
 
     secret = "ghp_" + "a" * 36
     events = [{"type": "TEXT_MESSAGE_CONTENT", "messageId": "m", "delta": part} for part in (secret[:8], secret[8:])]
     assert secret not in json.dumps(redacted_events(events, "c"))
 
-    def broken(value):
-        raise RuntimeError(secret)
 
-    monkeypatch.setattr("rb2.core.store.redact_value", broken)
-    assert secret not in json.dumps(redacted_events(events, "c"))
-
-
-def test_strict_mode_rejects_disabled_scanning(monkeypatch):
-    monkeypatch.setenv("RAGBITS_TOOL_RESULT_SCREEN", "off")
-    with pytest.raises(ValueError, match="fail_open"):
-        tool_result_screen_enabled()
-
-
-def test_manually_constructed_raw_handler_uses_shared_screen(monkeypatch):
+def test_manually_constructed_raw_handler_uses_shared_screen():
     from rb2.core.tools import ToolSpec
 
+    secret = "ghp_" + "a" * 36
+
     async def raw():
-        return "sensitive"
+        return f"token {secret}"
 
-    def broken(value):
-        raise RuntimeError("sensitive")
-
-    monkeypatch.setattr("rb2.core.tools.redact_value", broken)
     spec = ToolSpec(
         name="manual", method_name="manual", description="test", parameters={}, handler=raw, raw_handler=raw
     )
-    assert "unavailable" in asyncio.run(spec.raw_handler())
-
-
-def test_opaque_sdk_paths_require_explicit_fail_open(monkeypatch):
-    from rb2.adapter import require_screenable_path
-
-    with pytest.raises(ValueError, match="native SDK"):
-        require_screenable_path(opaque=True)
-    require_screenable_path(opaque=False)
-    monkeypatch.setenv("RAGBITS_SCREENING_FAILURE_POLICY", "fail_open")
-    require_screenable_path(opaque=True)
+    assert secret not in asyncio.run(spec.raw_handler())
+    assert secret not in asyncio.run(spec.handler())

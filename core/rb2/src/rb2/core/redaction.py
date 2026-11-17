@@ -38,20 +38,6 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .metrics import MetricsRegistry
-
-SCREENING_METRICS = MetricsRegistry()
-SCREENING_CHECKS = SCREENING_METRICS.counter(
-    "ragbits_screening_checks_total",
-    "Credential screening by policy and boundary",
-    labels={"policy": ("fail_closed", "fail_open"), "boundary": ("tool", "history")},
-)
-SCREENING_FAILURES = SCREENING_METRICS.counter(
-    "ragbits_screening_failures_total",
-    "Credential detector failures",
-    labels={"policy": ("fail_closed", "fail_open"), "boundary": ("tool", "history")},
-)
-
 logger = logging.getLogger(__name__)
 
 #: What replaces a match. The pattern's name rides along on purpose: the model has to know a value

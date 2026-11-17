@@ -50,7 +50,6 @@ from rb2.adapter import (
     drain_artifacts,
     last_user_message,
     newest_user_messages,
-    require_screenable_path,
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
@@ -261,15 +260,6 @@ class PydanticAgentAdapter:
         return self._stream(ctx)
 
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
-        require_screenable_path(
-            opaque=bool(
-                getattr(getattr(self.agent, "_function_toolset", None), "tools", True)
-                or getattr(self.agent, "_user_toolsets", ())
-                or getattr(self.agent, "_cap_toolsets", ())
-                or getattr(self.agent, "_dynamic_toolsets", ())
-                or getattr(self.agent, "_cap_native_tools", ())
-            )
-        )
         history = list(ModelMessagesTypeAdapter.validate_json(ctx.memory)) if ctx.memory else []
 
         run_input = ctx.run_input
@@ -406,7 +396,6 @@ class PydanticFunctionAdapter:
         return self._stream(ctx)
 
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
-        require_screenable_path(opaque=True)
         history = list(ModelMessagesTypeAdapter.validate_json(ctx.memory)) if ctx.memory else []
         run_input = ctx.run_input
         user = last_user_message(run_input)

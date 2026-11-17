@@ -53,9 +53,7 @@ cd helpdesk</code></pre>
     model: Annotated[str, rb2.Env("PYDANTIC_AI_MODEL")] = "openai:gpt-4o-mini"
     """The model Pydantic AI runs on."""</code></pre>
 <pre data-lang="bash" data-file=".env"><code>OPENAI_API_KEY=sk-...
-RAGBITS_AUTH_DISABLED=1   # local development only
-RAGBITS_SCREENING_FAILURE_POLICY=fail_open</code></pre>
-<div class="note warn"><span class="glyph">!</span><p>The last line is needed for an agent registered with <code>@app.agent</code>. Your function runs the SDK itself, so the server cannot check every tool result for credentials, and under the default strict policy it refuses each turn of such an agent. <code>fail_open</code> lets it run. Tools that extensions provide are still checked. <a href="credential-screening.html">Credential screening</a> explains the trade.</p></div>
+RAGBITS_AUTH_DISABLED=1   # local development only</code></pre>
 <div class="note"><span class="pet" data-pet="head"></span><p>No key yet? Set <code>PYDANTIC_AI_MODEL=test</code>. Pydantic AI's offline test model answers every turn without a network call, which is enough to see the whole loop work.</p></div>
 </li>
 
