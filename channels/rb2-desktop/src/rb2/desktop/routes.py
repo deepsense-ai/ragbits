@@ -171,6 +171,13 @@ def build_router(channel: DesktopChannel, runtime: AgentRuntime) -> APIRouter:
         url = f"{base_url().rstrip('/')}/api/desktop/download/{platform}"
         return PlainTextResponse(install_script(platform, url), headers={"Cache-Control": "no-store"})
 
+    @router.get("/api/desktop/install/{platform}")
+    async def desktop_installer(platform: str) -> FileResponse:
+        if platform != "linux" or platform not in channel.downloads:
+            raise HTTPException(status_code=404, detail="no desktop installer for this platform")
+        path = await downloads.installer_for(platform, base_url().rstrip("/"))
+        return FileResponse(path, media_type="application/octet-stream", filename=f"ragbits-desktop-{platform}.run")
+
     @router.get("/api/desktop/download/{platform}")
     async def desktop_download(platform: str) -> FileResponse:
         """The app for ``platform``, zipped with settings that name this server. Public: the zip

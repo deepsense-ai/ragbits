@@ -12,7 +12,8 @@ record carrying it.
 id, writes its files under that id *first*, and only then replaces the row in one transaction
 pointing at it. A turn that read the row sees one revision's files or the other's, never a mix;
 the previous revision is retired after the row moves. Execution pins protect it until the last
-reader finishes; collection retries failed deletion (ADR 0278).
+reader finishes; collection retries failed deletion (ADR 0278). A turn pins a revision on its
+first read of that skill's files, not when it selects the skills (ADR 0284).
 
 There is deliberately no ``on_erase``: a skill is the user's, per tenant, not a conversation's.
 """
@@ -182,38 +183,54 @@ def _put_record(
     return _row_to_record(tenant_id, user_id, bundle.name, row), (str(previous["revision"]) if previous else None)
 
 
+@dataclass
+class _Execution:
+    """One turn's open execution, in process memory: which skills it has pinned so far."""
+
+    tenant_id: str
+    user_id: str
+    pinned: set[str] = field(default_factory=set)
+    pending: asyncio.Future[bool] | None = None
+
+
 class SkillStore:
     """Takes the app's :class:`rb2.db.Database` and the app's :class:`FileStorage`."""
 
     def __init__(self, db: Database, files: FileStorage) -> None:
         self.db = db
         self.files = files
+        self._executions: dict[str, _Execution] = {}
 
     async def pin(self, tenant_id: str, user_id: str) -> tuple[str, list[SkillRecord]]:
-        """Select and pin the current revisions in one transaction with retirement."""
+        """Open an execution over the user's current revisions: a read, no write (ADR 0284).
+
+        A revision is pinned lazily, on the execution's first file read of that skill
+        (:meth:`read_pinned`), so a turn that never opens a personal skill's file costs no write
+        transaction. The calling task's completion releases the execution.
+        """
         token = uuid.uuid4().hex
-
-        def select(txn):
-            records = load_records(txn, tenant_id, user_id)
-            for record in records:
-                txn.put(
-                    PINS,
-                    (token, record.name),
-                    {"revision": record.revision, "tenant_id": tenant_id, "user_id": user_id},
-                )
-            return records
-
-        write = asyncio.create_task(self.db.awrite(select, SKILLS_MODULE.module_id, replicate=False))
+        records = await self.db.aread(lambda view: load_records(view, tenant_id, user_id))
+        self._executions[token] = _Execution(tenant_id, user_id)
         task = asyncio.current_task()
         if task is not None:
-            # Cancellation may finish the execution before its queued database write. Release
-            # only after that write settles, otherwise it could create a pin after release.
-            task.add_done_callback(lambda _: write.add_done_callback(lambda finished: self.release(token)))
-        records = await asyncio.shield(write)
+            task.add_done_callback(lambda _: self.release(token))
         return token, records
 
     def release(self, token: str) -> None:
-        """Release or explicitly revoke an execution; subsequent reads are refused."""
+        """Release or explicitly revoke an execution; subsequent reads are refused.
+
+        Writes only when the execution pinned something; a pin write still in flight releases
+        once it settles, so a release can never be overtaken by its own pin.
+        """
+        execution = self._executions.pop(token, None)
+        if execution is None:
+            return
+        if execution.pending:
+            execution.pending.add_done_callback(lambda _: self._delete_pins(token))
+        elif execution.pinned:
+            self._delete_pins(token)
+
+    def _delete_pins(self, token: str) -> None:
         with self.db.write_sync(SKILLS_MODULE.module_id, replicate=False) as txn:
             txn.delete_prefix(PINS, token)
 
@@ -227,10 +244,48 @@ class SkillStore:
             for key, _ in txn.range(PINS):
                 txn.delete(PINS, key)
 
+    async def _pin_revision(self, token: str, execution: _Execution, record: SkillRecord) -> None:
+        """Pin ``record``'s revision for this execution, unless collection or erasure took it."""
+
+        def take(txn: WriteView) -> bool:
+            current = txn.get(PERSONAL_SKILLS, (record.tenant_id, record.user_id, record.name))
+            if current is None or current["revision"] != record.revision:
+                retired = txn.get(RETIRED, (record.tenant_id, record.user_id, record.name, record.revision))
+                if retired is None or retired.get("collecting") or retired.get("revoked"):
+                    return False
+            txn.put(
+                PINS,
+                (token, record.name),
+                {"revision": record.revision, "tenant_id": record.tenant_id, "user_id": record.user_id},
+            )
+            return True
+
+        # Shielded and tracked: cancelling the reader must not orphan a pin that commits after
+        # the execution's release (``release`` waits for it).
+        write = asyncio.ensure_future(self.db.awrite(take, SKILLS_MODULE.module_id, replicate=False))
+        execution.pending = write
+        try:
+            taken = await asyncio.shield(write)
+        finally:
+            if execution.pending is write and write.done():
+                execution.pending = None
+        if not taken:
+            raise SkillError("skill execution has ended or was revoked")
+        execution.pinned.add(record.name)
+
     async def read_pinned(self, token: str, record: SkillRecord, path: str) -> bytes | None:
+        execution = self._executions.get(token)
+        if execution is None:
+            raise SkillError("skill execution has ended or was revoked")
+        if record.name not in execution.pinned:
+            if execution.pending is not None:
+                await asyncio.shield(execution.pending)
+            if record.name not in execution.pinned:
+                await self._pin_revision(token, execution, record)
+
         async def valid():
             row = await self.db.aread(lambda view: view.get(PINS, (token, record.name)))
-            if row is None or row["revision"] != record.revision:
+            if token not in self._executions or row is None or row["revision"] != record.revision:
                 raise SkillError("skill execution has ended or was revoked")
 
         await valid()
@@ -239,9 +294,22 @@ class SkillStore:
         return data
 
     async def collect(self) -> None:
-        def select(txn):
+        """Delete retired revisions no execution holds.
+
+        A revision is marked ``collecting`` in the transaction that finds it unpinned, and a lazy
+        pin refuses a revision so marked: no pin can land on files being swept, across processes.
+        """
+
+        def select(txn: WriteView):
             held = {(r["tenant_id"], r["user_id"], key[1], r["revision"]) for key, r in txn.range(PINS)}
-            return [key for key, _ in txn.range(RETIRED) if tuple(key) not in held]
+            chosen = []
+            for key, row in txn.range(RETIRED):
+                if tuple(key) in held:
+                    continue
+                if not row.get("collecting"):
+                    txn.put(RETIRED, key, {**row, "collecting": True})
+                chosen.append(key)
+            return chosen
 
         retired = await self.db.awrite(select, SKILLS_MODULE.module_id, replicate=False)
         for key in retired:
@@ -338,7 +406,9 @@ class SkillStore:
 def on_tenant_erase(txn: WriteView, tenant_id: str) -> dict[str, int]:
     """Revoke the tenant's executions and retire its revisions in the erase transaction."""
     for key, row in txn.prefix(PERSONAL_SKILLS, tenant_id):
-        txn.put(RETIRED, (*key, str(row["revision"])), {})
+        txn.put(RETIRED, (*key, str(row["revision"])), {"revoked": True})
+    for key, row in txn.prefix(RETIRED, tenant_id):
+        txn.put(RETIRED, key, {**row, "revoked": True})
     for key, row in txn.range(PINS):
         if row["tenant_id"] == tenant_id:
             txn.delete(PINS, key)

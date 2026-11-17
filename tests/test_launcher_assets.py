@@ -69,6 +69,16 @@ def _sources(pyproject_text: str) -> set[str]:
     return set(tomllib.loads(pyproject_text)["tool"]["uv"]["sources"])
 
 
+def _render_template(slug: str = "pydantic", extension_dependencies: str = "") -> str:
+    return (
+        TEMPLATE.read_text()
+        .replace("{{name}}", "probe")
+        .replace("{{adapter_slug}}", slug)
+        .replace("{{ragbits_repo}}", str(REPO_ROOT))
+        .replace("{{extension_dependencies}}", extension_dependencies)
+    )
+
+
 def test_a_scaffolded_project_can_resolve_every_first_party_distribution():
     """Installing a feature *is* turning it on, so `uv add rb2-feedback` has to work — and
     until these distributions release there is no index to resolve them from. A
@@ -79,12 +89,7 @@ def test_a_scaffolded_project_can_resolve_every_first_party_distribution():
     missed. That covers dependencies of what is already installed and nothing else: a package
     nothing depends on yet — every optional feature, by definition — has to be named here.
     """
-    rendered = (
-        TEMPLATE.read_text()
-        .replace("{{name}}", "probe")
-        .replace("{{adapter_slug}}", "pydantic")
-        .replace("{{ragbits_repo}}", str(REPO_ROOT))
-    )
+    rendered = _render_template()
     missing = _sources((REPO_ROOT / "pyproject.toml").read_text()) - _sources(rendered)
 
     assert not missing, (
@@ -93,19 +98,16 @@ def test_a_scaffolded_project_can_resolve_every_first_party_distribution():
     )
 
 
-def test_the_template_renders_to_valid_toml_for_every_framework():
+@pytest.mark.parametrize("extensions", [(), ("rb2-skills", "ragbits-desktop")])
+def test_the_template_renders_to_valid_toml_for_every_framework(extensions):
     """Every framework's slug, because the adapter slug is substituted into the template and a
     duplicate key (an explicit adapter source colliding with a rendered one) parses as an error."""
     for slug in ("pydantic", "claude", "openai", "ragbits"):
-        rendered = (
-            TEMPLATE.read_text()
-            .replace("{{name}}", "probe")
-            .replace("{{adapter_slug}}", slug)
-            .replace("{{ragbits_repo}}", str(REPO_ROOT))
-        )
+        rendered = _render_template(slug, "".join(f'    "{name}",\n' for name in extensions))
         assert "{{" not in rendered, f"unsubstituted placeholder for {slug}: {rendered}"
         parsed = tomllib.loads(rendered)
         assert f"rb2-adapters-{slug}" in parsed["project"]["dependencies"]
+        assert set(extensions) <= set(parsed["project"]["dependencies"])
 
 
 # --- the agent image's wheelhouse ----------------------------------------------------------------
@@ -157,10 +159,7 @@ def test_nothing_still_spells_the_wheelhouse_list_by_hand():
 def test_every_source_the_template_names_is_a_real_package_directory():
     """The template hardcodes tier paths (`core/`, `extensions/`, …). Moving a distribution between
     tiers cannot be caught by a rendered copy in someone else's project, so it is caught here."""
-    rendered = TEMPLATE.read_text().replace("{{ragbits_repo}}", str(REPO_ROOT))
-    sources = tomllib.loads(rendered.replace("{{name}}", "probe").replace("{{adapter_slug}}", "pydantic"))["tool"][
-        "uv"
-    ]["sources"]
+    sources = tomllib.loads(_render_template())["tool"]["uv"]["sources"]
 
     for name, spec in sorted(sources.items()):
         pyproject = Path(spec["path"]) / "pyproject.toml"

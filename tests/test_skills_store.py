@@ -131,6 +131,7 @@ async def test_pins_keep_old_files_until_release_and_reject_revoked_reads(db, fi
     store = SkillStore(db, files)
     await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
     token, records = await store.pin(tenant, "alice")
+    assert await store.read_pinned(token, records[0], "ref.md") == b"old"  # the first read pins
     await store.asave(tenant, "alice", bundle("s", "two", **{"ref.md": b"new"}))
     assert await store.read_pinned(token, records[0], "ref.md") == b"old"
     await store.adelete(tenant, "alice", "s")
@@ -172,7 +173,8 @@ async def test_cancelled_execution_releases_its_revision_pin(db, files, tenant, 
     monkeypatch.setattr(store, "release", release)
 
     async def execution():
-        await store.pin(tenant, "alice")
+        token, records = await store.pin(tenant, "alice")
+        await store.read_pinned(token, records[0], "ref.md")
         pinned.set()
         await asyncio.Future()
 
@@ -185,3 +187,62 @@ async def test_cancelled_execution_releases_its_revision_pin(db, files, tenant, 
     await released.wait()
     await store.collect()
     assert await files.list(tenant, "alice") == []
+
+
+async def test_an_execution_that_reads_no_file_writes_nothing(db, files, tenant, monkeypatch):
+    """Selecting the skills is a read; only a file read pins (ADR 0284)."""
+    import asyncio
+
+    from rb2.db import Database
+
+    store = SkillStore(db, files)
+    await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
+    opened: list[str | None] = []
+    original_sync, original_async = Database.write_sync, Database.awrite
+    monkeypatch.setattr(
+        Database, "write_sync", lambda self, m=None, **kw: (opened.append(m), original_sync(self, m, **kw))[1]
+    )
+
+    async def awrite(self, fn, m=None, **kw):
+        opened.append(m)
+        return await original_async(self, fn, m, **kw)
+
+    monkeypatch.setattr(Database, "awrite", awrite)
+
+    async def execution():
+        _, records = await store.pin(tenant, "alice")
+        assert [r.name for r in records] == ["s"]
+
+    await asyncio.create_task(execution())
+    assert opened == []
+
+
+async def test_a_revision_collected_before_the_first_read_is_refused_not_served(db, files, tenant):
+    from rb2.skills.bundle import SkillError
+
+    store = SkillStore(db, files)
+    await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
+    token, records = await store.pin(tenant, "alice")
+    await store.asave(tenant, "alice", bundle("s", "two", **{"ref.md": b"new"}))  # collects "one"
+    with pytest.raises(SkillError):
+        await store.read_pinned(token, records[0], "ref.md")
+
+
+async def test_a_retired_revision_not_yet_collected_can_still_be_pinned(db, files, tenant, monkeypatch):
+    store = SkillStore(db, files)
+    await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
+    token, records = await store.pin(tenant, "alice")
+
+    async def no_collection():
+        return None
+
+    monkeypatch.setattr(store, "collect", no_collection)
+    await store.asave(tenant, "alice", bundle("s", "two", **{"ref.md": b"new"}))
+    assert await store.read_pinned(token, records[0], "ref.md") == b"old"
+    monkeypatch.undo()
+    await store.collect()  # held by the pin
+    assert await store.read_pinned(token, records[0], "ref.md") == b"old"
+    store.release(token)
+    await store.collect()
+    keys = [ref.key for ref in await files.list(tenant, "alice")]
+    assert keys and not [key for key in keys if f"/{records[0].revision}/" in key]
