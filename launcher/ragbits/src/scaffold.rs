@@ -203,6 +203,10 @@ fn templates(framework: &str) -> Result<Vec<Template>> {
 const SOURCES_MARKER: &str = "# ragbits:package-sources";
 const INDEX_SOURCES: &str = include_str!("../assets/templates/pyproject.index.toml.tmpl");
 
+/// The pyproject's adapter dependency line. Chosen extensions' distributions are inserted right
+/// after it, so the template itself stays valid TOML with no placeholder of its own for them.
+const ADAPTER_DEPENDENCY: &str = "    \"rb2-adapters-{{adapter_slug}}\",\n";
+
 /// Parse a comma-separated `--extensions` list into the ids [`EXTENSIONS`] offers, refusing any
 /// other and dropping repeats.
 pub fn parse_extensions(list: &str) -> Result<Vec<String>> {
@@ -266,6 +270,14 @@ pub fn render(
             }
             _ => template.to_string(),
         };
+        let content = if relative_path == "pyproject.toml" {
+            if !content.contains(ADAPTER_DEPENDENCY) {
+                bail!("pyproject.toml.tmpl lost its adapter dependency line");
+            }
+            content.replacen(ADAPTER_DEPENDENCY, &format!("{ADAPTER_DEPENDENCY}{dependencies}"), 1)
+        } else {
+            content
+        };
         let rendered = content
             .replace("{{name}}", name)
             .replace("{{fn_name}}", &fn_name)
@@ -276,8 +288,7 @@ pub fn render(
             .replace("{{model_env}}", model_env)
             .replace("{{model_default}}", model_default)
             .replace("{{house_style_type}}", house_style_type)
-            .replace("{{house_style_doc}}", house_style_doc)
-            .replace("{{extension_dependencies}}", &dependencies);
+            .replace("{{house_style_doc}}", house_style_doc);
         let path = target.join(&relative_path);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;

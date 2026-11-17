@@ -81,7 +81,6 @@ def render(name: str, framework: str, target: Path) -> Path:
         "model_default": model_default,
         "house_style_type": HOUSE_STYLE.get(framework, EDITABLE_HOUSE_STYLE),
         "house_style_doc": "Added to the agent's instructions.",
-        "extension_dependencies": "",
     }
     sources = [(TEMPLATES / src, dst) for src, dst in SHARED.items()]
     sources += [(path, path.name.removesuffix(".tmpl")) for path in sorted((TEMPLATES / framework).glob("*.tmpl"))]

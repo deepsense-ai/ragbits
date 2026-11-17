@@ -70,12 +70,14 @@ def _sources(pyproject_text: str) -> set[str]:
 
 
 def _render_template(slug: str = "pydantic", extension_dependencies: str = "") -> str:
+    template = TEMPLATE.read_text()
+    adapter_dependency = '    "rb2-adapters-{{adapter_slug}}",\n'
+    assert adapter_dependency in template, "pyproject.toml.tmpl lost its adapter dependency line"
     return (
-        TEMPLATE.read_text()
+        template.replace(adapter_dependency, adapter_dependency + extension_dependencies, 1)
         .replace("{{name}}", "probe")
         .replace("{{adapter_slug}}", slug)
         .replace("{{ragbits_repo}}", str(REPO_ROOT))
-        .replace("{{extension_dependencies}}", extension_dependencies)
     )
 
 

@@ -28,6 +28,7 @@ from rb2.core.store import AguiStore
 from rb2.feedback import FeedbackStore
 from rb2.feedback import extension as feedback_extension
 from rb2.feedback.store import FEEDBACK
+from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, MEMORY_JOURNAL, TURNS
 from rb2.serve.app import build_fastapi_app
 
 #: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
@@ -108,7 +109,11 @@ def probe(db_conn) -> ProbingAdapter:
 def client(db_conn, tenant, monkeypatch, probe):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    app = build_fastapi_app(adapters={"probe": probe, "delta": DeltaAdapter()}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={"probe": probe, "delta": DeltaAdapter()},
+        db=db_conn,
+        extensions={"feedback": feedback_extension()},
+    )
     with TestClient(app) as test_client:
         yield test_client
 
