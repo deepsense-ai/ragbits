@@ -19,6 +19,7 @@ dependencies = [
     "rb2-adapters-openai",
     "rb2-adapters-ragbits",
     "rb2-adapters-pi",
+    "rb2-adapters-langgraph",
     "rb2-otel",
     "rb2-feedback",
     "rb2-shares",
@@ -90,6 +91,7 @@ rb2-adapters-claude = { workspace = true }
 rb2-adapters-openai = { workspace = true }
 rb2-adapters-ragbits = { workspace = true }
 rb2-adapters-pi = { workspace = true }
+rb2-adapters-langgraph = { workspace = true }
 rb2-otel = { workspace = true }
 rb2-feedback = { workspace = true }
 rb2-shares = { workspace = true }
@@ -174,6 +176,7 @@ root_packages = [
     "rb2.adapters.pydantic",
     "rb2.adapters.ragbits",
     "rb2.adapters.pi",
+    "rb2.adapters.langgraph",
     "rb2.analytics",
     "rb2.annotations",
     "rb2.breakdown",
@@ -254,6 +257,7 @@ forbidden_modules = [
     "rb2.adapters.pydantic",
     "rb2.adapters.ragbits",
     "rb2.adapters.pi",
+    "rb2.adapters.langgraph",
     "rb2.analytics",
     "rb2.annotations",
     "rb2.breakdown",
@@ -363,6 +367,7 @@ source_modules = [
     "rb2.adapters.pydantic",
     "rb2.adapters.ragbits",
     "rb2.adapters.pi",
+    "rb2.adapters.langgraph",
     "rb2.analytics",
     "rb2.annotations",
     "rb2.breakdown",

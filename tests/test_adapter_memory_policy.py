@@ -70,12 +70,14 @@ def _payload(thread_id: str, agent: str, run_id: str = "run-1") -> dict:
 def test_policy_resolves_for_every_shipped_adapter():
     """Seven of the eight shipped adapter classes are journalled; only the Claude SDK self-manages."""
     from rb2.adapters.claude.adapter import ClaudeAgentAdapter
+    from rb2.adapters.langgraph import LangGraphFunctionAdapter
     from rb2.adapters.openai.adapter import OpenAIAgentAdapter, OpenAIFunctionAdapter
     from rb2.adapters.pydantic.adapter import PydanticAgentAdapter, PydanticFunctionAdapter
     from rb2.adapters.ragbits.adapter import RagbitsAgentAdapter, RagbitsFunctionAdapter
     from rb2.adapters.ragbits.chat_interface import RagbitsChatAdapter
 
     journalled = (
+        LangGraphFunctionAdapter,
         PydanticAgentAdapter,
         PydanticFunctionAdapter,
         OpenAIAgentAdapter,

@@ -140,7 +140,7 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 | `launcher/ragbits/` | The launcher (Rust). `launcher/console/` is its operator console (own npm workspace, compiled into the binary); `launcher/provider-kubernetes/` the Kubernetes execution provider. |
 | `core/rb2/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `ragbits.identity` (who a request is for, behind a provider seam). |
 | `core/rb2-db/` | The core's storage seam: the `rb2-db` wheel (redb behind PyO3). |
-| `adapters/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`, `ragbits`, `pi`). |
+| `adapters/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`, `ragbits`, `pi`, `langgraph`). |
 | `extensions/rb2-*/` | Installable extensions, one per distribution, and the providers that plug into them (`rb2-auth-github` beside `rb2-auth`). UI-shipping ones carry their frontend plugin under `src/rb2/*/ui/`. See [Integration kinds](docs/concepts/integration-kinds.md). |
 | `channels/` | Channels: `channels/web/` is the web channel's frontend workspace ([channels/web/README.md](channels/web/README.md)), `channels/rb2-slack/` the Slack channel. |
 | `examples/` | Runnable agents: the travel agent on several SDKs, classification demos, a multi-agent concierge. |

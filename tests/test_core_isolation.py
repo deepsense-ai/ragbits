@@ -21,6 +21,8 @@ BLOCKED_PREFIXES = (
     "claude_agent_sdk",
     "openai",
     "anthropic",
+    "langgraph",
+    "langchain_core",
     # ragbits v1: core is the v2 serving layer and must never reach back into v1
     "ragbits",
     # the auth capability: core resolves identity through rb2.serve.identity and the Extension
@@ -31,6 +33,7 @@ BLOCKED_PREFIXES = (
     "rb2.adapters.claude",
     "rb2.adapters.openai",
     "rb2.adapters.ragbits",
+    "rb2.adapters.langgraph",
 )
 
 
