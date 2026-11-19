@@ -1,4 +1,4 @@
-"""ragbits — wrap an agent, serve it over AG-UI.
+"""rb2 — wrap an agent, serve it over AG-UI.
 
 Application code needs one import:
 
@@ -20,20 +20,26 @@ The names below are resolved lazily (PEP 562): the seams and helpers come from `
 the application object and the server from ``rb2.serve``. Lazy so that importing a
 ``rb2.core`` module — which is what a channel or a test holding a runtime does — never drags
 the HTTP layer (FastAPI) in through this package's ``__init__`` (ADR 0037).
+
+``rb2`` is ragbits v2. It shares no import name with ragbits v1 (``ragbits.core``,
+``ragbits.agents``, ``ragbits.chat``), so a v1 app and the v1 adapter import both side by side.
 """
 
 from __future__ import annotations
 
 import pkgutil
 
-# Sibling distributions (rb2-db, rb2-auth, the adapters, ...) each ship a
-# rb2.<x> subpackage from their own source root; extend_path lets them all resolve.
+# Sibling distributions (rb2-db, rb2-auth, the adapters, ...) each ship an rb2.<x> subpackage from
+# their own source root; extend_path lets them all resolve. The spec is kept in step with __path__
+# so a tool that reads it instead of importing (import-linter's grimp) sees every sibling too.
 __path__ = pkgutil.extend_path(__path__, __name__)
+if __spec__ is not None:
+    __spec__.submodule_search_locations = __path__
 
-import importlib
-from typing import TYPE_CHECKING, Any
+import importlib  # noqa: E402
+from typing import TYPE_CHECKING, Any  # noqa: E402
 
-from ._brand import BRAND, BRAND_DISPLAY, EVENT_NAMESPACE
+from ._brand import BRAND, BRAND_DISPLAY, EVENT_NAMESPACE  # noqa: E402
 
 if TYPE_CHECKING:
     from .core.app_config import AppConfig as AppConfig

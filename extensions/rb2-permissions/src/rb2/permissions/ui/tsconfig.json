@@ -1,4 +1,4 @@
 {
-    "extends": "../../../../../../../channels/web/tsconfig.plugin.json",
+    "extends": "../../../../../../channels/web/tsconfig.plugin.json",
     "include": ["src"]
 }
