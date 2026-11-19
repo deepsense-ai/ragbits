@@ -21,8 +21,6 @@ from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
 from rb2.core.store import Permission
-from rb2.serve.app import build_fastapi_app
-from rb2.web import WebChannel
 from rb2.search import search
 from rb2.search.search import (
     ConversationSearch,
@@ -33,7 +31,9 @@ from rb2.search.search import (
     query_terms,
     searchable_rows,
 )
+from rb2.serve.app import build_fastapi_app
 from rb2.shares.store import ConversationShareStore
+from rb2.web import WebChannel
 
 _STAMP = MemoryStamp(sdk="stub", version="1")
 

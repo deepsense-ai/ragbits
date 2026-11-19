@@ -209,7 +209,8 @@ class OAuth2SignInProvider(Generic[TUser]):
     default :class:`~rb2.auth.types.User`. The config's provider constant is left as it is; the
     factory rides on a copy (:meth:`~rb2.auth.providers.OAuth2Provider.with_user_factory`).
 
-    A thin seat for the backend rather than a rewrite of it: :class:`~rb2.auth.backends.OAuth2AuthenticationBackend`
+    A thin seat for the backend rather than a rewrite of it:
+    :class:`~rb2.auth.backends.OAuth2AuthenticationBackend`
     still owns the exchange, the group lookup and the session write, and it is still built per
     request over the process-wide database (see :meth:`AuthConfig.backend`) because a view is cheap
     and there is no per-request resource to manage.

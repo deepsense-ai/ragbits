@@ -43,11 +43,17 @@ from pydantic import BaseModel
 from rb2.core.after_reply import AfterReplyProducer
 from rb2.core.app_config import AppConfig
 from rb2.core.artifacts import UploadLimits
-from rb2.core.config import BackgroundTask, BackgroundTasks, TaskWork
+from rb2.core.background import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, ExtensionSource, RestPlacement, as_extension, load_channel
 from rb2.core.feature_flags import refuse_unflaggable
-from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
+from rb2.core.registration import (
+    AgentFunction,
+    AgentRegistration,
+    build_adapters_for,
+    register_agent,
+    rosters_for,
+)
 from rb2.core.subagents import SubagentDeclaration, SubagentDriver, declare_subagent
 
 # The web channel's UI payload, defined beside it and re-exported here (ADR 0168).
@@ -58,11 +64,11 @@ from .mounts import LifespanFactory, Mount, MountRegistry, StaticSite
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
-    from rb2.db import Database
 
     from rb2.core.adapter import AgentAdapter
     from rb2.core.extension import ExtensionRoster
     from rb2.core.persistence import PersistencePolicy
+    from rb2.db import Database
     from rb2.history.memory_journal import PayloadCipher
     from rb2.web import WebChannel
 

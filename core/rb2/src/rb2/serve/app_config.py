@@ -29,7 +29,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.db import Database
 
 from rb2.config import install_setting_source
 from rb2.core.app_config import (
@@ -52,6 +51,7 @@ from rb2.core.app_config import (
     setting_source,
 )
 from rb2.core.extension import Data, Extension, Server, ServerContext
+from rb2.db import Database
 
 from .launcher import launcher_only
 

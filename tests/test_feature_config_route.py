@@ -20,7 +20,12 @@ FEATURE_CONFIG = "/api/console/feature-config"
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     clear_registry()
-    for name in ("RAGBITS_DISABLE_EXTENSIONS", "RAGBITS_AGGREGATE_URL", "RAGBITS_AGGREGATE_TOKEN", "RAGBITS_FRONTEND_DIST"):
+    for name in (
+        "RAGBITS_DISABLE_EXTENSIONS",
+        "RAGBITS_AGGREGATE_URL",
+        "RAGBITS_AGGREGATE_TOKEN",
+        "RAGBITS_FRONTEND_DIST",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BASE_URL", "http://localhost:8000")
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")

@@ -21,7 +21,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import rb2
-from rb2.web import WebChannel
 from rb2.analytics import (
     Column,
     Dataset,
@@ -33,6 +32,7 @@ from rb2.analytics import (
     TimeBucket,
     analytics,
 )
+from rb2.web import WebChannel
 
 #: Fixed, so the fixture the console tests read is reproducible.
 EPOCH = datetime(2026, 9, 1, tzinfo=timezone.utc)

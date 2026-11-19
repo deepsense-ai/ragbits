@@ -182,7 +182,12 @@ def test_termination_is_skipped_when_there_is_no_image_to_stop():
 def test_the_termination_scenario_runs_once_for_all_three_checks():
     """It starts two containers and drives a turn — by far the most expensive thing the runner does,
     and a cost the three judgements must share rather than repeat."""
-    from rb2.conform import Termination, check_termination_exit, check_termination_records, check_termination_signal
+    from rb2.conform import (
+        Termination,
+        check_termination_exit,
+        check_termination_records,
+        check_termination_signal,
+    )
 
     runs = []
 
@@ -214,9 +219,7 @@ def test_an_image_that_serves_no_conformance_agent_fails_rather_than_skipping():
     case the clause exists for: that image accepts the turn and has no such agent."""
     from rb2.conform import check_termination_exit, check_termination_records, check_termination_signal
 
-    missing = _terminated(
-        refused="the run ended before it could be interrupted; does this image serve 'rb2.conform'?"
-    )
+    missing = _terminated(refused="the run ended before it could be interrupted; does this image serve 'rb2.conform'?")
     for check in (check_termination_signal, check_termination_records, check_termination_exit):
         outcome = check(missing)
         assert outcome.ok is False, f"{check.__name__} let a violated must through"

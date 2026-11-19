@@ -63,6 +63,7 @@ ACCOUNT_ORIGINS = (ORIGIN_AUTOMATIC, ORIGIN_MANUAL, ORIGIN_UNKNOWN)
 
 if TYPE_CHECKING:
     from fastapi import Request
+
     from rb2.db import Database
 
 __all__ = [

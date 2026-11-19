@@ -10,12 +10,18 @@ import pytest
 import rb2
 from fastapi.testclient import TestClient
 from rb2.core.registration import clear_registry
-from rb2.core.theme import THEME_GROUP, chat_stylesheet, console_theme_payload, installed_theme_ids, split_theme_name
+from rb2.core.theme import (
+    THEME_GROUP,
+    chat_stylesheet,
+    console_theme_payload,
+    installed_theme_ids,
+    split_theme_name,
+)
+from rb2.db import Database
 from rb2.ext import Extension
 from rb2.ext.testing import conformance
 from rb2.ext.theme import Palette, Theme
 from rb2.web import WebChannel
-from rb2.db import Database
 
 FEATURE_CONFIG = "/api/console/feature-config"
 
@@ -23,7 +29,12 @@ FEATURE_CONFIG = "/api/console/feature-config"
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     clear_registry()
-    for name in ("RAGBITS_DISABLE_EXTENSIONS", "RAGBITS_AGGREGATE_URL", "RAGBITS_AGGREGATE_TOKEN", "RAGBITS_FRONTEND_DIST"):
+    for name in (
+        "RAGBITS_DISABLE_EXTENSIONS",
+        "RAGBITS_AGGREGATE_URL",
+        "RAGBITS_AGGREGATE_TOKEN",
+        "RAGBITS_FRONTEND_DIST",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BASE_URL", "http://localhost:8000")
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")
@@ -153,7 +164,11 @@ def test_the_console_wears_the_web_channels_default_theme(tmp_path: Path, launch
 
 
 def test_the_console_keeps_its_own_look_for_a_built_in_theme(tmp_path: Path, launcher) -> None:
-    app = rb2.create_app().add_theme(acme()).add_channel(WebChannel().set_themes(["deepsense", "acme"], default="ragbits"))
+    app = (
+        rb2.create_app()
+        .add_theme(acme())
+        .add_channel(WebChannel().set_themes(["deepsense", "acme"], default="deepsense"))
+    )
     with serve(tmp_path, app) as client:
         assert "theme" not in client.get(FEATURE_CONFIG, headers=launcher.headers("features-read")).json()
 

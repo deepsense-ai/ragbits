@@ -14,8 +14,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ragbits.agents.tool import Tool
 from rb2.adapter import Placement, ToolSpec, current_capabilities, tool_call_scope
+
+from ragbits.agents.tool import Tool
 
 from .tool_calls import install, take
 

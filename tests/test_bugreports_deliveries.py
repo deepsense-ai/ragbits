@@ -21,12 +21,6 @@ from ag_ui.core import (
 )
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.core.extension import discover_extensions
-from rb2.core.identity import Principal
-from rb2.serve.app import build_fastapi_app
-from rb2.serve.identity import get_principal
-from rb2.web import WebChannel
 from rb2.bugreports import (
     DeliveryResult,
     FiledReport,
@@ -39,7 +33,13 @@ from rb2.bugreports import (
 )
 from rb2.bugreports.store import REPORTS
 from rb2.bugreports.transcript import TurnSelection
+from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.core.extension import discover_extensions
+from rb2.core.identity import Principal
+from rb2.serve.app import build_fastapi_app
+from rb2.serve.identity import get_principal
 from rb2.shares.store import PENDING_SHARES
+from rb2.web import WebChannel
 
 _STUB_STAMP = MemoryStamp(sdk="stub", version="1")
 

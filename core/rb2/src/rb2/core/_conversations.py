@@ -10,7 +10,6 @@ import asyncio
 from collections.abc import Mapping, Sequence
 
 from rb2.db import Database
-
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.retention import (
     DependentConversation,

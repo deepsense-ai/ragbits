@@ -126,7 +126,7 @@ run = "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D w
 
 [tasks.check]
 description = "Run repository lint, formatting and import-boundary checks"
-run = "uv run ruff check . && uv run ruff format --check . && uv run lint-imports && uv run python bin/check_extension_imports.py"
+run = "uv run ruff check . && uv run ruff format --check . && uv run python bin/lint_imports.py && uv run python bin/check_extension_imports.py"
 
 [tasks."test:core"]
 description = "Prove core stands alone: the SDK/adapter import-isolation guarantee"

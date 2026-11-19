@@ -38,8 +38,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from ag_ui.core import BaseEvent, RunStartedEvent
-from ragbits.agents import Agent, AgentResultStreaming, AgentRunContext
-from ragbits.core.prompt.prompt import Prompt
 from rb2.adapter import (
     AdapterCut,
     AgentFunction,
@@ -62,6 +60,9 @@ from rb2.adapter import (
     usage_event,
     user_context_from,
 )
+
+from ragbits.agents import Agent, AgentResultStreaming, AgentRunContext
+from ragbits.core.prompt.prompt import Prompt
 
 from .compaction import CompactionFailed, compact_history, compaction_calls, is_context_limit_error, trim_history
 from .confirmations import (
@@ -583,8 +584,9 @@ def build_ragbits_adapter(model: str) -> RagbitsAgentAdapter:
     """
 
     def factory() -> Agent[Any, Any, Any]:
-        from ragbits.core.llms import LiteLLM
         from rb2.adapter.demo import SYSTEM_PROMPT, get_weather
+
+        from ragbits.core.llms import LiteLLM
 
         return Agent(llm=LiteLLM(model), prompt=SYSTEM_PROMPT, tools=[get_weather])
 

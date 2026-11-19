@@ -14,12 +14,26 @@ from pathlib import Path
 
 import pytest
 from rb2.core.files import DatabaseFileStorage, LocalDirectoryFileStorage
-from rb2.skills import FORMAT_VERSION, KNOWN_FIELDS, SkillError, SkillService, parse_bundle, read_zip, write_zip
+from rb2.skills import (
+    FORMAT_VERSION,
+    KNOWN_FIELDS,
+    SkillError,
+    SkillService,
+    parse_bundle,
+    read_zip,
+    write_zip,
+)
 from rb2.skills.bundle import SKILL_FILE, bundle_files, invocation_mode, split_frontmatter
 from rb2.skills.catalog import SkillCatalog
 from rb2.skills.invocation import render_invocation
 from rb2.skills.loader import load_skills
-from rb2.skills.substitution import NOT_RUN, neutralise_shell, render_body, split_arguments, substitute_arguments
+from rb2.skills.substitution import (
+    NOT_RUN,
+    neutralise_shell,
+    render_body,
+    split_arguments,
+    substitute_arguments,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "skill_bundles" / FORMAT_VERSION
 

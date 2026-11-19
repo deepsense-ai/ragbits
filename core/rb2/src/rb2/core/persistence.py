@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from rb2.db import WriteView
-
 from rb2.history.memory_journal import MemoryJournalStore, journal_delta
 
 from .adapter import AdapterCut, MemoryOutcome, NoMemory, Rewritten, SelfManaged

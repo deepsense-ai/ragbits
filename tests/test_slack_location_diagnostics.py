@@ -19,10 +19,15 @@ from __future__ import annotations
 import httpx
 import pytest
 import respx
-from rb2.core.registration import UserContext
-from rb2.connections.store import SERVICE_ACCOUNT_EVENTS, SERVICE_ACCOUNT_RESULTS, ConnectionGrantStore, erase_tenant
+from rb2.connections.store import (
+    SERVICE_ACCOUNT_EVENTS,
+    SERVICE_ACCOUNT_RESULTS,
+    ConnectionGrantStore,
+    erase_tenant,
+)
 from rb2.connections.tools import resolve_connected_tools
-from rb2.ext import ContextBlock
+from rb2.core.registration import UserContext
+from rb2.db import Context
 
 from tests.test_slack_location_connections import (  # noqa: F401 — the fixtures these tests build on
     CAL_SCOPE,

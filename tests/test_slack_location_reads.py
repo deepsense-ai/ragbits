@@ -196,7 +196,12 @@ CHANNELS = "/api/console/channels"
 @pytest.fixture
 def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     clear_registry()
-    for name in ("RAGBITS_DISABLE_EXTENSIONS", "RAGBITS_AGGREGATE_URL", "RAGBITS_AGGREGATE_TOKEN", "RAGBITS_FRONTEND_DIST"):
+    for name in (
+        "RAGBITS_DISABLE_EXTENSIONS",
+        "RAGBITS_AGGREGATE_URL",
+        "RAGBITS_AGGREGATE_TOKEN",
+        "RAGBITS_FRONTEND_DIST",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BASE_URL", "https://ragbits.example.com/travel")
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")

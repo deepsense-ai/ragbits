@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+
 from rb2.db import Database, Schema
 
 from .lease import ConversationLeases, NoLeases

@@ -70,7 +70,11 @@ def test_sqlite_defaults_to_the_host_authority_and_its_own_file_name(tmp_path: P
 
 
 def test_an_explicit_path_outranks_the_state_dir(tmp_path: Path) -> None:
-    env = {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_STATE_DIR": str(tmp_path), "RAGBITS_DB_PATH": str(tmp_path / "x.db")}
+    env = {
+        "RAGBITS_DB_BACKEND": "sqlite",
+        "RAGBITS_STATE_DIR": str(tmp_path),
+        "RAGBITS_DB_PATH": str(tmp_path / "x.db"),
+    }
     assert StorageConfig.from_env(env).path == tmp_path / "x.db"
     assert StorageConfig.from_env(env, path=tmp_path / "y.db").path == tmp_path / "y.db"
 
@@ -112,7 +116,11 @@ def test_legacy_postgres_as_instance_authority_stays_selectable() -> None:
         ({"RAGBITS_DB_BACKEND": "postgres"}, "requires RAGBITS_DB_DSN"),
         ({"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_DB_DSN": "CHANGE_ME"}, "placeholder"),
         (
-            {"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_DB_DSN": "postgresql://a", "RAGBITS_POSTGRES_DSN": "postgresql://b"},
+            {
+                "RAGBITS_DB_BACKEND": "postgres",
+                "RAGBITS_DB_DSN": "postgresql://a",
+                "RAGBITS_POSTGRES_DSN": "postgresql://b",
+            },
             "disagree",
         ),
         (
@@ -155,7 +163,11 @@ def test_the_roles_constrain_the_backend(tmp_path: Path) -> None:
         StorageConfig.from_env({**env, "RAGBITS_DB_BACKEND": "sqlite"}).validate(role="agent")
     with pytest.raises(ConfigError, match="legacy mode"):
         StorageConfig.from_env(
-            {"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_DB_DSN": "postgresql://a", "RAGBITS_STORAGE_AUTHORITY": "instance"}
+            {
+                "RAGBITS_DB_BACKEND": "postgres",
+                "RAGBITS_DB_DSN": "postgresql://a",
+                "RAGBITS_STORAGE_AUTHORITY": "instance",
+            }
         ).validate(role="host")
     StorageConfig.from_env({**env, "RAGBITS_DB_BACKEND": "sqlite"}).validate(role="host")
     StorageConfig.from_env(env).validate(role="standalone")

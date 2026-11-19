@@ -7,7 +7,7 @@
     "repository": {
         "type": "git",
         "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",
-        "directory": "extensions/rb2-permissions/src/rb2.permissions/ui"
+        "directory": "extensions/rb2-permissions/src/rb2/permissions/ui"
     },
     "publishConfig": {
         "access": "restricted"
@@ -27,7 +27,7 @@
     ],
     "sideEffects": false,
     "scripts": {
-        "build": "node ../../../../../channels/web/scripts/build-lib.mjs"
+        "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
     },
     "peerDependencies": {
         "@ragbits/agui": "*",

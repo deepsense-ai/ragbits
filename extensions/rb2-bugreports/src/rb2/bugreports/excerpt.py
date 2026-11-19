@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
+from rb2.db import Context, Database
 from rb2.ext.record import (
     CONVERSATIONS,
     CORE,
@@ -36,7 +37,6 @@ from rb2.ext.record import (
     read_turn,
     redacted_events,
 )
-from rb2.db import Context, Database
 
 from .delivery import FiledReport
 from .store import EXTENSION_ID, BugReportStore

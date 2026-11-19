@@ -24,8 +24,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from rb2.core.session_store import CheckpointSessionStore, RedbSessionStore, append_session_entries_in
+from rb2.db import Context, Database, apply_schemas
 from rb2.history import checkpoints as cp
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.history import host_schema as hs
 from rb2.history.memory_journal import MemoryJournalStore, fold_chunks
 from rb2.history.retention import erase_conversation, purge_conversation_data
 from rb2.history.tables import CLAUDE_SESSIONS, CONVERSATIONS, CORE, CORE_SCHEMA, MEMORY_JOURNAL
@@ -44,9 +45,14 @@ from rb2.host.checkpoints import (
     HostCheckpoints,
     released_reason,
 )
-from rb2.host.errors import BadRequest, CapabilityRevoked, PayloadTooLarge, StaleGeneration, UnsupportedOperation
-from rb2.host.commit_pipeline import REFUSED_POLICY, HostCommitPipeline
-from rb2.db import Context, Database, apply_schemas
+from rb2.host.errors import (
+    BadRequest,
+    CapabilityRevoked,
+    PayloadTooLarge,
+    StaleGeneration,
+    UnsupportedOperation,
+)
+from rb2.host.session import SessionAuthority
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 

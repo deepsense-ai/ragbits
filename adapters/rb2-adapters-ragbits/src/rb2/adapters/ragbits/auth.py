@@ -8,13 +8,14 @@ from typing import Protocol, runtime_checkable
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from rb2.adapter import FixedWindowLimit
+from rb2.ext import Extension, Server, ServerContext
+
 from ragbits.chat.auth.backends import MultiAuthenticationBackend, OAuth2AuthenticationBackend
 from ragbits.chat.auth.base import AuthenticationBackend
 from ragbits.chat.auth.oauth2_providers import OAuth2Provider, OAuth2Providers
 from ragbits.chat.auth.types import OAuth2Credentials, User, UserCredentials
 from ragbits.chat.config import SESSION_COOKIE_NAME
-from rb2.adapter import FixedWindowLimit
-from rb2.ext import Extension, Server, ServerContext
 
 from .auth_destination import ReturnDestination
 from .development_auth import DevelopmentPasswordBackend

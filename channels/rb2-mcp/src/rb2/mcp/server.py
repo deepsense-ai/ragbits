@@ -17,13 +17,14 @@ import logging
 from collections.abc import AsyncIterator, Iterable
 from typing import Any
 
+from pydantic import AnyUrl
+from rb2.ext import Principal
+
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import AnyUrl
-from rb2.ext import Principal
 
 from .catalog import Catalog, ToolRefused, failure_text, output_schema, result_parts
 

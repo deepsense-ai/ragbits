@@ -13,8 +13,6 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from rb2.db import Database, Schema
-
 from rb2.core.adapter import AgentAdapter
 from rb2.core.extension import (
     Extension,
@@ -26,6 +24,7 @@ from rb2.core.extension import (
 )
 from rb2.core.identity import IdentityProvider, LinkedIdentities, UserDirectory
 from rb2.core.schemas import installed_schemas, schema_owners
+from rb2.db import Database, Schema
 
 from .identity import LauncherIdentityProvider, NoAuthProvider, no_auth_enabled
 

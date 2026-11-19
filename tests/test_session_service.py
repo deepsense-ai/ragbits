@@ -19,7 +19,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from rb2.core.store import Permission
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.db import Context, Database, apply_schemas
+from rb2.history import host_schema as hs
 from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, CORE, CORE_SCHEMA
@@ -59,7 +60,6 @@ from rb2.host.session_transport import (
     socket_is_private,
     unix_socket_listener,
 )
-from rb2.db import Context, Database, apply_schemas
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 

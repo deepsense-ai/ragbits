@@ -39,10 +39,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from rb2.core.events import USER_MESSAGE_EVENT
 from rb2.db import Database, ReadView, pack_key, prefix_range
 from rb2.db.analytics import calculate, dumps, raw_rows, scan_pages
-
-from rb2.auth.tables import AUTH_SCHEMA, USERS
 from rb2.history import tables
 from rb2.history.blobs import BLOB_SCHEME
 from rb2.history.tables import AGUI_EVENTS, BLOBS, CONVERSATION_BLOBS, CONVERSATIONS, LLM_CALLS, TURNS

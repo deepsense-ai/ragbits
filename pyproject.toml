@@ -166,45 +166,9 @@ exclude = ["docs.old/tutorials/trip-concierge.md"]
 include_external_packages = true
 exclude_type_checking_imports = true
 root_packages = [
+    # One package: rb2 and every first-party distribution plug in under it (pkgutil.extend_path).
+    # Run through `bin/lint_imports.py`, which imports rb2 first so the extended path is visible.
     "rb2",
-    "rb2.auth",
-    "rb2.auth_github",
-    "rb2.auth_google",
-    "rb2.auth_slack",
-    "rb2.adapters.claude",
-    "rb2.adapters.openai",
-    "rb2.adapters.pydantic",
-    "rb2.adapters.ragbits",
-    "rb2.adapters.pi",
-    "rb2.adapters.langgraph",
-    "rb2.analytics",
-    "rb2.annotations",
-    "rb2.breakdown",
-    "rb2.bugreports",
-    "rb2.connections",
-    "rb2.feedback",
-    "rb2.memory",
-    "rb2.files",
-    "rb2.otel",
-    "rb2.permissions",
-    "rb2.pets",
-    "rb2.provider_kubernetes",
-    "rb2.search",
-    "rb2.settings",
-    "rb2.onboarding",
-    "rb2.shares",
-    "rb2.simulations",
-    "rb2.evaluations",
-    "rb2.experiments",
-    "rb2.skills",
-    "rb2.slack",
-    "rb2.mcp",
-    "rb2.desktop",
-    "rb2.voice",
-    "rb2.voice_mistral",
-    "rb2.voice_elevenlabs",
-    "rb2.workflows",
-    "rb2.vector_store",
 ]
 
 [[tool.importlinter.contracts]]

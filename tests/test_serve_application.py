@@ -27,7 +27,10 @@ def test_web_channel_defaults():
     payload = ui_payload(web_app())
     assert payload["welcome"] == {"title": None, "message": None}
     assert payload["conversation_starters"] == []
-    assert payload["themes"] == {"available": ["deepsense", "deepsense-dark", "deepsense-system", "default"], "default": "ragbits"}
+    assert payload["themes"] == {
+        "available": ["deepsense", "deepsense-dark", "deepsense-system", "default"],
+        "default": "deepsense",
+    }
 
 
 def test_web_channel_setters_shape_the_config_payload():

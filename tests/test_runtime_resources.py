@@ -13,7 +13,7 @@ from rb2.core.extension import Extension
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Database
-from rb2.db import Database
+from rb2.permissions import permissions, permissions_for
 from rb2.serve.resources import resources_of, runtime_of
 
 

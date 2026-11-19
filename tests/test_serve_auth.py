@@ -18,6 +18,11 @@ import respx
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
+from rb2.auth import extension as auth_extension
+from rb2.auth.embed_tokens import mint_embed_token, verify_embed_token
+from rb2.auth.session_store import AuthSessionStore
+from rb2.auth.tables import SESSIONS, SESSIONS_BY_EXPIRY, USERS, to_ms
+from rb2.auth.types import Session, User
 from rb2.config import validate_return_to
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
@@ -29,11 +34,6 @@ from rb2.serve.launcher import (
     _signed_claims,
 )
 from rb2.web import WebChannel
-from rb2.auth import extension as auth_extension
-from rb2.auth.embed_tokens import mint_embed_token, verify_embed_token
-from rb2.auth.session_store import AuthSessionStore
-from rb2.auth.tables import SESSIONS, SESSIONS_BY_EXPIRY, USERS, to_ms
-from rb2.serve.identity import get_principal
 
 
 def _make_user(user_id: str, **metadata) -> User:

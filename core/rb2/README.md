@@ -465,14 +465,14 @@ package never imports an SDK:
 import rb2.serve as serve
 
 
-@ragbits.init_agent(name="flight_search")  # framework="pydantic_ai" is the default
+@serve.init_agent(name="flight_search")  # framework="pydantic_ai" is the default
 async def flight_search(user_input, agui_history, agent_history, user_context, settings):
     async with my_agent.run_stream_events(user_input, message_history=agent_history) as events:
         async for event in events:  # native Pydantic AI events out;
             yield event  # the adapter package maps them to AG-UI
 
 
-ragbits.run()  # uvicorn on AGUI_HOST/AGUI_PORT
+serve.run()  # uvicorn on AGUI_HOST/AGUI_PORT
 ```
 
 The function receives the turn's `user_input`, the frontend's replayed `agui_history`, the

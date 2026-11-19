@@ -51,7 +51,6 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from ag_ui.core import RunAgentInput
-from rb2.ext.files import FileRef
 
 from rb2.core.adapter import (
     AdapterCut,
@@ -67,10 +66,11 @@ from rb2.core.adapter import (
 from rb2.core.events import assistant_text_from_events, tool_names_from_events
 from rb2.core.persistence import PersistencePolicyError, TurnRecord, journal_turn_memory
 from rb2.core.store import AguiStore, Permission, redacted_events
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.db import Database, ReadView, WriteView
+from rb2.history import host_schema as hs
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher
 from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
-from rb2.db import Database
+from rb2.history.tables import CONVERSATIONS
 
 from .capability import SessionScope
 from .observability import host_metrics

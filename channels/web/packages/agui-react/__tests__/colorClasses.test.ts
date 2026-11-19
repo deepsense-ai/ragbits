@@ -18,7 +18,7 @@ const ROOTS = [
     join(WEB, 'packages/agui-react/src'),
     join(WEB, 'packages/chat/src'),
     ...readdirSync(join(WEB, '../../extensions'))
-        .map((name) => join(WEB, '../../extensions', name, 'src'))
+        .map((name) => join(WEB, '../../extensions', name, 'src/rb2'))
         .filter((dir) => exists(dir))
         .flatMap((dir) => readdirSync(dir).map((pkg) => join(dir, pkg, 'ui/src')))
         .filter((dir) => exists(dir)),

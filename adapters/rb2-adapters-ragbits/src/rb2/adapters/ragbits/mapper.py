@@ -58,12 +58,13 @@ from ag_ui.core.events import (
     ReasoningMessageStartEvent,
     ReasoningStartEvent,
 )
+from rb2.adapter import SubagentProgress, flatten_tool_result, new_id
+
 from ragbits.agents import DownstreamAgentResult
 from ragbits.agents.confirmation import ConfirmationRequest
 from ragbits.agents.tool import ToolCallResult
 from ragbits.core.llms.base import Reasoning, ToolCall
 from ragbits.core.prompt.base import BasePrompt
-from rb2.adapter import SubagentProgress, flatten_tool_result, new_id
 
 logger = logging.getLogger("serve")
 

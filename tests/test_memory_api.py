@@ -26,8 +26,6 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
-from rb2.serve.app import build_fastapi_app
-from rb2.web import WebChannel
 from rb2.memory import (
     MEMORY_TTL,
     PANEL_TYPES,
@@ -60,6 +58,8 @@ from rb2.memory.messages import (
 )
 from rb2.memory.policy import REMEMBERED_BLOCK
 from rb2.memory.store import ENTRIES
+from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 
 KEY = Fernet.generate_key().decode()
 _STAMP = MemoryStamp(sdk="stub", version="1")

@@ -15,6 +15,7 @@ from claude_agent_sdk.types import (
     ToolResultBlock,
     ToolUseBlock,
 )
+from rb2.adapters.claude import ClaudeAguiMapper
 from rb2.core.events import (
     SubagentProgress,
     event_to_wire,
@@ -24,7 +25,6 @@ from rb2.core.events import (
     usage_by_model_from_calls,
     user_message_event,
 )
-from rb2.adapters.claude import ClaudeAguiMapper
 
 
 def _run_input(messages, resume: list[ResumeEntry] | None = None) -> RunAgentInput:

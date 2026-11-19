@@ -1,4 +1,5 @@
-"""``rb2-simulations``: the launcher-only ``/api/console/simulations`` contract, composed through ``RagbitsApp.use``."""
+"""``rb2-simulations``: the launcher-only ``/api/console/simulations`` contract, composed
+through ``RagbitsApp.use``."""
 
 from __future__ import annotations
 

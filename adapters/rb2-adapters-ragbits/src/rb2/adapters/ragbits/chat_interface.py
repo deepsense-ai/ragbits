@@ -56,9 +56,6 @@ from ag_ui.core.events import (
     ReasoningStartEvent,
 )
 from pydantic import ValidationError
-from ragbits.chat.auth.types import User
-from ragbits.chat.interface import ChatInterface
-from ragbits.chat.interface.types import ChatContext, ChatResponse, LiveUpdateType
 from rb2 import WebChannel
 from rb2.adapter import (
     AdapterCut,
@@ -80,6 +77,10 @@ from rb2.adapter import (
     settings_for,
     usage_event,
 )
+
+from ragbits.chat.auth.types import User
+from ragbits.chat.interface import ChatInterface
+from ragbits.chat.interface.types import ChatContext, ChatResponse, LiveUpdateType
 
 from .compaction import is_context_limit_error, trim_history
 from .confirmations import confirmations_from_resume, run_finished, unanswered_user_text

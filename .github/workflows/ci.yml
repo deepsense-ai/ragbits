@@ -37,7 +37,7 @@ jobs:
       # decision record rests on — the layers and the identity seam (ADR 0037, ADR 0039) — and
       # a boundary that is only checked locally is a boundary that drifts on a pull request.
       - name: Import boundaries (import-linter contracts)
-        run: uv run lint-imports
+        run: uv run python bin/lint_imports.py
 
       - name: Extension package boundaries
         run: uv run python bin/check_extension_imports.py

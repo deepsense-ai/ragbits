@@ -20,16 +20,16 @@ package = false
 # index to resolve it from. A source is not a dependency — the ones you never add cost this
 # project nothing.
 [tool.uv.sources]
-ragbits = { path = "{{ragbits_repo}}/core/rb2", editable = true }
+rb2 = { path = "{{ragbits_repo}}/core/rb2", editable = true }
 rb2-db = { path = "{{ragbits_repo}}/core/rb2-db", editable = true }
 
 # One per agent SDK. Yours is in `dependencies` above; the others are here so switching is an edit.
 rb2-adapters-claude = { path = "{{ragbits_repo}}/adapters/rb2-adapters-claude", editable = true }
-rb2-adapters-langgraph = { path = "{{ragbits_repo}}/adapters/rb2-adapters-langgraph", editable = true }
 rb2-adapters-openai = { path = "{{ragbits_repo}}/adapters/rb2-adapters-openai", editable = true }
 rb2-adapters-pi = { path = "{{ragbits_repo}}/adapters/rb2-adapters-pi", editable = true }
 rb2-adapters-pydantic = { path = "{{ragbits_repo}}/adapters/rb2-adapters-pydantic", editable = true }
 rb2-adapters-ragbits = { path = "{{ragbits_repo}}/adapters/rb2-adapters-ragbits", editable = true }
+rb2-adapters-langgraph = { path = "{{ragbits_repo}}/adapters/rb2-adapters-langgraph", editable = true }
 
 # Optional features. `uv add <name>` is the on-switch; a file in extensions/ is where its
 # configuration goes, when it needs any.
@@ -59,7 +59,7 @@ rb2-simulations = { path = "{{ragbits_repo}}/extensions/rb2-simulations", editab
 rb2-skills = { path = "{{ragbits_repo}}/extensions/rb2-skills", editable = true }
 rb2-slack = { path = "{{ragbits_repo}}/channels/rb2-slack", editable = true }
 rb2-mcp = { path = "{{ragbits_repo}}/channels/rb2-mcp", editable = true }
-ragbits-desktop = { path = "{{ragbits_repo}}/channels/rb2-desktop", editable = true }
+rb2-desktop = { path = "{{ragbits_repo}}/channels/rb2-desktop", editable = true }
 rb2-voice = { path = "{{ragbits_repo}}/extensions/rb2-voice", editable = true }
 rb2-voice-mistral = { path = "{{ragbits_repo}}/extensions/rb2-voice-mistral", editable = true }
 rb2-theme-forest = { path = "{{ragbits_repo}}/extensions/rb2-theme-forest", editable = true }

@@ -38,10 +38,11 @@ from collections.abc import Sequence
 from typing import Annotated, Any
 
 from ag_ui.core import Interrupt, ResumeEntry
-from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import DeferredToolResults, ModelRetry, Tool
 from pydantic_ai.exceptions import CallDeferred
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
+
+from pydantic import BaseModel, Field, StringConstraints
 
 #: ``Interrupt.reason`` of a questionnaire — what the web chat's reducer keys the form card on.
 QUESTIONNAIRE_REASON = "questionnaire"

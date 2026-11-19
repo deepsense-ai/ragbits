@@ -11,7 +11,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from pydantic import ValidationError
 from pydantic_ai import ModelMessagesTypeAdapter
 from pydantic_ai.messages import (
     ModelMessage,
@@ -24,6 +23,8 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.tools import RunContext
 from pydantic_ai_harness.compaction import CompactionStrategy, SupportsFocus, is_pinned
+
+from pydantic import ValidationError
 
 from .cache import TtlCache
 

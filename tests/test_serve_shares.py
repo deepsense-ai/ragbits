@@ -33,6 +33,8 @@ from ag_ui.core import (
 )
 from fastapi.testclient import TestClient
 from launcher_credential import signed_user_headers
+from rb2.auth.session_store import AuthSessionStore
+from rb2.auth.tables import ADDRESSES, USERS
 from rb2.core.adapter import AppCut, MemoryStamp, TurnContext
 from rb2.core.store import AguiStore, Permission
 from rb2.history import aggregate
@@ -48,8 +50,6 @@ from rb2.history.tables import (
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
 from rb2.serve.identity import Principal, get_principal
-from rb2.auth.session_store import AuthSessionStore
-from rb2.auth.tables import ADDRESSES, USERS
 from rb2.shares.store import (
     CONVERSATION_SHARES,
     PENDING_SHARES,

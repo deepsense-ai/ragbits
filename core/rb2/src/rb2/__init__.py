@@ -24,6 +24,12 @@ the HTTP layer (FastAPI) in through this package's ``__init__`` (ADR 0037).
 
 from __future__ import annotations
 
+import pkgutil
+
+# Sibling distributions (rb2-db, rb2-auth, the adapters, ...) each ship a
+# rb2.<x> subpackage from their own source root; extend_path lets them all resolve.
+__path__ = pkgutil.extend_path(__path__, __name__)
+
 import importlib
 from typing import TYPE_CHECKING, Any
 
@@ -67,10 +73,10 @@ _PUBLIC: dict[str, str] = {
     "WebChannel": "rb2.web",
     "run": "rb2.serve",
     # the seams and helpers an agent author reaches for — rb2.core
-    "BackgroundTask": "rb2.core.config",
-    "BackgroundTaskFailed": "rb2.core.config",
-    "TaskContext": "rb2.core.config",
-    "TaskState": "rb2.core.config",
+    "BackgroundTask": "rb2.core.background",
+    "BackgroundTaskFailed": "rb2.core.background",
+    "TaskContext": "rb2.core.background",
+    "TaskState": "rb2.core.background",
     "AgentRegistration": "rb2.core.registration",
     "UserContext": "rb2.core.registration",
     "init_agent": "rb2.core.registration",

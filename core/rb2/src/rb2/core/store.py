@@ -31,14 +31,13 @@ from datetime import datetime
 from enum import Enum
 from typing import TypeVar
 
-from rb2.db import Database
-
 from rb2.config import event_log_redaction_enabled
 from rb2.core.redaction import redact_value
 from rb2.core.screening_metrics import SCREENING_CHECKS, SCREENING_FAILURES
+from rb2.db import Database
 from rb2.history.blobs import extract_blob_refs, record_blob_refs
 from rb2.history.local_first import reader_for, supplemented_get, supplemented_prefix
-from rb2.history.pricing import ModelPrice, call_row_cost_usd, price_call, price_calls
+from rb2.history.stores.base import HistoryStore
 from rb2.history.tables import (
     AGUI_EVENTS,
     BLOB_REFS,

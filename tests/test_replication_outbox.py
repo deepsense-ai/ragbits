@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import pytest
+from rb2.db import Context, Database, apply_schemas
 from rb2.history import replication
 from rb2.history.replication import (
     DRAIN_BATCH_SIZE,
@@ -25,8 +26,16 @@ from rb2.history.replication import (
     install,
     pending,
 )
-from rb2.history.tables import BLOBS, CONVERSATIONS, CORE, CORE_SCHEMA, MESSAGES, REPLICATION_OUTBOX, now_utc, to_us
-from rb2.db import Context, Database, apply_schemas
+from rb2.history.tables import (
+    BLOBS,
+    CONVERSATIONS,
+    CORE,
+    CORE_SCHEMA,
+    MESSAGES,
+    REPLICATION_OUTBOX,
+    now_utc,
+    to_us,
+)
 
 
 @pytest.fixture()

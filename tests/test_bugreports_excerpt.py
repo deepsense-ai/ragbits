@@ -24,15 +24,6 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
-from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.core.extension import discover_extensions
-from rb2.core.identity import Principal
-from rb2.core.runtime import AgentRuntime
-from rb2.core.store import AguiStore
-from rb2.history.retention import RetentionPolicy, purge
-from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, CONVERSATIONS_BY_UPDATED, CORE, now_utc, to_us
-from rb2.serve.app import build_fastapi_app
-from rb2.serve.identity import get_principal
 from rb2.bugreports import (
     EXCERPT_SDK,
     ExcerptError,
@@ -54,6 +45,15 @@ from rb2.bugreports.excerpt import OTHER_AUTHOR, PROVENANCE_KEY, ExcerptTurn
 from rb2.bugreports.section import DELETE_HINT, ReportsSectionHooks
 from rb2.bugreports.store import EXCERPTS, EXCERPTS_BY_ID, REPORTS, excerpt_dependents
 from rb2.bugreports.transcript import TurnSelection
+from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.core.extension import discover_extensions
+from rb2.core.identity import Principal
+from rb2.core.runtime import AgentRuntime
+from rb2.core.store import AguiStore
+from rb2.history.retention import RetentionPolicy, purge
+from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, CONVERSATIONS_BY_UPDATED, CORE, now_utc, to_us
+from rb2.serve.app import build_fastapi_app
+from rb2.serve.identity import get_principal
 from rb2.shares.store import PENDING_SHARES
 
 _STAMP = MemoryStamp(sdk="stub", version="1")

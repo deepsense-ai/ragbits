@@ -51,8 +51,19 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Policy, Server, Turn, TurnHooks, WebSurface
 from rb2.db import Database
+from rb2.ext import (
+    Console,
+    ConsolePermission,
+    Data,
+    Erasure,
+    Extension,
+    Policy,
+    Server,
+    Turn,
+    TurnHooks,
+    WebSurface,
+)
 
 from .evaluate import (
     REGISTRY_ATTR,

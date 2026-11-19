@@ -41,7 +41,8 @@ main() {
     ln -sfn "$destination/ragbits-desktop" "$bin_dir/ragbits-desktop"
     rm -rf "$stage"
     trap - EXIT
-    printf 'Desktop client installed or updated. Quit any running client, then run:\n  %s/ragbits-desktop\n' "$bin_dir"
+    printf 'Desktop client installed or updated. Quit any running client, then run:\n'
+    printf '  %s/ragbits-desktop\n' "$bin_dir"
 }
 main
 """

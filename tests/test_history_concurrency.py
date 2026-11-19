@@ -19,6 +19,7 @@ from datetime import timedelta
 
 from rb2.core.session_store import RedbSessionStore
 from rb2.core.store import AguiStore
+from rb2.db import Database, apply_schemas
 from rb2.history.retention import purge_conversation_data
 from rb2.history.stores import OpenAIAgentsStore
 from rb2.history.tables import (
@@ -33,7 +34,6 @@ from rb2.history.tables import (
     now_utc,
     to_us,
 )
-from rb2.db import Database, apply_schemas
 
 WRITERS = 2
 ROUNDS = 5

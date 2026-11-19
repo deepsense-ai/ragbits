@@ -28,6 +28,7 @@ from agents.memory.openai_responses_compaction_session import (
     _normalize_compaction_output_items,
     _strip_orphaned_assistant_ids,
 )
+
 from openai import AsyncOpenAI, BadRequestError
 
 logger = logging.getLogger("serve")

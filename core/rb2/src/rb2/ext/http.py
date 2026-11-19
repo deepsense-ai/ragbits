@@ -20,9 +20,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request
-from rb2.db import Database
 
 from rb2.core.limits import FixedWindowLimit
+from rb2.db import Database
 from rb2.serve.agui import ClosingStreamingResponse, read_run_input, relay_turn
 from rb2.serve.identity import LauncherIdentityProvider, get_principal
 from rb2.serve.launcher import SCOPE_ADMIN, launcher_only, require_launcher

@@ -20,7 +20,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import rb2
-from rb2.web import WebChannel
 from rb2.analytics import (
     Column,
     Dataset,
@@ -33,6 +32,7 @@ from rb2.analytics import (
     TimeBucket,
     analytics,
 )
+from rb2.web import WebChannel
 
 EPOCH = datetime(2026, 6, 1, tzinfo=timezone.utc)
 REGIONS = ("emea", "amer", "apac")

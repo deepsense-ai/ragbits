@@ -153,7 +153,6 @@ class DatabaseFileStorage:
 
     async def put(self, tenant_id: str, owner_id: str, key: str, data: bytes, *, content_type: str) -> FileRef:
         from rb2.db import Context
-
         from rb2.history.tables import CORE, FILES, now_utc
 
         _validate_scope(tenant_id, owner_id)
@@ -178,7 +177,6 @@ class DatabaseFileStorage:
 
     async def delete(self, ref: FileRef) -> None:
         from rb2.db import Context
-
         from rb2.history.tables import CORE, FILES
 
         await self.db.awrite(

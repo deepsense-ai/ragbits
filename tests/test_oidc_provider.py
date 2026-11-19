@@ -18,8 +18,6 @@ import respx
 import signing_issuer
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
-from rb2.serve.app import build_fastapi_app
-from rb2.web import WebChannel
 from rb2.auth import auth, oidc_provider_from_env
 from rb2.auth.oidc import (
     OidcConfigurationError,
@@ -32,6 +30,8 @@ from rb2.auth.oidc import (
 from rb2.auth.providers import OAuth2Provider
 from rb2.auth.registry import DuplicateProviderError, SignInUnavailableError
 from rb2.auth.types import User
+from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 
 ISSUER = "https://id.example.com"
 DISCOVERY = f"{ISSUER}/.well-known/openid-configuration"

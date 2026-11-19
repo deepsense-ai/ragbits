@@ -46,10 +46,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
-from rb2.db import Context, Database, ReadView, WriteView, pack_key, prefix_range
-
 from rb2.core.store import Permission, owned_by
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.db import Context, Database, ReadView, WriteView, pack_key, prefix_range
+from rb2.history import host_schema as hs
 from rb2.history.blobs import ORIGIN_GENERATED, BlobRead, BlobStore, is_blob_ref, record_blob_refs
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.tables import AGUI_EVENTS, CONVERSATION_BLOBS, CONVERSATIONS, CORE, MEMORY_JOURNAL

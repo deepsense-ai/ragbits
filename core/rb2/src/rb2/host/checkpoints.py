@@ -61,8 +61,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from rb2.db import Context, Database, ReadView, WriteView
-
 from rb2.core.session_store import (
     CLAUDE_SESSION_KIND,
     append_session_entries_in,
@@ -70,8 +68,9 @@ from rb2.core.session_store import (
     session_stream_key,
     session_subpaths_in,
 )
+from rb2.db import Context, Database, ReadView, WriteView
 from rb2.history import checkpoints as cp
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.history import host_schema as hs
 from rb2.history.memory_journal import MemoryJournalStore, fold_chunks
 from rb2.history.tables import CORE
 

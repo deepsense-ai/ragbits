@@ -17,7 +17,6 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from rb2.core.extension import discover_extensions
 from rb2.serve.app import build_fastapi_app
-from rb2.web import WebChannel
 from rb2.settings.schema import (
     MAX_SETTING_ABS,
     MAX_SETTING_CHARS,
@@ -28,6 +27,7 @@ from rb2.settings.schema import (
     unsupported_fields,
 )
 from rb2.settings.store import SettingsStore
+from rb2.web import WebChannel
 
 
 class Prefs(BaseModel):

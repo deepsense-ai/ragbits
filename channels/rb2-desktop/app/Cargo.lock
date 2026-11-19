@@ -2678,6 +2678,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "ragbits-desktop"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cpal",
+ "directories",
+ "eframe",
+ "egui-phosphor",
+ "egui_commonmark",
+ "global-hotkey",
+ "hound",
+ "image",
+ "libc",
+ "reqwest",
+ "rodio",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+ "tracing-subscriber",
+ "uuid",
+ "webbrowser",
+ "winit",
+]
+
+[[package]]
 name = "rand"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2843,32 +2869,6 @@ checksum = "e7ceb6607dd738c99bc8cb28eff249b7cd5c8ec88b9db96c0608c1480d140fb1"
 dependencies = [
  "cpal",
  "symphonia",
-]
-
-[[package]]
-name = "rb2-desktop"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "cpal",
- "directories",
- "eframe",
- "egui-phosphor",
- "egui_commonmark",
- "global-hotkey",
- "hound",
- "image",
- "libc",
- "reqwest",
- "rodio",
- "serde",
- "serde_json",
- "sha2",
- "toml",
- "tracing-subscriber",
- "uuid",
- "webbrowser",
- "winit",
 ]
 
 [[package]]

@@ -37,7 +37,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from rb2.core.channel import ChannelAction, ChannelActionRefused, ChannelDescription, LocationPage, LocationReads
+from rb2.core.channel import (
+    ChannelAction,
+    ChannelActionRefused,
+    ChannelDescription,
+    LocationPage,
+    LocationReads,
+)
 from rb2.core.extension import Extension
 from rb2.core.redaction import redact_value
 from rb2.core.runtime import AgentRuntime

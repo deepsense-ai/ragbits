@@ -1721,7 +1721,8 @@ mod tests {
         .unwrap();
         assert_eq!(ports(&config), (8001, 8102));
 
-        for bad in [("RAGBITS_PORT", "0"), ("RAGBITS_PORT", "eighty"), ("RAGBITS_PROJECT_PORT", "70000")]
+        for bad in
+            [("RAGBITS_PORT", "0"), ("RAGBITS_PORT", "eighty"), ("RAGBITS_PROJECT_PORT", "70000")]
         {
             let err = apply_port_overrides(&mut config, vars(&[bad])).unwrap_err().to_string();
             assert!(err.contains("is not a port"), "{bad:?} -> {err}");

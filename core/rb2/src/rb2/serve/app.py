@@ -58,7 +58,6 @@ from typing import TYPE_CHECKING, Annotated, Any
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from rb2.db import Database
 
 from rb2.config import ConfigError, StorageConfig, base_url
 from rb2.core.adapter import AgentAdapter
@@ -73,6 +72,7 @@ from rb2.core.identity import IdentityContribution
 from rb2.core.persistence import PersistencePolicy
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
+from rb2.db import Database
 from rb2.history.memory_journal import PayloadCipher
 from rb2.history.retention import ErasureRefused, dependents_fingerprint
 

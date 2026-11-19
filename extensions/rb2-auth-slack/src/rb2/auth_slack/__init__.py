@@ -15,7 +15,6 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from rb2.ext.config import configured, load_env
 from rb2.auth import AuthConfig, OAuth2Provider, OAuth2SignInProvider, SignInRefused, User, claim_is_true
 from rb2.auth.config import (
     base_url,
@@ -26,6 +25,7 @@ from rb2.auth.config import (
 )
 from rb2.auth.credentials import normalize_email
 from rb2.auth.providers import isolated_tenant
+from rb2.ext.config import configured, load_env
 
 #: The claim Slack names the signer's workspace with. Namespaced by URL because it is not OIDC's.
 TEAM_CLAIM = "https://slack.com/team_id"

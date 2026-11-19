@@ -33,11 +33,12 @@ from typing import Any
 
 from ag_ui.core import BaseEvent
 from pydantic import BaseModel, TypeAdapter, ValidationError
+from rb2.adapter import SubagentDeclaration, SubagentOutcome
+
 from ragbits.agents import Agent
 from ragbits.agents.tool import Tool
 from ragbits.core.prompt import Prompt
 from ragbits.core.prompt.base import BasePrompt
-from rb2.adapter import SubagentDeclaration, SubagentOutcome
 
 from .connections import to_tool
 from .mapper import RagbitsAguiMapper

@@ -161,7 +161,9 @@ def test_an_agent_needs_its_identity_and_a_host_must_not_have_one() -> None:
     with pytest.raises(contracts.ContractError) as caught:
         contracts.check_role_environment("agent", {"RAGBITS_RUNTIME_ID": "r"})
     assert "RAGBITS_HOST_URL" in str(caught.value) and "RAGBITS_RUNTIME_TOKEN" in str(caught.value)
-    contracts.check_role_environment("host", {"RAGBITS_POSTGRES_DSN": "postgresql://x", "RAGBITS_EXECUTION_MODE": "user"})
+    contracts.check_role_environment(
+        "host", {"RAGBITS_POSTGRES_DSN": "postgresql://x", "RAGBITS_EXECUTION_MODE": "user"}
+    )
     contracts.check_role_environment("standalone", {"RAGBITS_DB_PATH": "/x.redb", "RAGBITS_AGGREGATE_URL": "http://l"})
     with pytest.raises(contracts.ContractError) as caught:
         contracts.check_role_environment("host", {"RAGBITS_RUNTIME_TOKEN": "t"})

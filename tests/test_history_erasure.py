@@ -10,10 +10,17 @@ from __future__ import annotations
 
 import pytest
 from ag_ui.core import RunAgentInput
+from rb2.bugreports import BugReportStore
+from rb2.bugreports import erase_conversation as bugreports_eraser
+from rb2.bugreports.store import REPORTS
 from rb2.core.adapter import TurnContext
 from rb2.core.runtime import _persist_turn
 from rb2.core.session_store import RedbSessionStore
 from rb2.core.store import AguiStore
+from rb2.db import Database, WriteView
+from rb2.feedback import FeedbackStore
+from rb2.feedback import erase_conversation as feedback_eraser
+from rb2.feedback.store import FEEDBACK
 from rb2.history import retention
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
@@ -38,13 +45,6 @@ from rb2.history.tables import (
     REPLICATION_OUTBOX,
     TURNS,
 )
-from rb2.bugreports import BugReportStore
-from rb2.bugreports import erase_conversation as bugreports_eraser
-from rb2.bugreports.store import REPORTS
-from rb2.db import Database, WriteView
-from rb2.feedback.store import FEEDBACK
-from rb2.feedback import erase_conversation as feedback_eraser
-from rb2.serve.app import build_fastapi_app
 
 #: What the serve app passes for the installed extensions (see build_fastapi_app's erase wiring).
 EXTENSION_ERASERS = {"feedback": feedback_eraser, "bugreports": bugreports_eraser}

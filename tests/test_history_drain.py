@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from rb2.db import Database, apply_schemas
 from rb2.history.drain import (
     BACKOFF_CEILING_S,
     AggregateClient,
@@ -26,7 +27,6 @@ from rb2.history.drain import (
 from rb2.history.lease import NoLeases
 from rb2.history.replication import DRAIN_BATCH_SIZE, depth, enqueue_envelope, pending
 from rb2.history.tables import BLOBS, CORE_SCHEMA, REPLICATION_OUTBOX
-from rb2.db import Database, apply_schemas
 
 AGG_URL = "http://launcher.test/"
 TABLES = [{"module": "core", "table": "turns", "key": [{"name": "tenant", "kind": "str"}]}]

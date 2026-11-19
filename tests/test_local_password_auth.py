@@ -19,10 +19,6 @@ import pytest
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
-from rb2.serve.app import build_fastapi_app
-from rb2.serve.configuration import resolve_extensions
-from rb2.auth.oidc import OidcDiscoveryError
-from rb2.web import WebChannel
 from rb2.auth import AuthConfig, auth
 from rb2.auth.credentials import (
     MIN_PASSWORD_LENGTH,
@@ -32,12 +28,16 @@ from rb2.auth.credentials import (
     verify_password,
 )
 from rb2.auth.password import LoginAccepted, LoginRefused, PasswordAuthenticationBackend
-from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
-from ragbits_auth.router import AdminUserResponse
+from rb2.auth.registry import OAuth2SignInProvider, PasswordSignInProvider
+from rb2.auth.router import AdminUserResponse
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import ADDRESSES, CREDENTIALS, USERS
 from rb2.auth.throttle import LoginThrottle, LoginThrottles
 from rb2.auth_google import GoogleOAuth2Provider
+from rb2.serve.app import build_fastapi_app
+from rb2.serve.configuration import resolve_extensions
+from rb2.serve.launcher import SCOPE_ADMIN
+from rb2.web import WebChannel
 
 
 def account_id_for(db, address: str) -> str:

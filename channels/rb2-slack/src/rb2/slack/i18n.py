@@ -26,7 +26,9 @@ from pathlib import Path
 #: The language the channel speaks when nothing tells it otherwise; its texts are the keys.
 DEFAULT_LANGUAGE = "en"
 #: The language of the message or click being handled.
-CURRENT_LANGUAGE: contextvars.ContextVar[str] = contextvars.ContextVar("ragbits_slack_language", default=DEFAULT_LANGUAGE)
+CURRENT_LANGUAGE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "ragbits_slack_language", default=DEFAULT_LANGUAGE
+)
 #: Tells the language of a message (a code such as ``"pl"``).
 LanguageOf = Callable[[str], str]
 #: The application's translations: a language code to the English text and what to say instead.

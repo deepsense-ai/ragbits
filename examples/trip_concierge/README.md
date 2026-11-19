@@ -22,7 +22,7 @@ Every framework feature, and where it lives in this example:
 
 | Feature | Where |
 | --- | --- |
-| `ragbits.create_app()` + `@app.agent` function path | `agent.py` — `trip_concierge` |
+| `rb2.create_app()` + `@app.agent` function path | `agent.py` — `trip_concierge` |
 | Native Pydantic AI streaming (`run_stream_events`) | `agent.py` — concierge run |
 | Tools: `@tool` (deps), `@tool_plain`, shared plain function | `agent.py` — `update_plan`, `save_itinerary`, `web_search` |
 | Multi-run turn, usage accumulation (ADR 0008) | `agent.py` — `AgentRunResultEvent` per researcher |

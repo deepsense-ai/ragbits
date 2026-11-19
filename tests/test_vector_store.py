@@ -3,9 +3,16 @@
 import pytest
 import rb2
 from fastapi.testclient import TestClient
-from rb2.serve import configuration
 from rb2.db import Database, apply_schemas
-from rb2.vector_store import IndexSpec, LocalVectorStore, SearchQuery, VectorRecord, VectorStoreError, vector_store
+from rb2.serve import configuration
+from rb2.vector_store import (
+    IndexSpec,
+    LocalVectorStore,
+    SearchQuery,
+    VectorRecord,
+    VectorStoreError,
+    vector_store,
+)
 from rb2.vector_store.local import MODULE, SCHEMA, erase_tenant
 
 

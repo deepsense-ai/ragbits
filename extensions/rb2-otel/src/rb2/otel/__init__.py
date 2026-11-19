@@ -23,7 +23,6 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import Span, Status, StatusCode
 from opentelemetry.util.types import AttributeValue
-
 from rb2.otel.config import otlp_endpoint, service_name
 
 _TRACER_NAME = "rb2.otel"

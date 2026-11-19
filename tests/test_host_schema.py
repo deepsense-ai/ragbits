@@ -7,7 +7,8 @@ import os
 from datetime import datetime, timezone
 
 import pytest
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.db import Context, Database, SqliteOptions, apply_schemas
+from rb2.history import host_schema as hs
 from rb2.history.host_schema import (
     CAPABILITY_REVOCATIONS,
     COMMITS,
@@ -32,7 +33,6 @@ from rb2.history.host_schema import (
     payload_digest,
 )
 from rb2.history.tables import CONVERSATIONS, CORE, CORE_SCHEMA, MESSAGES
-from rb2.db import Context, Database, SqliteOptions, apply_schemas
 
 
 @pytest.fixture

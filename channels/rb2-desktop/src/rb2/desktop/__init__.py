@@ -151,7 +151,8 @@ class DesktopChannel:
         problems: list[str] = []
         if not voice.get("enabled"):
             problems.append(
-                "Voice is off: install rb2-voice and a provider (rb2-voice-mistral, rb2-voice-elevenlabs) "
+                "Voice is off: install rb2-voice and a provider "
+                "(rb2-voice-mistral, rb2-voice-elevenlabs) "
                 "and configure it — the pet then takes spoken messages."
             )
         starter = settings_toml(
@@ -159,7 +160,8 @@ class DesktopChannel:
             root,
             header=[
                 "# The desktop app's settings — save as config.toml in its config directory",
-                "# (Linux ~/.config/ragbits-desktop, macOS ~/Library/Application Support/ai.ragbits.ragbits-desktop,",
+                "# (Linux ~/.config/ragbits-desktop,",
+                "#  macOS ~/Library/Application Support/ai.ragbits.ragbits-desktop,",
                 "#  Windows %APPDATA%\\ragbits\\ragbits-desktop\\config).",
             ],
         )

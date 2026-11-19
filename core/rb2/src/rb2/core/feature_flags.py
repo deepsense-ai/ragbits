@@ -21,8 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from rb2.ext.files import FileRef
-
+from rb2.db import Database, ReadView, WriteView
 from rb2.history.host_schema import FEATURE_FLAGS, HOST
 
 if TYPE_CHECKING:

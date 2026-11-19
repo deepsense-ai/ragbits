@@ -9,9 +9,16 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
-from rb2.serve.app import build_fastapi_app
 from rb2.connections import connections
-from rb2.slack import DEFAULT_USER_SCOPES, LINK_USER_SCOPES, Listener, RotatingBotToken, declare_connection, slack
+from rb2.serve.app import build_fastapi_app
+from rb2.slack import (
+    DEFAULT_USER_SCOPES,
+    LINK_USER_SCOPES,
+    Listener,
+    RotatingBotToken,
+    declare_connection,
+    slack,
+)
 
 CHANNELS = "/api/console/channels"
 BASE = "https://ragbits.example.com/travel"

@@ -21,6 +21,7 @@ from memory_helpers import memory_full
 from ragbits.agents import AgentResultStreaming
 from ragbits.core.llms.base import ToolCall, Usage, UsageItem
 from ragbits.core.prompt.base import SimplePrompt
+from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter
 from rb2.core.adapter import (
     AdapterCut,
     AppCut,
@@ -30,7 +31,6 @@ from rb2.core.adapter import (
     TurnContext,
     memory_outcome_of,
 )
-from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter
 
 
 def _run_input(text: str = "hi", thread_id: str = "t1", run_id: str = "r1") -> RunAgentInput:

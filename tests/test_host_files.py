@@ -19,8 +19,9 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from rb2.core.artifacts import UploadLimits
+from rb2.db import Context, Database, apply_schemas
 from rb2.history import blobs as blob_module
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.history import host_schema as hs
 from rb2.history.blobs import (
     BLOB_SCHEME,
     ORIGIN_GENERATED,
@@ -43,10 +44,9 @@ from rb2.host.errors import (
     UnsupportedOperation,
 )
 from rb2.host.files import FilePolicy, HostFileService
-from rb2.host.commit_pipeline import REFUSED_POLICY, HostCommitPipeline
+from rb2.host.session import SessionAuthority
 from rb2.host.session_client import ConversationSessionClient
 from rb2.host.session_transport import Transport, TransportPolicy, session_router
-from rb2.db import Context, Database, apply_schemas
 
 from .test_session_service import NOW, a_run, seed_conversation
 

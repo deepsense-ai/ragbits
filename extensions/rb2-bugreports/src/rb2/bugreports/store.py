@@ -16,7 +16,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from rb2.ext.record import CONVERSATIONS, DependentConversation, Erased, now_utc, owned_by, to_us
 from rb2.db import (
     Context,
     Database,
@@ -28,6 +27,7 @@ from rb2.db import (
     pack_key,
     prefix_range,
 )
+from rb2.ext.record import CONVERSATIONS, DependentConversation, Erased, now_utc, owned_by, to_us
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
 #: and the storage module handle all read it.

@@ -1,4 +1,5 @@
-"""The issuer distributions — rb2-auth-google, -slack, -github — and how rb2-auth finds them (ADR 0165).
+"""The issuer distributions — rb2-auth-google, -slack, -github — and how rb2-auth
+finds them (ADR 0165).
 
 Google's own flow is pinned in `test_auth_providers.py`; what is new here is that an issuer is found
 through an entry point rather than named by `rb2.auth`, that Slack's workspace is both its tenant

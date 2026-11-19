@@ -28,7 +28,6 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from rb2.db import Context, Database, WriteView
-
 from rb2.history.tables import (
     CLAUDE_SESSIONS,
     CLAUDE_SESSIONS_BY_CONV,

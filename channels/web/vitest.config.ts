@@ -44,7 +44,7 @@ export default defineConfig({
             'packages/*/__tests__/**/*.test.{ts,tsx}',
             'apps/*/src/**/*.test.{ts,tsx}',
             // Extension UI tests live with their serve extensions, inside the Python packages.
-            '../../extensions/*/src/*/ui/__tests__/**/*.test.{ts,tsx}',
+            '../../extensions/*/src/rb2/*/ui/__tests__/**/*.test.{ts,tsx}',
         ],
     },
 })

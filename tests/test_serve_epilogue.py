@@ -5,7 +5,7 @@ Covers the seam added on top of write-time annotations (ADR 0018):
 * an ``Annotator.classify`` may be **async** (awaited on the loop) or a **sync callable that returns
   a coroutine** (awaited via the ``isawaitable`` fallback) — both land labels;
 * a registered **epilogue** appends events to the turn's SSE stream after the reply
-  (``annotations_card`` → a ``ragbits.annotations`` CUSTOM frame; arbitrary producers too), and a
+  (``annotations_card`` → a ``rb2.annotations`` CUSTOM frame; arbitrary producers too), and a
   producer that raises is dropped best-effort;
 * an **errored** turn skips after-phase classification and emits no card, but still persists its
   already-computed ``before``-phase labels (ADR 0018);
@@ -165,7 +165,7 @@ def test_sync_callable_returning_coroutine_is_awaited(db_conn, tenant, monkeypat
 
 
 def test_epilogue_emits_annotations_card_after_the_reply(db_conn, tenant, monkeypatch):
-    """With an epilogue registered, the after-phase result is emitted as a ``ragbits.annotations``
+    """With an epilogue registered, the after-phase result is emitted as a ``rb2.annotations``
     CUSTOM frame appended to the stream *after* the reply — and the label is still stored (one
     classification feeds both)."""
     annotators = {"topic": Annotator(labels=("compensation", "other"), classify=lambda t: "compensation", version="v1")}

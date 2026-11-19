@@ -24,7 +24,8 @@ from datetime import datetime, timezone
 import pytest
 from rb2.core.persistence import PersistencePolicyError, TurnRecord
 from rb2.core.store import AguiStore, Permission
-from rb2.db import Context, Database, apply_schemas, observe
+from rb2.db import Context, Database, apply_schemas
+from rb2.history import host_schema as hs
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, CORE, CORE_SCHEMA, MEMORY_JOURNAL, TURNS
 from rb2.host import capability as cap
@@ -41,8 +42,7 @@ from rb2.host.commit_pipeline import (
     TurnMemory,
 )
 from rb2.host.errors import CapabilityRevoked, CommitConflict, UnsupportedOperation
-from rb2.host.commit_pipeline import REFUSED_POLICY, HostCommitPipeline
-from rb2.db import Context, Database, apply_schemas
+from rb2.host.session import SessionAuthority
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 

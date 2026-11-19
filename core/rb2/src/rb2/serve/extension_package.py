@@ -12,7 +12,8 @@
 
 Every module of the package whose name does not start with an underscore is imported, in name order,
 and its module-level ``extension`` is one entry of the list :meth:`RagbitsApp.configure` takes: a typed
-factory's result, ``rb2.disabled(id)``, ``rb2.behind_feature_flag(...)`` or ``rb2.in_debug(...)``.
+factory's result, ``rb2.disabled(id)``, ``rb2.behind_feature_flag(...)`` or
+``rb2.in_debug(...)``.
 Adding a feature's configuration is adding a file; a file without an ``extension``, or two files
 configuring one extension, fails the build naming the files.
 

@@ -5,7 +5,7 @@
   "workspaces": [
     "packages/*",
     "apps/*",
-    "../../extensions/*/src/*/ui"
+    "../../extensions/*/src/rb2/*/ui"
   ],
   "scripts": {
     "dev": "npm run dev --workspace=apps/chat",

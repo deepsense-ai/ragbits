@@ -16,7 +16,6 @@ from ag_ui.core.types import UserMessage as AguiUserMessage
 from memory_helpers import memory_full
 from ragbits.agents.exceptions import AgentMaxTokensExceededError
 from ragbits.core.llms.base import Usage, UsageItem
-from rb2.core.adapter import ContextWindowExceededError, Rewritten, TurnContext
 from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter
 from rb2.adapters.ragbits.compaction import (
     _SUMMARY_HEADER,
@@ -26,6 +25,7 @@ from rb2.adapters.ragbits.compaction import (
     is_context_limit_error,
     trim_history,
 )
+from rb2.core.adapter import ContextWindowExceededError, Rewritten, TurnContext
 
 from .test_ragbits_real_agent import FakeLLM
 from .test_serve_ragbits_adapter import _handle, _StubAgent, _usage

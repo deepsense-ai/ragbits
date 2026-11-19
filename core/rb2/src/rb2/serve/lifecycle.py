@@ -19,7 +19,7 @@ from typing import Any, cast
 
 from fastapi import FastAPI
 
-
+from rb2.config import base_url, base_url_is_insecure
 from rb2.core import background
 from rb2.core.background import BackgroundTask
 from rb2.core.config import shutdown_budget_s

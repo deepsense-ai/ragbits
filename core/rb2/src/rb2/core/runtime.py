@@ -41,8 +41,8 @@ from types import MappingProxyType
 from typing import Any
 
 from ag_ui.core import BaseEvent, CustomEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent, RunStartedEvent
-from rb2.db import Context, Database, WriteView, apply_schemas
 
+from rb2.db import Context, Database, WriteView, apply_schemas
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES

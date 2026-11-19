@@ -404,8 +404,8 @@ def test_an_unknown_field_is_ignored_not_refused() -> None:
 # covered, and a version integer that is not 3 is refused in the documented sentence.
 
 from jsonschema import Draft202012Validator  # noqa: E402
-from referencing import Registry, Resource  # noqa: E402
 from rb2 import contracts  # noqa: E402
+from referencing import Registry, Resource  # noqa: E402
 
 CONTRACT_V3 = Path(__file__).resolve().parents[1] / "contract" / "execution-provider" / "v3"
 SCHEMA_V3 = CONTRACT_V3 / "schema"

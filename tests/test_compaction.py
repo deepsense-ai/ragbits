@@ -24,10 +24,9 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import FunctionModel
-from rb2.core.adapter import ContextWindowExceededError, RunFailure, TurnContext
 from rb2.adapters.openai.compaction import compact_input_items
 from rb2.adapters.openai.compaction import is_context_limit_error as openai_is_context_limit
-from rb2.history.memory_journal import journal_delta
+from rb2.adapters.pydantic.adapter import PydanticAgentAdapter
 from rb2.adapters.pydantic.compaction import (
     _SUMMARY_HEADER,
     CompactionFailed,
@@ -36,6 +35,7 @@ from rb2.adapters.pydantic.compaction import (
     is_context_limit_error,
     is_context_limit_message,
 )
+from rb2.core.adapter import ContextWindowExceededError, RunFailure, TurnContext
 
 CONTEXT_BODY = {"error": {"code": "context_length_exceeded", "message": "This model's maximum context length is..."}}
 

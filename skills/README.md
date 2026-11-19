@@ -7,7 +7,7 @@ with snippets taken from the real API.
 
 The Python packages ship under **`rb2`** (`import rb2`, `rb2.feedback`; distributions `rb2`,
 `rb2-feedback`, `rb2-adapters-pydantic`). ragbits v1 keeps its own `ragbits.*` names and installs
-your code imports today.
+beside them for the v1 adapter. The skills use those names, because they are what your code imports.
 
 | Skill | Load it when you… |
 | --- | --- |

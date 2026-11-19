@@ -13,8 +13,6 @@ import asyncio
 import pytest
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
-from rb2.serve.app import build_fastapi_app
-from rb2.web import WebChannel
 from rb2.auth import (
     AuthConfig,
     AuthSessionStore,
@@ -30,6 +28,8 @@ from rb2.auth.registry import (
     PasswordSignInProvider,
 )
 from rb2.auth_google import GoogleOAuth2Provider
+from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 
 
 def _google_config() -> AuthConfig:

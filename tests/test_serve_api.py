@@ -25,8 +25,11 @@ from ag_ui.core import (
 )
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
+from rb2.bugreports.store import REPORTS
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import Extension
+from rb2.feedback import feedback
+from rb2.feedback.store import FEEDBACK
 from rb2.history import retention
 from rb2.history.retention import DependentConversation
 from rb2.history.tables import (
@@ -41,9 +44,6 @@ from rb2.history.tables import (
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
 from rb2.web import WebChannel
-from rb2.bugreports.store import REPORTS
-from rb2.feedback import feedback
-from rb2.serve.app import build_fastapi_app
 
 #: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
 _STUB_STAMP = MemoryStamp(sdk="stub", version="1")

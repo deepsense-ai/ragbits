@@ -47,6 +47,7 @@ from datetime import datetime
 from typing import Any, TypeVar
 
 import httpx
+
 from rb2.db import Database, TableRef
 
 from .drain import ROUTE_PREFIX, AggregateUnavailable, wire_key

@@ -4,6 +4,7 @@ from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
+
 from ragbits.chat.auth.backends import ListAuthenticationBackend
 from ragbits.chat.auth.types import SessionStore, User
 

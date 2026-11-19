@@ -315,7 +315,9 @@ pub fn find_ragbits_repo() -> Result<std::path::PathBuf> {
             }
         }
     }
-    bail!("cannot find a ragbits checkout for the scaffold's dev package sources — set RAGBITS_REPO")
+    bail!(
+        "cannot find a ragbits checkout for the scaffold's dev package sources — set RAGBITS_REPO"
+    )
 }
 
 #[cfg(test)]
@@ -486,10 +488,7 @@ mod tests {
             .iter()
             .map(|dependency| dependency.as_str().expect("a string"))
             .collect();
-        assert_eq!(
-            dependencies,
-            ["ragbits", "rb2-adapters-pydantic", "rb2-search", "rb2-feedback"]
-        );
+        assert_eq!(dependencies, ["rb2", "rb2-adapters-pydantic", "rb2-search", "rb2-feedback"]);
         assert!(file(&files, "extensions/search.py").contains("extension = search("));
         assert!(file(&files, "extensions/feedback.py").contains("extension = feedback("));
         assert!(!files.iter().any(|(n, _)| n == "extensions/shares.py"), "only what was chosen");
@@ -500,7 +499,7 @@ mod tests {
         let ids: Vec<&str> = EXTENSIONS.iter().map(|(id, _, _)| *id).collect();
         let files = rendered_with("pydantic_ai", &ids);
         for (id, distribution, _) in EXTENSIONS {
-            let module = distribution.replace('-', "_");
+            let module = distribution.replacen("rb2-", "rb2.", 1).replace('-', "_");
             let source = file(&files, &format!("extensions/{id}.py"));
             assert!(source.contains(&format!("from {module} import")), "{id} imports {module}");
             assert!(source.contains("\nextension = "), "{id} binds `extension`");

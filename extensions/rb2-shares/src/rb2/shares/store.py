@@ -24,6 +24,8 @@ import secrets
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
+
 # Share-specific, but still core's: `tests/test_history_config.py` pins it to
 # `rb2.core.config`, so moving the knob here is a separate change (ADR 0059 follow-up).
 from rb2.ext.config import pending_share_ttl_days
@@ -36,7 +38,6 @@ from rb2.ext.record import (
     now_utc,
     parse_permission,
 )
-from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
 from .options import SharingOptions
 

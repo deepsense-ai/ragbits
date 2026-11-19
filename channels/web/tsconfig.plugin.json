@@ -1,5 +1,5 @@
 {
-    "//": "The shared base of every extension's web surface (extensions/*/src/*/ui): each one's tsconfig is `extends` + `include`. Paths resolve against this directory, so a plugin compiles against the chat packages' sources wherever its Python package lives.",
+    "//": "The shared base of every extension's web surface (extensions/*/src/rb2/*/ui): each one's tsconfig is `extends` + `include`. Paths resolve against this directory, so a plugin compiles against the chat packages' sources wherever its Python package lives.",
     "compilerOptions": {
         "target": "ES2022",
         "lib": ["ES2022", "DOM", "DOM.Iterable"],

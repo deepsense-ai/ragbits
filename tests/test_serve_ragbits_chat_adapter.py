@@ -26,10 +26,7 @@ from ragbits.chat.interface.types import (
     LiveUpdateType,
 )
 from ragbits.chat.interface.ui_customization import HeaderCustomization, UICustomization
-from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext, memory_outcome_of
-from rb2.core.artifacts import ArtifactSink, reset_artifact_sink, set_artifact_sink
-from rb2.core.events import ARTIFACT_EVENT
-from rb2.adapters.ragbits.state import STATE
+from rb2.adapters.ragbits import RagbitsChatAdapter, serve_chat_interface
 from rb2.adapters.ragbits.chat_interface import (
     MAX_CHUNKED_BYTES,
     MAX_CHUNKS_PER_FILE,
@@ -38,6 +35,9 @@ from rb2.adapters.ragbits.chat_interface import (
     ChatResponseMapper,
 )
 from rb2.adapters.ragbits.state import EXTENSION_ID, _StateHooks
+from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext, memory_outcome_of
+from rb2.core.artifacts import ArtifactSink, reset_artifact_sink, set_artifact_sink
+from rb2.core.events import ARTIFACT_EVENT
 
 
 def _run_input(text: str = "hi") -> RunAgentInput:

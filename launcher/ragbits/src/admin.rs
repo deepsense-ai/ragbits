@@ -1877,7 +1877,10 @@ mod directory_header_tests {
     #[test]
     fn a_comma_separated_header_splits_and_trims() {
         let map = headers(&[("x-ragbits-directory-roles", "admin, reviewer ,analyst")]);
-        assert_eq!(header_list(&map, "x-ragbits-directory-roles"), ["admin", "reviewer", "analyst"]);
+        assert_eq!(
+            header_list(&map, "x-ragbits-directory-roles"),
+            ["admin", "reviewer", "analyst"]
+        );
     }
 
     #[test]
@@ -2466,7 +2469,8 @@ fn set_session_cookie(
     max_age_secs: i64,
     secure: bool,
 ) -> Response {
-    for cookie in [session_cookie(value, max_age_secs, secure), legacy_ragbits_cookie_clear(secure)] {
+    for cookie in [session_cookie(value, max_age_secs, secure), legacy_ragbits_cookie_clear(secure)]
+    {
         if let Ok(header) = hyper::header::HeaderValue::from_str(&cookie) {
             response.headers_mut().append(hyper::header::SET_COOKIE, header);
         }

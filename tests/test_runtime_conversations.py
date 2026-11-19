@@ -11,6 +11,7 @@ from rb2.core.extension import Extension, ExtensionRoster
 from rb2.core.principal import Principal
 from rb2.core.runtime import MAX_TITLE_LENGTH, AgentRuntime, InvalidConversationTitle
 from rb2.core.store import AguiStore, Permission
+from rb2.db import Database, apply_schemas
 from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.replication import install
@@ -23,7 +24,6 @@ from rb2.history.tables import (
     REPLICATION_OUTBOX,
     TURNS,
 )
-from rb2.db import Database, apply_schemas
 from rb2.shares import shares as shares_extension
 from rb2.shares.store import SCHEMA as SHARES_SCHEMA
 from rb2.shares.store import ConversationShareStore

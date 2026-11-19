@@ -19,9 +19,6 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
-from rb2.serve.app import build_fastapi_app
-from rb2.serve.application import RagbitsApp
-from rb2.web import WebChannel
 from rb2.analytics import (
     Column,
     Dataset,
@@ -34,8 +31,11 @@ from rb2.analytics import (
     analytics,
 )
 from rb2.analytics import dataset_router as dataset_router_module
-from rb2.history.tables import CONVERSATIONS, LLM_CALLS, TURN_STATUS_UNHARVESTED, TURNS
-from ragbits_analytics.dataset_router import QueryBody, run_dataset
+from rb2.analytics.access import SCOPE_ANALYTICS
+from rb2.analytics.dataset_router import QueryBody, run_dataset
+from rb2.serve.app import build_fastapi_app
+from rb2.serve.application import RagbitsApp
+from rb2.web import WebChannel
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "analytics_datasets"
 

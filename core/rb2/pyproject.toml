@@ -32,7 +32,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rb2"]
+only-include = ["src/rb2"]
+sources = ["src"]
 
 # The stock chat app travels inside this distribution so `ragbits-ui build` needs no ragbits checkout.
 # `hatch_build.py` says what is copied and why it is a hook rather than a force-include list.

@@ -11,8 +11,9 @@ ragbits v2 serves **agent conversations**. A user talks to an agent written with
 the user saw is recorded, so a conversation can be replayed, shared, cancelled, erased and analysed
 without the agent's cooperation. The recorded conversation is the source of truth.
 
-The Python packages still use the working name **`ragbits`**: `import rb2`, `rb2.ext`,
-`rb2.feedback`, `rb2-adapters-pydantic`. Write those names in code.
+The Python packages live under **`rb2`**: `import rb2`, `rb2.ext`, `rb2.feedback`; the
+distributions are `rb2`, `rb2-feedback`, `rb2-adapters-pydantic`. Write those names in code. ragbits
+v1 keeps its own `ragbits.*` names and installs beside them for the v1 adapter.
 
 Storage is an embedded database file per agent server (`.ragbits/ragbits.redb` in dev). There is no
 database service to start.

@@ -25,14 +25,13 @@ from pathlib import Path
 
 from rb2.db import DatabaseLockedError, apply_schemas
 from rb2.db.schema import META_TABLE
-
 from rb2.history.aggregate import print_report
 from rb2.history.backfill import JsonlSink, OutboxSink, backfill
 from rb2.history.config import aggregate_target, default_tenant
 from rb2.history.db import open_database, resolve_db_path
-from rb2.history import pricing
+from rb2.history.reprice import reprice
 from rb2.history.retention import RetentionPolicy, purge
-from rb2.db import Database, apply_schemas
+from rb2.history.tables import CORE_SCHEMA
 
 #: How much of a value to show per field in ``dump`` without ``--full``. A transcript row holds
 #: whole model replies; the point of a dump is usually the shape and the keys, not the prose.
@@ -239,9 +238,8 @@ def main(argv: list[str] | None = None) -> None:
         # The one-shot a SchemaOwnerError names (ADR 0020): the installed set says who owns
         # the id now; the stamp is rewritten to agree. Same upward edge as backfill — the owner of
         # a module id is a fact about the server's installed distributions.
-        from rb2.db import restamp_owner
-
         from rb2.core.schemas import schema_owners
+        from rb2.db import restamp_owner
 
         owner = schema_owners().get(args.module_id)
         if owner is None:

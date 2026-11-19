@@ -320,7 +320,9 @@ class PostgresBackend:
         if self.read_only:
             raise PermissionError("PostgreSQL inspection handle cannot claim conversations")
         key = int.from_bytes(
-            hashlib.sha256(pack_key("ragbits-run", self.schema, tenant, conversation_id)).digest()[:8], "big", signed=True
+            hashlib.sha256(pack_key("ragbits-run", self.schema, tenant, conversation_id)).digest()[:8],
+            "big",
+            signed=True,
         )
         # A claim is held for a whole turn, so waiting for a slot is pointless: fail fast and let
         # the runtime report capacity rather than park a request behind a stranger's turn.

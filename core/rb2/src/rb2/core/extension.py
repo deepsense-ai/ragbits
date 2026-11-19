@@ -63,8 +63,8 @@ from .hooks import TurnHooks
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
-    from rb2.db import Database, ReadView, Schema, WriteView
 
+    from rb2.db import Database, ReadView, Schema, WriteView
     from rb2.history.retention import DependentConversation, Erased
 
     from .access import AccessPolicy

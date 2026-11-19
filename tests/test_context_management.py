@@ -25,8 +25,6 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
-from rb2.core.adapter import ContextWindowExceededError, TurnContext
-from rb2.core.events import COMPACTION_EVENT, CONTEXT_USAGE_EVENT
 from rb2.adapters.pydantic.adapter import PydanticFunctionAdapter
 from rb2.adapters.pydantic.context import (
     MANUAL,
@@ -43,6 +41,8 @@ from rb2.adapters.pydantic.context import (
     summary_of,
 )
 from rb2.adapters.pydantic.context.summary import SummaryStore, current_turn_start
+from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.events import COMPACTION_EVENT, CONTEXT_USAGE_EVENT
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 

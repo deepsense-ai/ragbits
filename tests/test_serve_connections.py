@@ -22,10 +22,6 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 from launcher_credential import signed_user_headers
-from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
-from rb2.core.registration import UserContext
-from rb2.serve.app import build_fastapi_app
-from rb2.web import WebChannel
 from rb2.auth import extension as auth_extension
 from rb2.connections import (
     GOOGLE,
@@ -37,10 +33,14 @@ from rb2.connections import (
     StaticApiKeyResolver,
     connection_credential,
 )
-from rb2.core.principal import Principal
-from rb2.serve.app import _popup_result_response
+from rb2.connections import connections as connections_catalog
+from rb2.connections.router import _popup_result_response
 from rb2.connections.store import GRANTS, OAUTH_STATES, GrantRevoked, PendingAuthorization
 from rb2.connections.tools import _credential_for, describe_tools, resolve_connected_tools
+from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
+from rb2.core.registration import UserContext
+from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 
 
 async def _under_capability(catalog, user_context, render):

@@ -44,7 +44,7 @@ from .._brand import EVENT_NAMESPACE
 
 logger = logging.getLogger("serve")
 
-#: CUSTOM-event namespaces only core may emit (ADR 0001): the wire's and the runtime's own.
+#: CUSTOM-event namespaces only core may emit (ADR 0001): the wire's, which is also the package's.
 RESERVED_PREFIXES = (f"{EVENT_NAMESPACE}.",)
 
 

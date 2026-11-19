@@ -31,9 +31,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ag_ui.core import Interrupt, RunAgentInput, RunFinishedEvent, RunFinishedInterruptOutcome
+from rb2.adapter import resume_approved
+
 from ragbits.agents import AgentRunContext
 from ragbits.agents.confirmation import ConfirmationRequest
-from rb2.adapter import resume_approved
 
 #: ``Interrupt.reason`` for a tool awaiting approval — the value the frontend's
 #: ``ConfirmationInterruptMetadata`` contract is keyed on.

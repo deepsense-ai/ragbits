@@ -238,7 +238,8 @@ def test_the_console_lists_the_scaffolded_app_config(framework, tmp_path):
     assert (fields["model"]["env"], fields["model"]["value"]) == (model_env, model_default)
     assert fields["welcome.title"]["value"] == "my-agent is up"
     assert (
-        fields["limits.turns_per_hour"]["editable"] and fields["limits.turns_per_hour"]["env"] == "RAGBITS_TURNS_PER_HOUR"
+        fields["limits.turns_per_hour"]["editable"]
+        and fields["limits.turns_per_hour"]["env"] == "RAGBITS_TURNS_PER_HOUR"
     )
     assert fields["house_style"]["editable"] is (framework != "claude_agent")
     assert fields["secrets.openai_api_key"]["secret"] and fields["secrets.openai_api_key"]["set"] is False

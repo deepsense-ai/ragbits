@@ -675,7 +675,8 @@ mod tests {
     #[test]
     fn counters_gauges_and_histograms_render_in_the_text_format() {
         let metrics = Metrics::new();
-        metrics.inc("ragbits_runtime_placements_total", &[("mode", "pooled"), ("outcome", "placed")]);
+        metrics
+            .inc("ragbits_runtime_placements_total", &[("mode", "pooled"), ("outcome", "placed")]);
         metrics.set("ragbits_runtime_active_turns", &[], 3.0);
         metrics.observe(
             "ragbits_runtime_startup_seconds",

@@ -52,14 +52,10 @@ class Limits(rb2.ConfigGroup):
     turns_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_TURNS_PER_HOUR"), rb2.Editable()] = 120
     """Chat turns one user may start per hour; 0 lifts the cap. Each turn is a model call you pay for."""
 
-    share_actions_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_SHARE_ACTIONS_PER_HOUR"), rb2.Editable()] = (
-        60
-    )
+    share_actions_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_SHARE_ACTIONS_PER_HOUR"), rb2.Editable()] = 60
     """Invites and share links one user may make per hour; 0 lifts the cap."""
 
-    share_lookups_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_SHARE_LOOKUPS_PER_HOUR"), rb2.Editable()] = (
-        600
-    )
+    share_lookups_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_SHARE_LOOKUPS_PER_HOUR"), rb2.Editable()] = 600
     """Shared links one user may open per hour; 0 lifts the cap."""
 
     pending_share_ttl_days: Annotated[int, Field(ge=1), rb2.Env("RAGBITS_PENDING_SHARE_TTL_DAYS")] = 30

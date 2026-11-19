@@ -29,7 +29,11 @@ if TYPE_CHECKING:
     from . import DesktopChannel
 
 #: The platforms a download is offered for, and the binary's name inside the zip.
-PLATFORMS: dict[str, str] = {"linux": "ragbits-desktop", "macos": "ragbits-desktop", "windows": "ragbits-desktop.exe"}
+PLATFORMS: dict[str, str] = {
+    "linux": "ragbits-desktop",
+    "macos": "ragbits-desktop",
+    "windows": "ragbits-desktop.exe",
+}
 
 #: What the app looks for beside its binary (`DOWNLOAD_FILE` in the app's `config.rs`).
 DOWNLOAD_FILE = "ragbits-desktop.toml"
@@ -85,7 +89,8 @@ def _readme(channel: DesktopChannel, platform: str, server: str) -> str:
             "Unsigned builds may require right-click > Open."
         ),
         "windows": (
-            "  Right-click install.ps1 and choose Run with PowerShell.\n\nThen open Ragbits Desktop from the Start menu."
+            "  Right-click install.ps1 and choose Run with PowerShell.\n\n"
+            "Then open Ragbits Desktop from the Start menu."
         ),
     }[platform]
     return (

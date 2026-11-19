@@ -23,12 +23,6 @@ from ag_ui.core import (
 )
 from fastapi.testclient import TestClient
 from launcher_credential import signed_user_headers
-from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
-from rb2.core.context import reset_turn_context, set_turn_context
-from rb2.core.registration import UserContext
-from rb2.core.turn_events import TurnEvents, emit_event, reset_turn_events, set_turn_events
-from rb2.serve.app import build_fastapi_app
-from rb2.web import WebChannel
 from rb2.auth import extension as auth_extension
 from rb2.connections import (
     CONNECTION_REQUIRED_EVENT,
@@ -40,9 +34,15 @@ from rb2.connections import (
     placeholder_tools,
     resolve_connected_tools,
 )
-from rb2.core.principal import Principal
-from rb2.core.registration import UserContext
+from rb2.connections import connections as connections_catalog
+from rb2.connections.base import ConnectionSpec
 from rb2.connections.tools import bind, describe_connection_tools, describe_tools
+from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
+from rb2.core.context import reset_turn_context, set_turn_context
+from rb2.core.registration import UserContext
+from rb2.core.turn_events import TurnEvents, emit_event, reset_turn_events, set_turn_events
+from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 
 _SCOPE = "https://www.googleapis.com/auth/calendar.events"
 _SECRET = "test-connection-prompts-secret"

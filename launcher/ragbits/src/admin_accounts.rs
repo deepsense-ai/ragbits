@@ -2379,9 +2379,9 @@ mod tests {
         }
         for bad in [
             "",
-            "admin",             // the seeded bootstrap subject
+            "admin",               // the seeded bootstrap subject
             "ragbits-local-admin", // and the loopback principal
-            "ada@corp",          // no dot: a host name, not a domain an issuer owns
+            "ada@corp",            // no dot: a host name, not a domain an issuer owns
             "ada@@corp.com",
             "ada@corp..com",
             "ada@.corp.com",

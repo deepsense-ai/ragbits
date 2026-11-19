@@ -2069,6 +2069,75 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "ragbits"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "axum",
+ "base64",
+ "bytes",
+ "chacha20poly1305",
+ "chrono",
+ "clap",
+ "crossterm 0.28.1",
+ "directories",
+ "ed25519-dalek",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "include_dir",
+ "inquire",
+ "ipnet",
+ "jsonschema",
+ "jsonwebtoken",
+ "libc",
+ "mime_guess",
+ "postgres",
+ "ragbits-analytics-core",
+ "rand 0.9.5",
+ "ratatui",
+ "redb",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-postgres-rustls",
+ "toml",
+ "tower",
+ "tower-http",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ragbits-analytics-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ragbits-db"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pyo3",
+ "ragbits-analytics-core",
+ "redb",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rand"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2298,75 +2367,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rb2"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "axum",
- "base64",
- "bytes",
- "chacha20poly1305",
- "chrono",
- "clap",
- "crossterm 0.28.1",
- "directories",
- "ed25519-dalek",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
- "include_dir",
- "inquire",
- "ipnet",
- "jsonschema",
- "jsonwebtoken",
- "libc",
- "mime_guess",
- "postgres",
- "rand 0.9.5",
- "ratatui",
- "redb",
- "reqwest",
- "ragbits-analytics-core",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-postgres-rustls",
- "toml",
- "tower",
- "tower-http",
- "tower-service",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "ragbits-analytics-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "rb2-db"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "pyo3",
- "redb",
- "ragbits-analytics-core",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

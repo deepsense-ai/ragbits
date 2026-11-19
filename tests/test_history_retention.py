@@ -11,8 +11,10 @@ import json
 from datetime import timedelta
 
 import pytest
+from rb2.bugreports import BugReportStore
 from rb2.core.session_store import RedbSessionStore
 from rb2.core.store import AguiStore
+from rb2.feedback import FeedbackStore
 from rb2.history.memory_journal import MemoryJournalStore, prune_superseded
 from rb2.history.replication import install
 from rb2.history.retention import (
@@ -34,8 +36,6 @@ from rb2.history.tables import (
     now_utc,
     to_us,
 )
-from rb2.bugreports import BugReportStore
-from rb2.feedback.store import FEEDBACK
 
 
 def _seed_conversation(db_conn, tenant: str, cid: str, *, session_id: str | None = None) -> None:

@@ -15,13 +15,13 @@ from memory_helpers import memory_full
 from pydantic_ai import Agent, DeferredToolRequests, ModelMessagesTypeAdapter
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
-from rb2.core.adapter import TurnContext
 from rb2.adapters.pydantic import (
     QUESTIONNAIRE_REASON,
     PydanticFunctionAdapter,
     ask_user_tool,
     deferred_tool_results,
 )
+from rb2.core.adapter import TurnContext
 
 QUESTIONS = {
     "title": "Your trip",

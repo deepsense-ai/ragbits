@@ -27,7 +27,7 @@
     ],
     "sideEffects": false,
     "scripts": {
-        "build": "node ../../../../../channels/web/scripts/build-lib.mjs"
+        "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
     },
     "peerDependencies": {
         "@ragbits/agui": "*",

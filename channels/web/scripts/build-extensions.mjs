@@ -10,7 +10,7 @@ const web = join(dirname(fileURLToPath(import.meta.url)), "..");
 const extensions = join(web, "..", "..", "extensions");
 const names = [];
 for (const dist of readdirSync(extensions).sort()) {
-    const src = join(extensions, dist, "src");
+    const src = join(extensions, dist, "src", "ragbits", "beta");
     if (!existsSync(src)) continue;
     for (const pkg of readdirSync(src).sort()) {
         const manifest = join(src, pkg, "ui", "package.json");

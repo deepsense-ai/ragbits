@@ -32,8 +32,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2 import annotations_card
-from rb2.web import WebChannel
-from rb2.core.capability import Capability, ContextBlock, reset_turn_capabilities, set_turn_capabilities
+from rb2.adapters.pydantic import RagbitsTools
 
 # --- the extensions, one import each ---------------------------------------------------------------
 from rb2.analytics import analytics
@@ -58,6 +57,7 @@ from rb2.simulations import ScriptedSimulatedUser, SimulationTarget, TargetReply
 from rb2.skills import skills
 from rb2.vector_store import IndexSpec, TextRecord, TextSearchQuery, vector_store
 from rb2.voice import Audio, voice
+from rb2.web import WebChannel
 from rb2.workflows import MemoryConfigStore, MemoryRunHistory, workflows
 from scripted_model import scripted_model
 

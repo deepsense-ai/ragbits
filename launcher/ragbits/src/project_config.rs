@@ -210,7 +210,8 @@ mod tests {
         let token = state.identity.mint_project("shop");
 
         let response =
-            call(&state, request("/ragbits/project/annotations", Some(&token), Some("\"0\""))).await;
+            call(&state, request("/ragbits/project/annotations", Some(&token), Some("\"0\"")))
+                .await;
 
         assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
@@ -251,7 +252,11 @@ mod tests {
 
         let response = call(
             &state,
-            request("/ragbits/project/annotations", Some(&state.identity.mint_project("desk")), None),
+            request(
+                "/ragbits/project/annotations",
+                Some(&state.identity.mint_project("desk")),
+                None,
+            ),
         )
         .await;
 

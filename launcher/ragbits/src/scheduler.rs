@@ -739,7 +739,8 @@ impl Scheduler {
             let owned = match self.store.list(project) {
                 Ok(owned) => owned,
                 Err(err) => {
-                    metrics().inc("ragbits_scheduler_store_failures_total", &[("operation", "list")]);
+                    metrics()
+                        .inc("ragbits_scheduler_store_failures_total", &[("operation", "list")]);
                     health().store_failed(format!("listing owned scopes: {err:#}"));
                     report.failures.push(format!("{project}: {err:#}"));
                     continue;

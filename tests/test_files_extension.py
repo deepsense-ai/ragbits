@@ -25,8 +25,6 @@ from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
 from rb2.core.files import FileRef
 from rb2.core.identity import Principal
-from rb2.history.tables import now_utc
-from rb2.serve.app import build_fastapi_app
 from rb2.files import (
     GENERATED_EVENT,
     FileNotOwned,
@@ -37,6 +35,8 @@ from rb2.files import (
     service_of,
 )
 from rb2.files.store import BYTES, GENERATED, PAGES, TOMBSTONES, GeneratedFileStore
+from rb2.history.tables import now_utc
+from rb2.serve.app import build_fastapi_app
 
 _STUB_STAMP = MemoryStamp(sdk="stub", version="1")
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

@@ -13,9 +13,8 @@ import logging
 import os
 from pathlib import Path
 
-from rb2.db import Database
-
 from rb2.config import DB_FILENAMES, ConfigError, StorageConfig
+from rb2.db import Database
 
 from .config import load_env
 

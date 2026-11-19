@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 from rb2.core.store import AguiStore, Permission
+from rb2.db import Database, apply_schemas
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.retention import erase_conversation
@@ -25,7 +26,6 @@ from rb2.history.tables import (
     MEMORY_JOURNAL,
     TURNS,
 )
-from rb2.db import Database, apply_schemas
 from rb2.shares.store import (
     CONVERSATION_SHARES,
     PENDING_SHARES,

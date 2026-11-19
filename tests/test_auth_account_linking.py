@@ -14,9 +14,6 @@ import pytest
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
-from rb2.serve.app import build_fastapi_app
-from rb2.auth.oidc import OidcDiscoveryError
-from rb2.web import WebChannel
 from rb2.auth import (
     AUTH_SCHEMA,
     AuthSessionStore,
@@ -38,6 +35,9 @@ from rb2.auth.session_store import (
 from rb2.auth.tables import ADDRESSES, IDENTITIES, LINK_GRANTS, USERS, now_utc
 from rb2.auth.types import SignInRefused
 from rb2.db import Database, apply_schemas
+from rb2.serve.app import build_fastapi_app
+from rb2.serve.launcher import SCOPE_ADMIN
+from rb2.web import WebChannel
 
 TENANT_ID = "00000000-0000-0000-0000-0000000000aa"
 OTHER_TENANT_ID = "00000000-0000-0000-0000-0000000000bb"

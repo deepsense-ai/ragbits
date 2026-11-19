@@ -32,10 +32,11 @@ ASSETS = REPO_ROOT / "launcher/ragbits/assets"
 SKILLS = ASSETS / "skills"
 TEMPLATE = ASSETS / "templates/pyproject.toml.tmpl"
 
-#: `app.foo(` / `rb2.foo(` as written in prose or a fenced example. Only *call* shapes: a skill
-#: that says "there is deliberately no `set_plugins`" is naming the absence, which is the opposite
-#: of a claim that it exists, and must not be read as one.
-_CALL = re.compile(r"\b(app|ragbits)\.([a-zA-Z_][a-zA-Z0-9_]*)\(")
+#: `app.foo(` / `rb2.foo(` as written in prose or a fenced example. Only *call* shapes: a
+#: skill that says "there is deliberately no `set_plugins`" is naming the absence, which is the
+#: opposite of a claim that it exists, and must not be read as one. The lookbehind keeps the `app.`
+#: inside `rb2.foo(` from being read as a call on the application object.
+_CALL = re.compile(r"(?<![\w.])(app|rb2)\.([a-zA-Z_][a-zA-Z0-9_]*)\(")
 
 _NAMESPACES = {"app": RagbitsApp, "rb2": rb2}
 

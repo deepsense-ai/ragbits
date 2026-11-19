@@ -33,7 +33,7 @@ from dataclasses import dataclass
 
 from ag_ui.core import BaseEvent, CustomEvent
 
-#: ``ragbits.annotations`` — this turn's write-time classification labels, for the frontend to render
+#: ``rb2.annotations`` — this turn's write-time classification labels, for the frontend to render
 #: as a card. Payload: ``{"annotations": {dimension: [label, ...]}}``.
 ANNOTATIONS_EVENT = "ragbits.annotations"
 
@@ -86,7 +86,7 @@ EpilogueProducer = Callable[[Epilogue], Awaitable[list[BaseEvent] | None]]
 
 
 async def annotations_card(epilogue: Epilogue) -> list[BaseEvent]:
-    """Built-in producer: emit this turn's classification labels as a ``ragbits.annotations`` event.
+    """Built-in producer: emit this turn's classification labels as a ``rb2.annotations`` event.
 
     Reuses the after-phase annotation result already on ``epilogue`` — no extra classification. Emits
     nothing when the turn produced no labels.

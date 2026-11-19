@@ -88,7 +88,7 @@ def test_core_imports_without_sdks_or_adapters():
 
 
 def test_ragbits_adapter_boot_does_not_import_ragbits():
-    """Loading the ``ragbits_chat`` extension must not drag ragbits into a server that never uses it.
+    """Loading the ``ragbits_chat`` extension must not drag upstream ragbits into a server that never uses it.
 
     ``rb2-adapters-ragbits`` is a workspace dependency of every ragbits app, and
     ``discover_extensions()`` loads every installed ``rb2.extensions`` entry point at *every*
@@ -104,6 +104,7 @@ def test_ragbits_adapter_boot_does_not_import_ragbits():
         extensions = discover_extensions()
         assert "ragbits_chat" in extensions, "the ragbits adapter's extension is not installed"
 
+        # v1 ragbits is its own top-level package, ``ragbits``; v2 is ``rb2``.
         leaked = sorted(m for m in sys.modules if m == "ragbits" or m.startswith("ragbits."))
         if leaked:
             raise SystemExit("discovering extensions imported ragbits: " + ", ".join(leaked))
@@ -292,15 +293,14 @@ def test_core_imports_nothing_it_does_not_declare():
     # bug wearing a different hat. (Regex, not tomllib: this suite runs on 3.10.)
     import re
 
-    pyproject = (root.parent.parent / "pyproject.toml").read_text()
+    pyproject = (root.parents[1] / "pyproject.toml").read_text()
     block = re.search(r"^dependencies = \[(.*?)^\]", pyproject, re.S | re.M)
     assert block, "could not find ragbits's dependencies block"
     declared = set(re.findall(r'"([A-Za-z0-9_.-]+)', block.group(1)))
     vouched = {dist for dist in CORE_RUNTIME_IMPORTS.values() if dist != "fastapi"} | {"fastapi"}
     missing = sorted(vouched - declared)
     assert not missing, (
-        f"CORE_RUNTIME_IMPORTS names {missing} as core dependencies, but "
-        "core/rb2/pyproject.toml does not declare them"
+        f"CORE_RUNTIME_IMPORTS names {missing} as core dependencies, but core/rb2/pyproject.toml does not declare them"
     )
 
 

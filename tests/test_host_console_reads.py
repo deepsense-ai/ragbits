@@ -27,6 +27,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
+from rb2.db import Database, apply_schemas, values
 from rb2.history.blobs import BLOB_SCHEME
 from rb2.history.tables import (
     AGUI_EVENTS,
@@ -39,8 +40,7 @@ from rb2.history.tables import (
 )
 from rb2.host import console_reads as reads
 from rb2.serve import console_reads as routes
-from rb2.analytics.conversations import ConversationFact, conversation_fact, label_column
-from rb2.db import Database, apply_schemas, values
+from rb2.serve.launcher import HEADER
 
 NOW = datetime(2026, 8, 1, 12, 0, tzinfo=timezone.utc)
 

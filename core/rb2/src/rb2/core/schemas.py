@@ -11,11 +11,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from rb2.db import Schema
-
 from rb2.core.extension import discover_extensions, extension_distribution
+from rb2.db import Schema
 from rb2.history.host_schema import HOST, HOST_OWNER, HOST_SCHEMA
-from rb2.db import Database, apply_schemas
+from rb2.history.tables import CORE_SCHEMA
 
 #: The owner of an extension's module id when no installed distribution declares its entry point
 #: — a ``use()``-only object or a test double. Stable across boots, and distinct from any real
