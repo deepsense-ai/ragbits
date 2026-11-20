@@ -5,10 +5,18 @@
  * anything executable before it reaches the DOM. Links open in a new tab.
  * Styling rides on the `agui-md` class in styles/base.css. `plainText` is
  * the same markdown reduced to its words, for one-line previews.
+ *
+ * Each code block is wrapped in `div.agui-md-code` after render and given a
+ * copy button (`button.agui-md-copy`), mounted by portal so it stays a React
+ * control. The wrapping is redone whenever the HTML changes (every streamed
+ * token), so nothing outlives the markup it was added to.
  */
-import { useMemo } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import DOMPurify from 'dompurify'
 import { marked, type Token } from 'marked'
+import { useAguiRenderers } from '../registry'
+import { Icon } from './Icon'
 
 marked.use({ gfm: true, breaks: true })
 
@@ -34,15 +42,80 @@ export function Markdown({
     // standard chat-app trade-off — blocking remote images would drop legitimate agent/CDN images.
     // An opt-in same-origin/`/blobs/`/`data:` restriction (a DOMPurify uponSanitize hook) is a
     // product decision tracked in the audit's UNFINISHED notes, not applied silently.
+    // One object per text: React 19 rewrites innerHTML whenever this prop is a new object, which
+    // would drop the code-block wrappers on every re-render.
     const html = useMemo(
-        () => DOMPurify.sanitize(marked.parse(text, { async: false })),
+        () => ({ __html: DOMPurify.sanitize(marked.parse(text, { async: false })) }),
         [text]
     )
+    const body = useRef<HTMLDivElement>(null)
+    const [codeBlocks, setCodeBlocks] = useState<HTMLElement[]>([])
+    useLayoutEffect(() => {
+        const blocks = [...(body.current?.querySelectorAll('pre') ?? [])].map(wrapCodeBlock)
+        setCodeBlocks((current) => (current.length === 0 && blocks.length === 0 ? current : blocks))
+    }, [html])
     return (
-        <div
-            className={`agui-md ${className ?? ''}`.trim()}
-            dangerouslySetInnerHTML={{ __html: html }}
-        />
+        <>
+            <div
+                ref={body}
+                className={`agui-md ${className ?? ''}`.trim()}
+                dangerouslySetInnerHTML={html}
+            />
+            {codeBlocks.map((block, index) =>
+                createPortal(<CopyCodeButton block={block} />, block, String(index))
+            )}
+        </>
+    )
+}
+
+/** The `div.agui-md-code` around `pre`, made once: a second pass (StrictMode) finds it in place. */
+function wrapCodeBlock(pre: HTMLPreElement): HTMLElement {
+    const parent = pre.parentElement
+    if (parent?.classList.contains('agui-md-code')) return parent
+    const wrapper = document.createElement('div')
+    wrapper.className = 'agui-md-code'
+    pre.before(wrapper)
+    wrapper.append(pre)
+    return wrapper
+}
+
+const COPIED_FOR_MS = 1500
+
+/** Copies the code of the block it sits in: the `pre`'s text, without the trailing newline. */
+function CopyCodeButton({ block }: { block: HTMLElement }) {
+    const { codeCopyLabels } = useAguiRenderers()
+    const [copied, setCopied] = useState(false)
+    // The "Copied" reset timer, held so it can be cleared on unmount (no setState after).
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useEffect(
+        () => () => {
+            if (timer.current) clearTimeout(timer.current)
+        },
+        []
+    )
+    const copy = async () => {
+        const code = (block.querySelector('pre')?.textContent ?? '').replace(/\n$/, '')
+        try {
+            await navigator.clipboard.writeText(code)
+        } catch {
+            return // No clipboard (an insecure origin) or permission refused: the text stays selectable.
+        }
+        setCopied(true)
+        if (timer.current) clearTimeout(timer.current)
+        timer.current = setTimeout(() => setCopied(false), COPIED_FOR_MS)
+    }
+    const label = copied ? (codeCopyLabels?.copied ?? 'Copied') : (codeCopyLabels?.copy ?? 'Copy code')
+    return (
+        <button
+            type="button"
+            className="agui-action agui-md-copy"
+            aria-label={label}
+            title={label}
+            data-copied={copied || undefined}
+            onClick={copy}
+        >
+            <Icon name={copied ? 'check' : 'copy'} />
+        </button>
     )
 }
 

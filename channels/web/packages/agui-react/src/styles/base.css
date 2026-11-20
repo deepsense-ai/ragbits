@@ -430,7 +430,7 @@
 .agui-row[data-kind='text']:has(.agui-md > table:first-child) {
     --agui-node-offset: calc(var(--agui-node-offset-text) + 1px + 0.25rem);
 }
-.agui-row[data-kind='text']:has(.agui-md > pre:first-child) {
+.agui-row[data-kind='text']:has(.agui-md > :is(pre, .agui-md-code):first-child) {
     --agui-node-offset: calc(var(--agui-node-offset-text) + 0.625rem);
 }
 .agui-row[data-kind='text']:has(.agui-md > h1:first-child) {
@@ -949,6 +949,47 @@
     font-size: 12px;
     line-height: 1.25rem;
 }
+/* Long code, wide tables and tool-call JSON scroll sideways: a thin bar in the theme's ink, not the
+   platform's chunky one. */
+.agui-md pre,
+.agui-md table,
+.agui-json {
+    scrollbar-width: thin;
+    scrollbar-color: var(--agui-ink-faint) transparent;
+}
+/* A code block with its copy button (Markdown wraps each `pre`). The button shows on hover, on
+   keyboard focus and right after a copy; on touch, which has no hover, always. */
+.agui-md-code {
+    position: relative;
+    margin: 0.5rem 0;
+}
+.agui-md-code > pre {
+    margin: 0;
+}
+.agui-md-code .agui-md-copy {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    background: var(--agui-surface-sunken);
+    opacity: 0;
+    transition: opacity 120ms ease-in-out;
+}
+.agui-md-code .agui-md-copy:not(:disabled):hover {
+    background: color-mix(in srgb, var(--agui-ink) 7%, var(--agui-surface-sunken));
+}
+.agui-md-code:hover .agui-md-copy,
+.agui-md-code .agui-md-copy:focus-visible,
+.agui-md-code .agui-md-copy[data-copied] {
+    opacity: 1;
+}
+.agui-md-code .agui-md-copy[data-copied] {
+    color: var(--agui-success);
+}
+@media (hover: none) {
+    .agui-md-code .agui-md-copy {
+        opacity: 1;
+    }
+}
 .agui-md blockquote {
     margin: 0.5rem 0;
     border-left: 2px solid var(--agui-line);
@@ -1028,7 +1069,7 @@
     color: var(--agui-ink-muted);
 }
 /* The summary's markdown stays an aside: headings no larger than the text, tighter gaps. */
-.agui-reasoning-body .agui-md > :is(p, ul, ol, pre, blockquote) {
+.agui-reasoning-body .agui-md > :is(p, ul, ol, pre, .agui-md-code, blockquote) {
     margin: 0.25rem 0;
 }
 .agui-reasoning-body .agui-md > :is(h1, h2, h3, h4, h5, h6) {

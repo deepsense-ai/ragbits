@@ -374,8 +374,15 @@ export function renderersOf(plugins: ChatPlugin[]): AguiRenderers | undefined {
         if (plugin.renderers?.describeDependents) {
             merged.describeDependents = plugin.renderers.describeDependents
         }
+        if (plugin.renderers?.codeCopyLabels) {
+            merged.codeCopyLabels = plugin.renderers.codeCopyLabels
+        }
     }
-    return merged.blocks || merged.custom || merged.conversationTitle || merged.describeDependents
+    return merged.blocks ||
+        merged.custom ||
+        merged.conversationTitle ||
+        merged.describeDependents ||
+        merged.codeCopyLabels
         ? merged
         : undefined
 }

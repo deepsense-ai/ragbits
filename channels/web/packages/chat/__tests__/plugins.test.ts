@@ -104,6 +104,15 @@ describe('the two halves', () => {
         expect(merged?.describeDependents).toBe(last)
     })
 
+    it('renderersOf carries the code copy labels of the last plugin that brings them', () => {
+        const last = { copy: 'b', copied: 'b' }
+        const merged = renderersOf([
+            { name: 'a', renderers: { codeCopyLabels: { copy: 'a' } } },
+            { name: 'b', renderers: { codeCopyLabels: last } },
+        ])
+        expect(merged?.codeCopyLabels).toBe(last)
+    })
+
     it('renderersOf is undefined when no plugin brings UI', () => {
         expect(renderersOf(activeChatPlugins([]))).toBeUndefined()
     })

@@ -68,6 +68,17 @@ export interface AguiRenderers {
      * dependents of the conversation being deleted, never with none.
      */
     describeDependents?: (dependents: readonly DependentConversation[]) => DependentsCopy
+    /** The words of the copy button on a code block in an answer, for an app that words them
+     *  itself (its own language, say). Each one left out keeps the default. */
+    codeCopyLabels?: CodeCopyLabels
+}
+
+/** The copy button's accessible name and tooltip, before and just after a copy. */
+export interface CodeCopyLabels {
+    /** Default `Copy code`. */
+    copy?: string
+    /** Default `Copied`. */
+    copied?: string
 }
 
 /** Renders one conversation title, inline: it sits in a single truncated line. */

@@ -224,6 +224,13 @@ const PATHS = {
     'chevron-down': <path d="m6 9 6 6 6-6" />,
     /** A pick that is the current one. */
     check: <path d="m5 12 5 5L20 7" />,
+    /** Copy to the clipboard — two stacked sheets. */
+    copy: (
+        <>
+            <rect x="9" y="9" width="12" height="12" rx="2" />
+            <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+        </>
+    ),
 
     /* The composer's turn controls (ADR 0142): which model, how hard it thinks. */
     /** Model choice — a chip. */
