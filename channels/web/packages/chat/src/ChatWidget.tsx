@@ -48,6 +48,7 @@ import {
     Icon,
     Presence,
     prefersReducedMotion,
+    REVEAL_EVENT,
     UsageLine,
     useChatSelector,
     useMediaQuery,
@@ -1236,10 +1237,17 @@ function Chat({
         followRef.current = false
         detachedAtCount.current = itemCountRef.current
         setFollow(false)
-        row.scrollIntoView?.({ block: 'center' })
-        // Not cleared with the effect: the next render (a streamed delta) must not cut the mark short.
-        row.dataset.revealed = 'true'
-        window.setTimeout(() => delete row.dataset.revealed, REVEAL_MARK_MS)
+        const show = () => {
+            row.scrollIntoView?.({ block: 'center' })
+            // Not cleared with the effect: the next render (a streamed delta) must not cut the mark short.
+            row.dataset.revealed = 'true'
+            window.setTimeout(() => delete row.dataset.revealed, REVEAL_MARK_MS)
+        }
+        // A message folded into a run's earlier steps: the trail opens, and the row is scrolled to
+        // once that has been laid out.
+        const folded = !row.dispatchEvent(new Event(REVEAL_EVENT, { bubbles: true, cancelable: true }))
+        if (folded) window.requestAnimationFrame(() => window.requestAnimationFrame(show))
+        else show()
     }, [items, store, revealNonce])
 
     const newBlocks = follow

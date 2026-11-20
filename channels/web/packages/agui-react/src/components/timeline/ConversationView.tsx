@@ -56,10 +56,20 @@ import {
     SubagentsBlock,
     TextBlock,
     ToolGroupBlock,
+    TrailBlock,
     UserBlock,
 } from './blocks'
 import { SpineIcon } from './icons'
-import { emptyRun, runKeyAfter, segmentsOf, toolStatus, type Run, type Segment } from './runs'
+import {
+    emptyRun,
+    runKeyAfter,
+    segmentsOf,
+    toolStatus,
+    type Run,
+    type Segment,
+    type TrailStep,
+    type WorkStep,
+} from './runs'
 
 export interface ConversationViewProps {
     items: readonly TimelineItem[]
@@ -93,6 +103,12 @@ export interface ConversationViewProps {
     phase?: TurnPhase
     /** Why a waiting turn has not started (`Conversation.waitingReason`); words the wait for it. */
     waitingReason?: string | null
+    /**
+     * Fold each run's earlier work — reasoning, tool calls, in-between text — into an "Earlier
+     * steps" node, keeping the latest work and every card, plan and error in view (ADR 0285). On by
+     * default; `false` shows every step, as an event browser wants.
+     */
+    foldWork?: boolean
 }
 
 /**
@@ -487,6 +503,72 @@ const SourcesNode = memo(
     (before, after) => sameItems(before.sources, after.sources)
 )
 
+/** What a trail's header counts: its thoughts and calls, and the calls that went wrong. */
+function trailFacts(
+    steps: readonly WorkStep[],
+    confirmations: Readonly<Record<string, ConfirmationDecision>>
+): { facts: Array<[tone: string, fact: string]>; live: boolean } {
+    const tools = steps.flatMap((step) =>
+        step.kind === 'tools' ? step.tools : step.item.kind === 'tool' ? [step.item] : []
+    )
+    const thoughts = steps.filter((step) => step.kind === 'item' && step.item.kind === 'reasoning').length
+    const statuses = tools.map((tool) => toolStatus(tool, confirmations[tool.toolCallId]))
+    const count = (wanted: string) => statuses.filter((status) => status === wanted).length
+    const facts: Array<[tone: string, fact: string]> = []
+    if (thoughts > 0) facts.push(['thoughts', `${thoughts} thought${thoughts === 1 ? '' : 's'}`])
+    if (tools.length > 0) facts.push(['count', `${tools.length} call${tools.length === 1 ? '' : 's'}`])
+    if (facts.length === 0) facts.push(['steps', `${steps.length} steps`])
+    const failed = count('failed')
+    const declined = count('declined')
+    if (failed > 0) facts.push(['failed', `${failed} failed`])
+    if (declined > 0) facts.push(['declined', `${declined} declined`])
+    // Calls are live by their status, as in a tool group: one waiting for approval is not running.
+    const live =
+        count('running') > 0 ||
+        steps.some((step) => step.kind === 'item' && step.item.kind !== 'tool' && isLive(step.item))
+    return { facts, live }
+}
+
+/** A run's earlier work, folded into one node: the same rows as before, behind its header. */
+function TrailNode({
+    trail,
+    confirmations,
+    rowProps,
+}: {
+    trail: TrailStep
+    confirmations: Readonly<Record<string, ConfirmationDecision>>
+    rowProps: RowProps
+}) {
+    const { facts, live } = trailFacts(trail.steps, confirmations)
+    return (
+        <Node kind="trail" category="lifecycle" live={live}>
+            <TrailBlock facts={facts}>
+                <ol className="agui-run-steps agui-trail-steps">
+                    <WorkSteps steps={trail.steps} confirmations={confirmations} rowProps={rowProps} />
+                </ol>
+            </TrailBlock>
+        </Node>
+    )
+}
+
+function WorkSteps({
+    steps,
+    confirmations,
+    rowProps,
+}: {
+    steps: readonly WorkStep[]
+    confirmations: Readonly<Record<string, ConfirmationDecision>>
+    rowProps: RowProps
+}) {
+    return steps.map((step) =>
+        step.kind === 'tools' ? (
+            <ToolsNode key={step.key} tools={step.tools} confirmations={confirmations} />
+        ) : (
+            <ItemRow key={step.item.key} item={step.item} rowProps={rowProps} />
+        )
+    )
+}
+
 interface RowProps {
     documents: ReadonlyMap<string, readonly DocumentSourceItem[]>
     onRespondToConfirmation?: RespondToConfirmation
@@ -569,7 +651,14 @@ function RunView({
         <li className="agui-run" data-selected={selected ? 'true' : undefined} data-turn={turn}>
             <ol className="agui-run-steps">
                 {run.steps.map((step) =>
-                    step.kind === 'tools' ? (
+                    step.kind === 'trail' ? (
+                        <TrailNode
+                            key={step.key}
+                            trail={step}
+                            confirmations={run.confirmations}
+                            rowProps={rowProps}
+                        />
+                    ) : step.kind === 'tools' ? (
                         <ToolsNode
                             key={step.key}
                             tools={step.tools}
@@ -597,6 +686,7 @@ export function ConversationView({
     selected,
     phase,
     waitingReason,
+    foldWork = true,
 }: ConversationViewProps) {
     const renderers = useAguiRenderers()
     const groupTools = renderers.blocks?.tool === undefined
@@ -613,9 +703,10 @@ export function ConversationView({
         })
         return { documents, timeline }
     }, [items])
+    const busy = phase !== undefined && phase !== 'idle'
     const segments = useMemo(
-        () => segmentsOf(timeline, { groupTools, groupReferences }),
-        [timeline, groupTools, groupReferences]
+        () => segmentsOf(timeline, { groupTools, groupReferences, foldWork, busy }),
+        [timeline, groupTools, groupReferences, foldWork, busy]
     )
     // An inactive seam is an absent one: no prop below ever sees it, so rows stay as they were.
     const selecting = selection?.active ? selection : undefined
@@ -645,7 +736,6 @@ export function ConversationView({
               if (event.shiftKey && turnOfClick(event) !== undefined) event.preventDefault()
           }
         : undefined
-    const busy = phase !== undefined && phase !== 'idle'
     // A turn waiting on its first event still gets its run, keyed as its events' run will be and
     // in the same list, so the run the events fill is this one rather than a new mount.
     const lastSegment = segments[segments.length - 1]

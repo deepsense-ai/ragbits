@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { foldLog, type AguiEvent, type ReferenceItem, type TimelineItem, type ToolItem } from '@ragbits/agui'
-import { AguiProvider, ConversationView, ToolGroupBlock } from '@ragbits/agui-react'
-import { runKeyAfter, segmentsOf, toolStatus } from '../src/components/timeline/runs'
+import { AguiProvider, ConversationView, REVEAL_EVENT, ToolGroupBlock } from '@ragbits/agui-react'
+import { runKeyAfter, segmentsOf, toolStatus, type RunStep } from '../src/components/timeline/runs'
 
 afterEach(cleanup)
 
@@ -273,5 +273,141 @@ describe('ConversationView confirmations and names', () => {
             />
         )
         expect(screen.getByText('roster').closest('a')).toBeNull()
+    })
+})
+
+describe('folding earlier work', () => {
+    const reasoning = (key: string): TimelineItem => ({
+        kind: 'reasoning',
+        key,
+        messageId: key,
+        text: `thinking ${key}`,
+        streaming: false,
+    })
+    const confirmation = (key: string, decision: 'pending' | 'confirmed'): TimelineItem => ({
+        kind: 'confirmation',
+        key,
+        confirmationId: key,
+        toolName: 'send_message',
+        description: '',
+        args: {},
+        decision,
+    })
+    const error = (key: string): TimelineItem => ({ kind: 'error', key, message: 'boom' }) as TimelineItem
+    const folding = { ...grouped, foldWork: true }
+    const shape = (steps: RunStep[]): unknown[] =>
+        steps.map((step) =>
+            step.kind === 'trail'
+                ? shape(step.steps)
+                : step.kind === 'tools'
+                  ? step.tools.map((call) => call.toolCallId).join('+')
+                  : step.item.key
+        )
+    const stepsOf = (items: TimelineItem[], options: Parameters<typeof segmentsOf>[1]) => {
+        const [run] = segmentsOf(items, options)
+        if (run.kind !== 'run') throw new Error('expected a run')
+        return shape(run.steps)
+    }
+    const work = [reasoning('r1'), tool('a'), reasoning('r2'), tool('b'), tool('c')]
+
+    it('folds all the work of a run that ended with an answer', () => {
+        expect(stepsOf([...work, text('t1')], folding)).toEqual([['r1', 'a', 'r2', 'b+c'], 't1'])
+    })
+
+    it('keeps the latest reasoning and its calls open while the run is in flight', () => {
+        expect(stepsOf([...work, text('t1')], { ...folding, busy: true })).toEqual([
+            ['r1', 'a'],
+            'r2',
+            'b+c',
+            't1',
+        ])
+    })
+
+    it('folds a note between calls once later work arrives', () => {
+        expect(stepsOf([reasoning('r1'), tool('a'), text('note'), reasoning('r2')], { ...folding, busy: true })).toEqual([
+            ['r1', 'a', 'note'],
+            'r2',
+        ])
+    })
+
+    it('keeps a card in view and folds the work on either side of it apart', () => {
+        expect(
+            stepsOf([reasoning('r1'), tool('a'), confirmation('k1', 'confirmed'), reasoning('r2'), tool('b'), text('t1')], folding)
+        ).toEqual([['r1', 'a'], 'k1', ['r2', 'b'], 't1'])
+    })
+
+    it('keeps the call waiting for approval and its card open after the run stops for them', () => {
+        expect(stepsOf([...work, confirmation('k1', 'pending')], folding)).toEqual([['r1', 'a'], 'r2', 'b+c', 'k1'])
+    })
+
+    it('keeps the latest work open in a run that ended without an answer', () => {
+        expect(stepsOf([...work, error('e1')], folding)).toEqual([['r1', 'a'], 'r2', 'b+c', 'e1'])
+    })
+
+    it('never hides the last text of a run that is over, even with a call after it', () => {
+        expect(stepsOf([reasoning('r1'), tool('a'), text('t1'), tool('b')], folding)).toEqual([['r1', 'a'], 't1', 'b'])
+    })
+
+    it('does not let a late step decide what stays open', () => {
+        const step: TimelineItem = { kind: 'step', key: 's1', stepName: 's1', status: 'finished' }
+        expect(stepsOf([...work, text('t1'), step], folding)).toEqual([['r1', 'a', 'r2', 'b+c'], 't1', 's1'])
+    })
+
+    it('leaves a single step as it is', () => {
+        expect(stepsOf([reasoning('r1'), text('t1')], folding)).toEqual(['r1', 't1'])
+    })
+
+    it('folds nothing unless asked', () => {
+        expect(stepsOf([...work, text('t1')], grouped)).toEqual(['r1', 'a', 'r2', 'b+c', 't1'])
+    })
+
+    it('keys a trail by its first step, so it stays the same node while work folds into it', () => {
+        const key = (items: TimelineItem[]) => {
+            const [run] = segmentsOf(items, { ...folding, busy: true })
+            return run.kind === 'run' ? run.steps[0].kind === 'trail' && run.steps[0].key : undefined
+        }
+        expect(key([...work, reasoning('r3')])).toBe(key([...work, reasoning('r3'), tool('d'), reasoning('r4')]))
+    })
+
+    it('shows the folded work behind a closed header that opens on a click', () => {
+        render(<ConversationView items={[user('u1'), ...work, text('t1')]} />)
+        const head = screen.getByRole('button', { name: /Earlier steps, 2 thoughts, 3 calls/ })
+        expect(head).toHaveAttribute('aria-expanded', 'false')
+        expect(document.querySelector('.agui-trail-body')).toHaveAttribute('inert')
+        fireEvent.click(head)
+        expect(head).toHaveAttribute('aria-expanded', 'true')
+        expect(document.querySelector('.agui-trail-body')).not.toHaveAttribute('inert')
+    })
+
+    it('shows every step when folding is off', () => {
+        render(<ConversationView foldWork={false} items={[user('u1'), ...work, text('t1')]} />)
+        expect(screen.queryByRole('button', { name: /Earlier steps/ })).not.toBeInTheDocument()
+    })
+
+    it('opens a closed trail for a host revealing a row in it, and says so', () => {
+        render(<ConversationView items={[user('u1'), reasoning('r1'), text('note'), tool('a'), text('t1')]} />)
+        const folded = document.querySelector('[data-message-id="note"]')!
+        const answer = document.querySelector('[data-message-id="t1"]')!
+        expect(answer.dispatchEvent(new Event(REVEAL_EVENT, { bubbles: true, cancelable: true }))).toBe(true)
+        let handled = true
+        act(() => {
+            handled = folded.dispatchEvent(new Event(REVEAL_EVENT, { bubbles: true, cancelable: true }))
+        })
+        expect(handled).toBe(false)
+        expect(screen.getByRole('button', { name: /Earlier steps/ })).toHaveAttribute('aria-expanded', 'true')
+        expect(document.querySelector('.agui-trail-body')).toHaveAttribute('data-instant')
+    })
+
+    it('keeps the thumbs of a note folded into a trail', () => {
+        const feedback = { allowUp: true, allowDown: true, categories: [], onRate: () => {} }
+        render(
+            <ConversationView
+                feedback={feedback}
+                items={[user('u1'), reasoning('r1'), text('note'), tool('a'), text('t1')]}
+            />
+        )
+        const note = document.querySelector('[data-message-id="note"]')!
+        expect(note.closest('.agui-trail')).not.toBeNull()
+        expect(note.querySelector('.agui-actions')).not.toBeNull()
     })
 })

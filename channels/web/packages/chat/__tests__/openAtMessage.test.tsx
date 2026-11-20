@@ -98,6 +98,43 @@ it('scrolls the conversation on screen to the message without opening it again',
     expect(replays()).toBe(before)
 })
 
+it('opens the earlier steps a message was folded into before scrolling to it', async () => {
+    const worked: ReplayTurn = {
+        user: { message_id: 'user-1', content: 'Check the queue' },
+        events: [
+            { type: 'RUN_STARTED', threadId: 'c1', runId: 'run-1' },
+            { type: 'TEXT_MESSAGE_START', messageId: 'note-1', role: 'assistant' },
+            { type: 'TEXT_MESSAGE_CONTENT', messageId: 'note-1', delta: 'Let me look.' },
+            { type: 'TEXT_MESSAGE_END', messageId: 'note-1' },
+            { type: 'TOOL_CALL_START', toolCallId: 'call-1', toolCallName: 'read_queue' },
+            { type: 'TOOL_CALL_END', toolCallId: 'call-1' },
+            { type: 'TEXT_MESSAGE_START', messageId: 'reply-1', role: 'assistant' },
+            { type: 'TEXT_MESSAGE_CONTENT', messageId: 'reply-1', delta: 'It is empty.' },
+            { type: 'TEXT_MESSAGE_END', messageId: 'reply-1' },
+            { type: 'RUN_FINISHED', threadId: 'c1', runId: 'run-1' },
+        ],
+    }
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+            if (url.endsWith('/api/config')) return json({})
+            if (url.includes('/api/conversations/replay')) return json({ turns: [worked] })
+            return json({ conversations: [] })
+        })
+    )
+    const scrolled = spyOnScrolls()
+    const { plugin, ctx } = captureContext()
+    render(<ChatWidget url="/agui" plugins={[plugin]} />)
+    await screen.findByLabelText('Message the agent')
+
+    await act(async () => {
+        await ctx().openConversation('c1', { messageId: 'note-1' })
+    })
+
+    await waitFor(() => expect(scrolled).toHaveBeenCalledWith('note-1'))
+    expect(screen.getByRole('button', { name: /Earlier steps/ })).toHaveAttribute('aria-expanded', 'true')
+})
+
 it('hands plugins the listing the sidebar shows', async () => {
     vi.stubGlobal(
         'fetch',

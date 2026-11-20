@@ -77,6 +77,7 @@ export function ScenarioPage({ scenarioKey }: { scenarioKey: string }) {
     const scenario = scenarioByKey(scenarioKey)
     const total = scenario?.log.length ?? 0
     const { cursor, playing, replay, skip } = useReplay(total)
+    const [foldWork, setFoldWork] = useState(true)
 
     if (!scenario) {
         return (
@@ -119,10 +120,24 @@ export function ScenarioPage({ scenarioKey }: { scenarioKey: string }) {
                 <p className="font-mono text-xs text-ink-faint" aria-live="polite">
                     {cursor}/{total} events folded
                 </p>
+                <label className="flex items-center gap-1.5 text-sm text-ink-muted">
+                    <input
+                        type="checkbox"
+                        checked={foldWork}
+                        onChange={(event) => setFoldWork(event.target.checked)}
+                    />
+                    Fold earlier steps
+                </label>
             </div>
 
             <div className="mt-6 rounded-lg border border-line bg-surface/60 p-4 sm:p-6">
-                <ConversationView items={conversation.items} />
+                {/* A replay is a turn in flight: its latest work stays open until the log ends, and it
+                    shows the pending row and entry motion a live turn shows. */}
+                <ConversationView
+                    items={conversation.items}
+                    foldWork={foldWork}
+                    phase={playing ? 'responding' : undefined}
+                />
                 {conversation.items.length === 0 && (
                     <p className="text-sm text-ink-faint">
                         Nothing yet — the log is empty at this point.

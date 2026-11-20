@@ -8,6 +8,11 @@
  * (`parentToolCallId`) joins the node of that parent even when other items came between them.
  * A host that registered its own renderer for `tool` or `reference` keeps one row per item:
  * grouping would bypass it, and nested calls show flat.
+ *
+ * With `foldWork`, the run's earlier work folds into trails (ADR 0285). The latest reasoning and
+ * the call it led to stay as they are; reasoning, tool calls and in-between text before them fold,
+ * one trail per stretch between the items that stay (cards, the plan, errors, images…). Once the
+ * run has ended with an answer, all of its work folds. A stretch of one step is left as it is.
  */
 import type {
     ConfirmationDecision,
@@ -16,8 +21,18 @@ import type {
     ToolItem,
 } from '@ragbits/agui'
 
-/** A node of a run: one item, or a run of tool calls. */
-export type RunStep = { kind: 'item'; item: TimelineItem } | ToolsStep
+/** A node of a run: one item, a run of tool calls, or a trail of earlier work. */
+export type RunStep = WorkStep | TrailStep
+
+/** One item, or a run of tool calls. */
+export type WorkStep = { kind: 'item'; item: TimelineItem } | ToolsStep
+
+/** The run's earlier work, folded into one node. */
+export interface TrailStep {
+    kind: 'trail'
+    key: string
+    steps: WorkStep[]
+}
 
 /** Consecutive tool calls, and the later calls that run under one of them. */
 export interface ToolsStep {
@@ -45,6 +60,10 @@ export interface GroupOptions {
     groupTools: boolean
     /** One Sources node per run instead of a card per reference. */
     groupReferences: boolean
+    /** Fold each run's earlier work into trails. */
+    foldWork?: boolean
+    /** The last run is still in flight: it keeps its latest work open even after text. */
+    busy?: boolean
 }
 
 /** Items that stand between runs rather than inside one. */
@@ -82,7 +101,87 @@ export function segmentsOf(
         }
         addToRun(run, item, options)
     }
+    if (options.foldWork) {
+        const last = segments[segments.length - 1]
+        for (const segment of segments) {
+            if (segment.kind === 'run') foldRun(segment, options.busy === true && segment === last)
+        }
+    }
     return segments
+}
+
+/** Kinds that are the agent working rather than something it shows or asks: they fold. */
+const WORK_KINDS = new Set<TimelineItem['kind']>(['reasoning', 'tool', 'text', 'subagents', 'step'])
+
+function isWork(step: RunStep): step is WorkStep {
+    return step.kind === 'tools' || (step.kind === 'item' && WORK_KINDS.has(step.item.kind))
+}
+
+/** Reasoning or a call: what marks where the run's latest work begins. A late `step` or
+ *  `subagents` item folds, but never decides what stays open. */
+function isThinking(step: RunStep): boolean {
+    return step.kind === 'tools' || (step.kind === 'item' && (step.item.kind === 'reasoning' || step.item.kind === 'tool'))
+}
+
+function isText(step: RunStep): boolean {
+    return step.kind === 'item' && step.item.kind === 'text'
+}
+
+function isCalls(step: RunStep): boolean {
+    return step.kind === 'tools' || (step.kind === 'item' && step.item.kind === 'tool')
+}
+
+function stepKey(step: WorkStep): string {
+    return step.kind === 'tools' ? step.key : step.item.key
+}
+
+/**
+ * Text only counts as the answer once nothing but text came after the run's last thinking AND the
+ * run is over: while it streams, nothing tells an answer from a note the agent writes before its
+ * next call, and guessing would fold and unfold the run under the reader.
+ */
+function foldRun(run: Run, inFlight: boolean): void {
+    const steps = run.steps
+    let lastThinking = steps.length - 1
+    while (lastThinking >= 0 && !isThinking(steps[lastThinking])) lastThinking -= 1
+    if (lastThinking < 0) return
+    const answered = steps.slice(lastThinking + 1).some(isText)
+    let open = lastThinking + 1
+    if (inFlight || !answered) {
+        // The latest work stays open, with the reasoning that led to it.
+        open = lastThinking
+        const before = steps[lastThinking - 1]
+        if (isCalls(steps[lastThinking]) && before?.kind === 'item' && before.item.kind === 'reasoning') {
+            open -= 1
+        }
+    }
+    if (!inFlight) {
+        // A run that is over never hides its last text: when work came after it (a call cut off by
+        // a turn limit), that text is still the best answer the person got.
+        let lastText = steps.length - 1
+        while (lastText >= 0 && !isText(steps[lastText])) lastText -= 1
+        if (lastText >= 0) open = Math.min(open, lastText)
+    }
+    const folded: RunStep[] = []
+    let stretch: WorkStep[] = []
+    const closeStretch = () => {
+        if (stretch.length > 1) {
+            folded.push({ kind: 'trail', key: `trail:${stepKey(stretch[0])}`, steps: stretch })
+        } else {
+            folded.push(...stretch)
+        }
+        stretch = []
+    }
+    for (const step of steps.slice(0, open)) {
+        if (isWork(step)) {
+            stretch.push(step)
+        } else {
+            closeStretch()
+            folded.push(step)
+        }
+    }
+    closeStretch()
+    run.steps = [...folded, ...steps.slice(open)]
 }
 
 function addToRun(run: Run, item: TimelineItem, options: GroupOptions): void {

@@ -432,6 +432,83 @@ export function ToolGroupBlock({
     )
 }
 
+/**
+ * The DOM event a host dispatches (bubbling, cancelable) on a row it is about to scroll to. A
+ * closed trail around the row opens at once, without its animation, and cancels the event, so the
+ * host knows to wait a frame for the row to be laid out before scrolling.
+ */
+export const REVEAL_EVENT = 'agui-reveal'
+
+/**
+ * A run's earlier work, folded: a header that counts it and the steps under it, closed until the
+ * reader opens it. The steps stay rendered while closed (inert), so a host can still find a row in
+ * them, and so opening animates their height rather than mounting them.
+ */
+export function TrailBlock({
+    facts,
+    children,
+}: {
+    /** Tone and words of each fact the header shows, e.g. `['count', '2 thoughts']`. */
+    facts: ReadonlyArray<readonly [tone: string, fact: string]>
+    children: ReactNode
+}) {
+    const [open, setOpen] = useState(false)
+    // Opened for a host's reveal: no animation, so the row is where it will stay when scrolled to.
+    const [instant, setInstant] = useState(false)
+    const root = useRef<HTMLDivElement>(null)
+    const bodyId = useId()
+    const title = 'Earlier steps'
+    useEffect(() => {
+        const element = root.current
+        if (!element) return
+        const reveal = (event: Event) => {
+            if (open) return
+            event.preventDefault()
+            setInstant(true)
+            setOpen(true)
+        }
+        element.addEventListener(REVEAL_EVENT, reveal)
+        return () => element.removeEventListener(REVEAL_EVENT, reveal)
+    }, [open])
+    return (
+        <div ref={root} className="agui-trail">
+            <button
+                type="button"
+                className="agui-trail-head"
+                aria-expanded={open}
+                aria-controls={bodyId}
+                aria-label={[title, ...facts.map(([, fact]) => fact)].join(', ')}
+                onClick={() => {
+                    setInstant(false)
+                    setOpen(!open)
+                }}
+            >
+                <span className="agui-trail-title">{title}</span>
+                <span className="agui-trail-facts">
+                    {facts.map(([tone, fact], index) => (
+                        <span key={tone} className="agui-trail-fact" data-tone={tone}>
+                            {index > 0 && ' · '}
+                            {fact}
+                        </span>
+                    ))}
+                </span>
+                <span aria-hidden className="agui-trail-chevron" data-open={open || undefined}>
+                    <Icon name="chevron-right" />
+                </span>
+            </button>
+            <div
+                id={bodyId}
+                className="agui-trail-body"
+                data-open={open || undefined}
+                data-instant={instant || undefined}
+                inert={!open}
+            >
+                <div className="agui-trail-inner">{children}</div>
+            </div>
+        </div>
+    )
+}
+
 /** The mark against a plan task or a subagent row. Keyed by the same status vocabulary both use. */
 const TASK_GLYPH: Record<string, IconName> = {
     completed: 'circle-done',
