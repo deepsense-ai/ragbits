@@ -14,8 +14,7 @@ ragbits v2 has three tools for quality, and they combine:
 | **Simulations** | Does the agent finish these tasks? (scripted or LLM users against a target) | a test or staging target, never real users | `rb2-simulations` |
 
 Typical loop: annotate turns by `topic` → evaluate the `topic=billing` slice with your judge →
-reproduce failures as a simulation scenario → fix → rerun both. (Python packages use the working
-name `ragbits`.)
+reproduce failures as a simulation scenario → fix → rerun both. 
 
 ## Evaluations
 

@@ -66,3 +66,27 @@ it('offers the way back, without hopping, to a browser already signed in', async
   expect((await screen.findByRole('link', { name: 'Continue' })).getAttribute('href')).toBe('/oauth/authorize')
   expect(replace).not.toHaveBeenCalled()
 })
+
+it('tells a new owner why setup refused them, not that the password is wrong', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/session') return new Response(JSON.stringify({ ...SIGNED_OUT, password_login: false, providers: [], setup: true }))
+    if (url === '/api/me') return new Response(null, { status: 401 })
+    if (url === '/api/setup') return new Response('This setup link has expired or was already used.', { status: 410 })
+    return new Response(null, { status: 404 })
+  }))
+  open('')
+  render(console_())
+  const create = await screen.findByRole('button', { name: 'Create owner account' }) as HTMLButtonElement
+  fireEvent.change(screen.getByPlaceholderText('you@company.com'), { target: { value: 'ada@example.com' } })
+  const password = document.querySelector('input[type=password]')!
+  // The launcher's own bound, said before the request it would refuse.
+  fireEvent.change(password, { target: { value: 'short' } })
+  expect(screen.getByText('At least 12 characters.')).toBeTruthy()
+  expect(create.disabled).toBe(true)
+
+  fireEvent.change(password, { target: { value: 'a long enough password' } })
+  expect(create.disabled).toBe(false)
+  fireEvent.click(create)
+  expect(await screen.findByText('This setup link has expired or was already used.')).toBeTruthy()
+  expect(screen.queryByText('Wrong subject or password.')).toBeNull()
+})

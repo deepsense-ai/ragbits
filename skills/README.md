@@ -11,8 +11,8 @@ beside them for the v1 adapter. The skills use those names, because they are wha
 
 | Skill | Load it when you… |
 | --- | --- |
-| [`ragbits-v2`](ragbits-v2/SKILL.md) | start any ragbits v2 task: vocabulary, the six integration kinds, the import map, the CLIs, and which skill to load next |
-| [`ragbits-agent-setup`](ragbits-agent-setup/SKILL.md) | create the app, register an agent written with Pydantic AI, OpenAI Agents, Claude Agent SDK, ragbits v1 or pi, and run it |
+| [`ragbits-v2`](ragbits-v2/SKILL.md) | start any ragbits v2 task, or build an app from a short description: the questions to ask, the defaults, the build order; then vocabulary, the six integration kinds, the import map, the CLIs, and which skill to load next |
+| [`ragbits-agent-setup`](ragbits-agent-setup/SKILL.md) | create the app, register an agent written with Pydantic AI, OpenAI Agents, Claude Agent SDK, ragbits v1 or pi, give it tools that calculate and documents people attach, and run it |
 | [`ragbits-channels`](ragbits-channels/SKILL.md) | configure the web chat, embed the widget in another app, answer in Slack, or write a new channel |
 | [`ragbits-extensions`](ragbits-extensions/SKILL.md) | switch on and configure shipped features: feedback, memory, connections, skills, auth, permissions, search, files and the rest |
 | [`ragbits-evaluation`](ragbits-evaluation/SKILL.md) | measure an agent: production evaluations with custom metrics, simulated users, write-time annotations |
@@ -22,8 +22,8 @@ beside them for the v1 adapter. The skills use those names, because they are wha
 
 ## Install
 
-The `ragbits` CLI carries every skill here, plus the launcher's own `ragbits-agent` and `ragbits-serve`
-(built in from this folder, so a CLI installs the set it was built with). In a project directory:
+The `ragbits` CLI carries every skill here and no other (built in from this folder, so a CLI installs
+the set it was built with, and the website's skills page shows the same eight). In a project directory:
 
 ```sh
 curl -LsSf <website>/install.sh | sh   # once: puts the ragbits CLI on your PATH
@@ -34,6 +34,13 @@ That writes each skill folder to `.claude/skills/` (Claude Code), `.agents/skill
 `.pi/skills/` (pi), and a managed block into `CLAUDE.md` / `AGENTS.md`. Rerun it to refresh: it
 rewrites its own folders and the fenced block and nothing else. `ragbits init` ends with it, so a new
 project already has them ([ADR 0277](../docs/adr/0277-one-installer-from-the-site-ragbits-init-and-ragbits-skills.md)).
+
+From an empty directory, one command does all of it and opens Claude Code, which asks what you want
+to build ([ADR 0286](../docs/adr/0286-one-command-from-an-empty-directory-to-a-coding-agent-that-asks-what-to-build.md)):
+
+```sh
+curl -fsSL <website>/init | bash
+```
 
 Working on ragbits itself, symlink them instead, so they follow your branch:
 

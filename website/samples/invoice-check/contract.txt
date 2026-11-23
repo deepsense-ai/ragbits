@@ -1,0 +1,30 @@
+SERVICE AGREEMENT No. SA-2026/014
+
+Concluded on 2 March 2026 (2026-03-02) in Gdańsk between:
+
+  Client:      Baltic Freight Example S.A., ul. Portowa 1, 80-001 Gdańsk, NIP 000-000-00-01
+  Contractor:  Northwind Analytics Example sp. z o.o., ul. Długa 2, 00-002 Warszawa, NIP 000-000-00-02
+
+§1 Subject
+1.1 The Contractor provides data-analytics consulting services to the Client.
+
+§2 Term
+2.1 The Agreement is in force from 2 March 2026 (2026-03-02) to 31 December 2026 (2026-12-31).
+
+§3 Reporting
+3.1 The Contractor reports the days worked in each calendar month on the invoice for that month.
+
+§4 Remuneration
+4.1 The daily rate is PLN 1,200.00 net (one thousand two hundred złoty) for each day of services.
+4.2 Invoices are issued monthly in arrears, payable within 14 days. VAT is added at the statutory rate.
+4.3 The rate in §4.1 may be changed only by a written amendment signed by both parties.
+    An amendment states the date from which the new rate applies.
+
+§5 Final provisions
+5.1 This Agreement is governed by Polish law.
+
+Signed on 2 March 2026 (2026-03-02):
+  For the Client:      Anna Example, Chief Financial Officer   [signed]
+  For the Contractor:  Piotr Sample, Managing Director         [signed]
+
+(Fictional sample document for a product demonstration.)

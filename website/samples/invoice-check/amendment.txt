@@ -1,0 +1,24 @@
+AMENDMENT No. 1 to SERVICE AGREEMENT No. SA-2026/014
+
+Concluded on 25 August 2026 (2026-08-25) in Gdańsk between:
+
+  Client:      Baltic Freight Example S.A., ul. Portowa 1, 80-001 Gdańsk, NIP 000-000-00-01
+  Contractor:  Northwind Analytics Example sp. z o.o., ul. Długa 2, 00-002 Warszawa, NIP 000-000-00-02
+
+§1 Change of the daily rate
+1.1 §4.1 of Service Agreement No. SA-2026/014 is replaced with:
+    "4.1 The daily rate is PLN 1,350.00 net (one thousand three hundred fifty złoty) for each day
+    of services."
+
+§2 Effective date
+2.1 The rate in §1.1 applies to all services provided from 1 September 2026 (2026-09-01) onwards.
+    Services provided up to and including 31 August 2026 (2026-08-31) are billed at the previous rate.
+
+§3 Other provisions
+3.1 All other provisions of Service Agreement No. SA-2026/014 remain unchanged.
+
+Signed by both parties on 25 August 2026 (2026-08-25), in accordance with §4.3 of the Agreement:
+  For the Client:      Anna Example, Chief Financial Officer   [signed]
+  For the Contractor:  Piotr Sample, Managing Director         [signed]
+
+(Fictional sample document for a product demonstration.)

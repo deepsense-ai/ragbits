@@ -267,8 +267,8 @@
         </div>
         <ol class="qs-steps">
           <li><span class="n">1</span><div><b>Install the CLI</b><div class="install"><span data-install>curl -LsSf &lt;site&gt;/install.sh | sh</span><button class="copy" type="button">Copy</button></div></div></li>
-          <li><span class="n">2</span><div><b>Create a sample project</b><div class="install"><span>ragbits init --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div><p>Already have a project? <code>ragbits skills</code> in its directory adds the skills for Claude Code, Codex and pi.</p></div></li>
-          <li><span class="n">3</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; cp .env.example .env &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
+          <li><span class="n">2</span><div><b>Create a sample project</b><div class="install"><span>ragbits init --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div><p>Already have a project? <code>ragbits skills</code> in its directory adds the skills for Claude Code, Codex and pi. Or skip steps 1 to 3: <code>curl -fsSL &lt;site&gt;/init | bash</code> in an empty directory installs, creates the project and opens Claude Code, which <a href="skills.html#build">asks what you want to build</a>.</p></div></li>
+          <li><span class="n">3</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
           <li><span class="n">4</span><div><b>Open the links it prints</b><p>The chat for your users, and the operator console at <code>/admin/</code>. Then make the agent yours: <a href="tutorial-first-agent.html">the first-agent tutorial</a> picks up from here.</p></div></li>
         </ol>
       </div>
@@ -280,7 +280,7 @@
             <div class="ql ok" style="--d:1">  ✓ ragbits → ~/.local/bin/ragbits</div>
             <div class="ql" style="--d:2"><b>$</b> ragbits init --name helpdesk --framework pydantic_ai</div>
             <div class="ql ok" style="--d:3">  ✓ created helpdesk/ · pydantic_ai · web chat · console · skills</div>
-            <div class="ql" style="--d:4"><b>$</b> cd helpdesk &amp;&amp; cp .env.example .env &amp;&amp; ragbits up</div>
+            <div class="ql" style="--d:4"><b>$</b> cd helpdesk &amp;&amp; ragbits up</div>
             <div class="ql dim" style="--d:5">  helpdesk is up</div>
             <div class="ql link" style="--d:6">  chat     → http://localhost/…</div>
             <div class="ql link" style="--d:7">  console  → http://localhost/admin/</div>

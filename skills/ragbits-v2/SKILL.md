@@ -1,6 +1,6 @@
 ---
 name: ragbits-v2
-description: Orientation for any work on a ragbits v2 (package rb2) application — what the framework is, its vocabulary, the six integration kinds, which module to import from, the CLIs, and which sibling ragbits skill to load. Use first whenever a task touches `import rb2`, `rb2.ext`, `ragbits_*` packages, server.py of a ragbits app, or the words agent, adapter, extension, channel or provider in a ragbits v2 project.
+description: Orientation for any work on a ragbits v2 (package rb2) application, and the way to turn a short description ("build me a tool that…") into a running app — the questions to ask, the defaults, the build order. Also what the framework is, its vocabulary, the six integration kinds, which module to import from, the CLIs, and which sibling ragbits skill to load. Use first whenever someone says what they want built, or a task touches `import rb2`, `rb2.ext`, `rb2-*` packages, server.py of a ragbits app, or the words agent, adapter, extension, channel or provider in a ragbits v2 project.
 ---
 
 # ragbits v2
@@ -17,6 +17,67 @@ v1 keeps its own `ragbits.*` names and installs beside them for the v1 adapter.
 
 Storage is an embedded database file per agent server (`.ragbits/ragbits.redb` in dev). There is no
 database service to start.
+
+## Build an app from a description
+
+Use this when someone says what they want and expects a running app. `curl -fsSL <site>/init | bash`
+ends here: the project is scaffolded and installed, and you open in it.
+
+### Ask
+
+1. Unless they have already said it, ask one open question and nothing else: **"What do you want
+   to build?"** No menu, no examples, no list of what you can do.
+2. Read the answer for three things: **what goes in** (what the person types, which documents or
+   data they hand over), **what the agent works out**, and **what the person sees** in the answer.
+   When the answer covers all three, build. Ask nothing more.
+3. When one is missing, ask for it: one question per message, in the words of their work ("What
+   documents should it receive?", "What should it show the person checking the invoice?"), three
+   questions at most. Then build.
+4. Never ask about technology: SDK, model, storage, file formats, ports, names, sign-in. Those are
+   the defaults below. Never ask for approval of a plan.
+
+Everything they said has to land in the project: its title and welcome text, the starter prompts,
+the agent's instructions, the tools' names and fields, the wording of the answer. A project that
+would look the same for a different description is wrong.
+
+### Defaults
+
+| Decision | Default |
+| --- | --- |
+| SDK and model | The ones the project was scaffolded with (`CLAUDE.md` / `AGENTS.md` names the SDK, `config.py` the model). Do not switch. |
+| Shape | One agent, the web chat, run under the launcher. No extensions, sign-in, export or second agent unless asked for. |
+| Documents | The person attaches them in the chat (`app.set_uploads(...)`), and the model reads them as they are. No parsing library, index or vector store. See `ragbits-agent-setup`, "Documents the person attaches". |
+| Numbers | Every figure in an answer comes out of a tool written in Python. The model reads the values out of the sources and passes them in; the tool multiplies, sums and compares. See `ragbits-agent-setup`, "The agent's own tools". |
+| Sources | Each figure is named with where it was read: the document, and its line, clause or section number. |
+| Later documents | A document added later in the conversation is read with the earlier ones. The instructions say which one wins (a later signed document that replaces part of an earlier one applies from its effective date) and the answer says what changed and why. |
+| Missing input | The agent says exactly what it needs: which rate, date or document. It never fills a gap with a guess, and a tool given an incomplete input returns what is missing, not a number. |
+| Look | Title, welcome and two or three starter prompts in the person's words (`ragbits-channels`). |
+
+### Build
+
+Aim for a few minutes. The skills are the reference: do not read the installed packages' source.
+Change files with your file tools, and run one plain command per shell call, with no pipes, `;` or
+`&&`: `uv run …`, `uv add …`, `ragbits …` and `curl -s http://localhost…` are already allowed in a
+project `ragbits init` made, and anything else stops to ask the person for permission.
+
+1. Say in two or three lines what you are building, in their words. Do not wait for an answer.
+2. Write the tools first (plain functions in `tools.py`, one per thing the agent works out), then
+   the instructions, uploads and the look. Where each goes for this project's SDK is in
+   `ragbits-agent-setup`.
+3. Check each tool once with real numbers: `uv run python -c "from tools import ...; print(...)"`.
+4. Start it and check it answers: `ragbits up -d`, then `curl -s http://localhost:8000/api/config`
+   (`ragbits-run-server`). On an error, `ragbits logs --tail 100`.
+5. Find the link that creates their admin account for the console. Read
+   `.ragbits/state/server.log` with your file tools and take the **last** line that says
+   `Create the application owner`: every start writes a new link and cancels the earlier ones. No
+   such line means the owner already exists. Do not open the link yourself and do not choose a
+   password for them: the account is theirs.
+6. Tell them, briefly: the address (`http://localhost:8000/`), what to attach or type first, and
+   one question to ask. Then the admin link, in full, on its own line: it opens the console at
+   `/admin/`, where they enter an email address and a password of at least 12 characters; it works
+   once, for 30 minutes. Then stop: they try it in the browser, and say what to change.
+7. After any later restart (`ragbits down`, `ragbits up -d`), if they have not created the
+   account yet, the link you gave is dead: read the log again and give them the new one.
 
 ## Vocabulary
 
@@ -60,7 +121,7 @@ An app hook that a second application would also want gets promoted to an extens
 
 | Import | For |
 | --- | --- |
-| `ragbits` | `create_app`, `RagbitsApp`, `UserContext`, `behind_feature_flag`, `disabled`, `in_debug`, `emit_artifact`, `emit_event`, `current_context`, `current_capabilities`, `annotate_tool`, `declare_tool`, `Epilogue`, `AfterReply` |
+| `rb2` | `create_app`, `RagbitsApp`, `UserContext`, `behind_feature_flag`, `disabled`, `in_debug`, `emit_artifact`, `emit_event`, `current_context`, `current_capabilities`, `annotate_tool`, `declare_tool`, `Epilogue`, `AfterReply` |
 | `rb2.web` | `WebChannel` (the web channel's configuration) |
 | `rb2.ext` | the extension SDK: `Extension`, `Turn`, `Data`, `Erasure`, `Server`, `ServerContext`, `Console`, `ConsolePermission`, `Policy`, `TurnHooks`, `ConversationReads`, `Capability`, `CapabilityProvider`, `ContextBlock`, `ToolSpec`, `WebSurface`, `WEB_CHANNEL_ID` |
 | `rb2.ext.http` | route dependencies: `Db`, `ExtensionState`, `get_principal`, `launcher_only`, `enforce_cap`, `FixedWindowLimit` |
@@ -70,8 +131,8 @@ An app hook that a second application would also want gets promoted to an extens
 | `rb2.ext.channel` | `Channel`, `AgentRuntime` and the rest a channel is built from (no HTTP layer) |
 | `rb2.ext.testing` | `conformance(factory)` — the extension rules checked in a test |
 | `rb2.db` | `ModuleHandle`, `Schema`, tables, read and write views |
-| `ragbits_<feature>` | each shipped extension's factory: `rb2.feedback.feedback`, `rb2.memory.memory`, … |
-| `ragbits_adapters_<sdk>` | adapter helpers: `rb2.adapters.openai.build_tools`, `rb2.adapters.claude.ClaudeAgentAdapter`, `rb2.adapters.ragbits.serve_chat_interface` |
+| `rb2.<feature>` | each shipped extension's factory: `rb2.feedback.feedback`, `rb2.memory.memory`, … |
+| `rb2.adapters.<sdk>` | adapter helpers: `rb2.adapters.openai.build_tools`, `rb2.adapters.claude.ClaudeAgentAdapter`, `rb2.adapters.ragbits.serve_chat_interface` |
 
 Extensions import only `rb2.ext*`, `rb2.db` and their own dependencies. An import-linter
 contract enforces that line.
@@ -80,7 +141,8 @@ contract enforces that line.
 
 | Command | What it does |
 | --- | --- |
-| `ragbits init` | Create a sample project: wizard, or `--name`, `--framework pydantic_ai\|openai_agents\|claude_agent`, `--dir`. Packages come from the site's index (or a checkout), then `uv sync` and the skills. |
+| `curl -fsSL <site>/init \| bash` | From an empty directory: install the CLI, create the project with the skills there, and open Claude Code in it. |
+| `ragbits init` | Create a sample project: wizard, or `--name`, `--framework pydantic_ai\|openai_agents\|claude_agent`, `--dir`. Packages come from the site's index (or a checkout), then `uv sync`, `.env` and the skills. |
 | `ragbits up` | Run the project in the current directory under the launcher: chat at `/`, console at `/admin/`. A directory with a `server.py` needs no config. |
 | `ragbits skills` / `ragbits dev` | Add or refresh every skill and the `CLAUDE.md` / `AGENTS.md` guidance in a project (`--tool claude\|codex\|pi`); open a coding agent in the project. |
 | `uv run server.py` | Run the app bare, without the launcher (port `AGUI_PORT`, default 8100). |
@@ -91,7 +153,7 @@ contract enforces that line.
 
 | Task | Skill |
 | --- | --- |
-| Create an app, register an agent, pick an SDK, run it | `ragbits-agent-setup` |
+| Create an app, register an agent, pick an SDK, give it tools and documents, run it | `ragbits-agent-setup` |
 | Web chat branding, embed the widget, Slack, a new transport | `ragbits-channels` |
 | Find and install an extension package, from the site's catalog | `ragbits-install-extension` |
 | Turn on feedback, memory, connections, sign-in, permissions, skills, search… | `ragbits-extensions` |

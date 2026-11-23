@@ -1,8 +1,8 @@
 """The launcher's shipped author-facing assets, checked against the API they teach.
 
 `ragbits init` writes three things a person — or, more often now, their coding agent — reads before
-writing a line of `server.py`: the project template, a managed `AGENTS.md` block, and the
-`ragbits-serve` / `ragbits-agent` skills. They are documentation that ships as a *product surface*, and
+writing a line of `server.py`: the project template, a managed `AGENTS.md` block, and the skills in
+the repository's `skills/` (the launcher has none of its own, ADR 0286). They are documentation that ships as a *product surface*, and
 nothing else in the gate reads them.
 
 So they drifted. `app.set_plugins([...])` survived the plugin list becoming derived from the
@@ -30,6 +30,7 @@ from rb2.serve.application import RagbitsApp
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ASSETS = REPO_ROOT / "launcher/ragbits/assets"
 SKILLS = ASSETS / "skills"
+REPO_SKILLS = REPO_ROOT / "skills"
 TEMPLATE = ASSETS / "templates/pyproject.toml.tmpl"
 
 #: `app.foo(` / `rb2.foo(` as written in prose or a fenced example. Only *call* shapes: a
@@ -42,7 +43,7 @@ _NAMESPACES = {"app": RagbitsApp, "rb2": rb2}
 
 
 def _asset_files() -> list[Path]:
-    return sorted(p for p in SKILLS.rglob("*") if p.is_file())
+    return sorted(p for root in (SKILLS, REPO_SKILLS) for p in root.rglob("*") if p.is_file() and p.suffix != ".json")
 
 
 def test_the_shipped_skills_are_where_this_expects_them():
@@ -53,7 +54,7 @@ def test_the_shipped_skills_are_where_this_expects_them():
     assert TEMPLATE.is_file()
 
 
-@pytest.mark.parametrize("asset", _asset_files(), ids=lambda p: str(p.relative_to(ASSETS)))
+@pytest.mark.parametrize("asset", _asset_files(), ids=lambda p: str(p.relative_to(REPO_ROOT)))
 def test_every_api_the_shipped_assets_teach_still_exists(asset):
     missing = [
         f"{namespace}.{name}"

@@ -5,10 +5,15 @@ This project is an agent served by the **ragbits** framework: a Python core that
 written with {{framework_display}} and serves it over the open **AG-UI** protocol (SSE), with a
 ready chat frontend. The ragbits launcher supervises it and reverse-proxies to it.
 
+The installed skills carry the details. Start with `ragbits-v2`: it holds the vocabulary, says
+which skill to load for a job, and its "Build an app from a description" is how to turn what the
+user asks for into a running app.
+
 ## The shape of the project
 
 - `agent.py` — the agent itself, written in plain {{framework_display}}. **This is where behaviour
-  lives**: instructions, tools, structured output. It has no serving concerns.
+  lives**: instructions, tools, structured output. It has no serving concerns. (A Claude Agent SDK
+  project has no `agent.py`: the system prompt and the tools are on the adapter in `server.py`.)
 - `server.py` — the serving shell: `app = rb2.create_app()`, one registered agent, UI config,
   `app.run()`. It rarely needs to change beyond UI config and registrations.
 - `config.py` — the app config: every value the project reads, in one `rb2.AppConfig` class with
@@ -55,17 +60,19 @@ ready chat frontend. The ragbits launcher supervises it and reverse-proxies to i
 - Optional features are separate packages ("serve extensions"): `uv add rb2-feedback` turns on
   message ratings, `rb2-bugreports` bug reports, `rb2-otel` observability — installing IS the
   on-switch, with no code and no flag. This project's `pyproject.toml` already knows where to
-  resolve each of them from. Parameterized ones register via `app.use(...)`; turn one off with
-  `app.disable("<id>")`.
-- Produced files: `rb2.emit_artifact(name, data, media_type)` inside a tool streams a download
+  resolve each of them from. One that takes configuration gets a file in `extensions/` binding
+  `extension = <factory>(...)`; turn one off there with `extension = rb2.disabled("<id>")`.
+- Produced files: `rb2.emit_artifact(name, data, mime_type)` inside a tool streams a download
   card to the user. Ambient turn identity: `rb2.current_context()`.
 
 ## Running
 
 - `uv run server.py` runs the agent's own AG-UI server (port from `AGUI_PORT`, default 8100);
   the chat UI is served same-origin when configured, and `/health` answers when up.
-- Under the launcher: `ragbits up` starts every registered agent and proxies at
-  `http://127.0.0.1:8000/<agent>/`; `ragbits logs <agent> -f` tails this agent's log.
+- Under the launcher, from the project directory: `ragbits up` (`ragbits up -d` in the background,
+  which is what a coding agent uses) serves the chat at `http://localhost:8000/` and the console at
+  `http://localhost:8000/admin/`; `ragbits logs --tail 100` prints the project's log, and
+  `ragbits stop` then `ragbits start` restarts it after an edit. It reads `.env`, which must exist.
 - No database service needed — conversations land in an embedded database file under the agent's state dir.
 - `RAGBITS_AUTH_DISABLED=1` (in `.env`) is the local-dev escape hatch; never deploy with it. It
   refuses to boot at all once `BASE_URL` is a non-localhost `http://` origin — a project on its own

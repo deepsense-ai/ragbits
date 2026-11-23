@@ -8,6 +8,8 @@ The website is also where `curl -LsSf <site>/install.sh | sh` installs from:
 - `/install.sh` is `website/install.sh` with `@DIST_URL@` replaced by the origin the request reached
   (its `Host`, and `X-Forwarded-Proto` behind a proxy), so the script fetches everything else from
   the same server it came from — localhost, a development host or a public host alike.
+- `/init` is `website/init`, the same way: install, create a project with the skills, and open
+  Claude Code in it (`curl -fsSL <site>/init | bash`, ADR 0286).
 - `/cli/`, `/chat/`, `/wheels/`, `/simple/` and `/extensions.json` come from the artifacts directory
   (`dist/site/public`), which `mise run site:build` fills. Without it they answer 404, and the
   website itself still works.
@@ -30,6 +32,8 @@ ARTIFACTS = ROOT / "dist/site/public"
 #: URL prefixes served from the artifacts directory instead of `website/`.
 ARTIFACT_PREFIXES = ("/cli/", "/chat/", "/wheels/", "/simple/")
 ARTIFACT_FILES = ("/extensions.json",)
+#: Scripts piped into a shell, served with `@DIST_URL@` replaced by the origin the request reached.
+INSTALLERS = {"/install.sh": "install.sh", "/init": "init"}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -56,19 +60,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return f"{scheme}://{host}"
 
     def do_GET(self) -> None:  # noqa: N802 - http.server's naming
-        if self.path.split("?", 1)[0] == "/install.sh":
-            self.send_installer()
+        script = INSTALLERS.get(self.path.split("?", 1)[0])
+        if script:
+            self.send_installer(script)
             return
         super().do_GET()
 
     def do_HEAD(self) -> None:  # noqa: N802
-        if self.path.split("?", 1)[0] == "/install.sh":
-            self.send_installer(body=False)
+        script = INSTALLERS.get(self.path.split("?", 1)[0])
+        if script:
+            self.send_installer(script, body=False)
             return
         super().do_HEAD()
 
-    def send_installer(self, body: bool = True) -> None:
-        script = (WEBSITE / "install.sh").read_text().replace("@DIST_URL@", self.origin()).encode()
+    def send_installer(self, name: str, body: bool = True) -> None:
+        script = (WEBSITE / name).read_text().replace("@DIST_URL@", self.origin()).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
         self.send_header("Content-Length", str(len(script)))
@@ -93,6 +99,7 @@ def main() -> None:
             print(f"  no installer artifacts in {Handler.artifacts} — run `mise run site:build` first", flush=True)
         else:
             print(f"  installer: curl -LsSf http://{args.bind}:{args.port}/install.sh | sh", flush=True)
+            print(f"  new project with Claude Code: curl -fsSL http://{args.bind}:{args.port}/init | bash", flush=True)
         server.serve_forever()
 
 

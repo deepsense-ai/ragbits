@@ -7,7 +7,7 @@ description: Build a ragbits v2 (package rb2) extension or provider against the 
 
 An **extension** is one feature under one durable **id**. The id is the entry-point name, the
 `features[id]` key on `/api/config`, the storage namespace (`<id>/<table>`) and the UI plugin name,
-so pick it once: `[a-z][a-z0-9_]*`. (Python packages use the working name `ragbits`.)
+so pick it once: `[a-z][a-z0-9_]*`. 
 
 First decide it really is an extension: an SDK bridge is an **adapter**, a transport is a
 **channel** (`ragbits-channels`), something that only fills another extension's slot is a

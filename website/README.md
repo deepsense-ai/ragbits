@@ -52,10 +52,12 @@ own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html
 | `credential-screening.html` | Screening tool results and the event log, and what happens when the detector fails |
 | `operate-health.html` | Probe and metrics routes |
 | `cli.html` | Every `ragbits` command and the Python entry points |
-| `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md) |
+| `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md), and building an app from a description with `/init` |
+| `samples/invoice-check/` | Three fictional documents (contract, invoice, amendment) and a walk-through for trying a built app |
 
 The website also serves the installer (ADR 0277). `bin/serve_website.py` answers `/install.sh` with
-`install.sh` here, its own origin written in, and serves what the installer and `ragbits init` fetch
+`install.sh` here and `/init` with `init` (install, create a project, open Claude Code: ADR 0286),
+its own origin written into each, and serves what the installer and `ragbits init` fetch
 (`/cli/`, `/chat/`, `/wheels/`, `/simple/`, `/extensions.json`) from `dist/site/public`. Fill that with
 `mise run site:build` (`bin/build_site.py`): this host's `ragbits` binary, every wheel and the chat UI.
 The pages write the installer's address as `<site>`, and `assets/site.js` replaces it with the origin

@@ -54,6 +54,12 @@ app.add_channel(
 adapter = ClaudeAgentAdapter(
     model=config.model,
     system_prompt="\n\n".join(part for part in (SYSTEM_PROMPT, config.house_style) if part),
+    # The agent's own tools: plain Python functions, each wrapped as
+    # `rb2.declare_tool(fn, name="fn").bind(fn)`. Do the arithmetic and the lookups in them.
+    tools=[],
+    # None of Claude Code's built-in tools (Bash, Read, Write, WebFetch): this agent answers people
+    # in a chat, on the machine the server runs on. Name the ones it should have, e.g. ["WebSearch"].
+    builtin_tools=[],
 )
 
 if __name__ == "__main__":

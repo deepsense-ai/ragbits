@@ -228,6 +228,52 @@ python3 bin/build_site.py --cli dist/site-build/cli --wheels dist/site-build/whe
   --chat channels/web/apps/chat/dist
 """
 
+[tasks."site:build:macos"]
+description = "Cross-build the Apple-silicon ragbits binary and rb2-db wheel on Linux into dist/site-build, then refill dist/site/public (run after site:build)"
+# For serving `install.sh` / `init` to a Mac from a Linux host. Needs `uv` and the Rust toolchain;
+# installs cargo-zigbuild and zig as uv tools and the aarch64-apple-darwin target when missing.
+# The link needs a macOS SDK only for two frameworks the binary names but takes no symbols from at
+# link time, so a stub SDK (empty .tbd files) stands in for Apple's, which may not be redistributed.
+# `site:build` empties dist/site-build/wheels, so run this after it, every time.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$(uname -s)" = Linux ] || { echo "on a Mac, mise run site:build builds this natively" >&2; exit 1; }
+target=aarch64-apple-darwin
+rustup target list --installed | grep -qx "$target" || rustup target add "$target"
+command -v cargo-zigbuild >/dev/null || uv tool install cargo-zigbuild
+uv tool list | grep -q '^ziglang ' || uv tool install ziglang
+zig=$(find "$(uv tool dir)/ziglang" -name zig -type f | head -1)
+[ -x "$zig" ] || { echo "zig not found under $(uv tool dir)/ziglang" >&2; exit 1; }
+export PATH="$(dirname "$zig"):$PATH"
+
+export SDKROOT="$PWD/dist/site-build/macsdk"
+mkdir -p "$SDKROOT/usr/lib"
+for name in CoreFoundation SystemConfiguration; do
+  dir="$SDKROOT/System/Library/Frameworks/$name.framework"
+  mkdir -p "$dir"
+  cat > "$dir/$name.tbd" <<TBD
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos, x86_64-macos ]
+install-name: '/System/Library/Frameworks/$name.framework/Versions/A/$name'
+current-version: 1
+exports:
+  - targets: [ arm64-macos, x86_64-macos ]
+    symbols: [  ]
+...
+TBD
+done
+
+mkdir -p dist/site-build/cli dist/site-build/wheels
+cargo zigbuild --release --locked -p ragbits --target "$target"
+cp "target/$target/release/ragbits" dist/site-build/cli/ragbits-macos-aarch64
+(cd core/rb2-db && uvx --from 'maturin>=1.7,<2' maturin build --release --target "$target" --zig \
+  --out "$OLDPWD/dist/site-build/wheels")
+python3 bin/build_site.py --cli dist/site-build/cli --wheels dist/site-build/wheels \
+  --chat channels/web/apps/chat/dist
+"""
+
 [tasks."docs:build"]
 description = "Build the generated documentation site into site/ (mkdocs, strict: a warning fails)"
 run = "uv run --group docs mkdocs build --strict"

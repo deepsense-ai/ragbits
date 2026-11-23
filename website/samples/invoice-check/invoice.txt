@@ -1,0 +1,20 @@
+INVOICE No. FV/2026/09/031
+
+Issue date:      1 October 2026 (2026-10-01)
+Service period:  1 September 2026 (2026-09-01) to 30 September 2026 (2026-09-30)
+Payment due:     15 October 2026 (2026-10-15)
+
+Seller:  Northwind Analytics Example sp. z o.o., ul. Długa 2, 00-002 Warszawa, NIP 000-000-00-02
+Buyer:   Baltic Freight Example S.A., ul. Portowa 1, 80-001 Gdańsk, NIP 000-000-00-01
+
+Reference: Service Agreement No. SA-2026/014
+
+Line  Description                                           Days  Rate net (PLN)  Amount net (PLN)
+1     Data-analytics consulting, September 2026,              10        1,350.00         13,500.00
+      under Service Agreement No. SA-2026/014
+
+Total net:   PLN 13,500.00
+VAT 23%:     PLN  3,105.00
+Total gross: PLN 16,605.00
+
+(Fictional sample document for a product demonstration.)

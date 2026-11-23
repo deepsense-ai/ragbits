@@ -112,6 +112,14 @@ class ClaudeAgentAdapter:
     ``tools`` are tools the application hands its agent itself, as ``ToolSpec``s — a declared
     sub-agent's ``tool_spec()``, so the agent can delegate to it (ADR 0250). They ride the same
     in-process MCP server as the turn's capability tools.
+
+    ``builtin_tools`` is which of Claude Code's own tools (Bash, Read, Write, WebFetch, ...) the
+    model is offered. ``None`` leaves the SDK's default, which is all of them, on the machine the
+    server runs on; ``[]`` offers none, which is what an agent answering people in a chat wants.
+    The application's ``tools`` and the capability tools are offered either way.
+
+    ``max_buffer_bytes`` is the largest single message the SDK reads from the CLI. Its 1 MiB default
+    is smaller than one uploaded document, so the default here leaves room for a turn's attachments.
     """
 
     model: str
@@ -120,6 +128,8 @@ class ClaudeAgentAdapter:
     max_turns: int = 8
     permission_mode: str = "bypassPermissions"
     tools: list[ToolSpec] = field(default_factory=list)
+    builtin_tools: list[str] | None = None
+    max_buffer_bytes: int = 64 * 1024 * 1024
     sdk = "claude_agent"
     # The SDK writes its own transcript: the app hands it a database-backed SessionStore per run
     # (ctx.session_store) and materializes no memory journal for it.
@@ -161,7 +171,16 @@ class ClaudeAgentAdapter:
             # A served agent must not inherit the host machine's Claude settings (user/project
             # CLAUDE.md leaked into replies without this).
             setting_sources=[],
+            # Nor the MCP servers of whoever signed the CLI in: a claude.ai account's connectors
+            # (Slack, GitHub, mail) load regardless of setting_sources. They would hand a chat
+            # agent that person's accounts, and their tool definitions alone (over 100k tokens on
+            # a well-connected account) overflow a small model's context in the middle of a turn.
+            # Only the servers this adapter passes are used.
+            extra_args={"strict-mcp-config": None},
+            max_buffer_size=self.max_buffer_bytes,
         )
+        if self.builtin_tools is not None:
+            options_kwargs["tools"] = list(self.builtin_tools)
         if ctx.session_store is not None:
             options_kwargs["session_store"] = ctx.session_store
         if ctx.session_id:

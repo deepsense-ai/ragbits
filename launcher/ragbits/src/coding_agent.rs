@@ -23,12 +23,15 @@ fn which(binary: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The prompt a fresh session opens with: point the coding agent at the installed guidance.
+/// The prompt a session opens with: the coding agent starts the conversation, and its first
+/// question is open (ADR 0286). What it asks next, and how it builds, is the `ragbits-v2` skill's
+/// "Build an app from a description" — kept there, where the website shows it too.
 pub fn kickoff_prompt(framework_display: &str) -> String {
     format!(
-        "This is a fresh {framework_display} agent project for the ragbits serving framework. \
-         Read the project guidance (CLAUDE.md / AGENTS.md and any installed skills), then help me \
-         implement the agent's behaviour in agent.py — ask me what the agent should do."
+        "This is a ragbits v2 project ({framework_display}), already scaffolded and installed. \
+         Load the ragbits-v2 skill and follow its section \"Build an app from a description\". \
+         Start now: ask me exactly one question, \"What do you want to build?\", and wait for \
+         my answer."
     )
 }
 
@@ -40,7 +43,10 @@ pub fn launch_interactive(tool: Tool, dir: &Path, prompt: &str) -> Result<()> {
             format!("launching {} — is it installed and on PATH?", tool.binary())
         })?;
     if !status.success() {
+        // The session was the last thing this command does: its failure is the command's, with
+        // the same code, so a script that ran `ragbits dev` does not report success after a crash.
         tracing::warn!("{} exited with {status}", tool.binary());
+        std::process::exit(status.code().unwrap_or(1));
     }
     Ok(())
 }

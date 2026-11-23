@@ -7,7 +7,6 @@ description: Turn on and configure the features that ship with ragbits v2 (packa
 
 An **extension** is one installed feature under a durable id. Install the distribution
 (`uv add rb2-feedback`) and configure it in **one place**, `app.configure([...])`.
-(Python packages use the working name `ragbits`.)
 
 ## The two rules
 

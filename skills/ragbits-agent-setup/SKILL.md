@@ -1,23 +1,33 @@
 ---
 name: ragbits-agent-setup
-description: Set up and serve an agent on ragbits v2 (package rb2) — rb2.create_app(), the @app.agent function contract, the streaming shape for Pydantic AI, OpenAI Agents SDK, Claude Agent SDK, ragbits v1 and pi, the agent's extension roster, per-channel handlers, uploads, artifacts, and running with uv or the ragbits launcher. Use when writing or changing server.py or agent.py, registering a new agent, switching SDKs, or when a turn loses memory, repeats history or fails to stream.
+description: Set up and serve an agent on ragbits v2 (package rb2) — rb2.create_app(), the @app.agent function contract, the streaming shape for Pydantic AI, OpenAI Agents SDK, Claude Agent SDK, ragbits v1 and pi, the agent's own tools (calculations in code), documents the person attaches, the agent's extension roster, per-channel handlers, artifacts, and running with uv or the ragbits launcher. Use when writing or changing server.py or agent.py, registering a new agent, giving it a tool or uploaded documents to read, switching SDKs, or when a turn loses memory, repeats history or fails to stream.
 ---
 
 # Set up an agent
 
 Every app is one `RagbitsApp`. An agent is a function the app registers; it yields the SDK's
 **native** events and the installed adapter translates them to AG-UI, stores the SDK's memory and
-attributes usage. (Python packages use the working name `ragbits`.)
+attributes usage. 
 
 ## Scaffold or start by hand
 
 ```sh
 ragbits init --name helpdesk --framework pydantic_ai --dir helpdesk   # or run `ragbits init` for the wizard
-cd helpdesk && cp .env.example .env    # put the model key here
+cd helpdesk                              # .env is there already: put the model key in it
 ragbits up                               # chat at /, console at /admin/
 ```
 
-By hand, a project depends on `ragbits` plus one adapter distribution
+What `ragbits init` leaves, and where a change goes:
+
+| File | Holds |
+| --- | --- |
+| `agent.py` (Pydantic AI, OpenAI Agents) | the SDK's agent: instructions and tools |
+| `server.py` | the app, the web channel, uploads, the registered agent. With the Claude Agent SDK there is no `agent.py`: the system prompt and the tools are on the adapter here |
+| `config.py` | every value the project reads (model, welcome text, starter prompts), each with its default |
+| `extensions/` | one file per configured extension |
+| `.env` | the model key and per-machine overrides. `ragbits up` refuses to start without the file |
+
+By hand, a project depends on `rb2` plus one adapter distribution
 (`rb2-adapters-pydantic`, `rb2-adapters-openai`, `rb2-adapters-claude`,
 `rb2-adapters-ragbits`, `rb2-adapters-pi`).
 
@@ -88,11 +98,19 @@ import uvicorn
 from rb2.core.config import serve_host, serve_port
 from rb2.adapters.claude import ClaudeAgentAdapter
 
-adapter = ClaudeAgentAdapter(model="claude-haiku-4-5", system_prompt=SYSTEM_PROMPT)
+adapter = ClaudeAgentAdapter(
+    model="claude-haiku-4-5",
+    system_prompt=SYSTEM_PROMPT,
+    tools=[],  # the agent's own tools, see "The agent's own tools"
+    builtin_tools=[],  # none of Claude Code's Bash, Read, Write, WebFetch
+)
 uvicorn.run(app.fastapi(adapters={"claude_agent": adapter}), host=serve_host(), port=serve_port())
 ```
 
-The `claude` CLI must be installed and signed in.
+It answers through Claude Code's sign-in on the machine (`claude` signed in once), or through
+`ANTHROPIC_API_KEY` in `.env` when that is set. Always pass `builtin_tools`: left out, the model is
+offered every Claude Code tool, shell included, on the machine the server runs on. The other
+parameters are `allowed_tools`, `max_turns` (default 8), `permission_mode` and `max_buffer_bytes`.
 
 **ragbits v1 agent** (`framework="ragbits"`) — build the agent **inside** the function (a shared
 v1 `Agent` leaks history between conversations), pass `run_context()`, yield the handle last:
@@ -144,6 +162,122 @@ fastapi_app = app.fastapi(adapters={"pi": adapter})
 - Work you start must die with the turn: the user's Stop cancels the run, and a detached task keeps
   spending tokens unseen.
 
+## The agent's own tools
+
+Anything the agent must get exactly right is a Python function: arithmetic, a comparison, a lookup.
+The model reads values out of the conversation and the documents and passes them in; the function
+computes; the model reports what came back. Say so in the instructions ("never calculate yourself:
+call `shipping_cost`"), or a model will do the sum in its head.
+
+Write tools as plain functions in `tools.py`, so `uv run python -c "from tools import ..."` checks
+them without a model:
+
+```python
+def shipping_cost(weight_kg: float, price_per_kg: float, source: str) -> dict:
+    """Cost of shipping one parcel.
+
+    Args:
+        weight_kg: The parcel's weight, as a plain number (12.5, not "12.5 kg").
+        price_per_kg: Price of one kilogram, as a plain number (1040.0, not "1,040.00").
+        source: Where the two values were read: document name and line or clause number.
+    """
+    if weight_kg <= 0 or price_per_kg <= 0:
+        return {"error": "weight_kg and price_per_kg must both be above zero", "source": source}
+    return {"cost": round(weight_kg * price_per_kg, 2), "source": source}
+```
+
+- Every parameter and the return value need a type annotation. The docstring's first paragraph is
+  the description the model sees, and an `Args:` section describes each parameter.
+- Take numbers as `float` or `int` and say "plain number" in the docstring. A model copies
+  "1,040.00" from a document unless told otherwise.
+- Return a `dict` and report a bad or missing input as `{"error": "what is missing"}`. A raised
+  exception reaches the model as the exception's type alone, so it cannot tell the person what to
+  fix.
+- Use `decimal.Decimal` inside the function for money, and round once, at the end.
+
+Hand them to the agent the way its SDK takes tools:
+
+```python
+# Pydantic AI and OpenAI Agents: in agent.py, on the SDK's own agent
+agent = Agent(config.model, instructions=INSTRUCTIONS, tools=[shipping_cost], defer_model_check=True)
+agent = agents.Agent(name="desk", instructions=INSTRUCTIONS, tools=[agents.function_tool(shipping_cost)])
+
+# Claude Agent SDK: in server.py, on the adapter
+adapter = ClaudeAgentAdapter(
+    model=config.model,
+    system_prompt=SYSTEM_PROMPT,
+    tools=[rb2.declare_tool(shipping_cost, name="shipping_cost").bind(shipping_cost)],
+    builtin_tools=[],
+)
+```
+
+The chat shows each call as a row the person can open: the tool's name, its arguments and its
+result. Nothing is needed for that.
+
+## Documents the person attaches
+
+`app.set_uploads(True)` in `server.py` puts an attach button in the composer. A file rides the
+message it was attached to and stays in the conversation's memory, so a document added in a later
+message is read together with the earlier ones.
+
+```python
+app.set_uploads(
+    True,
+    max_count=10,
+    allowed_mime_types=["text/plain", "text/markdown", "text/csv", "application/pdf", "image/png", "image/jpeg"],
+)
+```
+
+Keep `allowed_mime_types` to what the model reads as it is: text, PDF, images. Word and Excel files
+would be refused by the model in the middle of a turn; refused here, the composer says so first.
+Defaults when unset: any type, 10 files, 10 MB each, 25 MB per message.
+
+**Claude Agent SDK**: nothing more to write. The adapter hands text files and PDFs to the model as
+documents and images as images.
+
+**Pydantic AI, OpenAI Agents**: `user_input` is the message's text only. The files are parts of the
+last message in `agui_history`, and the agent function passes them to the SDK itself. Without this
+an attached file is dropped without an error:
+
+```python
+import base64
+
+from pydantic_ai import BinaryContent
+
+
+def attached(agui_history: list) -> list[str | BinaryContent]:
+    """The files on this turn's message: text files as text, PDFs and images as binary content."""
+    message = agui_history[-1] if agui_history else None
+    content = getattr(message, "content", None)
+    if getattr(message, "role", None) != "user" or not isinstance(content, list):
+        return []
+    files: list[str | BinaryContent] = []
+    for part in content:
+        source = getattr(part, "source", None)
+        if getattr(source, "type", None) != "data":
+            continue
+        data = base64.b64decode(source.value.split(";base64,", 1)[-1])
+        mime = source.mime_type or "application/octet-stream"
+        name = (getattr(part, "metadata", None) or {}).get("name", "attachment")
+        if mime.startswith("text/"):
+            files.append(f"[document: {name}]\n{data.decode('utf-8', 'replace')}")
+        else:
+            files.append(BinaryContent(data=data, media_type=mime))
+    return files
+
+
+# in the agent function:
+files = attached(agui_history)
+async with agent.run_stream_events([user_input, *files] if files else user_input, message_history=agent_history) as events:
+    async for event in events:
+        yield event
+```
+
+In the instructions, tell the agent what to do with documents: which ones it expects, to name the
+document and the line or clause each value was read from, which document wins when two disagree
+(a later signed document that replaces part of an earlier one applies from its effective date), and
+to say which document or value is missing instead of guessing.
+
 ## Tools, files and context
 
 - What extensions give the model (connection tools, the skills menu, remembered facts) arrives
@@ -158,7 +292,7 @@ fastapi_app = app.fastapi(adapters={"pi": adapter})
 - `rb2.current_context()` gives a tool the turn's identity; `rb2.current_capabilities()` the
   turn's capability set (including `before`-phase annotation labels).
 - `app.set_uploads(True, max_bytes=..., max_count=..., allowed_mime_types=[...])` turns on the
-  composer's attach button; files arrive on the user message as native multimodal content.
+  composer's attach button; see "Documents the person attaches" for how the agent reads them.
 
 ## Roster: which extensions an agent sees
 
@@ -186,8 +320,9 @@ where a turn came from.
 
 - Bare: `uv run server.py`. `app.run()` serves on `AGUI_PORT` (default 8100). Without a channel the
   app still serves `POST /agui` and the HTTP API, and `/` explains how to add one.
-- Under the launcher: `ragbits up` in the project directory. It runs `uv run server.py`, loads `.env`,
-  proxies the app and prints the chat and console URLs. Anything else goes in a checked-in
+- Under the launcher: `ragbits up` in the project directory (`ragbits up -d` when you are an agent).
+  It runs `uv run server.py`, loads `.env` (the file must exist), proxies the app and prints the chat
+  and console URLs. After an edit: `ragbits down`, then `ragbits up -d`. Anything else goes in a checked-in
   `ragbits.toml` (`[project] command = [...]`).
 - The web channel serves a built chat UI only when you pass it:
   `WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))`.
@@ -204,4 +339,7 @@ where a turn came from.
 - [ ] Identity read from `user_context`.
 - [ ] A channel added (`app.add_channel(WebChannel()...)`) if people should chat in a browser.
 - [ ] Features configured in one `app.configure([...])`, not `app.use`.
+- [ ] Figures come from tools in Python; a Claude adapter passes `builtin_tools`.
+- [ ] If people attach documents: `app.set_uploads(...)`, and a Pydantic AI or OpenAI function
+      passes the files on.
 - [ ] Runs with `uv run server.py` and with `ragbits up`.

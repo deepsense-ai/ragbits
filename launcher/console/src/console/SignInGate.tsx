@@ -182,8 +182,14 @@ function SignIn({ session, error, returnTo, onSignedIn }: { session: SessionInfo
                 body: JSON.stringify({ subject, password }),
             })
             if (!response.ok) {
+                // Setup refuses for reasons sign-in never has — a short password, a link that
+                // expired — and the launcher says which. Calling them all "wrong password" left a
+                // new owner retrying a form that could never succeed.
+                const said = session.setup && response.status !== 429 && response.status !== 503
+                    ? (await response.text()).trim() : ''
                 setFailure(
-                    response.status === 429 ? 'Too many failed sign-ins — wait a few minutes.'
+                    said ? said
+                    : response.status === 429 ? 'Too many failed sign-ins — wait a few minutes.'
                     : response.status === 403 ? 'This account is refused — disabled, revoked, or the request looked cross-site.'
                     : response.status === 503 ? 'The launcher could not read its accounts — try again shortly.'
                     : 'Wrong subject or password.')
@@ -204,6 +210,7 @@ function SignIn({ session, error, returnTo, onSignedIn }: { session: SessionInfo
             setBusy(false)
         }
     }
+    const tooShort = session.setup === true && password.length > 0 && password.length < MIN_PASSWORD_LENGTH
     const providers = session.providers ?? []
     // A redirect sign-in that bounced lands back here with a reason. Read once and cleared from
     // the URL, so a reload does not re-accuse someone who has since signed in.
@@ -261,10 +268,11 @@ function SignIn({ session, error, returnTo, onSignedIn }: { session: SessionInfo
                     <input autoFocus autoComplete="username" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="you@company.com" />
                 </label>
                 <label><span>Password</span>
-                    <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                    <input type="password" autoComplete={session.setup ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={tooShort} />
+                    {tooShort && <em className="gateError">At least {MIN_PASSWORD_LENGTH} characters.</em>}
                 </label>
                 {failure && <p className="gateError" role="alert">{failure}</p>}
-                <button className="btn primary gatePrimary" disabled={busy || !subject || !password}>{busy ? 'Please wait…' : session.setup ? 'Create owner account' : 'Sign in'}</button>
+                <button className="btn primary gatePrimary" disabled={busy || !subject || !password || tooShort}>{busy ? 'Please wait…' : session.setup ? 'Create owner account' : 'Sign in'}</button>
                 </>}
             </form>
         </div>

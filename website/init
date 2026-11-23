@@ -1,0 +1,678 @@
+#!/usr/bin/env bash
+# ragbits v2, one command from an empty directory to a coding agent that asks what to build:
+#
+#   curl -fsSL @DIST_URL@/init | bash
+#
+# In order: checks what the session needs (preflight), runs this site's install.sh (the `ragbits`
+# CLI, the chat UI, uv), creates a project with the skills in the current directory, and hands the
+# terminal to an interactive coding-agent session there. Its first question is "What do you want to
+# build?". Everything comes from the site this script was served from, exactly as install.sh does it
+# (ADR 0277, ADR 0286): bin/serve_website.py writes its own origin into this file.
+#
+# In a terminal it draws itself: the rabbit from the pets extension, the steps beside it, and a menu
+# for each choice the machine leaves open (which coding agent, which model the app calls). Piped
+# somewhere else, or with RAGBITS_INIT_PLAIN=1, it prints plain lines and asks nothing.
+#
+# Bash reads this script from the pipe, so nothing here may read stdin: every menu reads the
+# terminal (/dev/tty), and the session is given the terminal's own device (see session_tty).
+#
+# Settings (environment), beside the ones install.sh takes (RAGBITS_INSTALL_DIR, XDG_DATA_HOME,
+# RAGBITS_NO_UV). Each one set is a menu not shown:
+#   RAGBITS_DIST_URL        the site to install from          (default: the one that served this)
+#   RAGBITS_INIT_DIR        where the project goes            (default: asked: this directory or a new one)
+#   RAGBITS_INIT_NAME       the project's name                (default: from the directory's name)
+#   RAGBITS_INIT_FRAMEWORK  pydantic_ai | claude_agent | openai_agents
+#                           (default: pydantic_ai when OPENAI_API_KEY is in the environment,
+#                           claude_agent otherwise: it answers through the Claude Code sign-in)
+#   RAGBITS_INIT_TOOL       claude | codex | pi               (default: claude when it is installed)
+#   RAGBITS_INIT_NO_AGENT=1 stop after the project is ready; do not open a coding agent
+#   RAGBITS_INIT_PLAIN=1    no drawing, no menus: plain lines and the defaults above
+set -euo pipefail
+
+ESC=$'\033'
+DEL=$'\177'
+BS=$'\b'
+FANCY=0
+
+# ---------------------------------------------------------------------------------------------
+# Plain output. The drawn interface below replaces these lines when it is on.
+# ---------------------------------------------------------------------------------------------
+
+say() { [ "$FANCY" = 1 ] || printf '  %s\n' "$*"; }
+ok() { [ "$FANCY" = 1 ] || printf '  \033[32m✓\033[0m %s\n' "$*"; }
+die() {
+  if [ "$FANCY" = 1 ]; then
+    ui_fail "$*"
+  else
+    printf '  \033[31merror:\033[0m %s\n' "$*" >&2
+  fi
+  exit 1
+}
+
+# ---------------------------------------------------------------------------------------------
+# The drawn interface: a scene of nine lines (the rabbit, and the steps beside it) redrawn in
+# place, with the open menu under it.
+# ---------------------------------------------------------------------------------------------
+
+# The rabbit, pixel for pixel the frames of extensions/rb2-pets (petSprites.ts): 14 x 18, drawn two
+# pixel rows to a line with half blocks. `.` is transparent.
+EARS_UP="...oo....oo... ..ofpo..ofpo.. ..ofpo..ofpo.. ..ofpo..ofpo.. ..ofpo..ofpo.. ..offo..offo.. ...offooffo..."
+EARS_FLARED=".oo........oo. .ofpo....ofpo. ..ofpo..ofpo.. ..ofpo..ofpo.. ..ofpo..ofpo.. ..offo..offo.. ...offooffo..."
+EARS_DROOPED=".............. .............. .............. ooo........ooo ofpoo....oopfo .ooffo..offoo. ...offooffo..."
+HEAD_TOP="..offffffffo.."
+HEAD=".offffffffffo."
+EYES_OPEN=".offeffffeffo."
+EYES_CLOSED=".offoffffoffo."
+NOSE=".offffnnffffo."
+NOSE_BLUSH=".osfffnnfffso."
+NOSE_LOOK=".offefnnfeffo."
+CHIN="..offffffffo.."
+BODY=".offffffffffo. offsffffffsffo offffffffffffo"
+FEET_SIT=".ofoofffffoofo ..oo.ooooo.oo."
+FEET_TUCK="..ooffffffoo.. ....oooooo...."
+
+F_SIT=0 F_BLINK=1 F_HOP=2 F_HAPPY=3 F_LOOK=4 F_SAD=5
+FRAME=$F_SIT
+FR=()
+TEXT=("" "" "" "" "" "" "" "" "")
+MENU=()
+MENU_N=0
+DRAWN=0
+SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+STEP_ROW=(4 5 6 7)
+STEP_TEXT=("" "" "" "")
+STEP_STATE=(pending pending pending pending)
+CURRENT_STEP=-1
+LOG=""
+STTY_SAVED=""
+
+# A pixel's colour as the tail of an SGR sequence: 24-bit where the terminal says it has it,
+# the nearest of the 256 otherwise. The site's own values (website/assets/site.css, --pet-*).
+pixel() {
+  if [ "$TRUECOLOR" = 1 ]; then
+    case "$1" in
+      f) REPLY="2;242;238;255" ;; s) REPLY="2;201;189;245" ;; p | n) REPLY="2;27;84;255" ;;
+      *) REPLY="2;23;23;30" ;;
+    esac
+  else
+    case "$1" in
+      f) REPLY="5;255" ;; s) REPLY="5;183" ;; p | n) REPLY="5;27" ;; *) REPLY="5;235" ;;
+    esac
+  fi
+}
+
+# build_frame <id> <18 rows>: the nine terminal lines of one frame, into FR[id*9 .. id*9+8].
+build_frame() {
+  local id=$1 row=0 top bottom line x t b
+  shift
+  while [ $# -gt 1 ]; do
+    top=$1 bottom=$2 line=""
+    shift 2
+    for x in 0 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+      t=${top:$x:1} b=${bottom:$x:1}
+      if [ "$t" = . ] && [ "$b" = . ]; then
+        line="$line "
+      elif [ "$b" = . ]; then
+        pixel "$t"; line="$line${ESC}[38;${REPLY}m▀${ESC}[0m"
+      elif [ "$t" = . ]; then
+        pixel "$b"; line="$line${ESC}[38;${REPLY}m▄${ESC}[0m"
+      else
+        pixel "$t"; line="$line${ESC}[38;${REPLY}m"
+        pixel "$b"; line="$line${ESC}[48;${REPLY}m▀${ESC}[0m"
+      fi
+    done
+    FR[$((id * 9 + row))]=$line
+    row=$((row + 1))
+  done
+}
+
+build_frames() {
+  # shellcheck disable=SC2086  # the row lists are split on purpose
+  {
+    build_frame $F_SIT $EARS_UP $HEAD_TOP $HEAD $EYES_OPEN $NOSE $CHIN $CHIN $BODY $FEET_SIT
+    build_frame $F_BLINK $EARS_UP $HEAD_TOP $HEAD $EYES_CLOSED $NOSE $CHIN $CHIN $BODY $FEET_SIT
+    build_frame $F_HOP $EARS_FLARED $HEAD_TOP $HEAD $EYES_OPEN $NOSE $CHIN $CHIN $BODY $FEET_TUCK
+    build_frame $F_HAPPY $EARS_FLARED $HEAD_TOP $HEAD $EYES_CLOSED $NOSE_BLUSH $CHIN $CHIN $BODY $FEET_SIT
+    build_frame $F_LOOK $EARS_UP $HEAD_TOP $HEAD $HEAD $NOSE_LOOK $CHIN $CHIN $BODY $FEET_SIT
+    build_frame $F_SAD $EARS_DROOPED $HEAD_TOP $HEAD $EYES_OPEN $NOSE $CHIN $CHIN $BODY $FEET_SIT
+  }
+}
+
+# Redraw the scene and the open menu where they were drawn last. One write, so nothing flickers.
+render() {
+  local out="" i
+  [ "$DRAWN" -gt 0 ] && out="${ESC}[${DRAWN}A"
+  for i in 0 1 2 3 4 5 6 7 8; do
+    out="$out"$'\r'"${ESC}[2K  ${FR[$((FRAME * 9 + i))]}   ${TEXT[$i]}"$'\n'
+  done
+  i=0
+  while [ "$i" -lt "$MENU_N" ]; do
+    out="$out"$'\r'"${ESC}[2K${MENU[$i]}"$'\n'
+    i=$((i + 1))
+  done
+  printf '%s%s' "$out" "${ESC}[J"
+  DRAWN=$((9 + MENU_N))
+}
+
+# A step's line beside the rabbit: pending, running (with this tick's spinner), done or failed.
+step_line() {
+  local i=$1 mark
+  case "${STEP_STATE[$i]}" in
+    running) mark="${C_ACCENT}${SPIN[$((TICK % 10))]}${C_OFF}" ;;
+    done) mark="${C_GREEN}✓${C_OFF}" ;;
+    failed) mark="${C_RED}✗${C_OFF}" ;;
+    *) mark="${C_DIM}·${C_OFF}" ;;
+  esac
+  if [ "${STEP_STATE[$i]}" = pending ]; then
+    TEXT[${STEP_ROW[$i]}]="$mark ${C_DIM}${STEP_TEXT[$i]}${C_OFF}"
+  else
+    TEXT[${STEP_ROW[$i]}]="$mark ${STEP_TEXT[$i]}"
+  fi
+}
+
+# step <index> <state> [text]
+step() {
+  [ "$FANCY" = 1 ] || return 0
+  STEP_STATE[$1]=$2
+  [ $# -gt 2 ] && STEP_TEXT[$1]=$3
+  [ "$2" = running ] && CURRENT_STEP=$1
+  if [ "$2" = done ] && [ "$CURRENT_STEP" = "$1" ]; then CURRENT_STEP=-1; fi
+  step_line "$1"
+  render
+}
+
+# The rabbit while something runs: it sits, blinks now and then, and hops.
+idle_frame() {
+  case $((TICK % 40)) in
+    18 | 19) FRAME=$F_BLINK ;;
+    30 | 31 | 32 | 33) FRAME=$F_HOP ;;
+    *) FRAME=$F_SIT ;;
+  esac
+}
+
+# run_step <index> <text> <command...>: the command in the background, its output in the log, the
+# spinner and the rabbit moving until it ends. Plain mode runs it in the foreground, as before.
+run_step() {
+  local i=$1 text=$2 pid rc=0 started=$SECONDS
+  shift 2
+  if [ "$FANCY" != 1 ]; then
+    "$@"
+    return
+  fi
+  STEP_STATE[$i]=running STEP_TEXT[$i]=$text CURRENT_STEP=$i
+  "$@" >>"$LOG" 2>&1 </dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    TICK=$((TICK + 1))
+    idle_frame
+    STEP_TEXT[$i]="$text ${C_DIM}$((SECONDS - started))s${C_OFF}"
+    step_line "$i"
+    render
+    sleep 0.08
+  done
+  wait "$pid" || rc=$?
+  STEP_TEXT[$i]=$text
+  FRAME=$F_SIT
+  [ "$rc" = 0 ] || return "$rc"
+  : >"$LOG"  # what a finished step printed is not the next failure's explanation
+  step "$i" done
+}
+
+# menu <question> <default index> <"label|hint|on-or-off">...: the choice, by arrow keys (or j/k,
+# or its number) and Enter, read from the terminal. Options that cannot be chosen here are shown
+# dimmed and skipped. Sets MENU_CHOICE to the chosen index. The rabbit watches, and blinks.
+menu() {
+  local question=$1 at=$2 count i key rest label hint on idle=0 fast=0 last=$SECONDS
+  shift 2
+  count=$#
+  local labels=() hints=() ons=()
+  for i in "$@"; do
+    label=${i%%|*} rest=${i#*|}
+    hint=${rest%%|*} on=${rest#*|}
+    labels[${#labels[@]}]=$label hints[${#hints[@]}]=$hint ons[${#ons[@]}]=$on
+  done
+  FRAME=$F_LOOK
+  while :; do
+    MENU=("" "  ${C_BOLD}${question}${C_OFF}")
+    i=0
+    while [ "$i" -lt "$count" ]; do
+      if [ "${ons[$i]}" != on ]; then
+        MENU[${#MENU[@]}]="    ${C_DIM}$(printf '%-22s' "${labels[$i]}") ${hints[$i]}${C_OFF}"
+      elif [ "$i" = "$at" ]; then
+        MENU[${#MENU[@]}]="  ${C_ACCENT}❯ ${C_BOLD}$(printf '%-22s' "${labels[$i]}")${C_OFF} ${hints[$i]}"
+      else
+        MENU[${#MENU[@]}]="    $(printf '%-22s' "${labels[$i]}") ${C_DIM}${hints[$i]}${C_OFF}"
+      fi
+      i=$((i + 1))
+    done
+    MENU[${#MENU[@]}]=""
+    MENU[${#MENU[@]}]="  ${C_DIM}↑ ↓ to move · enter to choose${C_OFF}"
+    MENU_N=${#MENU[@]}
+    render
+    key=""
+    if IFS= read -rsn1 -t 1 key </dev/tty; then
+      fast=0
+      case "$key" in
+        "$ESC")
+          rest=""
+          IFS= read -rsn2 -t 1 rest </dev/tty || true
+          case "$rest" in '[A' | 'OA') key=k ;; '[B' | 'OB') key=j ;; *) key="" ;; esac
+          ;;
+      esac
+      case "$key" in
+        "") break ;;
+        k | j)
+          i=$at
+          while :; do
+            if [ "$key" = k ]; then i=$(((i + count - 1) % count)); else i=$(((i + 1) % count)); fi
+            [ "${ons[$i]}" = on ] && break
+          done
+          at=$i
+          ;;
+        [1-9])
+          if [ "$key" -le "$count" ] && [ "${ons[$((key - 1))]}" = on ]; then at=$((key - 1)); fi
+          ;;
+      esac
+      FRAME=$F_LOOK
+    else
+      # No key within the second: the rabbit blinks. A terminal that has gone away answers at
+      # once, every time; that is not a person thinking, so stop instead of spinning.
+      if [ "$SECONDS" = "$last" ]; then fast=$((fast + 1)); else fast=0 last=$SECONDS; fi
+      [ "$fast" -lt 50 ] || { MENU_N=0; die "the terminal stopped answering"; }
+      idle=$((idle + 1))
+      if [ $((idle % 4)) = 3 ]; then FRAME=$F_BLINK; else FRAME=$F_LOOK; fi
+    fi
+  done
+  MENU_CHOICE=$at
+  MENU=() MENU_N=0
+  FRAME=$F_SIT
+  render
+}
+
+# ask_text <question> <default> [note]: one line typed at the terminal, drawn under the scene.
+# Enter on nothing takes the default. Letters, digits, dot, underscore and hyphen only: it names a
+# directory. Sets TEXT_ANSWER.
+ask_text() {
+  local question=$1 default=$2 note=${3:-} value="" key idle=0 fast=0 last=$SECONDS shown
+  FRAME=$F_LOOK
+  while :; do
+    if [ -n "$value" ]; then shown="$value"; else shown="${C_DIM}${default}${C_OFF}"; fi
+    MENU=("" "  ${C_BOLD}${question}${C_OFF}" "  ${C_ACCENT}❯${C_OFF} ${shown}${C_ACCENT}▏${C_OFF}" "")
+    if [ -n "$note" ]; then MENU[3]="  ${C_RED}${note}${C_OFF}"; fi
+    MENU[4]="  ${C_DIM}type a name · enter to accept${C_OFF}"
+    MENU_N=${#MENU[@]}
+    render
+    key=""
+    if IFS= read -rsn1 -t 1 key </dev/tty; then
+      fast=0
+      case "$key" in
+        "") break ;;
+        "$ESC") IFS= read -rsn2 -t 1 key </dev/tty || true ;;
+        "$DEL" | "$BS") value=${value%?} note="" ;;
+        [A-Za-z0-9._-]) [ "${#value}" -ge 40 ] || value="$value$key"; note="" ;;
+      esac
+      FRAME=$F_LOOK
+    else
+      if [ "$SECONDS" = "$last" ]; then fast=$((fast + 1)); else fast=0 last=$SECONDS; fi
+      [ "$fast" -lt 50 ] || { MENU_N=0; die "the terminal stopped answering"; }
+      idle=$((idle + 1))
+      if [ $((idle % 4)) = 3 ]; then FRAME=$F_BLINK; else FRAME=$F_LOOK; fi
+    fi
+  done
+  TEXT_ANSWER=${value:-$default}
+  MENU=() MENU_N=0
+  FRAME=$F_SIT
+  render
+}
+
+# The cursor back, and the terminal as it was found.
+ui_restore() {
+  [ "$FANCY" = 1 ] || return 0
+  printf '%s' "${ESC}[?25h"
+  [ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" </dev/tty 2>/dev/null || true
+}
+
+ui_begin() {
+  LOG=$(mktemp)
+  # No echo and no line editing while the scene is up. A key pressed between two reads would
+  # otherwise print itself into the drawing (an Enter moves every later redraw down a line), or
+  # wait in the line buffer for an Enter and be lost.
+  STTY_SAVED=$(stty -g </dev/tty 2>/dev/null || true)
+  stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
+  trap 'ui_restore' EXIT
+  trap 'ui_restore; printf "\n"; exit 130' INT TERM
+  if [ "${COLORTERM:-}" = truecolor ] || [ "${COLORTERM:-}" = 24bit ]; then TRUECOLOR=1; else TRUECOLOR=0; fi
+  C_OFF="${ESC}[0m" C_BOLD="${ESC}[1m" C_DIM="${ESC}[2m"
+  C_GREEN="${ESC}[32m" C_RED="${ESC}[31m" C_ACCENT="${ESC}[38;5;27m"
+  TICK=0
+  build_frames
+  STEP_TEXT=("checking this machine" "install the CLI and the chat UI" "create the project and its skills" "open the coding agent")
+  printf '%s\n' "${ESC}[?25l"
+  # The rabbit hops in while the tagline types itself out.
+  local tagline="from an empty directory to a running app" n=0
+  TEXT[1]="${C_BOLD}ragbits${C_OFF} ${C_ACCENT}v2${C_OFF}"
+  while [ "$n" -le "${#tagline}" ]; do
+    case $((n / 5 % 2)) in 0) FRAME=$F_HOP ;; *) FRAME=$F_SIT ;; esac
+    TEXT[2]="${C_DIM}${tagline:0:$n}${C_OFF}"
+    render
+    n=$((n + 2))
+    sleep 0.03
+  done
+  FRAME=$F_SIT
+  for n in 0 1 2 3; do step_line "$n"; done
+  render
+}
+
+# The failed step marked, the rabbit's ears down, the message, and the end of what the step printed.
+ui_fail() {
+  FRAME=$F_SAD MENU=() MENU_N=0
+  if [ "$CURRENT_STEP" -ge 0 ]; then STEP_STATE[$CURRENT_STEP]=failed; step_line "$CURRENT_STEP"; fi
+  render
+  printf '\n  %serror:%s %s\n' "$C_RED" "$C_OFF" "$1" >&2
+  if [ -s "$LOG" ]; then
+    printf '\n%s  the last lines it printed:%s\n' "$C_DIM" "$C_OFF" >&2
+    tail -n 15 "$LOG" | sed 's/^/    /' >&2
+  fi
+  rm -f "$LOG"
+}
+
+# Drawn only for a person at a terminal that can show it.
+want_fancy() {
+  [ -z "${RAGBITS_INIT_PLAIN:-}" ] && [ -z "${NO_COLOR:-}" ] && [ -t 1 ] || return 1
+  (: </dev/tty) 2>/dev/null || return 1
+  case "${TERM:-dumb}" in dumb | "") return 1 ;; esac
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8* | *utf8* | *UTF8* | *utf-8*) ;; *) return 1 ;; esac
+  local columns
+  columns=$(stty size </dev/tty 2>/dev/null | cut -d' ' -f2)
+  [ "${columns:-80}" -ge 72 ]
+}
+
+# ---------------------------------------------------------------------------------------------
+# The steps.
+# ---------------------------------------------------------------------------------------------
+
+# One function, called on the last line: a download cut short runs nothing.
+main() {
+  DIST_URL="${RAGBITS_DIST_URL:-@DIST_URL@}"
+  DIST_URL="${DIST_URL%/}"
+  BIN_DIR="${RAGBITS_INSTALL_DIR:-$HOME/.local/bin}"
+  NO_AGENT="${RAGBITS_INIT_NO_AGENT:-}"
+  case "$DIST_URL" in
+    https://*) PROTO='=https' ;;
+    http://*) PROTO='=http,https' ;;
+    *) die "RAGBITS_DIST_URL must be an http(s) URL, not $DIST_URL" ;;
+  esac
+  command -v curl >/dev/null 2>&1 || die "this script needs \`curl\`"
+
+  # A shell that has never seen the installer does not have its directories on PATH yet, and this
+  # one will not re-read its profile. uv's own installer uses ~/.local/bin (or ~/.cargo/bin).
+  PATH="$BIN_DIR:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+  export PATH
+
+  if want_fancy; then
+    FANCY=1
+    ui_begin
+  fi
+
+  preflight
+  run_step 1 "installing the CLI and the chat UI" install || die "the installer failed"
+  command -v ragbits >/dev/null 2>&1 || die "the installer finished and \`ragbits\` is not in $BIN_DIR"
+  command -v uv >/dev/null 2>&1 || die "uv is not on PATH — install it (https://docs.astral.sh/uv/) and rerun"
+  step 1 done "ragbits CLI and chat UI installed"
+  create_project
+  hand_off
+}
+
+# Where the project goes, asked before anything is installed: a new directory beside this one's
+# files, or this directory. Not asked when RAGBITS_INIT_DIR says, when this directory is already
+# a project (its skills are refreshed), or with no drawn screen (then: this directory).
+choose_dir() {
+  local here empty=1 hint default note="" name
+  PROJECT_DIR="${RAGBITS_INIT_DIR:-}"
+  [ -z "$PROJECT_DIR" ] || return 0
+  PROJECT_DIR=$PWD
+  [ "$FANCY" = 1 ] || return 0
+  if [ -f "$PWD/server.py" ] || [ -f "$PWD/pyproject.toml" ]; then return 0; fi
+  here=$(basename "$PWD")
+  [ -z "$(ls -A "$PWD" 2>/dev/null)" ] || empty=0
+  if [ "$empty" = 1 ]; then hint="it is empty" default=0; else hint="not empty: existing files are kept" default=1; fi
+  menu "Where should the project go?" "$default" \
+    "This directory|$here/ · $hint|on" "A new directory|you name it, created inside $here/|on"
+  DIR_CHOSEN=1
+  [ "$MENU_CHOICE" = 1 ] || return 0
+  while :; do
+    ask_text "Name the new directory" "ragbits-app" "$note"
+    name=$TEXT_ANSWER
+    case "$name" in . | .. | -*) note="pick another name"; continue ;; esac
+    if [ -e "$PWD/$name" ] && [ -n "$(ls -A "$PWD/$name" 2>/dev/null)" ]; then
+      note="$name/ exists and is not empty"
+      continue
+    fi
+    [ ! -e "$PWD/$name" ] || [ -d "$PWD/$name" ] || { note="$name is a file"; continue; }
+    break
+  done
+  PROJECT_DIR="$PWD/$name"
+}
+
+tool_name() { case "$1" in claude) echo "Claude Code" ;; codex) echo "Codex" ;; *) echo "$1" ;; esac; }
+
+signed_in() { claude auth status 2>/dev/null | grep -q '"loggedIn": *true'; }
+
+# Fail before anything is installed, and say what to do. Nothing here prints a credential: the
+# sign-in check reads Claude Code's answer and keeps only yes or no.
+preflight() {
+  say "preflight"
+  step 0 running "checking this machine"
+  choose_dir
+  local found="" tool options choice claude_ok=0 key_hint default_model
+  for tool in claude codex pi; do
+    command -v "$tool" >/dev/null 2>&1 && found="$found $tool"
+  done
+  if command -v claude >/dev/null 2>&1 && signed_in; then claude_ok=1; fi
+
+  TOOL="${RAGBITS_INIT_TOOL:-}"
+  if [ -z "$NO_AGENT" ]; then
+    # Bash has the script on stdin, so the session needs the terminal itself.
+    if ! (: </dev/tty) 2>/dev/null; then
+      die "no terminal to hand to a coding agent — run this from an interactive shell (or set RAGBITS_INIT_NO_AGENT=1)"
+    fi
+    [ -n "$found" ] ||
+      die "no coding agent found — install Claude Code (https://claude.com/claude-code), run \`claude\` once to sign in, and rerun"
+    if [ -z "$TOOL" ]; then
+      set -- $found
+      if [ "$FANCY" = 1 ] && [ $# -gt 1 ]; then
+        options=()
+        for tool in "$@"; do
+          case "$tool" in
+            claude)
+              if [ "$claude_ok" = 1 ]; then options[${#options[@]}]="Claude Code|signed in|on"
+              else options[${#options[@]}]="Claude Code|not signed in: run \`claude\` once|off"; fi ;;
+            codex) options[${#options[@]}]="Codex|found on PATH|on" ;;
+            pi) options[${#options[@]}]="pi|found on PATH|on" ;;
+          esac
+        done
+        choice=0
+        [ "$1" = claude ] && [ "$claude_ok" != 1 ] && choice=1
+        menu "Which coding agent builds it with you?" "$choice" "${options[@]}"
+        shift "$MENU_CHOICE"
+        TOOL=$1
+      else
+        # No menu: Claude Code when it can be used, else the next one found.
+        [ "$1" = claude ] && [ "$claude_ok" != 1 ] && [ $# -gt 1 ] && shift
+        TOOL=$1
+      fi
+    fi
+    command -v "$TOOL" >/dev/null 2>&1 || die "$TOOL is not installed"
+    if [ "$TOOL" = claude ]; then
+      [ "$claude_ok" = 1 ] || die "Claude Code is not signed in — run \`claude\` once, sign in, and rerun this command"
+      ok "Claude Code is installed and signed in"
+    else
+      ok "$TOOL is installed"
+    fi
+  fi
+
+  FRAMEWORK="${RAGBITS_INIT_FRAMEWORK:-}"
+  if [ -n "${OPENAI_API_KEY:-}" ]; then
+    key_hint="OPENAI_API_KEY is set in this shell" default_model=1
+  else
+    key_hint="you add OPENAI_API_KEY to .env" default_model=0
+  fi
+  if [ -z "$FRAMEWORK" ] && [ "$FANCY" = 1 ]; then
+    if [ "$claude_ok" = 1 ]; then
+      options=("Claude Agent SDK|through your Claude Code sign-in, no API key|on")
+    else
+      options=("Claude Agent SDK|needs Claude Code signed in|off")
+      default_model=1
+    fi
+    options[1]="Pydantic AI on OpenAI|$key_hint|on"
+    options[2]="OpenAI Agents SDK|$key_hint|on"
+    menu "Which model should your app call?" "$default_model" "${options[@]}"
+    case "$MENU_CHOICE" in 0) FRAMEWORK=claude_agent ;; 1) FRAMEWORK=pydantic_ai ;; *) FRAMEWORK=openai_agents ;; esac
+  elif [ -z "$FRAMEWORK" ]; then
+    if [ -n "${OPENAI_API_KEY:-}" ]; then FRAMEWORK=pydantic_ai; else FRAMEWORK=claude_agent; fi
+  fi
+  case "$FRAMEWORK" in
+    claude_agent)
+      command -v claude >/dev/null 2>&1 ||
+        die "the claude_agent framework answers through Claude Code, which is not installed"
+      MODEL_NOTE="Claude, through the Claude Code sign-in"
+      ok "the app's model: Claude, through the Claude Code sign-in (no API key)"
+      ;;
+    pydantic_ai | openai_agents)
+      if [ -n "${OPENAI_API_KEY:-}" ]; then
+        MODEL_NOTE="OpenAI, key from this shell"
+        ok "the app's model: OpenAI, key found in the environment (not shown, not copied)"
+      else
+        MODEL_NOTE="OpenAI, key goes in .env"
+        say "no OPENAI_API_KEY in the environment — put the model key in the project's .env before the first message"
+      fi
+      ;;
+    *) die "unknown RAGBITS_INIT_FRAMEWORK: $FRAMEWORK (pydantic_ai, claude_agent, openai_agents)" ;;
+  esac
+  if [ -n "$NO_AGENT" ]; then
+    step 0 done "app model: $MODEL_NOTE"
+  else
+    step 0 done "$(tool_name "$TOOL") ready · app model: $MODEL_NOTE"
+  fi
+}
+
+# The site's own installer, unchanged: one place knows the artifacts and where they go.
+install() {
+  local tmp
+  tmp=$(mktemp -d)
+  curl --proto "$PROTO" --tlsv1.2 -fsSL "$DIST_URL/install.sh" -o "$tmp/install.sh" ||
+    { rm -rf "$tmp"; echo "could not download $DIST_URL/install.sh" >&2; return 1; }
+  RAGBITS_DIST_URL="$DIST_URL" sh "$tmp/install.sh" </dev/null || { rm -rf "$tmp"; return 1; }
+  rm -rf "$tmp"
+}
+
+# [a-z0-9-], no hyphen at either end, at most 40 characters: what `ragbits init --name` accepts.
+project_name() {
+  name=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//' | cut -c1-40 | sed 's/-$//')
+  printf '%s' "${name:-app}"
+}
+
+scaffold() {
+  # The installed binary resolves packages from the site (install.sh recorded it); RAGBITS_REPO
+  # set in a ragbits developer's shell would point it at a checkout instead.
+  (cd "$PROJECT_DIR" && env -u RAGBITS_REPO RAGBITS_DIST_URL="$DIST_URL" \
+    ragbits init --name "$NAME" --framework "$FRAMEWORK" --dir . </dev/null) || return 1
+  # .env.example carries no secret: the local-development switch and commented-out names.
+  [ -f "$PROJECT_DIR/.env" ] || cp "$PROJECT_DIR/.env.example" "$PROJECT_DIR/.env"
+}
+
+refresh_skills() { (cd "$PROJECT_DIR" && ragbits skills >/dev/null); }
+
+create_project() {
+  mkdir -p "$PROJECT_DIR"
+  PROJECT_DIR=$(cd "$PROJECT_DIR" && pwd)
+  NAME=$(project_name "${RAGBITS_INIT_NAME:-$(basename "$PROJECT_DIR")}")
+  [ "$FANCY" = 1 ] || echo
+
+  if [ -f "$PROJECT_DIR/server.py" ] || [ -f "$PROJECT_DIR/pyproject.toml" ]; then
+    say "$PROJECT_DIR is already a project — refreshing its skills"
+    run_step 2 "this is already a project: refreshing its skills" refresh_skills || die "could not refresh the skills"
+    step 2 done "skills refreshed in $(basename "$PROJECT_DIR")/"
+    ok "skills → $PROJECT_DIR"
+    return
+  fi
+  if [ -n "$(ls -A "$PROJECT_DIR" 2>/dev/null)" ] && [ -z "${DIR_CHOSEN:-}" ]; then
+    # Not chosen in the menu (a plain run, or RAGBITS_INIT_DIR): ask before writing beside other
+    # files. Read from the terminal: stdin is the script.
+    if [ "$FANCY" = 1 ]; then
+      menu "$(basename "$PROJECT_DIR")/ is not empty. Create the project here anyway?" 0 \
+        "No, stop|nothing is written|on" "Yes, create it here|existing files are kept|on"
+      [ "$MENU_CHOICE" = 1 ] || die "stopped — nothing was created in $(basename "$PROJECT_DIR")/"
+    elif (: </dev/tty) 2>/dev/null; then
+      printf '  %s is not empty. Create the project here anyway? [y/N] ' "$PROJECT_DIR" >/dev/tty
+      read -r answer </dev/tty || answer=
+      case "$answer" in y | Y | yes) ;; *) die "stopped — run this in an empty directory" ;; esac
+    else
+      die "$PROJECT_DIR is not empty — run this in an empty directory"
+    fi
+  fi
+
+  say "creating the project \"$NAME\" ($FRAMEWORK) in $PROJECT_DIR"
+  run_step 2 "creating the project \"$NAME\" and its skills" scaffold || die "could not create the project"
+  step 2 done "project \"$NAME\" created, with its skills"
+  ok "project and skills → $PROJECT_DIR"
+}
+
+# The terminal's own device (/dev/ttys003, /dev/pts/4), from whichever of stderr and stdout is a
+# terminal. Not the /dev/tty alias: macOS cannot poll it (kqueue answers EINVAL), and a coding
+# agent that polls its stdin dies on the spot. /dev/tty only when neither is a terminal.
+session_tty() {
+  local fd dev
+  for fd in 2 1; do
+    if [ -t "$fd" ]; then
+      dev=$(tty <&"$fd" 2>/dev/null) || dev=""
+      if [ -n "$dev" ] && [ -c "$dev" ]; then
+        printf '%s' "$dev"
+        return 0
+      fi
+    fi
+  done
+  printf '/dev/tty'
+}
+
+hand_off() {
+  local n
+  if [ -n "$NO_AGENT" ]; then
+    if [ "$FANCY" = 1 ]; then
+      FRAME=$F_HAPPY
+      # Short when it is this directory or one inside it: a long path wraps the scene.
+      case "$PROJECT_DIR" in
+        "$PWD") step 3 done "ready: ragbits dev" ;;
+        "$PWD"/*) step 3 done "ready: cd ${PROJECT_DIR#"$PWD"/} && ragbits dev" ;;
+        *) step 3 done "ready: cd $PROJECT_DIR && ragbits dev" ;;
+      esac
+      rm -f "$LOG"
+      return
+    fi
+    echo
+    ok "done — open your coding agent with:  cd $PROJECT_DIR && ragbits dev"
+    return
+  fi
+  if [ "$FANCY" = 1 ]; then
+    # A last hop, then the terminal is the coding agent's.
+    STEP_STATE[3]=done STEP_TEXT[3]="opening $(tool_name "$TOOL"): it asks what you want to build"
+    step_line 3
+    for n in 0 1 2 3 4 5; do
+      case $((n % 2)) in 0) FRAME=$F_HOP ;; *) FRAME=$F_HAPPY ;; esac
+      render
+      sleep 0.12
+    done
+    rm -f "$LOG"
+    ui_restore
+    printf '\n'
+  else
+    echo
+    ok "opening $(tool_name "$TOOL") — it asks what you want to build"
+  fi
+  cd "$PROJECT_DIR"
+  # exec: the session owns the terminal from here. Its stdin is the terminal's own device, since
+  # stdin here was the script.
+  exec ragbits dev --tool "$TOOL" <"$(session_tty)"
+}
+
+main "$@"

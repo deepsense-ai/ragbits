@@ -4,10 +4,13 @@
 //! Two things land in the project, in each coding agent's place for them:
 //!
 //! - **Guidance**: a managed block in `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex, pi).
-//! - **Skills**: the launcher's own `ragbits-agent` / `ragbits-serve`, and every `ragbits-*` skill in
-//!   this repository's `skills/` — embedded at build time, so the bundle a binary installs is the
-//!   one it was built with. Claude Code reads `.claude/skills/`, Codex `.agents/skills/`, pi
+//! - **Skills**: every `ragbits-*` skill in this repository's `skills/`, and nothing else — the same
+//!   set the website shows (ADR 0286). Embedded at build time, so the bundle a binary installs is
+//!   the one it was built with. Claude Code reads `.claude/skills/`, Codex `.agents/skills/`, pi
 //!   `.pi/skills/`.
+//! - **Claude Code's project settings** (`.claude/settings.json`), when the project has none: edits
+//!   accepted and the project's own commands (`uv`, `ragbits`) allowed, so building is not a prompt
+//!   per command. An existing file is the user's and is left alone.
 //!
 //! Idempotent: ragbits-owned skill folders are rewritten, a user-edited guidance file only ever has
 //! its fenced managed block (`<!-- ragbits:begin/end -->`) replaced, and a skill folder of another
@@ -23,8 +26,8 @@ use crate::scaffold::framework_display;
 
 const AGENTS_MD: &str = include_str!("../assets/skills/AGENTS.md.tmpl");
 
-/// The launcher's own skills, one folder each.
-static LAUNCHER_SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/skills/claude");
+/// What Claude Code may do in a project without asking: edit its files and run its two tools.
+const CLAUDE_SETTINGS: &str = include_str!("../assets/skills/claude-settings.json");
 /// The repository's `skills/`: every top-level folder with a `SKILL.md` is one skill.
 static RAGBITS_SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../skills");
 
@@ -78,11 +81,10 @@ impl Tool {
     }
 }
 
-/// Every skill this binary carries, as `(name, folder)`, launcher skills first.
+/// Every skill this binary carries, as `(name, folder)`.
 fn bundled() -> Vec<(&'static str, &'static Dir<'static>)> {
-    [&LAUNCHER_SKILLS, &RAGBITS_SKILLS]
-        .into_iter()
-        .flat_map(|root| root.dirs())
+    RAGBITS_SKILLS
+        .dirs()
         .filter(|dir| dir.get_file(dir.path().join("SKILL.md")).is_some())
         .filter_map(|dir| Some((dir.path().file_name()?.to_str()?, dir)))
         .collect()
@@ -103,6 +105,14 @@ pub fn install(dir: &Path, framework: &str, tool: Tool) -> Result<Vec<String>> {
         }
         write_dir(skill, skill.path(), &target)?;
         written.push(format!("{}/{name}/", tool.skills_dir()));
+    }
+    if tool == Tool::Claude {
+        let settings = dir.join(".claude/settings.json");
+        if !settings.exists() {
+            fs::write(&settings, CLAUDE_SETTINGS)
+                .with_context(|| format!("writing {}", settings.display()))?;
+            written.push(".claude/settings.json".to_string());
+        }
     }
     Ok(written)
 }
@@ -153,12 +163,12 @@ mod tests {
     }
 
     #[test]
-    fn the_bundle_carries_the_launcher_and_the_ragbits_skills() {
+    fn the_bundle_carries_the_ragbits_skills() {
         let names = names();
         for expected in [
-            "ragbits-agent",
-            "ragbits-serve",
             "ragbits-v2",
+            "ragbits-agent-setup",
+            "ragbits-channels",
             "ragbits-install-extension",
             "ragbits-run-server",
         ] {
@@ -204,5 +214,36 @@ mod tests {
         assert_eq!(guidance.matches(BLOCK_BEGIN).count(), 1, "the block is replaced, not appended");
         assert_eq!(fs::read_to_string(&own).unwrap(), "mine");
         assert!(!stale.exists(), "a file the bundle no longer has is gone");
+    }
+
+    #[test]
+    fn claude_gets_project_settings_once_and_the_users_are_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        install(dir.path(), "pydantic_ai", Tool::Claude).unwrap();
+        let settings = dir.path().join(".claude/settings.json");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&settings).unwrap()).expect("valid JSON");
+        assert_eq!(parsed["permissions"]["defaultMode"], "acceptEdits");
+
+        fs::write(&settings, "{}").unwrap();
+        install(dir.path(), "pydantic_ai", Tool::Claude).unwrap();
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "{}", "an existing file is the user's");
+        assert!(!dir.path().join(".agents/settings.json").exists());
+    }
+
+    #[test]
+    fn the_website_shows_exactly_the_skills_the_binary_installs() {
+        // skills.html loads each SKILL.md from the site's /skills/, which is this same folder; a
+        // skill missing from the page is one a user gets and cannot read about (ADR 0286).
+        let page = include_str!("../../../website/skills.html");
+        let mut shown: Vec<&str> = page
+            .split("data-skill=\"skills/")
+            .skip(1)
+            .filter_map(|rest| rest.split('/').next())
+            .collect();
+        shown.sort_unstable();
+        let mut installed = names();
+        installed.sort_unstable();
+        assert_eq!(shown, installed);
     }
 }

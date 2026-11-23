@@ -223,6 +223,23 @@ async def test_an_allowlist_is_extended_with_the_applications_tools(monkeypatch,
     assert seen_options[0].allowed_tools == ["WebSearch", f"mcp__{SERVER_NAME}__research"]
 
 
+async def test_builtin_tools_are_the_sdks_default_until_the_application_names_them(monkeypatch, envelopes):
+    research = declare_subagent(object(), name="research", description="Research.", driver=_FakeDriver(parallel=2))
+    seen_options: list[Any] = []
+    monkeypatch.setattr(adapter_module, "query", _fake_query(seen_options))
+
+    [event async for event in ClaudeAgentAdapter(model="claude-x", tools=[research.tool_spec()]).stream(_turn())]
+    served = ClaudeAgentAdapter(model="claude-x", tools=[research.tool_spec()], builtin_tools=[])
+    [event async for event in served.stream(_turn())]
+
+    assert seen_options[0].tools is None  # the SDK's default: every built-in tool
+    assert seen_options[1].tools == []  # none: no Bash or Read on the server's machine
+    assert SERVER_NAME in seen_options[1].mcp_servers  # the application's own tools are still there
+    assert seen_options[1].max_buffer_size > 1024 * 1024  # room for an uploaded document
+    # The signed-in account's own MCP servers never reach a served agent.
+    assert all(options.extra_args == {"strict-mcp-config": None} for options in seen_options)
+
+
 def test_tools_take_tool_specs_and_refuse_anything_else():
     research = declare_subagent(object(), name="research", description="Research.", driver=_FakeDriver())
     with pytest.raises(TypeError, match=r"\.tool_spec\(\)"):

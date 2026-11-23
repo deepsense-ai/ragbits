@@ -8,7 +8,6 @@ description: Put a ragbits v2 (package rb2) agent in front of people — add and
 A **channel** is the transport a person talks to an agent through: `web` (the browser chat) or
 `slack`. Installed means *available*; nothing serves until the main file **adds** it. An app with no
 channel still serves `POST /agui` and the HTTP API, and a welcome page at `/`.
-(Python packages use the working name `ragbits`.)
 
 ```python
 app.add_channel(WebChannel())  # the web channel, configured in code
@@ -142,8 +141,8 @@ CHANNEL_ID = "email"
 
 
 def email(*, inbox_url: str | None = None) -> Extension:
-    def mount(runtime: AgentRuntime, app) -> None:
-        @app.post("/email/inbound")
+    def mount(runtime: AgentRuntime, api) -> None:  # api: the FastAPI application
+        @api.post("/email/inbound")
         async def inbound(payload: dict) -> dict:
             outcome = await runtime.principal_for_identity("email", payload["from"])
             ...  # build a RunAgentInput, then: handle = await runtime.run_turn(principal, run_input, channel=CHANNEL_ID)

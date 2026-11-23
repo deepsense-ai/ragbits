@@ -5,19 +5,21 @@ description: Start, stop, restart and inspect a ragbits v2 project's server — 
 
 # Run the server
 
-A ragbits v2 project (package working name `ragbits`) is one Python main file, usually `server.py`.
+A ragbits v2 project is one Python main file, usually `server.py`.
 Run it under the **launcher** (`ragbits`, the CLI the installer put on PATH): it supervises the
 process, serves the chat and the operator console, and keeps the logs. Run it bare only to debug.
 
 ## Before the first run
 
 ```sh
-cp -n .env.example .env   # then put the model key in .env (OPENAI_API_KEY, ANTHROPIC_API_KEY, …)
+cp -n .env.example .env   # `ragbits init` already did; the launcher refuses to start without .env
 uv sync
 ```
 
-`.env.example` names the model setting (`PYDANTIC_AI_MODEL`, `OPENAI_AGENTS_MODEL` or
-`CLAUDE_AGENT_MODEL`). Never print or commit `.env`.
+Put the model key in `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …). A Claude Agent SDK project
+needs none when Claude Code is signed in on the machine. `.env.example` names the model setting
+(`PYDANTIC_AI_MODEL`, `OPENAI_AGENTS_MODEL` or `CLAUDE_AGENT_MODEL`). Never print or commit `.env`:
+to see what it sets, read the names only (`cut -d= -f1 .env`).
 
 ## Under the launcher (the normal way)
 
@@ -32,6 +34,8 @@ From the project directory:
 | `ragbits stop` / `ragbits start` | Stop or start the project while the launcher keeps running — this is a restart. |
 | `ragbits down` | Stop the background launcher and its project. |
 
+As an agent, restart with `ragbits down` then `ragbits up -d`: both work without signing in.
+
 Where things are (`ragbits up` prints them; the launcher listens on port 8000 unless
 `.ragbits/config.toml` says otherwise):
 
@@ -39,11 +43,61 @@ Where things are (`ragbits up` prints them; the launcher listens on port 8000 un
 - operator console: `http://localhost:8000/admin/`
 - the app's configuration, as the chat reads it: `http://localhost:8000/api/config`
 
-`status`, `start`, `stop` and `logs` talk to the running launcher, which asks who you are: if one
-answers "refused the call", run `ragbits login --local` once (the same account as the console).
-`logs` also works with the launcher stopped.
+`status`, `start` and `stop` talk to the running launcher, which asks who you are: if one answers
+"refused the call", a person runs `ragbits login --local` once (the same account as the console).
+`up`, `down` and `logs` never ask.
 
-Restart after: installing or removing a package, editing `server.py` or `agent.py`, changing `.env`.
+### The first admin account
+
+A new project has no console account and no default password. While none exists, every start of
+the launcher writes a one-time link:
+
+```text
+Create the application owner (expires in 30 minutes): http://localhost:8000/ragbits/setup?token=…
+```
+
+`ragbits up` prints it in the terminal. Under `ragbits up -d` it is in `.ragbits/state/server.log`,
+and `ragbits logs` does not show it (that is the project's log). The file keeps earlier starts, so
+take the last such line: each start cancels the links before it, and a used or expired link answers
+`410`. The person opens it, lands in the console at `/admin/`, and enters an email address and a
+password of at least 12 characters; that account is the owner, with the `admin` role. As an agent,
+hand the link over and stop there: do not follow it or pick the password. The chat works without
+any of this.
+
+## Check it from the shell
+
+```sh
+curl -s http://localhost:8000/api/config   # JSON with the title, welcome and uploads: the app is up
+```
+
+To run one turn without a browser, write this as `turn.py` and run
+`uv run python turn.py "What is the notice period?" lease.txt`. It
+prints the tool calls and the answer. A follow-up in the same conversation reuses `threadId` and
+sends only the new message.
+
+```python
+import base64, json, mimetypes, sys, urllib.request, uuid
+
+text, paths = sys.argv[1], sys.argv[2:]
+parts = [{"type": "text", "text": text}]
+for path in paths:
+    mime = mimetypes.guess_type(path)[0] or "text/plain"
+    kind = "image" if mime.startswith("image/") else "document"
+    value = base64.b64encode(open(path, "rb").read()).decode()
+    parts.append({"type": kind, "source": {"type": "data", "value": value, "mimeType": mime}, "metadata": {"name": path}})
+body = {"threadId": str(uuid.uuid4()), "runId": str(uuid.uuid4()), "state": {}, "tools": [], "context": [],
+        "forwardedProps": {}, "messages": [{"id": str(uuid.uuid4()), "role": "user", "content": parts}]}
+request = urllib.request.Request("http://localhost:8000/agui", json.dumps(body).encode(), {"content-type": "application/json"})
+for line in urllib.request.urlopen(request, timeout=300):
+    if line.startswith(b"data: "):
+        event = json.loads(line[6:])
+        if event["type"] == "TEXT_MESSAGE_CONTENT":
+            print(event["delta"], end="", flush=True)
+        elif event["type"] in ("TOOL_CALL_START", "TOOL_CALL_RESULT", "RUN_ERROR"):
+            print("\n", event["type"], event.get("toolCallName") or event.get("content") or event.get("message"))
+```
+
+Restart after: installing or removing a package, editing any `.py` file, changing `.env`.
 
 ## Bare (to debug the server itself)
 
@@ -56,11 +110,13 @@ Stop the launcher's copy first (`ragbits stop`), or the two fight over the datab
 ## When it will not come up
 
 1. `ragbits logs --tail 200` — the traceback is there.
-2. `ModuleNotFoundError: ragbits_x` — the package is not installed: `uv add ragbits-x`
+2. `ModuleNotFoundError: rb2.x` — the package is not installed: `uv add rb2-x`
    (`ragbits-install-extension`).
 3. An extension refuses to boot — its configuration in `app.configure([...])` is wrong; the error
    names the id. Fix the factory call, or `disabled("<id>")` to get going.
-4. A model or auth error on the first message — the key in `.env` is missing or wrong.
+4. A model or auth error on the first message — the key in `.env` is missing or wrong (Claude
+   Agent SDK without a key: `claude` is not signed in on this machine).
 5. Port in use — another `ragbits up` is running: `ragbits down`, or `ragbits status` to find it.
-6. The chat page is a "no channel" welcome screen — the main file adds no channel; see
+6. `reading env file` — there is no `.env`: `cp .env.example .env`.
+7. The chat page is a "no channel" welcome screen — the main file adds no channel; see
    `ragbits-channels`.

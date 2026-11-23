@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use inquire::{Confirm, MultiSelect, Select, Text};
 
 use crate::config::{self, ProjectRecord};
@@ -65,6 +65,7 @@ pub async fn create_new() -> Result<()> {
 
     let packages = Packages::locate()?;
     scaffold::render(&name, framework, &dir, &packages, &extensions)?;
+    scaffold::ensure_env(&dir)?;
     println!("scaffolded {} (packages from {})", dir.display(), packages.describe());
     scaffold::ensure_chat_dist(&packages)?;
 
@@ -79,11 +80,7 @@ pub async fn create_new() -> Result<()> {
     }
 
     println!("running uv sync (first run downloads the world — hang tight) ...");
-    let status = std::process::Command::new("uv")
-        .arg("sync")
-        .current_dir(&dir)
-        .status()
-        .context("running uv sync — is uv installed?")?;
+    let status = scaffold::uv_sync(&dir, &packages)?;
     if !status.success() {
         bail!(
             "uv sync failed in {} — fix and run `{} up` from the project directory",
@@ -116,7 +113,7 @@ pub async fn create_new() -> Result<()> {
     config::restrict_to_owner(&config_path)?;
     println!("configured {name:?} on port {port}");
     println!("its values are in config.py, its extensions one file each in extensions/");
-    println!("next: copy .env.example to .env and add your model key");
+    println!("next: add your model key to .env (created from .env.example)");
 
     if let Some(tool) = tool {
         if coding_agent::available(tool)
@@ -158,15 +155,12 @@ pub async fn create_scripted(
     };
     let packages = Packages::locate()?;
     scaffold::render(name, framework, &dir, &packages, extensions)?;
+    scaffold::ensure_env(&dir)?;
     scaffold::ensure_chat_dist(&packages)?;
     for tool in Tool::all() {
         crate::skills::install(&dir, framework, tool)?;
     }
-    let status = std::process::Command::new("uv")
-        .arg("sync")
-        .current_dir(&dir)
-        .status()
-        .context("running uv sync — is uv installed?")?;
+    let status = scaffold::uv_sync(&dir, &packages)?;
     if !status.success() {
         bail!("uv sync failed in {}", dir.display());
     }

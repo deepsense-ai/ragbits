@@ -298,6 +298,30 @@ pub fn render(
     Ok(())
 }
 
+/// `uv sync` in a new project. From the site's index it revalidates uv's cache (`--refresh`): the
+/// site's builds keep one version number for now, and without it uv installs the wheel it cached
+/// under that name from an earlier build, however old.
+pub fn uv_sync(target: &Path, packages: &Packages) -> Result<std::process::ExitStatus> {
+    let mut command = std::process::Command::new("uv");
+    command.arg("sync").current_dir(target);
+    if matches!(packages, Packages::Index(_)) {
+        command.arg("--refresh");
+    }
+    command.status().context("running uv sync — is uv installed?")
+}
+
+/// Give a new project the `.env` its launcher configuration names. `.env.example` holds no secret:
+/// the local-development switch and commented-out names. Without the file `ragbits up` stops at
+/// "reading env file", which was the first thing a new project ran into. An existing `.env` is kept.
+pub fn ensure_env(target: &Path) -> Result<()> {
+    let env = target.join(".env");
+    let example = target.join(".env.example");
+    if !env.exists() && example.is_file() {
+        fs::copy(&example, &env).with_context(|| format!("writing {}", env.display()))?;
+    }
+    Ok(())
+}
+
 /// Locate a ragbits checkout for the pyproject's dev sources: `$RAGBITS_REPO`, or walk up from the
 /// launcher binary / cwd looking for `core/rb2`.
 pub fn find_ragbits_repo() -> Result<std::path::PathBuf> {
