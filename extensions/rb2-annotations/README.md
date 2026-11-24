@@ -43,3 +43,21 @@ the sticky `seen` union preserves any history at all.
 
 See [ADR 0010](../../docs.old/adr/0010-annotations-are-opt-in-closed-label-classification-in-the-turn-transaction.md) (the seam's semantics); the persistence inversion behind the injected seams and this extraction are
 done work.
+
+## Status, readiness and Insights
+
+`GET /api/annotations/status` (launcher-only, relayed verbatim by the launcher) reports what this
+instance runs: the applied revision, each configured dimension's observed health (`dimensions`),
+the configured ones switched off (`disabled`), every dimension a turn classifies with and its
+**effective source** — `declared` in code or `configured` in the console, a declared name winning a
+clash — with its taxonomy version (`effective`), and the Insights readiness block (`insights`,
+`ragbits.insights.v1` §4, decided in `rb2.annotations.readiness`): `unconfigured` when no dimension is
+active, `no_data` until a bounded scan finds a labelled conversation, `ready` after. Checks name
+dimensions and versions only — never a label value or a conversation. The body is pinned by
+`contract/agent-image/v1/annotation-status.example.json`.
+
+The console's Annotation dimensions page drills into Analytics over the native `annotations` facts
+with the contract's link, filtered to **current** labels (`role in [main, additional]`); a
+`seen_only` label is sticky and undated, so it is counted apart and never charted as history.
+Deterministic test fixtures — a multi-label conversation script and configured documents for reload
+and switched-off behaviour — live in `tests/annotations_fixtures.py`.

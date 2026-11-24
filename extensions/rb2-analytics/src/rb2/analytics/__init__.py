@@ -58,6 +58,7 @@ from .datasets import (
 from .facts import CURRENT_ROLES, ROLES, Fact, facts_for_conversation, labels_with_roles
 from .providers import DATASET_PROVIDER_GROUP, discover_dataset_providers, owners_of, provided_datasets
 from .pulse import pulse_payload
+from .readiness import InsightsLayout, readiness, validate_layout
 from .scan import ScanResult, ScanStats, scan
 from .turns import SpendFact, SubagentFact, SubagentRunFact, TurnFact, subagent_run_facts, turn_facts
 
@@ -99,6 +100,7 @@ def analytics(
     native: bool = True,
     layout_import: LayoutImport | None = None,
     providers: bool = True,
+    insights: InsightsLayout | None = None,
 ) -> Extension:
     """The analytics feature, configured: ``app.use(analytics(datasets=[...]))``.
 
@@ -115,6 +117,10 @@ def analytics(
     ``providers`` adds the datasets other installed extensions declare under
     ``rb2.analytics.datasets`` (:mod:`.providers`, ADR 0270) after the application's own; each is
     served only while its extension is enabled. ``providers=False`` serves the application's alone.
+
+    ``insights`` is the shipped Insights layout (:class:`InsightsLayout`): which default panels a
+    fresh dashboard opens with, in which order — native panels by id, dataset panels as
+    ``"<dataset>/<panel>"``. Operators' personal and project layouts still win over it.
     """
     from .router import AgentScope, build_router
 
@@ -129,11 +135,21 @@ def analytics(
             del discovered[owner]
     owners = owners_of(discovered)
     checked = (*checked, *(dataset for provided in discovered.values() for dataset in provided))
+    preset = validate_layout(insights, [d for d in checked if d.id in own])
     scope = AgentScope()
     return Extension(
         "analytics",
         server=Server(
-            routers=[build_router(scope, native=native, datasets=checked, layout_import=layout_import, owners=owners)],
+            routers=[
+                build_router(
+                    scope,
+                    native=native,
+                    datasets=checked,
+                    layout_import=layout_import,
+                    owners=owners,
+                    layout=preset,
+                )
+            ],
             config=lambda: _config(native=native, datasets=checked),
             configure=scope.adopt,
         ),
@@ -171,6 +187,7 @@ __all__ = [
     "DefaultPanel",
     "Filter",
     "ImportedPanel",
+    "InsightsLayout",
     "LayoutImport",
     "Metric",
     "TimeBucket",
@@ -192,6 +209,7 @@ __all__ = [
     "label_column",
     "labels_with_roles",
     "provided_datasets",
+    "readiness",
     "pulse_payload",
     "scan",
     "subagent_run_facts",

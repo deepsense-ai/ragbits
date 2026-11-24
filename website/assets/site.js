@@ -221,6 +221,7 @@
       ["conversation-record.html", "The conversation record"],
       ["context-limits.html", "Context limits"],
       ["evaluation.html", "Evaluation"],
+      ["insights.html", "Insights"],
       ["annotation-dimensions.html", "Annotation dimensions"],
       ["analytics-datasets.html", "Analytics datasets"]
     ] },

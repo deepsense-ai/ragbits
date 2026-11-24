@@ -96,7 +96,7 @@ it('lets a read-only operator browse history and transcripts without run control
   expect(within(detail).getByText(/target 850 ms · in Unknown · out Unknown/)).toBeInTheDocument()
   expect(within(detail).getByText(/measure the target’s replies only/)).toHaveTextContent('not the run’s total spend')
   expect(within(detail).queryByRole('button', { name: /Cancel run/ })).not.toBeInTheDocument()
-  expect(within(detail).queryByRole('button', { name: /Copy selected scenario/ })).not.toBeInTheDocument()
+  expect(within(detail).queryByRole('button', { name: /Edit selected scenario as new/ })).not.toBeInTheDocument()
   expect(sent.every((s) => s.method === 'GET')).toBe(true)
 })
 
@@ -244,4 +244,85 @@ it('drops a slow answer from the previous project after switching', async () => 
   expect(screen.queryByText('Refund request')).not.toBeInTheDocument()
   expect(screen.getByRole('option', { name: 'Shop test agent' })).toBeInTheDocument()
   expect(sent.some((s) => s.url.includes('/travel/simulations/runs'))).toBe(false)
+})
+
+const analyst: Permissions = {
+  allow: [{ permission: 'admin:simulations:read' }, { permission: 'admin:simulations:run' }, { permission: 'admin:analytics:read' }],
+  deny: [],
+}
+const outOfTurns = { ...finished, status: 'failed', max_turns: 1, scenario_version: 'sha256:5f2a9c1e0b7d', rerun_of: null, outcome: 'turn_limit' }
+
+it('shows a target that cannot run, its reason, and keeps it out of the draft', async () => {
+  const blocked = {
+    ...catalogue,
+    targets: [{ id: 'staging', title: 'Staging agent', description: '', available: false, detail: 'STAGING_URL is not set' }],
+    insights: {
+      contract: 'ragbits.insights.v1',
+      state: 'unconfigured',
+      summary: '1 target registered, none can run',
+      checks: [{ id: 'target.staging', label: 'Staging agent', ok: false, detail: 'STAGING_URL is not set' }],
+      next_action: { label: 'See why no target can run', route: 'simulations', permission: 'admin:simulations:read' },
+    },
+  }
+  handler = (url) => {
+    if (url.endsWith('/simulations')) return json(blocked)
+    if (url.includes('/runs?limit=20')) return json([])
+  }
+  render(<SimulationsPage project="travel" permissions={operator} />)
+  const setup = await screen.findByRole('region', { name: /Setup/ })
+  expect(setup).toHaveTextContent('No target can run')
+  expect(setup).toHaveTextContent('1 target registered, none can run')
+  expect(within(setup).getByText(/STAGING_URL is not set/)).toBeInTheDocument()
+  expect(screen.getByText(/No registered test target can run right now/)).toBeInTheDocument()
+  expect(screen.getByRole('option', { name: 'Staging agent (cannot run)' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: /Start run/ })).toBeDisabled()
+})
+
+it('labels a run out of turns apart from an error and reruns it from the recorded scenario', async () => {
+  const rerun = { ...outOfTurns, id: NEW_ID, status: 'queued', finished_at: null, turns: [], rerun_of: RUN_ID }
+  handler = (url, method) => {
+    if (url.endsWith('/simulations')) return json(catalogue)
+    if (url.includes('/runs?limit=20')) return json([outOfTurns])
+    if (url.endsWith(`/runs/${RUN_ID}`)) return json(outOfTurns)
+    if (url.endsWith('/runs') && method === 'POST') return json(rerun, 202)
+    if (url.endsWith(`/runs/${NEW_ID}`)) return json(rerun)
+  }
+  render(<SimulationsPage project="travel" permissions={analyst} pollMs={60_000} />)
+  const history = await screen.findByRole('region', { name: 'Run history' })
+  expect(within(history).getByText('Out of turns')).toBeInTheDocument()
+  fireEvent.click(within(history).getByRole('button', { name: /Refund request/ }))
+  const detail = await screen.findByRole('region', { name: /Refund request/ })
+  expect(within(detail).getByRole('status')).toHaveTextContent('The turn budget of 1 ran out before every task passed')
+  expect(within(detail).queryByRole('alert')).not.toBeInTheDocument()
+  expect(within(detail).getByText('sha256:5f2a9c1e0b7d')).toBeInTheDocument()
+  expect(within(detail).getByText(/took 5.00 s/)).toBeInTheDocument()
+  expect(within(detail).getByRole('link', { name: 'Target runs in Analytics' })).toHaveAttribute(
+    'href',
+    '/admin/analytics?dataset=simulations.runs&filter=%5B%22target_id%22%2C%22eq%22%2C%22travel-test%22%5D',
+  )
+
+  fireEvent.click(within(detail).getByRole('button', { name: /Rerun/ }))
+  await waitFor(() => expect(sent.find((s) => s.method === 'POST')).toBeDefined())
+  expect(sent.find((s) => s.method === 'POST')?.body).toEqual({
+    target_id: 'travel-test',
+    scenario: outOfTurns.scenario,
+    max_turns: 1,
+    rerun_of: RUN_ID,
+  })
+  const rerunDetail = await screen.findByRole('region', { name: /Refund request/ })
+  expect(await within(rerunDetail).findByText(/Rerun of/)).toBeInTheDocument()
+  expect(within(rerunDetail).getByRole('button', { name: RUN_ID.slice(0, 8) })).toBeInTheDocument()
+})
+
+it('offers no Analytics link without the Analytics permission', async () => {
+  handler = (url) => {
+    if (url.endsWith('/simulations')) return json(catalogue)
+    if (url.includes('/runs?limit=20')) return json([outOfTurns])
+    if (url.endsWith(`/runs/${RUN_ID}`)) return json(outOfTurns)
+  }
+  render(<SimulationsPage project="travel" permissions={operator} />)
+  const history = await screen.findByRole('region', { name: 'Run history' })
+  fireEvent.click(within(history).getByRole('button', { name: /Refund request/ }))
+  const detail = await screen.findByRole('region', { name: /Refund request/ })
+  expect(within(detail).queryByRole('link', { name: /Analytics/ })).not.toBeInTheDocument()
 })

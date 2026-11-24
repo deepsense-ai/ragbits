@@ -5018,15 +5018,19 @@ dependencies = [
 analytics = [
     { name = "rb2-analytics" },
 ]
+llm = [
+    { name = "pydantic-ai-slim" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "pydantic", specifier = ">=2.7" },
+    { name = "pydantic-ai-slim", marker = "extra == 'llm'", specifier = ">=2.1.0,<3" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-analytics", marker = "extra == 'analytics'", editable = "extensions/rb2-analytics" },
 ]
-provides-extras = ["analytics"]
+provides-extras = ["analytics", "llm"]
 
 [[package]]
 name = "rb2-experiments"
@@ -5062,12 +5066,19 @@ dependencies = [
     { name = "rb2-db" },
 ]
 
+[package.optional-dependencies]
+analytics = [
+    { name = "rb2-analytics" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-analytics", marker = "extra == 'analytics'", editable = "extensions/rb2-analytics" },
     { name = "rb2-db", editable = "core/rb2-db" },
 ]
+provides-extras = ["analytics"]
 
 [[package]]
 name = "rb2-files"
@@ -5274,6 +5285,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+analytics = [
+    { name = "rb2-analytics" },
+]
 pydantic-ai = [
     { name = "pydantic-ai-slim" },
 ]
@@ -5284,9 +5298,10 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-ai-slim", marker = "extra == 'pydantic-ai'", specifier = ">=2.1.0,<3" },
     { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-analytics", marker = "extra == 'analytics'", editable = "extensions/rb2-analytics" },
     { name = "rb2-db", editable = "core/rb2-db" },
 ]
-provides-extras = ["pydantic-ai"]
+provides-extras = ["pydantic-ai", "analytics"]
 
 [[package]]
 name = "rb2-skills"

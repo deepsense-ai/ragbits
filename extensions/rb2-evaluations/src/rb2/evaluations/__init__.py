@@ -5,6 +5,8 @@ Metrics come from two places: handed to the factory (``evaluations(Metric(...))`
 by an installed **metric provider** — a distribution that declares, under the
 ``rb2.evaluations.metrics`` entry-point group, a zero-argument callable returning a
 :class:`Metric` or a sequence of them (an LLM judge packaged once and installed in many projects).
+:func:`llm_judge` builds such a judge from a rubric, a numeric scale, a version and a server-side
+model and credential.
 """
 
 import importlib.metadata
@@ -14,7 +16,8 @@ from contextlib import asynccontextmanager
 
 from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Server, ServerContext, Turn
 
-from .model import Conversation, Definition, Filters, Message, Metric, MetricSpec
+from .judge import Judge, JudgeRequest, llm_judge
+from .model import Conversation, Definition, Filters, Message, Metric, MetricError, MetricSpec
 from .online import OnlineHooks
 from .router import router
 from .service import EvaluationService
@@ -114,9 +117,13 @@ __all__ = [
     "Conversation",
     "Definition",
     "Filters",
+    "Judge",
+    "JudgeRequest",
     "Message",
     "Metric",
+    "MetricError",
     "MetricSpec",
     "discover_metrics",
     "evaluations",
+    "llm_judge",
 ]

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ANNOTATIONS_MANAGE, ANNOTATIONS_READ, type Permissions } from '../permissions'
+import { ANNOTATIONS_MANAGE, ANNOTATIONS_READ, CONVERSATIONS_READ, type Permissions } from '../permissions'
 import { AnnotationsPage } from './AnnotationsPage'
 import { MAX_DIMENSIONS } from './annotationsState'
 import type { AnnotationsDocument, Dimension } from './annotationsState'
@@ -426,7 +426,8 @@ describe('what the dimension has been labelling', () => {
         annotationFacts = { stats: { returned_conversations: 0, truncated: false }, annotations: [] }
         await open()
 
-        expect(screen.getByText('No conversation carries this label yet.')).toBeInTheDocument()
+        // Both the declared and the configured card say so — each has its own numbers.
+        expect(screen.getAllByText('No conversation carries this label yet.')).toHaveLength(2)
         expect(screen.queryByRole('button', { name: 'Statistics' })).toBeNull()
     })
 
@@ -460,5 +461,156 @@ describe('what the dimension has been labelling', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Statistics' }))
 
         expect(screen.getByText(/most recent 500 conversations/)).toBeInTheDocument()
+    })
+})
+
+describe('readiness and effective sources', () => {
+    const ready = {
+        contract: 'ragbits.insights.v1',
+        state: 'no_data',
+        summary: '2 dimensions active, nothing classified yet',
+        checks: [
+            { id: 'dimension.mood', label: 'mood (configured, v1)', ok: true },
+            { id: 'dimension.topic', label: 'topic (declared, v4)', ok: true },
+            { id: 'configured.extra', label: 'extra (configured, v1) — overridden by code', ok: false, detail: 'declared in code' },
+        ],
+        next_action: { label: 'Preview a dimension', route: 'annotations', permission: 'admin:annotations:manage' },
+    }
+
+    beforeEach(() => {
+        running = {
+            revision: 1, updated_at: 'then', applied_at: 'now',
+            dimensions: [{ name: 'mood', state: 'running', detail: '', last_ok: 'now' }],
+            disabled: [],
+            effective: [
+                { name: 'mood', source: 'configured', version: '1', phase: 'after', labels: ['happy', 'upset'] },
+                { name: 'topic', source: 'declared', version: '4', phase: 'before', labels: ['a', 'b'] },
+            ],
+            insights: ready,
+        }
+    })
+
+    it('shows the instance’s readiness with its failing checks named', async () => {
+        await open()
+
+        const panel = screen.getByRole('region', { name: 'Annotation readiness' })
+        expect(panel).toHaveTextContent('2 dimensions active, nothing classified yet')
+        expect(panel).toHaveTextContent('no labels yet')
+        expect(panel).toHaveTextContent('overridden by code — declared in code')
+    })
+
+    it('shows each card’s effective source and taxonomy version', async () => {
+        await open()
+
+        expect(screen.getByText('Active · declared in code · taxonomy v4')).toBeInTheDocument()
+        expect(screen.getByText('Active · configured here · taxonomy v1')).toBeInTheDocument()
+        expect(screen.getByText('v4')).toBeInTheDocument()
+    })
+
+    it('says plainly when the instance does not classify with a configured dimension', async () => {
+        running = { ...(running as object), effective: [] }
+        await open()
+
+        expect(screen.getByText('The running instance does not classify with mood.')).toBeInTheDocument()
+    })
+
+    it('says an instance older than the contract reports no readiness, without failing', async () => {
+        running = { revision: 1, updated_at: 'then', applied_at: 'now', dimensions: [] }
+        await open()
+
+        expect(screen.getByText(/does not report readiness/)).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: 'mood' })).toBeInTheDocument()
+    })
+})
+
+describe('drilling into Analytics and conversations', () => {
+    beforeEach(() => {
+        annotationFacts = {
+            stats: { returned_conversations: 2, truncated: false },
+            annotations: [
+                { tenant_id: 't1', conversation_id: 'c1', dimension: 'mood', label: 'happy', role: 'main', version: '1', at: '2026-09-08T10:00:00Z', time_exact: 1 },
+                { tenant_id: 't1', conversation_id: 'c1', dimension: 'mood', label: 'upset', role: 'seen_only', version: '1', at: '2026-09-08T10:00:00Z', time_exact: 0 },
+                { tenant_id: 't1', conversation_id: 'c2', dimension: 'mood', label: 'upset', role: 'main', version: '1', at: '2026-09-08T09:00:00Z', time_exact: 1 },
+            ],
+        }
+    })
+
+    it('links a dimension and each current label to Analytics with the contract’s filters', async () => {
+        await open(permissions(ANNOTATIONS_READ, 'admin:analytics:read'))
+
+        const open_ = screen.getByRole('link', { name: 'Open in Analytics' })
+        const query = new URLSearchParams(open_.getAttribute('href')!.split('?')[1])
+        expect(query.get('dataset')).toBe('annotations')
+        expect(query.getAll('filter').map((f) => JSON.parse(f))).toEqual([
+            ['dimension', 'eq', 'mood'],
+            ['role', 'in', ['main', 'additional']],
+        ])
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'Statistics' })[0])
+        const happy = screen.getByTitle('Conversations currently labelled happy, in Analytics')
+        expect(new URLSearchParams(happy.getAttribute('href')!.split('?')[1]).getAll('filter'))
+            .toContain(JSON.stringify(['label', 'eq', 'happy']))
+    })
+
+    it('offers no Analytics link to an operator who cannot open Analytics', async () => {
+        await open(permissions(ANNOTATIONS_READ))
+
+        expect(screen.queryByRole('link', { name: 'Open in Analytics' })).toBeNull()
+    })
+
+    it('links recent conversations carrying a label only with conversation access', async () => {
+        await open(permissions(ANNOTATIONS_READ, CONVERSATIONS_READ))
+        fireEvent.click(screen.getAllByRole('button', { name: 'Statistics' })[0])
+
+        const hrefs = screen.getAllByRole('link', { name: '#1' }).map((link) => link.getAttribute('href'))
+        // c1 for happy (current); c2 for upset — c1 only *saw* upset earlier, so it is no example of it.
+        expect(hrefs.sort()).toEqual([
+            '/admin/conversation?agent=shop&tenant=t1&id=c1',
+            '/admin/conversation?agent=shop&tenant=t1&id=c2',
+        ])
+        cleanup()
+
+        await open(permissions(ANNOTATIONS_READ))
+        fireEvent.click(screen.getAllByRole('button', { name: 'Statistics' })[0])
+        expect(screen.queryByRole('link', { name: '#1' })).toBeNull()
+    })
+
+    it('explains that an earlier-only label is undated and counts it apart from current ones', async () => {
+        await open()
+        fireEvent.click(screen.getAllByRole('button', { name: 'Statistics' })[0])
+
+        expect(screen.getByText(/has no date and is never charted over time/)).toBeInTheDocument()
+        const upset = screen.getByRole('row', { name: /^upset/ })
+        // Leading 1 (c2), share 50%, also current —, earlier only 1 (c1).
+        expect(upset).toHaveTextContent('upset150%—1')
+    })
+})
+
+describe('creating from an example', () => {
+    it('fills the form from an example, saved switched off until activated', async () => {
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Add a dimension' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Outcome' }))
+
+        expect(screen.getByLabelText('Name')).toHaveValue('outcome')
+        expect(screen.getByRole('checkbox', { name: /Active/ })).not.toBeChecked()
+        fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+
+        await waitFor(() => expect(sent.some((call) => call.method === 'PUT')).toBe(true))
+        const body = sent.find((call) => call.method === 'PUT')!.body as { dimensions: Dimension[] }
+        expect(body.dimensions.find((d) => d.name === 'outcome')).toMatchObject({
+            enabled: false,
+            input: 'conversation',
+            labels: ['resolved', 'unresolved', 'escalated', 'abandoned'],
+        })
+    })
+
+    it('does not offer an example whose name the code already declares', async () => {
+        live = { features: { annotations: { declared: [{ name: 'topic', phase: 'after', labels: ['a', 'b'] }] } } }
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Add a dimension' }))
+
+        expect(screen.queryByRole('button', { name: 'Topic' })).toBeNull()
+        expect(screen.getByRole('button', { name: 'Language' })).toBeInTheDocument()
     })
 })

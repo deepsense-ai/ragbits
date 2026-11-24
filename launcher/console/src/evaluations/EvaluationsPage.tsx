@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useState, type FormEvent} from 'react'
 import {allows, CONVERSATIONS_READ, EVALUATIONS_READ, EVALUATIONS_MANAGE, EVALUATIONS_RUN, type Permissions} from '../permissions'
-import {active, evaluationsApi, newDefinition, type Definition, type Filters, type Metric, type Run} from './api'
+import {active, evaluationsApi, newDefinition, scale, type Catalogue, type Definition, type Filters, type Metric, type Run} from './api'
 import './evaluations.css'
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -24,6 +24,7 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
   const api = useMemo(() => evaluationsApi(project), [project])
   const [definitions, setDefinitions] = useState<Definition[]>([])
   const [metrics, setMetrics] = useState<Metric[]>([])
+  const [status, setStatus] = useState<Pick<Catalogue, 'online' | 'insights'>>({})
   const [runs, setRuns] = useState<Run[]>([])
   const [draft, setDraft] = useState<Definition>(newDefinition)
   const [annotations, setAnnotations] = useState('')
@@ -45,7 +46,7 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
           const [catalogue, defs] = await Promise.all([api.catalogue(controller.signal), api.definitions(controller.signal)])
           if (catalogue.contract !== 'ragbits.evaluations.v1') throw new Error('Unsupported evaluations contract.')
           if (controller.signal.aborted) return
-          setMetrics(catalogue.metrics); setDefinitions(defs)
+          setMetrics(catalogue.metrics); setDefinitions(defs); setStatus({online: catalogue.online, insights: catalogue.insights})
         }
         const [recent, found] = await Promise.all([api.runs(controller.signal), selected ? api.run(selected, controller.signal) : Promise.resolve(null)])
         if (controller.signal.aborted) return
@@ -84,11 +85,15 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
       edit(saved)
     })
   }
+  const byId = new Map(metrics.map(m => [m.id, m]))
+  const judges = metrics.filter(m => m.kind === 'llm_judge')
   const queue = (id: string) => void action(async () => { const run = await api.start(id); setSelected(run.id); setDetail(run) })
 
   return <>
     {error && <p role="alert" className="error">{error} <button className="btn" onClick={() => setRefresh(n => n + 1)}>Retry</button></p>}
-    {loading ? <p role="status">Loading evaluations…</p> : <div className="evaluationColumns">
+    {loading ? <p role="status">Loading evaluations…</p> : <>
+    <Status status={status}/>
+    <div className="evaluationColumns">
       <section className="evaluationCard"><h2>Saved evaluations</h2>
         {definitions.length === 0 && <p>No evaluation definitions yet.</p>}
         {definitions.map(def => <div className="evaluationSaved" key={def.id}>
@@ -97,6 +102,9 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
           {canRun && <button className="btn" disabled={busy} onClick={() => queue(def.id!)}>Queue run</button>}
         </div>)}
         {canManage && <button className="btn" onClick={() => edit(newDefinition())}>New evaluation</button>}
+        <h2>LLM judges</h2>
+        {judges.length === 0 ? <p className="evaluationHint">No LLM judge is configured on this server. Judges are declared by the application with <code>llm_judge(...)</code>.</p> :
+          judges.map(m => <JudgeCard key={m.id} metric={m}/>)}
       </section>
       <section className="evaluationCard"><h2>{draft.id ? 'Evaluation definition' : 'New evaluation'}</h2>
         <form onSubmit={save}><fieldset disabled={!canManage || busy}>
@@ -125,8 +133,10 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
             return <div className="evaluationMetric" key={index}>
               <label>Check name<input required pattern="[a-zA-Z0-9_.-]+" value={check.id} onChange={e => update({id: e.target.value})}/></label>
               <label>Measurement<select value={check.metric} onChange={e => update({metric: e.target.value, text: ''})}>
-                {metrics.map(m => <option key={m.id} value={m.id}>{m.title} · v{m.version}</option>)}
+                <optgroup label="Measurements">{metrics.filter(m => m.kind !== 'llm_judge').map(m => <option key={m.id} value={m.id}>{m.title} · v{m.version}</option>)}</optgroup>
+                {judges.length > 0 && <optgroup label="LLM judges">{judges.map(m => <option key={m.id} value={m.id}>{m.title} · v{m.version}{m.judge?.ready ? '' : ' (not ready)'}</option>)}</optgroup>}
               </select></label>
+              <MetricNote metric={byId.get(check.metric)}/>
               {check.metric === 'assistant_contains' && <label>Expected text<input required value={check.text} onChange={e => update({text: e.target.value})}/></label>}
               <div className="evaluationFields"><label>Minimum score<input type="number" step="any" value={check.minimum ?? ''} onChange={e => update({minimum: e.target.value === '' ? null : Number(e.target.value)})}/></label>
                 <label>Maximum score<input type="number" step="any" min={check.minimum ?? undefined} value={check.maximum ?? ''} onChange={e => update({maximum: e.target.value === '' ? null : Number(e.target.value)})}/></label></div>
@@ -147,19 +157,63 @@ function Workspace({project, canManage, canRun}: {project: string; canManage: bo
         </div>)}
         {detail && <RunDetail run={detail}/>}
       </section>
-    </div>}
+    </div></>}
   </>
 }
 
+const STATE_LABEL = {ready: 'Ready', no_data: 'No scores yet', unconfigured: 'Not configured'} as const
+
+function Status({status}: {status: Pick<Catalogue, 'online' | 'insights'>}) {
+  const {insights, online} = status
+  if (!insights && !online) return null
+  const failing = insights?.checks.filter(check => !check.ok) ?? []
+  return <section className="evaluationStatus" aria-label="Evaluation readiness">
+    {insights && <p><span className={`pill ${insights.state === 'ready' ? 'ok' : 'warn'}`}>{STATE_LABEL[insights.state]}</span> {insights.summary}</p>}
+    {failing.map(check => <p key={check.id} role="note" className="evaluationWarning">{check.label}: {check.detail ?? 'not ready'}</p>)}
+    {online && <p className="evaluationHint">Online scoring in this process: {online.pending} waiting · {online.dropped} dropped{online.discarded ? ` · ${online.discarded} obsolete results discarded` : ''}. Offers are process-local and are not retried after a restart.</p>}
+  </section>
+}
+
+function JudgeCard({metric}: {metric: Metric}) {
+  const judge = metric.judge
+  return <details className="evaluationJudge">
+    <summary>{metric.title} · v{metric.version} <span className={`pill ${judge?.ready ? 'ok' : 'warn'}`}>{judge?.ready ? 'ready' : 'not ready'}</span></summary>
+    {judge && <dl>
+      <dt>Metric</dt><dd><code>{metric.id}</code></dd>
+      <dt>Scale</dt><dd>{scale(metric) || '—'}</dd>
+      <dt>Model</dt><dd>{judge.model}</dd>
+      <dt>Credential</dt><dd>{judge.credential}</dd>
+      <dt>Limits</dt><dd>{judge.timeout_s}s per attempt · {judge.retries} retries · {judge.concurrency} at once · {judge.max_input_chars.toLocaleString()} characters</dd>
+      {judge.detail && <><dt>Problem</dt><dd role="note">{judge.detail}</dd></>}
+      <dt>Rubric</dt><dd><pre>{judge.rubric}</pre></dd>
+    </dl>}
+    <p className="evaluationHint">Configured by the application on the server; it cannot be edited here.</p>
+  </details>
+}
+
+function MetricNote({metric}: {metric?: Metric}) {
+  if (!metric || (!metric.judge && !scale(metric))) return null
+  return <p className="evaluationHint">
+    {scale(metric) && <>Scale {scale(metric)}. </>}
+    {metric.judge && (metric.judge.ready ? `LLM judge on ${metric.judge.model}; errors are recorded without a score.` : `This judge is not ready: ${metric.judge.detail}. Its checks will record errors until the server is configured.`)}
+  </p>
+}
+
 function RunDetail({run}: {run: Run}) {
+  const all = run.results?.flatMap(result => result.scores) ?? []
+  const errors = all.filter(score => score.error !== null || score.value === null).length
+  const metricOf = new Map(run.definition.metrics.map(check => [check.id, check.metric]))
   return <div className="evaluationDetail"><h3>{run.definition.name} · {run.status}</h3>
     {run.error && <p role="alert">{run.error}</p>}
+    {run.status === 'cancelled' && <p role="status">Cancelled: scores stored before cancellation are kept; nothing after it was measured.</p>}
+    {run.results && run.results.length > 0 && <p>{all.length - errors} scored · {errors} errored{active(run) && ` · in progress (${run.processed}/${run.selection?.selected ?? '…'})`}</p>}
     {run.selection && <p>Scanned {run.selection.scanned} · Matched sample {run.selection.matched} · Selected {run.selection.selected} · Processed {run.processed} · Skipped {run.skipped + run.selection.skipped}
       {run.selection.truncated && ' · Partial scan: scan limit reached'}{run.selection.capped && ' · Conversation cap applied'}</p>}
     {run.results?.length === 0 && !active(run) && <p>No scores to display. The sample may be empty or its conversations unavailable.</p>}
     <div className="evaluationTable"><table><thead><tr><th>Conversation</th><th>Metric</th><th>Score</th><th>Outcome</th></tr></thead><tbody>
       {run.results?.flatMap(result => result.scores.map(score => <tr key={`${result.tenant_id}/${result.conversation_id}/${score.metric_id}`}>
-        <td>{result.conversation_id}<small>{result.tenant_id}</small></td><td>{score.metric_id}</td><td>{score.value ?? '—'}</td>
+        <td>{result.conversation_id}<small>{result.tenant_id}</small></td>
+        <td>{score.metric_id}{metricOf.get(score.metric_id) && <small>{metricOf.get(score.metric_id)} · v{run.metric_versions?.[metricOf.get(score.metric_id)!] ?? '1'}</small>}</td><td>{score.value ?? '—'}</td>
         <td>{score.error ?? (score.passed === null ? 'Measured' : score.passed ? 'Passed' : 'Failed')}</td>
       </tr>))}
     </tbody></table></div>

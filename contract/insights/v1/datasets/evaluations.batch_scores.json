@@ -1,0 +1,341 @@
+{
+  "contract": "ragbits.insights.v1",
+  "dataset": "evaluations.batch_scores",
+  "version": 1,
+  "owner": "evaluations",
+  "grain": "one (queued evaluation run, conversation, check)",
+  "columns": [
+    {
+      "name": "run_id",
+      "type": "string",
+      "title": "Run",
+      "role": "identifier",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "run_status",
+      "type": "string",
+      "title": "Run status",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "run_started_at",
+      "type": "datetime",
+      "title": "Run started",
+      "role": null,
+      "description": "",
+      "filters": [
+        "gte",
+        "lt"
+      ]
+    },
+    {
+      "name": "definition_id",
+      "type": "string",
+      "title": "Evaluation id",
+      "role": "identifier",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "definition",
+      "type": "string",
+      "title": "Evaluation",
+      "role": "category",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "metric_id",
+      "type": "string",
+      "title": "Check",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "metric",
+      "type": "string",
+      "title": "Metric",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "value",
+      "type": "float",
+      "title": "Score",
+      "role": "value",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "passed",
+      "type": "boolean",
+      "title": "Passed",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "error",
+      "type": "string",
+      "title": "Error",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "agent",
+      "type": "string",
+      "title": "Agent",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "tenant_id",
+      "type": "string",
+      "title": "Tenant",
+      "role": "conversation_tenant",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "conversation_id",
+      "type": "string",
+      "title": "Conversation",
+      "role": "conversation_id",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "scored_at",
+      "type": "datetime",
+      "title": "Scored at",
+      "role": "time",
+      "description": "",
+      "filters": [
+        "gte",
+        "lt"
+      ]
+    },
+    {
+      "name": "metric_version",
+      "type": "string",
+      "title": "Metric version",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "scale_min",
+      "type": "float",
+      "title": "Scale minimum",
+      "role": null,
+      "description": "Lowest value the metric can return, when known.",
+      "filters": []
+    },
+    {
+      "name": "scale_max",
+      "type": "float",
+      "title": "Scale maximum",
+      "role": null,
+      "description": "Highest value the metric can return, when known.",
+      "filters": []
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "title": "Status",
+      "role": "category",
+      "description": "scored: a finite value; error: no value, see error. Never a zero.",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "snapshot_at",
+      "type": "datetime",
+      "title": "Conversation snapshot",
+      "role": null,
+      "description": "The conversation's updated_at as measured.",
+      "filters": []
+    },
+    {
+      "name": "definition_revision",
+      "type": "datetime",
+      "title": "Definition revision",
+      "role": null,
+      "description": "The evaluation definition's updated_at as measured.",
+      "filters": []
+    }
+  ],
+  "metrics": [
+    {
+      "id": "runs",
+      "title": "Runs",
+      "format": "number",
+      "description": "Distinct runs with any row in scope."
+    },
+    {
+      "id": "selected",
+      "title": "Selected conversations",
+      "format": "number",
+      "description": "Sum of the runs' selected populations."
+    },
+    {
+      "id": "skipped",
+      "title": "Skipped conversations",
+      "format": "number",
+      "description": "Selected but changed or erased before scoring."
+    },
+    {
+      "id": "scored",
+      "title": "Scored checks",
+      "format": "number",
+      "description": ""
+    },
+    {
+      "id": "errors",
+      "title": "Errored checks",
+      "format": "number",
+      "description": ""
+    }
+  ],
+  "panels": [
+    "batch-mean-per-run",
+    "batch-pass-rate"
+  ],
+  "notes": [
+    "One run selected 3 conversations; one changed before scoring and was skipped (no rows).",
+    "Batch rows never overwrite or mix with evaluations.scores (online, latest-only)."
+  ],
+  "result": {
+    "rows": [
+      {
+        "run_status": "completed",
+        "run_started_at": "2026-11-14T09:00:00+00:00",
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "grounded",
+        "metric": "llm_judge.groundedness",
+        "metric_version": "groundedness@2",
+        "scale_min": 1.0,
+        "scale_max": 5.0,
+        "run_id": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "conversation_id": "c1",
+        "agent": "support",
+        "value": 4.0,
+        "passed": true,
+        "error": null,
+        "status": "scored",
+        "snapshot_at": "2026-11-13T12:00:00+00:00",
+        "scored_at": "2026-11-14T09:00:30+00:00"
+      },
+      {
+        "run_status": "completed",
+        "run_started_at": "2026-11-14T09:00:00+00:00",
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "mentions-refund",
+        "metric": "assistant_contains",
+        "metric_version": "1",
+        "scale_min": 0.0,
+        "scale_max": 1.0,
+        "run_id": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "conversation_id": "c1",
+        "agent": "support",
+        "value": 1.0,
+        "passed": true,
+        "error": null,
+        "status": "scored",
+        "snapshot_at": "2026-11-13T12:00:00+00:00",
+        "scored_at": "2026-11-14T09:00:30+00:00"
+      },
+      {
+        "run_status": "completed",
+        "run_started_at": "2026-11-14T09:00:00+00:00",
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "grounded",
+        "metric": "llm_judge.groundedness",
+        "metric_version": "groundedness@2",
+        "scale_min": 1.0,
+        "scale_max": 5.0,
+        "run_id": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "conversation_id": "c4",
+        "agent": "billing",
+        "value": null,
+        "passed": null,
+        "error": "Metric timed out",
+        "status": "error",
+        "snapshot_at": "2026-11-13T12:00:00+00:00",
+        "scored_at": "2026-11-14T09:00:30+00:00"
+      },
+      {
+        "run_status": "completed",
+        "run_started_at": "2026-11-14T09:00:00+00:00",
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "mentions-refund",
+        "metric": "assistant_contains",
+        "metric_version": "1",
+        "scale_min": 0.0,
+        "scale_max": 1.0,
+        "run_id": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "conversation_id": "c4",
+        "agent": "billing",
+        "value": 0.0,
+        "passed": false,
+        "error": null,
+        "status": "scored",
+        "snapshot_at": "2026-11-13T12:00:00+00:00",
+        "scored_at": "2026-11-14T09:00:30+00:00"
+      }
+    ],
+    "truncated": false,
+    "complete": true,
+    "total_rows": 4,
+    "metrics": {
+      "runs": 1,
+      "selected": 3,
+      "skipped": 1,
+      "scored": 3,
+      "errors": 1
+    }
+  }
+}

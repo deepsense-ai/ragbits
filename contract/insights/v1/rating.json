@@ -1,0 +1,40 @@
+{
+  "contract": "ragbits.insights.v1",
+  "notes": [
+    "Owner-only: a share recipient, another user or another tenant gets the same 404 as a missing conversation.",
+    "rating is an integer 0-5; 0 is a rating. JSON booleans, floats (even 3.0), strings, null and out-of-range values are 422.",
+    "Clearing is DELETE, idempotent; there is no 'rating: null' write.",
+    "When the application has not enabled conversation ratings every call is 404 with detail 'Conversation ratings are not enabled', whatever the widget shows."
+  ],
+  "config": {
+    "path": "features.feedback.conversation_rating",
+    "disabled": {"enabled": false},
+    "enabled": {"enabled": true, "min": 0, "max": 5}
+  },
+  "replay": {
+    "notes": ["augment_conversation adds conversation_rating beside the message feedback map; null means unrated; a non-owner always sees null."],
+    "owner_rated": {"conversation_rating": {"rating": 0, "rated_at": "2026-11-12T10:01:00+00:00"}},
+    "owner_unrated": {"conversation_rating": null},
+    "share_recipient": {"conversation_rating": null}
+  },
+  "examples": [
+    {"name": "rate zero", "request": {"method": "PUT", "path": "/api/feedback/conversations/c1/rating", "body": {"rating": 0}},
+     "response": {"status": 200, "body": {"conversation_id": "c1", "rating": 0, "rated_at": "2026-11-12T10:01:00+00:00"}}},
+    {"name": "rate three", "request": {"method": "PUT", "path": "/api/feedback/conversations/c1/rating", "body": {"rating": 3}},
+     "response": {"status": 200, "body": {"conversation_id": "c1", "rating": 3, "rated_at": "2026-11-12T10:02:00+00:00"}}},
+    {"name": "rate five", "request": {"method": "PUT", "path": "/api/feedback/conversations/c1/rating", "body": {"rating": 5}},
+     "response": {"status": 200, "body": {"conversation_id": "c1", "rating": 5, "rated_at": "2026-11-12T10:03:00+00:00"}}},
+    {"name": "clear", "request": {"method": "DELETE", "path": "/api/feedback/conversations/c1/rating", "body": null},
+     "response": {"status": 200, "body": {"conversation_id": "c1", "rating": null, "rated_at": null}}},
+    {"name": "clear again is idempotent", "request": {"method": "DELETE", "path": "/api/feedback/conversations/c1/rating", "body": null},
+     "response": {"status": 200, "body": {"conversation_id": "c1", "rating": null, "rated_at": null}}},
+    {"name": "share recipient", "request": {"method": "PUT", "path": "/api/feedback/conversations/c1/rating", "body": {"rating": 4}, "as": "share recipient"},
+     "response": {"status": 404, "body": {"detail": "Conversation not found"}}},
+    {"name": "disabled", "request": {"method": "PUT", "path": "/api/feedback/conversations/c1/rating", "body": {"rating": 4}, "as": "owner, ratings off"},
+     "response": {"status": 404, "body": {"detail": "Conversation ratings are not enabled"}}}
+  ],
+  "invalid_bodies": [
+    {"rating": -1}, {"rating": 6}, {"rating": 3.0}, {"rating": 2.5}, {"rating": true}, {"rating": "3"},
+    {"rating": null}, {}, {"rating": 3, "user_id": "someone-else"}
+  ]
+}

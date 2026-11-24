@@ -15,5 +15,23 @@
       "detail": "UserError: Set the OPENAI_API_KEY environment variable",
       "last_ok": null
     }
-  ]
+  ],
+  "disabled": ["topic"],
+  "effective": [
+    {"name": "language", "source": "declared", "version": "3", "phase": "before", "labels": ["en", "pl", "other"]},
+    {"name": "mood", "source": "configured", "version": "2", "phase": "after", "labels": ["happy", "upset", "neutral"]},
+    {"name": "sentiment", "source": "configured", "version": "1", "phase": "after", "labels": ["positive", "negative"]}
+  ],
+  "insights": {
+    "contract": "ragbits.insights.v1",
+    "state": "ready",
+    "summary": "3 dimensions active, 1 configured dimension switched off, 1 failing",
+    "checks": [
+      {"id": "dimension.language", "label": "language (declared, v3)", "ok": true},
+      {"id": "dimension.mood", "label": "mood (configured, v2)", "ok": true},
+      {"id": "dimension.sentiment", "label": "sentiment (configured, v1)", "ok": false,
+       "detail": "UserError: Set the OPENAI_API_KEY environment variable"}
+    ],
+    "next_action": {"label": "Review failing dimensions", "route": "annotations", "permission": "admin:annotations:manage"}
+  }
 }

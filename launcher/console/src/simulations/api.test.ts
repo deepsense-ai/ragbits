@@ -96,16 +96,38 @@ describe('readCatalogue', () => {
     expect(
       readCatalogue({
         contract: 'ragbits.simulations.v1',
-        targets: [null, { id: '' }, { id: 'a' }, { id: 'b', title: 'B', description: 'desc' }],
+        targets: [
+          null,
+          { id: '' },
+          { id: 'a' },
+          { id: 'b', title: 'B', description: 'desc' },
+          { id: 'c', title: 'C', available: false, detail: 'C_URL is not set' },
+          { id: 'd', title: 'D', available: true, detail: 'ignored when available' },
+        ],
         limits: { max_turns: 99, max_concurrent: 'two' },
       }),
     ).toEqual({
       contract: 'ragbits.simulations.v1',
       targets: [
-        { id: 'a', title: 'a', description: '' },
-        { id: 'b', title: 'B', description: 'desc' },
+        { id: 'a', title: 'a', description: '', available: true, detail: null },
+        { id: 'b', title: 'B', description: 'desc', available: true, detail: null },
+        { id: 'c', title: 'C', description: '', available: false, detail: 'C_URL is not set' },
+        { id: 'd', title: 'D', description: '', available: true, detail: null },
       ],
       limits: { max_turns: 30, max_concurrent: 1 },
+      insights: null,
     })
+  })
+
+  it('reads the insights readiness block when the project reports one', () => {
+    const insights = {
+      contract: 'ragbits.insights.v1',
+      state: 'unconfigured',
+      summary: '1 target registered, none can run',
+      checks: [{ id: 'target.c', label: 'C', ok: false, detail: 'C_URL is not set' }],
+      next_action: { label: 'See why no target can run', route: 'simulations', permission: 'admin:simulations:read' },
+    }
+    expect(readCatalogue({ contract: 'ragbits.simulations.v1', targets: [], limits: {}, insights }).insights).toEqual(insights)
+    expect(readCatalogue({ contract: 'ragbits.simulations.v1', targets: [], limits: {}, insights: { state: 'x' } }).insights).toBeNull()
   })
 })

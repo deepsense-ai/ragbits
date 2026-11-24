@@ -32,3 +32,10 @@ implementation that meets a version this build does not support fails at boot na
 - [`agent-image/v1.md`](agent-image/v1.md) — historical: version 1, one process per instance
   owning its own embedded database. Still the table `ragbits-conform` judges a version 1 image by,
   and the reference for the annotation and launcher-token fixtures version 2 leaves unchanged.
+
+## Insights
+
+- [`insights/v1.md`](insights/v1.md) — **current, version 1.** The quality datasets, conversation
+  ratings, module readiness and drill-in links the console's Insights area and its extensions build
+  against ([ADR 0287](../docs/adr/0287-insights-quality-datasets-ratings-and-readiness-share-one-contract.md)).
+  Fixtures in [`v1/`](insights/v1).

@@ -1,0 +1,4 @@
+[[server.console_auth.providers]]
+name = "developer"
+kind = "developer"
+display_name = "Developer"

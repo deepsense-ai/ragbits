@@ -1,4 +1,5 @@
-"""redb store for message ratings. This extension owns the ``feedback/message_feedback`` table;
+"""redb store for message ratings and conversation ratings. This extension owns the
+``feedback/message_feedback`` and ``feedback/conversation_ratings`` tables;
 core never touches it — conversation erasure reaches it only through the extension's ``on_erase``
 seam (see ``__init__.extension``), which scrubs the rating rather than deleting it (ADR 0064).
 
@@ -28,7 +29,17 @@ FEEDBACK_MODULE = ModuleHandle(EXTENSION_ID)
 # PRIMARY KEY, so per-conversation loads and erasure are one prefix scan/delete.
 FEEDBACK = FEEDBACK_MODULE.table("message_feedback", key=("tenant_id", "conversation_id", "message_id"))
 
-SCHEMA = Schema(version=1, tables=[FEEDBACK])
+# -> {user_id, rating, rated_at, first_rated_at}
+# A conversation rating (ADR 0287): the owner's one current 0-5 rating of a whole conversation.
+# Its own table, never a message_feedback row — the thumbs keep their shape and their sinks.
+CONVERSATION_RATINGS = FEEDBACK_MODULE.table("conversation_ratings", key=("tenant_id", "conversation_id"))
+
+
+def _upgrade(view: WriteView, from_version: int) -> None:  # noqa: ARG001 - a new, empty table
+    """v1 -> v2 adds ``conversation_ratings`` and writes nothing: no conversation gains a rating."""
+
+
+SCHEMA = Schema(version=2, tables=[FEEDBACK, CONVERSATION_RATINGS], upgrade=_upgrade)
 
 
 def _conversation_owned(
@@ -60,7 +71,18 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
         row.update(user_id=None, comment=None, updated_at=now_utc())
         view.put(FEEDBACK, key, row)
         scrubbed.append({"table": FEEDBACK.name, "key": list(key), "value": row})
-    return Erased(counts={FEEDBACK.name: len(scrubbed)}, survivors=scrubbed)
+    counts = {FEEDBACK.name: len(scrubbed)}
+    # The conversation rating follows the same rule: a 0-5 number says nothing about what was said,
+    # so it is kept, unattributed, and counted as retained (it no longer links to anything).
+    rating_key = (tenant_id, conversation_id)
+    rating = view.get(CONVERSATION_RATINGS, rating_key)
+    counts[CONVERSATION_RATINGS.name] = 0
+    if rating is not None:
+        rating["user_id"] = None
+        view.put(CONVERSATION_RATINGS, rating_key, rating)
+        scrubbed.append({"table": CONVERSATION_RATINGS.name, "key": list(rating_key), "value": rating})
+        counts[CONVERSATION_RATINGS.name] = 1
+    return Erased(counts=counts, survivors=scrubbed)
 
 
 def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
@@ -70,7 +92,10 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     the *tenant's* operator keeps stable thumbs rates (ADR 0064); a tenant erase removes that
     operator's tenant, gravestones and all, so there is no aggregate left for a scrubbed row to
     count towards and nothing for it to point at. The table is led by tenant — one prefix sweep."""
-    return {FEEDBACK.name: view.delete_prefix(FEEDBACK, tenant_id)}
+    return {
+        FEEDBACK.name: view.delete_prefix(FEEDBACK, tenant_id),
+        CONVERSATION_RATINGS.name: view.delete_prefix(CONVERSATION_RATINGS, tenant_id),
+    }
 
 
 class FeedbackStore:
@@ -267,3 +292,97 @@ class FeedbackStore:
 
     async def aload_feedback(self, tenant_id: str, conversation_id: str) -> list[dict]:
         return await self.db.aread(lambda view: self._load_in(view, tenant_id, conversation_id))
+
+
+def _rating_answer(conversation_id: str, row: dict | None) -> dict:
+    """The wire shape of one conversation's rating: ``rating``/``rated_at`` both null when unrated."""
+    if row is None:
+        return {"conversation_id": conversation_id, "rating": None, "rated_at": None}
+    return {"conversation_id": conversation_id, "rating": row["rating"], "rated_at": _iso(row["rated_at"])}
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+class ConversationRatingStore:
+    """The owner's one current 0-5 rating of a whole conversation (ADR 0287), one row per
+    ``(tenant_id, conversation_id)`` in ``feedback/conversation_ratings``.
+
+    Every write checks the live-and-owned predicate inside its own transaction (the same one the
+    message thumbs use), so a share recipient, another user or another tenant is told exactly what a
+    missing conversation tells them. ``None`` from a write means "no such conversation of yours".
+    Value validation (an integer 0-5) is the route's; this store keeps whatever integer it is given.
+    """
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    @staticmethod
+    def _set_in(
+        txn: WriteView,
+        tenant_id: str,
+        conversation_id: str,
+        *,
+        user_id: str | None,
+        rating: int,
+        allow_null_owner: bool,
+    ) -> dict | None:
+        if not _conversation_owned(txn, tenant_id, conversation_id, user_id, allow_null_owner=allow_null_owner):
+            return None
+        key = (tenant_id, conversation_id)
+        now = now_utc()
+        row = txn.get(CONVERSATION_RATINGS, key)
+        row = {
+            "user_id": user_id,
+            "rating": rating,
+            "rated_at": now,
+            "first_rated_at": now if row is None else row.get("first_rated_at", now),
+        }
+        txn.put(CONVERSATION_RATINGS, key, row)
+        return _rating_answer(conversation_id, row)
+
+    @staticmethod
+    def _clear_in(
+        txn: WriteView, tenant_id: str, conversation_id: str, *, user_id: str | None, allow_null_owner: bool
+    ) -> dict | None:
+        if not _conversation_owned(txn, tenant_id, conversation_id, user_id, allow_null_owner=allow_null_owner):
+            return None
+        txn.delete(CONVERSATION_RATINGS, (tenant_id, conversation_id))
+        return _rating_answer(conversation_id, None)
+
+    @staticmethod
+    def _get_in(view: ReadView, tenant_id: str, conversation_id: str) -> dict | None:
+        row = view.get(CONVERSATION_RATINGS, (tenant_id, conversation_id))
+        if row is None:
+            return None
+        return {"rating": row["rating"], "rated_at": _iso(row["rated_at"])}
+
+    async def aset(
+        self, tenant_id: str, conversation_id: str, *, user_id: str | None, rating: int, allow_null_owner: bool = False
+    ) -> dict | None:
+        """Create or replace the rating; ``first_rated_at`` keeps the first time it was given."""
+        return await self.db.awrite(
+            lambda txn: self._set_in(
+                txn, tenant_id, conversation_id, user_id=user_id, rating=rating, allow_null_owner=allow_null_owner
+            ),
+            CONVERSATION_RATINGS.module_id,
+            replicate=Context(tenant_id, conversation_id),
+        )
+
+    async def aclear(
+        self, tenant_id: str, conversation_id: str, *, user_id: str | None, allow_null_owner: bool = False
+    ) -> dict | None:
+        """Remove the rating. Idempotent for the owner; ``None`` for anyone else."""
+        return await self.db.awrite(
+            lambda txn: self._clear_in(
+                txn, tenant_id, conversation_id, user_id=user_id, allow_null_owner=allow_null_owner
+            ),
+            CONVERSATION_RATINGS.module_id,
+            replicate=Context(tenant_id, conversation_id),
+        )
+
+    async def aget(self, tenant_id: str, conversation_id: str) -> dict | None:
+        """``{"rating", "rated_at"}`` or ``None`` when unrated. Not owner-scoped: the replay hook
+        that calls it gates on the payload's ``owned`` flag."""
+        return await self.db.aread(lambda view: self._get_in(view, tenant_id, conversation_id))

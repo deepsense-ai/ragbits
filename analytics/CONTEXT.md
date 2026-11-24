@@ -129,6 +129,25 @@ the native facts, the configured datasets, or the historical/channel **compatibi
 kept for saved `business_*` panels.
 _Avoid_: plugin, provider (the dataset's word), backend
 
+**Quality dataset**:
+One of the four provided datasets the Insights area presents — `evaluations.scores`,
+`evaluations.batch_scores`, `feedback.conversation_ratings`, `simulations.runs` — whose columns and
+population metrics are frozen by `ragbits.insights.v1` (ADR 0287). A missing measurement is null, an
+error is an error row, never a zero.
+_Avoid_: quality table, KPI dataset, score table
+
+**Insights layout**:
+The dashboard an application ships for its Insights area — `analytics(insights=InsightsLayout(...))`,
+naming default panels in order (`"evaluations.scores/pass-rate"`). It is the *shipped* fallback
+under an operator's personal and project layouts, never a replacement for them (ADR 0287).
+_Avoid_: preset (bare), default dashboard, template
+
+**Readiness**:
+What a module reports about itself to the console — `ready`, `no_data` or `unconfigured`, with
+checks and a next action — beside the describe answer it already serves. `disabled`,
+`unauthorized` and `unavailable` are the shell's judgements, never a module's (ADR 0287).
+_Avoid_: health, setup state, status (bare)
+
 **Dormant panel**:
 A saved panel whose table did not load this time: not drawn, and stored back with the layout.
 _Avoid_: broken panel, orphan panel
@@ -174,6 +193,18 @@ An evaluation definition saved `online`: also applied to live conversations afte
 turns, off the turn's path, keeping the latest score per conversation and definition and showing
 them as the `evaluations.scores` dataset (ADR 0271).
 _Avoid_: live run, continuous run, monitor
+
+**Conversation rating**:
+A conversation owner's optional whole-conversation score, an integer 0–5 where 0 is a rating and
+no row is *unrated*; opt-in per application, separate from a message's thumbs, scrubbed rather than
+deleted when its conversation is erased (ADR 0064, ADR 0287).
+_Avoid_: stars (the widget), CSAT, conversation feedback (the thumbs)
+
+**LLM judge**:
+An evaluation metric built by `llm_judge(...)` that asks a server-configured model to score a
+conversation against a rubric on a numeric scale; its model, credential, rubric, scale and version
+are the application's, and a failed or invalid answer is an error, never a score (ADR 0287).
+_Avoid_: grader, evaluator (bare), judge prompt (the rubric)
 
 **Metric provider**:
 A distribution that contributes evaluation metrics — an LLM judge written once — under

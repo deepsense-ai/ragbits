@@ -51,6 +51,7 @@ from .dataset_router import dataset_router
 from .datasets import Dataset, LayoutImport
 from .pulse import pulse_payload
 from .query import QueryRequest, generate_query
+from .readiness import InsightsLayout
 from .scan import ScanResult, scan
 
 logger = logging.getLogger("serve")
@@ -167,6 +168,7 @@ def build_router(
     datasets: Sequence[Dataset] = (),
     layout_import: LayoutImport | None = None,
     owners: dict[str, str] | None = None,
+    layout: InsightsLayout | None = None,
 ) -> APIRouter:
     """The analytics routes this configuration enables — and only those.
 
@@ -175,7 +177,7 @@ def build_router(
     exists whenever either does.
     """
     router = APIRouter()
-    router.include_router(dataset_router(datasets, layout_import, owners=owners))
+    router.include_router(dataset_router(datasets, layout_import, owners=owners, native=native, layout=layout))
 
     @router.post("/api/analytics/query", dependencies=[Depends(launcher_only("analytics-query"))])
     async def api_analytics_query(body: QueryRequest) -> dict:

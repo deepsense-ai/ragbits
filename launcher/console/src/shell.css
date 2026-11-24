@@ -123,11 +123,64 @@ code{font-family:var(--font-mono)}
 .instancePicker{display:grid;gap:6px;margin:20px 0 4px}.instancePicker span{font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-faint)}.instancePicker small{color:var(--ink-faint);font-size:12px;line-height:1.5}
 .recentLink{color:var(--accent);text-decoration:none;font-weight:600}.recentLink:hover{text-decoration:underline}
 .visuallyHidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* --- The workspace: everything right of the sidebar, one grid cell. On Analytics it is a full-height
+   column so the Insights bar sits above the dashboard and the dashboard, not the page, scrolls. */
+.workspace{min-width:0;display:flex;flex-direction:column}
+.workspace.fill{height:100vh}
+.workspace.fill>.analyticsHost{flex:1;min-height:0;display:flex;flex-direction:column}
+.workspace.fill>.analyticsHost>main.analyticsPage{height:auto;flex:1;min-height:0}
+/* --- The Insights bar (insights/InsightsBar.tsx): tabs, setup status, a page's status, drill-in. */
+.insightsBar{display:grid;gap:10px;padding:18px clamp(24px,4vw,44px) 0;max-width:1500px;width:100%;flex:none}
+.insightsTabs ul{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0;list-style:none}
+.insightsTabs a{display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--body);font-size:13px;font-weight:500;text-decoration:none}
+.insightsTabs a:hover{border-color:var(--accent-line);color:var(--accent-hover)}
+.insightsTabs a[aria-current=page]{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.insightsTabs a:focus-visible,.insightsSetup summary:focus-visible,.featureCard a:focus-visible,.pageStatus a:focus-visible,.drillContext a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.stateDot{width:8px;height:8px;border-radius:50%;background:var(--line-strong);flex:none}
+.stateDot.ready,.stateDot.enabled{background:var(--ok)}
+.stateDot.no_data,.stateDot.unconfigured{background:var(--warn)}
+.stateDot.unavailable{background:var(--bad)}
+.featureState{display:inline-flex;align-items:center;border-radius:999px;padding:3px 9px;font-size:11.5px;font-weight:600;white-space:nowrap;background:var(--line-soft);color:var(--ink-dim);flex:none}
+.featureState.ready{background:var(--ok-bg);color:var(--ok)}
+.featureState.enabled{background:var(--accent-soft);color:var(--accent)}
+.featureState.no_data,.featureState.unconfigured{background:var(--warn-bg);color:var(--warn)}
+.featureState.unavailable{background:var(--bad-bg);color:var(--bad)}
+.featureState.disabled,.featureState.unauthorized,.featureState.checking{background:var(--line-soft);color:var(--ink-dim)}
+.insightsSetup{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px}
+.insightsSetup>summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;cursor:pointer;min-height:28px}
+.insightsSetupTitle{font-weight:600;font-size:14px;color:var(--ink)}
+.insightsTally{font-size:12.5px;color:var(--ink-dim)}
+.insightsSetupBody{max-height:44vh;overflow:auto;padding-top:10px}
+.insightsSetupHead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.insightsSetupHead p{margin:0;font-size:12.5px;color:var(--ink-dim)}
+.featureGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.featureCard{display:grid;gap:8px;align-content:start;padding:12px 14px;border:1px solid var(--line-soft);border-radius:10px;background:var(--wash);min-width:0}
+.featureCard.disabled,.featureCard.unauthorized{background:var(--surface);border-style:dashed}
+.featureCard>header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.featureCard h3{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
+.featureCard h3 a{color:inherit;text-decoration:none}.featureCard h3 a:hover{color:var(--accent);text-decoration:underline}
+.featureSummary{margin:0;font-size:13px;color:var(--ink);font-weight:500}
+.featureGuidance{margin:0;font-size:12.5px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere}
+.featureChecks summary{cursor:pointer;font-size:12px;color:var(--ink-dim)}
+.featureChecks ul{margin:6px 0 0;padding-left:18px;font-size:12px;display:grid;gap:3px}
+.featureChecks li.ok{color:var(--ok)}.featureChecks li.bad{color:var(--bad)}.featureChecks small{color:var(--ink-dim)}
+.featureCard>footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.featureAction{min-height:30px;font-size:12.5px}
+.featureSignals{display:flex;flex-wrap:wrap;gap:4px 10px;margin:0;padding:0;list-style:none;font-size:12.5px}
+.featureSignals a,.drillContext a{color:var(--accent);text-decoration:none;font-weight:500}
+.featureSignals a:hover,.drillContext a:hover{text-decoration:underline}
+.featureSignals a::after{content:' →'}
+.pageStatus{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:8px 12px;border:1px solid var(--line-soft);border-radius:10px;background:var(--surface)}
+.pageStatus p{margin:0;flex:1 1 280px;font-size:12.5px;line-height:1.5;color:var(--ink-dim)}
+.pageStatus p b{color:var(--ink);font-weight:600}
+.drillContext{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:12.5px;color:var(--ink-dim)}
+.drillContext code{font-size:12px;color:var(--ink)}
+.featureNotice p{max-width:560px;margin:8px auto;line-height:1.5}
 @media(max-width:1100px){.homeGrid{grid-template-columns:1fr}}
 @media(max-width:900px){.detailRows{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:760px){
   .shell{display:block}aside{height:auto;position:static;padding:14px 16px;gap:12px;flex-direction:row;flex-wrap:wrap;align-items:center;border-right:0;border-bottom:1px solid var(--line)}
   .projectCard,.identity,nav p{display:none}nav{flex-direction:row;flex-wrap:wrap;gap:2px}nav a{padding:8px}nav a span{display:none}
-  main{padding:24px 16px}h1{font-size:26px}header{flex-direction:column;align-items:stretch}.headActions{justify-content:flex-start}
+  main{padding:24px 16px}h1{font-size:26px}.insightsBar{padding:14px 16px 0}.workspace.fill{height:auto}.insightsSetupBody{max-height:none}header{flex-direction:column;align-items:stretch}.headActions{justify-content:flex-start}
   .metrics{grid-template-columns:1fr 1fr}.user{grid-template-columns:1fr 1fr}.user>div{grid-column:1/-1}.facts>div{grid-template-columns:1fr}
 }

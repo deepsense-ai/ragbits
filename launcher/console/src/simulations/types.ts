@@ -5,12 +5,18 @@
  * transcript. Nothing here is a model judge: a task passes when the assistant's reply contains its
  * expected text, compared case-insensitively, and the check runs on the project, not in the browser.
  */
+import { analyticsHref, type ModuleReadiness } from '../insights/contract'
+
 export const SIMULATIONS_CONTRACT = 'ragbits.simulations.v1'
 
 export interface SimulationTarget {
   id: string
   title: string
   description: string
+  /** Whether the target's readiness probe lets it run now; a project older than this field is read as available. */
+  available: boolean
+  /** Why the target cannot run, as the project's probe reported it. */
+  detail: string | null
 }
 
 export interface SimulationLimits {
@@ -23,6 +29,8 @@ export interface SimulationCatalogue {
   contract: string
   targets: SimulationTarget[]
   limits: SimulationLimits
+  /** The `ragbits.insights.v1` readiness block, when the project reports one. */
+  insights: ModuleReadiness | null
 }
 
 export interface SimulationTask {
@@ -41,9 +49,27 @@ export interface RunRequest {
   target_id: string
   scenario: Scenario
   max_turns: number
+  /** The recorded run this one repeats; the project refuses a body that differs from it. */
+  rerun_of?: string
 }
 
 export type RunStatus = 'queued' | 'running' | 'passed' | 'failed' | 'cancelled' | 'error'
+
+/**
+ * How a run ended (`ragbits.insights.v1`): a run whose turn budget ran out is stored `failed` and
+ * reads as `turn_limit`, so it is never shown as an error; queued and running are `in_progress`.
+ */
+export type RunOutcome = 'in_progress' | 'passed' | 'turn_limit' | 'cancelled' | 'error'
+
+const OUTCOMES: Record<RunStatus, RunOutcome> = {
+  queued: 'in_progress',
+  running: 'in_progress',
+  passed: 'passed',
+  failed: 'turn_limit',
+  cancelled: 'cancelled',
+  error: 'error',
+}
+export const outcomeOf = (status: RunStatus): RunOutcome => OUTCOMES[status]
 
 export interface ToolCall {
   name: string
@@ -73,6 +99,12 @@ export interface Run {
   finished_at: string | null
   turns: Turn[]
   error: string | null
+  /** Derived from `status`, which is authoritative. */
+  outcome: RunOutcome
+  /** Digest of the scenario snapshot the run executed; null from a project older than this field. */
+  scenario_version: string | null
+  /** The recorded run this one repeats. */
+  rerun_of: string | null
 }
 
 const STATUSES: readonly RunStatus[] = ['queued', 'running', 'passed', 'failed', 'cancelled', 'error']
@@ -121,6 +153,7 @@ export function normalizeRun(wire: unknown): Run | null {
   if (!run || !isRunId(run.id)) return null
   const scenario = record(run.scenario) ?? {}
   const known = STATUSES.includes(run.status as RunStatus)
+  const status: RunStatus = known ? (run.status as RunStatus) : 'error'
   return {
     id: run.id,
     target_id: text(run.target_id),
@@ -132,7 +165,7 @@ export function normalizeRun(wire: unknown): Run | null {
         : [],
     },
     max_turns: index(run.max_turns) ?? 0,
-    status: known ? (run.status as RunStatus) : 'error',
+    status,
     created_at: text(run.created_at),
     finished_at: typeof run.finished_at === 'string' ? run.finished_at : null,
     turns: Array.isArray(run.turns) ? run.turns.map(normalizeTurn).filter((t): t is Turn => t !== null) : [],
@@ -142,6 +175,9 @@ export function normalizeRun(wire: unknown): Run | null {
         : known
           ? null
           : 'The project reported an unrecognised run status.',
+    outcome: outcomeOf(status),
+    scenario_version: typeof run.scenario_version === 'string' && run.scenario_version ? run.scenario_version : null,
+    rerun_of: isRunId(run.rerun_of) ? run.rerun_of : null,
   }
 }
 
@@ -187,7 +223,7 @@ export interface Draft {
 export const emptyTask = (): SimulationTask => ({ goal: '', expected: '' })
 
 export const emptyDraft = (catalogue?: SimulationCatalogue | null): Draft => ({
-  targetId: catalogue?.targets[0]?.id ?? '',
+  targetId: (catalogue?.targets.find((t) => t.available) ?? catalogue?.targets[0])?.id ?? '',
   name: '',
   persona: '',
   tasks: [emptyTask()],
@@ -202,7 +238,9 @@ export const emptyDraft = (catalogue?: SimulationCatalogue | null): Draft => ({
 export function draftProblems(draft: Draft, catalogue: SimulationCatalogue): string[] {
   const problems: string[] = []
   const maxTurns = Math.min(30, catalogue.limits.max_turns)
-  if (!catalogue.targets.some((t) => t.id === draft.targetId)) problems.push('Choose a test target.')
+  const target = catalogue.targets.find((t) => t.id === draft.targetId)
+  if (!target) problems.push('Choose a test target.')
+  else if (!target.available) problems.push(`${target.title} cannot run now${target.detail ? `: ${target.detail}` : '.'}`)
   if (!draft.name.trim()) problems.push('Name the scenario.')
   else if (draft.name.length > DRAFT_LIMITS.name) problems.push(`Scenario name is longer than ${DRAFT_LIMITS.name} characters.`)
   if (!draft.persona.trim()) problems.push('Describe the simulated user’s persona.')
@@ -235,6 +273,24 @@ export function runRequest(draft: Draft): RunRequest {
     max_turns: draft.maxTurns,
   }
 }
+
+/**
+ * The body that reruns `run` from its recorded scenario: the recorded target, scenario and turn
+ * budget exactly as the project returned them, linked by `rerun_of`.
+ */
+export const rerunRequest = (run: Run): RunRequest => ({
+  target_id: run.target_id,
+  scenario: { name: run.scenario.name, persona: run.scenario.persona, tasks: run.scenario.tasks.map((t) => ({ ...t })) },
+  max_turns: run.max_turns,
+  rerun_of: run.id,
+})
+
+/** The Analytics dataset every simulation run is published to (`ragbits.insights.v1`). */
+export const RUNS_DATASET = 'simulations.runs'
+
+/** Analytics opened on the simulation runs, optionally narrowed to one target. */
+export const runsInAnalytics = (targetId?: string): string =>
+  analyticsHref({ dataset: RUNS_DATASET, filters: targetId ? [['target_id', 'eq', targetId]] : [] })
 
 /** A finished run's scenario as a fresh draft, so an operator can adjust and run it again. */
 export const draftFromRun = (run: Run): Draft => ({

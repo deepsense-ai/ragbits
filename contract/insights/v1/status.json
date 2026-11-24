@@ -1,0 +1,17 @@
+{
+  "contract": "ragbits.insights.v1",
+  "notes": [
+    "The shell's derived view, one entry per Insights feature, in navigation order. Derivation order: disabled (extension not enabled) > unauthorized (operator lacks the read permission) > unavailable (the describe call failed or the project did not answer) > the module's own state; a module that answers without an insights block is enabled.",
+    "An unknown enabled-extension set (project stopped) never hides a feature: it is unavailable, not disabled."
+  ],
+  "states": ["ready", "no_data", "unconfigured", "enabled", "disabled", "unauthorized", "unavailable"],
+  "features": [
+    {"id": "analytics", "route": "analytics", "extensions": ["analytics"], "permission": "admin:analytics:read", "state": "ready", "summary": "4 quality datasets, 10 default panels", "next_action": null},
+    {"id": "evaluations", "route": "evaluations", "extensions": ["evaluations"], "permission": "admin:evaluations:read", "state": "unconfigured", "summary": "2 metrics available, no evaluation saved",
+     "next_action": {"label": "Create an evaluation", "route": "evaluations", "permission": "admin:evaluations:manage"}},
+    {"id": "annotations", "route": "annotations", "extensions": ["annotations"], "permission": "admin:annotations:read", "state": "unauthorized", "summary": null, "next_action": null},
+    {"id": "feedback", "route": "reports", "extensions": ["feedback"], "permission": "admin:reports:read", "state": "enabled", "summary": "Message thumbs on; conversation stars off", "next_action": null},
+    {"id": "simulations", "route": "simulations", "extensions": ["simulations"], "permission": "admin:simulations:read", "state": "unavailable", "summary": null, "next_action": null},
+    {"id": "experiments", "route": "experiments", "extensions": ["experiments"], "permission": "admin:experiments:read", "state": "disabled", "summary": null, "next_action": null}
+  ]
+}

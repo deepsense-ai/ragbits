@@ -191,8 +191,10 @@ def test_discovery_is_authenticated_and_the_public_config_names_no_schema(db, mo
 
 
 def test_a_feature_without_datasets_exposes_no_dataset_operation(db, monkeypatch) -> None:
-    with _client(db, monkeypatch, analytics()) as client:
-        assert client.get("/api/analytics/datasets").status_code == 404
+    """Discovery still answers — it carries the Insights readiness — but lists nothing to read."""
+    with _client(db, monkeypatch, analytics(providers=False)) as client:
+        discovered = client.get("/api/analytics/datasets").json()
+        assert discovered["datasets"] == [] and discovered["insights"]["state"] == "ready"
         assert client.post("/api/analytics/datasets/shop.orders/query", json={}).status_code == 404
         assert "datasets" not in client.get("/api/config").json()["features"]["analytics"]
 

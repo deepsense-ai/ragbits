@@ -1,0 +1,344 @@
+{
+  "contract": "ragbits.insights.v1",
+  "dataset": "evaluations.scores",
+  "version": 1,
+  "owner": "evaluations",
+  "grain": "latest online score of one (conversation, evaluation definition, check)",
+  "columns": [
+    {
+      "name": "definition_id",
+      "type": "string",
+      "title": "Evaluation id",
+      "role": "identifier",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "definition",
+      "type": "string",
+      "title": "Evaluation",
+      "role": "category",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "metric_id",
+      "type": "string",
+      "title": "Check",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "metric",
+      "type": "string",
+      "title": "Metric",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "value",
+      "type": "float",
+      "title": "Score",
+      "role": "value",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "passed",
+      "type": "boolean",
+      "title": "Passed",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "error",
+      "type": "string",
+      "title": "Error",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "agent",
+      "type": "string",
+      "title": "Agent",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "user_id",
+      "type": "string",
+      "title": "User",
+      "role": "identifier",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "tenant_id",
+      "type": "string",
+      "title": "Tenant",
+      "role": "conversation_tenant",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "conversation_id",
+      "type": "string",
+      "title": "Conversation",
+      "role": "conversation_id",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "scored_at",
+      "type": "datetime",
+      "title": "Scored at",
+      "role": "time",
+      "description": "",
+      "filters": [
+        "gte",
+        "lt"
+      ]
+    },
+    {
+      "name": "metric_version",
+      "type": "string",
+      "title": "Metric version",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "scale_min",
+      "type": "float",
+      "title": "Scale minimum",
+      "role": null,
+      "description": "Lowest value the metric can return, when known.",
+      "filters": []
+    },
+    {
+      "name": "scale_max",
+      "type": "float",
+      "title": "Scale maximum",
+      "role": null,
+      "description": "Highest value the metric can return, when known.",
+      "filters": []
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "title": "Status",
+      "role": "category",
+      "description": "scored: a finite value; error: no value, see error. Never a zero.",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "snapshot_at",
+      "type": "datetime",
+      "title": "Conversation snapshot",
+      "role": null,
+      "description": "The conversation's updated_at as measured.",
+      "filters": []
+    },
+    {
+      "name": "definition_revision",
+      "type": "datetime",
+      "title": "Definition revision",
+      "role": null,
+      "description": "The evaluation definition's updated_at as measured.",
+      "filters": []
+    },
+    {
+      "name": "stale",
+      "type": "boolean",
+      "title": "Stale",
+      "role": null,
+      "description": "The conversation changed after this score's snapshot; a newer score is pending or dropped.",
+      "filters": []
+    }
+  ],
+  "metrics": [
+    {
+      "id": "scored",
+      "title": "Scored checks",
+      "format": "number",
+      "description": "Rows with status scored."
+    },
+    {
+      "id": "errors",
+      "title": "Errored checks",
+      "format": "number",
+      "description": "Rows with status error."
+    },
+    {
+      "id": "stale",
+      "title": "Stale scores",
+      "format": "number",
+      "description": "Rows whose conversation changed after scoring."
+    },
+    {
+      "id": "conversations",
+      "title": "Scored conversations",
+      "format": "number",
+      "description": "Distinct conversations with any row."
+    },
+    {
+      "id": "queue_dropped",
+      "title": "Dropped offers",
+      "format": "number",
+      "description": "Conversations not queued for online scoring since this process started; null when unknown."
+    }
+  ],
+  "panels": [
+    "mean-score-per-agent",
+    "score-trend",
+    "pass-rate",
+    "score-errors"
+  ],
+  "notes": [
+    "c2's judge errored: value is null and status is error, never 0.",
+    "c3 is stale: the conversation changed after its snapshot; the next online score replaces it only if its snapshot is newer.",
+    "Never average value across metric_version or across metrics with different scales."
+  ],
+  "result": {
+    "rows": [
+      {
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "agent": "support",
+        "user_id": "u-ada",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "grounded",
+        "metric": "llm_judge.groundedness",
+        "metric_version": "groundedness@2",
+        "scale_min": 1.0,
+        "scale_max": 5.0,
+        "conversation_id": "c1",
+        "value": 4.0,
+        "passed": true,
+        "error": null,
+        "status": "scored",
+        "snapshot_at": "2026-11-12T10:00:00+00:00",
+        "scored_at": "2026-11-12T10:00:05+00:00",
+        "stale": false
+      },
+      {
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "agent": "support",
+        "user_id": "u-ada",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "mentions-refund",
+        "metric": "assistant_contains",
+        "metric_version": "1",
+        "scale_min": 0.0,
+        "scale_max": 1.0,
+        "conversation_id": "c1",
+        "value": 1.0,
+        "passed": true,
+        "error": null,
+        "status": "scored",
+        "snapshot_at": "2026-11-12T10:00:00+00:00",
+        "scored_at": "2026-11-12T10:00:05+00:00",
+        "stale": false
+      },
+      {
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "agent": "support",
+        "user_id": "u-ada",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "grounded",
+        "metric": "llm_judge.groundedness",
+        "metric_version": "groundedness@2",
+        "scale_min": 1.0,
+        "scale_max": 5.0,
+        "conversation_id": "c2",
+        "value": null,
+        "passed": null,
+        "error": "Judge returned invalid output",
+        "status": "error",
+        "snapshot_at": "2026-11-12T11:00:00+00:00",
+        "scored_at": "2026-11-12T11:00:09+00:00",
+        "stale": false
+      },
+      {
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "agent": "support",
+        "user_id": "u-ada",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "mentions-refund",
+        "metric": "assistant_contains",
+        "metric_version": "1",
+        "scale_min": 0.0,
+        "scale_max": 1.0,
+        "conversation_id": "c2",
+        "value": 0.0,
+        "passed": false,
+        "error": null,
+        "status": "scored",
+        "snapshot_at": "2026-11-12T11:00:00+00:00",
+        "scored_at": "2026-11-12T11:00:09+00:00",
+        "stale": false
+      },
+      {
+        "definition_id": "dddddddddddddddddddddddddddddddd",
+        "definition": "Support quality",
+        "agent": "billing",
+        "user_id": "u-bob",
+        "tenant_id": "acme",
+        "definition_revision": "2026-11-10T09:00:00+00:00",
+        "metric_id": "grounded",
+        "metric": "llm_judge.groundedness",
+        "metric_version": "groundedness@2",
+        "scale_min": 1.0,
+        "scale_max": 5.0,
+        "conversation_id": "c3",
+        "value": 2.0,
+        "passed": false,
+        "error": null,
+        "status": "scored",
+        "snapshot_at": "2026-11-13T08:00:00+00:00",
+        "scored_at": "2026-11-13T08:00:04+00:00",
+        "stale": true
+      }
+    ],
+    "truncated": false,
+    "complete": true,
+    "total_rows": 5,
+    "metrics": {
+      "scored": 4,
+      "errors": 1,
+      "stale": 1,
+      "conversations": 3,
+      "queue_dropped": 0
+    }
+  }
+}

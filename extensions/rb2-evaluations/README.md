@@ -20,20 +20,67 @@ A conversation changing after selection or during its measurement is skipped ins
 
 The built-in metrics are `message_count`, `tool_call_count`, and `assistant_contains` (case-insensitive,
 0 or 1). Each metric check has optional inclusive minimum and maximum values. A score with no
-bounds is a measurement, not a pass/fail check. Register application metrics, including an
-application-owned LLM judge, with an async callable returning a finite number:
+bounds is a measurement, not a pass/fail check. Register application metrics with an async callable
+returning a finite number; `scale_min`/`scale_max` declare its range (a value outside it is an error)
+and `version` names what a score means:
 
 ```python
 from rb2.evaluations import Metric, evaluations
 
 
-async def helpfulness(conversation):
-    # This is your application's judge, configured with its own model and credentials.
-    return await judge.score(conversation.messages)
+async def politeness(conversation):
+    return sum("please" in m.text.lower() for m in conversation.messages)
 
 
-app.use(evaluations(Metric("helpfulness", "Helpfulness", helpfulness, version="1")))
+app.use(evaluations(Metric("politeness", "Politeness", politeness, version="1", scale_min=0)))
 ```
+
+### LLM judges
+
+`llm_judge(...)` builds a reusable LLM-as-judge metric, registered as `llm_judge.<name>`. The model,
+its credential, the rubric, the scale and the version are server-side application configuration;
+an operator only picks the judge in the console, which shows its rubric, model, limits and whether
+it is ready, never the credential.
+
+```python
+from typing import Annotated
+
+import rb2
+from rb2.evaluations import evaluations, llm_judge
+
+
+class Config(rb2.AppConfig):
+    judge_api_key: Annotated[str | None, rb2.Env("JUDGE_API_KEY"), rb2.Secret()] = None
+
+
+config = Config()  # however the application holds its config
+
+
+groundedness = llm_judge(
+    "groundedness",
+    "Groundedness judge",
+    rubric="5: every claim is supported by the conversation ... 1: the answer is invented.",
+    model="openai:gpt-4.1-mini",
+    api_key=lambda: config.judge_api_key,  # read at call time; omit to use OPENAI_API_KEY
+    scale=(1, 5),
+    version="groundedness@2",  # bump when rubric, model or scale change
+)
+app.use(evaluations(groundedness))
+```
+
+The model client is `pydantic-ai` (`pip install "rb2-evaluations[llm]"`); `client=` replaces it
+with any async callable answering a number or `{"score": n}` (a fake in tests, an internal gateway).
+
+- The transcript is untrusted judge input, sent as JSON data after fixed instructions; one larger
+  than `max_input_chars` (60,000) is an error, not truncated.
+- The judge must answer one structured number inside its scale. Invalid output, a timeout
+  (`timeout`, 20 s per attempt), a provider failure (retried `retries` times, default 1) or a missing
+  credential store an error with no value — never a zero — and no judge text is ever stored.
+- At most `concurrency` (4) calls of one judge run at once, and its whole time budget must fit the
+  service's `metric_timeout`. No database transaction is held while a judge runs.
+
+Metric versions and scales travel with every score, so Analytics never pools different scales or
+versions into one average.
 
 A metric written once — a judge shared by several projects — can ship as a **metric provider**:
 a distribution that declares a zero-argument callable answering a `Metric` or a list of them.
@@ -57,11 +104,22 @@ conversation and definition. `max_conversations` is a queued run's cap and does 
 `online`. Each judge call costs what it costs: use `sample_percent` to watch a share of traffic.
 
 Online scores appear on the Analytics page as the `evaluations.scores` dataset (score, check,
-metric, agent, user, conversation, time), and — with `rb2-experiments` — as `experiments.scores`,
-split by experiment variant. They are erased with their conversation.
+metric, version, scale, status, agent, user, conversation, time, the conversation snapshot and
+definition revision measured, and whether it is `stale`), and — with `rb2-experiments` — as
+`experiments.scores`, split by experiment variant. Queued runs' scores are the separate
+`evaluations.batch_scores` dataset (one row per run, conversation and check, with the run's
+selected and skipped counts). Both follow `ragbits.insights.v1`
+(ADR 0287) and are erased with their conversation.
 
-Metric exceptions produce explicit per-metric errors, never a zero score. A timed-out metric ends
-the run with an error; its concurrency slot remains occupied until the callback stops. Callbacks
+A stored online score names its snapshot. After the judge answers, the write rereads the
+conversation and the definition and drops the result when the conversation is gone, the definition
+was deleted, switched off online or revised, or a newer-or-equal snapshot is already stored — so a
+slow judge never overwrites a newer score. A score whose conversation changed since is `stale`
+until the next one replaces it. `GET /api/console/evaluations` reports this process's offers,
+drops and discarded results under `online`, and its readiness under `insights`.
+
+Metric exceptions produce explicit per-metric errors, never a zero score. A judge's own timeout is
+a per-score error; a metric exceeding the service's `metric_timeout` ends the run with an error; its concurrency slot remains occupied until the callback stops. Callbacks
 must cooperate with cancellation. The queue defaults to two workers and twenty waiting runs;
 a full queue returns 429. Queued work survives restart; interrupted work ends in error with
 partial results. Operators can cancel queued or running work. The most recent 100 terminal runs

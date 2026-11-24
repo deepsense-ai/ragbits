@@ -7,13 +7,34 @@
  * Table selection and layout actions use disclosures; the history browser and query form
  * extend the same dashboard. `dashboard.ts` manages disclosure keyboard behavior and status.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { I } from '../console/Icons'
 import type { ConversationTarget } from '../conversation/conversationState'
+import { parseAnalyticsLink } from '../insights/contract'
 import { AnalyticsGuide } from './AnalyticsGuide'
 import { HistoryBrowser } from './HistoryBrowser'
+import { InsightsSummary } from './InsightsSummary'
 import { mountAnalytics } from './dashboard'
 import { DEFAULT_SOURCES } from './defaultSources'
+import type { InsightsSummary as Summary } from './insightsSummary'
+import { SINCE_LABELS, type Since } from './scope'
+
+/** The page event the dashboard reloads on when a drill-in link is followed in place. */
+export const DRILL_IN_EVENT = 'rb2-analytics-drill-in'
+/** Announced after the page itself changes the address (closing a drill-in), so the shell's
+ * drill-in context follows at once. The dashboard does not reload on it. */
+export const ADDRESS_EVENT = 'rb2-analytics-address'
+
+/**
+ * Follow a drill-in link without leaving the page: the address changes (so it can be shared and
+ * the back button returns), and the dashboard reads it again. A modified click opens a new tab.
+ */
+export function followDrillIn(href: string, event?: Pick<MouseEvent, 'preventDefault' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'button'>): void {
+    if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)) return
+    event?.preventDefault()
+    window.history.pushState(null, '', href)
+    document.dispatchEvent(new Event(DRILL_IN_EVENT))
+}
 
 export function AnalyticsPage({
     project,
@@ -37,12 +58,20 @@ export function AnalyticsPage({
     preferred.current = project
     const [history, setHistory] = useState(false)
     const [guide, setGuide] = useState(false)
+    const [summary, setSummary] = useState<Summary | null>(null)
     useEffect(
         () =>
             mountAnalytics(root.current!, {
                 openConversation: (target) => opener.current?.(target),
                 preferredProject: () => preferred.current,
                 sources: [...DEFAULT_SOURCES],
+                onInsights: setSummary,
+                // Read from the address at every load: a plain /admin/analytics opens the saved layout.
+                drillIn: () => (/\/analytics\/?$/.test(location.pathname) ? parseAnalyticsLink(location.search) : null),
+                closeDrillIn: () => {
+                    window.history.replaceState(null, '', location.pathname)
+                    document.dispatchEvent(new Event(ADDRESS_EVENT))
+                },
             }),
         []
     )
@@ -77,6 +106,24 @@ export function AnalyticsPage({
                         neighbours: this picks a value, not an action, so the native control is the correct
                         one — and it carries keyboard support, combobox semantics and the platform's own
                         picker on a phone for free. `dashboard.ts` hides the field when there is one source. */}
+                    {/* The page scope: every table narrowed the same way, by its provider where it can
+                        be and over the loaded rows where not; a table without the column says so. */}
+                    <label className="analytics-field">
+                        <span>agent</span>
+                        <select id="scope-agent" className="analytics-select">
+                            <option value="">all agents</option>
+                        </select>
+                    </label>
+                    <label className="analytics-field">
+                        <span>period</span>
+                        <select id="scope-since" className="analytics-select">
+                            {(Object.keys(SINCE_LABELS) as Since[]).map((since) => (
+                                <option key={since} value={since}>
+                                    {SINCE_LABELS[since]}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
                     <label className="analytics-field">
                         <span>project</span>
                         <select id="project" className="analytics-select"></select>
@@ -202,6 +249,7 @@ export function AnalyticsPage({
                 )}
             </form>
             <HistoryBrowser open={browseHistory && history} />
+            <InsightsSummary summary={summary} onDrill={(href, event) => followDrillIn(href, event)} />
             <div id="grid-scroll" role="region" aria-label="Analytics panels" tabIndex={0}>
                 <div id="grid" className="grid-stack"></div>
             </div>

@@ -279,6 +279,17 @@ class DatasetContext:
     #: Monotonic time by which the provider should stop and report ``complete=False``.
     deadline: float
     _cancelled: Callable[[], bool] = field(default=lambda: False, repr=False)
+    _state_of: Callable[[str], Any] = field(default=lambda _extension: None, repr=False)
+
+    def state_of(self, extension_id: str) -> Any:
+        """The running state an enabled extension's lifespan yielded (ADR 0256), or ``None``.
+
+        How a provided dataset reads its own extension's configuration — whether conversation
+        ratings are offered, how many online offers were dropped — without a module global two
+        apps in one process would share (ADR 0287). ``None`` outside a server, or while the
+        extension is not running.
+        """
+        return self._state_of(extension_id)
 
     def cancelled(self) -> bool:
         """True once the caller has gone or the deadline has passed. Poll it between chunks."""

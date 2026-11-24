@@ -21,7 +21,20 @@ from rb2.simulations import (
 )
 
 BASE = "/api/console/simulations"
-RUN_KEYS = {"id", "target_id", "scenario", "max_turns", "status", "created_at", "finished_at", "turns", "error"}
+RUN_KEYS = {
+    "id",
+    "target_id",
+    "scenario",
+    "max_turns",
+    "status",
+    "created_at",
+    "finished_at",
+    "turns",
+    "error",
+    "outcome",
+    "scenario_version",
+    "rerun_of",
+}
 TURN_KEYS = {
     "index",
     "task_index",
@@ -146,9 +159,13 @@ def test_a_disabled_extension_serves_no_routes(app_factory, launcher):
 
 
 def test_the_base_route_describes_targets_and_limits(client):
-    assert client.get(BASE, headers=as_(client, "read")).json() == {
+    described = client.get(BASE, headers=as_(client, "read")).json()
+    assert described.pop("insights")["state"] == "no_data"
+    assert described == {
         "contract": "ragbits.simulations.v1",
-        "targets": [{"id": "echo", "title": "Echo", "description": "Repeats the message"}],
+        "targets": [
+            {"id": "echo", "title": "Echo", "description": "Repeats the message", "available": True, "detail": None}
+        ],
         "limits": {"max_turns": 30, "max_concurrent": 2},
     }
 

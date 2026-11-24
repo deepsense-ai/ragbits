@@ -72,6 +72,10 @@ import {
     type LoadAttempt,
 } from './dashboardState'
 import { type ConversationTarget, openableConversation } from '../conversation/conversationState'
+import type { AnalyticsLink } from '../insights/contract'
+import { describePlan, planDrillIn } from './drillIn'
+import { insightsSummary, type InsightsSummary } from './insightsSummary'
+import { parseSince, SINCE_LABELS, type PageScope, type Since } from './scope'
 import {
     columnsOf,
     combineLoads,
@@ -85,7 +89,9 @@ import {
     type LoadedTable,
     type PanelSpec,
     type ProjectCapabilities,
+    type ShippedPreset,
     type SourceLoad,
+    type SourceOutcome,
 } from './sources'
 
 
@@ -99,12 +105,21 @@ export interface AnalyticsOptions {
      * none of them by name — see `sources.ts` and the page's composition in `defaultSources.ts`.
      */
     sources?: AnalyticsSource[]
+    /** Called with every load's Insights summary — quality signals, readiness, missing and failed. */
+    onInsights?: (summary: InsightsSummary | null) => void
+    /** The drill-in the address asks for (`parseAnalyticsLink`), read at every load; `null` for none. */
+    drillIn?: () => AnalyticsLink | null
+    /** The operator closed the drill-in panel: the address should stop asking for it. */
+    closeDrillIn?: () => void
 }
 
 /** Set by `mountAnalytics`; `null` when the host wired no reader, which keeps every row inert. */
 let openConversation: ((target: ConversationTarget) => void) | null = null
 let preferredProject: (() => string | undefined) | null = null
 let sources: AnalyticsSource[] = []
+let onInsights: ((summary: InsightsSummary | null) => void) | null = null
+let drillIn: (() => AnalyticsLink | null) | null = null
+let closeDrillIn: (() => void) | null = null
 
 /** Only what this file calls on a viewer element. */
 interface ViewerElement extends HTMLElement {
@@ -145,10 +160,15 @@ let toolbar: {
     resetMain: HTMLButtonElement
     layoutStatus: HTMLSpanElement
     status: HTMLSpanElement
+    /** The page scope: one agent, one time window — applied to every table, or said where not. */
+    scopeAgent: HTMLSelectElement
+    scopeSince: HTMLSelectElement
 }
 let grid: HTMLDivElement
 /** Detaches this module's `document` listeners — see the note in the teardown. */
 let detachDocument: (() => void) | null = null
+/** Detaches the address listeners a drill-in followed in place reloads on. */
+let detachAddress: (() => void) | null = null
 
 function setStatus(text: string, warn = false): void {
     toolbar.status.textContent = text
@@ -158,6 +178,35 @@ function setStatus(text: string, warn = false): void {
 /** Which layout the panels on screen came from — a standing fact, unlike the per-load summary. */
 function setLayoutStatus(text: string): void {
     toolbar.layoutStatus.textContent = text
+}
+
+/** The badge for what is on screen; the shipped layout carries the application's preset name. */
+function badgeText(badge: LayoutBadge): string {
+    return badge === 'shipped' && live.preset ? `shipped layout: ${live.preset.title}` : BADGE_LABELS[badge]
+}
+
+/** The scope the toolbar asks for. */
+function currentScope(): PageScope {
+    return { agent: toolbar.scopeAgent.value || null, since: parseSince(toolbar.scopeSince.value) }
+}
+
+/** Offer every agent this load saw, keeping the chosen one even when the window holds none of it. */
+function renderAgentOptions(agents: readonly string[]): void {
+    const chosen = toolbar.scopeAgent.value
+    const all = document.createElement('option')
+    all.value = ''
+    all.textContent = 'all agents'
+    const names = chosen && !agents.includes(chosen) ? [chosen, ...agents] : [...agents]
+    toolbar.scopeAgent.replaceChildren(
+        all,
+        ...names.map((name) => {
+            const option = document.createElement('option')
+            option.value = name
+            option.textContent = name
+            return option
+        })
+    )
+    toolbar.scopeAgent.value = chosen
 }
 
 const BADGE_LABELS: Record<LayoutBadge, string> = {
@@ -197,6 +246,8 @@ function disableLayoutActions(): void {
     toolbar.resetMain.disabled = true
     toolbar.discard.disabled = true
     toolbar.layoutSource.disabled = true
+    toolbar.scopeAgent.disabled = true
+    toolbar.scopeSince.disabled = true
 }
 
 /**
@@ -226,6 +277,8 @@ function syncLayoutControls(project: string | null): void {
     // Discarding puts the baseline back, so it has nothing to do until the grid has moved off it.
     toolbar.discard.disabled = !ready || !live.dirty
     toolbar.layoutSource.disabled = !ready
+    toolbar.scopeAgent.disabled = !ready
+    toolbar.scopeSince.disabled = !ready
     syncLayoutSourceOptions(browserCopy)
 }
 
@@ -509,6 +562,10 @@ interface LivePanel {
     fallbackConfig: Record<string, unknown>
     viewer: ViewerElement
     item: GridItemHTMLElement
+    /** A drill-in panel: opened by the address, never saved, closed without touching the layout. */
+    transient?: boolean
+    /** The table this panel reads when it is not the loaded one by its key — a drill-in's narrowed read. */
+    source?: psp.Table
 }
 
 /**
@@ -549,6 +606,10 @@ const live: {
     conversationReader: string | undefined
     /** The loaded sources that can import panels an older page saved. */
     importers: NonNullable<SourceLoad['importPanels']>[]
+    /** Every table's read this load, loaded or failed — what a drill-in explains a missing table by. */
+    outcomes: SourceOutcome[]
+    /** The application's shipped Insights layout, when it configured one. */
+    preset: ShippedPreset | undefined
 } = {
     tables: [],
     tableSet: null,
@@ -571,6 +632,8 @@ const live: {
     dormant: [],
     conversationReader: undefined,
     importers: [],
+    outcomes: [],
+    preset: undefined,
 }
 
 /**
@@ -612,6 +675,8 @@ function clear(): void {
     live.defaults = []
     live.dormant = []
     live.importers = []
+    live.outcomes = []
+    live.preset = undefined
     live.conversationReader = undefined
     grid.replaceChildren()
 }
@@ -630,7 +695,9 @@ function removeAllPanels(): void {
 }
 
 function removeLivePanel(panel: LivePanel): void {
-    markDirty()
+    // Closing a drill-in is not a layout change: it was never part of one.
+    if (panel.transient) closeDrillIn?.()
+    else markDirty()
     void panel.viewer.delete().catch(() => undefined)
     live.grid?.removeWidget(panel.item)
     live.viewers = live.viewers.filter((viewer) => viewer !== panel.viewer)
@@ -641,7 +708,8 @@ function createLivePanel(
     panel: Panel,
     table: LoadedTable,
     config: Record<string, unknown>,
-    fallbackConfig: Record<string, unknown>
+    fallbackConfig: Record<string, unknown>,
+    drill?: { source?: psp.Table; note: string; warn: boolean }
 ): LivePanel {
     const item = live.grid!.addWidget({
         id: panel.id,
@@ -667,10 +735,17 @@ function createLivePanel(
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.className = 'panel-remove'
-    remove.textContent = 'remove'
-    remove.setAttribute('aria-label', `remove ${panel.title}`)
-    heading.append(title, rename, remove)
+    remove.textContent = drill ? 'close' : 'remove'
+    remove.setAttribute('aria-label', `${drill ? 'close' : 'remove'} ${panel.title}`)
+    heading.append(title, ...(drill ? [] : [rename]), remove)
     card.append(heading)
+    if (drill) {
+        card.classList.add('panel-drill-in')
+        const note = document.createElement('p')
+        note.className = drill.warn ? 'panel-note warn' : 'panel-note'
+        note.textContent = `${drill.note} — not part of the saved layout`
+        card.append(note)
+    }
     // `addWidget()` initialises drag before this dynamic heading exists. Re-scan now; otherwise
     // GridStack falls back to the whole card and steals Perspective's column drags.
     live.grid!.refreshDragHandles(item)
@@ -679,7 +754,7 @@ function createLivePanel(
     // A row that names one conversation is a way into it. A listener rather than a custom cell
     // renderer: the datagrid already reports what was clicked, and #274 may take this viewer away.
     viewer.addEventListener('perspective-config-update', () => {
-        if (viewer.dataset.hydrated) markDirty()
+        if (viewer.dataset.hydrated && !drill) markDirty()
     })
     viewer.addEventListener('perspective-click', (event) => {
         const row = (event as CustomEvent<{ row?: Record<string, unknown> }>).detail?.row
@@ -718,6 +793,8 @@ function createLivePanel(
         fallbackConfig,
         viewer,
         item,
+        transient: drill !== undefined,
+        source: drill?.source,
     }
     rename.addEventListener('click', () => {
         const input = document.createElement('input')
@@ -763,7 +840,7 @@ async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: Lo
     }
     try {
         if (attempt && !loads.isCurrent(attempt)) return
-        await panel.viewer.load(tables[resolveTableKey(live.aliases, panel.table)])
+        await panel.viewer.load(panel.source ?? tables[resolveTableKey(live.aliases, panel.table)])
     } catch (cause: unknown) {
         if (attempt && !loads.isCurrent(attempt)) return
         fail(cause)
@@ -811,6 +888,15 @@ function addCustomPanel(table: TableName, generated?: { title: string; config: R
     void hydrateLivePanel(panel, live.tableSet)
 }
 
+/** One Perspective table, filled. */
+async function createTable(table: LoadedTable): Promise<psp.Table> {
+    const created = await worker.table(tableInput(table))
+    if (!table.inferFromRows && table.rows.length > 0) {
+        await created.update(withRealDates(table.rows, datetimeColumns(table.schema)))
+    }
+    return created
+}
+
 async function load(source: Source): Promise<void> {
     const attempt = loads.begin()
     try {
@@ -829,8 +915,12 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     // back on whatever is warranted at the end, once there is a payload, a grid and a project.
     disableLayoutActions()
     setLayoutStatus('loading layout…')
-    const combined = combineLoads(await loadSources(sources, source, attempt.signal))
+    const combined = combineLoads(await loadSources(sources, source, attempt.signal, currentScope()))
     if (!loads.isCurrent(attempt)) return
+    // The summary speaks for every source, including the ones that failed: it is how a failed
+    // provider is told apart from a dataset that is not there, so it goes up before anything can fail.
+    onInsights?.(insightsSummary(combined))
+    renderAgentOptions(combined.agents)
     const loadedTables = combined.tables
     if (loadedTables.length === 0) {
         // Nothing to draw at all: the one case that is still the page's failure rather than a clause.
@@ -842,11 +932,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     const tables = {} as TableSet
     try {
         for (const table of loadedTables) {
-            const created = await worker.table(tableInput(table))
-            tables[table.key] = created
-            if (!table.inferFromRows && table.rows.length > 0) {
-                await created.update(withRealDates(table.rows, datetimeColumns(table.schema)))
-            }
+            tables[table.key] = await createTable(table)
             if (!loads.isCurrent(attempt)) {
                 for (const made of Object.values(tables)) void made.delete().catch(() => undefined)
                 return
@@ -864,6 +950,8 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     live.aliases = combined.aliases
     live.conversationReader = combined.conversationReader
     live.importers = combined.importers
+    live.outcomes = combined.outcomes
+    live.preset = combined.preset
     renderAddPanelMenu(loadedTables)
     live.grid = GridStack.init(
         {
@@ -908,17 +996,68 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
 
     await buildPanels(live.baseline, attempt)
     if (!loads.isCurrent(attempt)) return
+    const drilled = await openDrillIn(attempt)
+    if (!loads.isCurrent(attempt)) return
     // A load that is in says nothing: the panels are the summary. The line speaks only for what
-    // the reader must not miss — a truncated source, a failed one, panels hidden for want of data.
-    const notices = [...combined.warnings, ...(live.dormant.length ? [dormantNote()] : [])]
-    setStatus(notices.join(' · '), notices.length > 0)
+    // the reader must not miss — a truncated source, a failed one, panels hidden for want of data,
+    // and where a drill-in's filters went.
+    const notices = [...(drilled ? [drilled.text] : []), ...combined.warnings, ...(live.dormant.length ? [dormantNote()] : [])]
+    setStatus(notices.join(' · '), combined.warnings.length > 0 || live.dormant.length > 0 || !!drilled?.warn)
     // Which layout is on screen is its own standing fact, not a clause on the scan summary: it
     // answers "why do my panels differ from the shipped ones", and it must survive the next load
     // rewriting the summary. `layoutBadge` is what decides between the four sources and the two
     // ways there can be no usable layout at all.
-    setLayoutStatus(BADGE_LABELS[layoutBadge(live.source, live.layouts, live.held, storeReadable)])
+    setLayoutStatus(badgeText(layoutBadge(live.source, live.layouts, live.held, storeReadable)))
     live.ready = true
     syncLayoutControls(source.name)
+}
+
+/**
+ * Open the drill-in the address asks for, as one transient panel at the top: never saved, closed
+ * without touching the layout, and saying where each filter went (`drillIn.ts`). A dataset this load
+ * does not have is said too — failed, or not offered — never shown as an empty panel.
+ */
+async function openDrillIn(attempt: LoadAttempt): Promise<{ text: string; warn: boolean } | null> {
+    const link = drillIn?.() ?? null
+    if (link === null || live.grid === null || live.tableSet === null) return null
+    const key = resolveTableKey(live.aliases, link.dataset)
+    const table = live.loaded.get(key)
+    if (table === undefined) {
+        const failed = live.outcomes.find((outcome) => outcome.key === key && outcome.state === 'failed')
+        const why = failed ? `its provider failed — ${failed.error ?? 'no reason given'}` : 'this project does not offer it (its extension is off or not installed)'
+        return { text: `Drill-in on ${link.dataset} not shown: ${why}`, warn: true }
+    }
+    const plan = planDrillIn(link.filters, table)
+    let source: psp.Table | undefined
+    let rows = table
+    if (plan.server.length && table.requery) {
+        const narrowed = await table.requery(plan.server, attempt.signal)
+        if (!loads.isCurrent(attempt)) return null
+        if (narrowed.outcome.state === 'failed') {
+            return { text: `Drill-in on ${link.dataset} not shown: its provider failed — ${narrowed.outcome.error ?? 'no reason given'}`, warn: true }
+        }
+        rows = narrowed.table
+        source = await createTable(narrowed.table)
+        if (!loads.isCurrent(attempt)) {
+            void source.delete().catch(() => undefined)
+            return null
+        }
+        live.tables.push(source)
+    }
+    const text = describePlan(table.title, plan)
+    const warn = plan.unsupported.length > 0
+    const config: Record<string, unknown> = { plugin: 'Datagrid', settings: true }
+    if (plan.pivot.length) config.filter = plan.pivot.map((item) => item.config)
+    const panel = createLivePanel(
+        { id: `drill-in-${crypto.randomUUID()}`, title: `Drill-in · ${table.title}`, table: table.key, config, x: 0, y: 0, w: 12, h: 6 },
+        rows,
+        config,
+        config,
+        { source, note: text, warn }
+    )
+    live.panels = [panel, ...live.panels.filter((candidate) => candidate !== panel)]
+    await hydrateLivePanel(panel, live.tableSet, attempt)
+    return { text, warn }
 }
 
 /** Says, when it is so, that saved panels are hidden because their data did not load. */
@@ -983,6 +1122,9 @@ async function applyLayout(saved: ParsedSavedLayout | null): Promise<boolean> {
     removeAllPanels()
     await buildPanels(saved, attempt)
     if (!loads.isCurrent(attempt)) return false
+    // The address still asks for the drill-in: a layout switch must not quietly drop it.
+    await openDrillIn(attempt)
+    if (!loads.isCurrent(attempt)) return false
     live.ready = true
     syncLayoutControls(live.project)
     return true
@@ -1034,6 +1176,21 @@ async function main(): Promise<void> {
     }
     toolbar.project.addEventListener('change', reload)
     toolbar.reload.addEventListener('click', reload)
+    // The scope is applied by each source at read time, so a change is a reload: a provider that
+    // can filter must narrow its population, not just the rows on screen.
+    toolbar.scopeAgent.addEventListener('change', reload)
+    toolbar.scopeSince.addEventListener('change', reload)
+    // A drill-in link followed while the page is already open (the summary's links, the back
+    // button) is a fresh read of the address.
+    const onAddress = () => {
+        if (/\/analytics\/?$/.test(location.pathname)) reload()
+    }
+    window.addEventListener('popstate', onAddress)
+    document.addEventListener('rb2-analytics-drill-in', onAddress)
+    detachAddress = () => {
+        window.removeEventListener('popstate', onAddress)
+        document.removeEventListener('rb2-analytics-drill-in', onAddress)
+    }
 
     // Two jobs on one event. `toggle` fires on a programmatic `removeAttribute('open')` as well as
     // a user click, so mirroring the state into `aria-expanded` here covers every path that closes
@@ -1092,6 +1249,7 @@ async function main(): Promise<void> {
         const geometry = new Map(widgets.map((widget) => [String(widget.id), widget]))
         const savedPanels: SavedPanelLayout[] = []
         for (const panel of live.panels) {
+            if (panel.transient) continue
             let config = panel.config
             try {
                 config = (await panel.viewer.save()) as Record<string, unknown>
@@ -1180,7 +1338,7 @@ async function main(): Promise<void> {
             live.baseline = layout
             if (live.revision === revision) {
                 live.dirty = false
-                setLayoutStatus(BADGE_LABELS[live.source])
+                setLayoutStatus(badgeText(live.source))
             } else setLayoutStatus('unsaved changes')
             syncLayoutControls(project)
         })()
@@ -1191,7 +1349,7 @@ async function main(): Promise<void> {
         void (async () => {
             if (!live.ready || !live.dirty) return
             if (await applyLayout(live.baseline)) {
-                setLayoutStatus(BADGE_LABELS[layoutBadge(live.source, live.layouts, live.held, live.storeReadable)])
+                setLayoutStatus(badgeText(layoutBadge(live.source, live.layouts, live.held, live.storeReadable)))
                 setStatus('changes discarded')
             }
         })()
@@ -1215,7 +1373,7 @@ async function main(): Promise<void> {
             live.baseline = layoutForSource(next, live.layouts, browserCopy)
             storage.set(sourceKey(project), next)
             if (await applyLayout(live.baseline)) {
-                setLayoutStatus(BADGE_LABELS[layoutBadge(next, live.layouts, live.held, live.storeReadable)])
+                setLayoutStatus(badgeText(layoutBadge(next, live.layouts, live.held, live.storeReadable)))
             }
         })()
     }
@@ -1288,6 +1446,9 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
     openConversation = options.openConversation ?? null
     preferredProject = options.preferredProject ?? null
     sources = options.sources ?? []
+    onInsights = options.onInsights ?? null
+    drillIn = options.drillIn ?? null
+    closeDrillIn = options.closeDrillIn ?? null
     mountGeneration += 1
     toolbar = {
         project: root.querySelector<HTMLSelectElement>('#project')!,
@@ -1303,6 +1464,18 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
         resetMain: root.querySelector<HTMLButtonElement>('#reset-main')!,
         layoutStatus: root.querySelector<HTMLSpanElement>('#layout-status')!,
         status: root.querySelector<HTMLSpanElement>('#status')!,
+        scopeAgent: root.querySelector<HTMLSelectElement>('#scope-agent')!,
+        scopeSince: root.querySelector<HTMLSelectElement>('#scope-since')!,
+    }
+    if (toolbar.scopeSince.options.length === 0) {
+        toolbar.scopeSince.replaceChildren(
+            ...(Object.keys(SINCE_LABELS) as Since[]).map((since) => {
+                const option = document.createElement('option')
+                option.value = since
+                option.textContent = SINCE_LABELS[since]
+                return option
+            })
+        )
     }
     toolbar.importLegacy.addEventListener('click', () => {
         closeMenu(toolbar.importLegacy)
@@ -1392,6 +1565,9 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
         // and would outlive the page, acting on a toolbar that no longer exists.
         detachDocument?.()
         detachDocument = null
+        detachAddress?.()
+        detachAddress = null
+        onInsights?.(null)
         clear()
     }
 }

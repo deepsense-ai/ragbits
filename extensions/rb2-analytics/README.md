@@ -188,6 +188,32 @@ serves only the datasets. See
 [Application analytics datasets](../../docs.old/how-to/analytics/show_your_own_datasets.md) and
 [`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).
 
+## Insights
+
+Discovery is served whenever the feature is on, even with no dataset, because it also answers the
+module's Insights readiness block — `insights: {contract, state, summary, checks, next_action}`,
+one check per quality dataset being served
+([`contract/insights/v1.md`](../../contract/insights/v1.md) §4, ADR 0287). Analytics reports
+`ready`, or `unconfigured` when it serves neither the native read model nor a dataset; it never
+scans to decide.
+
+An application sets the shipped Insights layout with
+`analytics(insights=InsightsLayout(panels=[...], rest=True, title="..."))`: the default panels a
+fresh dashboard opens with, in order — a native panel by its id (`annotation-label-distribution`),
+a dataset's default panel as `"<dataset>/<panel>"` (`evaluations.scores/pass-rate`). A named panel
+whose dataset is not served this time is not drawn; `rest=False` leaves the unnamed defaults out.
+Operators' personal and project layouts still win over it.
+
+The console page shows a summary of the quality signals above the panels — online and batch
+evaluations, annotations, conversation ratings and, apart, simulations — from each provider's
+population metrics, telling a provider that failed from a dataset that is not offered and saying
+when a read was truncated or stopped. Its agent and period filters reach a dataset through its
+provider where the column accepts the filter, over the returned rows where it only has the
+column, and are marked unsupported where it has neither. The drill-in address
+`/admin/analytics?dataset=…&filter=[column,op,value]…` opens one transient, unsaved panel on top of
+the saved layout, applying each filter server-side when the dataset accepts it, as a pivot filter
+otherwise, and naming any it could not apply.
+
 ## Public calculation inputs
 
 The Python fact functions accept timezone-naive datetimes as UTC and return timezone-aware

@@ -1,0 +1,23 @@
+{
+  "contract": "ragbits.insights.v1",
+  "notes": [
+    "An Analytics drill-in is /admin/analytics with a dataset (a provided dataset id or a native table) and zero or more filter parameters, each a URL-encoded JSON triple [column, op, value].",
+    "op is a dataset filter op (eq, in, gte, lt). The page applies it server-side when the column accepts that op and as a pivot filter otherwise; a filter on an unknown column is shown as unsupported, never dropped silently.",
+    "A conversation drill-through uses the existing /admin/conversation?agent=&tenant=&id= link and is offered only to an operator holding admin:conversations:read; withheld conversations stay withheld.",
+    "Legacy addresses (/admin/business-analytics, /admin/analytics without parameters) keep opening the saved layout unchanged."
+  ],
+  "examples": [
+    {"link": {"dataset": "feedback.conversation_ratings", "filters": [["rating", "gte", 3], ["agent", "eq", "support"]]},
+     "href": "/admin/analytics?dataset=feedback.conversation_ratings&filter=%5B%22rating%22%2C%22gte%22%2C3%5D&filter=%5B%22agent%22%2C%22eq%22%2C%22support%22%5D"},
+    {"link": {"dataset": "annotations", "filters": [["dimension", "eq", "topic"], ["label", "eq", "billing"], ["role", "in", ["main", "additional"]]]},
+     "href": "/admin/analytics?dataset=annotations&filter=%5B%22dimension%22%2C%22eq%22%2C%22topic%22%5D&filter=%5B%22label%22%2C%22eq%22%2C%22billing%22%5D&filter=%5B%22role%22%2C%22in%22%2C%5B%22main%22%2C%22additional%22%5D%5D"},
+    {"link": {"dataset": "simulations.runs", "filters": []}, "href": "/admin/analytics?dataset=simulations.runs"},
+    {"link": {"dataset": "evaluations.scores", "filters": [["status", "eq", "error"]]},
+     "href": "/admin/analytics?dataset=evaluations.scores&filter=%5B%22status%22%2C%22eq%22%2C%22error%22%5D"}
+  ],
+  "rejected": [
+    "/admin/analytics?dataset=../../etc",
+    "/admin/analytics?dataset=feedback.conversation_ratings&filter=not-json",
+    "/admin/analytics?dataset=feedback.conversation_ratings&filter=%5B%22rating%22%2C%22like%22%2C3%5D"
+  ]
+}

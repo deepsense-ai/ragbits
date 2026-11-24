@@ -12,11 +12,32 @@ export type Filters = {
 }
 export type MetricCheck = {id: string; metric: string; minimum: number | null; maximum: number | null; text: string}
 export type Definition = {id?: string; name: string; filters: Filters; metrics: MetricCheck[]; online?: boolean}
-export type Metric = {id: string; title: string; version: string}
+/** A judge's server-side configuration, read-only: the console never edits a rubric or a credential. */
+export type JudgeConfig = {
+  model: string; rubric: string; credential: 'set' | 'missing' | 'provider environment'
+  timeout_s: number; retries: number; concurrency: number; max_input_chars: number
+  ready: boolean; detail: string | null
+}
+export type Metric = {
+  id: string; title: string; version: string
+  kind?: 'builtin' | 'custom' | 'llm_judge'
+  scale_min?: number | null; scale_max?: number | null; description?: string
+  judge?: JudgeConfig
+}
+export type ReadinessCheck = {id: string; label: string; ok: boolean; detail?: string}
+export type Readiness = {
+  contract: string; state: 'ready' | 'no_data' | 'unconfigured'; summary: string; checks: ReadinessCheck[]
+  next_action: {label: string; route: string; permission: string} | null
+}
+export type OnlineCoverage = {pending: number; dropped: number; offered?: number; stored?: number; discarded?: number; max_pending?: number}
+export type Catalogue = {contract: string; metrics: Metric[]; online?: OnlineCoverage; insights?: Readiness}
+export const scale = (metric: Pick<Metric, 'scale_min' | 'scale_max'>) =>
+  metric.scale_min == null && metric.scale_max == null ? '' : `${metric.scale_min ?? '−∞'}–${metric.scale_max ?? '∞'}`
 export type Run = {
   id: string; definition_id: string; definition: Definition
   status: 'queued' | 'running' | 'completed' | 'cancelled' | 'error'
   created_at: string; processed: number; skipped: number; error: string | null
+  metric_versions?: Record<string, string>
   selection: {selected: number; scanned: number; matched: number; skipped: number; truncated: boolean; capped: boolean} | null
   results?: {tenant_id: string; conversation_id: string; scores: {metric_id: string; value: number | null; passed: boolean | null; error: string | null}[]}[]
 }
@@ -45,7 +66,7 @@ export function evaluationsApi(project: string) {
     return id
   }
   return {
-    catalogue: (signal?: AbortSignal) => request<{contract: string; metrics: Metric[]}>('', 'GET', undefined, signal),
+    catalogue: (signal?: AbortSignal) => request<Catalogue>('', 'GET', undefined, signal),
     definitions: (signal?: AbortSignal) => request<Definition[]>('/definitions', 'GET', undefined, signal),
     save: (definition: Definition) => request<Definition>(`/definitions${definition.id ? '/' + idPath(definition.id) : ''}`, definition.id ? 'PUT' : 'POST',
       {name: definition.name, filters: definition.filters, metrics: definition.metrics, online: definition.online ?? false}),

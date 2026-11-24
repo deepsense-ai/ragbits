@@ -348,6 +348,19 @@ describe('HistoryClient sharing (ADR 0017)', () => {
         expect(replay.permission).toBe('write')
     })
 
+    it('load carries the conversation rating, 0 included, and reads anything else as unrated', async () => {
+        const at = '2026-11-12T10:01:00+00:00'
+        mockFetch(200, { turns: [], feedback: {}, owned: true, conversation_rating: { rating: 0, rated_at: at } })
+        const rated = await new HistoryClient({ baseUrl: 'http://x' }).load('c1')
+        expect(rated.conversationRating).toEqual({ rating: 0, ratedAt: at })
+
+        for (const conversation_rating of [null, undefined, { rating: 2.5 }, { rating: '3' }]) {
+            mockFetch(200, { turns: [], feedback: {}, owned: true, conversation_rating })
+            const replay = await new HistoryClient({ baseUrl: 'http://x' }).load('c1')
+            expect(replay.conversationRating).toBeNull()
+        }
+    })
+
     it('load degrades an unrecognised permission to read rather than to write', async () => {
         mockFetch(200, { turns: [], feedback: {}, owned: false, permission: 'admin' })
         const replay = await new HistoryClient({ baseUrl: 'http://x' }).load('c1')

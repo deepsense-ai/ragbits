@@ -1,7 +1,7 @@
 [project]
 name = "rb2-feedback"
 version = "0.1.0"
-description = "Message ratings (thumbs + reason) for the ragbits serving layer — a serve extension"
+description = "Message ratings (thumbs + reason) and optional 0-5 conversation ratings for the ragbits serving layer — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -10,8 +10,15 @@ dependencies = [
     "rb2-db",
 ]
 
+[project.optional-dependencies]
+# The conversation-ratings dataset is a provider of rb2-analytics (ADR 0270), loaded only by it.
+analytics = ["rb2-analytics"]
+
 [project.entry-points."rb2.extensions"]
 feedback = "rb2.feedback:extension"
+
+[project.entry-points."rb2.analytics.datasets"]
+feedback = "rb2.feedback.analytics:datasets"
 
 [build-system]
 requires = ["hatchling"]
@@ -24,3 +31,4 @@ sources = ["src"]
 [tool.uv.sources]
 rb2 = { workspace = true }
 rb2-db = { workspace = true }
+rb2-analytics = { workspace = true }

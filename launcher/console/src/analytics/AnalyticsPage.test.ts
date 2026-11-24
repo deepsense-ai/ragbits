@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AnalyticsPage } from './AnalyticsPage'
+import { AnalyticsPage, DRILL_IN_EVENT, followDrillIn } from './AnalyticsPage'
+import { insightsSummary } from './insightsSummary'
 import { mountAnalytics } from './dashboard'
 import { NATIVE_TABLE_TITLES } from './nativeSource'
 
@@ -169,5 +170,67 @@ describe('AnalyticsPage accessibility', () => {
         expect(mountAnalytics).toHaveBeenCalledOnce()
         view.unmount()
         expect(teardown).toHaveBeenCalledOnce()
+    })
+})
+
+describe('AnalyticsPage Insights', () => {
+    const options = () => vi.mocked(mountAnalytics).mock.calls[0][1]!
+
+    it('shows each quality signal as the dashboard reports it, failed apart from not enabled', () => {
+        render(createElement(AnalyticsPage))
+        act(() =>
+            options().onInsights!(
+                insightsSummary({
+                    outcomes: [{ key: 'feedback.conversation_ratings', title: 'Ratings', state: 'failed', error: 'provider timed out' }],
+                    readiness: { contract: 'ragbits.insights.v1', state: 'ready', summary: '1 quality dataset', checks: [], next_action: null },
+                })
+            )
+        )
+        const ratings = screen.getByRole('region', { name: 'Conversation ratings' })
+        expect(within(ratings).getByText('provider failed')).toBeInTheDocument()
+        expect(within(ratings).getByText(/provider timed out/)).toBeInTheDocument()
+        const online = screen.getByRole('region', { name: 'Online evaluations' })
+        expect(within(online).getByText('not enabled')).toBeInTheDocument()
+        expect(within(screen.getByRole('group', { name: 'Simulated traffic' })).getByRole('region', { name: 'Simulations' })).toBeInTheDocument()
+        expect(screen.getByText('1 quality dataset')).toBeInTheDocument()
+    })
+
+    it('opens the saved layout for a plain address and the drill-in for a linked one', () => {
+        render(createElement(AnalyticsPage))
+        window.history.replaceState(null, '', '/admin/analytics')
+        expect(options().drillIn!()).toBeNull()
+        window.history.replaceState(null, '', '/admin/analytics?dataset=simulations.runs&filter=%5B%22outcome%22%2C%22eq%22%2C%22error%22%5D')
+        expect(options().drillIn!()).toEqual({ dataset: 'simulations.runs', filters: [['outcome', 'eq', 'error']] })
+        // Closing the drill-in panel drops the request from the address, so a reload is the plain page.
+        options().closeDrillIn!()
+        expect(location.search).toBe('')
+        window.history.replaceState(null, '', '/')
+    })
+
+    it('follows a drill-in link in place: the address changes and the dashboard is told', () => {
+        const told = vi.fn()
+        document.addEventListener(DRILL_IN_EVENT, told)
+        const event = { preventDefault: vi.fn(), metaKey: false, ctrlKey: false, shiftKey: false, button: 0 }
+        followDrillIn('/admin/analytics?dataset=annotations', event)
+        expect(event.preventDefault).toHaveBeenCalled()
+        expect(location.pathname + location.search).toBe('/admin/analytics?dataset=annotations')
+        expect(told).toHaveBeenCalledTimes(1)
+        // A modified click is the browser's: a new tab, no in-place reload.
+        followDrillIn('/admin/analytics?dataset=turns', { ...event, metaKey: true })
+        expect(told).toHaveBeenCalledTimes(1)
+        document.removeEventListener(DRILL_IN_EVENT, told)
+        window.history.replaceState(null, '', '/')
+    })
+
+    it('offers the page scope as labelled selects', () => {
+        render(createElement(AnalyticsPage))
+        expect(screen.getByRole('combobox', { name: 'agent' })).toHaveValue('')
+        expect(within(screen.getByRole('combobox', { name: 'period' })).getAllByRole('option').map((o) => o.textContent)).toEqual([
+            'all time',
+            'last 24 hours',
+            'last 7 days',
+            'last 30 days',
+            'last 90 days',
+        ])
     })
 })

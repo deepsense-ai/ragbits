@@ -1,6 +1,8 @@
 """Message ratings for the ragbits serving layer — a serve extension.
 
-Thumbs up/down on ONE assistant message, with an optional reason. High volume, idempotent:
+Thumbs up/down on ONE assistant message, with an optional reason — and, when the application opts
+in with ``feedback(conversation_rating=True)``, one 0-5 rating of the whole conversation by its
+owner (ADR 0287), stored in a table of its own. Thumbs are high volume, idempotent:
 re-voting overwrites, un-voting deletes. It is a quality *signal* — a deliberately different
 record from a filed bug report (see ``rb2-bugreports``), which is append-only and carries a
 triage lifecycle.
@@ -9,7 +11,9 @@ Installing this distribution turns the feature on: the ``rb2.extensions`` entry 
 contributes the ``feedback/message_feedback`` table (a :class:`rb2.db.Schema`), the
 ``/api/feedback`` routes, the ``features.feedback`` announcement the widget renders its thumbs
 from, the ``augment_conversation`` read hook that seeds those thumbs on replay, and the erasure
-that deletes a conversation's ratings inside core's erase transaction.
+that scrubs a conversation's ratings inside core's erase transaction (ADR 0064). With
+``rb2-analytics`` installed, the ``rb2.analytics.datasets`` entry point contributes
+``feedback.conversation_ratings`` (:mod:`rb2.feedback.analytics`).
 
 Everything a client sends crosses a trust boundary here: ``extra="forbid"`` on the request body —
 a client cannot smuggle a ``tenant_id``/``user_id`` past the endpoint (identity comes from the
@@ -22,14 +26,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import warnings
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from rb2.ext import (
     WEB_CHANNEL_ID,
     ConversationReads,
@@ -41,7 +45,14 @@ from rb2.ext import (
     WebSurface,
 )
 
-from .store import EXTENSION_ID, SCHEMA, FeedbackStore, erase_conversation, erase_tenant
+from .store import (
+    EXTENSION_ID,
+    SCHEMA,
+    ConversationRatingStore,
+    FeedbackStore,
+    erase_conversation,
+    erase_tenant,
+)
 
 logger = logging.getLogger("serve")
 
@@ -49,6 +60,10 @@ Rating = Literal["up", "down"]
 
 #: Why a reply was rated down. Open set by design — widen it here, not in the DDL.
 FeedbackCategory = Literal["incorrect", "incomplete", "unsafe", "unhelpful", "slow", "other"]
+
+#: The conversation rating's scale (ADR 0287): integers only, and 0 is a rating, not "unrated".
+CONVERSATION_RATING_MIN = 0
+CONVERSATION_RATING_MAX = 5
 
 COMMENT_MAX_CHARS = 4_000
 _ID_MAX_CHARS = 200
@@ -96,12 +111,30 @@ class FeedbackRequest(BaseModel):
         return bool({"category", "comment"} & self.model_fields_set)
 
 
+class ConversationRatingRequest(BaseModel):
+    """``PUT /api/feedback/conversations/{id}/rating``: a strict integer 0-5 and nothing else.
+
+    ``StrictInt`` because ``3.0``, ``"3"`` and ``true`` are not ratings a person gave — coercing
+    them would store a number nobody chose. ``extra="forbid"``: identity is the principal's, never
+    the body's. There is no ``null`` write; clearing is ``DELETE``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rating: StrictInt = Field(ge=CONVERSATION_RATING_MIN, le=CONVERSATION_RATING_MAX)
+
+
 class _FeedbackReads(ConversationReads):
+    def __init__(self, conversation_rating: Callable[[], bool] = lambda: False) -> None:
+        self._conversation_rating = conversation_rating
+
     async def augment_conversation(self, principal: Any, db: Any, payload: dict) -> dict:
         """Merge the owner's stored ratings into the replay payload (keyed by message id), so a
         reloaded conversation shows the thumbs the user already gave. Owner-private: a share
         recipient sees none — the owner's ratings are the owner's, not part of what a share
         grants."""
+        # The conversation rating rides beside the thumbs: ``null`` is unrated, and a non-owner —
+        # like an app that does not offer ratings — always sees ``null`` (ADR 0287).
+        payload["conversation_rating"] = None
         if not payload.get("owned"):
             payload["feedback"] = {}  # key presence says the feature is on; the ratings stay the owner's
             return payload
@@ -110,6 +143,10 @@ class _FeedbackReads(ConversationReads):
             row["message_id"]: {"rating": row["rating"], "category": row["category"], "comment": row["comment"]}
             for row in rows
         }
+        if self._conversation_rating():
+            payload["conversation_rating"] = await ConversationRatingStore(db).aget(
+                principal.tenant_key, payload["conversation_id"]
+            )
         return payload
 
 
@@ -121,6 +158,9 @@ class FeedbackSink(Protocol):
     implementation, an analytics pipeline) still hears about it. Called best-effort: a sink that
     raises is logged, never propagated — the user's rating was recorded, and failing their request
     afterwards would be a lie.
+
+    Sinks hear message thumbs only: a conversation rating is a different record (no message, a
+    0-5 number) and is not fanned out, so an existing sink never receives a shape it cannot read.
     """
 
     async def __call__(self, request: FeedbackRequest, principal: Any) -> None: ...
@@ -189,7 +229,15 @@ def _defaults() -> dict:
         # The server owns the reason vocabulary (it validates it on the way in), so the widget
         # renders the choices it is given instead of hardcoding a copy that can drift.
         "categories": list(get_args(FeedbackCategory)),
+        "conversation_rating": {"enabled": False},
     }
+
+
+def _conversation_rating_announcement(enabled: bool) -> dict:
+    """``features.feedback.conversation_rating`` as ADR 0287 states it."""
+    if not enabled:
+        return {"enabled": False}
+    return {"enabled": True, "min": CONVERSATION_RATING_MIN, "max": CONVERSATION_RATING_MAX}
 
 
 #: The config entry that switches each rating on — the same keys the widget reads its thumbs from.
@@ -215,11 +263,14 @@ class FeedbackState:
     ``sinks`` are this app's — the factory's plus any registered — so two apps in one process never
     hear each other's ratings. ``background_tasks`` is the server's tracked task set the lifespan
     was handed; ``None`` for an app built without the serve lifespan. ``ratings`` are the ratings
-    the app's config enables — ``POST /api/feedback`` refuses any other."""
+    the app's config enables — ``POST /api/feedback`` refuses any other. ``conversation_rating`` is
+    whether the application offers the 0-5 conversation rating; while ``False`` every rating route
+    answers 404, whatever a client shows."""
 
     sinks: tuple[FeedbackSink, ...] = ()
     background_tasks: set[asyncio.Task] | None = None
     ratings: frozenset[str] = frozenset(_RATING_CONFIG_KEYS)
+    conversation_rating: bool = False
 
 
 #: Fallback strong references for an app built outside the serve lifespan (nothing to hand them to).
@@ -260,14 +311,23 @@ def notify_sinks(app: Any, request: FeedbackRequest, principal: Any) -> None:
     task.add_done_callback(tracked.discard)
 
 
-def feedback(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None) -> Extension:
-    """Return configured ratings and downstream sinks for ``app.use()``."""
-    return extension(sinks=tuple(sinks), config=deepcopy(config))
+def feedback(
+    *, sinks: Iterable[FeedbackSink] = (), config: dict | None = None, conversation_rating: bool = False
+) -> Extension:
+    """Return configured ratings and downstream sinks for ``app.use()``.
+
+    ``conversation_rating=True`` offers the owner a 0-5 rating of the whole conversation beside the
+    message thumbs (ADR 0287). Off by default, so an existing application changes nothing; it is
+    the application's choice, never a console setting, and the routes refuse while it is off."""
+    return extension(sinks=tuple(sinks), config=deepcopy(config), conversation_rating=conversation_rating)
 
 
-def extension(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None) -> Extension:
+def extension(
+    *, sinks: Iterable[FeedbackSink] = (), config: dict | None = None, conversation_rating: bool = False
+) -> Extension:
     from .router import router
 
+    rating_enabled = bool(conversation_rating)
     configured_sinks = tuple(sinks)
     configured = deepcopy(config or {})
     registrations: dict[str, Any] = {"sinks": list(configured_sinks), "config": configured}
@@ -290,7 +350,11 @@ def extension(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None)
                 registrations["sinks"].append(sink)
 
     def _config() -> dict:
-        return _merge_over(_defaults(), registrations["config"])
+        merged = _merge_over(_defaults(), registrations["config"])
+        # The factory argument is the only switch: a config override cannot announce a rating the
+        # routes would then refuse, nor hide one they accept.
+        merged["conversation_rating"] = _conversation_rating_announcement(rating_enabled)
+        return merged
 
     @asynccontextmanager
     async def _lifespan(ctx: ServerContext) -> AsyncIterator[FeedbackState]:
@@ -300,6 +364,7 @@ def extension(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None)
             sinks=tuple(registrations["sinks"]),
             background_tasks=ctx.background_tasks,
             ratings=enabled_ratings(_config()),
+            conversation_rating=rating_enabled,
         )
 
     return Extension(
@@ -310,13 +375,17 @@ def extension(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None)
             config=_config,
             configure=_configure,
             lifespan=_lifespan,
-            conversation_reads=_FeedbackReads(),
+            conversation_reads=_FeedbackReads(lambda: rating_enabled),
         ),
         surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
 
 
 __all__ = [
+    "CONVERSATION_RATING_MAX",
+    "CONVERSATION_RATING_MIN",
+    "ConversationRatingRequest",
+    "ConversationRatingStore",
     "FeedbackCategory",
     "FeedbackRequest",
     "FeedbackSink",

@@ -20,6 +20,17 @@
 .evaluationHistory { grid-column: 1 / -1; }
 .evaluationDetail { border-top: 1px solid var(--border, #d8dce3); margin-top: 20px; padding-top: 16px; }
 .evaluationTable { overflow-x: auto; }
+.evaluationStatus { border: 1px solid var(--border, #d8dce3); border-radius: 12px; padding: 12px 20px; margin-bottom: 20px; }
+.evaluationStatus p { margin: 6px 0; }
+.evaluationStatus .pill.ok, .evaluationJudge .pill.ok { background: var(--ok-bg); color: var(--ok); }
+.evaluationStatus .pill.warn, .evaluationJudge .pill.warn { background: var(--warn-bg, #fff4d6); color: var(--warn, #8a5a00); }
+.evaluationWarning { font-size: 13px; color: var(--warn, #8a5a00); }
+.evaluationJudge { border: 1px solid var(--border, #d8dce3); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 13px; }
+.evaluationJudge summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.evaluationJudge dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.evaluationJudge dt { opacity: .7; }
+.evaluationJudge dd { margin: 0; overflow-wrap: anywhere; }
+.evaluationJudge pre { white-space: pre-wrap; margin: 0; font: inherit; }
 .evaluationTable table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .evaluationTable th, .evaluationTable td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border, #d8dce3); }
 .evaluationTable small { display: block; opacity: .65; }

@@ -1,0 +1,23 @@
+{
+  "contract": "ragbits.insights.v1",
+  "notes": [
+    "app: declared in code through app.configure([...]) factories and AppConfig fields; read-only in the console.",
+    "operator: created in the console and stored by the project or the launcher; never needs a code change.",
+    "Secrets (judge model keys) are app-owned server-side values (rb2.Secret()); the console shows only whether one is set."
+  ],
+  "app": {
+    "analytics": "analytics(datasets=[...], insights=...) — application datasets, default panels and the shipped Insights layout",
+    "evaluations": "evaluations(*metrics) — deterministic metrics and llm_judge(...) metrics with their model, credential, rubric, range and version",
+    "annotations": "annotations(dimensions=[...]) — declared dimensions (win a name clash with a configured one)",
+    "feedback": "feedback(conversation_rating=True) — opt-in 0-5 conversation stars; message thumbs unchanged",
+    "simulations": "simulations(*targets, ...) — registered targets and limits"
+  },
+  "operator": {
+    "analytics": "personal and project dashboard layouts (launcher analytics_layout), falling back to the shipped layout",
+    "evaluations": "evaluation definitions: which registered metrics, thresholds, filters, sampling, online on/off; queued runs",
+    "annotations": "configured dimensions (launcher admin_annotations) and their previews",
+    "feedback": "nothing new: ratings are written by conversation owners",
+    "simulations": "scenarios, runs, cancellation, reruns"
+  },
+  "never_console_owned": ["judge credentials", "judge prompts/rubrics", "rating opt-in", "simulation targets", "extension enablement beyond the existing feature flags"]
+}

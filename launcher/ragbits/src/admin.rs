@@ -4972,6 +4972,10 @@ pub struct SimulationRunBody {
     target_id: String,
     scenario: SimulationScenario,
     max_turns: u32,
+    /// The recorded run this one repeats; the project checks the body matches it. Relayed only
+    /// when present, so a plain start is byte-for-byte what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rerun_of: Option<String>,
 }
 
 #[derive(Debug, Deserialize, serde::Serialize)]
@@ -5007,6 +5011,9 @@ impl SimulationRunBody {
         }
         if !(1..=SIMULATION_MAX_TURNS).contains(&self.max_turns) {
             return Some("max_turns must be between 1 and 30");
+        }
+        if self.rerun_of.as_deref().is_some_and(|run| !is_simulation_run_id(run)) {
+            return Some("rerun_of must be a run id: 32 lowercase hex digits");
         }
         let scenario = &self.scenario;
         if scenario.name.trim().is_empty() || scenario.name.chars().count() > SIMULATION_MAX_NAME {
@@ -5180,6 +5187,23 @@ mod simulation_tests {
         for body in [top, scenario, task] {
             assert!(parsed(body).is_err());
         }
+    }
+
+    #[test]
+    fn a_rerun_names_a_run_id_and_is_relayed_only_when_present() {
+        let mut rerun = run_body();
+        rerun["rerun_of"] = "a".repeat(32).into();
+        let body = parsed(rerun.clone()).unwrap();
+        assert_eq!(body.violation(), None);
+        assert_eq!(serde_json::to_value(&body).unwrap(), rerun);
+        for bad in ["../runs", "A".repeat(32).as_str(), "a".repeat(33).as_str(), ""] {
+            let mut body = run_body();
+            body["rerun_of"] = bad.into();
+            assert!(parsed(body).unwrap().violation().is_some(), "rerun_of {bad:?} should be refused");
+        }
+        let mut null = run_body();
+        null["rerun_of"] = serde_json::Value::Null;
+        assert_eq!(serde_json::to_value(parsed(null).unwrap()).unwrap(), run_body());
     }
 
     #[test]

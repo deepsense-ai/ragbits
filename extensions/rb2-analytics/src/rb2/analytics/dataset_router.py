@@ -5,7 +5,10 @@ gate as the native facts (:mod:`.access`). Discovery is therefore authenticated:
 and default panels an application declares are console data, and never appear in the public
 ``/api/config``.
 
-``GET  /api/analytics/datasets`` — ``{"schema_version": 1, "datasets": [descriptor…]}``.
+``GET  /api/analytics/datasets`` — ``{"schema_version": 1, "datasets": [descriptor…], "insights":
+{readiness}, "layout"?: {title, panels, rest}}``. Served whenever the feature is on, even with no
+dataset, because it also carries the module's Insights readiness (:mod:`.readiness`); ``layout`` is
+the application's shipped Insights layout, when it configured one.
 
 ``POST /api/analytics/datasets/{id}/query`` — body ``{"limit"?: int, "filters"?: [{column, op,
 value}]}``; answers ``{"dataset", "rows", "metrics", "stats"}``.
@@ -50,6 +53,7 @@ from .datasets import (
     normalize_imports,
     normalize_result,
 )
+from .readiness import InsightsLayout, readiness
 
 logger = logging.getLogger("serve")
 
@@ -86,8 +90,10 @@ async def run_dataset(
     db: Any,
     operator: str | None,
     disconnected: Any = None,
+    state_of: Any = None,
 ) -> JSONResponse | dict[str, Any]:
-    """Validate, execute and check one read. ``disconnected`` is an async predicate, when known."""
+    """Validate, execute and check one read. ``disconnected`` is an async predicate, when known;
+    ``state_of`` answers an extension's running state by id (:meth:`DatasetContext.state_of`)."""
     try:
         query = dataset.query(body.limit, body.filters)
     except DatasetQueryError as exc:
@@ -100,6 +106,7 @@ async def run_dataset(
         operator=operator,
         deadline=time.monotonic() + dataset.deadline_seconds,
         _cancelled=cancelled.is_set,
+        **({"_state_of": state_of} if state_of is not None else {}),
     )
 
     async def watch_disconnect() -> None:
@@ -162,6 +169,16 @@ async def run_import(datasets: Sequence[Dataset], layout_import: LayoutImport, o
         return _error(502, "import_failed", "the layout import failed")
 
 
+def _discovery(
+    datasets: Sequence[Dataset], *, native: bool, layout: InsightsLayout | None, imports: bool
+) -> dict[str, Any]:
+    payload = discovery_payload(datasets, imports=imports)
+    payload["insights"] = readiness(datasets, native=native, layout=layout)
+    if layout is not None:
+        payload["layout"] = layout.descriptor()
+    return payload
+
+
 async def _enabled_owners(request: Request, owners: dict[str, str]) -> set[str] | None:
     """The provider ids whose extension is enabled on this server right now, or ``None`` when every
     dataset is the application's own and there is nothing to check (ADR 0270)."""
@@ -180,15 +197,24 @@ def dataset_router(
     layout_import: LayoutImport | None = None,
     *,
     owners: dict[str, str] | None = None,
+    native: bool = True,
+    layout: InsightsLayout | None = None,
 ) -> APIRouter:
-    """The dataset operations. With no datasets configured the router is empty — no operation
-    exists to call, rather than one that answers an empty list.
+    """The dataset operations. Discovery is always served — it carries the Insights readiness, which
+    an application without datasets still has — but with no datasets configured there is no read or
+    import operation to call, rather than one that answers nothing.
 
     ``owners`` maps a provided dataset's id to the extension that provides it
     (:mod:`.providers`); such a dataset is discovered and read only while that extension is enabled.
+    ``native`` says whether the conversation read model is served, for the readiness summary.
     """
     router = APIRouter()
     if not datasets:
+
+        @router.get("/api/analytics/datasets", dependencies=[Depends(require_launcher_read)])
+        async def api_analytics_no_datasets() -> dict[str, Any]:
+            return _discovery([], native=native, layout=layout, imports=False)
+
         return router
     owners = dict(owners or {})
     by_id = {dataset.id: dataset for dataset in datasets}
@@ -209,7 +235,7 @@ def dataset_router(
 
     @router.get("/api/analytics/datasets", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_datasets(request: Request) -> dict[str, Any]:
-        return discovery_payload(await visible(request), imports=layout_import is not None)
+        return _discovery(await visible(request), native=native, layout=layout, imports=layout_import is not None)
 
     @router.post("/api/analytics/datasets/{dataset_id}/query", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_dataset_query(
@@ -227,6 +253,9 @@ def dataset_router(
             db=_database_or_none(request),
             operator=operator,
             disconnected=request.is_disconnected,
+            state_of=lambda extension_id: (getattr(request.app.state, "extension_states", None) or {}).get(
+                extension_id
+            ),
         )
 
     return router

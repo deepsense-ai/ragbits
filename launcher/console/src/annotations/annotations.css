@@ -1,0 +1,23 @@
+/* The parts of the Annotation dimensions page added with the Insights contract (readiness, drill-in
+   links, examples). The cards themselves are styled in style.css; this file only adds to them. */
+
+/* Readiness: the module's own state, the same block the Insights shell reads. */
+.dimReadiness .accessState.ok{background:var(--ok-bg);color:var(--ok)}
+.dimReadiness .accessState.warn{background:var(--warn-bg);color:var(--warn)}
+.dimChecks{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:12px;color:var(--ink-dim)}
+.dimChecks li>span{display:inline-block;width:1.2em;color:var(--ok)}
+.dimChecks li.is-bad,.dimChecks li.is-bad>span{color:var(--bad)}
+.dimChecks em{font-style:normal;color:var(--ink-faint)}
+
+/* Two links can share the statistics header now; the first takes the free space. */
+.dimStatsHead small{margin-right:auto}
+a.dimStatsMore{text-decoration:underline}
+
+/* Per-label drill-in: Analytics first, then the most recent conversations carrying the label. */
+.dimDrill{white-space:nowrap}
+.dimDrill a{color:var(--accent-hover);margin-left:6px}
+.dimDrill a:first-child{margin-left:0}
+
+/* Example starting points above a new dimension's form. */
+.dimExamples{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:var(--gap-2)}
+.dimExamples small{font:500 10px var(--font-mono);color:var(--ink-faint);letter-spacing:1.1px;text-transform:uppercase}

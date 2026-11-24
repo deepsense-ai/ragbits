@@ -11,12 +11,22 @@
  * The document saves whole: leaving a dimension out is how one is deleted, and merging two
  * concurrent edits of a set would silently resurrect what the other operator removed. A save
  * therefore carries the revision it read, and a conflict comes back with the document that won.
+ *
+ * Above both lists sits the module's Insights readiness (`ragbits.insights.v1` §4) as the running
+ * instance reports it, and every card carries its effective source and taxonomy version. A card's
+ * numbers drill into Analytics over the native `annotations` facts with the contract's link
+ * (`analyticsHref`), restricted to current labels; a conversation link is offered only to an
+ * operator who may read conversations.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { conversationHref } from '../conversation/conversationState'
+import { INSIGHTS_FEATURES, type ModuleReadiness } from '../insights/contract'
 import { analyticsPath } from '../launcherAnalytics'
-import { ANNOTATIONS_MANAGE, allows, type Permissions } from '../permissions'
+import { ANNOTATIONS_MANAGE, CONVERSATIONS_READ, allows, type Permissions } from '../permissions'
 import {
+    DIMENSION_EXAMPLES,
+    type EffectiveDimension,
     type AnnotationsDocument,
     type AnnotationsStatus,
     type DimensionTally,
@@ -33,9 +43,11 @@ import {
     asStatus,
     bumpsVersion,
     describePhase,
+    dimensionAnalyticsHref,
     dimensionFromDraft,
     documentBody,
     draftFromDimension,
+    effectiveOf,
     emptyDimensionDraft,
     labelsFromText,
     nextVersion,
@@ -50,6 +62,7 @@ import {
     withDimension,
     withoutDimension,
 } from './annotationsState'
+import './annotations.css'
 
 /** A refusal that carries a body, which the plain `send` shape throws away. Only the conflict needs
  *  it: recovering from a concurrent write means showing what the other operator saved, and no
@@ -101,6 +114,17 @@ const NEW = '+'
 /** Labels shown on a card before the rest collapse into a count. */
 const LABELS_SHOWN = 8
 
+/** The permission the Analytics page needs — the contract's, so a drill-in link is never offered to an
+ *  operator the page would turn away. */
+const ANALYTICS_READ = INSIGHTS_FEATURES.find((feature) => feature.id === 'analytics')!.permission
+
+/** What a card links to, decided once per page from the operator's permissions. */
+interface Links {
+    analytics: boolean
+    conversations: boolean
+    project: string
+}
+
 export function AnnotationsPage({ project, held }: {
     project: string
     held: Permissions | undefined
@@ -127,6 +151,11 @@ export function AnnotationsPage({ project, held }: {
     const [editing, setEditing] = useState<string>('')
     const [deleting, setDeleting] = useState<string>('')
     const mayManage = allows(held, ANNOTATIONS_MANAGE)
+    const links: Links = {
+        analytics: allows(held, ANALYTICS_READ),
+        conversations: allows(held, CONVERSATIONS_READ),
+        project,
+    }
     const form = useRef<HTMLElement>(null)
     useEffect(() => {
         // Optional-called: jsdom has no `scrollIntoView`, and bringing the form into view is a
@@ -234,6 +263,8 @@ export function AnnotationsPage({ project, held }: {
             {error ? <div className="error accessNotice" role="alert">{error}</div> : null}
             {notice ? <div className="panel accessNotice" role="status">{notice}</div> : null}
 
+            <Readiness readiness={status?.insights ?? null} known={status !== null} mayManage={mayManage} />
+
             <section className="panel">
                 <div className="panelHead">
                     <div>
@@ -250,19 +281,35 @@ export function AnnotationsPage({ project, held }: {
                     : declared.length === 0
                         ? <p className="dimNote">This project’s code declares no dimensions.</p>
                         : <div className="dimGrid">
-                            {declared.map((dimension) => <article key={dimension.name} className="dimCard is-declared">
-                                <div className="dimCardTop">
-                                    <div>
-                                        <h3>{dimension.name}</h3>
-                                        <p>{dimension.labels.length} labels · {describePhase(dimension.phase)}</p>
+                            {declared.map((dimension) => {
+                                const running = effectiveOf(status, dimension.name)
+                                return <article key={dimension.name} className="dimCard is-declared">
+                                    <div className="dimCardTop">
+                                        <div>
+                                            <h3>{dimension.name}</h3>
+                                            <p>{dimension.labels.length} labels · {describePhase(dimension.phase)}</p>
+                                        </div>
+                                        <div className="dimCardTags">
+                                            {running ? <span className="accessState">v{running.version}</span> : null}
+                                            <span className="accessState">code</span>
+                                        </div>
                                     </div>
-                                    <div className="dimCardTags"><span className="accessState">code</span></div>
-                                </div>
-                                <Labels labels={dimension.labels} />
-                                <em className="dimCardHint">
-                                    Declared in this project’s code, {describePhase(dimension.phase)} — edit it there.
-                                </em>
-                            </article>)}
+                                    <Labels labels={dimension.labels} />
+                                    <SourceLine name={dimension.name} running={running} known={status !== null} />
+                                    <Distribution
+                                        name={dimension.name}
+                                        links={links}
+                                        tally={facts ? tally(facts.annotations, dimension.name, dimension.labels) : null}
+                                        open={detailed === dimension.name}
+                                        onToggle={() => setDetailed(detailed === dimension.name ? '' : dimension.name)}
+                                        scanned={facts?.stats?.returned_conversations}
+                                        truncated={facts?.stats?.truncated === true}
+                                    />
+                                    <em className="dimCardHint">
+                                        Declared in this project’s code, {describePhase(dimension.phase)} — edit it there.
+                                    </em>
+                                </article>
+                            })}
                         </div>}
             </section>
 
@@ -314,7 +361,12 @@ export function AnnotationsPage({ project, held }: {
                                 <Labels labels={dimension.labels} />
                                 <p className="dimCardPrompt" title={dimension.prompt}>{dimension.prompt}</p>
                                 <StateNote status={statusOf(status, dimension.name)} enabled={dimension.enabled} />
+                                {dimension.enabled
+                                    ? <SourceLine name={dimension.name} running={effectiveOf(status, dimension.name)} known={status !== null} />
+                                    : <p className="dimCardNote">Switched off — saved and kept, but no turn is classified with it. Labels it already wrote stay.</p>}
                                 <Distribution
+                                    name={dimension.name}
+                                    links={links}
                                     tally={facts ? tally(facts.annotations, dimension.name, dimension.labels) : null}
                                     open={detailed === dimension.name}
                                     onToggle={() => setDetailed(detailed === dimension.name ? '' : dimension.name)}
@@ -405,6 +457,63 @@ function StateNote({ status, enabled }: { status: DimensionStatus | undefined; e
     </p>
 }
 
+/**
+ * The module's readiness as the running instance reports it (`ragbits.insights.v1` §4): one state, one
+ * summary, one check per dimension a turn classifies with — and the failures, named. The same block
+ * the Insights shell reads; shown here because this is the page that fixes what it complains about.
+ */
+function Readiness({ readiness, known, mayManage }: {
+    readiness: ModuleReadiness | null
+    known: boolean
+    mayManage: boolean
+}) {
+    if (!known) return null
+    if (!readiness) {
+        return <p className="dimNote">
+            The running instance does not report readiness — its image predates the Insights contract.
+        </p>
+    }
+    const failing = readiness.checks.filter((check) => !check.ok)
+    const STATE: Record<ModuleReadiness['state'], string> = {
+        ready: 'ready',
+        no_data: 'no labels yet',
+        unconfigured: 'not configured',
+    }
+    return <section className="panel dimReadiness" aria-label="Annotation readiness">
+        <div className="panelHead">
+            <div>
+                <h2>Readiness</h2>
+                <p>{readiness.summary}.</p>
+            </div>
+            <span className={`accessState ${readiness.state === 'ready' ? 'ok' : 'warn'}`}>{STATE[readiness.state]}</span>
+        </div>
+        {readiness.checks.length ? <ul className="dimChecks">
+            {readiness.checks.map((check) => <li key={check.id} className={check.ok ? undefined : 'is-bad'}>
+                <span>{check.ok ? '✓' : '✕'}</span> {check.label}
+                {check.detail ? <em> — {check.detail}</em> : null}
+            </li>)}
+        </ul> : null}
+        {failing.length === 0 && readiness.next_action && mayManage
+            ? <p className="dimNote">Next: {readiness.next_action.label.toLowerCase()} — use Test in a dimension’s form.</p>
+            : null}
+    </section>
+}
+
+/** Where this dimension's labels come from in the running instance, in one line. */
+function SourceLine({ name, running, known }: {
+    name: string
+    running: EffectiveDimension | undefined
+    known: boolean
+}) {
+    if (!known) return null
+    if (!running) {
+        return <p className="dimCardNote is-bad">The running instance does not classify with {name}.</p>
+    }
+    return <p className="dimCardNote">
+        Active · {running.source === 'declared' ? 'declared in code' : 'configured here'} · taxonomy v{running.version}
+    </p>
+}
+
 /** How many labels the compact bar shows before the rest need the panel. */
 const BARS_SHOWN = 4
 
@@ -419,9 +528,12 @@ const percent = (share: number): string => `${Math.round(share * 100)}%`
  * label nothing ever lands on is dead weight. Neither is visible from a list of labels, and neither
  * is visible from a chart that only plots what occurred, which is why the zero rows are kept.
  *
- * Compact by default because a card is a summary; the panel is for when a number looks wrong.
+ * Compact by default because a card is a summary; the panel is for when a number looks wrong. Both
+ * link into Analytics over the current labels when the operator may read it.
  */
-function Distribution({ tally: counts, open, onToggle, scanned, truncated }: {
+function Distribution({ name, links, tally: counts, open, onToggle, scanned, truncated }: {
+    name: string
+    links: Links
     tally: DimensionTally | null
     open: boolean
     onToggle: () => void
@@ -438,6 +550,9 @@ function Distribution({ tally: counts, open, onToggle, scanned, truncated }: {
     return <div className="dimStats">
         <div className="dimStatsHead">
             <small>{counts.conversations} conversation{counts.conversations === 1 ? '' : 's'} labelled</small>
+            {links.analytics
+                ? <a className="dimStatsMore" href={dimensionAnalyticsHref(name)}>Open in Analytics</a>
+                : null}
             <button className="dimStatsMore" onClick={onToggle} aria-expanded={open}>
                 {open ? 'Hide statistics' : 'Statistics'}
             </button>
@@ -447,32 +562,47 @@ function Distribution({ tally: counts, open, onToggle, scanned, truncated }: {
             <span className="dimBarTrack"><i style={{ width: percent(label.share) }} /></span>
             <span className="dimBarCount">{label.main}</span>
         </div>)}
-        {open ? <DistributionDetail counts={counts} scanned={scanned} truncated={truncated} /> : null}
+        {open ? <DistributionDetail name={name} links={links} counts={counts} scanned={scanned} truncated={truncated} /> : null}
     </div>
 }
 
 /**
  * Every label, including the ones nothing landed on, plus the taxonomy versions in the data.
  *
+ * Three roles, counted apart and explained in place, because they are three populations: *leading*
+ * (`main`) and *also current* (`additional`) are what the conversations carry now, written by their
+ * latest classified turn; *earlier only* (`seen_only`) is what they carried once and no longer do —
+ * kept by the sticky `seen` set, and undatable. That last column is never given a date or a link to
+ * a time chart: it is not history, only a record that the label happened.
+ *
  * The version split is here rather than on the card because it is the thing that makes a stored label
  * readable a year later: rows under `v1` were judged by a different prompt than rows under `v2`, and
  * comparing them as though they mean the same thing is the mistake the version exists to prevent.
  */
-function DistributionDetail({ counts, scanned, truncated }: {
+function DistributionDetail({ name, links, counts, scanned, truncated }: {
+    name: string
+    links: Links
     counts: DimensionTally
     scanned: number | undefined
     truncated: boolean
 }) {
-    const unused = counts.labels.filter((label) => !label.retired && label.main === 0 && label.seenOnly === 0)
+    const unused = counts.labels.filter((label) => !label.retired && label.current === 0 && label.seenOnly === 0)
     return <div className="dimStatsPanel">
         <table className="dimStatsTable">
             <thead>
-                <tr><th>Label</th><th>Leading</th><th>Share</th><th>Also seen</th></tr>
+                <tr>
+                    <th>Label</th>
+                    <th title="Role main: the label the latest classified turn led with">Leading</th>
+                    <th>Share</th>
+                    <th title="Role additional: another label the latest classified turn gave">Also current</th>
+                    <th title="Role seen_only: carried at an earlier turn and no longer — undated">Earlier only</th>
+                    {links.analytics || links.conversations ? <th>Drill in</th> : null}
+                </tr>
             </thead>
             <tbody>
                 {counts.labels.map((label) => <tr
                     key={label.label}
-                    className={label.main === 0 && label.seenOnly === 0 ? 'is-unused' : undefined}
+                    className={label.current === 0 && label.seenOnly === 0 ? 'is-unused' : undefined}
                 >
                     <td>
                         {label.label}
@@ -480,10 +610,29 @@ function DistributionDetail({ counts, scanned, truncated }: {
                     </td>
                     <td>{label.main}</td>
                     <td>{label.main ? percent(label.share) : '—'}</td>
+                    <td>{label.additional || '—'}</td>
                     <td>{label.seenOnly || '—'}</td>
+                    {links.analytics || links.conversations ? <td className="dimDrill">
+                        {links.analytics && label.current
+                            ? <a href={dimensionAnalyticsHref(name, label.label)} title={`Conversations currently labelled ${label.label}, in Analytics`}>Analytics</a>
+                            : null}
+                        {links.conversations
+                            ? label.examples.map((example, index) => <a
+                                key={`${example.tenantId}/${example.conversationId}`}
+                                href={conversationHref({ agent: links.project, tenantId: example.tenantId, conversationId: example.conversationId })}
+                                title={`Labelled ${example.at.replace('T', ' ').replace('Z', ' UTC')}`}
+                            >#{index + 1}</a>)
+                            : null}
+                    </td> : null}
                 </tr>)}
             </tbody>
         </table>
+        <p className="dimStatsNote">
+            <b>Leading</b> and <b>also current</b> are what these conversations carry now, written by their
+            latest classified turn. <b>Earlier only</b> is a label a conversation carried at some earlier turn
+            and no longer does: it is kept so nothing a conversation touched is forgotten, but which turn wrote
+            it is not recorded, so it has no date and is never charted over time.
+        </p>
         {counts.versions.length > 1 ? <p className="dimStatsNote">
             Written under {counts.versions.map((v) => `v${v.version} (${v.conversations})`).join(', ')} —
             labels from different versions were judged by different instructions and do not compare
@@ -525,6 +674,10 @@ function DimensionForm({ project, panel, stored, taken, declared, busy, onCancel
     const [draft, setDraft] = useState<DimensionDraft>(
         stored ? draftFromDimension(stored) : emptyDimensionDraft(),
     )
+    /** Examples whose name is free — one already configured or declared is not offered again. */
+    const examples = stored
+        ? []
+        : DIMENSION_EXAMPLES.filter((example) => !taken.includes(example.draft.name) && !declared.includes(example.draft.name))
     const errors = validateDimensionDraft(draft, taken, declared)
     const change = (fields: Partial<DimensionDraft>) => setDraft({ ...draft, ...fields })
     const willBump = bumpsVersion(stored, draft)
@@ -538,6 +691,16 @@ function DimensionForm({ project, panel, stored, taken, declared, busy, onCancel
                     : 'Three steps: what the labels are, how the model chooses, and when it runs.'}</p>
             </div>
         </div>
+
+        {examples.length ? <div className="dimExamples" role="group" aria-label="Start from an example">
+            <small>Start from an example</small>
+            {examples.map((example) => <button
+                key={example.id}
+                type="button"
+                title={example.hint}
+                onClick={() => setDraft({ ...example.draft })}
+            >{example.title}</button>)}
+        </div> : null}
 
         <div className="formStep">
             <span className="formStepNo">1</span>
@@ -669,6 +832,19 @@ function DimensionForm({ project, panel, stored, taken, declared, busy, onCancel
                 />
                 <span>Classify the whole conversation rather than the latest message</span>
             </label>
+            <label className="checkRow">
+                <input
+                    type="checkbox"
+                    checked={draft.enabled}
+                    onChange={(e) => change({ enabled: e.target.checked })}
+                />
+                <span>Active — classify new turns with it once saved</span>
+            </label>
+            {!draft.enabled
+                ? <em className="accessFieldHint">
+                    Saved switched off: Test it above, then switch it on from its card. Nothing is classified until then.
+                </em>
+                : null}
             </div>
         </div>
 

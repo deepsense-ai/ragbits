@@ -1,0 +1,167 @@
+{
+  "contract": "ragbits.insights.v1",
+  "dataset": "feedback.conversation_ratings",
+  "version": 1,
+  "owner": "feedback",
+  "grain": "one rated conversation: its owner's current 0-5 rating (unrated conversations have no row)",
+  "columns": [
+    {
+      "name": "tenant_id",
+      "type": "string",
+      "title": "Tenant",
+      "role": "conversation_tenant",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "conversation_id",
+      "type": "string",
+      "title": "Conversation",
+      "role": "conversation_id",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "rating",
+      "type": "integer",
+      "title": "Rating",
+      "role": "value",
+      "description": "",
+      "filters": [
+        "eq",
+        "in",
+        "gte",
+        "lt"
+      ]
+    },
+    {
+      "name": "agent",
+      "type": "string",
+      "title": "Agent",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "rated_at",
+      "type": "datetime",
+      "title": "Rated at",
+      "role": "time",
+      "description": "",
+      "filters": [
+        "gte",
+        "lt"
+      ]
+    },
+    {
+      "name": "first_rated_at",
+      "type": "datetime",
+      "title": "First rated at",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "retained",
+      "type": "boolean",
+      "title": "Retained after erasure",
+      "role": null,
+      "description": "The conversation was erased; its scrubbed rating is kept and links nowhere (ADR 0064).",
+      "filters": []
+    }
+  ],
+  "metrics": [
+    {
+      "id": "rated",
+      "title": "Rated conversations",
+      "format": "number",
+      "description": "Rows in scope; a 0 counts as rated."
+    },
+    {
+      "id": "mean_rating",
+      "title": "Mean rating",
+      "format": "number",
+      "description": "Mean over rated conversations; null when none."
+    },
+    {
+      "id": "zero_ratings",
+      "title": "Zero ratings",
+      "format": "number",
+      "description": ""
+    },
+    {
+      "id": "unrated",
+      "title": "Unrated conversations",
+      "format": "number",
+      "description": "Live conversations without a rating, when the provider counted them; else null."
+    },
+    {
+      "id": "enabled",
+      "title": "Ratings enabled",
+      "format": "number",
+      "description": "1 when this application offers ratings, 0 when not."
+    }
+  ],
+  "panels": [
+    "rating-distribution",
+    "ratings-per-day"
+  ],
+  "notes": [
+    "c1 rated 0: a rating, counted in rated and mean, never treated as unrated.",
+    "The erased conversation's scrubbed rating is retained with null link columns (ADR 0064).",
+    "unrated counts live conversations without a row; it is null when the provider did not count."
+  ],
+  "result": {
+    "rows": [
+      {
+        "tenant_id": "acme",
+        "agent": "support",
+        "retained": false,
+        "conversation_id": "c1",
+        "rating": 0,
+        "rated_at": "2026-11-12T10:01:00+00:00",
+        "first_rated_at": "2026-11-12T10:01:00+00:00"
+      },
+      {
+        "tenant_id": "acme",
+        "agent": "support",
+        "retained": false,
+        "conversation_id": "c2",
+        "rating": 3,
+        "rated_at": "2026-11-12T11:05:00+00:00",
+        "first_rated_at": "2026-11-12T11:02:00+00:00"
+      },
+      {
+        "tenant_id": "acme",
+        "agent": "billing",
+        "retained": false,
+        "conversation_id": "c3",
+        "rating": 5,
+        "rated_at": "2026-11-13T08:02:00+00:00",
+        "first_rated_at": "2026-11-13T08:02:00+00:00"
+      },
+      {
+        "tenant_id": null,
+        "conversation_id": null,
+        "agent": null,
+        "rating": 4,
+        "retained": true,
+        "rated_at": "2026-11-11T16:00:00+00:00",
+        "first_rated_at": "2026-11-11T16:00:00+00:00"
+      }
+    ],
+    "truncated": false,
+    "complete": true,
+    "total_rows": 4,
+    "metrics": {
+      "rated": 4,
+      "mean_rating": 3.0,
+      "zero_ratings": 1,
+      "unrated": 2,
+      "enabled": 1
+    }
+  }
+}

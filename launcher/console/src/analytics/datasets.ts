@@ -12,8 +12,19 @@
  * skipped with its reason in the status line while the others load. A provider failure is a warning
  * naming the dataset — never an empty table, which would read as "no data".
  */
+import { readinessOf, type LinkFilter, type ModuleReadiness } from '../insights/contract'
 import { datasetImportsPath, datasetQueryPath, datasetsPath } from '../launcherAnalytics'
-import { messageOf, type AnalyticsSource, type ColumnType, type LoadedTable, type PanelSpec, type SourceLoad } from './sources'
+import { describeScopeNote, scopeRows, sinceDate, UNSCOPED, type PageScope, type ScopeColumns, type ScopeNote } from './scope'
+import {
+    messageOf,
+    type AnalyticsSource,
+    type ColumnType,
+    type LoadedTable,
+    type PanelSpec,
+    type ShippedPreset,
+    type SourceLoad,
+    type SourceOutcome,
+} from './sources'
 
 export const DATASET_SCHEMA_VERSION = 1
 
@@ -91,6 +102,12 @@ export interface Discovery {
     imports: boolean
     /** Datasets refused, each with its reason — surfaced, not silently dropped. */
     rejected: { id: string; reason: string }[]
+    /** The Analytics module's `insights` readiness block; `null` from a project older than it. */
+    readiness: ModuleReadiness | null
+    /** The application's shipped Insights layout, when it configured a readable one. */
+    preset?: ShippedPreset
+    /** Why a configured layout could not be read, when it could not. */
+    presetError?: string
 }
 
 export interface DatasetAnswer {
@@ -248,7 +265,15 @@ export function parseDiscovery(value: unknown): Discovery {
     }
     if (!Array.isArray(value.datasets) || value.datasets.length > MAX_DATASETS) throw new Error('the dataset discovery answer has no dataset list')
     if (value.imports !== undefined && typeof value.imports !== 'boolean') throw new Error('the dataset discovery answer has an invalid imports flag')
-    const discovery: Discovery = { datasets: [], imports: value.imports === true, rejected: [] }
+    const discovery: Discovery = { datasets: [], imports: value.imports === true, rejected: [], readiness: readinessOf(value) }
+    if (value.layout !== undefined) {
+        try {
+            discovery.preset = parsePreset(value.layout)
+        } catch (cause) {
+            if (!(cause instanceof Incompatible)) throw cause
+            discovery.presetError = cause.message
+        }
+    }
     const seen = new Set<string>()
     for (const raw of value.datasets) {
         const id = isRecord(raw) && typeof raw.id === 'string' ? raw.id : '(unnamed)'
@@ -263,6 +288,18 @@ export function parseDiscovery(value: unknown): Discovery {
         }
     }
     return discovery
+}
+
+/** A shipped-layout panel reference: a native panel id, or `dataset/panel`. */
+const PANEL_REF = /^(?:[a-z][a-z0-9_]{0,31}(?:\.[a-z][a-z0-9_]{0,31}){1,2}\/)?[a-z0-9][a-z0-9_-]{0,63}$/
+
+/** The `layout` of a discovery answer — the application's shipped Insights layout. */
+export function parsePreset(value: unknown): ShippedPreset {
+    if (!isRecord(value)) fail('the shipped layout is not an object')
+    const panels = Array.isArray(value.panels) ? value.panels : fail('the shipped layout names no panel list')
+    if (panels.length > 50 || panels.some((id) => typeof id !== 'string' || !PANEL_REF.test(id))) fail('the shipped layout names an invalid panel')
+    if (typeof value.rest !== 'boolean') fail('the shipped layout has no rest flag')
+    return { title: text(value.title, 'the shipped layout title', 160), panels: panels as string[], rest: value.rest }
 }
 
 /** A dataset read's answer, checked for the shape the dashboard relies on. */
@@ -293,6 +330,83 @@ export function datasetTable(dataset: DatasetDescriptor, answer: DatasetAnswer):
         rows: answer.rows,
         preferredColumns: dataset.columns.filter((column) => column.role === 'category' || column.role === 'time').map((column) => column.name),
         conversationLink: tenant && conversation ? { tenantColumn: tenant.name, idColumn: conversation.name } : undefined,
+        serverFilters: Object.fromEntries(dataset.columns.filter((column) => column.filters.length).map((column) => [column.name, column.filters])),
+    }
+}
+
+/** A filter as the dataset query operation takes it. */
+export interface QueryFilter {
+    column: string
+    op: string
+    value: unknown
+}
+
+/** The page scope against one dataset: what its provider filters, and what is left to say. */
+export interface DatasetScope {
+    filters: QueryFilter[]
+    note: ScopeNote
+    columns: ScopeColumns
+}
+
+/**
+ * How the page scope reaches a dataset. The agent is the column named `agent`; the time window is
+ * the dataset's `time`-role column. Server-side when the column accepts the operator, in the
+ * browser when the column exists without one, unsupported when there is no such column.
+ */
+export function scopeDataset(dataset: DatasetDescriptor, scope: PageScope, now: Date = new Date()): DatasetScope {
+    const agent = dataset.columns.find((column) => column.name === 'agent')
+    const time = dataset.columns.find((column) => column.role === 'time')
+    const filters: QueryFilter[] = []
+    const note: ScopeNote = { agent: 'unused', time: 'unused' }
+    if (scope.agent !== null) {
+        if (agent?.filters.includes('eq')) {
+            filters.push({ column: agent.name, op: 'eq', value: scope.agent })
+            note.agent = 'server'
+        } else note.agent = agent ? 'browser' : 'unsupported'
+    }
+    const bound = sinceDate(scope.since, now)
+    if (bound !== null) {
+        if (time?.filters.includes('gte')) {
+            filters.push({ column: time.name, op: 'gte', value: bound.toISOString() })
+            note.time = 'server'
+        } else note.time = time ? 'browser' : 'unsupported'
+    }
+    return { filters, note, columns: { agentColumn: agent?.name, timeColumn: time?.name } }
+}
+
+/** One read of a dataset: its answer, or the failure in words. A failure is never an empty table. */
+export async function readDataset(
+    project: string,
+    dataset: DatasetDescriptor,
+    filters: QueryFilter[],
+    signal: AbortSignal
+): Promise<{ answer: DatasetAnswer } | { error: string }> {
+    try {
+        const reply = await fetch(datasetQueryPath(project, dataset.id), {
+            method: 'POST',
+            signal,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(filters.length ? { limit: dataset.limits.default_rows, filters } : { limit: dataset.limits.default_rows }),
+        })
+        if (!reply.ok) return { error: await failureOf(reply) }
+        return { answer: parseAnswer(await reply.json(), dataset) }
+    } catch (cause) {
+        if (signal.aborted) throw cause
+        return { error: messageOf(cause) }
+    }
+}
+
+/** A loaded answer as the Insights summary reads it, rows already narrowed by the page scope. */
+export function outcomeOf(dataset: DatasetDescriptor, read: { answer: DatasetAnswer } | { error: string }, rows?: Record<string, unknown>[], note?: ScopeNote): SourceOutcome {
+    if ('error' in read) return { key: dataset.id, title: dataset.title, state: 'failed', error: read.error, scope: note }
+    return {
+        key: dataset.id,
+        title: dataset.title,
+        state: 'loaded',
+        rows: rows ?? read.answer.rows,
+        metrics: read.answer.metrics,
+        stats: read.answer.stats,
+        scope: note,
     }
 }
 
@@ -422,7 +536,7 @@ function guideOf(dataset: DatasetDescriptor): DatasetGuide {
 /** The application's configured datasets, for any project that announced them. */
 export const datasetSource: AnalyticsSource = {
     id: 'datasets',
-    async load(project, signal): Promise<SourceLoad | null> {
+    async load(project, signal, scope = UNSCOPED): Promise<SourceLoad | null> {
         if (!project.datasets) {
             described = []
             return null
@@ -441,34 +555,50 @@ export const datasetSource: AnalyticsSource = {
             text: `dataset ${rejected.id} is incompatible: ${rejected.reason}`,
             warn: true,
         }))
-        const load: SourceLoad = { tables: [], defaults: [], summary: null, warn: false }
+        if (discovery.presetError) clauses.push({ text: `the shipped Insights layout is unreadable: ${discovery.presetError}`, warn: true })
+        const load: SourceLoad = {
+            tables: [],
+            defaults: [],
+            summary: null,
+            warn: false,
+            outcomes: [],
+            readiness: discovery.readiness,
+            preset: discovery.preset,
+            agents: [],
+        }
         const loaded: DatasetDescriptor[] = []
+        const now = new Date()
         const answers = await Promise.all(
             discovery.datasets.map(async (dataset) => {
-                try {
-                    const reply = await fetch(datasetQueryPath(project.name, dataset.id), {
-                        method: 'POST',
-                        signal,
-                        headers: { 'content-type': 'application/json' },
-                        body: JSON.stringify({ limit: dataset.limits.default_rows }),
-                    })
-                    if (!reply.ok) return { dataset, error: await failureOf(reply) }
-                    return { dataset, answer: parseAnswer(await reply.json(), dataset) }
-                } catch (cause) {
-                    if (signal.aborted) throw cause
-                    return { dataset, error: messageOf(cause) }
-                }
+                const scoped = scopeDataset(dataset, scope, now)
+                return { dataset, scoped, read: await readDataset(project.name, dataset, scoped.filters, signal) }
             })
         )
-        for (const outcome of answers) {
-            if ('error' in outcome) {
-                clauses.push({ text: `${outcome.dataset.title}: ${outcome.error}`, warn: true })
+        const agents = new Set<string>()
+        for (const { dataset, scoped, read } of answers) {
+            if ('error' in read) {
+                clauses.push({ text: `${dataset.title}: ${read.error}`, warn: true })
+                load.outcomes!.push(outcomeOf(dataset, read, undefined, scoped.note))
                 continue
             }
-            load.tables.push(datasetTable(outcome.dataset, outcome.answer))
-            loaded.push(outcome.dataset)
-            clauses.push(describeAnswer(outcome.dataset, outcome.answer))
+            for (const row of read.answer.rows) if (typeof row.agent === 'string' && row.agent) agents.add(row.agent)
+            const rows = scopeRows(read.answer.rows, scoped.columns, scope, scoped.note, now)
+            const table = { ...datasetTable(dataset, { ...read.answer, rows }), scope: scoped.note }
+            table.requery = async (link: LinkFilter[], drillSignal: AbortSignal) => {
+                const filters = [...scoped.filters, ...link.map(([column, op, value]) => ({ column, op, value }))]
+                const again = await readDataset(project.name, dataset, filters, drillSignal)
+                if ('error' in again) return { table: { ...table, rows: [] }, outcome: outcomeOf(dataset, again, undefined, scoped.note) }
+                const narrowed = scopeRows(again.answer.rows, scoped.columns, scope, scoped.note, new Date())
+                return { table: { ...table, rows: narrowed, requery: undefined }, outcome: outcomeOf(dataset, again, narrowed, scoped.note) }
+            }
+            load.tables.push(table)
+            load.outcomes!.push(outcomeOf(dataset, read, rows, scoped.note))
+            loaded.push(dataset)
+            clauses.push(describeAnswer(dataset, read.answer))
+            const unreached = describeScopeNote(dataset.title, scoped.note)
+            if (unreached) clauses.push({ text: unreached, warn: true })
         }
+        load.agents = [...agents]
         load.defaults = orderedDefaults(loaded)
         if (!signal.aborted) described = discovery.datasets.map(guideOf)
         if (discovery.imports) {

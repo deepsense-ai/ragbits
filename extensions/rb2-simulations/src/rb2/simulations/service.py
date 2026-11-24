@@ -73,6 +73,11 @@ ERROR_RESTART = "Simulation interrupted by server restart"
 ERROR_RUN_TIMEOUT = "Simulation timed out"
 ERROR_INTERNAL = "Simulation failed unexpectedly"
 
+#: The Insights contract the readiness block reports under (``ragbits.insights.v1``, ADR 0287).
+INSIGHTS_CONTRACT = "ragbits.insights.v1"
+#: A store without ``count()`` is asked for at most this many runs to tell readiness how many exist.
+_READINESS_SCAN = 1_000
+
 
 class SimulationError(Exception):
     """A refused operation, with the HTTP status the contract assigns it."""
@@ -221,10 +226,76 @@ class SimulationService:
         return sum(len(tasks) for tasks in self._stragglers.values())
 
     def describe(self) -> dict[str, Any]:
+        """The target catalogue and limits. Each target carries ``available`` and, when it cannot
+        run, the ``detail`` its readiness probe gave."""
         return {
             "contract": CONTRACT,
             "targets": [target.wire() for target in self._targets.values()],
             "limits": {"max_turns": MAX_TURNS, "max_concurrent": self.max_concurrent},
+        }
+
+    async def overview(self) -> dict[str, Any]:
+        """``GET /api/console/simulations``: :meth:`describe` plus the ``insights`` readiness block."""
+        described = self.describe()
+        return {**described, "insights": await self.readiness(described["targets"])}
+
+    async def count_runs(self) -> int:
+        """How many runs the store holds now."""
+        count = getattr(self.store, "count", None)
+        if callable(count):
+            return await count()
+        return len(await self.store.recent(_READINESS_SCAN))
+
+    async def readiness(self, targets: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """The ``ragbits.insights.v1`` readiness block (contract §4).
+
+        ``unconfigured`` while no registered target can run (each check names the reason the
+        target's probe gave) or while the service is not accepting runs; ``no_data`` when a target
+        can run and nothing was run yet; ``ready`` once runs exist. Targets themselves are
+        application configuration — nobody registers one from the console — so the unconfigured
+        next action points the operator at the reasons, not at a form.
+        """
+        targets = targets if targets is not None else self.describe()["targets"]
+        checks = []
+        for target in targets:
+            check: dict[str, Any] = {
+                "id": f"target.{target['id']}",
+                "label": target["title"],
+                "ok": target["available"],
+            }
+            if not target["available"]:
+                check["detail"] = target["detail"]
+            checks.append(check)
+        usable = sum(check["ok"] for check in checks)
+        plural = "target" if len(checks) == 1 else "targets"
+        if not self._accepting:
+            checks.append({"id": "service", "label": "Simulation runner", "ok": False, "detail": "Not accepting runs"})
+        runs = await self.count_runs() if self._accepting else 0
+        if not usable or not self._accepting:
+            state = "unconfigured"
+            summary = (
+                f"{len(targets)} {plural} registered, none can run"
+                if not usable
+                else "The simulation runner is not running"
+            )
+            action = {
+                "label": "See why no target can run",
+                "route": "simulations",
+                "permission": "admin:simulations:read",
+            }
+        elif runs == 0:
+            state, summary = "no_data", f"{usable} of {len(targets)} {plural} ready, no runs yet"
+            action = {"label": "Start a run", "route": "simulations", "permission": "admin:simulations:run"}
+        else:
+            state = "ready"
+            summary = f"{usable} {'target' if usable == 1 else 'targets'}, {runs} {'run' if runs == 1 else 'runs'}"
+            action = {"label": "Start a run", "route": "simulations", "permission": "admin:simulations:run"}
+        return {
+            "contract": INSIGHTS_CONTRACT,
+            "state": state,
+            "summary": summary,
+            "checks": checks,
+            "next_action": action,
         }
 
     # --- lifecycle -----------------------------------------------------------------------------
@@ -275,6 +346,11 @@ class SimulationService:
         target = self._targets.get(request.target_id)
         if target is None:
             raise SimulationError(404, "Unknown target")
+        if request.rerun_of is not None:
+            await self._check_rerun(request)
+        reason = target.unavailable()
+        if reason is not None:
+            raise SimulationError(409, f"Target is not available: {reason}")
         if len(self._live) + self._reserved >= self.max_concurrent + self.max_queued:
             raise SimulationError(429, "Too many simulations in progress")
         run = SimulationRun(
@@ -284,6 +360,7 @@ class SimulationService:
             max_turns=request.max_turns,
             status="queued",
             created_at=self._clock(),
+            rerun_of=request.rerun_of,
         )
         # The slot is reserved synchronously (no await since the check), and the admission runs
         # shielded: cancelling this submit cannot separate the stored run from its task.
@@ -293,6 +370,33 @@ class SimulationService:
         admission.add_done_callback(self._admissions.discard)
         admission.add_done_callback(_retrieve)
         return await asyncio.shield(admission)
+
+    async def _check_rerun(self, request: RunRequest) -> None:
+        """A rerun repeats a recorded run exactly: same target, scenario snapshot and turn budget."""
+        assert request.rerun_of is not None
+        recorded = await self.store.get(request.rerun_of)
+        if recorded is None:
+            raise SimulationError(404, "Unknown run to rerun")
+        if (
+            recorded.target_id != request.target_id
+            or recorded.max_turns != request.max_turns
+            or recorded.scenario.digest() != request.scenario.digest()
+        ):
+            raise SimulationError(
+                409, "A rerun repeats the recorded target, scenario and turn budget; start a new run to change them"
+            )
+
+    async def rerun(self, run_id: str) -> SimulationRun:
+        """Start a new run from a recorded run's scenario snapshot, linked to it by ``rerun_of``."""
+        recorded = await self.get(run_id)
+        return await self.submit(
+            RunRequest(
+                target_id=recorded.target_id,
+                scenario=recorded.scenario,
+                max_turns=recorded.max_turns,
+                rerun_of=recorded.id,
+            )
+        )
 
     async def _admit(self, run: SimulationRun, target: SimulationTarget) -> SimulationRun:
         try:

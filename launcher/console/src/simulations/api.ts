@@ -1,3 +1,4 @@
+import { readinessOf } from '../insights/contract'
 import {
   isRunId,
   normalizeRun,
@@ -86,6 +87,9 @@ export function readCatalogue(wire: unknown): SimulationCatalogue {
               id: t.id,
               title: typeof t.title === 'string' && t.title ? t.title : t.id,
               description: typeof t.description === 'string' ? t.description : '',
+              // Absent on a project older than readiness probes: such a target was always runnable.
+              available: t.available !== false,
+              detail: t.available === false && typeof t.detail === 'string' && t.detail ? t.detail.slice(0, 500) : null,
             },
           ]
         })
@@ -94,6 +98,7 @@ export function readCatalogue(wire: unknown): SimulationCatalogue {
       max_turns: Math.min(30, whole(limits.max_turns, 30)),
       max_concurrent: whole(limits.max_concurrent, 1),
     },
+    insights: readinessOf(value),
   }
 }
 

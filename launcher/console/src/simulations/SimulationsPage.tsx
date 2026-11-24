@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { allows, SIMULATIONS_READ, SIMULATIONS_RUN, type Permissions } from '../permissions'
 import { I } from '../console/Icons'
 import { relativeTime } from '../workflows/format'
+import { INSIGHTS_FEATURES, type ModuleReadiness } from '../insights/contract'
 import { SimulationApiError, simulationsApi } from './api'
 import {
   DRAFT_LIMITS,
@@ -13,8 +14,10 @@ import {
   formatLatency,
   isTerminal,
   preferSettled,
+  rerunRequest,
   runMetrics,
   runRequest,
+  runsInAnalytics,
   taskOutcomes,
   type Draft,
   type Run,
@@ -33,7 +36,8 @@ const STATUS_LABEL: Record<RunStatus, string> = {
   queued: 'Queued',
   running: 'Running',
   passed: 'Passed',
-  failed: 'Failed',
+  // Stored `failed` means one thing: the turn budget ran out before every task passed.
+  failed: 'Out of turns',
   cancelled: 'Cancelled',
   error: 'Error',
 }
@@ -55,6 +59,15 @@ const StatusPill = ({ status }: { status: RunStatus }) => (
   <span className={`pill ${STATUS_TONE[status]}`}>{STATUS_LABEL[status]}</span>
 )
 
+/** Who may open Analytics: the Analytics feature's own read permission. */
+const ANALYTICS_READ = INSIGHTS_FEATURES.find((f) => f.id === 'analytics')!.permission
+
+function formatDuration(run: Run): string | null {
+  if (!run.finished_at || !run.created_at) return null
+  const ms = Date.parse(run.finished_at) - Date.parse(run.created_at)
+  return Number.isFinite(ms) && ms >= 0 ? formatLatency(ms) : null
+}
+
 /**
  * Simulations: run a scenario — a simulated user with a persona working through ordered tasks —
  * against a test target the project registered, and read back what happened. Read permission shows
@@ -75,6 +88,7 @@ export function SimulationsPage({
   const [refresh, setRefresh] = useState(0)
   const canRead = allows(permissions, SIMULATIONS_READ)
   const canRun = canRead && allows(permissions, SIMULATIONS_RUN)
+  const canAnalytics = canRead && allows(permissions, ANALYTICS_READ)
   return (
     <main className="simulationsPage">
       <header>
@@ -101,7 +115,15 @@ export function SimulationsPage({
           Simulation read access is required to view this project’s simulations.
         </p>
       ) : (
-        <Workspace key={project} project={project} canRun={canRun} refresh={refresh} pollMs={pollMs} maxPolls={maxPolls} />
+        <Workspace
+          key={project}
+          project={project}
+          canRun={canRun}
+          canAnalytics={canAnalytics}
+          refresh={refresh}
+          pollMs={pollMs}
+          maxPolls={maxPolls}
+        />
       )}
     </main>
   )
@@ -119,12 +141,14 @@ type PollHalt = { reason: 'error'; message: string } | { reason: 'limit' } | nul
 function Workspace({
   project,
   canRun,
+  canAnalytics,
   refresh,
   pollMs,
   maxPolls,
 }: {
   project: string
   canRun: boolean
+  canAnalytics: boolean
   refresh: number
   pollMs: number
   maxPolls: number
@@ -138,6 +162,7 @@ function Workspace({
   const [detailError, setDetailError] = useState('')
   const [halt, setHalt] = useState<PollHalt>(null)
   const [cancelling, setCancelling] = useState('')
+  const [rerunning, setRerunning] = useState('')
   const [actionError, setActionError] = useState('')
   const polls = useRef(0)
   // The first terminal snapshot seen of each run. Every response passes through `settle` as it
@@ -261,10 +286,12 @@ function Workspace({
     [settle],
   )
 
-  const start = async (draft: Draft): Promise<string | null> => {
+  const start = async (draft: Draft): Promise<string | null> => send(runRequest(draft))
+
+  const send = async (body: ReturnType<typeof runRequest>): Promise<string | null> => {
     const signal = life.current?.signal
     try {
-      const run = await api.start(runRequest(draft), signal)
+      const run = await api.start(body, signal)
       if (signal?.aborted) return null
       accept(run)
       setDetail(settle(run))
@@ -278,6 +305,16 @@ function Workspace({
         ? `The project refused the run: ${message(e)}`
         : `The start request failed (${message(e)}). The run may still have been accepted — refresh the history before trying again.`
     }
+  }
+
+  /** Start a new run from `run`'s recorded scenario, linked to it. */
+  const rerun = async (run: Run) => {
+    setRerunning(run.id)
+    setActionError('')
+    const refusal = await send(rerunRequest(run))
+    if (life.current?.signal.aborted) return
+    setRerunning('')
+    if (refusal) setActionError(`Rerun refused: ${refusal}`)
   }
 
   const cancel = async (run: Run) => {
@@ -324,6 +361,7 @@ function Workspace({
   const { catalogue } = state
   return (
     <>
+      <Readiness catalogue={catalogue} canAnalytics={canAnalytics} />
       <p className="simulationChecker simulationsGap">
         <b>How tasks are checked.</b> A task passes when the target’s reply contains its expected text, compared
         without regard to case. This is a deterministic substring check, not a model judging quality; a task with no
@@ -362,12 +400,67 @@ function Workspace({
           error={detailError}
           catalogue={catalogue}
           canRun={canRun}
+          canAnalytics={canAnalytics}
           cancelling={cancelling === selectedId}
           cancel={cancel}
+          rerunning={rerunning === selectedId}
+          rerun={rerun}
+          full={active.length >= catalogue.limits.max_concurrent}
+          select={setSelectedId}
           close={() => setSelectedId(null)}
         />
       )}
     </>
+  )
+}
+
+const READINESS_TONE: Record<ModuleReadiness['state'], string> = { ready: 'ok', no_data: '', unconfigured: 'bad' }
+const READINESS_LABEL: Record<ModuleReadiness['state'], string> = {
+  ready: 'Ready',
+  no_data: 'No runs yet',
+  unconfigured: 'No target can run',
+}
+
+/**
+ * The project's own account of whether simulations can run: each registered target and, for one
+ * that cannot, the reason its readiness probe gave. Targets are the application's configuration —
+ * nothing here registers or enables one — so an unavailable target says what to fix on the server.
+ */
+function Readiness({ catalogue, canAnalytics }: { catalogue: SimulationCatalogue; canAnalytics: boolean }) {
+  const block = catalogue.insights
+  const blocked = catalogue.targets.filter((t) => !t.available)
+  if (!block && blocked.length === 0) return null
+  return (
+    <section className="panel simulationsGap simulationReadiness" aria-labelledby="sim-readiness">
+      <div className="panelHead">
+        <div>
+          <h2 id="sim-readiness">
+            Setup {block && <span className={`pill ${READINESS_TONE[block.state]}`}>{READINESS_LABEL[block.state]}</span>}
+          </h2>
+          {block && <p>{block.summary}</p>}
+        </div>
+        {canAnalytics && block?.state === 'ready' && (
+          <a className="btn small" href={runsInAnalytics()}>
+            Open runs in Analytics
+          </a>
+        )}
+      </div>
+      <ul className="readinessChecks">
+        {catalogue.targets.map((t) => (
+          <li key={t.id}>
+            <span className={`pill ${t.available ? 'ok' : 'bad'}`}>{t.available ? 'Can run' : 'Cannot run'}</span>{' '}
+            <b>{t.title}</b> <span className="mono">{t.id}</span>
+            {!t.available && <small className="help"> {t.detail ?? 'The project reported this target unavailable.'}</small>}
+          </li>
+        ))}
+      </ul>
+      {blocked.length > 0 && (
+        <p className="simulationNote" role="note">
+          A target that cannot run is fixed in the application, not here: set what its readiness check names (an
+          endpoint, a credential) on the server and restart, then Refresh.
+        </p>
+      )}
+    </section>
   )
 }
 
@@ -393,7 +486,7 @@ function ScenarioEditor({
   const problems = draftProblems(draft, catalogue)
   const target = catalogue.targets.find((t) => t.id === draft.targetId)
   const full = activeCount >= catalogue.limits.max_concurrent
-  const noTargets = catalogue.targets.length === 0
+  const noTargets = catalogue.targets.length === 0 || catalogue.targets.every((t) => !t.available)
   const blocked = !canRun || starting || full || noTargets
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
   const setTask = (index: number, patch: Partial<Draft['tasks'][number]>) =>
@@ -421,7 +514,10 @@ function ScenarioEditor({
       <div className="panelHead">
         <div>
           <h2 id={`${id}-title`}>New run</h2>
-          <p>Scenarios are drafted here and kept only on this page; a run keeps the scenario it was started with.</p>
+          <p>
+            Scenarios are drafted here and kept only on this page; a run keeps the scenario it was started with, and
+            Rerun on a run repeats exactly that recorded scenario.
+          </p>
         </div>
         {canRun && loaded && (
           <button
@@ -433,7 +529,7 @@ function ScenarioEditor({
               setError('')
             }}
           >
-            Copy selected scenario
+            Edit selected scenario as new
           </button>
         )}
       </div>
@@ -444,8 +540,9 @@ function ScenarioEditor({
       )}
       {noTargets && (
         <p className="simulationNote" role="note">
-          This project registered no test targets. Targets are enabled explicitly by the application; none is exposed
-          automatically.
+          {catalogue.targets.length === 0
+            ? 'This project registered no test targets. Targets are enabled explicitly by the application; none is exposed automatically.'
+            : 'No registered test target can run right now — see Setup above for what each one is missing.'}
         </p>
       )}
       <form onSubmit={submit} noValidate>
@@ -457,19 +554,19 @@ function ScenarioEditor({
               id={`${id}-target`}
               value={draft.targetId}
               aria-invalid={invalid(!target)}
-              aria-describedby={target?.description ? `${id}-target-help` : undefined}
+              aria-describedby={target?.description || target?.available === false ? `${id}-target-help` : undefined}
               onChange={(e) => set({ targetId: e.target.value })}
             >
               {!target && <option value="">Choose a target</option>}
               {catalogue.targets.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title}
+                <option key={t.id} value={t.id} disabled={!t.available}>
+                  {t.available ? t.title : `${t.title} (cannot run)`}
                 </option>
               ))}
             </select>
-            {target?.description && (
+            {(target?.description || target?.available === false) && (
               <small id={`${id}-target-help`} className="help">
-                {target.description}
+                {target.available ? target.description : `Cannot run: ${target.detail ?? 'unavailable'}`}
               </small>
             )}
           </div>
@@ -646,7 +743,7 @@ function RunHistory({
       <div className="panelHead">
         <div>
           <h2 id="sim-history">Run history</h2>
-          <p>The latest twenty runs on this project.</p>
+          <p>The latest twenty runs on this project. Simulated traffic only — never counted with production conversations.</p>
         </div>
         {polling && (
           <span className="pill warn" role="status">
@@ -692,6 +789,7 @@ function RunHistory({
                     <small>
                       {titleOf(run.target_id)} · {outcomes.filter((o) => o === 'passed').length}/{outcomes.length} tasks ·{' '}
                       {run.turns.length} turn{run.turns.length === 1 ? '' : 's'}
+                      {run.rerun_of ? ' · rerun' : ''}
                     </small>
                   </span>
                   <span className="historyMeta">
@@ -713,16 +811,26 @@ function RunDetail({
   error,
   catalogue,
   canRun,
+  canAnalytics,
   cancelling,
   cancel,
+  rerunning,
+  rerun,
+  full,
+  select,
   close,
 }: {
   run: Run | null
   error: string
   catalogue: SimulationCatalogue
   canRun: boolean
+  canAnalytics: boolean
   cancelling: boolean
   cancel: (run: Run) => void
+  rerunning: boolean
+  rerun: (run: Run) => void
+  full: boolean
+  select: (id: string) => void
   close: () => void
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -748,6 +856,14 @@ function RunDetail({
   const outcomes = taskOutcomes(run)
   const target = catalogue.targets.find((t) => t.id === run.target_id)
   const tokens = (n: number | null) => (n === null ? 'Unknown' : n.toLocaleString())
+  const duration = formatDuration(run)
+  const rerunBlocked = !target
+    ? 'Its target is no longer registered.'
+    : !target.available
+      ? `${target.title} cannot run now.`
+      : full
+        ? 'Wait for an active run to finish.'
+        : '' 
   return (
     <section className="panel simulationDetail" aria-labelledby="sim-detail">
       <div className="panelHead">
@@ -760,6 +876,23 @@ function RunDetail({
             {target ? target.title : <span className="mono">{run.target_id}</span>} · started{' '}
             {run.created_at ? new Date(run.created_at).toLocaleString() : '—'}
             {run.finished_at ? ` · finished ${new Date(run.finished_at).toLocaleString()}` : ''}
+            {duration ? ` · took ${duration}` : ''}
+          </p>
+          <p className="runLineage">
+            {run.scenario_version && (
+              <span title="Digest of the scenario snapshot this run executed">
+                Scenario version <span className="mono">{run.scenario_version}</span>
+              </span>
+            )}
+            {run.rerun_of && (
+              <span>
+                {' '}
+                · Rerun of{' '}
+                <button type="button" className="linkButton mono" onClick={() => select(run.rerun_of!)}>
+                  {run.rerun_of.slice(0, 8)}
+                </button>
+              </span>
+            )}
           </p>
         </div>
         <div className="detailActions">
@@ -767,6 +900,22 @@ function RunDetail({
             <button type="button" className="btn danger small" disabled={cancelling} onClick={() => cancel(run)}>
               {cancelling ? 'Cancelling…' : 'Cancel run'}
             </button>
+          )}
+          {canRun && isTerminal(run) && (
+            <button
+              type="button"
+              className="btn small"
+              disabled={rerunning || rerunBlocked !== ''}
+              title={rerunBlocked || 'Start a new run from this run’s recorded scenario'}
+              onClick={() => rerun(run)}
+            >
+              <I name="reload" size={14} /> {rerunning ? 'Starting…' : 'Rerun'}
+            </button>
+          )}
+          {canAnalytics && (
+            <a className="btn small" href={runsInAnalytics(run.target_id)}>
+              Target runs in Analytics
+            </a>
           )}
           <button type="button" className="btn small" onClick={close}>
             Close
@@ -784,6 +933,12 @@ function RunDetail({
         </p>
       )}
       {run.status !== 'error' && run.error && <p className="error">{run.error}</p>}
+      {run.outcome === 'turn_limit' && (
+        <p role="status" className="simulationNote turnLimit">
+          <b>Out of turns.</b> The turn budget of {run.max_turns} ran out before every task passed; the run did not
+          error.
+        </p>
+      )}
       <div className="metrics simulationMetrics">
         <article>
           <small>Tasks passed</small>

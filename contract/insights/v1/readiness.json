@@ -1,0 +1,35 @@
+{
+  "contract": "ragbits.insights.v1",
+  "notes": [
+    "Each module adds an additive `insights` block to the console describe answer it already serves; the launcher relays those answers verbatim.",
+    "A module reports only ready, no_data or unconfigured. disabled, unauthorized and unavailable are derived by the console shell, never reported by a module.",
+    "next_action.route is a console route id (launcher/console/src/routes.ts); permission names the console permission the action needs, so the shell hides it from an operator who lacks it."
+  ],
+  "sources": {
+    "analytics": "GET /api/analytics/datasets -> .insights",
+    "evaluations": "GET /api/console/evaluations -> .insights",
+    "annotations": "GET /api/annotations/status -> .insights",
+    "simulations": "GET /api/console/simulations -> .insights",
+    "feedback": "derived: extension enabled, plus metrics.enabled of feedback.conversation_ratings when Analytics can read it",
+    "experiments": "derived: extension enabled only"
+  },
+  "modules": {
+    "analytics": {"contract": "ragbits.insights.v1", "state": "ready", "summary": "4 quality datasets, 10 default panels",
+      "checks": [{"id": "dataset.evaluations.scores", "label": "Online evaluation scores", "ok": true},
+                 {"id": "dataset.feedback.conversation_ratings", "label": "Conversation ratings", "ok": true},
+                 {"id": "dataset.simulations.runs", "label": "Simulation runs", "ok": true},
+                 {"id": "dataset.evaluations.batch_scores", "label": "Batch evaluation scores", "ok": true}],
+      "next_action": null},
+    "evaluations": {"contract": "ragbits.insights.v1", "state": "unconfigured", "summary": "2 metrics available, no evaluation saved",
+      "checks": [{"id": "metric.assistant_contains", "label": "Assistant contains", "ok": true},
+                 {"id": "metric.llm_judge.groundedness", "label": "Groundedness judge", "ok": false, "detail": "Judge model credential is not set on the server"}],
+      "next_action": {"label": "Create an evaluation", "route": "evaluations", "permission": "admin:evaluations:manage"}},
+    "annotations": {"contract": "ragbits.insights.v1", "state": "no_data", "summary": "2 dimensions active, nothing classified yet",
+      "checks": [{"id": "dimension.topic", "label": "topic (declared, v3)", "ok": true},
+                 {"id": "dimension.outcome", "label": "outcome (configured, v1)", "ok": true}],
+      "next_action": {"label": "Preview a dimension", "route": "annotations", "permission": "admin:annotations:manage"}},
+    "simulations": {"contract": "ragbits.insights.v1", "state": "ready", "summary": "1 target, 5 runs",
+      "checks": [{"id": "target.support-staging", "label": "Support agent (staging)", "ok": true}],
+      "next_action": {"label": "Start a run", "route": "simulations", "permission": "admin:simulations:run"}}
+  }
+}

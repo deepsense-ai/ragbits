@@ -48,7 +48,7 @@ def router():
 
     @routes.get("", dependencies=read)
     async def describe(request: Request):
-        return service(request).describe()
+        return await service(request).describe()
 
     @routes.get("/definitions", dependencies=read)
     async def definitions(request: Request):

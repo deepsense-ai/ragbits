@@ -9,7 +9,8 @@
  */
 import { analyticsPath } from '../launcherAnalytics'
 import { assertCurrentAnalyticsPayload } from './dashboardState'
-import type { AnalyticsSource, ColumnType, LoadedTable, PanelSpec, SourceLoad } from './sources'
+import { browserNote, describeScopeNote, isScoped, scopeRows, UNSCOPED, type PageScope, type ScopeColumns } from './scope'
+import type { AnalyticsSource, ColumnType, LoadedTable, PanelSpec, SourceLoad, SourceOutcome } from './sources'
 
 export type NativeTable = 'conversations' | 'turns' | 'annotations' | 'subagents' | 'subagent_runs' | 'spend'
 
@@ -289,6 +290,22 @@ export function nativePanels(payload: FactsPayload): PanelSpec[] {
             },
         },
         {
+            id: 'annotation-label-distribution',
+            // Rows are (conversation, dimension, label, role); `is_current` keeps the labels a
+            // conversation carries now, one row each, so the row count is conversations carrying
+            // that label. A conversation with two labels counts under both: this is a distribution
+            // of labels, not a partition of conversations — no spend is ever summed here.
+            title: 'annotation labels — conversations carrying each label now',
+            table: 'annotations',
+            config: {
+                group_by: ['dimension', 'label'],
+                columns: ['conversation_id'],
+                aggregates: { conversation_id: 'count' },
+                filter: [['is_current', '==', 1]],
+                plugin: 'X Bar',
+            },
+        },
+        {
             id: 'labels-current-vs-ever',
             title: 'labels — carried now vs ever',
             table: 'annotations',
@@ -376,9 +393,21 @@ export function describeFacts(payload: FactsPayload): { text: string; warn: bool
     }
 }
 
-export function nativeTables(payload: FactsPayload): LoadedTable[] {
+/** The column each native table is scoped by: every table carries `agent`; the time is its own. */
+export const NATIVE_SCOPE: Record<NativeTable, ScopeColumns> = {
+    conversations: { agentColumn: 'agent', timeColumn: 'created_at' },
+    turns: { agentColumn: 'agent', timeColumn: 'created_at' },
+    // A label's own time is inexact for `seen_only` rows; the conversation's start never is.
+    annotations: { agentColumn: 'agent', timeColumn: 'conv_created_at' },
+    subagents: { agentColumn: 'agent', timeColumn: 'at' },
+    subagent_runs: { agentColumn: 'agent', timeColumn: 'started_at' },
+    spend: { agentColumn: 'agent', timeColumn: 'at' },
+}
+
+export function nativeTables(payload: FactsPayload, scope: PageScope = UNSCOPED, now: Date = new Date()): LoadedTable[] {
     const served = (Object.keys(NATIVE_SCHEMAS) as NativeTable[]).filter((name) => Array.isArray(payload[name]))
     return served.map((name) => {
+        const note = browserNote(scope, NATIVE_SCOPE[name])
         const schema = { ...NATIVE_SCHEMAS[name] }
         if (name === 'conversations') {
             for (const column of payload.label_columns) schema[column] = 'string'
@@ -387,7 +416,8 @@ export function nativeTables(payload: FactsPayload): LoadedTable[] {
             key: name,
             title: NATIVE_TABLE_TITLES[name],
             schema,
-            rows: payload[name] ?? [],
+            rows: scopeRows(payload[name] ?? [], NATIVE_SCOPE[name], scope, note, now),
+            scope: isScoped(scope) ? note : undefined,
             inferFromRows: true,
             preferredColumns: payload.label_columns,
             conversationLink: { tenantColumn: 'tenant_id', idColumn: 'conversation_id' },
@@ -395,9 +425,49 @@ export function nativeTables(payload: FactsPayload): LoadedTable[] {
     })
 }
 
+/**
+ * The native read as the Insights summary sees it: conversations and their annotation coverage.
+ *
+ * Counted over the conversation rows — one per conversation — so an annotated conversation with
+ * five labels counts once, and the unannotated remainder is measurable. Over a scoped page the
+ * counts are of the scoped rows; over a truncated scan they cover only what was scanned, and the
+ * stats say so.
+ */
+export function nativeOutcomes(payload: FactsPayload, tables: LoadedTable[]): SourceOutcome[] {
+    const conversations = tables.find((table) => table.key === 'conversations')
+    const annotations = tables.find((table) => table.key === 'annotations')
+    if (!conversations) return []
+    const rows = conversations.rows
+    const annotated = rows.filter((row) => typeof row.annotated === 'number' && row.annotated > 0).length
+    const stats = {
+        returned_rows: rows.length,
+        limit: payload.scope.limit,
+        truncated: payload.stats.truncated,
+        complete: payload.stats.summary_complete && !payload.stats.truncated,
+        total_rows: payload.stats.total_conversations,
+        stop_reason: payload.stats.stop_reason,
+    }
+    const scope = conversations.scope
+    const outcomes: SourceOutcome[] = [
+        { key: 'conversations', title: NATIVE_TABLE_TITLES.conversations, state: 'loaded', rows, stats, scope, metrics: { conversations: rows.length } },
+    ]
+    if (annotations) {
+        outcomes.push({
+            key: 'annotations',
+            title: NATIVE_TABLE_TITLES.annotations,
+            state: 'loaded',
+            rows: annotations.rows,
+            stats: { ...stats, returned_rows: annotations.rows.length },
+            scope: annotations.scope,
+            metrics: { conversations: rows.length, annotated, unannotated: rows.length - annotated },
+        })
+    }
+    return outcomes
+}
+
 export const nativeSource: AnalyticsSource = {
     id: 'native',
-    async load(project, signal): Promise<SourceLoad | null> {
+    async load(project, signal, scope = UNSCOPED): Promise<SourceLoad | null> {
         if (!project.native) return null
         const response = await fetch(analyticsPath(project.name, 'facts'), { signal })
         if (!response.ok) {
@@ -407,12 +477,19 @@ export const nativeSource: AnalyticsSource = {
         assertCurrentAnalyticsPayload(body)
         const payload = body as FactsPayload
         const summary = describeFacts(payload)
+        const tables = nativeTables(payload, scope)
+        // The scope is applied in the browser over the scanned rows: said once, for the whole read.
+        const scoped = isScoped(scope) ? describeScopeNote('conversation analytics', tables[0]?.scope) : null
+        const agents = new Set<string>(payload.scope.agents)
+        for (const row of payload.conversations) if (typeof row.agent === 'string' && row.agent) agents.add(row.agent)
         return {
-            tables: nativeTables(payload),
+            tables,
             defaults: nativePanels(payload),
-            summary: summary.text,
-            warn: summary.warn,
+            summary: scoped ? `${summary.text} · ${scoped}` : summary.text,
+            warn: summary.warn || scoped !== null,
             conversationReader: payload.scope.source,
+            outcomes: nativeOutcomes(payload, tables),
+            agents: [...agents],
         }
     },
 }

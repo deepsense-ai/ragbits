@@ -1,5 +1,6 @@
 /**
- * The feedback extension's frontend plugin: message thumbs.
+ * The feedback extension's frontend plugin: message thumbs, and — when the application opts in —
+ * the owner's 0–5 rating of the whole conversation (`ConversationRating.tsx`, ADR 0287).
  *
  * It renders nothing of its own — the timeline's `MessageActions` already
  * knows how to draw thumbs against a `FeedbackApi`. What lives here is the
@@ -18,6 +19,7 @@ import {
 } from '@ragbits/agui'
 import type { FeedbackApi } from '@ragbits/agui-react'
 import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
+import { ConversationRatingControl, parseConversationRatingConfig } from './ConversationRating'
 
 /** `features.feedback` — which thumbs the server enabled, and the reason vocabulary it will
  *  accept (the server validates what it advertises; a second hardcoded copy would drift). */
@@ -170,7 +172,8 @@ function FeedbackUi({ ctx }: { ctx: ChatPluginUiContext }) {
     // On unmount (plugin disabled, widget torn down), leave no orphaned thumbs behind.
     useEffect(() => () => setFeedback(undefined), [setFeedback])
 
-    return null
+    const conversationRating = useMemo(() => parseConversationRatingConfig(ctx.featureConfig), [ctx.featureConfig])
+    return conversationRating ? <ConversationRatingControl ctx={ctx} config={conversationRating} /> : null
 }
 
 const plugin: ChatPlugin = { name: 'feedback', Ui: FeedbackUi }

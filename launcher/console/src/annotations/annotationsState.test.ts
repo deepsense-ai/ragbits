@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
+import statusExample from '../../../../contract/agent-image/v1/annotation-status.example.json'
+import { parseAnalyticsLink } from '../insights/contract'
+import { LINKS_FIXTURE } from '../insights/fixtures'
 import {
     type AnnotationFact,
+    DIMENSION_EXAMPLES,
+    asStatus,
+    dimensionAnalyticsHref,
+    effectiveOf,
     type Dimension,
     type DimensionDraft,
     asFacts,
@@ -292,6 +299,111 @@ describe('tallying what a dimension has labelled', () => {
             fact({ conversation_id: 'c2', at: '2026-09-08T12:00:00Z' }),
         ]
         expect(tally(facts, 'intent', ['search']).lastAt).toBe('2026-09-08T12:00:00Z')
+    })
+})
+
+describe('current, additional and seen-only labels', () => {
+    const fact = (over: Partial<AnnotationFact> = {}): AnnotationFact => ({
+        conversation_id: 'c1',
+        tenant_id: 't1',
+        dimension: 'topic',
+        label: 'billing',
+        role: 'main',
+        version: '1',
+        at: '2026-09-08T10:00:00Z',
+        time_exact: 1,
+        ...over,
+    })
+
+    /// A multi-label conversation: billing leads, account rides along, refund was touched earlier.
+    const conversation = [
+        fact({ label: 'billing', role: 'main' }),
+        fact({ label: 'account', role: 'additional' }),
+        fact({ label: 'refund', role: 'seen_only', time_exact: 0, at: '2026-09-08T10:00:00Z' }),
+        fact({ conversation_id: 'c2', label: 'account', role: 'main', at: '2026-09-08T09:00:00Z' }),
+    ]
+
+    it('counts an additional label as current, never as merely seen', () => {
+        const counts = tally(conversation, 'topic', ['billing', 'account', 'refund'])
+        const account = counts.labels.find((l) => l.label === 'account')!
+
+        expect(account).toMatchObject({ main: 1, additional: 1, current: 2, seenOnly: 0 })
+        // Share is of the primary label only, so the bars still add up to the classified conversations.
+        expect(account.share).toBeCloseTo(1 / 2)
+        expect(counts.labels.find((l) => l.label === 'refund')).toMatchObject({ current: 0, seenOnly: 1 })
+    })
+
+    it('never lets a seen-only stand-in time move the last classification', () => {
+        const facts = [
+            fact({ at: '2026-09-08T10:00:00Z' }),
+            fact({ label: 'refund', role: 'seen_only', time_exact: 0, at: '2026-09-09T00:00:00Z' }),
+        ]
+        expect(tally(facts, 'topic', ['billing', 'refund']).lastAt).toBe('2026-09-08T10:00:00Z')
+    })
+
+    it('reads an older payload without time_exact as exact for current roles only', () => {
+        const facts = [
+            fact({ time_exact: undefined, at: '2026-09-08T10:00:00Z' }),
+            fact({ label: 'refund', role: 'seen_only', time_exact: undefined, at: '2026-09-10T00:00:00Z' }),
+        ]
+        expect(tally(facts, 'topic', ['billing', 'refund']).lastAt).toBe('2026-09-08T10:00:00Z')
+    })
+
+    it('offers recent conversations only for labels they carry now, newest first', () => {
+        const counts = tally(conversation, 'topic', ['billing', 'account', 'refund'])
+
+        expect(counts.labels.find((l) => l.label === 'account')!.examples).toEqual([
+            { tenantId: 't1', conversationId: 'c1', at: '2026-09-08T10:00:00Z' },
+            { tenantId: 't1', conversationId: 'c2', at: '2026-09-08T09:00:00Z' },
+        ])
+        expect(counts.labels.find((l) => l.label === 'refund')!.examples).toEqual([])
+    })
+})
+
+describe('the Analytics drill-in', () => {
+    it('is the contract\'s current-label link over the native annotations facts', () => {
+        const example = LINKS_FIXTURE.examples.find((e) => e.link.dataset === 'annotations')!
+
+        expect(dimensionAnalyticsHref('topic', 'billing')).toBe(example.href)
+    })
+
+    it('filters a whole dimension to its current labels and parses back', () => {
+        const href = dimensionAnalyticsHref('outcome')
+
+        expect(parseAnalyticsLink(href.slice(href.indexOf('?')))).toEqual({
+            dataset: 'annotations',
+            filters: [['dimension', 'eq', 'outcome'], ['role', 'in', ['main', 'additional']]],
+        })
+    })
+})
+
+describe('reading the status answer', () => {
+    it('reads the published example: effective sources, switched-off names and readiness', () => {
+        const status = asStatus(statusExample)!
+
+        expect(status.disabled).toEqual(['topic'])
+        expect(effectiveOf(status, 'language')).toMatchObject({ source: 'declared', version: '3' })
+        expect(effectiveOf(status, 'mood')).toMatchObject({ source: 'configured', version: '2' })
+        expect(status.insights).toMatchObject({ contract: 'ragbits.insights.v1', state: 'ready' })
+        expect(status.insights!.checks.filter((c) => !c.ok).map((c) => c.id)).toEqual(['dimension.sentiment'])
+    })
+
+    it('reads an instance older than the readiness block as no readiness, not a failure', () => {
+        const status = asStatus({ revision: 1, dimensions: [] })!
+
+        expect(status.effective).toEqual([])
+        expect(status.disabled).toEqual([])
+        expect(status.insights).toBeNull()
+    })
+})
+
+describe('the example dimensions', () => {
+    it('are each a valid draft that starts switched off', () => {
+        for (const example of DIMENSION_EXAMPLES) {
+            expect(validateDimensionDraft(example.draft, [], [])).toEqual({})
+            expect(example.draft.enabled).toBe(false)
+        }
+        expect(DIMENSION_EXAMPLES.map((e) => e.id)).toEqual(['topic', 'language', 'outcome'])
     })
 })
 

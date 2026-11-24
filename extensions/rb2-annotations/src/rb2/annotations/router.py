@@ -15,8 +15,10 @@ nothing. It is the only way to find out whether a prompt works *before* it start
 turn of every conversation, and (because building the client is what fails when a key is missing)
 the only way to learn that this instance cannot classify at all without waiting for a real turn.
 
-**Status** reports what the loaded dimensions are observed to be doing, and which revision this
-instance is running. Observation, never prediction: see :class:`~rb2.annotations.llm.ClassifierProbe`
+**Status** reports what the loaded dimensions are observed to be doing, which revision this
+instance is running, every dimension a turn classifies with and its effective source (declared or
+configured), and the Insights readiness block (``ragbits.insights.v1`` §4, see
+:mod:`rb2.annotations.readiness`). Observation, never prediction: see :class:`~rb2.annotations.llm.ClassifierProbe`
 for why a taxonomy cannot be pronounced healthy at the moment it is built.
 
 Guarded by the launcher's signature, on this surface's own scope. Not the project token: that one
@@ -153,9 +155,25 @@ def build_router(hooks: _AnnotationHooks) -> APIRouter:
 
     @router.get("/api/annotations/status", dependencies=[Depends(require_launcher)])
     async def status(request: Request) -> dict[str, Any]:
-        return _provider(request, hooks).status()
+        return _provider(request, hooks).status(await _labelled(request))
 
     return router
+
+
+async def _labelled(request: Request) -> Any:
+    """Whether anything is labelled yet, for the readiness block — ``None`` when the server has no
+    open database to ask (a bare router in a test) or the read fails. Never raises: a status answer
+    that failed over its readiness line would hide the per-dimension health it exists to show."""
+    from .serve import labelled_conversations  # noqa: PLC0415 — serve builds this router
+
+    db = getattr(request.app.state, "db", None)
+    if db is None:
+        return None
+    try:
+        return await asyncio.to_thread(labelled_conversations, db)
+    except Exception:
+        logger.exception("could not read whether any conversation is labelled")
+        return None
 
 
 def _provider(request: Request, hooks: _AnnotationHooks) -> Any:

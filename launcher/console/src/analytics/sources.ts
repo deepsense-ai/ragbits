@@ -15,6 +15,9 @@
  * the stored key is never rewritten, so a rolled-back console still reads the layout it wrote.
  */
 
+import type { LinkFilter, ModuleReadiness } from '../insights/contract'
+import { UNSCOPED, type PageScope, type ScopeNote } from './scope'
+
 /** A column type Perspective accepts in a schema. */
 export type ColumnType = 'string' | 'integer' | 'float' | 'boolean' | 'datetime'
 
@@ -45,6 +48,49 @@ export interface LoadedTable {
     /** Offered first in a panel's group-by and split-by pickers. */
     preferredColumns?: string[]
     conversationLink?: ConversationLink
+    /** Which server-side filter operators each column accepts — a dataset's declaration. */
+    serverFilters?: Record<string, readonly string[]>
+    /** How the page scope reached this table, when one was asked for. */
+    scope?: ScopeNote
+    /**
+     * Read this table again with server-side filters, for a drill-in: the same dataset, narrowed
+     * by its provider. Only a table whose source can filter offers it.
+     */
+    requery?: (filters: LinkFilter[], signal: AbortSignal) => Promise<{ table: LoadedTable; outcome: SourceOutcome }>
+}
+
+/**
+ * What one table's read came to, for the Insights summary: the provider's population metrics and
+ * completeness, or the failure — kept apart from a table that is simply not offered, so a failed
+ * provider never reads as missing data.
+ */
+export interface SourceOutcome {
+    key: string
+    title: string
+    state: 'loaded' | 'failed'
+    /** The failure, in words, when `state` is `failed`. */
+    error?: string
+    rows?: Record<string, unknown>[]
+    /** Population metrics the answering side computed over what it scanned; `null` is unknown. */
+    metrics?: Record<string, number | null>
+    stats?: {
+        returned_rows: number
+        limit?: number
+        truncated: boolean
+        complete: boolean
+        total_rows: number | null
+        stop_reason: string | null
+    }
+    scope?: ScopeNote
+}
+
+/** The application's shipped Insights layout (`analytics(insights=InsightsLayout(...))`). */
+export interface ShippedPreset {
+    title: string
+    /** Panel ids in order: native ids, and `dataset/panel` for a dataset's default panel. */
+    panels: string[]
+    /** Whether the unnamed default panels follow the named ones. */
+    rest: boolean
 }
 
 /** A panel as a layout describes it: which table, what the viewer shows, where it sits. */
@@ -73,6 +119,14 @@ export interface SourceLoad {
     conversationReader?: string
     /** Panels saved by an older page this source can bring into the current layout. */
     importPanels?: () => Promise<{ table: string; title: string; config: Record<string, unknown> }[] | null>
+    /** Each table's read, loaded or failed. */
+    outcomes?: SourceOutcome[]
+    /** The Analytics module's own `insights` readiness block, when this source read it. */
+    readiness?: ModuleReadiness | null
+    /** The application's shipped Insights layout, when it configured one. */
+    preset?: ShippedPreset
+    /** Agents the source's rows name — what the page's agent picker offers. */
+    agents?: string[]
 }
 
 /** What discovery learned about a project from its public feature announcement. */
@@ -87,7 +141,8 @@ export interface ProjectCapabilities {
 export interface AnalyticsSource {
     /** Stable, for logs and tests. */
     id: string
-    load(project: ProjectCapabilities, signal: AbortSignal): Promise<SourceLoad | null>
+    /** `scope` is the page's agent and time window; a source applies what it can and notes the rest. */
+    load(project: ProjectCapabilities, signal: AbortSignal, scope?: PageScope): Promise<SourceLoad | null>
 }
 
 /** A failure message, from whatever was thrown. */
@@ -136,11 +191,16 @@ export function columnsOf(table: LoadedTable): string[] {
  * clause naming it — one unreachable source must not cost the reader every other source's panels.
  * An abort is not a failure to report: it is rethrown for the load that was superseded.
  */
-export async function loadSources(sources: readonly AnalyticsSource[], project: ProjectCapabilities, signal: AbortSignal): Promise<SourceLoad[]> {
+export async function loadSources(
+    sources: readonly AnalyticsSource[],
+    project: ProjectCapabilities,
+    signal: AbortSignal,
+    scope: PageScope = UNSCOPED
+): Promise<SourceLoad[]> {
     const settled = await Promise.all(
         sources.map(async (source): Promise<SourceLoad | null> => {
             try {
-                return await source.load(project, signal)
+                return await source.load(project, signal, scope)
             } catch (cause) {
                 if (signal.aborted) throw cause
                 const label = source.id === 'native' ? 'conversation analytics' : source.id
@@ -163,6 +223,12 @@ export interface CombinedLoad {
     warn: boolean
     conversationReader: string | undefined
     importers: NonNullable<SourceLoad['importPanels']>[]
+    outcomes: SourceOutcome[]
+    /** The Analytics module's readiness: a block, `null` when discovery answered without one,
+     *  `undefined` when no source read discovery. */
+    readiness: ModuleReadiness | null | undefined
+    preset: ShippedPreset | undefined
+    agents: string[]
 }
 
 /**
@@ -208,16 +274,35 @@ export function combineLoads(outcomes: readonly SourceLoad[]): CombinedLoad {
             aliases.set(legacy, table.key)
         }
     }
+    const preset = outcomes.find((outcome) => outcome.preset !== undefined)?.preset
+    const defaults = outcomes.flatMap((outcome) => outcome.defaults).filter((panel) => keys.has(panel.table))
     return {
         tables,
-        defaults: outcomes.flatMap((outcome) => outcome.defaults).filter((panel) => keys.has(panel.table)),
+        defaults: preset ? applyPreset(defaults, preset) : defaults,
         aliases,
         status: clauses.join(' · '),
         warnings,
         warn: outcomes.some((outcome) => outcome.warn) || conflict,
         conversationReader: outcomes.find((outcome) => outcome.conversationReader !== undefined)?.conversationReader,
         importers: outcomes.flatMap((outcome) => (outcome.importPanels ? [outcome.importPanels] : [])),
+        outcomes: outcomes.flatMap((outcome) => outcome.outcomes ?? []),
+        readiness: outcomes.find((outcome) => outcome.readiness !== undefined)?.readiness,
+        preset,
+        agents: [...new Set(outcomes.flatMap((outcome) => outcome.agents ?? []))].sort(),
     }
+}
+
+/**
+ * The shipped panels in the application's preset order: the named ones first, as named — a name
+ * whose panel did not load this time (its extension is off) is skipped — then, unless the preset
+ * says otherwise, every other default panel in its usual order.
+ */
+export function applyPreset(defaults: readonly PanelSpec[], preset: ShippedPreset): PanelSpec[] {
+    const byId = new Map(defaults.map((panel) => [panel.id, panel]))
+    const named = preset.panels.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
+    if (!preset.rest) return named
+    const chosen = new Set(named)
+    return [...named, ...defaults.filter((panel) => !chosen.has(panel))]
 }
 
 /** The loaded table a saved key reads: itself, or the table that declared it retired. */

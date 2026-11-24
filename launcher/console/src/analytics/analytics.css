@@ -124,6 +124,47 @@ main.analyticsPage perspective-viewer{
 }
 main.analyticsPage perspective-viewer:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 
+/* --- The Insights summary: quality signals above the panels. Bounded and collapsible, so the
+   grid below keeps its room; missing, failed and partial each get their own visible state. */
+.insights-summary{flex:none;max-height:42vh;overflow:auto;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+.insights-summary>summary{display:flex;align-items:center;gap:12px;cursor:pointer;font-size:13px;color:var(--ink-dim)}
+.insights-title{font-weight:600;font-size:14px;color:var(--ink)}
+.insights-readiness{display:inline-flex;align-items:center;gap:8px}
+.insights-checks{margin:10px 0 0;padding-left:20px;font-size:12.5px;color:var(--bad)}
+.insights-group{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
+.insights-group-label{grid-column:1/-1;margin:0;font-size:12px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--ink-faint)}
+.insights-simulated{padding-top:12px;border-top:1px dashed var(--line)}
+.insights-card{display:grid;gap:10px;align-content:start;padding:12px 14px;border:1px solid var(--line-soft);border-radius:10px;background:var(--ground)}
+.insights-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.insights-card-head h2{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
+.insights-state{font-size:11.5px}
+.insights-state-ready,.insights-state-loaded{color:var(--ok);background:var(--ok-bg)}
+.insights-state-failed{color:var(--bad);background:var(--bad-bg)}
+.insights-state-empty,.insights-state-no_data,.insights-state-unconfigured{color:var(--warn);background:var(--warn-bg)}
+.insights-state-absent{color:var(--ink-faint);background:var(--wash)}
+.insights-failed{border-color:var(--bad)}
+.insights-message{margin:0;font-size:12.5px;line-height:1.5;color:var(--ink-dim)}
+.insights-failed .insights-message{color:var(--bad)}
+.insights-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin:0}
+.insights-tile{display:grid;gap:2px;padding:8px;border-radius:8px;background:var(--surface)}
+.insights-tile dt{font-size:11.5px;color:var(--ink-faint)}
+.insights-tile dd{margin:0;font-size:16px;font-weight:600;color:var(--ink)}
+.insights-tile dd.insights-detail{font-size:11.5px;font-weight:400;color:var(--ink-dim)}
+.insights-tile.warn dd:not(.insights-detail){color:var(--bad)}
+.insights-tile.muted dd:not(.insights-detail){color:var(--ink-dim)}
+.insights-breakdown h3{margin:0 0 6px;font-size:12.5px;font-weight:600;color:var(--body)}
+.insights-breakdown ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.insights-breakdown li{display:grid;grid-template-columns:1fr auto;gap:0 8px;font-size:12.5px;color:var(--body)}
+.insights-breakdown small{grid-column:1/-1;color:var(--ink-faint)}
+.insights-note{margin:0;font-size:12px;color:var(--ink-dim)}
+.insights-note.warn{color:var(--bad)}
+.insights-links{display:flex;flex-wrap:wrap;gap:12px;margin:0;font-size:12.5px}
+.insights-links a{color:var(--accent)}
+/* A drill-in panel says where its filters went, and that it is not part of the layout. */
+.panel-note{margin:0;padding:6px 14px;font-size:12px;color:var(--ink-dim);background:var(--accent-wash)}
+.panel-note.warn{color:var(--bad);background:var(--bad-bg)}
+.panel-drill-in{outline:2px solid var(--accent-line);outline-offset:-2px}
+
 /* --- Narrow screens: taller targets, the popover anchored to the right, the status full width. */
 @media (max-width:760px){
   .analyticsPage{height:auto;min-height:100vh;overflow:visible;gap:16px}
@@ -140,4 +181,6 @@ main.analyticsPage perspective-viewer:focus-visible{outline:2px solid var(--acce
   .analyticsPage .analytics-link{margin-left:0;min-height:44px}
   .history-browser{max-height:none}
   #grid-scroll{flex:none;overflow:visible;margin:0;padding:0}
+  .insights-summary{max-height:none}
+  .insights-group{grid-template-columns:1fr}
 }

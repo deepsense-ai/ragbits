@@ -27,7 +27,7 @@ describe('the native conversation source', () => {
         expect(nativeTables(payload).map((table) => table.key)).toEqual(['conversations', 'turns', 'annotations', 'subagents', 'subagent_runs', 'spend'])
         expect(nativePanels(payload).map((panel) => panel.id)).toEqual([
             'conversation-pivot', 'spend-by-label', 'spend-per-day', 'tokens-label-cross', 'turn-duration-by-agent',
-            'tokens-by-agent', 'labels-current-vs-ever', 'subagent-activity', 'subagent-run-health', 'subagent-run-outcomes',
+            'tokens-by-agent', 'annotation-label-distribution', 'labels-current-vs-ever', 'subagent-activity', 'subagent-run-health', 'subagent-run-outcomes',
             'spend-by-purpose', 'busiest-conversations',
         ])
     })

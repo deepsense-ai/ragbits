@@ -64,8 +64,12 @@ the app runs, the `SimulationService` is the extension's state (`ExtensionState(
 `rb2.ext.http` in a route, `ctx.state_of("simulations")` in another lifespan).
 `app.state.simulations` still points at it for one release and is deprecated.
 
-`SimulationTarget(id, title, respond, description="", simulated_user=None)` — one runnable target.
-`simulated_user` overrides the extension-wide one for this target.
+`SimulationTarget(id, title, respond, description="", simulated_user=None, readiness=None)` — one
+runnable target. `simulated_user` overrides the extension-wide one for this target. `readiness` is an
+optional synchronous probe, `() -> str | None`: `None` when the target can run now, else the
+operator-facing reason it cannot (`"SUPPORT_STAGING_URL is not set"` — never a secret). It is asked
+when the console describes the targets and again before a run is accepted; a run against an
+unavailable target is refused `409` with that reason, and a probe that raises reads as unavailable.
 
 ### Callbacks
 
@@ -109,7 +113,15 @@ the run `error`.
 ## Runs
 
 Status: `queued` → `running` → `passed` | `failed` (turn budget spent) | `cancelled` | `error`.
+Every run also carries its **outcome** (`ragbits.insights.v1`): `in_progress` (queued or running),
+`passed`, `turn_limit` (stored `failed` — the turn budget ran out before every task passed, which is
+not an error), `cancelled` or `error`; and its **scenario version**, `sha256:` plus the first 12 hex
+digits of the SHA-256 of the scenario snapshot's canonical JSON.
 
+- **Reruns.** `POST /runs` with `rerun_of: <run id>` repeats a recorded run: the body must carry that
+  run's target, scenario and turn budget unchanged (`409` otherwise — a changed scenario is a new run,
+  not a rerun; `404` for an unknown run). The new run records `rerun_of` and has the same scenario
+  version. `SimulationService.rerun(run_id)` does the same from Python.
 - **Concurrency and backpressure.** At most `max_concurrent` runs play; up to `max_queued` more wait
   `queued`. A submit beyond that gets `429`.
 - **Timeouts.** Every callback call runs as a task the service owns and is waited for with a
@@ -138,7 +150,9 @@ Bounds: 10 tasks, name 120 / persona 4000 / goal 2000 / expected 500 characters,
 
 `SimulationStore` is the protocol (`open`, `close`, `add`, `get`, `recent`, `mark_running`,
 `append_turn`, `finish`, `recover`); every state change is a conditional write, and the first
-terminal write wins.
+terminal write wins. A store may also offer `count()` (readiness uses it; otherwise it reads up to
+1 000 recent runs). Every run keeps its `rerun_of`; a version-1 SQLite results file gains the column
+on open.
 
 - `DatabaseSimulationStore(db=None, retain=200)` — **the default** (`store=None`): runs live in the
   server's embedded database under the extension's `simulations/runs`, `simulations/turns` and
@@ -166,21 +180,53 @@ terminal write wins.
   - **Cancellation-safe lifecycle.** A cancelled `open()` (startup unwinding) never leaves a worker
     thread holding the lock or a connection afterwards; `close()` releases both synchronously.
 
+## Readiness
+
+`GET /api/console/simulations` carries an `insights` block (`ragbits.insights.v1`, contract §4): one
+check per target (`target.<id>`, with the probe's reason as `detail` when it cannot run), and
+
+| State | When | Next action |
+| --- | --- | --- |
+| `unconfigured` | no registered target can run, or the runner is not accepting runs | *See why no target can run* (`admin:simulations:read`) |
+| `no_data` | a target can run, no run is stored | *Start a run* (`admin:simulations:run`) |
+| `ready` | runs are stored | *Start a run* |
+
+Targets stay application configuration: nothing in the console registers or enables one.
+
+## Analytics
+
+With `rb2-analytics` installed (the `analytics` extra), the extension provides the
+`simulations.runs` dataset (`rb2.analytics.datasets` entry point `simulations`, ADR 0270) — one row
+per stored run, built from the frozen `ragbits.insights.v1` contract (`rb2.analytics.insights`):
+target, scenario name and version, `rerun_of`, status and outcome, tasks passed of total, turns of
+the budget, start, finish and duration, mean reply latency, input/output tokens (null when any turn's
+usage is unknown — unknown is not zero), tool calls, `complete` and `population="simulation"`. Its
+population metrics (`runs`, `passed`, `turn_limit`, `cancelled`, `errors`, `in_progress`) are counted
+over every matching run. It reads through the running extension's store, so an explicit store is
+read too; while the extension is not running the answer is empty, `complete=false`, with unknown
+metrics. A disabled extension contributes no dataset.
+
+**Simulated traffic is not production.** No row carries a tenant, user or conversation id, the
+target's per-run `conversation_id` is never stored or published, and nothing feeds the evaluation
+store or a production denominator. Sharing judge metrics with simulated transcripts is not part of
+this version.
+
 ## HTTP contract
 
 Launcher-only (`rb2.serve.launcher.launcher_only`): the token is checked before the body is read.
 
 | Route | Scope | Answer |
 | --- | --- | --- |
-| `GET /api/console/simulations` | `simulations-read` | `{contract, targets: [{id, title, description}], limits: {max_turns, max_concurrent}}` |
-| `POST /api/console/simulations/runs` | `simulations-run` | `202` Run · `404` unknown target · `413` · `422` · `429` · `503` |
+| `GET /api/console/simulations` | `simulations-read` | `{contract, targets: [{id, title, description, available, detail}], limits: {max_turns, max_concurrent}, insights}` |
+| `POST /api/console/simulations/runs` | `simulations-run` | `202` Run · `404` unknown target or rerun run · `409` unavailable target or rerun mismatch · `413` · `422` · `429` · `503` |
 | `GET /api/console/simulations/runs?limit=20` | `simulations-read` | Run[] newest first, `1 <= limit <= 100` |
 | `GET /api/console/simulations/runs/{id}` | `simulations-read` | Run · `404` |
 | `POST /api/console/simulations/runs/{id}/cancel` | `simulations-run` | Run · `404` |
 
 Run: `{id, target_id, scenario, max_turns, status, created_at, finished_at, turns: [{index,
 task_index, user, assistant, passed, latency_ms, input_tokens, output_tokens, tool_calls: [{name}]}],
-error}`.
+error, outcome, scenario_version, rerun_of}`. The `POST /runs` body is `{target_id, scenario: {name,
+persona, tasks: [{goal, expected}]}, max_turns, rerun_of?}`.
 
 Other exports: `SimulationService` (the framework-free core the router wraps), `SimulationError`,
 the wire models (`RunRequest`, `Scenario`, `SimulationTask`, `SimulationRun`, `Turn`, `ToolCall`),

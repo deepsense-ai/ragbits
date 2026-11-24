@@ -86,6 +86,7 @@ from . import (
 )
 from .llm import AnnotationsDocument, ClassifierProbe, build_all
 from .poller import DimensionPoller
+from .readiness import NOT_CLASSIFYING, EffectiveDimension, Labelled, Trouble, readiness
 
 if TYPE_CHECKING:
     from rb2.db import Database, WriteView
@@ -138,6 +139,33 @@ def before_labels() -> dict[str, list[str]]:
     return dict(block.data) if block is not None else {}
 
 
+#: How many conversation rows the status route reads to answer "is anything labelled yet". A bound,
+#: not a sample: the route runs on every console page load and must cost the same on a database of a
+#: million conversations as on one of ten. The first labelled row ends the scan early.
+LABELLED_SCAN_LIMIT = 500
+
+
+def labelled_conversations(db: Database, *, limit: int = LABELLED_SCAN_LIMIT) -> Labelled:
+    """Whether any live conversation carries a stored label, read from at most ``limit`` rows.
+
+    Content-free by construction — the answer is a boolean and a count. Synchronous (one read
+    snapshot, no write); the route runs it in a worker thread. Erased gravestones are skipped: their
+    labels are kept by retention but they are not data an operator can drill into.
+    """
+    from rb2.ext.record import CONVERSATIONS  # noqa: PLC0415 — core's table, read only here
+
+    with db.read() as view:
+        rows = view.prefix(CONVERSATIONS, limit=limit + 1)
+    complete = len(rows) <= limit
+    for _key, row in rows[:limit]:
+        if row.get("status") == "deleted":
+            continue
+        stored = (row.get("metadata") or {}).get("annotations") or {}
+        if any(isinstance(record, dict) and (record.get("main") or record.get("seen")) for record in stored.values()):
+            return Labelled(found=True, scanned=min(len(rows), limit), complete=complete)
+    return Labelled(found=False, scanned=min(len(rows), limit), complete=complete)
+
+
 class _AnnotationsCapability:
     """The agent-space part: the before-phase labels as one content-free context block.
 
@@ -182,6 +210,11 @@ class DimensionProvider:
         self._updated_at: str = ""
         self._applied_at: str = ""
         self._probes: dict[str, ClassifierProbe] = {}
+        #: The configured dimensions switched off in the applied document, and every configured
+        #: dimension's taxonomy version — including one that could not be built, which has no
+        #: annotator to read a version off but still needs one on the line that says it is failing.
+        self._disabled: list[str] = []
+        self._versions: dict[str, str] = {}
         self._rebuild()
 
     def apply(self, configured: dict[str, Annotator]) -> None:
@@ -211,6 +244,8 @@ class DimensionProvider:
         self._updated_at = document.updated_at
         self._applied_at = _now_iso()
         self._probes = probes
+        self._disabled = sorted(spec.name for spec in document.dimensions if not spec.enabled)
+        self._versions = {spec.name: spec.version for spec in document.dimensions}
         self.apply(built)
 
     def snapshot(self) -> Mapping[str, Annotator]:
@@ -221,12 +256,31 @@ class DimensionProvider:
         """
         return self._snapshot
 
-    def status(self) -> dict[str, Any]:
+    def effective(self) -> list[EffectiveDimension]:
+        """Every dimension a turn classifies with now, and its **effective source**: ``declared``
+        (the agent's code) or ``configured`` (the launcher's record). A name in both is declared —
+        the precedence :meth:`_rebuild` applies. Content-free: names, versions, phases, label sets."""
+        return [
+            EffectiveDimension(
+                name=name,
+                source="declared" if name in self.declared else "configured",
+                version=annotator.version,
+                phase=annotator.phase,
+                labels=tuple(annotator.labels),
+            )
+            for name, annotator in sorted(self._snapshot.items())
+        ]
+
+    def status(self, labelled: Labelled | None = None) -> dict[str, Any]:
         """What this instance is running, and what each configured dimension is observed to do.
 
-        Configured dimensions only. The declared ones are the agent's own code — an operator cannot
-        act on them from a console, and they are already published by ``/api/config``; listing them
-        here would invite the page to offer an edit that cannot exist.
+        ``dimensions`` lists configured dimensions only, as it always has: the declared ones are the
+        agent's own code, which an operator cannot act on from a console. ``effective`` is the other
+        view — every dimension a turn classifies with, declared ones included, each with its source
+        and taxonomy version — and ``disabled`` names the configured ones switched off. ``insights``
+        is the readiness block of the Insights contract (``ragbits.insights.v1`` §4), decided by
+        :func:`rb2.annotations.readiness.readiness`; ``labelled`` is what the route read from the
+        database, ``None`` when it could not ask.
 
         A dimension the record names but this instance never built has no entry in `snapshot()`, so
         the list is driven by the probes (one per *enabled* dimension of the document, built or not)
@@ -248,11 +302,22 @@ class DimensionProvider:
             }
             for name, probe in sorted(self._probes.items())
         ]
+        effective = self.effective()
+        troubles = [
+            Trouble(
+                name=row["name"], version=self._versions.get(row["name"], "1"), state=row["state"], detail=row["detail"]
+            )
+            for row in dimensions
+            if row["state"] in NOT_CLASSIFYING
+        ]
         return {
             "revision": self._revision,
             "updated_at": self._updated_at,
             "applied_at": self._applied_at,
             "dimensions": dimensions,
+            "disabled": list(self._disabled),
+            "effective": [dimension.as_row() for dimension in effective],
+            "insights": readiness(effective, troubles, disabled=self._disabled, labelled=labelled),
         }
 
     def _rebuild(self) -> None:

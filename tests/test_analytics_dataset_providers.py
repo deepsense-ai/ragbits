@@ -106,4 +106,5 @@ def test_a_switched_off_provider_contributes_nothing(db, monkeypatch):
 
 def test_providers_can_be_turned_off_by_the_application(db, monkeypatch):
     with _client(db, monkeypatch, {"analytics": analytics(providers=False), "experiments": experiments()}) as client:
-        assert client.get("/api/analytics/datasets").status_code == 404
+        assert client.get("/api/analytics/datasets").json()["datasets"] == []
+        assert client.post("/api/analytics/datasets/experiments.assignments/query", json={}).status_code == 404

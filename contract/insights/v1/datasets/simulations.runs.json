@@ -1,0 +1,356 @@
+{
+  "contract": "ragbits.insights.v1",
+  "dataset": "simulations.runs",
+  "version": 1,
+  "owner": "simulations",
+  "grain": "one simulation run; never a production conversation",
+  "columns": [
+    {
+      "name": "run_id",
+      "type": "string",
+      "title": "Run",
+      "role": "identifier",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "target_id",
+      "type": "string",
+      "title": "Target",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "scenario",
+      "type": "string",
+      "title": "Scenario",
+      "role": "category",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "scenario_version",
+      "type": "string",
+      "title": "Scenario version",
+      "role": "category",
+      "description": "Digest of the scenario snapshot the run executed.",
+      "filters": []
+    },
+    {
+      "name": "rerun_of",
+      "type": "string",
+      "title": "Rerun of",
+      "role": "identifier",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "title": "Status",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "outcome",
+      "type": "string",
+      "title": "Outcome",
+      "role": "category",
+      "description": "",
+      "filters": [
+        "eq",
+        "in"
+      ]
+    },
+    {
+      "name": "tasks_total",
+      "type": "integer",
+      "title": "Tasks",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "tasks_passed",
+      "type": "integer",
+      "title": "Tasks passed",
+      "role": "value",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "turns",
+      "type": "integer",
+      "title": "Turns",
+      "role": "value",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "max_turns",
+      "type": "integer",
+      "title": "Turn budget",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "created_at",
+      "type": "datetime",
+      "title": "Started",
+      "role": "time",
+      "description": "",
+      "filters": [
+        "gte",
+        "lt"
+      ]
+    },
+    {
+      "name": "finished_at",
+      "type": "datetime",
+      "title": "Finished",
+      "role": null,
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "duration_ms",
+      "type": "integer",
+      "title": "Duration (ms)",
+      "role": "value",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "mean_latency_ms",
+      "type": "float",
+      "title": "Mean reply latency (ms)",
+      "role": "value",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "input_tokens",
+      "type": "integer",
+      "title": "Input tokens",
+      "role": "value",
+      "description": "Null when any turn's usage is unknown; unknown is not zero.",
+      "filters": []
+    },
+    {
+      "name": "output_tokens",
+      "type": "integer",
+      "title": "Output tokens",
+      "role": "value",
+      "description": "Null when unknown.",
+      "filters": []
+    },
+    {
+      "name": "tool_calls",
+      "type": "integer",
+      "title": "Tool calls",
+      "role": "value",
+      "description": "",
+      "filters": []
+    },
+    {
+      "name": "complete",
+      "type": "boolean",
+      "title": "Finished",
+      "role": null,
+      "description": "The run reached a terminal status.",
+      "filters": []
+    },
+    {
+      "name": "population",
+      "type": "string",
+      "title": "Population",
+      "role": "category",
+      "description": "Always 'simulation': simulated traffic is never production.",
+      "filters": []
+    }
+  ],
+  "metrics": [
+    {
+      "id": "runs",
+      "title": "Runs",
+      "format": "number",
+      "description": ""
+    },
+    {
+      "id": "passed",
+      "title": "Passed runs",
+      "format": "number",
+      "description": ""
+    },
+    {
+      "id": "turn_limit",
+      "title": "Runs out of turns",
+      "format": "number",
+      "description": ""
+    },
+    {
+      "id": "cancelled",
+      "title": "Cancelled runs",
+      "format": "number",
+      "description": ""
+    },
+    {
+      "id": "errors",
+      "title": "Errored runs",
+      "format": "number",
+      "description": ""
+    },
+    {
+      "id": "in_progress",
+      "title": "Runs in progress",
+      "format": "number",
+      "description": ""
+    }
+  ],
+  "panels": [
+    "outcomes-per-target",
+    "simulation-runs-per-day"
+  ],
+  "notes": [
+    "turn_limit is a run stored as failed: its turn budget ran out before every task passed.",
+    "Unknown token usage is null, not 0 (the cancelled run's target reported none).",
+    "No row carries a tenant or conversation id: simulations are not production traffic."
+  ],
+  "result": {
+    "rows": [
+      {
+        "target_id": "support-staging",
+        "scenario": "Refund request",
+        "scenario_version": "sha256:5f2a9c1e0b7d",
+        "rerun_of": null,
+        "max_turns": 8,
+        "tasks_total": 2,
+        "population": "simulation",
+        "run_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "passed",
+        "outcome": "passed",
+        "tasks_passed": 2,
+        "turns": 3,
+        "created_at": "2026-11-14T10:00:00+00:00",
+        "finished_at": "2026-11-14T10:00:12+00:00",
+        "duration_ms": 12000,
+        "mean_latency_ms": 3100.0,
+        "input_tokens": 2400,
+        "output_tokens": 610,
+        "tool_calls": 2,
+        "complete": true
+      },
+      {
+        "target_id": "support-staging",
+        "scenario": "Refund request",
+        "scenario_version": "sha256:5f2a9c1e0b7d",
+        "rerun_of": null,
+        "max_turns": 8,
+        "tasks_total": 2,
+        "population": "simulation",
+        "run_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "status": "failed",
+        "outcome": "turn_limit",
+        "tasks_passed": 1,
+        "turns": 8,
+        "created_at": "2026-11-14T10:05:00+00:00",
+        "finished_at": "2026-11-14T10:05:40+00:00",
+        "duration_ms": 40000,
+        "mean_latency_ms": 4800.0,
+        "input_tokens": 9100,
+        "output_tokens": 2200,
+        "tool_calls": 5,
+        "complete": true
+      },
+      {
+        "target_id": "support-staging",
+        "scenario": "Refund request",
+        "scenario_version": "sha256:5f2a9c1e0b7d",
+        "rerun_of": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "max_turns": 8,
+        "tasks_total": 2,
+        "population": "simulation",
+        "run_id": "cccccccccccccccccccccccccccccccc",
+        "status": "cancelled",
+        "outcome": "cancelled",
+        "tasks_passed": 0,
+        "turns": 1,
+        "created_at": "2026-11-14T10:10:00+00:00",
+        "finished_at": "2026-11-14T10:10:03+00:00",
+        "duration_ms": 3000,
+        "mean_latency_ms": 2500.0,
+        "input_tokens": null,
+        "output_tokens": null,
+        "tool_calls": 0,
+        "complete": true
+      },
+      {
+        "target_id": "billing-staging",
+        "scenario": "Invoice copy",
+        "scenario_version": "sha256:0c4d77aa1e90",
+        "rerun_of": null,
+        "max_turns": 8,
+        "tasks_total": 1,
+        "population": "simulation",
+        "run_id": "dddddddddddddddddddddddddddddddd",
+        "status": "error",
+        "outcome": "error",
+        "tasks_passed": 0,
+        "turns": 0,
+        "created_at": "2026-11-14T11:00:00+00:00",
+        "finished_at": "2026-11-14T11:00:01+00:00",
+        "duration_ms": 1000,
+        "mean_latency_ms": null,
+        "input_tokens": null,
+        "output_tokens": null,
+        "tool_calls": 0,
+        "complete": true
+      },
+      {
+        "target_id": "support-staging",
+        "scenario": "Refund request",
+        "scenario_version": "sha256:5f2a9c1e0b7d",
+        "rerun_of": null,
+        "max_turns": 8,
+        "tasks_total": 2,
+        "population": "simulation",
+        "run_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "status": "running",
+        "outcome": "in_progress",
+        "tasks_passed": 0,
+        "turns": 1,
+        "created_at": "2026-11-14T11:30:00+00:00",
+        "finished_at": null,
+        "duration_ms": null,
+        "mean_latency_ms": 2000.0,
+        "input_tokens": 800,
+        "output_tokens": 120,
+        "tool_calls": 0,
+        "complete": false
+      }
+    ],
+    "truncated": false,
+    "complete": true,
+    "total_rows": 5,
+    "metrics": {
+      "runs": 5,
+      "passed": 1,
+      "turn_limit": 1,
+      "cancelled": 1,
+      "errors": 1,
+      "in_progress": 1
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { parseAnalyticsLink } from '../insights/contract'
 import {
   draftFromRun,
   draftProblems,
@@ -6,7 +7,9 @@ import {
   normalizeRun,
   preferSettled,
   runMetrics,
+  rerunRequest,
   runRequest,
+  runsInAnalytics,
   taskOutcomes,
   type Run,
   type SimulationCatalogue,
@@ -15,8 +18,9 @@ import {
 const ID = '0123456789abcdef0123456789abcdef'
 const catalogue: SimulationCatalogue = {
   contract: 'ragbits.simulations.v1',
-  targets: [{ id: 'echo', title: 'Echo', description: 'Test target' }],
+  targets: [{ id: 'echo', title: 'Echo', description: 'Test target', available: true, detail: null }],
   limits: { max_turns: 30, max_concurrent: 2 },
+  insights: null,
 }
 const turn = (patch: Record<string, unknown> = {}) => ({
   index: 0,
@@ -40,6 +44,9 @@ const wireRun = (patch: Record<string, unknown> = {}) => ({
   finished_at: null,
   turns: [turn()],
   error: null,
+  outcome: 'in_progress',
+  scenario_version: 'sha256:5f2a9c1e0b7d',
+  rerun_of: null,
   ...patch,
 })
 
@@ -171,5 +178,54 @@ describe('draft', () => {
   it('copies a run back into a draft', () => {
     const run = normalizeRun(wireRun())! as Run
     expect(draftFromRun(run)).toEqual({ targetId: 'echo', name: 'Greeting', persona: 'Polite', tasks: run.scenario.tasks, maxTurns: 5 })
+  })
+})
+
+describe('outcomes, reruns and analytics', () => {
+  it('reads a run out of turns as turn_limit, never as an error, and an unknown status as error', () => {
+    expect(normalizeRun(wireRun({ status: 'failed' }))?.outcome).toBe('turn_limit')
+    expect(normalizeRun(wireRun({ status: 'error', error: 'Target raised X' }))?.outcome).toBe('error')
+    expect(normalizeRun(wireRun({ status: 'queued' }))?.outcome).toBe('in_progress')
+    // The status is authoritative: a wire outcome that disagrees with it is not believed.
+    expect(normalizeRun(wireRun({ status: 'cancelled', outcome: 'passed' }))?.outcome).toBe('cancelled')
+    expect(normalizeRun(wireRun({ status: 'mystery' }))?.outcome).toBe('error')
+  })
+
+  it('keeps only a run id as rerun_of and tolerates a project without scenario versions', () => {
+    const older = normalizeRun({ ...wireRun(), scenario_version: undefined, rerun_of: '../x' })
+    expect(older?.scenario_version).toBeNull()
+    expect(older?.rerun_of).toBeNull()
+    expect(normalizeRun(wireRun({ rerun_of: ID }))?.rerun_of).toBe(ID)
+  })
+
+  it('reruns the recorded target, scenario and turn budget, linked to the run', () => {
+    const run = normalizeRun(wireRun({ status: 'failed' }))!
+    expect(rerunRequest(run)).toEqual({
+      target_id: 'echo',
+      scenario: run.scenario,
+      max_turns: 5,
+      rerun_of: ID,
+    })
+  })
+
+  it('refuses a draft against a target that cannot run and starts on one that can', () => {
+    const mixed: SimulationCatalogue = {
+      ...catalogue,
+      targets: [
+        { id: 'staging', title: 'Staging', description: '', available: false, detail: 'No staging URL' },
+        ...catalogue.targets,
+      ],
+    }
+    expect(emptyDraft(mixed).targetId).toBe('echo')
+    const draft = { ...emptyDraft(mixed), targetId: 'staging', name: 'n', persona: 'p', tasks: [{ goal: 'g', expected: 'e' }] }
+    expect(draftProblems(draft, mixed)).toEqual(['Staging cannot run now: No staging URL'])
+  })
+
+  it('links the runs, optionally of one target, into Analytics', () => {
+    expect(parseAnalyticsLink(runsInAnalytics().split('?')[1])).toEqual({ dataset: 'simulations.runs', filters: [] })
+    expect(parseAnalyticsLink(runsInAnalytics('echo').split('?')[1])).toEqual({
+      dataset: 'simulations.runs',
+      filters: [['target_id', 'eq', 'echo']],
+    })
   })
 })

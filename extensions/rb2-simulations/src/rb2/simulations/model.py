@@ -15,6 +15,9 @@ dictated to the agent under test.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -22,6 +25,8 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+logger = logging.getLogger("rb2.simulations")
 
 #: The wire contract version the base route serves.
 CONTRACT = "ragbits.simulations.v1"
@@ -49,6 +54,24 @@ RUN_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
 
 RunStatus = Literal["queued", "running", "passed", "failed", "cancelled", "error"]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"passed", "failed", "cancelled", "error"})
+#: How a run ended, as the console and the ``simulations.runs`` dataset name it (``ragbits.insights.v1``):
+#: ``turn_limit`` is a run stored ``failed`` — its turn budget ran out before every task passed — so a
+#: run out of turns is never confused with one that errored; ``in_progress`` is queued or running.
+RunOutcome = Literal["in_progress", "passed", "turn_limit", "cancelled", "error"]
+_OUTCOMES: dict[str, RunOutcome] = {
+    "queued": "in_progress",
+    "running": "in_progress",
+    "passed": "passed",
+    "failed": "turn_limit",
+    "cancelled": "cancelled",
+    "error": "error",
+}
+
+
+def outcome_of(status: str) -> RunOutcome:
+    """The outcome a stored status reads as; an unknown status reads as ``error``, never a pass."""
+    return _OUTCOMES.get(status, "error")
+
 
 _Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX)]
 _Persona = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PERSONA_MAX)]
@@ -76,15 +99,27 @@ class Scenario(BaseModel):
     persona: _Persona
     tasks: list[SimulationTask] = Field(min_length=1, max_length=MAX_TASKS)
 
+    def digest(self) -> str:
+        """The scenario snapshot's version: ``sha256:`` and the first 12 hex digits of the SHA-256 of
+        its canonical JSON. Two runs with the same digest executed the same persona and tasks."""
+        canonical = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()[:12]
+
 
 class RunRequest(BaseModel):
-    """The ``POST /runs`` body."""
+    """The ``POST /runs`` body.
+
+    ``rerun_of`` names a recorded run this one repeats: the body must then carry that run's target,
+    scenario and turn budget unchanged (a changed scenario is a new run, not a rerun), and the new
+    run records the link.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     target_id: str = Field(max_length=64)
     scenario: Scenario
     max_turns: int = Field(ge=1, le=MAX_TURNS, strict=True)
+    rerun_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 class ToolCall(BaseModel):
@@ -124,10 +159,20 @@ class SimulationRun(BaseModel):
     finished_at: datetime | None = None
     turns: list[Turn] = Field(default_factory=list)
     error: str | None = Field(default=None, max_length=ERROR_MAX)
+    #: The recorded run this one repeats, when it was started as a rerun.
+    rerun_of: str | None = None
 
     @property
     def terminal(self) -> bool:
         return self.status in TERMINAL_STATUSES
+
+    @property
+    def outcome(self) -> RunOutcome:
+        return outcome_of(self.status)
+
+    @property
+    def scenario_version(self) -> str:
+        return self.scenario.digest()
 
     def wire(self) -> dict[str, Any]:
         return {
@@ -140,6 +185,9 @@ class SimulationRun(BaseModel):
             "finished_at": self.finished_at.isoformat() if self.finished_at else None,
             "turns": [turn.model_dump(mode="json") for turn in self.turns],
             "error": self.error,
+            "outcome": self.outcome,
+            "scenario_version": self.scenario_version,
+            "rerun_of": self.rerun_of,
         }
 
 
@@ -227,6 +275,11 @@ class SimulationTarget:
     respond: TargetCallback
     description: str = ""
     simulated_user: SimulatedUser | None = None
+    #: An optional readiness probe, ``() -> str | None``: ``None`` when the target can run now, else
+    #: the operator-facing reason it cannot (``"SUPPORT_STAGING_URL is not set"``). Asked when the
+    #: console describes the targets and again before a run is accepted; it must be synchronous,
+    #: fast and side-effect free, and never return a secret.
+    readiness: Callable[[], str | None] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not TARGET_ID_RE.fullmatch(self.id):
@@ -237,6 +290,31 @@ class SimulationTarget:
             raise TypeError(f"simulation target {self.id!r}: respond must be an async callable")
         if self.simulated_user is not None and not callable(self.simulated_user):
             raise TypeError(f"simulation target {self.id!r}: simulated_user must be an async callable")
+        if self.readiness is not None and not callable(self.readiness):
+            raise TypeError(f"simulation target {self.id!r}: readiness must be a callable () -> str | None")
 
-    def wire(self) -> dict[str, str]:
-        return {"id": self.id, "title": self.title, "description": self.description}
+    def unavailable(self) -> str | None:
+        """Why this target cannot run right now, or ``None`` when it can. A probe that raises or
+        answers something other than ``None`` or a string reads as unavailable, with a fixed reason."""
+        if self.readiness is None:
+            return None
+        try:
+            reason = self.readiness()
+        except Exception:
+            logger.warning("simulation target %s readiness probe raised", self.id, exc_info=True)
+            return "The target's readiness check failed"
+        if reason is None:
+            return None
+        if not isinstance(reason, str) or not reason.strip():
+            return "The target reported itself unavailable"
+        return reason.strip()[:ERROR_MAX]
+
+    def wire(self) -> dict[str, Any]:
+        reason = self.unavailable()
+        return {
+            "id": self.id,
+            "title": self.title,
+            "description": self.description,
+            "available": reason is None,
+            "detail": reason,
+        }

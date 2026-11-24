@@ -11,16 +11,19 @@ from datetime import datetime, timezone
 
 from rb2.ext.record import CONVERSATIONS
 
-from .model import CONTRACT, TERMINAL, Definition, Metric, Score
+from .model import CONTRACT, TERMINAL, Definition, Metric, MetricError, Score
 from .online import OnlineScorer
 from .selection import readable, select, snapshot
-from .store import DEFINITIONS, MODULE, RESULTS, RUNS, finish, record_result
+from .store import DEFINITIONS, MODULE, ONLINE, RESULTS, RUNS, finish, record_result
 
+#: Built-in measurements: id -> (title, scale_min, scale_max). Every one is version "1".
 BUILTINS = {
-    "message_count": "Message count",
-    "tool_call_count": "Tool call count",
-    "assistant_contains": "Assistant contains text (0 or 1)",
+    "message_count": ("Message count", 0.0, None),
+    "tool_call_count": ("Tool call count", 0.0, None),
+    "assistant_contains": ("Assistant contains text (0 or 1)", 0.0, 1.0),
 }
+INSIGHTS_CONTRACT = "ragbits.insights.v1"
+OUT_OF_SCALE = "Metric returned a value outside its scale"
 
 
 def now():
@@ -50,6 +53,13 @@ class EvaluationService:
                 raise ValueError("Metric ids must be unique and measurements callable")
             if not metric.version or len(metric.version) > 128:
                 raise ValueError("Metric version must be 1-128 characters")
+            low, high = metric.scale_min, metric.scale_max
+            if any(b is not None and not math.isfinite(b) for b in (low, high)) or (
+                low is not None and high is not None and high < low
+            ):
+                raise ValueError("Metric scale must be finite with minimum at most maximum")
+            if metric.judge is not None and metric.judge.budget > metric_timeout:
+                raise ValueError(f"Judge {metric.id} may take longer than metric_timeout ({metric_timeout:g} s)")
             self.metrics[metric.id] = metric
         self.db, self.concurrency, self.max_queued, self.metric_timeout = db, concurrency, max_queued, metric_timeout
         self.accepting = False
@@ -62,19 +72,106 @@ class EvaluationService:
     def version_of(self, metric_id):
         return self.metrics[metric_id].version if metric_id in self.metrics else "1"
 
+    def scale_of(self, metric_id):
+        """``[scale_min, scale_max]`` of a registered or built-in metric (either may be ``None``)."""
+        if metric_id in BUILTINS:
+            return list(BUILTINS[metric_id][1:])
+        metric = self.metrics.get(metric_id)
+        return [metric.scale_min, metric.scale_max] if metric else [None, None]
+
     async def write(self, body):
         return await self.db.awrite(body, MODULE.module_id)
 
-    def describe(self):
+    def catalogue(self):
+        """Every selectable metric with its version, scale and — for a judge — read-only configuration."""
+        metrics = [
+            {"id": key, "title": title, "version": "1", "kind": "builtin", "scale_min": low, "scale_max": high}
+            for key, (title, low, high) in BUILTINS.items()
+        ]
+        for m in self.metrics.values():
+            entry = {
+                "id": m.id,
+                "title": m.title,
+                "version": m.version,
+                "kind": "llm_judge" if m.judge is not None else "custom",
+                "scale_min": m.scale_min,
+                "scale_max": m.scale_max,
+                "description": m.description,
+            }
+            if m.judge is not None:
+                entry["judge"] = m.judge.describe()
+            metrics.append(entry)
+        return metrics
+
+    async def describe(self):
+        catalogue = self.catalogue()
         return {
             "contract": CONTRACT,
-            "metrics": [
-                *[{"id": key, "title": title, "version": "1"} for key, title in BUILTINS.items()],
-                *[{"id": m.id, "title": m.title, "version": m.version} for m in self.metrics.values()],
-            ],
-            "limits": {"concurrency": self.concurrency, "max_queued": self.max_queued},
-            "online": {"pending": len(self.online.pending), "dropped": self.online.dropped},
+            "metrics": catalogue,
+            "limits": {
+                "concurrency": self.concurrency,
+                "max_queued": self.max_queued,
+                "metric_timeout": self.metric_timeout,
+            },
+            "online": self.online.coverage(),
+            "insights": await self.readiness(catalogue),
         }
+
+    async def readiness(self, catalogue=None):
+        """The ``ragbits.insights.v1`` readiness block (contract §4): configured, has data, or neither."""
+        catalogue = catalogue if catalogue is not None else self.catalogue()
+
+        def read(view):
+            definitions = [row for _, row in view.prefix(DEFINITIONS)]
+            scored = bool(view.range(RESULTS, limit=1)) or bool(view.range(ONLINE, limit=1))
+            return definitions, scored
+
+        definitions, scored = await self.db.aread(read)
+        checks = []
+        for metric in catalogue:
+            detail = (metric.get("judge") or {}).get("detail")
+            check = {"id": f"metric.{metric['id']}", "label": metric["title"], "ok": detail is None}
+            if detail is not None:
+                check["detail"] = detail
+            checks.append(check)
+        usable = sum(check["ok"] for check in checks)
+        online = sum(1 for row in definitions if row.get("online"))
+        if not definitions:
+            state, summary = "unconfigured", f"{usable} metrics available, no evaluation saved"
+            action = {"label": "Create an evaluation", "route": "evaluations", "permission": "admin:evaluations:manage"}
+        elif not scored:
+            state, summary = "no_data", f"{len(definitions)} evaluations saved ({online} online), no scores yet"
+            action = {"label": "Queue a run", "route": "evaluations", "permission": "admin:evaluations:run"}
+        else:
+            state, summary = "ready", f"{len(definitions)} evaluations ({online} online), {usable} metrics available"
+            action = None
+        return {
+            "contract": INSIGHTS_CONTRACT,
+            "state": state,
+            "summary": summary,
+            "checks": checks,
+            "next_action": action,
+        }
+
+    def score(self, spec, value):
+        """A finished measurement as a stored score: finite, inside its scale, judged against bounds."""
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+            raise ValueError("Metric must return a finite number")
+        low, high = self.scale_of(spec.metric)
+        if (low is not None and value < low) or (high is not None and value > high):
+            raise MetricError(OUT_OF_SCALE)
+        passed = (
+            None
+            if spec.minimum is None and spec.maximum is None
+            else (spec.minimum is None or value >= spec.minimum) and (spec.maximum is None or value <= spec.maximum)
+        )
+        return Score(metric_id=spec.id, value=value, passed=passed).model_dump(mode="json")
+
+    @staticmethod
+    def failure(spec, exc):
+        """A failed measurement: ``value=None`` and a bounded description — never judge text."""
+        error = str(exc)[:200] if isinstance(exc, MetricError) else f"Metric raised {type(exc).__name__}"
+        return Score(metric_id=spec.id, error=error).model_dump(mode="json")
 
     def validate(self, definition):
         if definition.filters.user_properties and "auth/users" not in self.db.specs:
@@ -132,6 +229,7 @@ class EvaluationService:
             run = {
                 "id": uuid.uuid4().hex,
                 "definition_id": definition_id,
+                "definition_revision": saved.get("updated_at"),
                 "definition": definition.model_dump(mode="json"),
                 "status": "queued",
                 "created_at": now(),
@@ -144,6 +242,7 @@ class EvaluationService:
                     m.metric: self.metrics[m.metric].version if m.metric in self.metrics else "1"
                     for m in definition.metrics
                 },
+                "metric_scales": {m.metric: self.scale_of(m.metric) for m in definition.metrics},
             }
             txn.put(RUNS, (run["id"],), run)
             return run
@@ -327,22 +426,11 @@ class EvaluationService:
                             await self.write(lambda txn: finish(txn, run_id, "error", now(), "Metric timed out"))
                             await asyncio.gather(callback, return_exceptions=True)
                             return
-                        value = callback.result()
-                        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
-                            raise ValueError("Metric must return a finite number")
-                        passed = (
-                            None
-                            if spec.minimum is None and spec.maximum is None
-                            else (
-                                (spec.minimum is None or value >= spec.minimum)
-                                and (spec.maximum is None or value <= spec.maximum)
-                            )
-                        )
-                        score = Score(metric_id=spec.id, value=value, passed=passed)
+                        score = self.score(spec, callback.result())
                     except Exception as exc:
-                        score = Score(metric_id=spec.id, error=f"Metric raised {type(exc).__name__}")
-                    scores.append(score.model_dump(mode="json"))
-                await self.write(lambda txn: record_result(txn, run_id, conversation, revision, scores))
+                        score = self.failure(spec, exc)
+                    scores.append(score)
+                await self.write(lambda txn: record_result(txn, run_id, conversation, revision, scores, now()))
             await self.write(lambda txn: finish(txn, run_id, "completed", now()))
         except asyncio.CancelledError:
             stopped.set()

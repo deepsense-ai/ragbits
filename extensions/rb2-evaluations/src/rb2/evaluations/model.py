@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Annotated, Literal
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -92,14 +92,30 @@ class Conversation:
     tools: tuple[str, ...]
 
 
+class MetricError(Exception):
+    """A measurement failure whose message is a bounded description safe to store and show.
+
+    Any other exception a metric raises is stored as ``Metric raised <type>``; neither is ever a score.
+    """
+
+
 @dataclass(frozen=True)
 class Metric:
-    """An application-defined async measurement. Return a finite number; errors fail only this score."""
+    """An application-defined async measurement. Return a finite number; errors fail only this score.
+
+    ``scale_min``/``scale_max`` declare the range the metric can return, when known: a value outside
+    it is an error, and the analytics rows carry the range so scales are never pooled. ``judge`` is
+    set by :func:`~rb2.evaluations.judge.llm_judge` and describes its server-side configuration.
+    """
 
     id: str
     title: str
     measure: Callable[[Conversation], Awaitable[float]]
     version: str = "1"
+    scale_min: float | None = None
+    scale_max: float | None = None
+    description: str = ""
+    judge: Any = field(default=None, compare=False, repr=False)
 
 
 class Start(Model):

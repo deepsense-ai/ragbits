@@ -10,7 +10,16 @@ whole conversation is re-scored, so the newest row describes the conversation as
 Bounded on purpose: one conversation is pending at most once however many turns it takes, the queue
 holds :data:`MAX_PENDING` conversations and drops (and counts) what arrives beyond that, and scoring
 shares the queued runs' metric timeout. ``max_conversations`` is a queued run's cap and does not
-apply here; ``sample_percent`` does, so a costly judge can watch a share of traffic.
+apply here; ``sample_percent`` does, so a costly judge can watch a share of traffic. Delivery is
+process-local: an offer pending when the process stops is lost, and ``dropped`` counts only this
+process's drops.
+
+**Freshness** (ADR 0287, amending ADR 0271): a stored row names the snapshot it measured —
+``snapshot_at`` (the conversation's ``updated_at`` when read) and ``definition_revision`` (the
+definition's ``updated_at``). The judge runs outside any transaction; the write transaction then
+rereads both and drops the result when the conversation is gone, deleted or replay-removed, when the
+definition was deleted, switched off online or revised since, or when the stored row already has a
+newer-or-equal snapshot of the same revision — so a slow, older result never overwrites a newer one.
 """
 
 from __future__ import annotations
@@ -19,13 +28,12 @@ import asyncio
 import hashlib
 import json
 import logging
-import math
 
 from rb2.ext import TurnHooks
 from rb2.ext.record import CONVERSATIONS
 
-from .model import Definition, Score
-from .selection import _matches, snapshot
+from .model import Definition, MetricError
+from .selection import _matches, readable, snapshot
 from .store import DEFINITIONS, ONLINE
 
 logger = logging.getLogger("serve")
@@ -57,11 +65,29 @@ class OnlineScorer:
         self.service = service
         self.pending: dict[tuple[str, str], None] = {}
         self.wake = asyncio.Event()
+        #: Offers this process could not queue (the queue was full); reported, never retried.
         self.dropped = 0
+        self.offered = 0
+        #: Score rows written, and results discarded as obsolete by the freshness checks.
+        self.stored = 0
+        self.discarded = 0
         self.worker: asyncio.Task | None = None
+        self.stopping = False
+
+    def coverage(self) -> dict:
+        """This process's delivery counters since it started (process-local, ADR 0271)."""
+        return {
+            "pending": len(self.pending),
+            "dropped": self.dropped,
+            "offered": self.offered,
+            "stored": self.stored,
+            "discarded": self.discarded,
+            "max_pending": MAX_PENDING,
+        }
 
     def offer(self, tenant: str, conversation_id: str) -> None:
         key = (tenant, conversation_id)
+        self.offered += 1
         if key in self.pending:
             return
         if len(self.pending) >= MAX_PENDING:
@@ -74,13 +100,23 @@ class OnlineScorer:
         self.worker = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
+        """Stop the worker, even if one cancellation is lost.
+
+        On Python 3.10 a cancellation that lands inside ``asyncio.wait_for`` as the metric finishes
+        can be swallowed; the worker would then go back to waiting and a single ``cancel()`` +
+        ``gather`` would wait forever. ``stopping`` ends the loop, and the cancel is repeated until
+        the task is done.
+        """
+        self.stopping = True
+        self.wake.set()
         if self.worker is not None:
-            self.worker.cancel()
-            await asyncio.gather(self.worker, return_exceptions=True)
+            while not self.worker.done():
+                self.worker.cancel()
+                await asyncio.wait({self.worker}, timeout=0.1)
             self.worker = None
 
     async def _run(self) -> None:
-        while True:
+        while not self.stopping:
             if not self.pending:
                 self.wake.clear()
                 await self.wake.wait()
@@ -107,20 +143,21 @@ class OnlineScorer:
                         {k: v for k, v in saved.items() if k not in {"id", "updated_at"}}
                     )
                     if sampled(definition.filters, tenant, conversation_id):
-                        definitions.append((saved["id"], definition))
-            if not definitions or row is None:
-                return None, []
+                        definitions.append((saved["id"], saved.get("updated_at"), definition))
+            if not definitions or not readable(row):
+                return None, None, []
             conversation = snapshot(view, tenant, conversation_id)
             if conversation is None:
-                return None, []
-            return conversation, [
-                (definition_id, definition)
-                for definition_id, definition in definitions
-                if eligible(definition, row, view, conversation)
-            ]
+                return None, None, []
+            # The snapshot and its revision come from the same read view, so they describe each other.
+            return (
+                conversation,
+                row.get("updated_at"),
+                [entry for entry in definitions if eligible(entry[2], row, view, conversation)],
+            )
 
-        conversation, matched = await service.db.aread(read)
-        for definition_id, definition in matched:
+        conversation, snapshot_at, matched = await service.db.aread(read)
+        for definition_id, revision, definition in matched:
             scores = []
             for spec in definition.metrics:
                 scores.append({**(await self._measure(spec, conversation)), "metric": spec.metric})
@@ -129,28 +166,30 @@ class OnlineScorer:
                 "scores": scores,
                 "scored_at": _now(),
                 "metric_versions": {m.metric: service.version_of(m.metric) for m in definition.metrics},
+                "metric_scales": {m.metric: service.scale_of(m.metric) for m in definition.metrics},
+                "snapshot_at": snapshot_at,
+                "definition_revision": revision,
             }
-            await service.write(lambda txn, d=definition_id, r=row: _store(txn, tenant, conversation_id, d, r))
+            # Measured above, outside any transaction; only the freshness check and the put are inside.
+            stored = await service.write(
+                lambda txn, d=definition_id, r=row: store_fresh(txn, tenant, conversation_id, d, r)
+            )
+            if stored:
+                self.stored += 1
+            else:
+                self.discarded += 1
         return len(matched)
 
     async def _measure(self, spec, conversation) -> dict:
         try:
             value = await asyncio.wait_for(self.service._measure(spec, conversation), self.service.metric_timeout)
-            if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
-                raise ValueError("Metric must return a finite number")
-            passed = (
-                None
-                if spec.minimum is None and spec.maximum is None
-                else (spec.minimum is None or value >= spec.minimum) and (spec.maximum is None or value <= spec.maximum)
-            )
-            score = Score(metric_id=spec.id, value=value, passed=passed)
+            return self.service.score(spec, value)
         except asyncio.TimeoutError:
-            score = Score(metric_id=spec.id, error="Metric timed out")
+            return self.service.failure(spec, MetricError("Metric timed out"))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            score = Score(metric_id=spec.id, error=f"Metric raised {type(exc).__name__}")
-        return score.model_dump(mode="json")
+            return self.service.failure(spec, exc)
 
 
 def _now() -> str:
@@ -159,12 +198,33 @@ def _now() -> str:
     return now()
 
 
-def _store(txn, tenant, conversation_id, definition_id, row) -> None:
+def not_before(a, b) -> bool:
+    """``a >= b`` for two snapshot stamps (datetimes, or strings in hand-written rows)."""
+    try:
+        return a >= b
+    except TypeError:
+        return str(a) >= str(b)
+
+
+def store_fresh(txn, tenant, conversation_id, definition_id, row) -> bool:
+    """Store ``row`` unless it is obsolete; whether it was stored (contract §2 Freshness)."""
     # Erasure and retention win over a judge that answered after the conversation went away.
-    current = txn.get(CONVERSATIONS, (tenant, conversation_id))
-    if current is None or current.get("status") == "deleted" or current.get("replay_removed_at") is not None:
-        return
-    txn.put(ONLINE, (tenant, conversation_id, definition_id), row)
+    if not readable(txn.get(CONVERSATIONS, (tenant, conversation_id))):
+        return False
+    saved = txn.get(DEFINITIONS, (definition_id,))
+    if saved is None or not saved.get("online") or saved.get("updated_at") != row["definition_revision"]:
+        return False
+    key = (tenant, conversation_id, definition_id)
+    existing = txn.get(ONLINE, key)
+    if (
+        existing is not None
+        and existing.get("definition_revision") == row["definition_revision"]
+        and existing.get("snapshot_at") is not None
+        and not_before(existing["snapshot_at"], row["snapshot_at"])
+    ):
+        return False
+    txn.put(ONLINE, key, row)
+    return True
 
 
 class OnlineHooks(TurnHooks):

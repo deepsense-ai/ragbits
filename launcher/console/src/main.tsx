@@ -3,6 +3,11 @@ import { Suspense, lazy, useEffect, useMemo, useState, type MouseEvent } from 'r
 import { createRoot } from 'react-dom/client'
 import './shell.css'
 import './style.css'
+import { parseAnalyticsLink, type InsightsFeatureId } from './insights/contract'
+import { DrillContext, FeatureNotice, InsightsSetup, InsightsTabs, PageStatus } from './insights/InsightsBar'
+import { ANALYTICS_ADDRESS_EVENT, followAnalyticsLink } from './insights/navigation'
+import { ANALYTICS_READ, INSIGHTS_ROUTES, featureOf, insightsNav, type InsightsContext } from './insights/status'
+import { useInsightsStatus } from './insights/useInsightsStatus'
 import { type ConversationTarget, conversationHref, conversationTarget, openableConversation } from './conversation/conversationState'
 import { compactNumber, formatSpend, timeAgo } from './console/format'
 import { Sparkline } from './console/Sparkline'
@@ -149,6 +154,9 @@ function ProjectHome({project, pulse, overview, loadDetail, action, busy, operat
     </main>
 }
 
+/** Each Insights feature's nav icon. */
+const INSIGHTS_ICONS: Record<InsightsFeatureId, IconName> = {analytics:'chart', evaluations:'chart', annotations:'tag', feedback:'flag', simulations:'play', experiments:'flow'}
+
 /** A page opened by address whose extension the project does not have on. */
 function NotInstalled({route}:{route:Route}) {
     return <main><div className="empty"><b>{BACK_LABEL[route]} is not enabled</b><p>This project does not have the extension behind this page installed, or a feature flag switched it off.</p><code>{(ROUTE_EXTENSIONS[route]??[]).join(' / ')}</code></div></main>
@@ -173,8 +181,15 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     useEffect(()=>{if(route!=='analytics')return;setAnalyticsMounted(true);window.dispatchEvent(new Event('resize'))},[route])
     // An old address keeps working and the bar shows the one it now lives at.
     useEffect(()=>{const canonical=canonicalPath(location.pathname);if(canonical)history.replaceState(null,'',`${canonical}${location.search}`)},[])
-    useEffect(()=>{const onPop=()=>{setRoute(parsePath(location.pathname).route);setConversation(conversationTarget(location.search))};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
+    // Bumped when the address changes without the route doing so (a drill-in followed on Analytics,
+    // the back button between two of them), so what the shell reads from the query is read again.
+    const [,setAddressTick]=useState(0)
+    useEffect(()=>{const onPop=()=>{setRoute(parsePath(location.pathname).route);setConversation(conversationTarget(location.search));setAddressTick(n=>n+1)};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
+    // Analytics closing its own drill-in changes the address without a navigation; follow it.
+    useEffect(()=>{const onAddress=()=>setAddressTick(n=>n+1);document.addEventListener(ANALYTICS_ADDRESS_EVENT,onAddress);return()=>document.removeEventListener(ANALYTICS_ADDRESS_EVENT,onAddress)},[])
     const navigate=(e:MouseEvent|undefined,to:Route)=>{e?.preventDefault();history.pushState(null,'',`${BASE}${ROUTE_PATHS[to]}`);setRoute(to);scrollTo(0,0)}
+    // An Analytics drill-in keeps its query (`navigate` would drop it) and reaches an open page too.
+    const drillIn=(href:string,e:MouseEvent)=>{followAnalyticsLink(href,()=>{setRoute('analytics');setAddressTick(n=>n+1);scrollTo(0,0)},e)}
     // A transcript is addressed by all three of (project, tenant, id): the launcher's record is
     // cross-tenant, so the id alone names nothing.
     const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions, perm.CONVERSATIONS_READ)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
@@ -207,7 +222,6 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const seeConversations=perm.allows(held, perm.CONVERSATIONS_READ)
     const seeReports=perm.allows(held, perm.REPORTS_READ)
     const mayReadConversation=()=>allows(held, perm.CONVERSATIONS_READ)
-    const seeSimulations=perm.allows(held, perm.SIMULATIONS_READ)
     const seeTools=perm.allows(held, perm.TOOLS_READ)
     const seeSubagents=perm.allows(held, perm.SUBAGENTS_READ)
     const seeChannels=perm.allows(held, perm.CHANNELS_READ)
@@ -217,26 +231,29 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     // says nothing about what it has, and hiding its pages then would make them flicker on restart.
     const enabledExtensions=useMemo(()=>pluginsLive?new Set(plugins.filter(p=>p.enabled!==false).map(p=>p.id)):null,[plugins,pluginsLive])
     const installed=(r:Route)=>routeAvailable(r, enabledExtensions)
+    // The Insights area (contract §4–§5): its nav group, and the status each of its pages shows.
+    // Analytics is its overview; nothing here is read unless an Insights page is open.
+    const insightsCtx=useMemo<InsightsContext>(()=>({enabled:enabledExtensions, held}),[enabledExtensions, held])
+    const seeAnalytics=allows(held, ANALYTICS_READ)
+    const showAnalytics=installed('analytics')&&seeAnalytics
+    const onInsights=!denied&&INSIGHTS_ROUTES.includes(route)
+    const insights=useInsightsStatus(project, insightsCtx, onInsights&&!!project)
+    const insightsItems=insightsNav(insightsCtx)
+    const routeStatus=insights.statuses.find(s=>s.feature.route===route)
     type Item = {route:Route;label:string;icon:IconName;show:boolean}
     const groups: {cap:string; items:Item[]}[] = [
         {cap:'Project', items:[
             {route:'overview',label:'Overview',icon:'home',show:true},
             {route:'conversations',label:'Conversations',icon:'chat',show:seeConversations},
-            {route:'reports',label:'Reports',icon:'flag',show:seeReports},
             {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allows(held, perm.VECTOR_STORE_READ)},
             {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
             {route:'tools',label:'Tools',icon:'tool',show:seeTools},
             {route:'subagents',label:'Sub-agents',icon:'subagent',show:seeSubagents},
         ]},
-        {cap:'Insights', items:[
-            {route:'analytics',label:'Analytics',icon:'chart',show:true},
-            {route:'evaluations',label:'Evaluations',icon:'chart',show:perm.allows(held, perm.EVALUATIONS_READ) && perm.allows(held, perm.CONVERSATIONS_READ)},
-            {route:'experiments',label:'Experiments',icon:'flow',show:perm.allows(held, perm.EXPERIMENTS_READ)},
-            {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
-        ]},
+        // Analytics first, as the overview; Feedback is the Reports page (contract §5).
+        {cap:'Insights', items:insightsItems.map(item=>({route:item.route,label:item.label,icon:INSIGHTS_ICONS[item.feature.id],show:true}))},
         {cap:'Configuration', items:[
             {route:'channels',label:'Channels',icon:'channel',show:seeChannels},
-            {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
             {route:'pets',label:'Pets',icon:'play',show:perm.allows(held, perm.PETS_READ)},
             {route:'app-config',label:'App config',icon:'settings',show:perm.allows(held, perm.CONFIG_READ)},
             {route:'plugins',label:'Plugins',icon:'plug',show:true},
@@ -248,9 +265,15 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         ]},
     ]
     const active = (r:Route) => route===r || (r==='conversations' && route==='conversation')
+    const drillLink = route==='analytics' ? parseAnalyticsLink(location.search) : null
     const page = () => {
         if (denied) return <main><div className="empty"><b>No console access</b><p>{me?.subject ?? session?.subject ?? 'This account'} holds no console role. Ask a console administrator to grant one.</p><a className="btn" href="/">Open the chat</a></div></main>
-        if (!installed(route)) return <NotInstalled route={route}/>
+        const feature=featureOf(route)
+        // An Insights page out of this operator's reach says why and what to ask for — before the
+        // page mounts, so none of its reads are made. Not before the permissions are known, though.
+        if (feature && routeStatus?.state==='unauthorized') return held ? <FeatureNotice status={routeStatus}/> : null
+        // Reports also serves bug reports, so it keeps its own words for "neither is on".
+        if (!installed(route)) return feature && feature.id!=='feedback' && routeStatus ? <FeatureNotice status={routeStatus}/> : <NotInstalled route={route}/>
         if (route==='vector-store') return <VectorStorePage project={project} permissions={held}/>
         if (route==='workflows') return <WorkflowsPage projects={agents.map(a=>a.name)} project={project} permissions={held}/>
         if (['conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations.</p></main>
@@ -287,8 +310,16 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             <div className="identity"><span className="avatar">{initials(me?.display_name??session?.display_name??'Administrator')}</span><div><b>{me?.display_name??session?.display_name??'Administrator'}</b><small>{me?.subject??session?.subject??'Local administrator'}</small></div>{signOut&&<button className="signOut" onClick={signOut}>Sign out</button>}</div>
         </aside>
         {error&&<div className="error toast">{error}</div>}
-        <Suspense fallback={null}>{(denied || route!=='analytics' || !installed('analytics')) && page()}</Suspense>
-        {analyticsMounted&&!denied&&installed('analytics')&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)} browseHistory={seeConversations}/></Suspense></div>}
+        <div className={`workspace${route==='analytics'&&showAnalytics&&!denied?' fill':''}`}>
+            {onInsights&&project&&<div className="insightsBar">
+                <InsightsTabs items={insightsItems} statuses={insights.statuses} current={route} onNavigate={navigate}/>
+                {route==='analytics'
+                    ? <>{drillLink&&<DrillContext link={drillLink} statuses={insights.statuses} onNavigate={navigate}/>}<InsightsSetup statuses={insights.statuses} pending={insights.pending} onRefresh={insights.refresh} onNavigate={navigate} onDrill={drillIn}/></>
+                    : routeStatus&&<PageStatus status={routeStatus} pending={insights.pending.has(routeStatus.feature.id)} onNavigate={navigate} onDrill={drillIn}/>}
+            </div>}
+            <Suspense fallback={null}>{(denied || route!=='analytics' || !showAnalytics) && page()}</Suspense>
+            {analyticsMounted&&!denied&&showAnalytics&&<div className="analyticsHost" style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)} browseHistory={seeConversations}/></Suspense></div>}
+        </div>
     </div>
 }
 // The last theme worn, before anything renders: the sign-in gate and the first frame wear it too.

@@ -75,7 +75,7 @@ def simulations_router(service: SimulationService) -> APIRouter:
 
     @router.get("", dependencies=read)
     async def describe() -> Any:
-        return service.describe()
+        return await service.overview()
 
     @router.post("/runs", dependencies=run)
     async def start_run(request: Request) -> Any:

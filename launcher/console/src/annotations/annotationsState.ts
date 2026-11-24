@@ -13,6 +13,7 @@
  * `admin_annotations.rs`, which is what actually refuses a write; and this, which exists to name the
  * field before a round trip. Change one, change all three.
  */
+import { analyticsHref, type LinkFilter, type ModuleReadiness, readinessOf } from '../insights/contract'
 
 /** One configured dimension, as the launcher stores and serves it. */
 export interface Dimension {
@@ -77,11 +78,27 @@ export interface DimensionStatus {
     last_ok: string | null
 }
 
+/** One dimension a turn classifies with, and where it came from. A declared name always wins a
+ *  clash, so a configured dimension of the same name never appears here as `configured`. */
+export interface EffectiveDimension {
+    name: string
+    source: 'declared' | 'configured'
+    version: string
+    phase: 'before' | 'after'
+    labels: string[]
+}
+
 export interface AnnotationsStatus {
     revision: number
     updated_at: string
     applied_at: string
     dimensions: DimensionStatus[]
+    /** Every dimension a turn classifies with now. Empty for an instance older than this field. */
+    effective: EffectiveDimension[]
+    /** Configured dimensions switched off in the revision the instance applied. */
+    disabled: string[]
+    /** The Insights readiness block (`ragbits.insights.v1` §4), or null from an older instance. */
+    insights: ModuleReadiness | null
 }
 
 /** How a state reads on a card, and whether it is a complaint. `tone` drives the pill's colour, so
@@ -121,30 +138,66 @@ export function asStatus(value: unknown): AnnotationsStatus | null {
     const dimensions = body.dimensions.filter(
         (d): d is DimensionStatus => typeof d?.name === 'string' && typeof d?.state === 'string',
     )
+    const effective = (Array.isArray(body.effective) ? body.effective : []).filter(
+        (d): d is EffectiveDimension =>
+            typeof d?.name === 'string' &&
+            (d?.source === 'declared' || d?.source === 'configured') &&
+            typeof d?.version === 'string' &&
+            Array.isArray(d?.labels),
+    )
     return {
         revision: body.revision,
         updated_at: body.updated_at ?? '',
         applied_at: body.applied_at ?? '',
         dimensions,
+        effective,
+        disabled: Array.isArray(body.disabled) ? body.disabled.filter((n) => typeof n === 'string') : [],
+        insights: readinessOf(value),
     }
 }
 
+/** Where a dimension's labels come from in the running instance, or undefined when it could not be
+ *  asked or does not classify with it (switched off, not built, or a configured name lost to code). */
+export const effectiveOf = (
+    status: AnnotationsStatus | null,
+    name: string,
+): EffectiveDimension | undefined => status?.effective.find((d) => d.name === name)
+
 /**
- * One row of the launcher's annotation fact table: a label a conversation carries under a dimension.
+ * One row of the native annotation fact table (`rb2.analytics.facts`): one label a conversation
+ * carries under a dimension, at its strongest role.
  *
- * `role` is `main` for the dimension's primary label on the latest turn that classified it, and
- * `seen_only` for one the conversation touched earlier and no longer leads with. Counting the two
- * apart is the difference between "what these conversations are about" and "what they have ever
- * touched" — a distinction the sticky `seen` set exists to preserve (ADR 0010).
+ * - `main` — the dimension's primary label on the latest turn that classified it.
+ * - `additional` — another label that same turn gave. With `main` these are the **current** labels.
+ * - `seen_only` — a label the conversation carried at some earlier turn and no longer does. Kept
+ *   because `seen` is sticky (ADR 0010), but undatable: each turn overwrote the last, so its `at` is
+ *   the latest write standing in for an unknown earlier one, and `time_exact` is 0.
+ *
+ * Counting these apart is the difference between "what these conversations are about" and "what
+ * they have ever touched", and a `seen_only` row must never be read as dated history.
  */
 export interface AnnotationFact {
     conversation_id: string
+    /** The conversation's tenant — with the project, what a conversation link needs. */
+    tenant_id?: string
     dimension: string
     label: string
     role: string
     version: string
     at: string
+    /** 1 when `at` is the time of the turn that wrote this label, 0 when it stands in for an
+     *  earlier, unknown one. Absent from older payloads, where only `seen_only` was inexact. */
+    time_exact?: number
 }
+
+/** The roles a conversation carries *now*. The drill-in's current-label filter is exactly these. */
+export const CURRENT_ROLES = ['main', 'additional'] as const
+
+export const isCurrent = (fact: AnnotationFact): boolean => fact.role === 'main' || fact.role === 'additional'
+
+/** Whether a row's `at` is the time its label was written, not a stand-in. */
+export const isExactlyDated = (fact: AnnotationFact): boolean =>
+    fact.time_exact === undefined ? fact.role !== 'seen_only' : fact.time_exact === 1
 
 /** The subset of the analytics payload this page reads. The dashboard reads far more of it. */
 export interface FactsPayload {
@@ -152,16 +205,30 @@ export interface FactsPayload {
     stats?: { returned_conversations?: number; truncated?: boolean }
 }
 
+/** A conversation that currently carries a label, for a drill-through link. */
+export interface LabelExample {
+    tenantId: string
+    conversationId: string
+    /** When the label was written — exact, since only current rows are examples. */
+    at: string
+}
+
 export interface LabelCount {
     label: string
     /** Conversations whose primary label for this dimension is this one. */
     main: number
-    /** Conversations that touched it earlier but do not lead with it. */
+    /** Conversations that carry it now as a secondary label. */
+    additional: number
+    /** Conversations that carry it now at all — `main` or `additional`. */
+    current: number
+    /** Conversations that carried it at an earlier turn and no longer do. Undated. */
     seenOnly: number
     /** `main` as a fraction of the dimension's classified conversations, 0 when there are none. */
     share: number
     /** A label the dimension no longer declares, still carried by rows written before it changed. */
     retired: boolean
+    /** The most recently labelled conversations that carry it now, newest first, at most three. */
+    examples: LabelExample[]
 }
 
 export interface DimensionTally {
@@ -171,9 +238,13 @@ export interface DimensionTally {
     labels: LabelCount[]
     /** How many conversations were classified under each taxonomy version, newest version first. */
     versions: { version: string; conversations: number }[]
-    /** The most recent classification, or '' when there is none. */
+    /** The most recent exactly-dated classification, or '' when there is none. A `seen_only` row's
+     *  stand-in time never moves it. */
     lastAt: string
 }
+
+/** Examples kept per label. */
+const EXAMPLES_PER_LABEL = 3
 
 /**
  * Fold the fact rows for one dimension into what a card shows.
@@ -187,35 +258,53 @@ export interface DimensionTally {
  */
 export function tally(facts: AnnotationFact[], name: string, declared: string[]): DimensionTally {
     const mine = facts.filter((fact) => fact.dimension === name)
-    const main = new Map<string, Set<string>>()
-    const seenOnly = new Map<string, Set<string>>()
+    const byRole: Record<'main' | 'additional' | 'seen_only', Map<string, Set<string>>> = {
+        main: new Map(),
+        additional: new Map(),
+        seen_only: new Map(),
+    }
+    const examples = new Map<string, LabelExample[]>()
     const versions = new Map<string, Set<string>>()
     let lastAt = ''
     for (const fact of mine) {
         // Counted as conversations rather than rows: one conversation classified over twenty turns is
         // one conversation about that label, not twenty.
-        const into = fact.role === 'main' ? main : seenOnly
+        const role = fact.role === 'main' || fact.role === 'additional' ? fact.role : 'seen_only'
+        const into = byRole[role]
         if (!into.has(fact.label)) into.set(fact.label, new Set())
         into.get(fact.label)!.add(fact.conversation_id)
         if (fact.role === 'main') {
             if (!versions.has(fact.version)) versions.set(fact.version, new Set())
             versions.get(fact.version)!.add(fact.conversation_id)
         }
-        if (fact.at > lastAt) lastAt = fact.at
+        if (isExactlyDated(fact) && fact.at > lastAt) lastAt = fact.at
+        if (isCurrent(fact) && isExactlyDated(fact) && fact.tenant_id) {
+            if (!examples.has(fact.label)) examples.set(fact.label, [])
+            examples.get(fact.label)!.push({ tenantId: fact.tenant_id, conversationId: fact.conversation_id, at: fact.at })
+        }
     }
     const classified = new Set(mine.filter((f) => f.role === 'main').map((f) => f.conversation_id))
     const count = (map: Map<string, Set<string>>, label: string) => map.get(label)?.size ?? 0
-    const build = (label: string, retired: boolean): LabelCount => ({
-        label,
-        main: count(main, label),
-        seenOnly: count(seenOnly, label),
-        share: classified.size ? count(main, label) / classified.size : 0,
-        retired,
-    })
+    const build = (label: string, retired: boolean): LabelCount => {
+        const current = new Set([...(byRole.main.get(label) ?? []), ...(byRole.additional.get(label) ?? [])])
+        return {
+            label,
+            main: count(byRole.main, label),
+            additional: count(byRole.additional, label),
+            current: current.size,
+            seenOnly: count(byRole.seen_only, label),
+            share: classified.size ? count(byRole.main, label) / classified.size : 0,
+            retired,
+            examples: (examples.get(label) ?? [])
+                .sort((a, b) => b.at.localeCompare(a.at) || a.conversationId.localeCompare(b.conversationId))
+                .slice(0, EXAMPLES_PER_LABEL),
+        }
+    }
     const byCount = (a: LabelCount, b: LabelCount) =>
-        b.main - a.main || b.seenOnly - a.seenOnly || a.label.localeCompare(b.label)
+        b.main - a.main || b.current - a.current || b.seenOnly - a.seenOnly || a.label.localeCompare(b.label)
     const known = new Set(declared)
-    const retired = [...new Set([...main.keys(), ...seenOnly.keys()])].filter((l) => !known.has(l))
+    const present = new Set([...byRole.main.keys(), ...byRole.additional.keys(), ...byRole.seen_only.keys()])
+    const retired = [...present].filter((l) => !known.has(l))
     return {
         conversations: classified.size,
         labels: [
@@ -227,6 +316,19 @@ export function tally(facts: AnnotationFact[], name: string, declared: string[])
             .sort((a, b) => Number(b.version) - Number(a.version) || b.version.localeCompare(a.version)),
         lastAt,
     }
+}
+
+/**
+ * The Analytics drill-in for a dimension — or one of its labels — over the native `annotations`
+ * facts, restricted to **current** labels (`role in [main, additional]`): what the conversations
+ * carry now. Sticky `seen_only` labels are left out on purpose; they are undatable and would read
+ * as history on any chart over time. The link shape is the Insights contract's (`analyticsHref`).
+ */
+export function dimensionAnalyticsHref(dimension: string, label?: string): string {
+    const filters: LinkFilter[] = [['dimension', 'eq', dimension]]
+    if (label !== undefined) filters.push(['label', 'eq', label])
+    filters.push(['role', 'in', [...CURRENT_ROLES]])
+    return analyticsHref({ dataset: 'annotations', filters })
 }
 
 /** A facts payload, or null for anything that is not one — the same defence `asStatus` makes, for
@@ -267,6 +369,69 @@ export interface DimensionDraft {
     input: 'message' | 'conversation'
     enabled: boolean
 }
+
+/**
+ * Starting points for the three dimensions most projects want first. Each is a complete, valid draft
+ * — the operator still previews it and decides whether to switch it on. Content-free like every
+ * dimension: closed label sets, never free text.
+ */
+export const DIMENSION_EXAMPLES: ReadonlyArray<{ id: string; title: string; hint: string; draft: DimensionDraft }> = [
+    {
+        id: 'topic',
+        title: 'Topic',
+        hint: 'What the conversation is about — several may apply, the dominant one first.',
+        draft: {
+            name: 'topic',
+            displayName: 'Topic',
+            labels: 'billing\naccount\ntechnical\nproduct\nother',
+            prompt:
+                'Classify what the user is asking about. Pick the dominant topic as the main label and add any ' +
+                'other topic that is clearly present. billing: payments, invoices, refunds. account: sign-in, ' +
+                'profile, access. technical: errors, outages, how something works. product: features, plans, ' +
+                'availability. other: anything else.',
+            model: '',
+            phase: 'after',
+            multiLabel: true,
+            input: 'conversation',
+            enabled: false,
+        },
+    },
+    {
+        id: 'language',
+        title: 'Language',
+        hint: 'The language of the latest message — one label, decided before the reply.',
+        draft: {
+            name: 'language',
+            displayName: 'Language',
+            labels: 'en\nde\nfr\nes\npl\nother',
+            prompt: 'Name the language the user wrote the message in, as its ISO 639-1 code. Use other for any language not listed or for a message with no words.',
+            model: '',
+            phase: 'before',
+            multiLabel: false,
+            input: 'message',
+            enabled: false,
+        },
+    },
+    {
+        id: 'outcome',
+        title: 'Outcome',
+        hint: 'Whether the conversation reached what the user wanted — judged over the whole thread.',
+        draft: {
+            name: 'outcome',
+            displayName: 'Outcome',
+            labels: 'resolved\nunresolved\nescalated\nabandoned',
+            prompt:
+                'Judge the conversation so far. resolved: the user got what they asked for. unresolved: they ' +
+                'did not and the conversation is still open. escalated: the user asked for, or was sent to, a ' +
+                'human. abandoned: the user stopped responding before an answer.',
+            model: '',
+            phase: 'after',
+            multiLabel: false,
+            input: 'conversation',
+            enabled: false,
+        },
+    },
+]
 
 export const emptyDimensionDraft = (): DimensionDraft => ({
     name: '',

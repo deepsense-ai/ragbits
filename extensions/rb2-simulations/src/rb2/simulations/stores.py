@@ -165,6 +165,10 @@ class MemorySimulationStore:
             )
         return found.model_copy(deep=True)
 
+    async def count(self) -> int:
+        """How many runs the store holds (not part of the protocol; readiness reads it when present)."""
+        return len(self._runs)
+
     async def recover(self, error: str, finished_at: datetime) -> int:
         live = [run_id for run_id, run in self._runs.items() if not run.terminal]
         for run_id in live:
@@ -174,7 +178,8 @@ class MemorySimulationStore:
 
 # --- sqlite --------------------------------------------------------------------------------------
 
-_SCHEMA_VERSION = 1
+#: Version 2 added ``simulation_runs.rerun_of``; a version-1 file gains the column on open.
+_SCHEMA_VERSION = 2
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS simulation_runs (
     seq         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -185,7 +190,8 @@ CREATE TABLE IF NOT EXISTS simulation_runs (
     status      TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     finished_at TEXT,
-    error       TEXT
+    error       TEXT,
+    rerun_of    TEXT
 );
 CREATE TABLE IF NOT EXISTS simulation_turns (
     run_id TEXT NOT NULL REFERENCES simulation_runs(id) ON DELETE CASCADE,
@@ -195,7 +201,7 @@ CREATE TABLE IF NOT EXISTS simulation_turns (
 );
 """
 _TERMINAL_SQL = "('passed', 'failed', 'cancelled', 'error')"
-_RUN_COLUMNS = "id, target_id, scenario, max_turns, status, created_at, finished_at, error"
+_RUN_COLUMNS = "id, target_id, scenario, max_turns, status, created_at, finished_at, error, rerun_of"
 
 
 class SqliteSimulationStore:
@@ -301,6 +307,9 @@ class SqliteSimulationStore:
                     f"this build understands up to {_SCHEMA_VERSION}"
                 )
             conn.executescript(_SCHEMA)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(simulation_runs)")}
+            if "rerun_of" not in columns:  # a version-1 file
+                conn.execute("ALTER TABLE simulation_runs ADD COLUMN rerun_of TEXT")
             conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         except BaseException:
             lock_file.close()
@@ -360,7 +369,7 @@ class SqliteSimulationStore:
 
     @staticmethod
     def _load(conn: sqlite3.Connection, row: tuple[Any, ...]) -> SimulationRun:
-        run_id, target_id, scenario, max_turns, status, created_at, finished_at, error = row
+        run_id, target_id, scenario, max_turns, status, created_at, finished_at, error, rerun_of = row
         turns = [
             Turn.model_validate_json(body)
             for (body,) in conn.execute("SELECT body FROM simulation_turns WHERE run_id = ? ORDER BY idx", (run_id,))
@@ -375,6 +384,7 @@ class SqliteSimulationStore:
             finished_at=datetime.fromisoformat(finished_at) if finished_at else None,
             turns=turns,
             error=error,
+            rerun_of=rerun_of,
         )
 
     @classmethod
@@ -387,7 +397,7 @@ class SqliteSimulationStore:
     async def add(self, run: SimulationRun) -> None:
         def body(conn: sqlite3.Connection) -> None:
             conn.execute(
-                f"INSERT INTO simulation_runs ({_RUN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO simulation_runs ({_RUN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run.id,
                     run.target_id,
@@ -397,6 +407,7 @@ class SqliteSimulationStore:
                     run.created_at.isoformat(),
                     run.finished_at.isoformat() if run.finished_at else None,
                     run.error,
+                    run.rerun_of,
                 ),
             )
             for turn in run.turns:
@@ -458,6 +469,9 @@ class SqliteSimulationStore:
 
         return await self._run(body, write=True)
 
+    async def count(self) -> int:
+        return await self._run(lambda conn: conn.execute("SELECT COUNT(*) FROM simulation_runs").fetchone()[0])
+
     async def recover(self, error: str, finished_at: datetime) -> int:
         def body(conn: sqlite3.Connection) -> int:
             cursor = conn.execute(
@@ -493,6 +507,7 @@ def _run_row(run: SimulationRun, seq: int) -> dict[str, Any]:
         "created_at": run.created_at.isoformat(),
         "finished_at": run.finished_at.isoformat() if run.finished_at else None,
         "error": run.error,
+        "rerun_of": run.rerun_of,
     }
 
 
@@ -511,6 +526,7 @@ def _load_run(view: ReadView, run_id: str) -> SimulationRun | None:
         finished_at=datetime.fromisoformat(finished_at) if finished_at else None,
         turns=[Turn.model_validate(body) for _, body in view.prefix(TURNS, run_id)],
         error=row.get("error"),
+        rerun_of=row.get("rerun_of"),
     )
 
 
@@ -635,6 +651,25 @@ class DatabaseSimulationStore:
             return _load_run(view, run_id)
 
         return await self._write(body)
+
+    async def count(self) -> int:
+        return await self._read(lambda view: sum(1 for _ in view.prefix(RUN_ORDER)))
+
+    async def scan(self, stop: Callable[[], str | None]) -> tuple[list[SimulationRun], str | None]:
+        """Every stored run, newest first, read in one transaction — for the analytics dataset.
+        ``stop`` is polled between runs; a non-``None`` answer ends the scan early with that reason."""
+
+        def body(view: ReadView) -> tuple[list[SimulationRun], str | None]:
+            found: list[SimulationRun] = []
+            for _, entry in view.prefix(RUN_ORDER, reverse=True):
+                if (reason := stop()) is not None:
+                    return found, reason
+                run = _load_run(view, entry["id"])
+                if run is not None:
+                    found.append(run)
+            return found, None
+
+        return await self._read(body)
 
     async def recover(self, error: str, finished_at: datetime) -> int:
         def body(view: WriteView) -> int:

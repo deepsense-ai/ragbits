@@ -40,6 +40,7 @@ from .model import (
     TOOL_CALLS_MAX,
     Checker,
     Exchange,
+    RunOutcome,
     RunRequest,
     RunStatus,
     Scenario,
@@ -53,6 +54,7 @@ from .model import (
     ToolCall,
     Turn,
     UserRequest,
+    outcome_of,
 )
 from .router import SCOPE_READ, SCOPE_RUN, simulations_router
 from .service import MAX_CONCURRENT_CEILING, MAX_RUNS_LIMIT, SimulationError, SimulationService
@@ -172,6 +174,7 @@ __all__ = [
     "Exchange",
     "MemorySimulationStore",
     "PydanticSimulatedUser",
+    "RunOutcome",
     "RunRequest",
     "RunStatus",
     "Scenario",
@@ -193,6 +196,7 @@ __all__ = [
     "UserRequest",
     "build_user_prompt",
     "expected_substring",
+    "outcome_of",
     "simulations",
     "simulations_router",
 ]

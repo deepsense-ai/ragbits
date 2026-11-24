@@ -101,6 +101,29 @@ async def test_a_turn_only_offers_the_conversation_and_the_worker_scores_it(onli
         await service.stop()
 
 
+async def test_stop_ends_the_worker_even_when_a_cancellation_is_swallowed(online_db, monkeypatch):
+    """Python 3.10's ``wait_for`` can swallow a cancellation that lands as the metric finishes; the
+    worker must still stop instead of going back to wait and hanging the host's shutdown."""
+    seed(online_db, cid="c1")
+    service = EvaluationService(online_db, METRICS)
+    await service.save(online())
+    scoring = asyncio.Event()
+
+    async def swallowing_score(tenant, conversation_id):
+        scoring.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            return 0  # the lost cancellation
+
+    monkeypatch.setattr(service.online, "score", swallowing_score)
+    await service.start()
+    service.online.offer("t", "c1")
+    await asyncio.wait_for(scoring.wait(), 2)
+    await asyncio.wait_for(service.stop(), 2)
+    assert service.online.worker is None
+
+
 def test_the_pending_queue_is_bounded(online_db):
     service = EvaluationService(online_db, METRICS)
     for i in range(MAX_PENDING + 5):

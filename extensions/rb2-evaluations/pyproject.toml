@@ -9,6 +9,8 @@ dependencies = ["rb2", "fastapi>=0.115", "pydantic>=2.7"]
 [project.optional-dependencies]
 # The Analytics dataset is a provider of rb2-analytics (ADR 0270), loaded only by it.
 analytics = ["rb2-analytics"]
+# The model client behind `llm_judge(model=...)`; imported lazily, so judges with `client=` need none.
+llm = ["pydantic-ai-slim>=2.1.0,<3"]
 
 [project.entry-points."rb2.extensions"]
 evaluations = "rb2.evaluations:extension"

@@ -188,6 +188,13 @@ export interface MessageFeedback {
     comment: string | null
 }
 
+/** The owner's 0–5 rating of the whole conversation (ADR 0287) as the replay carries it; 0 is a
+ *  rating — an unrated conversation has none (`null`). */
+export interface ConversationRating {
+    rating: number
+    ratedAt: string | null
+}
+
 /** The optional extras a rating can carry — a dislike is useful on its own, so both are optional. */
 export interface FeedbackDetail {
     category?: string | null
@@ -232,6 +239,9 @@ export interface ConversationReplay {
      *  (the widget's local transcripts, ADR 0159). Absent on a replay built by hand. */
     turns?: readonly ReplayTurn[]
     feedback: Map<string, MessageFeedback>
+    /** The conversation rating, when the feedback extension offers one and the caller owns the
+     *  conversation; `null` = unrated (or not the caller's). Absent on a replay built by hand. */
+    conversationRating?: ConversationRating | null
     owned: boolean
     permission: SharePermission
     /** The stored title; `null` before the first turn named it (and on a replay built by hand). */
@@ -294,6 +304,14 @@ interface FeedbackRow {
     rating?: string
     category?: string | null
     comment?: string | null
+}
+
+/** `conversation_rating` on the replay, narrowed: anything but an integer rating reads as unrated. */
+function toConversationRating(raw: unknown): ConversationRating | null {
+    if (typeof raw !== 'object' || raw === null) return null
+    const row = raw as { rating?: unknown; rated_at?: unknown }
+    if (typeof row.rating !== 'number' || !Number.isInteger(row.rating)) return null
+    return { rating: row.rating, ratedAt: typeof row.rated_at === 'string' ? row.rated_at : null }
 }
 
 /** A server-sent permission, narrowed to the two the UI acts on.
@@ -471,6 +489,7 @@ export class HistoryClient {
         const payload = (await this.get(path, signal)) as {
             turns?: ReplayTurn[]
             feedback?: Record<string, FeedbackRow>
+            conversation_rating?: unknown
             owned?: boolean
             permission?: string | null
             title?: string | null
@@ -496,6 +515,7 @@ export class HistoryClient {
             entries,
             turns,
             feedback,
+            conversationRating: toConversationRating(payload.conversation_rating),
             owned,
             permission: toPermission(payload.permission, owned),
             title: payload.title ?? null,
