@@ -169,9 +169,11 @@ async def test_after_reply_events_arrive_while_the_commit_is_still_running(db: D
 
 async def test_the_next_turn_waits_for_the_commit_and_stops_its_after_reply(db: Database) -> None:
     policy = HeldPolicy()
+    started = asyncio.Event()
     stopped = asyncio.Event()
 
     async def slow_suggestions(reply: AfterReply) -> list:
+        started.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
@@ -182,6 +184,7 @@ async def test_the_next_turn_waits_for_the_commit_and_stops_its_after_reply(db: 
     agent = runtime(db, policy, after_reply=[slow_suggestions])
     first = await agent.run_turn(PRINCIPAL, request(), channel="test")
     await take_reply(first)
+    await asyncio.wait_for(started.wait(), 5)
     first.cancel()
     waited = asyncio.Event()
     second = asyncio.ensure_future(agent.run_turn(PRINCIPAL, request("next"), channel="test", on_wait=waited.set))
