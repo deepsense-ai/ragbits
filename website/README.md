@@ -63,7 +63,7 @@ they were loaded from.
 Serve it with `bin/serve_website.py`, which serves `website/` at `/`, the repository's `skills/` at `/skills/` and the installer as above:
 
 ```sh
-mise run website            # then open http://localhost:8400/
+mise run website            # then open http://localhost:8400/ 
 ```
 
 The screenshots on the extension pages, in `assets/tour/`, are taken from

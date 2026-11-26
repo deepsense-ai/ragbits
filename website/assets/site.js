@@ -333,7 +333,7 @@
     if (!el) return;
     el.className = "site-footer";
     el.innerHTML =
-      '<div class="wrap"><div><span class="ds">deepsense.ai</span> · ' + BRAND.name + ' v2. Python packages ship under the working name <code>ragbits</code>.</div>' +
+      '<div class="wrap"><div><span class="ds">deepsense.ai</span> · ' + BRAND.name + ' v2. Python packages ship as <code>rb2</code>.</div>' +
       '<nav aria-label="Footer"><a href="docs.html">Docs</a><a href="tutorial-first-agent.html">Tutorials</a><a href="extensions.html">Extensions</a><a href="skills.html">Agent skills</a>' +
       '<a href="' + REPO + '" target="_blank" rel="noopener">GitHub</a><a href="https://deepsense.ai" target="_blank" rel="noopener">deepsense.ai</a></nav></div>';
   }

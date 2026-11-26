@@ -189,7 +189,7 @@ RAGBITS_E2E_AGENT_IMAGE=ragbits-reference-agent:e2e uv run pytest tests/e2e -q
 """
 
 [tasks."docs:check"]
-description = "Check the docs tree: relative markdown links, ADR NNNN mentions, no leftover noboard references"
+description = "Check the docs tree: relative markdown links, ADR NNNN mentions, no leftover @nb references"
 run = "python3 bin/check_docs_refs.py && python3 bin/extension_matrix.py --check"
 
 [tasks.website]

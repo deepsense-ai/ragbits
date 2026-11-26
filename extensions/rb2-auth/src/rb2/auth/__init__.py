@@ -104,11 +104,6 @@ logger = logging.getLogger("serve")
 #: like every provider group (ADR 0260).
 PROVIDERS_ENTRY_POINT = "rb2.auth.providers"
 
-#: The group's spelling before ADR 0260, still read for one release: an issuer found only here is
-#: loaded with a deprecation warning naming :data:`PROVIDERS_ENTRY_POINT`; the same name in both is
-#: the new group's.
-LEGACY_PROVIDERS_ENTRY_POINT = "rb2.auth.providers"
-
 #: How often the sweep below runs. Sessions and OAuth2 states are only ever filtered at read time,
 #: so without it those tables grow without bound.
 _CLEANUP_INTERVAL_S = 3600
@@ -122,17 +117,6 @@ def installed_providers_from_env() -> list[SignInProvider]:
     ``None`` and is left out — installing ``rb2-auth-github`` alone offers nobody GitHub.
     """
     found = {entry.name: entry for entry in entry_points(group=PROVIDERS_ENTRY_POINT)}
-    for entry in entry_points(group=LEGACY_PROVIDERS_ENTRY_POINT):
-        if entry.name in found:
-            continue
-        logger.warning(
-            "sign-in provider %r is registered under the deprecated %r entry-point group, which is read "
-            "for one more release — declare it under %r instead (ADR 0260).",
-            entry.name,
-            LEGACY_PROVIDERS_ENTRY_POINT,
-            PROVIDERS_ENTRY_POINT,
-        )
-        found[entry.name] = entry
     providers: list[SignInProvider] = []
     for name in sorted(found):
         provider = found[name].load()()
@@ -471,7 +455,6 @@ __all__ = [
     "GroupResolver",
     "GroupRoleMapping",
     "InvalidCredentialError",
-    "LEGACY_PROVIDERS_ENTRY_POINT",
     "LauncherSignInProvider",
     "LinkedIdentityDirectory",
     "LoginThrottles",

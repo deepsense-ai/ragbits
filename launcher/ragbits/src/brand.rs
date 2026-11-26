@@ -1,5 +1,5 @@
-//! The single place the product's name lives on the launcher side. "ragbits" is a working
-//! codename; renaming the product later is this file plus the crate/binary name in Cargo.toml.
+//! The single place the product's name lives on the launcher side: a rename is this file plus the
+//! crate/binary name in Cargo.toml.
 
 pub const BRAND: &str = "ragbits";
 pub const BRAND_DISPLAY: &str = "Ragbits";

@@ -1,10 +1,9 @@
 """The single place the product's name lives on the Python side.
 
-"ragbits" is a working codename; the real name is undecided. Everything user-visible or
-environment-shaped routes through these constants so the eventual rename is this file plus
-package metadata — nothing else.
+Everything user-visible or environment-shaped routes through these constants, so a rename is this
+file plus package metadata — nothing else.
 
-``EVENT_NAMESPACE`` is deliberately NOT the codename: ``ragbits.*`` is the wire contract the web
+``EVENT_NAMESPACE`` is deliberately NOT derived from the brand: ``ragbits.*`` is the wire contract the web
 channel's fold consumes today (ADR 0001). Changing it is a wire-protocol change to be made once,
 on purpose, in lockstep with the fold — never as a side effect of rebranding.
 """

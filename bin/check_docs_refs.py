@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the documentation tree's references: relative markdown links, `ADR NNNN` mentions, `@nb/`.
 
-Replaces the retired `noboard upkeep check-refs`. Walks every tracked text file, and fails when
+Walks every tracked text file, and fails when
 
 - a relative markdown link (in a tracked ``.md`` file, outside code) resolves to no file or directory,
 - an ``ADR NNNN`` mention (in any tracked source or markdown file) names a number from 0255 onward

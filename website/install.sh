@@ -29,7 +29,7 @@ need tar
 need uname
 
 # The same scheme the script itself came over: an https site never falls back to http. The website
-# is served over plain http on localhost for development (bin/serve_website.py).
+# is served over plain http on localhost and private networks for now (bin/serve_website.py).
 case "$DIST_URL" in
   https://*) PROTO='=https' ;;
   http://*) PROTO='=http,https' ;;

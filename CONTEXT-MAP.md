@@ -5,7 +5,7 @@ a `CONTEXT.md` at its home directory, next to the code it names; this map says w
 which words, which other directories each speaks for, and how the contexts touch. The
 constitution is the frame every context is written under.
 
-*ragbits* is a working name; the tree is written so a rename is a search-and-replace.
+The product name lives in one place per language (`rb2/_brand.py`, `launcher/ragbits/src/brand.rs`).
 
 ## Contexts
 

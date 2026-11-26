@@ -7,7 +7,7 @@ The website is also where `curl -LsSf <site>/install.sh | sh` installs from:
 
 - `/install.sh` is `website/install.sh` with `@DIST_URL@` replaced by the origin the request reached
   (its `Host`, and `X-Forwarded-Proto` behind a proxy), so the script fetches everything else from
-  the same server it came from — localhost, a development host or a public host alike.
+  the same server it came from — localhost, a private network or a public host alike.
 - `/init` is `website/init`, the same way: install, create a project with the skills, and open
   Claude Code in it (`curl -fsSL <site>/init | bash`, ADR 0286).
 - `/cli/`, `/chat/`, `/wheels/`, `/simple/` and `/extensions.json` come from the artifacts directory
