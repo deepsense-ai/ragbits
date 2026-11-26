@@ -214,7 +214,7 @@ _Avoid_: plugin dependency, requirement
 or extension sources, `disabled(id)`, `behind_feature_flag(...)`, `in_debug(...)`. `use()` and
 `disable()` are the primitives under it ([ADR 0258](../docs/adr/0258-an-application-configures-its-features-in-one-place.md)).
 _Avoid_: install (that is pip), enable (installed is available; configuring or a flag switches),
-register (the deprecated helpers), declare (deprecated)
+register and declare (removed configuration methods)
 
 **Extensions package**:
 A project's `extensions/` package, one file per configured extension, each binding `extension` to
@@ -382,7 +382,7 @@ catalog; ragbits ascribes it no meaning. Not the connections' *scope key*, and n
 _Avoid_: permission (bare, for the id), privilege, capability (that is a turn's tools), right
 
 **Scope catalog**:
-Every scope a tenant may hold: the ones the application declared in code (`register`), which
+Every scope a tenant may hold: the ones the application configured with `permissions(scopes=...)`, which
 the console lists read-only, plus the custom ones an administrator added through the routes.
 Administered from the launcher console's project page, never from the chat surface.
 _Avoid_: registry, permission list, vocabulary (bare)
@@ -473,7 +473,7 @@ through the `settings` slot — the agent function's argument, never a context b
 _Avoid_: preferences (bare), capability, options
 
 **Settings form**:
-The JSON-Schema form an app declares through `register`; until one is declared the extension is
+The JSON-Schema form an app supplies through `settings(form=...)`; until one is declared the extension is
 inert.
 _Avoid_: schema (bare), config form
 

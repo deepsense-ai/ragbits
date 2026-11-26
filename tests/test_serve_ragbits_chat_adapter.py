@@ -13,7 +13,6 @@ import base64
 import json
 import logging
 from collections.abc import AsyncGenerator
-from types import SimpleNamespace
 
 import pytest
 from ag_ui.core import EventType, RunAgentInput
