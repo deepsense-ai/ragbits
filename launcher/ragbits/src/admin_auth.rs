@@ -2720,6 +2720,27 @@ mod gate {
         }
     }
 
+    #[tokio::test]
+    async fn dotted_permissions_are_rejected_on_role_and_override_requests() {
+        let state = state();
+        let session = settled_account(&state, "root@corp", "admin");
+        let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
+        for (method, path, body) in [
+            ("POST", "/api/roles", r#"{"id":"reader","grants":[{"permission":"logs.read"}]}"#),
+            (
+                "PUT",
+                "/api/users/overrides",
+                r#"{"subject":"root@corp","overrides":[{"effect":"deny","permission":"logs.read"}]}"#,
+            ),
+        ] {
+            let (status, message) =
+                console_call(&state, method, path, &[("cookie", &cookie)], [203, 0, 113, 9], body)
+                    .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{message}");
+            assert!(message.contains("expected an admin permission"), "{message}");
+        }
+    }
+
     /// Withheld, the role builder is not offered the permission and a write naming it is refused,
     /// as a role and as a per-person override alike.
     #[tokio::test]

@@ -15,12 +15,8 @@
 //! One row per owner in the launcher's store (`console/analytics_layouts`, ADR 0239), with
 //! [`MAIN_OWNER`] as the owner key of the shared layout. The shared row also carries provenance —
 //! who last saved it and when — so the console can tell an operator whose work they are about to
-//! overwrite or forget. A launcher fronts one project, so nothing is keyed by project; the JSON
-//! file earlier launchers kept (`state/analytics-layouts.json`, keyed project → owner) is imported
-//! once at boot.
+//! overwrite or forget. A launcher fronts one project, so nothing is keyed by project.
 
-use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -132,63 +128,6 @@ impl Store {
         })
         .await
     }
-}
-
-/// Copy `project`'s layouts out of the JSON file earlier launchers kept, into a store that holds
-/// none yet, then rename the file `.imported`. Entries for any other project name are dropped: a
-/// launcher runs one project (ADR 0240). An unreadable file is left where it is and said so — it
-/// is a cache of preferences, not a record, and must not stop a boot.
-pub fn import_file(registry: &Registry, file: &Path, project: &str) -> Result<()> {
-    #[derive(Deserialize)]
-    struct Document {
-        #[serde(default)]
-        projects: BTreeMap<String, BTreeMap<String, Value>>,
-        #[serde(default)]
-        provenance: BTreeMap<String, Provenance>,
-    }
-    #[derive(Deserialize)]
-    struct Provenance {
-        updated_by: String,
-        updated_at: String,
-    }
-
-    let raw = match std::fs::read(file) {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err).with_context(|| format!("reading {}", file.display())),
-    };
-    let mut document: Document = match serde_json::from_slice(&raw) {
-        Ok(document) => document,
-        Err(err) => {
-            tracing::warn!(path = %file.display(), "saved analytics layouts are unreadable; not imported: {err}");
-            return Ok(());
-        }
-    };
-    let txn = registry.database().begin_write()?;
-    {
-        let mut table = txn.open_table(LAYOUTS)?;
-        if table.iter()?.next().is_some() {
-            return Ok(());
-        }
-        let owners = document.projects.remove(project).unwrap_or_default();
-        let provenance = document.provenance.remove(project);
-        for (owner, layout) in owners {
-            let shared = (owner == MAIN_OWNER).then_some(provenance.as_ref()).flatten();
-            let row = Row {
-                layout,
-                updated_by: shared.map(|p| p.updated_by.clone()),
-                updated_at: shared.map(|p| p.updated_at.clone()),
-            };
-            table.insert(&owner, &serde_json::to_string(&row)?)?;
-        }
-    }
-    txn.commit()?;
-    let mut aside = file.as_os_str().to_owned();
-    aside.push(".imported");
-    std::fs::rename(file, &aside)
-        .with_context(|| format!("moving the imported {} aside", file.display()))?;
-    tracing::info!(from = %file.display(), "imported saved analytics layouts into the launcher store");
-    Ok(())
 }
 
 /// Run a store call off the async runtime: redb parks its thread on a write, and the PostgreSQL
@@ -313,31 +252,5 @@ mod tests {
         let ada = store.get("ada@example.com").await.unwrap();
         assert_eq!(ada.personal, Some(layout(1)));
         assert_eq!((ada.main, ada.main_updated_by, ada.main_updated_at), (None, None, None));
-    }
-
-    #[tokio::test]
-    async fn an_earlier_launchers_file_is_imported_once_for_this_project() {
-        let (store, registry) = store();
-        let file = tempfile::tempdir().unwrap().keep().join("analytics-layouts.json");
-        std::fs::write(
-            &file,
-            serde_json::to_vec(&serde_json::json!({
-                "projects": {
-                    "travel": { "__main__": layout(9), "ada@example.com": layout(1) },
-                    "desk": { "ada@example.com": layout(5) },
-                },
-                "provenance": { "travel": { "updated_by": "grace@example.com", "updated_at": "2026-01-01T00:00:00Z" } }
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-
-        import_file(&registry, &file, "travel").unwrap();
-
-        let ada = store.get("ada@example.com").await.unwrap();
-        assert_eq!(ada.personal, Some(layout(1)));
-        assert_eq!(ada.main, Some(layout(9)));
-        assert_eq!(ada.main_updated_by.as_deref(), Some("grace@example.com"));
-        assert!(!file.exists(), "the imported file is moved aside");
     }
 }

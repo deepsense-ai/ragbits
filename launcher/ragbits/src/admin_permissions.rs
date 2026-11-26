@@ -99,13 +99,12 @@ pub const WITHHELD_WITH_CONVERSATIONS: &[&str] = &[CONVERSATIONS_READ];
 /// Whether `id` names a permission the deployment withholds — the permission itself, or a branch
 /// below `admin:*` that holds nothing else (`admin:conversations:*`).
 pub fn is_withheld(id: &str) -> bool {
-    let id = canonical(id);
     WITHHELD_WITH_CONVERSATIONS.iter().any(|withheld| {
         id == *withheld
             || (id != "admin:*"
-                && matches(&id, withheld)
+                && matches(id, withheld)
                 && CATALOGUE.iter().all(|entry| {
-                    !matches(&id, entry.id) || WITHHELD_WITH_CONVERSATIONS.contains(&entry.id)
+                    !matches(id, entry.id) || WITHHELD_WITH_CONVERSATIONS.contains(&entry.id)
                 }))
     })
 }
@@ -430,22 +429,15 @@ pub fn lookup(id: &str) -> Option<&'static PermissionInfo> {
     CATALOGUE.iter().find(|entry| entry.id == id)
 }
 
-/// Read old stored grants without taking access away during the namespace migration.
-pub fn canonical(id: &str) -> String {
-    if id.starts_with("admin:") || id == "*" {
-        id.to_owned()
-    } else {
-        let id = id.replace('.', ":");
-        let id =
-            id.replace("project_users:", "auth:users:").replace("project_scopes:", "permissions:");
-        format!("admin:{id}")
-    }
+pub(crate) fn valid_segment(part: &str) -> bool {
+    !part.is_empty()
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
 /// A wildcard covers descendants at a colon boundary. Interior wildcards are never accepted.
 pub fn matches(grant: &str, permission: &str) -> bool {
-    let grant = canonical(grant);
-    let permission = canonical(permission);
     grant == permission
         || grant == "*"
         || grant
@@ -591,11 +583,7 @@ pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<De
                     anyhow::ensure!(
                         parts.len() >= 3
                             && parts[0] == "admin"
-                            && parts.iter().all(|part| !part.is_empty()
-                                && part.chars().all(|c| c.is_ascii_lowercase()
-                                    || c.is_ascii_digit()
-                                    || c == '_'
-                                    || c == '-'))
+                            && parts.iter().all(|part| valid_segment(part))
                             && seen.insert(entry.id.clone()),
                         "invalid extension console permission {:?}",
                         entry.id

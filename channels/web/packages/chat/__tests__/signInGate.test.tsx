@@ -272,6 +272,7 @@ describe('SignInGate', () => {
         fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
 
         expect(await screen.findByText('the chat')).toBeInTheDocument()
+        expect(loginBody(fetchMock)).toMatchObject({ subject: 'ada', username: 'ada' })
         // The gate asked `/api/auth/user` again after the login rather than believing the login
         // response — that second read is what a forced password change rides on.
         expect(

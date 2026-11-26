@@ -23,10 +23,6 @@ where
         .route(MOUNT, get(|| async { Redirect::permanent(crate::brand::CONSOLE_PATH) }))
         .route(crate::brand::CONSOLE_PATH, get(|| async { asset_response(String::new()) }))
         .route("/admin/{*path}", get(asset))
-        // The analytics dashboard used to be its own app at /ragbits/analytics; it is now the
-        // console's analytics page, and old links keep working.
-        .route("/ragbits/analytics", get(|| async { Redirect::permanent("/admin/analytics") }))
-        .route("/ragbits/analytics/", get(|| async { Redirect::permanent("/admin/analytics") }))
 }
 
 async fn asset(Path(path): Path<String>) -> Response {

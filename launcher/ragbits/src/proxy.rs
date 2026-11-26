@@ -107,7 +107,6 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
 /// Console API namespaces stay local; the project's remaining API routes are proxied.
 fn is_launcher_api(path: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "/api/admins",
         "/api/agents",
         "/api/aggregate",
         "/api/analytics/layouts",

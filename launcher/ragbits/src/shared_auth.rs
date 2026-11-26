@@ -349,40 +349,6 @@ fn authorize_url(provider: &str, return_to: Option<&str>) -> String {
     }
 }
 
-/// Every live application session's stored key and the project account it names, for the one-time
-/// link backfill.
-pub(crate) fn application_accounts_in(
-    txn: &crate::store::WriteTransaction,
-) -> Result<Vec<(String, String)>> {
-    let table = txn.open_table(APPLICATIONS)?;
-    let mut sessions = Vec::new();
-    for row in table.iter()? {
-        let (session, json) = row?;
-        let profile: ApplicationIdentity = serde_json::from_str(json.value())?;
-        let account = profile.account_id.unwrap_or(profile.user_id);
-        sessions.push((session.value().to_owned(), account));
-    }
-    Ok(sessions)
-}
-
-/// Rewrite every row's key through `rekey`, inside the caller's transaction — the one-time move
-/// from raw session ids to their digests (`admin_accounts::hash_session_keys`).
-pub(crate) fn rekey_in(
-    txn: &crate::store::WriteTransaction,
-    rekey: impl Fn(&str) -> String,
-) -> Result<()> {
-    let mut table = txn.open_table(APPLICATIONS)?;
-    let rows: Vec<(String, String)> = table
-        .iter()?
-        .map(|row| row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned())))
-        .collect::<Result<_, _>>()?;
-    for (key, value) in &rows {
-        table.remove(key.as_str())?;
-        table.insert(rekey(key).as_str(), value.as_str())?;
-    }
-    Ok(())
-}
-
 /// Forget the application identity stored under `session_key` (see `admin_accounts::session_key`).
 pub fn forget_in(txn: &crate::store::WriteTransaction, session_key: &str) -> Result<()> {
     txn.open_table(APPLICATIONS)?.remove(session_key)?;
@@ -737,85 +703,6 @@ mod automatic_hook_tests {
             admin_accounts::get_account(&state.registry, "ada@example.com").unwrap().unwrap();
         assert_eq!(kept.role, "viewer", "the hook said admin and the operator said viewer");
         assert_eq!(kept.role_source, Some(admin_accounts::RoleSource::Operator));
-        task.abort();
-    }
-
-    /// ADR 0222: an upgraded account is decided. Its role stands and no hook promotes or demotes it.
-    #[tokio::test]
-    async fn the_migration_keeps_every_role_and_closes_it_to_the_hook() {
-        let (state, task) = hook_answering("admin").await;
-        for (subject, role) in
-            [("owner@example.com", "admin"), ("ada@example.com", ""), ("val@example.com", "viewer")]
-        {
-            admin_accounts::create_account(&state.registry, &account(subject, role), None).unwrap();
-        }
-        assert_eq!(admin_accounts::migrate_to_one_account(&state.registry).unwrap(), 3);
-
-        sign_in(&state).await;
-        let ada = admin_accounts::get_account(&state.registry, "ada@example.com").unwrap().unwrap();
-        assert_eq!(ada.role, "", "signed in is not privileged: no silent promotion");
-        assert_eq!(ada.role_source, Some(admin_accounts::RoleSource::Migrated));
-        let val = admin_accounts::get_account(&state.registry, "val@example.com").unwrap().unwrap();
-        assert_eq!(val.role, "viewer");
-
-        // Once: an account made afterwards stays undecided, and is not stamped as an old one.
-        admin_accounts::create_account(&state.registry, &account("new@example.com", ""), None)
-            .unwrap();
-        assert_eq!(admin_accounts::migrate_to_one_account(&state.registry).unwrap(), 0);
-        let fresh =
-            admin_accounts::get_account(&state.registry, "new@example.com").unwrap().unwrap();
-        assert_eq!(fresh.role_source, None);
-        task.abort();
-    }
-
-    /// The upgrade links what live sessions already prove, so a person is one row before they next
-    /// sign in, and leaves a stale session's id out of it.
-    #[tokio::test]
-    async fn the_migration_links_the_accounts_live_sessions_prove() {
-        let (state, task) = hook_answering("").await;
-        admin_accounts::create_account(
-            &state.registry,
-            &account("ada@example.com", "viewer"),
-            None,
-        )
-        .unwrap();
-        let session = admin_accounts::new_session(
-            &state.registry,
-            "ada@example.com",
-            admin_accounts::SessionOrigin::Redirect,
-            crate::config::DEFAULT_SESSION_TTL,
-        )
-        .unwrap();
-        let txn = state.registry.database().begin_write().unwrap();
-        {
-            let profile = ApplicationIdentity {
-                user_id: "acct_old".into(),
-                tenant_key: None,
-                session_id: "application-session".into(),
-                email: "ada@example.com".into(),
-                email_verified: true,
-                full_name: "Ada".into(),
-                console_role: None,
-                account_id: None,
-                permissions: Default::default(),
-            };
-            txn.open_table(APPLICATIONS)
-                .unwrap()
-                .insert(
-                    admin_accounts::session_key(&session).as_str(),
-                    serde_json::to_string(&profile).unwrap().as_str(),
-                )
-                .unwrap();
-            txn.open_table(APPLICATIONS)
-                .unwrap()
-                .insert("gone", serde_json::to_string(&profile).unwrap().as_str())
-                .unwrap();
-        }
-        txn.commit().unwrap();
-        admin_accounts::migrate_to_one_account(&state.registry).unwrap();
-        let links = admin_accounts::project_links(&state.registry).unwrap();
-        assert_eq!(links.get("acct_old").map(String::as_str), Some("ada@example.com"));
-        assert_eq!(links.len(), 1);
         task.abort();
     }
 

@@ -99,7 +99,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     })?;
 
     // Only operator/session state is durable here. Project settings always come from the file.
-    let Some(name) = config.project_name().map(str::to_owned) else {
+    if config.project_name().is_none() {
         let file = crate::config::config_path()?;
         let file = if file.exists() {
             file
@@ -112,32 +112,9 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             brand::BRAND,
             file.display()
         );
-    };
-    config.storage.settle(&name)?;
+    }
     let registry = Arc::new(Registry::open(&config.storage)?);
-    crate::analytics_layout::import_file(
-        &registry,
-        &crate::config::analytics_layouts_path()?,
-        &name,
-    )?;
     tracing::info!(backend = config.storage.backend().as_str(), "launcher store opened");
-    // Before anything reads a role, an override or a link (ADR 0240): rows an earlier launcher
-    // narrowed to projects, or keyed by project, are rewritten for the one project here. First,
-    // because a role read and written back as a `RoleRow` would drop a `projects` key and widen it.
-    let retired = crate::admin_roles::retire_project_scopes(&registry, &name)?;
-    if retired > 0 {
-        info!("rewrote {retired} role or account row(s) whose grants were narrowed to projects");
-    }
-    // Before any session is read or minted: rows an earlier launcher keyed by the raw cookie id
-    // are rekeyed to its digest, so a copy of the store holds no usable session.
-    let hashed = crate::admin_accounts::hash_session_keys(&registry)?;
-    if hashed > 0 {
-        info!("rekeyed {hashed} session(s) by digest");
-    }
-    let relinked = crate::admin_accounts::retire_project_account_keys(&registry, &name)?;
-    if relinked > 0 {
-        info!("rewrote {relinked} project account link(s) keyed by project");
-    }
     crate::config::validate_ports(&config)?;
     crate::config::validate_storage_execution(&config, None)?;
     crate::config::ensure_revision_ports(&mut config)?;
@@ -164,12 +141,6 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             "extended the seeded roles {} with the permissions this launcher added",
             extended.join(", ")
         );
-    }
-    // Once: every existing account keeps its exact role and stops answering to a login hook
-    // (ADR 0222), which is what makes the upgrade neither a promotion nor a demotion.
-    let migrated = crate::admin_accounts::migrate_to_one_account(&registry)?;
-    if migrated > 0 {
-        info!("recorded the console role decision of {migrated} existing account(s) as migrated");
     }
     if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
         let base = config.browser_url();
@@ -951,9 +922,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         .route(
             "/api/agents/{name}/users/{user_id}",
-            axum::routing::patch(admin::update_agent_user)
-                .delete(admin::delete_agent_user)
-                .layer(need(perm::PROJECT_USERS_MANAGE)),
+            axum::routing::delete(admin::delete_agent_user).layer(need(perm::PROJECT_USERS_MANAGE)),
         )
         .route(
             "/api/agents/{name}/users/{user_id}/identity-links",
@@ -1051,20 +1020,6 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         .route(
             "/api/users/overrides",
             axum::routing::put(admin::set_admin_overrides).layer(need(perm::CONSOLE_USERS_MANAGE)),
-        )
-        // The former spelling of the two routes above, kept registered against the same handlers.
-        // The console no longer calls these, but a script or a bookmark might, and this rename
-        // buys nothing worth breaking them over.
-        .route(
-            "/api/admins",
-            get(admin::list_admins.layer(need(perm::CONSOLE_USERS_READ)))
-                .post(admin::create_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
-                .patch(admin::update_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
-                .delete(admin::delete_admin.layer(need(perm::CONSOLE_USERS_MANAGE))),
-        )
-        .route(
-            "/api/admins/password",
-            axum::routing::put(admin::set_admin_password).layer(need(perm::CONSOLE_USERS_MANAGE)),
         )
         .route(
             "/api/analytics/layouts/{project}",

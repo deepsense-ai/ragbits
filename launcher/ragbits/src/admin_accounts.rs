@@ -54,13 +54,9 @@ const IDENTITIES: TableDefinition<&str, &str> = TableDefinition::new("admin/iden
 const ADDRESSES: TableDefinition<&str, &str> = TableDefinition::new("admin/addresses");
 /// Key `{account_id}` -> `{subject, linked_at}` — which launcher account the project's account is
 /// (ADR 0222): the account id the application's own principals carry, recorded at sign-in, where
-/// the launcher saw both halves of one person. A launcher runs one project (ADR 0240); keys an
-/// earlier launcher wrote as `{project}\0{account_id}` are rewritten by
-/// [`retire_project_account_keys`] at boot.
+/// the launcher saw both halves of one person.
 const PROJECT_ACCOUNTS: TableDefinition<&str, &str> =
     TableDefinition::new("admin/project_accounts");
-/// Key: a one-time migration's name. A row means it ran.
-const MIGRATIONS: TableDefinition<&str, &str> = TableDefinition::new("admin/migrations");
 /// Key `{expires_at_ms:020}\t{session_key}` so the sweeper's range scan is ordered by expiry.
 const SESSIONS_BY_EXPIRY: TableDefinition<&str, &str> =
     TableDefinition::new("admin/sessions_by_expiry");
@@ -866,76 +862,6 @@ pub fn project_links(registry: &Registry) -> Result<HashMap<String, String>> {
     Ok(links)
 }
 
-/// Rewrite the links an earlier launcher keyed `{project}\0{account_id}` to the bare account id
-/// (ADR 0240), in one write transaction: `project`'s rows keep their link under the new key, any
-/// other project's rows are dropped — they named accounts of a project this launcher does not run.
-/// A key without the separator is already rewritten, so a second boot changes nothing. Returns how
-/// many rows were rewritten or dropped.
-pub fn retire_project_account_keys(registry: &Registry, project: &str) -> Result<usize> {
-    let txn = registry.database().begin_write()?;
-    let changed = {
-        let mut links = txn.open_table(PROJECT_ACCOUNTS)?;
-        let old: Vec<(String, String)> = links
-            .iter()?
-            .map(|row| row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned())))
-            .filter(|row| row.as_ref().map_or(true, |(key, _)| key.contains('\0')))
-            .collect::<Result<_>>()?;
-        for (key, value) in &old {
-            links.remove(key)?;
-            if let Some((owner, account_id)) = key.split_once('\0') {
-                if owner == project && !account_id.is_empty() && !account_id.contains('\0') {
-                    links.insert(account_id, value)?;
-                }
-            }
-        }
-        old.len()
-    };
-    txn.commit()?;
-    Ok(changed)
-}
-
-/// Rewrite every session row an earlier launcher keyed by its raw id to [`session_key`], once, in
-/// one write transaction: `admin/sessions`, `admin/sessions_by_expiry` and
-/// `auth/application_sessions`. A digest looks like an id (both are 43 base64url characters), so
-/// only the `hashed_session_keys` marker says whether a row was rewritten; a store created by this
-/// launcher is marked on its first boot with nothing to rewrite. Live sessions survive: the cookie
-/// still carries the id, and the id now hashes to the row. Returns how many sessions were rewritten.
-pub fn hash_session_keys(registry: &Registry) -> Result<usize> {
-    const MARK: &str = "hashed_session_keys";
-    let txn = registry.database().begin_write()?;
-    let rewritten = {
-        let mut marks = txn.open_table(MIGRATIONS)?;
-        if marks.get(MARK)?.is_some() {
-            return Ok(0);
-        }
-        let mut sessions = txn.open_table(SESSIONS)?;
-        let rows: Vec<(String, String)> = sessions
-            .iter()?
-            .map(|row| row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned())))
-            .collect::<Result<_>>()?;
-        for (id, value) in &rows {
-            sessions.remove(id.as_str())?;
-            sessions.insert(session_key(id).as_str(), value.as_str())?;
-        }
-        let mut by_expiry = txn.open_table(SESSIONS_BY_EXPIRY)?;
-        let index: Vec<String> = by_expiry
-            .iter()?
-            .map(|row| row.map(|(key, _)| key.value().to_owned()))
-            .collect::<Result<_>>()?;
-        for key in &index {
-            by_expiry.remove(key.as_str())?;
-            if let Some((expiry, id)) = key.split_once('\t') {
-                by_expiry.insert(format!("{expiry}\t{}", session_key(id)).as_str(), "")?;
-            }
-        }
-        crate::shared_auth::rekey_in(&txn, session_key)?;
-        marks.insert(MARK, now_rfc3339().as_str())?;
-        rows.len()
-    };
-    txn.commit()?;
-    Ok(rewritten)
-}
-
 /// Every current address and the account holding it. A superseded address names nobody (ADR 0071).
 pub fn current_addresses(registry: &Registry) -> Result<HashMap<String, String>> {
     let txn = registry.database().begin_read()?;
@@ -950,45 +876,6 @@ pub fn current_addresses(registry: &Registry) -> Result<HashMap<String, String>>
         }
     }
     Ok(addresses)
-}
-
-/// The upgrade to one account (ADR 0222), once: stamp every existing account `migrated`, leaving its
-/// role exactly as it is, and link the project accounts live sessions already prove.
-///
-/// **Once** is the point of the marker: an account created afterwards with no decision must stay
-/// undecided for its application's first answer, and a later boot must not read it as an old one.
-/// Nobody's role is touched, an empty one included: stamping it is what stops a hook promoting a
-/// person after the upgrade. Returns how many accounts were stamped.
-pub fn migrate_to_one_account(registry: &Registry) -> Result<usize> {
-    let txn = registry.database().begin_write()?;
-    let stamped = {
-        let mut marks = txn.open_table(MIGRATIONS)?;
-        if marks.get("one_account")?.is_some() {
-            return Ok(0);
-        }
-        let mut accounts = txn.open_table(ACCOUNTS)?;
-        let rows: Vec<Account> = accounts
-            .iter()?
-            .map(|row| Ok(serde_json::from_str(row?.1.value())?))
-            .collect::<Result<_>>()?;
-        let mut stamped = 0;
-        for mut account in rows {
-            if account.role_source.is_none() {
-                account.role_source = Some(RoleSource::Migrated);
-                accounts
-                    .insert(account.subject.as_str(), serde_json::to_string(&account)?.as_str())?;
-                stamped += 1;
-            }
-        }
-        drop(accounts);
-        for (session, account_id) in crate::shared_auth::application_accounts_in(&txn)? {
-            link_session_in(&txn, &session, &account_id)?;
-        }
-        marks.insert("one_account", now_rfc3339().as_str())?;
-        stamped
-    };
-    txn.commit()?;
-    Ok(stamped)
 }
 
 /// Delete every live session belonging to `subject`, inside the caller's transaction.
@@ -1299,28 +1186,8 @@ pub fn account_for_claim(
         else if linked.is_none() && by_address.is_none() && !email_verified {
             Err(ClaimRefusal::Unverified)
         } else {
-            // Resolution is identity, then address row. The bare-subject fallback below exists
-            // only for accounts written before `admin/addresses` did — a console subject is
-            // usually an address, and `create_account` records it as one now, so a *new* account
-            // is always reachable through the table. Scoping the fallback to accounts that hold
-            // no address row is what keeps it from reopening the hole the table closes: once Ada
-            // has address rows, `ada@corp` reaches her only while that row is current.
-            //
-            // The fallback is also held to an address *shape*, which `ConsoleProvider::complete`
-            // already refuses at the door: the accounts it can reach are the ones no address row
-            // names, and `admin` — the seeded bootstrap administrator — is exactly such an
-            // account. One check at the door is enough today; this is the one that keeps a future
-            // claim source from reopening the door around it.
-            let subject_key = match linked.as_ref().or(by_address.as_ref()) {
-                Some(user_id) => user_id.clone(),
-                None => {
-                    let legacy = normalize_address(email);
-                    if !address_shaped(&legacy) || account_holds_any_address(&addresses, &legacy)? {
-                        String::new()
-                    } else {
-                        legacy
-                    }
-                }
+            let Some(subject_key) = linked.as_ref().or(by_address.as_ref()) else {
+                return Ok(Err(ClaimRefusal::NoAccount));
             };
             let mut accounts = txn.open_table(ACCOUNTS)?;
             let account: Option<Account> = {
@@ -1613,26 +1480,6 @@ fn account_has_identity(identities: &crate::store::Table<'_>, subject: &str) -> 
         if serde_json::from_str::<serde_json::Value>(json.value())
             .ok()
             .and_then(|row| row["user_id"].as_str().map(str::to_owned))
-            .as_deref()
-            == Some(subject)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether `subject` already has at least one row in `admin/addresses`.
-///
-/// The test that retires the bare-subject fallback for one account: an account the address table
-/// knows about is resolved *only* through it, so an address its holder has left cannot reach it
-/// by happening to look like its key.
-fn account_holds_any_address(addresses: &crate::store::Table<'_>, subject: &str) -> Result<bool> {
-    for row in addresses.iter()? {
-        let (_, json) = row?;
-        if serde_json::from_str::<serde_json::Value>(json.value())
-            .ok()
-            .and_then(|row| row["subject"].as_str().map(str::to_owned))
             .as_deref()
             == Some(subject)
         {
@@ -2239,46 +2086,6 @@ mod tests {
         assert!(matches!(resolve_cookie(&registry, &headers).unwrap(), SessionOutcome::Absent));
     }
 
-    /// An upgrade keeps everyone signed in: rows keyed by the raw id are rekeyed once, and the
-    /// marker stops a second boot hashing a digest again.
-    #[test]
-    fn sessions_an_earlier_launcher_keyed_by_id_are_rekeyed_once() {
-        let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
-        let id = "an-id-an-earlier-launcher-stored-as-the-key";
-        let row = SessionRow {
-            subject: "ada@corp".into(),
-            created_at: now_rfc3339(),
-            expires_at_ms: now_ms() + 60_000,
-            origin: SessionOrigin::Password,
-        };
-        let txn = registry.database().begin_write().unwrap();
-        txn.open_table(SESSIONS)
-            .unwrap()
-            .insert(id, serde_json::to_string(&row).unwrap().as_str())
-            .unwrap();
-        txn.open_table(SESSIONS_BY_EXPIRY)
-            .unwrap()
-            .insert(expiry_key(row.expires_at_ms, id).as_str(), "")
-            .unwrap();
-        txn.commit().unwrap();
-        let headers = cookie_headers(id);
-        assert!(matches!(resolve_cookie(&registry, &headers).unwrap(), SessionOutcome::Absent));
-        assert_eq!(hash_session_keys(&registry).unwrap(), 1);
-        assert!(matches!(
-            resolve_cookie(&registry, &headers).unwrap(),
-            SessionOutcome::Resolved(_)
-        ));
-        assert_eq!(hash_session_keys(&registry).unwrap(), 0);
-        assert!(matches!(
-            resolve_cookie(&registry, &headers).unwrap(),
-            SessionOutcome::Resolved(_)
-        ));
-        delete_session(&registry, id).unwrap();
-        let txn = registry.database().begin_read().unwrap();
-        assert!(txn.open_table(SESSIONS_BY_EXPIRY).unwrap().iter().unwrap().next().is_none());
-    }
-
     #[test]
     fn the_sweeper_removes_only_expired_sessions() {
         let (_dir, registry) = registry();
@@ -2395,10 +2202,36 @@ mod tests {
         assert!(!address_shaped(&format!("ada@{}.com", "a".repeat(320))));
     }
 
-    /// The seeded administrator is keyed `admin` — a bare word with no address row — so the
-    /// legacy bare-subject fallback would hand it to any issuer willing to assert
-    /// `{"email": "admin", "email_verified": true}`. It is not an address, so it reaches nothing.
-    /// (`ConsoleProvider::complete` refuses the same claim at the door; this is the second gate.)
+    #[test]
+    fn a_stored_dotted_deny_blocks_resolution_of_an_admin_session() {
+        let (_dir, registry) = registry();
+        let subject = "ada@corp";
+        let mut row = serde_json::to_value(account(subject, "admin")).unwrap();
+        row["overrides"] = serde_json::json!([{"effect": "deny", "permission": "logs.read"}]);
+        let txn = registry.database().begin_write().unwrap();
+        txn.open_table(ACCOUNTS).unwrap().insert(subject, &row.to_string()).unwrap();
+        txn.commit().unwrap();
+        let session =
+            new_session(&registry, subject, SessionOrigin::Password, DEFAULT_SESSION_TTL).unwrap();
+        assert!(resolve_cookie(&registry, &cookie_headers(&session)).is_err());
+    }
+
+    #[test]
+    fn an_address_shaped_subject_without_an_address_row_cannot_claim_an_account() {
+        let (_dir, registry) = registry();
+        let user = account("ada@corp", "admin");
+        let txn = registry.database().begin_write().unwrap();
+        txn.open_table(ACCOUNTS)
+            .unwrap()
+            .insert(&user.subject, &serde_json::to_string(&user).unwrap())
+            .unwrap();
+        txn.commit().unwrap();
+        assert_eq!(
+            account_for_claim(&registry, "oidc", "123", &user.subject, true).unwrap().unwrap_err(),
+            ClaimRefusal::NoAccount
+        );
+    }
+
     #[test]
     fn a_non_address_claim_never_reaches_the_bootstrap_account() {
         let (_dir, registry) = registry();

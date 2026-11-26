@@ -46,10 +46,6 @@ impl<K, V> TableDefinition<K, V> {
     pub const fn new(name: &'static str) -> Self {
         Self { name, _kv: PhantomData }
     }
-
-    pub fn name(&self) -> &'static str {
-        self.name
-    }
 }
 
 impl<K, V> Clone for TableDefinition<K, V> {

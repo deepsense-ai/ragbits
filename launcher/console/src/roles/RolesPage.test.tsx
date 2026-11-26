@@ -118,7 +118,11 @@ describe('a role with more grants than a card shows', () => {
         ...ROLES.roles[1],
         id: 'wide',
         display_name: 'Wide role',
-        grants: Array.from({ length: 9 }, (_, i) => ({ permission: `logs.read${i || ''}` })),
+        grants: [
+            'admin:logs:read', 'admin:projects:read', 'admin:projects:operate',
+            'admin:analytics:read', 'admin:analytics:query', 'admin:analytics:layouts:write',
+            'admin:workflows:read', 'admin:workflows:manage', 'admin:workflows:run',
+        ].map(permission => ({ permission })),
     }
 
     it('caps the chips and offers the rest, so one big role does not stretch its row', async () => {

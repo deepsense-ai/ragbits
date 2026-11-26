@@ -58,9 +58,9 @@ const MAX_OVERRIDES: usize = 64;
 
 // --- grants ------------------------------------------------------------------------------------
 
-/// One permission held. Rows written when a grant could name projects carry a `projects` key
-/// until [`retire_project_scopes`] rewrites them at boot.
+/// One launcher permission.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
     #[serde(deserialize_with = "read_permission")]
     pub permission: String,
@@ -68,7 +68,18 @@ pub struct Grant {
 
 fn read_permission<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let id = <String as serde::Deserialize>::deserialize(deserializer)?;
-    Ok(admin_permissions::canonical(&id))
+    // A stored deny in an unreadable namespace must invalidate the row. Ignoring it
+    // would grant its holder everything covered by a broader allow.
+    let branch = id.strip_suffix(":*").unwrap_or(&id);
+    if id != "*"
+        && id != "admin:*"
+        && !branch
+            .strip_prefix("admin:")
+            .is_some_and(|path| path.split(':').all(admin_permissions::valid_segment))
+    {
+        return Err(serde::de::Error::custom("expected an admin permission in colon notation"));
+    }
+    Ok(id)
 }
 
 /// Whether an override adds a permission or takes one away.
@@ -86,6 +97,7 @@ pub enum Effect {
 /// holder signing out. `note` is why, in the operator's own words, because a bare extra permission
 /// six weeks later is unreadable.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Override {
     pub effect: Effect,
     #[serde(deserialize_with = "read_permission")]
@@ -677,59 +689,6 @@ pub fn delete_role(registry: &Registry, id: &str) -> Result<RoleOutcome> {
     Ok(outcome)
 }
 
-/// The accounts table, read raw by [`retire_project_scopes`]; `crate::admin_accounts` owns it.
-const ACCOUNTS: TableDefinition<&str, &str> = TableDefinition::new("admin/accounts");
-
-/// Rewrite the grants an earlier launcher could narrow to projects (ADR 0240), once per boot and in
-/// one write transaction: every `admin/roles` row's `grants` and every `admin/accounts` row's
-/// `overrides`. An entry naming no projects, or naming `project`, loses the `projects` key — it
-/// reaches the one project this launcher runs. An entry naming only other projects is dropped: it
-/// never reached this project, and keeping it would widen access. A row with no `projects` key left
-/// is untouched, so a second boot rewrites nothing. Returns how many rows were rewritten.
-pub fn retire_project_scopes(registry: &Registry, project: &str) -> Result<usize> {
-    fn retire(entries: &mut serde_json::Value, project: &str) -> bool {
-        let Some(list) = entries.as_array_mut() else { return false };
-        let mut changed = false;
-        list.retain_mut(|entry| {
-            let Some(object) = entry.as_object_mut() else { return true };
-            let Some(projects) = object.remove("projects") else { return true };
-            changed = true;
-            match projects {
-                serde_json::Value::Array(named) => {
-                    named.iter().any(|name| name.as_str() == Some(project))
-                }
-                _ => true,
-            }
-        });
-        changed
-    }
-
-    let txn = registry.database().begin_write()?;
-    let rewritten = {
-        let mut rewritten = 0;
-        for (table, field) in [(ROLES, "grants"), (ACCOUNTS, "overrides")] {
-            let mut rows = txn.open_table(table)?;
-            let stored: Vec<(String, String)> = rows
-                .iter()?
-                .map(|row| {
-                    row.map(|(key, value)| (key.value().to_owned(), value.value().to_owned()))
-                })
-                .collect::<Result<_>>()?;
-            for (key, raw) in stored {
-                let mut row: serde_json::Value = serde_json::from_str(&raw)
-                    .with_context(|| format!("reading {} row {key:?}", table.name()))?;
-                if row.get_mut(field).is_some_and(|entries| retire(entries, project)) {
-                    rows.insert(&key, &serde_json::to_string(&row)?)?;
-                    rewritten += 1;
-                }
-            }
-        }
-        rewritten
-    };
-    txn.commit()?;
-    Ok(rewritten)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1316,20 +1275,14 @@ mod hierarchy_tests {
     }
 
     #[test]
-    fn old_roles_and_overrides_are_canonicalized_without_losing_reach() {
-        let grant: Grant = serde_json::from_value(serde_json::json!({
-            "permission": "project_users.read"
-        }))
-        .unwrap();
-        assert_eq!(grant.permission, "admin:auth:users:read");
+    fn an_admin_wildcard_respects_a_canonical_deny() {
         let permissions: Permissions = serde_json::from_value(serde_json::json!({
-            "allow": [{"permission": "analytics.read"}, {"permission": "project_scopes.manage"}],
-            "deny": [{"permission": "console.users.manage"}]
+            "allow": [{"permission": "admin:*"}],
+            "deny": [{"permission": "admin:console:users:manage"}]
         }))
         .unwrap();
-        assert!(permissions.allows("admin:analytics:read"));
-        assert!(permissions.allows("admin:permissions:manage"));
-        assert!(!permissions.allows("admin:console:users:manage"));
+        assert!(!permissions.allows(admin_permissions::CONSOLE_USERS_MANAGE));
+        assert!(permissions.allows(admin_permissions::CONSOLE_USERS_READ));
     }
 
     #[test]

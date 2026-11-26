@@ -484,7 +484,8 @@ function PasswordForm({
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ username, password, provider }),
+                // The launcher reads subject. Standalone application providers read username.
+                body: JSON.stringify({ subject: username, username, password, provider }),
             })
             if (res.ok) {
                 // Re-read `/api/auth/user` rather than trusting this response: it is the same

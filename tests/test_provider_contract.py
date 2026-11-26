@@ -380,9 +380,9 @@ def test_env_is_a_flat_map_of_strings() -> None:
     assert _at(body) == "/revisions/0/env"
 
 
-def test_a_source_kind_version_one_accepted_is_named_as_removed() -> None:
+def test_an_unknown_source_kind_fails_schema_validation() -> None:
     body = fixture("apply-project.kubernetes.request.json")
-    body["revisions"][0]["config"]["source"] = {"kind": "git", "url": "https://example.com/travel.git"}
+    body["revisions"][0]["config"]["source"] = {"kind": "unknown", "ref": "example.com/travel"}
     assert _at(body) == "/revisions/0/config/source/kind"
 
 

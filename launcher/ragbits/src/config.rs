@@ -500,31 +500,6 @@ impl StorageConfig {
         }))
     }
 
-    /// Keep an existing deployment on the engine its record was written with. redb is the default
-    /// for a *new* deployment; a home that already holds the SQLite record an earlier default
-    /// wrote — `state/ragbits.sqlite`, or the per-project `state/ragbits.<project>.sqlite` from when a
-    /// launcher could front several — stays on SQLite and keeps reading that file.
-    pub fn settle(&mut self, project: &str) -> Result<()> {
-        if self.path.is_some() || !matches!(self.backend, None | Some(StorageBackend::Sqlite)) {
-            return Ok(());
-        }
-        let state = home_dir()?.join("state");
-        if self.backend.is_none() && state.join("ragbits.redb").exists() {
-            return Ok(());
-        }
-        let found = [state.join("ragbits.sqlite"), state.join(format!("ragbits.{project}.sqlite"))]
-            .into_iter()
-            .find(|file| file.exists());
-        if let Some(file) = found {
-            if self.backend.is_none() {
-                tracing::info!(file = %file.display(), "keeping the existing SQLite record store");
-            }
-            self.backend = Some(StorageBackend::Sqlite);
-            self.path = Some(file);
-        }
-        Ok(())
-    }
-
     /// The environment the project host needs to open this deployment's record store (ADR 0127).
     pub fn host_env(&self) -> Result<Vec<(&'static str, String)>> {
         let backend = self.backend();
@@ -574,10 +549,6 @@ pub fn sniff_file_engine(path: &Path) -> Option<&'static str> {
 pub struct ExecutionConfig {
     #[serde(flatten)]
     pub defaults: ExecutionPolicy,
-    /// `[execution.projects.<name>]`, from when one launcher fronted several projects. Read only to
-    /// be refused with the fix (`validate_storage_execution`), never applied.
-    #[serde(default, rename = "projects", skip_serializing)]
-    pub retired_projects: Option<toml::Table>,
 }
 
 /// One execution policy as `config.toml` spells it; `None` inherits (from the deployment default,
@@ -744,12 +715,6 @@ pub fn validate_storage_execution(
                 }
             }
         }
-    }
-    if config.execution.retired_projects.is_some() {
-        bail!(
-            "[execution.projects.<name>] is retired: a launcher runs one project — move its settings \
-             into [execution]"
-        );
     }
     {
         let policy = config.execution.resolve();
@@ -1321,13 +1286,6 @@ pub fn agent_state_dir(name: &str) -> Result<PathBuf> {
     Ok(home_dir()?.join("state").join("agents").join(name))
 }
 
-/// Where earlier launchers kept the console's saved dashboard layouts
-/// (`state/analytics-layouts.json` under the home), imported into the store once — see
-/// `analytics_layout`.
-pub fn analytics_layouts_path() -> Result<PathBuf> {
-    Ok(home_dir()?.join("state").join("analytics-layouts.json"))
-}
-
 /// Default unix socket for an agent (`state/agents/<name>.sock` under the home).
 pub fn validate_socket_path(path: &Path) -> Result<()> {
     if !path.is_absolute() {
@@ -1468,14 +1426,6 @@ fn load_at(path: &Path) -> Result<Config> {
         return Ok(Config::default());
     }
     let raw = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let table: toml::Table = toml::from_str(&raw)?;
-    if table.contains_key("projects") || table.contains_key("agents") {
-        bail!(
-            "{}: replace [projects.<name>] / [agents.<name>] with [project] and name = \"<name>\"; \
-             project registration is no longer supported",
-            path.display()
-        );
-    }
     let mut config: Config =
         toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
     refuse_context_store(&raw).with_context(|| format!("parsing {}", path.display()))?;
@@ -1730,14 +1680,14 @@ mod tests {
     }
 
     #[test]
-    fn a_per_project_execution_override_is_refused_with_the_fix() {
+    fn only_the_deployment_execution_policy_applies() {
         let config = deployment(
             "",
             "[execution]\nmode = \"pooled\"\n[execution.projects.travel]\nmode = \"conversation\"",
             "[project]\nname = \"travel\"\npath = \"/tmp/x\"",
         );
-        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
-        assert!(err.contains("move its settings into [execution]"), "{err}");
+        validate_storage_execution(&config, None).unwrap();
+        assert_eq!(config.execution.resolve().mode, ExecutionMode::Pooled);
     }
 
     #[test]
@@ -1982,7 +1932,7 @@ mod tests {
     }
 
     #[test]
-    fn budgets_are_explicit_off_loopback_and_project_overrides_are_retired() {
+    fn budgets_are_explicit_off_loopback_and_pool_size_requires_pooled_execution() {
         let config = deployment(
             "[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"\npool_size = 8",
             "[execution]\nmode = \"pooled\"",
@@ -1990,13 +1940,6 @@ mod tests {
         );
         let err = validate_storage_execution(&config, None).unwrap_err().to_string();
         assert!(err.contains("max_runtimes and max_active_turns"), "{err}");
-        let config = deployment(
-            "[storage]\nbackend = \"sqlite\"",
-            "[execution.projects.ghost]\nmode = \"pooled\"",
-            "",
-        );
-        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
-        assert!(err.contains("move its settings into [execution]"), "{err}");
         let config = deployment(
             "[storage]\nbackend = \"sqlite\"",
             "[execution]\nmode = \"conversation\"\npool_size = 4",
@@ -2064,19 +2007,6 @@ mod tests {
             if let Err(error) = loaded {
                 assert!(error.to_string().contains("session_ttl_hours"), "{error}");
             }
-        }
-    }
-
-    #[test]
-    fn legacy_project_tables_require_explicit_migration() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        for table in ["projects.acme", "agents.acme"] {
-            std::fs::write(&path, format!("[{table}]\npath = \".\"\n")).unwrap();
-            assert!(load_at(&path)
-                .unwrap_err()
-                .to_string()
-                .contains("registration is no longer supported"));
         }
     }
 

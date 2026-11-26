@@ -1040,7 +1040,7 @@ pub async fn agent_conversation_blob(
 ///
 /// Deliberately not fanned out across the project's instances. A revisioned project keeps a
 /// separate directory per instance (ADR 0025), and this reaches exactly one of them — the named
-/// instance, or the first healthy one — same as [`update_agent_user`]. Creating on each in turn
+/// instance, or the first healthy one. Creating on each in turn
 /// would be a multi-write with no transaction across it, half-applied the moment one instance is
 /// unreachable; the console says which instance answered instead.
 pub async fn create_agent_user(
@@ -1064,37 +1064,6 @@ pub async fn create_agent_user(
     .await
 }
 
-pub async fn update_agent_user(
-    State(state): State<AppState>,
-    Path((name, user_id)): Path<(String, String)>,
-    Query(target): Query<InstanceQuery>,
-    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    if !is_relayable_user_id(&user_id) {
-        return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
-    }
-    // The route an older client still calls, written where every other edit is (ADR 0222): a
-    // directory row an account's record outranks would be an edit that silently did nothing.
-    let edit = match serde_json::from_value::<crate::admin_access::Edit>(serde_json::json!({
-        "project_roles": body.get("roles"),
-        "disabled": body.get("disabled"),
-    })) {
-        Ok(edit) => edit,
-        Err(_) => return (StatusCode::UNPROCESSABLE_ENTITY, "invalid access\n").into_response(),
-    };
-    crate::admin_access::write_project(
-        &state,
-        RelayTarget { project: &name, instance: target.instance.as_deref() },
-        None,
-        &user_id,
-        &edit,
-        &principal.subject,
-        false,
-    )
-    .await
-}
-
 /// Remove a user from a project's directory.
 ///
 /// The launcher is a courier, as it is for every other directory write: the project owns its own
@@ -1105,7 +1074,7 @@ pub async fn update_agent_user(
 /// operation with its own contract (ADR 0063).
 ///
 /// Like every relayed admin call this lands on **one** instance (`?instance=`, else whichever
-/// answers), for the reason `update_agent_user` records: a revisioned project runs several and they
+/// answers), because a revisioned project runs several and they
 /// do not share a database (ADR 0025).
 pub async fn delete_agent_user(
     State(state): State<AppState>,
@@ -2389,16 +2358,6 @@ fn session_cookie(value: &str, max_age_secs: i64, secure: bool) -> String {
     )
 }
 
-/// An expiry `Set-Cookie` for the `Path=/ragbits` session cookie ADR 0070 issued, from when the
-/// console and its API lived under `/ragbits` (ADR 0148).
-fn legacy_ragbits_cookie_clear(secure: bool) -> String {
-    let secure = if secure { "; Secure" } else { "" };
-    format!(
-        "{}=; HttpOnly; SameSite=Lax; Path=/ragbits; Max-Age=0{secure}",
-        admin_accounts::SESSION_COOKIE
-    )
-}
-
 /// The one-flow cookie that binds an OIDC state to the browser that began it. Defined in
 /// `admin_accounts` beside the session cookie, because `crate::proxy` strips both from the same
 /// list — a name defined twice is a name one of the two filters eventually misses.
@@ -2428,26 +2387,14 @@ fn append_cookie(response: &mut Response, cookie: &str) {
     }
 }
 
-/// Append the session cookie and the legacy `/ragbits` clear to a response — the one writer every path
-/// that issues or clears a session uses (login, logout, and the OIDC callback).
-///
-/// Appended, never set through axum's header-tuple form: that form REPLACES same-named headers, so
-/// the legacy clear would overwrite the session cookie — every login a logout. And the legacy clear
-/// must ride *every* issuance, or a browser holding a `Path=/ragbits` cookie ends up with two
-/// `ragbits_admin_session` cookies on any `/ragbits` request and trips the duplicate-refusal 400
-/// (ADR 0070, ADR 0148).
+/// Append the root-scoped session cookie.
 fn set_session_cookie(
     mut response: Response,
     value: &str,
     max_age_secs: i64,
     secure: bool,
 ) -> Response {
-    for cookie in [session_cookie(value, max_age_secs, secure), legacy_ragbits_cookie_clear(secure)]
-    {
-        if let Ok(header) = hyper::header::HeaderValue::from_str(&cookie) {
-            response.headers_mut().append(hyper::header::SET_COOKIE, header);
-        }
-    }
+    append_cookie(&mut response, &session_cookie(value, max_age_secs, secure));
     response
 }
 
@@ -2470,7 +2417,6 @@ pub(crate) async fn cookies_secure(state: &AppState) -> bool {
 
 #[derive(Deserialize)]
 pub struct LoginBody {
-    #[serde(alias = "username")]
     subject: String,
     password: String,
 }
@@ -2851,7 +2797,7 @@ pub async fn change_own_password(
     }
 }
 
-/// `GET /api/admins` — every console account, credential never included.
+/// `GET /api/users` — every console account, credential never included.
 pub async fn list_admins(State(state): State<AppState>) -> Response {
     let (accounts, default_password_stands) = match (
         admin_accounts::list_accounts(&state.registry),
@@ -2922,7 +2868,7 @@ fn default_true() -> bool {
     true
 }
 
-/// `POST /api/admins` — create a console account, and optionally provision the same address
+/// `POST /api/users` — create a console account, and optionally provision the same address
 /// into the project in the same request (one form, two identities — proposed ADR 0067; the
 /// project half is ADR 0048's pending grant, claimed at first verified sign-in).
 ///
@@ -3114,7 +3060,7 @@ pub struct UpdateAdminBody {
     display_name: Option<String>,
 }
 
-/// `PATCH /api/admins` — role, disabled, display name. The subject rides the body, never a
+/// `PATCH /api/users` — role, disabled, display name. The subject rides the body, never a
 /// path segment: it is usually an address (ADR 0036 set the precedent for subjects on this API).
 pub async fn update_admin(
     State(state): State<AppState>,
@@ -3167,7 +3113,7 @@ pub async fn update_admin(
     }
 }
 
-/// `DELETE /api/admins` — the account, its credential and its live sessions, together.
+/// `DELETE /api/users` — the account, its credential and its live sessions, together.
 pub async fn delete_admin(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
@@ -3214,9 +3160,9 @@ pub struct SetAdminPasswordBody {
     must_change_password: bool,
 }
 
-/// `PUT /api/admins/password` — an admin resets someone's password. Sets
+/// `PUT /api/users/password` — an admin resets someone's password. Sets
 /// `must_change_password` by default: a password an administrator chose is one they know
-/// (ADR 0047). Requires the account to exist — creating one is `POST /api/admins`.
+/// (ADR 0047). Requires the account to exist — creating one is `POST /api/users`.
 pub async fn set_admin_password(
     State(state): State<AppState>,
     Json(body): Json<SetAdminPasswordBody>,
@@ -4150,7 +4096,7 @@ pub(crate) async fn establish_session(
 
 #[cfg(test)]
 mod cookie_tests {
-    use super::{legacy_ragbits_cookie_clear, set_session_cookie};
+    use super::set_session_cookie;
     use crate::admin_accounts::SESSION_COOKIE;
     use axum::http::{header::SET_COOKIE, StatusCode};
     use axum::response::IntoResponse;
@@ -4470,12 +4416,8 @@ mod cookie_tests {
         assert_eq!(renamed.status(), StatusCode::OK, "and your own profile is still yours to edit");
     }
 
-    /// ADR 0148: every path that issues a session must also clear the `Path=/ragbits` cookie
-    /// ADR 0070 issued, or an upgraded browser carries two `ragbits_admin_session` cookies and trips
-    /// the duplicate-refusal 400 on its next `/ragbits` request. `set_session_cookie` is the one writer, so this
-    /// guards login, logout and the OIDC callback at once.
     #[test]
-    fn every_session_issuance_also_clears_the_legacy_cookie() {
+    fn session_issuance_sets_one_root_cookie() {
         let response =
             set_session_cookie(StatusCode::OK.into_response(), "the-session", 86400, true);
         let cookies: Vec<&str> = response
@@ -4485,19 +4427,13 @@ mod cookie_tests {
             .map(|value| value.to_str().unwrap())
             .collect();
 
-        assert_eq!(cookies.len(), 2, "session + legacy clear, appended not replaced");
+        assert_eq!(cookies.len(), 1);
         let session = cookies.iter().find(|c| c.contains("the-session")).unwrap();
         assert!(
             session.contains("Path=/;"),
             "the real cookie reaches /admin and /api, so it is root-scoped"
         );
         assert!(session.contains("Secure"));
-        let legacy = cookies.iter().find(|c| c.contains("Path=/ragbits;")).unwrap();
-        assert!(
-            legacy.contains(&format!("{SESSION_COOKIE}=;")),
-            "the legacy clear is an empty value at Path=/ragbits"
-        );
-        assert!(legacy.contains("Max-Age=0"));
     }
 
     /// ADR 0148: the setup link is opened at `/ragbits/setup`, but every route that reads its cookie is
@@ -4519,14 +4455,6 @@ mod cookie_tests {
             .find(|value| value.starts_with(crate::admin_accounts::SETUP_COOKIE))
             .expect("the setup link sets its cookie");
         assert!(cookie.contains("Path=/api;"), "{cookie}");
-    }
-
-    #[test]
-    fn the_legacy_clear_is_a_ragbits_scoped_expiry() {
-        let clear = legacy_ragbits_cookie_clear(false);
-        assert!(clear.starts_with(&format!("{SESSION_COOKIE}=;")));
-        assert!(clear.contains("Path=/ragbits;") && clear.contains("Max-Age=0"));
-        assert!(!clear.contains("Secure"));
     }
 }
 

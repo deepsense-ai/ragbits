@@ -518,8 +518,6 @@ pub async fn login_local(subject: Option<String>) -> Result<()> {
         .find_map(|value| {
             let pair = value.split(';').next()?.trim();
             let (name, session) = pair.split_once('=')?;
-            // Skip the empty legacy-clear cookie the login response also sends: relying on header
-            // order to pick the real one is a latent trap.
             (name == crate::admin_accounts::SESSION_COOKIE && !session.is_empty())
                 .then(|| session.to_owned())
         });
@@ -689,9 +687,7 @@ pub async fn revoke(subject: Option<&str>, undo: bool, list: bool) -> Result<()>
     let subject = subject.context("a subject is required — see `ragbits revoke --list`")?;
     if undo {
         // The subject rides the body, never the path: an OIDC `sub` is opaque and often
-        // URL-shaped, and a slash in it would miss the route and land in the agent proxy — whose
-        // 404 would then be reported as "your launcher is too old", sending an operator to
-        // restart a healthy launcher mid-incident.
+        // URL-shaped, and a slash in it would miss the route.
         return match admin_call(
             &cfg,
             hyper::Method::DELETE,
@@ -782,17 +778,7 @@ fn report(
     Ok(())
 }
 
-/// A running launcher that has never heard of these routes is an old binary, not a broken call —
-/// and saying "404" alone sends an operator hunting for a typo during an incident.
 fn launcher_refused(status: hyper::StatusCode, body: &[u8]) -> anyhow::Error {
-    if status == hyper::StatusCode::NOT_FOUND {
-        return anyhow::anyhow!(
-            "the running launcher has no revocation API — it predates this command. Restart it \
-             with a build that has `{} revoke`, or stop it and run this again to write the \
-             registry directly.",
-            brand::BRAND
-        );
-    }
     anyhow::anyhow!("the launcher answered {status}: {}", String::from_utf8_lossy(body).trim())
 }
 

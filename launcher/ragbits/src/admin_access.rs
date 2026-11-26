@@ -552,21 +552,6 @@ async fn write_directory(
     }
 }
 
-/// The project half of a write: its one record, or its directory where it keeps no record.
-pub(crate) async fn write_project(
-    state: &AppState,
-    target: RelayTarget<'_>,
-    tenant: Option<&str>,
-    user_id: &str,
-    edit: &Edit,
-    by: &str,
-    linked: bool,
-) -> Response {
-    let outcome = project_outcome(state, target, tenant, user_id, edit, by, linked).await;
-    (outcome.status, Json(outcome.account.unwrap_or_else(|| json!({"detail": outcome.detail}))))
-        .into_response()
-}
-
 async fn project_outcome(
     state: &AppState,
     target: RelayTarget<'_>,
