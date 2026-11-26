@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "SKILL.md-style skills for the ragbits serving layer — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "pyyaml>=6",

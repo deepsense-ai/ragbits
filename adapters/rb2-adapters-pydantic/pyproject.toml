@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Pydantic AI adapter for the ragbits AG-UI serving layer — imports as rb2.adapters.pydantic"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "rb2-connections",

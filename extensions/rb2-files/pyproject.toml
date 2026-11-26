@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Generated files — documents an agent produces for a user, stored behind the file-storage seam, downloaded and previewed by their owner — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "fastapi>=0.115",

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Pi coding agent adapter for the ragbits AG-UI serving layer — imports as rb2.adapters.pi"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 # No Python SDK: Pi is driven as a subprocess (`pi --mode rpc`), so the only runtime requirement
 # beyond ragbits is the `pi` CLI on PATH (npm i -g @earendil-works/pi-coding-agent).
 dependencies = [

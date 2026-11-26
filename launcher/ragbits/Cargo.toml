@@ -2,6 +2,7 @@
 name = "ragbits"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "The ragbits launcher: register, supervise, and reverse-proxy AG-UI agent servers"
 
 [dependencies]

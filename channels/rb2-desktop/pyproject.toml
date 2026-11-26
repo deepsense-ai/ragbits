@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "The desktop channel for the ragbits serving layer — added with app.add_channel(desktop(...)): a hotkey on the person's desktop opens a pet in the corner of the screen that takes a typed or spoken message"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "fastapi>=0.115",

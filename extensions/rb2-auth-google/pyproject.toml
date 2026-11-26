@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Google sign-in for rb2-auth — imports as rb2.auth_google"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "rb2-auth",

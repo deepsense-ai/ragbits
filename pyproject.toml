@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Ragbits V2 development workspace"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 # The workspace root depends on every first-party package so a plain `uv sync` installs the
 # whole workspace (editable) into one shared venv — see `core/rb2`.
 dependencies = [

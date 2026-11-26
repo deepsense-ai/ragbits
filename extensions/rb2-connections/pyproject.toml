@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Connected tools for the ragbits serving layer — declared connections, credential resolvers, and the SDK-neutral tool builder, as a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "fastapi>=0.115",

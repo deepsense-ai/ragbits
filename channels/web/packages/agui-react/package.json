@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Pure React components and hooks for rendering AG-UI event logs.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",

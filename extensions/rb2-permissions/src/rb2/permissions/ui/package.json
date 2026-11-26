@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "type": "module",
     "description": "Frontend plugin of the rb2-permissions serve extension: the feature-config parse and the /api/permissions client for scope-aware plugins. Renders no UI — administration lives in the launcher console (ADR 0107).",
-    "license": "UNLICENSED",
+    "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",

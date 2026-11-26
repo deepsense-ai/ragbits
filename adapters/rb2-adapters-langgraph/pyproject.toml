@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "LangGraph adapter for ragbits"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = ["rb2", "langgraph>=1.0,<2", "langchain-core>=1.0,<2", "ag-ui-protocol>=0.1.19"]
 
 [project.entry-points."rb2.adapters"]

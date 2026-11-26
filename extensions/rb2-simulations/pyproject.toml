@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Operator-run agent simulations (scenarios, personas, tasks, checks) behind the launcher console — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "rb2-db",

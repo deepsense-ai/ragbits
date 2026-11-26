@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "The Slack channel for the ragbits serving layer — added with app.add_channel(slack(...)): Events API webhook, thread-as-conversation, and the Slack account link as a connection"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "rb2-db",

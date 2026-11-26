@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "type": "module",
     "description": "Frontend plugin of the rb2-shares serve extension: compiled into the host app by `ragbits-ui build`, or imported from its built dist by a host that composes the widget itself.",
-    "license": "UNLICENSED",
+    "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "A standalone AG-UI demo server that drives the React frontend"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "ag-ui-protocol==0.1.19",
     "fastapi>=0.110",

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "OpenTelemetry observability for the ragbits AG-UI serving layer — imports as rb2.otel"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "opentelemetry-sdk>=1.27",

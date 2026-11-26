@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "The complete ragbits chat experience as an embeddable React widget: full-page app, in-app panel, or floating popup.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",

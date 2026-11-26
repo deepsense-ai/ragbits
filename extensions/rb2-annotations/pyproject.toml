@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Write-time conversation annotations — closed-label classification on every turn, as a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "fastapi>=0.115",

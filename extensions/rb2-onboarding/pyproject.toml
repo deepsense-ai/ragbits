@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "First-run guidance for the chat widget — a guided tour and What's new release notes — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "fastapi>=0.115",

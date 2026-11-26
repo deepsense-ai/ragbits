@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Break a larger piece of work into sections on a canvas beside the chat, each worked in a nested deep dive",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",

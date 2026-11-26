@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Wrap an agent, serve it over AG-UI — the ragbits core (rb2.serve + rb2.history)"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2-db",
     "pydantic>=2.12",  # typed tool declarations and JSON Schema

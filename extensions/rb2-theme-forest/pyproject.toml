@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Forest — a green theme for the ragbits chat and admin console — imports as rb2.theme_forest"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
 ]

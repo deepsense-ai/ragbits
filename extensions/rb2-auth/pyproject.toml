@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Sign-in for ragbits apps: the provider registry, sessions, OIDC and local passwords — imports as rb2.auth"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
     "rb2",
     "argon2-cffi>=23.1",
