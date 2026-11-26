@@ -24,6 +24,7 @@ from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import SESSIONS, SESSIONS_BY_EXPIRY, USERS, to_ms
 from rb2.auth.types import Session, User
 from rb2.config import validate_return_to
+from rb2.core.extension import Policy, Server
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
 from rb2.serve.launcher import (
@@ -683,7 +684,7 @@ def test_two_identity_extensions_are_a_boot_error_naming_both(db_conn):
     def _contribution() -> IdentityContribution:
         return IdentityContribution(providers=())
 
-    rival = Extension(id="rival_auth", identity=_contribution)
+    rival = Extension(id="rival_auth", policy=Policy(identity=_contribution))
 
     with pytest.raises(ValueError, match="auth, rival_auth"):
         build_fastapi_app(
@@ -804,14 +805,14 @@ def test_a_second_identity_extension_describes_its_own_sign_in(monkeypatch, db_c
             return Resolved(Principal(user_id=user, tenant_key=tenant)) if user else Absent()
 
     @asynccontextmanager
-    async def _lifespan(app):
-        app.state.authentication = {"enabled": True, "providers": [{"name": "saml", "kind": "redirect"}]}
+    async def _lifespan(ctx):
+        ctx.app.state.authentication = {"enabled": True, "providers": [{"name": "saml", "kind": "redirect"}]}
         yield
 
     saml = Extension(
         id="saml",
-        lifespan=_lifespan,
-        identity=lambda: IdentityContribution(providers=(_SamlProvider(),)),
+        server=Server(lifespan=_lifespan),
+        policy=Policy(identity=lambda: IdentityContribution(providers=(_SamlProvider(),))),
     )
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": WebChannel().extension()})
     with TestClient(app) as client:
@@ -842,7 +843,9 @@ def test_an_identity_extension_without_a_sign_in_description_uses_launcher_autho
             user = request.headers.get("x-forwarded-user")
             return Resolved(Principal(user_id=user, tenant_key=tenant)) if user else Absent()
 
-    proxy_auth = Extension(id="proxy_auth", identity=lambda: IdentityContribution(providers=(_HeaderProvider(),)))
+    proxy_auth = Extension(
+        id="proxy_auth", policy=Policy(identity=lambda: IdentityContribution(providers=(_HeaderProvider(),)))
+    )
     # `/api/config` is the web channel's route (ADR 0034), so a pinned set has to include it.
     app = build_fastapi_app(
         adapters={}, db=db_conn, extensions={"proxy_auth": proxy_auth, "web": WebChannel().extension()}
@@ -870,11 +873,13 @@ def test_the_escape_hatch_overrides_a_published_sign_in_description(monkeypatch,
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
 
     @asynccontextmanager
-    async def _lifespan(app):
-        app.state.authentication = {"enabled": True, "providers": [{"name": "saml", "kind": "redirect"}]}
+    async def _lifespan(ctx):
+        ctx.app.state.authentication = {"enabled": True, "providers": [{"name": "saml", "kind": "redirect"}]}
         yield
 
-    saml = Extension(id="saml", lifespan=_lifespan, identity=lambda: IdentityContribution(providers=()))
+    saml = Extension(
+        id="saml", server=Server(lifespan=_lifespan), policy=Policy(identity=lambda: IdentityContribution(providers=()))
+    )
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": WebChannel().extension()})
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is False

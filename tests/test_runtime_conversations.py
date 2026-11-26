@@ -7,7 +7,7 @@ import asyncio
 import pytest
 from ag_ui.core import RunAgentInput, RunFinishedEvent, RunStartedEvent, UserMessage
 from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.core.extension import Extension, ExtensionRoster
+from rb2.core.extension import Data, Erasure, Extension, ExtensionRoster
 from rb2.core.principal import Principal
 from rb2.core.runtime import MAX_TITLE_LENGTH, AgentRuntime, InvalidConversationTitle
 from rb2.core.store import AguiStore, Permission
@@ -182,7 +182,10 @@ async def test_erase_runs_all_installed_hooks_outside_the_agent_roster_and_sweep
 
     runtime = AgentRuntime(
         conversation_db,
-        extensions={"shares": shares_extension(), "probe": Extension(id="probe", on_erase=observe)},
+        extensions={
+            "shares": shares_extension(),
+            "probe": Extension(id="probe", data=Data(erasure=Erasure(conversation=observe))),
+        },
         rosters={"stub": ExtensionRoster(rest="skip")},
     )
     assert await runtime.erase_conversation(ALICE, "conversation") is True
@@ -208,7 +211,11 @@ async def test_hook_failure_rolls_back_core_shares_and_replication_together(conv
         raise RuntimeError("cannot erase extension rows")
 
     runtime = AgentRuntime(
-        conversation_db, extensions={"shares": shares_extension(), "refuse": Extension(id="refuse", on_erase=refuse)}
+        conversation_db,
+        extensions={
+            "shares": shares_extension(),
+            "refuse": Extension(id="refuse", data=Data(erasure=Erasure(conversation=refuse))),
+        },
     )
     tables = [
         CONVERSATIONS,

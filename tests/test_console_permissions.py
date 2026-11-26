@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from rb2.auth import AuthSessionStore, auth
 from rb2.auth.types import Session, User
 from rb2.core.console_permissions import ConsolePermission, permission_matches
-from rb2.core.extension import Extension, normalize_extensions
+from rb2.core.extension import Console, Extension, normalize_extensions
 from rb2.core.principal import Principal
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.console_permissions import require_console_permission
@@ -162,7 +162,9 @@ def test_local_credentials_never_authenticate_an_application_request(clean_auth,
 
 
 def test_extensions_publish_the_permissions_they_own(clean_auth, db_conn, launcher):
-    extension = Extension(id="probe", console_permissions=(ConsolePermission("admin:probe:read", "Read probe"),))
+    extension = Extension(
+        id="probe", console=Console(permissions=(ConsolePermission("admin:probe:read", "Read probe"),))
+    )
     with client_for(db_conn, {"auth": auth(), "probe": extension}) as client:
         document = client.get("/api/console/feature-config", headers=launcher.headers("features-read")).json()
         assert {
@@ -186,11 +188,15 @@ def test_permission_declarations_are_literal_hierarchical_actions(permission):
 def test_extensions_cannot_declare_another_extensions_permission():
     with pytest.raises(ValueError, match="belong to its extension"):
         normalize_extensions(
-            {"probe": Extension(id="probe", console_permissions=(ConsolePermission("admin:other:read", "Read"),))}
+            {
+                "probe": Extension(
+                    id="probe", console=Console(permissions=(ConsolePermission("admin:other:read", "Read"),))
+                )
+            }
         )
 
 
 def test_duplicate_declarations_are_refused():
     permission = ConsolePermission("admin:probe:read", "Read")
     with pytest.raises(ValueError, match="duplicate"):
-        normalize_extensions({"probe": Extension(id="probe", console_permissions=(permission, permission))})
+        normalize_extensions({"probe": Extension(id="probe", console=Console(permissions=(permission, permission)))})

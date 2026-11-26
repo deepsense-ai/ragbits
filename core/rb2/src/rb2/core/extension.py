@@ -50,10 +50,9 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 import re
-import warnings
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from .capability import CapabilityProvider
@@ -267,48 +266,13 @@ class ExtensionSource(Protocol):
     def as_extension(self) -> Extension: ...
 
 
-#: Flat keyword (deprecated) → (group, field). The flat spelling predates ADR 0257.
-_LEGACY: dict[str, tuple[str, str]] = {
-    "hooks": ("turn", "hooks"),
-    "capability": ("turn", "capability"),
-    "schema": ("data", "schema"),
-    "reserved_sdks": ("data", "reserved_sdks"),
-    "on_erase": ("erasure", "conversation"),
-    "on_tenant_erase": ("erasure", "tenant"),
-    "dependents": ("erasure", "dependents"),
-    "routers": ("server", "routers"),
-    "lifespan": ("server", "lifespan"),
-    "lifespan_after": ("server", "lifespan_after"),
-    "config": ("server", "config"),
-    "configure": ("server", "configure"),
-    "console_permissions": ("console", "permissions"),
-    "console_tools": ("console", "tools"),
-    "identity": ("policy", "identity"),
-    "access": ("policy", "access"),
-    "scope_source": ("policy", "scope_source"),
-}
-
-
-def _legacy_app_lifespan(lifespan: Callable[[Any], Any]) -> Lifespan:
-    """A pre-ADR-0256 ``lifespan(fastapi_app)`` as a ``lifespan(ctx)`` that yields no state."""
-
-    @asynccontextmanager
-    async def adapted(ctx: ServerContext) -> AsyncIterator[None]:
-        async with lifespan(ctx.app):
-            yield None
-
-    adapted.__wrapped__ = lifespan  # type: ignore[attr-defined]
-    return adapted
-
-
 class Extension:
     """Everything one installed feature contributes to the server: an id and its parts, grouped by
     who consumes them (ADR 0020, ADR 0257). See the module docstring.
 
     ``Extension(id, turn=Turn(...), data=Data(...), server=Server(...), console=Console(...),
-    policy=Policy(...), surfaces={...}, channel=..., theme=...)``. Every flat attribute of the earlier
-    dataclass (``ext.hooks``, ``ext.routers``, ``ext.on_erase``, …) stays readable; passing or
-    assigning one is deprecated and names the group it belongs to.
+    policy=Policy(...), surfaces={...}, channel=..., theme=...)``. The grouped contributions also have
+    read-only flat properties.
     """
 
     __slots__ = ("id", "turn", "data", "server", "console", "policy", "surfaces", "channel", "theme", "source")
@@ -325,71 +289,19 @@ class Extension:
         surfaces: Mapping[str, Any] | None = None,
         channel: Channel | None = None,
         theme: Theme | None = None,
-        **legacy: Any,
     ) -> None:
-        unknown = sorted(set(legacy) - set(_LEGACY))
-        if unknown:
-            raise TypeError(f"Extension() got unexpected keyword argument(s): {', '.join(unknown)}")
-        _set = object.__setattr__
-        _set(self, "id", id)
-        _set(self, "turn", turn or Turn())
-        _set(self, "data", data or Data())
-        _set(self, "server", server or Server())
-        _set(self, "console", console or Console())
-        _set(self, "policy", policy or Policy())
-        _set(self, "surfaces", dict(surfaces or {}))
-        _set(self, "channel", channel)
-        _set(self, "theme", theme)
+        self.id = id
+        self.turn = turn or Turn()
+        self.data = data or Data()
+        self.server = server or Server()
+        self.console = console or Console()
+        self.policy = policy or Policy()
+        self.surfaces = dict(surfaces or {})
+        self.channel = channel
+        self.theme = theme
         #: The configured object this extension was produced from — an :class:`ExtensionSource`
         #: such as a connection catalog — set by core; ``None`` for an extension built directly.
-        _set(self, "source", None)
-        if self.turn.hooks is not None and self.server.conversation_reads is None and _overrides_reads(self.turn.hooks):
-            warnings.warn(
-                f"extension {id!r}: augment_conversation* on TurnHooks is deprecated — a read has no turn; "
-                "move them to a ConversationReads passed as Server(conversation_reads=...) (ADR 0257)",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        if legacy:
-            warnings.warn(
-                f"Extension({id!r}, {', '.join(sorted(legacy))}=...): flat parts are deprecated — "
-                "group them as turn=Turn(...), data=Data(erasure=Erasure(...)), server=Server(...), "
-                "console=Console(...), policy=Policy(...) (ADR 0257)",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            for name, value in legacy.items():
-                self._assign(name, value)
-
-    # --- the flat view: read for compatibility, assignment deprecated --------------------------
-
-    def _assign(self, name: str, value: Any) -> None:
-        group, part = _LEGACY[name]
-        if name == "lifespan" and value is not None:
-            value = _legacy_app_lifespan(value)
-        if name == "routers":
-            value = tuple(value or ())
-        if group == "erasure":
-            erasure = self.data.erasure or Erasure()
-            object.__setattr__(self, "data", replace(self.data, erasure=replace(erasure, **{part: value})))
-            return
-        object.__setattr__(self, group, replace(getattr(self, group), **{part: value}))
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name in _LEGACY:
-            group, part = _LEGACY[name]
-            warnings.warn(
-                f"assigning Extension.{name} is deprecated — build the extension with "
-                f"{group}=...({part}=...) instead (ADR 0257)",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            self._assign(name, value)
-            return
-        if name in self.__slots__:
-            object.__setattr__(self, name, value)
-            return
-        raise AttributeError(f"Extension has no part {name!r}")
+        self.source: ExtensionSource | None = None
 
     @property
     def hooks(self) -> TurnHooks | None:
@@ -425,30 +337,7 @@ class Extension:
 
     @property
     def lifespan(self) -> Lifespan | None:
-        """``Server.lifespan``, callable with a :class:`ServerContext` — or, for a caller from
-        before ADR 0256, with the host app, whose ``state`` supplies the context."""
-        lifespan = self.server.lifespan
-        if lifespan is None:
-            return None
-        extension_id = self.id
-
-        def enter(arg: Any) -> AbstractAsyncContextManager[Any]:
-            if isinstance(arg, ServerContext):
-                return lifespan(arg)
-            state = getattr(arg, "state", None)
-            return lifespan(
-                ServerContext(
-                    extension_id=extension_id,
-                    db=getattr(state, "db", None),
-                    runtime=getattr(state, "runtime", None),
-                    background_tasks=getattr(state, "background_tasks", None),
-                    app=arg,
-                    _states=getattr(state, "extension_states", None) or {},
-                )
-            )
-
-        enter.__wrapped__ = lifespan  # type: ignore[attr-defined]
-        return enter
+        return self.server.lifespan
 
     @property
     def lifespan_after(self) -> tuple[str, ...]:
@@ -464,14 +353,7 @@ class Extension:
 
     @property
     def conversation_reads(self) -> ConversationReads | None:
-        """The read-path hooks: ``Server.conversation_reads``, or — deprecated — a ``TurnHooks``
-        that still overrides ``augment_conversation*``."""
-        if self.server.conversation_reads is not None:
-            return self.server.conversation_reads
-        hooks = self.turn.hooks
-        if hooks is not None and _overrides_reads(hooks):
-            return hooks  # type: ignore[return-value]
-        return None
+        return self.server.conversation_reads
 
     @property
     def console_permissions(self) -> tuple[ConsolePermission, ...]:
@@ -508,14 +390,6 @@ class Extension:
         if self.channel is not None:
             parts.append(f"channel={self.channel!r}")
         return f"Extension({', '.join(parts)})"
-
-
-def _overrides_reads(hooks: TurnHooks) -> bool:
-    cls = type(hooks)
-    return (
-        getattr(cls, "augment_conversation_list", None) is not TurnHooks.augment_conversation_list
-        or getattr(cls, "augment_conversation", None) is not TurnHooks.augment_conversation
-    )
 
 
 def as_extension(obj: Extension | ExtensionSource) -> Extension:

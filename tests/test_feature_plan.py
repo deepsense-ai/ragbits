@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import rb2
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server
 from rb2.web import WebChannel
 from rb2.web.surface import WebSurface
 
@@ -76,6 +76,6 @@ def test_incompatible_configuration_fails_during_inspection() -> None:
     def configure(app):
         raise ValueError("incompatible options")
 
-    app = rb2.create_app().use(Extension(id="example", configure=configure))
+    app = rb2.create_app().use(Extension(id="example", server=Server(configure=configure)))
     with pytest.raises(ValueError, match="incompatible"):
         app.inspect_features()

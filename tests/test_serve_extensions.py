@@ -19,12 +19,26 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from rb2.core.extension import (
     Extension,
+    Server,
     discover_extensions,
     normalize_extensions,
 )
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
 from rb2.web.surface import UI_MANIFEST_NAME, WebSurface, web_plugin_ids
+
+
+def test_extension_contributions_are_grouped_and_flat_access_is_read_only():
+    @asynccontextmanager
+    async def lifespan(ctx):
+        yield ctx.db
+
+    extension = Extension("demo", server=Server(lifespan=lifespan))
+    assert extension.lifespan is lifespan
+    with pytest.raises(AttributeError):
+        extension.lifespan = lifespan
+    with pytest.raises(TypeError, match="lifespan"):
+        Extension("demo", lifespan=lifespan)
 
 
 @pytest.fixture
@@ -49,17 +63,15 @@ def test_extension_router_config_and_ui_plugins_are_wired(tmp_path: Path, app_db
     events: list[str] = []
 
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(ctx):
         events.append("enter")
         yield
         events.append("exit")
 
     ext = Extension(
         id="demo",
-        routers=[_router()],
         surfaces={"web": WebSurface(ui_dir=tmp_path / "ui")},
-        config=lambda: {"knob": 7},
-        lifespan=lifespan,
+        server=Server(routers=[_router()], config=lambda: {"knob": 7}, lifespan=lifespan),
     )
     app = build_fastapi_app(adapters={}, extensions={"web": WebChannel().extension(), "demo": ext}, **app_db)
     with TestClient(app) as client:
@@ -88,7 +100,9 @@ def test_extension_config_is_snapshotted_at_build(app_db):
         return {"n": len(calls)}
 
     app = build_fastapi_app(
-        adapters={}, extensions={"web": WebChannel().extension(), "demo": Extension(id="demo", config=config)}, **app_db
+        adapters={},
+        extensions={"web": WebChannel().extension(), "demo": Extension(id="demo", server=Server(config=config))},
+        **app_db,
     )
     with TestClient(app) as client:
         assert client.get("/api/config").json()["features"]["demo"] == {"n": 1}
@@ -214,7 +228,7 @@ def test_ragbits_app_use_disable_and_configure(monkeypatch, app_db):
     import rb2
 
     configured: list[object] = []
-    ext = Extension(id="demo", config=lambda: {"on": True}, configure=configured.append)
+    ext = Extension(id="demo", server=Server(config=lambda: {"on": True}, configure=configured.append))
     app = rb2.create_app().use(ext).add_channel(WebChannel())  # /api/config is the web channel's
     fastapi_app = app.fastapi(adapters={}, **app_db)
     with TestClient(fastapi_app) as client:

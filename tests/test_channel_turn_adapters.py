@@ -8,7 +8,7 @@ import pytest
 from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent, RunStartedEvent, UserMessage
 from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext
 from rb2.core.context import current_context
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Turn
 from rb2.core.hooks import TurnHooks
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
@@ -71,7 +71,7 @@ def request():
 @pytest.mark.parametrize("fails", [False, True])
 async def test_private_action_runs_hooks_once_without_entering_registry(tmp_path: Path, fails: bool):
     hooks = Hooks()
-    runtime = AgentRuntime(extensions={"probe": Extension(id="probe", hooks=hooks)})
+    runtime = AgentRuntime(extensions={"probe": Extension(id="probe", turn=Turn(hooks=hooks))})
     action = Action(fails=fails)
     async with runtime.lifespan(lambda: Database.open(tmp_path / "channel.redb")):
         handle = await runtime.run_turn(Principal("owner", "tenant"), request(), channel="scheduled", adapter=action)
@@ -89,7 +89,7 @@ async def test_private_action_runs_hooks_once_without_entering_registry(tmp_path
 
 async def test_cancelling_channel_action_records_one_cancelled_turn(tmp_path: Path):
     hooks = Hooks()
-    runtime = AgentRuntime(extensions={"probe": Extension(id="probe", hooks=hooks)})
+    runtime = AgentRuntime(extensions={"probe": Extension(id="probe", turn=Turn(hooks=hooks))})
     started = asyncio.Event()
     async with runtime.lifespan(lambda: Database.open(tmp_path / "cancel.redb")):
         handle = await runtime.run_turn(

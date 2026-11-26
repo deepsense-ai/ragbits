@@ -18,7 +18,7 @@ from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin, launch
 from rb2.auth.registry import OAuth2SignInProvider, PasswordSignInProvider
 from rb2.auth.session_store import SESSIONS
 from rb2.auth_google import GoogleOAuth2Provider
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Policy
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
 from rb2.serve.routes import api_endpoints
@@ -242,7 +242,9 @@ class _AppProvider:
 
 
 def _app_identity() -> Extension:
-    return Extension(id="app_identity", identity=lambda: IdentityContribution(providers=[_AppProvider()]))
+    return Extension(
+        id="app_identity", policy=Policy(identity=lambda: IdentityContribution(providers=[_AppProvider()]))
+    )
 
 
 def test_an_app_with_its_own_identity_provider_leaves_the_seam_to_it(_clean_env, db_conn):

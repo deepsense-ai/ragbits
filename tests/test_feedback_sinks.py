@@ -12,6 +12,7 @@ import logging
 from types import SimpleNamespace
 from typing import Any
 
+from rb2.core.extension import ServerContext
 from rb2.feedback import (
     FeedbackRequest,
     FeedbackState,
@@ -101,7 +102,7 @@ def test_feedback_factories_do_not_share_config():
     assert config_a["categories"] != ["other"]
 
 
-async def test_each_apps_lifespan_publishes_only_its_own_sinks():
+async def test_each_apps_lifespan_publishes_only_its_own_sinks(db):
     app_a, app_b = _app(), _app()
     heard: list[str] = []
 
@@ -110,7 +111,8 @@ async def test_each_apps_lifespan_publishes_only_its_own_sinks():
 
     for app, ext in ((app_a, feedback(sinks=[sink_a])), (app_b, feedback())):
         app.state.background_tasks = set()
-        async with ext.lifespan(app) as state:
+        ctx = ServerContext(extension_id="feedback", db=db, runtime=None, background_tasks=app.state.background_tasks)
+        async with ext.lifespan(ctx) as state:
             app.state.extension_states = {"feedback": state}  # the registry core fills from the lifespan
 
     assert list(app_a.state.extension_states["feedback"].sinks) == [sink_a]

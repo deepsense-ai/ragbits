@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 import rb2
 import rb2.feedback
 import rb2.permissions
 import rb2.settings
+from rb2.core.extension import ServerContext
 from rb2.serve.configuration import ApplicationConfig
 
 
@@ -63,7 +62,7 @@ def test_configured_factory_respects_disable(feature: str) -> None:
     assert feature not in resolve(app)
 
 
-async def test_feedback_factory_and_register_deliver_each_sink_once() -> None:
+async def test_feedback_factory_and_register_deliver_each_sink_once(db) -> None:
     calls = []
 
     async def sink(request: object, principal: object) -> None:
@@ -73,8 +72,8 @@ async def test_feedback_factory_and_register_deliver_each_sink_once() -> None:
     app.use(rb2.feedback.feedback(sinks=[sink]))
     rb2.feedback._register(app, sink=sink)
     extension = resolve(app)["feedback"]
-    host = SimpleNamespace(state=SimpleNamespace())
-    async with extension.lifespan(host) as state:
+    ctx = ServerContext(extension_id="feedback", db=db, runtime=None, background_tasks=set())
+    async with extension.lifespan(ctx) as state:
         assert list(state.sinks) == [sink]
 
 

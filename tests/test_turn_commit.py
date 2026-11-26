@@ -24,7 +24,7 @@ from ag_ui.core import (
 )
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.after_reply import AfterReply
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Turn
 from rb2.core.hooks import TurnHooks
 from rb2.core.persistence import TurnRecord
 from rb2.core.principal import Principal
@@ -99,7 +99,7 @@ def request(text: str = "hello") -> RunAgentInput:
 
 
 def runtime(db: Database, policy: HeldPolicy, hooks: RecordingHooks | None = None, after_reply=()) -> AgentRuntime:
-    extensions = {"probe": Extension(id="probe", hooks=hooks)} if hooks else {}
+    extensions = {"probe": Extension(id="probe", turn=Turn(hooks=hooks))} if hooks else {}
     return AgentRuntime(
         db, adapters={"stub": Adapter()}, extensions=extensions, persistence_policy=policy, after_reply=after_reply
     )
@@ -404,7 +404,7 @@ async def test_cancelling_a_turn_mid_reply_tells_the_hooks(db: Database) -> None
     agent = AgentRuntime(
         db,
         adapters={"stub": Endless()},
-        extensions={"probe": Extension(id="probe", hooks=Hooks())},
+        extensions={"probe": Extension(id="probe", turn=Turn(hooks=Hooks()))},
         persistence_policy=policy,
     )
     handle = await agent.run_turn(PRINCIPAL, request(), channel="test")
@@ -430,7 +430,7 @@ async def test_a_turn_refused_at_persist_is_abandoned_to_its_hooks(db: Database)
     agent = AgentRuntime(
         db,
         adapters={"stub": Adapter()},
-        extensions={"probe": Extension(id="probe", hooks=Hooks())},
+        extensions={"probe": Extension(id="probe", turn=Turn(hooks=Hooks()))},
         persistence_policy=policy,
     )
     handle = await agent.run_turn(PRINCIPAL, request(), channel="test")

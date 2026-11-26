@@ -36,7 +36,7 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Turn
 from rb2.core.hooks import TurnHooks
 from rb2.db import Database
 from rb2.history.tables import TURNS
@@ -282,7 +282,7 @@ async def test_a_blocking_extension_hook_trips_the_slow_writer_watchdog(db_conn,
     app = build_fastapi_app(
         adapters={"observing": ObservingAdapter(WriterProbe())},
         db=db_conn,
-        extensions={"web": WebChannel().extension(), "blocker": Extension(id="blocker", hooks=hooks)},
+        extensions={"web": WebChannel().extension(), "blocker": Extension(id="blocker", turn=Turn(hooks=hooks))},
     )
 
     with caplog.at_level(logging.WARNING):

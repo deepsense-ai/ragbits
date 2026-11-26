@@ -5,16 +5,14 @@
     assert conformance(my_extension_factory) == []
 
 Each problem is one sentence naming the extension. The checks are the rules the mechanism relies on
-but cannot enforce at construction: an id it can persist, a factory that builds with grouped parts
-(no deprecated flat keywords), tables that follow an erase, console actions in its own branch, a
-web surface whose source is there to compile, and — for a channel or a theme — discovery under
+but cannot enforce at construction: an id it can persist, tables that follow an erase, console actions in its own
+branch, a web surface whose source is there to compile, and — for a channel or a theme — discovery under
 ``rb2.channels`` / ``rb2.themes`` rather than ``rb2.extensions``.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
-import warnings
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -30,30 +28,18 @@ from rb2.core.extension import (
 from rb2.core.theme import THEME_GROUP
 
 
-def _build(factory: Callable[[], Any] | Extension | ExtensionSource) -> tuple[Extension | None, list[str]]:
-    """Call the factory with deprecation warnings recorded; the extension and what was deprecated."""
-    if isinstance(factory, (Extension, ExtensionSource)):
-        return as_extension(factory), []
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", DeprecationWarning)
-        built = factory()
-    deprecated = [str(w.message) for w in caught if issubclass(w.category, DeprecationWarning)]
-    if not isinstance(built, (Extension, ExtensionSource)):
-        return None, [f"factory returned {type(built).__name__}, not an Extension or an ExtensionSource"]
-    return as_extension(built), deprecated
-
-
 def conformance(
     factory: Callable[[], Any] | Extension | ExtensionSource, *, entry_point: str | None = None
 ) -> list[str]:
     """Every rule ``factory``'s extension breaks, as sentences; ``[]`` when it conforms.
 
     ``entry_point`` is the name it is discovered under, when it is; it must equal the id."""
-    extension, problems = _build(factory)
-    if extension is None:
-        return problems
+    built = factory if isinstance(factory, (Extension, ExtensionSource)) else factory()
+    if not isinstance(built, (Extension, ExtensionSource)):
+        return [f"factory returned {type(built).__name__}, not an Extension or an ExtensionSource"]
+    extension = as_extension(built)
     ext_id = extension.id
-    found = [f"{ext_id}: built with a deprecated form — {message}" for message in problems]
+    found: list[str] = []
 
     if not isinstance(ext_id, str) or not EXTENSION_ID_RE.fullmatch(ext_id):
         found.append(f"{ext_id!r}: the id is not [a-z][a-z0-9_]* — it names tables, a JSON key and a UI plugin")

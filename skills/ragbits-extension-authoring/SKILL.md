@@ -293,7 +293,7 @@ def test_conforms() -> None:
     assert conformance(extension, entry_point="trip_notes") == []
 ```
 
-It checks the id, grouped parts, that tables follow an erase, console
+It checks the id, that tables follow an erase, console
 permissions in your branch, the web surface's source exists, and channel discovery.
 
 ## Before the pull request

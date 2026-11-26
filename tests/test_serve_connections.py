@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import types
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, get_type_hints
@@ -38,6 +37,7 @@ from rb2.connections.router import _popup_result_response
 from rb2.connections.store import GRANTS, OAUTH_STATES, GrantRevoked, PendingAuthorization
 from rb2.connections.tools import _credential_for, describe_tools, resolve_connected_tools
 from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
+from rb2.core.extension import ServerContext
 from rb2.core.registration import UserContext
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
@@ -276,9 +276,8 @@ async def test_cleanup_loop_sweeps_immediately_not_an_hour_from_now(db_conn, con
     _backdate_oauth_state(db_conn, "stale-on-boot-0123456789")
 
     ext = connections_ext()
-    state = types.SimpleNamespace(db=db_conn)
-    fake_app = types.SimpleNamespace(state=state)
-    lifespan = ext.lifespan(fake_app)
+    ctx = ServerContext(extension_id="connections", db=db_conn, runtime=None, background_tasks=set())
+    lifespan = ext.lifespan(ctx)
     await lifespan.__aenter__()
     try:
         swept = False

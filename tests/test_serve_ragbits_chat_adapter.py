@@ -655,15 +655,14 @@ async def test_v1_feedback_config_and_save_feedback_are_bridged_onto_ragbits_fee
     # the reason vocabulary still comes from rb2-feedback, which validates it
     assert "incorrect" in config["categories"]
 
-    async with extension.lifespan(SimpleNamespace(state=SimpleNamespace())) as state:
-        (sink,) = state.sinks
+    (sink,) = getattr(app, "_ragbits_feedback_registrations")["sinks"]
     await sink(FeedbackRequest(conversation_id="c1", message_id="m1", rating="down", comment="wrong"), None)
     assert received == [("m1", "dislike", {"category": None, "comment": "wrong"})]
 
 
 async def test_an_interface_that_never_configured_feedback_keeps_ragbitss_defaults():
     """The two defaults point opposite ways — v1 starts both thumbs off, rb2-feedback both on —
-    and the bridge merges per top-level key. Mirroring silence would strip the ratings UI from every
+    and register() merges per top-level key. Mirroring silence would strip the ratings UI from every
     v1 app that simply never mentioned feedback."""
     import rb2
 
@@ -677,8 +676,7 @@ async def test_an_interface_that_never_configured_feedback_keeps_ragbitss_defaul
     assert config["like"]["enabled"] is True
     assert config["dislike"]["enabled"] is True
     # the sink is still wired: save_feedback hears about a rating however the thumbs got enabled
-    async with extension.lifespan(SimpleNamespace(state=SimpleNamespace())) as state:
-        assert len(state.sinks) == 1
+    assert len(getattr(app, "_ragbits_feedback_registrations")["sinks"]) == 1
 
 
 async def test_the_turns_provider_is_recorded_alongside_its_model():

@@ -13,7 +13,8 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext
 from rb2.core.capability import Capability
-from rb2.core.extension import Extension
+from rb2.core.channel import Channel
+from rb2.core.extension import Extension, Policy, Server, Turn
 from rb2.core.feature_flags import FeatureFlags
 from rb2.core.hooks import TurnHooks
 from rb2.core.principal import Principal
@@ -46,7 +47,7 @@ def probe_extension() -> Extension:
     async def probe() -> dict:
         return {"ok": True}
 
-    return Extension(id="probe", routers=[router], config=lambda: {"mode": "full"})
+    return Extension(id="probe", server=Server(routers=[router], config=lambda: {"mode": "full"}))
 
 
 def serve(tmp_path: Path, *, default: bool) -> TestClient:
@@ -61,7 +62,11 @@ def serve(tmp_path: Path, *, default: bool) -> TestClient:
 
 @pytest.mark.parametrize("part", ["identity", "access", "scope_source", "channel"])
 def test_flagging_a_security_slot_or_a_channel_fails(part: str) -> None:
-    extension = Extension(id="probe", **{part: lambda: None})
+    extension = (
+        Extension(id="probe", channel=Channel())
+        if part == "channel"
+        else Extension(id="probe", policy=Policy(**{part: lambda: None}))
+    )
     with pytest.raises(ValueError, match=part):
         rb2.create_app().configure([rb2.behind_feature_flag(extension)])
 
@@ -171,7 +176,7 @@ def turn(thread: str) -> RunAgentInput:
 async def test_a_switched_off_extension_sits_out_every_phase_of_a_turn(tmp_path: Path) -> None:
     hooks, provider = Recorder(), Provider()
     runtime = AgentRuntime(
-        extensions={"probe": Extension(id="probe", hooks=hooks, capability=provider)},
+        extensions={"probe": Extension(id="probe", turn=Turn(hooks=hooks, capability=provider))},
         feature_flags={"probe": False},
     )
     owner = Principal("owner", "tenant")

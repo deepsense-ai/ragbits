@@ -7,7 +7,7 @@ import threading
 import pytest
 from ag_ui.core import RunAgentInput, RunFinishedEvent, RunStartedEvent, TextMessageContentEvent, UserMessage
 from rb2.core.adapter import AppCut, MemoryStamp, TurnContext
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Turn
 from rb2.core.hooks import TurnHooks
 from rb2.core.persistence import TurnRecord, apply_record
 from rb2.core.principal import Principal
@@ -87,7 +87,7 @@ async def begin(db, policy, *, defer_title=True, live=None):
         adapters={"stub": ReplyAdapter(live)},
         persistence_policy=policy,
         defer_title=defer_title,
-        extensions={"probe": Extension(id="probe", hooks=StateHooks(live))},
+        extensions={"probe": Extension(id="probe", turn=Turn(hooks=StateHooks(live)))},
     )
     handle = await runtime.run_turn(
         Principal(user_id="alice", tenant_key="tenant"),

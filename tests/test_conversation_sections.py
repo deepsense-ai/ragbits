@@ -16,8 +16,7 @@ from ag_ui.core import (
 from fastapi.testclient import TestClient
 from launcher_credential import signed_user_headers
 from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.core.extension import Extension
-from rb2.core.hooks import TurnHooks
+from rb2.core.extension import ConversationReads, Extension, Server
 from rb2.core.store import Permission
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
@@ -44,7 +43,7 @@ class StubAdapter:
         yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
 
 
-class PinnedSectionHooks(TurnHooks):
+class PinnedSectionReads(ConversationReads):
     """Lifts the caller's ``pinned-*`` conversations out of the owned list into one section."""
 
     def __init__(self, *, searchable: bool | None = None) -> None:
@@ -88,7 +87,10 @@ def _bearer(user_id: str, tenant: str) -> dict[str, str]:
 def _client(db_conn, monkeypatch: pytest.MonkeyPatch, ext_id: str) -> TestClient:
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     extensions = resolve_extensions(
-        overrides={ext_id: Extension(id=ext_id, hooks=PinnedSectionHooks()), "shares": rb2.shares.shares()}
+        overrides={
+            ext_id: Extension(id=ext_id, server=Server(conversation_reads=PinnedSectionReads())),
+            "shares": rb2.shares.shares(),
+        }
     )
     return TestClient(build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extensions=extensions))
 
@@ -168,7 +170,9 @@ def test_search_reaches_a_section_only_when_it_is_searchable(db_conn, tenant, mo
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     extensions = resolve_extensions(
         overrides={
-            "sections": Extension(id="sections", hooks=PinnedSectionHooks(searchable=searchable)),
+            "sections": Extension(
+                id="sections", server=Server(conversation_reads=PinnedSectionReads(searchable=searchable))
+            ),
             "search": rb2.search.search(),
         }
     )

@@ -1,7 +1,7 @@
 from contextlib import AsyncExitStack, asynccontextmanager
 
 import pytest
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.lifecycle import ordered_lifespans
 
@@ -11,7 +11,7 @@ async def test_lifespan_dependencies_unwind_on_every_exit(db, failure):
     events = []
 
     @asynccontextmanager
-    async def provider(app):
+    async def provider(ctx):
         events.append("provider start")
         try:
             yield
@@ -19,7 +19,7 @@ async def test_lifespan_dependencies_unwind_on_every_exit(db, failure):
             events.append("provider stop")
 
     @asynccontextmanager
-    async def consumer(app):
+    async def consumer(ctx):
         async with AsyncExitStack() as stack:
             stack.callback(events.append, "consumer stop")
             events.append("consumer start")
@@ -33,8 +33,8 @@ async def test_lifespan_dependencies_unwind_on_every_exit(db, failure):
         db=db,
         adapters={},
         extensions={
-            "a_consumer": Extension(id="a_consumer", lifespan=consumer, lifespan_after=("z_provider",)),
-            "z_provider": Extension(id="z_provider", lifespan=provider),
+            "a_consumer": Extension(id="a_consumer", server=Server(lifespan=consumer, lifespan_after=("z_provider",))),
+            "z_provider": Extension(id="z_provider", server=Server(lifespan=provider)),
         },
     )
     if failure:
@@ -52,14 +52,14 @@ async def test_invalid_lifespan_dependencies_fail_before_opening_a_database(depe
     opened = []
 
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(ctx):
         yield
 
     app = build_fastapi_app(
         adapters={},
         db_factory=lambda: opened.append(True),
         extensions={
-            "consumer": Extension(id="consumer", lifespan=lifespan, lifespan_after=(dependency,)),
+            "consumer": Extension(id="consumer", server=Server(lifespan=lifespan, lifespan_after=(dependency,))),
             "no_lifespan": Extension(id="no_lifespan"),
         },
     )
@@ -70,8 +70,8 @@ async def test_invalid_lifespan_dependencies_fail_before_opening_a_database(depe
 
 
 def test_independent_lifespans_keep_id_order():
-    async def lifespan(app):
+    async def lifespan(ctx):
         pass
 
-    features = {key: Extension(id=key, lifespan=lifespan) for key in ("z", "a", "m")}
+    features = {key: Extension(id=key, server=Server(lifespan=lifespan)) for key in ("z", "a", "m")}
     assert [feature.id for feature in ordered_lifespans(features)] == ["a", "m", "z"]

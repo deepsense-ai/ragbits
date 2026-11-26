@@ -15,7 +15,7 @@ import pytest
 import rb2
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server
 from rb2.serve.mounts import Mount, MountRegistry, attach_mounts, normalize_mount_path, ordered
 from rb2.web import WebChannel
 from starlette.applications import Starlette
@@ -275,13 +275,15 @@ async def test_mount_lifespans_run_inside_ragbitss_after_extensions_and_unwind_i
     events: list[str] = []
 
     @asynccontextmanager
-    async def extension_lifespan(app):
+    async def extension_lifespan(ctx):
         events.append("ext:enter")
         yield
         events.append("ext:exit")
 
     app = rb2.create_app().mount("/mcp", _sub_app("mcp", events)).mount("/voice", _sub_app("voice", events))
-    server = app.fastapi(db=db_conn, extensions={"ext": Extension(id="ext", lifespan=extension_lifespan)})
+    server = app.fastapi(
+        db=db_conn, extensions={"ext": Extension(id="ext", server=Server(lifespan=extension_lifespan))}
+    )
     async with server.router.lifespan_context(server):
         assert events == ["ext:enter", "mcp:enter", "voice:enter"]
         assert server.state.db is db_conn  # a mount's startup runs with the database already open

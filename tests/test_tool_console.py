@@ -18,8 +18,10 @@ from rb2 import (
     declare_tool,
     tool_console,
 )
-from rb2.core.extension import Extension
+from rb2.core.extension import Console, Extension
 from rb2.core.tools import ToolSpec
+from rb2.db import Database
+from rb2.serve.app import build_fastapi_app
 
 TOOLS = "/api/console/tools"
 
@@ -169,7 +171,8 @@ def _extension_catalog() -> DeclaredToolCatalog:
 
 def test_extension_catalogs_list_after_the_applications_own(launcher) -> None:
     client = _console(
-        Catalog(), {"ext": Extension(id="ext", console_tools=_extension_catalog()), "bare": Extension(id="bare")}
+        Catalog(),
+        {"ext": Extension(id="ext", console=Console(tools=_extension_catalog())), "bare": Extension(id="bare")},
     )
 
     listed = client.get(TOOLS, headers=launcher.headers("tools-read")).json()["tools"]
@@ -180,7 +183,7 @@ def test_extension_catalogs_list_after_the_applications_own(launcher) -> None:
 
 
 def test_an_extension_tool_is_called_through_its_own_catalog(launcher) -> None:
-    client = _console(None, {"ext": Extension(id="ext", console_tools=_extension_catalog())})
+    client = _console(None, {"ext": Extension(id="ext", console=Console(tools=_extension_catalog()))})
 
     called = client.post(
         f"{TOOLS}/ext__lookup/call", json={"arguments": {"key": "k"}}, headers=launcher.headers("tools-run")
@@ -193,7 +196,7 @@ def test_an_extension_tool_is_called_through_its_own_catalog(launcher) -> None:
 
 def test_include_extensions_false_lists_only_the_application(launcher) -> None:
     client = _console(
-        Catalog(), {"ext": Extension(id="ext", console_tools=_extension_catalog())}, include_extensions=False
+        Catalog(), {"ext": Extension(id="ext", console=Console(tools=_extension_catalog()))}, include_extensions=False
     )
 
     listed = client.get(TOOLS, headers=launcher.headers("tools-read")).json()["tools"]
@@ -228,22 +231,19 @@ async def tag(labels: dict[str, str]) -> str:
     return ""
 
 
-def _started(catalog: ToolCatalog | None, extensions: dict[str, Extension], **options) -> TestClient:
+def _started(db: Database, catalog: ToolCatalog | None, extensions: dict[str, Extension], **options) -> TestClient:
     console = tool_console(catalog, **options)
-    app = FastAPI(lifespan=console.lifespan)
-    app.state.extensions = extensions
-    for router in console.routers:
-        app.include_router(router)
+    app = build_fastapi_app(db=db, adapters={}, extensions={**extensions, console.id: console})
     return TestClient(app)
 
 
-def test_the_console_refuses_to_start_listing_every_unservable_tool() -> None:
+def test_the_console_refuses_to_start_listing_every_unservable_tool(db) -> None:
     application = DeclaredToolCatalog([declare_tool(tag, name="app_tag")], lambda declaration, operator: tag)
     contributed = DeclaredToolCatalog([declare_tool(tag, name="ext_tag")], lambda declaration, operator: tag)
 
     with (
         pytest.raises(RuntimeError) as refused,
-        _started(application, {"ext": Extension(id="ext", console_tools=contributed)}),
+        _started(db, application, {"ext": Extension(id="ext", console=Console(tools=contributed))}),
     ):
         pass
 
@@ -252,16 +252,16 @@ def test_the_console_refuses_to_start_listing_every_unservable_tool() -> None:
     assert "extension 'ext': tool 'ext_tag': parameter 'labels'" in message
 
 
-def test_a_servable_catalog_starts_and_a_shadowed_name_is_not_a_problem() -> None:
+def test_a_servable_catalog_starts_and_a_shadowed_name_is_not_a_problem(db) -> None:
     """Each catalog is checked on its own: one shadowing another is the console's precedence rule."""
-    with _started(Catalog(), {"ext": Extension(id="ext", console_tools=_extension_catalog())}):
+    with _started(db, Catalog(), {"ext": Extension(id="ext", console=Console(tools=_extension_catalog()))}):
         pass
 
 
-def test_include_extensions_false_leaves_the_extensions_unchecked() -> None:
+def test_include_extensions_false_leaves_the_extensions_unchecked(db) -> None:
     contributed = DeclaredToolCatalog([declare_tool(tag, name="ext_tag")], lambda declaration, operator: tag)
 
-    with _started(None, {"ext": Extension(id="ext", console_tools=contributed)}, include_extensions=False):
+    with _started(db, None, {"ext": Extension(id="ext", console=Console(tools=contributed))}, include_extensions=False):
         pass
 
 

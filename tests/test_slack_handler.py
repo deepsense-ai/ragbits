@@ -31,7 +31,7 @@ from ag_ui.core import (
 from cryptography.fernet import Fernet
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.artifacts import UploadLimits
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Policy
 from rb2.core.identity import Absent, IdentityOutcome, Principal, Rejected, Resolved
 from rb2.core.limits import FixedWindowLimit
 from rb2.core.runtime import AgentRuntime
@@ -274,7 +274,7 @@ class FakeScopes:
         return frozenset(f"connections:{role}" for role in principal.roles)
 
 
-SCOPES = Extension(id="scopes", scope_source=FakeScopes)
+SCOPES = Extension(id="scopes", policy=Policy(scope_source=FakeScopes))
 
 
 # --- fixtures -------------------------------------------------------------------------------------

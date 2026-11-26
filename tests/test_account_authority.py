@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from rb2.auth.identity import LinkedIdentityDirectory
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import USERS
-from rb2.core.extension import Extension, discover_extensions
+from rb2.core.extension import Extension, Policy, discover_extensions
 from rb2.core.identity import ORIGIN_AUTOMATIC, ORIGIN_MANUAL, ORIGIN_UNKNOWN, Rejected, Resolved
 from rb2.core.principal import SERVICE_ACCOUNT
 from rb2.core.scopes import AccountAuthority, apply_account_authority
@@ -347,7 +347,9 @@ def console(db_conn, tenant, monkeypatch, launcher):
     extensions = {k: v for k, v in discover_extensions().items() if k in ("permissions", "web")}
     extensions["stub_identity"] = Extension(
         id="stub_identity",
-        identity=lambda: IdentityContribution(providers=(_Refuser(),), linked_identities=LinkedIdentityDirectory),
+        policy=Policy(
+            identity=lambda: IdentityContribution(providers=(_Refuser(),), linked_identities=LinkedIdentityDirectory)
+        ),
     )
     extensions["permissions"] = rb2.permissions.permissions(
         scopes=[("reports:read", "Read")], roles={"member": ["reports:read"]}

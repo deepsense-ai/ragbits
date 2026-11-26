@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 import rb2
 from fastapi.testclient import TestClient
-from rb2.core.extension import Extension
 from rb2.web import WebChannel
 
 

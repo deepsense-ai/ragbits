@@ -27,7 +27,7 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from rb2.bugreports.store import REPORTS
 from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.core.extension import Extension
+from rb2.core.extension import Data, Erasure, Extension, Turn
 from rb2.feedback import feedback
 from rb2.feedback.store import FEEDBACK
 from rb2.history import retention
@@ -1354,7 +1354,10 @@ def dependents_client(db_conn, tenant, monkeypatch):
     app = build_fastapi_app(
         adapters={"stub": StubAdapter()},
         db=db_conn,
-        extensions={"web": WebChannel().extension(), "demo": Extension(id="demo", dependents=derived_from)},
+        extensions={
+            "web": WebChannel().extension(),
+            "demo": Extension(id="demo", data=Data(erasure=Erasure(dependents=derived_from))),
+        },
     )
     with TestClient(app) as http:
         http.post("/agui", json=_run_payload("src", "the source"))
@@ -2155,7 +2158,7 @@ def test_a_raise_after_a_yielded_run_error_is_one_failure_not_two(db_conn, tenan
     app = build_fastapi_app(
         adapters={"yields-then-raises": YieldsErrorThenRaisesAdapter()},
         db=db_conn,
-        extensions={"web": WebChannel().extension(), "counter": Extension(id="counter", hooks=hooks)},
+        extensions={"web": WebChannel().extension(), "counter": Extension(id="counter", turn=Turn(hooks=hooks))},
     )
     with TestClient(app) as client:
         response = client.post("/agui", json=_run_payload("conv-both", "hi", agent="yields-then-raises"))

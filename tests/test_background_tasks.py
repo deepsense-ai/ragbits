@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 import pytest
 import rb2
 from rb2.core.background import BackgroundTaskFailed, TaskContext, TaskState
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server
 
 
 @pytest.fixture(autouse=True)
@@ -123,13 +123,13 @@ async def test_tasks_start_after_extensions_and_are_cancelled_before_they_unwind
             events.append("task:stop")
 
     @asynccontextmanager
-    async def extension(app):
+    async def extension(ctx):
         events.append("extension:start")
         yield
         events.append("extension:stop")
 
     application = rb2.create_app().background("work", work)
-    app = application.fastapi(db=db, extensions={"example": Extension(id="example", lifespan=extension)})
+    app = application.fastapi(db=db, extensions={"example": Extension(id="example", server=Server(lifespan=extension))})
     async with app.router.lifespan_context(app):
         await asyncio.sleep(0)
     assert events == ["extension:start", "task:start", "task:stop", "extension:stop"]

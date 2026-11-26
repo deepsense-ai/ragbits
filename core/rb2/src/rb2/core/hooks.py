@@ -46,10 +46,6 @@ class TurnHooks:
       ``emit(event)`` appends AG-UI events to the response while anyone still reads it. Part of the
       turn's commit, so it runs even when the consumer left after the reply (ADR 0164). Runs under
       the app's epilogue budget; best-effort (exceptions logged and swallowed).
-    - ``augment_conversation_list`` / ``augment_conversation`` — **deprecated here** (ADR 0257): a
-      read has no turn and no agent, so these belong on a
-      :class:`~rb2.core.extension.ConversationReads` passed as ``Server(conversation_reads=...)``,
-      where they are documented. A ``TurnHooks`` that still overrides them is honoured and warns.
     """
 
     def turn_scope(self, ctx: TurnContext) -> AbstractContextManager[None]:
@@ -79,9 +75,3 @@ class TurnHooks:
 
     async def after_commit(self, ctx: TurnContext, turn_index: int, emit: Callable[[Any], Awaitable[None]]) -> None:
         return None
-
-    async def augment_conversation_list(self, principal: Any, db: Database, payload: dict) -> dict:
-        return payload
-
-    async def augment_conversation(self, principal: Any, db: Database, payload: dict) -> dict:
-        return payload

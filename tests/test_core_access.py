@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from launcher_credential import signed_user_headers
 from rb2.core.access import AccessPolicy, OwnerOnlyAccess, resolve_access
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Policy
 from rb2.core.identity import Principal
 from rb2.core.store import AguiStore, Permission
 from rb2.history.blobs import RecordBlobStore, record_blob_refs
@@ -53,7 +53,7 @@ def test_owner_only_policy_hides_every_blob_from_a_non_owner(db_conn):
 
 
 def _ext(ext_id: str, policy: AccessPolicy | None = None) -> Extension:
-    return Extension(id=ext_id, access=(lambda: policy) if policy is not None else None)
+    return Extension(id=ext_id, policy=Policy(access=(lambda: policy) if policy is not None else None))
 
 
 def test_no_access_contributor_resolves_to_owner_only(db_conn):
@@ -181,7 +181,7 @@ def test_the_anonymous_principal_never_consults_the_policy(db_conn, tenant, monk
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     extensions = dict(_without_shares())
-    extensions["shares"] = Extension(id="shares", access=lambda: ExplodingAccess())
+    extensions["shares"] = Extension(id="shares", policy=Policy(access=lambda: ExplodingAccess()))
     app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn, extensions=extensions)
     with TestClient(app) as client:
         client.post("/agui", json=_run("c1"))
@@ -202,7 +202,7 @@ def test_a_policy_that_raises_never_degrades_to_a_grant(db_conn, tenant, monkeyp
     monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     extensions = dict(_without_shares())
-    extensions["shares"] = Extension(id="shares", access=lambda: BrokenAccess())
+    extensions["shares"] = Extension(id="shares", policy=Policy(access=lambda: BrokenAccess()))
     app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn, extensions=extensions)
     with TestClient(app) as client:
         client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))

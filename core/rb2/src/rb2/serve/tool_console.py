@@ -338,12 +338,7 @@ def tool_console(catalog: ToolCatalog | None = None, *, include_extensions: bool
 
     @asynccontextmanager
     async def lifespan(ctx: ServerContext) -> AsyncIterator[None]:
-        # The runtime's resolved set; an app-only call (``ext.lifespan(app)``, ADR 0256) has none.
-        if ctx.runtime is not None:
-            extensions = ctx.runtime.extensions
-        else:
-            extensions = getattr(getattr(ctx.app, "state", None), "extensions", None) or {}
-        problems = await check_catalogs(catalog, extensions, include_extensions=include_extensions)
+        problems = await check_catalogs(catalog, ctx.runtime.extensions, include_extensions=include_extensions)
         if problems:
             listed = "\n  - ".join(problems)
             raise RuntimeError(f"the console's tools cannot be served on every adapter:\n  - {listed}")

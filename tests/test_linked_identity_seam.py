@@ -15,7 +15,7 @@ import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Policy
 from rb2.core.identity import (
     Absent,
     IdentityContribution,
@@ -73,7 +73,8 @@ def _contributor(fake: FakeLinked) -> Extension:
         return fake
 
     return Extension(
-        id="idp", identity=lambda: IdentityContribution(providers=(NoCredential(),), linked_identities=factory)
+        id="idp",
+        policy=Policy(identity=lambda: IdentityContribution(providers=(NoCredential(),), linked_identities=factory)),
     )
 
 

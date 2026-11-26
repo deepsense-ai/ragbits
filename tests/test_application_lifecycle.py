@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import rb2
 from rb2.core.channel import Channel
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Policy, Server, Turn
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Database
 from rb2.serve import configuration, lifecycle
@@ -96,7 +96,9 @@ async def test_extensions_are_resolved_and_configured_once_before_parts_are_read
         events.append("identity")
         return None
 
-    override = Extension(id="chosen", configure=configure, config=feature_config, identity=identity)
+    override = Extension(
+        id="chosen", server=Server(configure=configure, config=feature_config), policy=Policy(identity=identity)
+    )
 
     def discover():
         events.append("discover")
@@ -211,7 +213,7 @@ async def test_background_work_is_joined_before_extensions_unwind(db, monkeypatc
     monkeypatch.setattr(lifecycle, "_SHUTDOWN_ANNOTATION_GRACE_S", 0)
 
     @asynccontextmanager
-    async def first(app):
+    async def first(ctx):
         events.append("first:start")
         try:
             yield
@@ -219,9 +221,9 @@ async def test_background_work_is_joined_before_extensions_unwind(db, monkeypatc
             events.append("first:stop")
 
     @asynccontextmanager
-    async def second(app):
+    async def second(ctx):
         if plain_set:
-            app.state.background_tasks = set()
+            ctx.app.state.background_tasks = set()
 
         async def background():
             try:
@@ -231,12 +233,12 @@ async def test_background_work_is_joined_before_extensions_unwind(db, monkeypatc
                 # Both extensions and the database must still be usable for finalizers.
                 assert "first:stop" not in events
                 assert "second:stop" not in events
-                with app.state.db.read():
+                with ctx.db.read():
                     events.append("background:stop")
 
         task = asyncio.create_task(background())
-        app.state.background_tasks.add(task)
-        task.add_done_callback(app.state.background_tasks.discard)
+        ctx.app.state.background_tasks.add(task)
+        task.add_done_callback(ctx.app.state.background_tasks.discard)
         await asyncio.sleep(0)
         events.append("second:start")
         if fail_startup:
@@ -247,7 +249,11 @@ async def test_background_work_is_joined_before_extensions_unwind(db, monkeypatc
             events.append("second:stop")
 
     app = rb2.create_app().fastapi(
-        db=db, extensions={"a": Extension(id="a", lifespan=first), "b": Extension(id="b", lifespan=second)}
+        db=db,
+        extensions={
+            "a": Extension(id="a", server=Server(lifespan=first)),
+            "b": Extension(id="b", server=Server(lifespan=second)),
+        },
     )
     if fail_startup:
         with pytest.raises(ValueError, match="extension startup failure"):
@@ -325,7 +331,7 @@ async def test_all_acquired_replication_resources_unwind_even_when_a_phase_raise
     replication_fakes(monkeypatch, events, fail=failure)
 
     @asynccontextmanager
-    async def extension(app):
+    async def extension(ctx):
         events.append("extension:start")
         if failure == "extension":
             raise ValueError("extension failure")
@@ -336,7 +342,7 @@ async def test_all_acquired_replication_resources_unwind_even_when_a_phase_raise
             if failure == "shutdown":
                 raise ValueError("extension shutdown failure")
 
-    app = rb2.create_app().fastapi(extensions={"example": Extension(id="example", lifespan=extension)})
+    app = rb2.create_app().fastapi(extensions={"example": Extension(id="example", server=Server(lifespan=extension))})
 
     async def serve():
         async with app.router.lifespan_context(app):
@@ -383,7 +389,7 @@ async def test_channel_cancellation_finishes_before_extension_shutdown(db):
                 events.append("channel:stop")
 
     @asynccontextmanager
-    async def extension(app):
+    async def extension(ctx):
         try:
             yield
         finally:
@@ -391,7 +397,9 @@ async def test_channel_cancellation_finishes_before_extension_shutdown(db):
 
     app = rb2.create_app().fastapi(
         db=db,
-        extensions={"example": Extension(id="example", lifespan=extension, channel=Channel(start=channel))},
+        extensions={
+            "example": Extension(id="example", channel=Channel(start=channel), server=Server(lifespan=extension))
+        },
     )
     async with app.router.lifespan_context(app):
         await asyncio.wait_for(started.wait(), 2)
@@ -404,7 +412,7 @@ async def test_slow_background_finalizers_cannot_extend_the_process_budget(db, m
     monkeypatch.setattr(lifecycle, "_SHUTDOWN_BACKGROUND_CANCEL_S", 10)
 
     @asynccontextmanager
-    async def extension(app):
+    async def extension(ctx):
         async def background():
             try:
                 await asyncio.Event().wait()
@@ -416,15 +424,17 @@ async def test_slow_background_finalizers_cannot_extend_the_process_budget(db, m
                     events.append("finalizer:stop")
 
         task = asyncio.create_task(background())
-        app.state.background_tasks.add(task)
-        task.add_done_callback(app.state.background_tasks.discard)
+        ctx.background_tasks.add(task)
+        task.add_done_callback(ctx.background_tasks.discard)
         await asyncio.sleep(0)
         try:
             yield
         finally:
             events.append("extension:stop")
 
-    app = rb2.create_app().fastapi(db=db, extensions={"example": Extension(id="example", lifespan=extension)})
+    app = rb2.create_app().fastapi(
+        db=db, extensions={"example": Extension(id="example", server=Server(lifespan=extension))}
+    )
     async with app.router.lifespan_context(app):
         started = lifecycle.time.monotonic()
         monkeypatch.setattr(lifecycle, "_shutdown_deadline", started + 0.02)
@@ -439,12 +449,12 @@ async def test_followups_scheduled_during_cancellation_share_one_budget(db, monk
     monkeypatch.setattr(lifecycle, "_SHUTDOWN_BACKGROUND_CANCEL_S", 0.02)
 
     @asynccontextmanager
-    async def extension(app):
+    async def extension(ctx):
         def spawn():
             task = asyncio.create_task(background())
             spawned.append(task)
-            app.state.background_tasks.add(task)
-            task.add_done_callback(app.state.background_tasks.discard)
+            ctx.background_tasks.add(task)
+            task.add_done_callback(ctx.background_tasks.discard)
 
         async def background():
             try:
@@ -456,7 +466,9 @@ async def test_followups_scheduled_during_cancellation_share_one_budget(db, monk
         await asyncio.sleep(0)
         yield
 
-    app = rb2.create_app().fastapi(db=db, extensions={"example": Extension(id="example", lifespan=extension)})
+    app = rb2.create_app().fastapi(
+        db=db, extensions={"example": Extension(id="example", server=Server(lifespan=extension))}
+    )
     async with app.router.lifespan_context(app):
         started = lifecycle.time.monotonic()
     assert lifecycle.time.monotonic() - started < 0.5
@@ -471,13 +483,13 @@ async def test_agent_rosters_are_app_owned_and_do_not_disable_core_space(db):
     entered = []
 
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(ctx):
         entered.append("b")
         yield
 
     extensions = {
-        "a": Extension(id="a", hooks=TurnHooks()),
-        "b": Extension(id="b", hooks=TurnHooks(), lifespan=lifespan),
+        "a": Extension(id="a", turn=Turn(hooks=TurnHooks())),
+        "b": Extension(id="b", turn=Turn(hooks=TurnHooks()), server=Server(lifespan=lifespan)),
     }
     first, second = rb2.create_app(), rb2.create_app()
 

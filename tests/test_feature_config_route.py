@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import rb2
 from fastapi.testclient import TestClient
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server
 from rb2.db import Database
 from rb2.web import WebChannel
 
@@ -31,7 +31,7 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def probe_extension() -> Extension:
-    return Extension(id="probe", config=lambda: {"mode": "full"})
+    return Extension(id="probe", server=Server(config=lambda: {"mode": "full"}))
 
 
 def serve(tmp_path: Path, *, channels: dict[str, Extension], default: bool = True) -> TestClient:

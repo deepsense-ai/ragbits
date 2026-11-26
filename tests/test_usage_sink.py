@@ -7,7 +7,7 @@ import logging
 
 import pytest
 from ag_ui.core import RunAgentInput, RunFinishedEvent, RunStartedEvent, TextMessageContentEvent, UserMessage
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Turn
 from rb2.core.hooks import TurnHooks
 from rb2.core.persistence import TurnRecord
 from rb2.core.principal import Principal
@@ -90,7 +90,7 @@ class RecordingHooks(TurnHooks):
 
 
 def _runtime(db, adapter, *, policy=None, hooks: TurnHooks | None = None) -> AgentRuntime:
-    extensions = {"probe": Extension(id="probe", hooks=hooks)} if hooks is not None else {}
+    extensions = {"probe": Extension(id="probe", turn=Turn(hooks=hooks))} if hooks is not None else {}
     return AgentRuntime(db, adapters={"stub": adapter}, persistence_policy=policy, extensions=extensions)
 
 

@@ -13,7 +13,7 @@ import pytest
 import rb2.permissions
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
-from rb2.core.extension import Extension, discover_extensions
+from rb2.core.extension import Extension, Policy, discover_extensions
 from rb2.permissions import ADMIN_SCOPE, Declarations, PermissionStore, require_scope
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Absent, IdentityContribution, Principal, Resolved
@@ -53,7 +53,7 @@ def client(db_conn, tenant, monkeypatch):
     extensions = discover_extensions()
     extensions = {k: v for k, v in extensions.items() if k in ("permissions", "web")}
     extensions["stub_identity"] = Extension(
-        id="stub_identity", identity=lambda: IdentityContribution(providers=(_HeaderProvider(tenant),))
+        id="stub_identity", policy=Policy(identity=lambda: IdentityContribution(providers=(_HeaderProvider(tenant),)))
     )
     extensions["permissions"] = rb2.permissions.permissions(
         scopes=[("reports:read", "Read reports"), ("tools:hubspot", "HubSpot tools")],
@@ -285,7 +285,7 @@ def console(db_conn, tenant, monkeypatch, launcher):
     extensions = discover_extensions()
     extensions = {k: v for k, v in extensions.items() if k in ("permissions", "web")}
     extensions["stub_identity"] = Extension(
-        id="stub_identity", identity=lambda: IdentityContribution(providers=(_HeaderProvider(tenant),))
+        id="stub_identity", policy=Policy(identity=lambda: IdentityContribution(providers=(_HeaderProvider(tenant),)))
     )
     extensions["permissions"] = rb2.permissions.permissions(
         scopes=[("reports:read", "Read reports")],

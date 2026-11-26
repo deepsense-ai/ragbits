@@ -21,7 +21,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from rb2.auth.identity import LinkedIdentityDirectory
 from rb2.core.channel import Channel, ChannelActionRefused, LocationPage, LocationReads
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Policy
 from rb2.core.identity import ServiceAccount
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Database
@@ -358,7 +358,7 @@ async def test_a_source_that_does_not_explain_leaves_provenance_unknown_and_effe
         tenant_key=world["tenant"], name=_account_name(channel), roles=["planner", "booker"]
     )
     extensions = {name: ext for name, ext in world["runtime"].extensions.items() if name != "permissions"} | {
-        "custom": Extension(id="custom", scope_source=lambda: source_type(location.user_id))
+        "custom": Extension(id="custom", policy=Policy(scope_source=lambda: source_type(location.user_id)))
     }
     runtime = AgentRuntime(
         db=db_conn,
