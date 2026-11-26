@@ -43,7 +43,7 @@ from .store import SkillAlreadyExists
 
 #: The importer's mark on a converted skill, so a re-run recognises its own work and a listing can
 #: say where a skill came from.
-SOURCE_KIND = "hostapp-saved-question"
+SOURCE_KIND = "saved-question"
 
 #: How many characters of the title go into the name; the id's tail keeps two same-titled
 #: questions apart, and both together stay inside the 64-character name rule.

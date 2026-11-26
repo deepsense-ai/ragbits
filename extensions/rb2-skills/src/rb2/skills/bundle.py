@@ -563,7 +563,7 @@ def parse_bundle(name: str, files: Mapping[str, bytes], *, source: str | None = 
             "name is the skill's identity; rename one of them"
         )
     metadata = fields.get("metadata")
-    imported_question = isinstance(metadata, dict) and metadata.get("source") == "hostapp-saved-question"
+    imported_question = isinstance(metadata, dict) and metadata.get("source") == "saved-question"
     body = raw_body if imported_question else raw_body.strip("\r\n \t")
     if not body:
         raise SkillError(f"{label}: the skill has no body — the instructions go after the closing `---` line")

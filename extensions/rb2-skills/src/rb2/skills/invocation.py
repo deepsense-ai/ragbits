@@ -43,7 +43,7 @@ def render_invocation(
     """The text one invocation hands the model."""
     # Saved questions are literal requests, not skill-format templates. Dollar
     # placeholders, backslashes and shell-looking examples belong to the query.
-    if skill.manifest.metadata.get("source") == "hostapp-saved-question":
+    if skill.manifest.metadata.get("source") == "saved-question":
         body = skill.body
     else:
         body = render_body(
