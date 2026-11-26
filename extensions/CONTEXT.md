@@ -496,7 +496,7 @@ _Avoid_: built-in, system skill, global skill
 
 **Personal skill**:
 A skill one user imported, stored per `(tenant, user, name)`, private to its owner.
-_Avoid_: user skill, custom skill, saved question
+_Avoid_: user skill, custom skill
 
 **Revision**:
 One immutable saved state of a personal skill — its files under one id in file storage and the

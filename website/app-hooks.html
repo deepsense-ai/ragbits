@@ -62,9 +62,9 @@ from rb2.ext.http import get_principal
 router = APIRouter(prefix="/api/acme")
 
 
-@router.get("/saved-questions")
-async def saved_questions(principal: Principal = Depends(get_principal)) -&gt; list[dict]:
-    return await load_saved_questions(principal.tenant_key, principal.user_id)
+@router.get("/bookmarks")
+async def bookmarks(principal: Principal = Depends(get_principal)) -&gt; list[dict]:
+    return await load_bookmarks(principal.tenant_key, principal.user_id)
 
 
 app.use_router(router)</code></pre>

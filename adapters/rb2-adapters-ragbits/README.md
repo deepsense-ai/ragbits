@@ -105,7 +105,7 @@ uv pip install ragbits-chat
 ## Mounting the rest of a v1 app
 
 A real v1 deployment is not only a `ChatInterface` — it subclasses `RagbitsAPI` and registers its
-own endpoints (saved questions, scheduled tasks, a tools catalog) as decorators on `self.app`.
+own endpoints (bookmarks, scheduled tasks, a tools catalog) as decorators on `self.app`.
 `serve_chat_interface` mounts the chat; `v1_routes` lifts those endpoints off the v1 server and onto
 the ragbits app, so they keep serving instead of 404ing:
 

@@ -562,9 +562,7 @@ def parse_bundle(name: str, files: Mapping[str, bytes], *, source: str | None = 
             f"{label}: frontmatter name {declared!r} does not match the directory name {name!r} — the directory "
             "name is the skill's identity; rename one of them"
         )
-    metadata = fields.get("metadata")
-    imported_question = isinstance(metadata, dict) and metadata.get("source") == "saved-question"
-    body = raw_body if imported_question else raw_body.strip("\r\n \t")
+    body = raw_body.strip("\r\n \t")
     if not body:
         raise SkillError(f"{label}: the skill has no body — the instructions go after the closing `---` line")
     if (size := len(body.encode("utf-8"))) > MAX_BODY_BYTES:

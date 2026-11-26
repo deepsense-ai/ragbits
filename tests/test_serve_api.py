@@ -2179,8 +2179,8 @@ def _app_router() -> APIRouter:
     """An application's own routes, the shape a mounted v1 app brings."""
     router = APIRouter()
 
-    @router.get("/api/saved-questions")
-    async def saved_questions() -> list[dict]:
+    @router.get("/api/bookmarks")
+    async def bookmarks() -> list[dict]:
         return [{"id": "q1", "text": "how is memory stored?"}]
 
     return router
@@ -2192,7 +2192,7 @@ def test_an_application_router_is_served_alongside_ragbitss_own(db_conn, tenant,
     app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(_app_router(), "")])
 
     with TestClient(app) as client:
-        assert client.get("/api/saved-questions").json() == [{"id": "q1", "text": "how is memory stored?"}]
+        assert client.get("/api/bookmarks").json() == [{"id": "q1", "text": "how is memory stored?"}]
         # ragbits's own surface is untouched
         assert client.get("/health").json()["status"] == "ok"
         assert client.get("/api/conversations").status_code == 200
@@ -2250,18 +2250,18 @@ def test_two_application_routers_claiming_one_path_refuse_to_build(db_conn):
     ran. That is the same failure, from the other direction."""
     first, second = APIRouter(), APIRouter()
 
-    @first.get("/api/saved-questions")
+    @first.get("/api/bookmarks")
     async def one() -> list:
         return ["first"]
 
-    @second.get("/api/saved-questions")
+    @second.get("/api/bookmarks")
     async def two() -> list:
         return ["second"]
 
     with pytest.raises(ValueError, match="collide with each other") as exc:
         build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(first, ""), (second, "")])
 
-    assert "GET /api/saved-questions" in str(exc.value)
+    assert "GET /api/bookmarks" in str(exc.value)
 
 
 def test_one_router_declaring_the_same_path_twice_refuses_to_build(db_conn):
@@ -2287,19 +2287,19 @@ def test_two_routers_on_distinct_prefixes_do_not_collide(db_conn, tenant, monkey
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     first, second = APIRouter(), APIRouter()
 
-    @first.get("/api/saved-questions")
+    @first.get("/api/bookmarks")
     async def one() -> list[str]:
         return ["first"]
 
-    @second.get("/api/saved-questions")
+    @second.get("/api/bookmarks")
     async def two() -> list[str]:
         return ["second"]
 
     app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(first, "/a"), (second, "/b")])
 
     with TestClient(app) as client:
-        assert client.get("/a/api/saved-questions").json() == ["first"]
-        assert client.get("/b/api/saved-questions").json() == ["second"]
+        assert client.get("/a/api/bookmarks").json() == ["first"]
+        assert client.get("/b/api/bookmarks").json() == ["second"]
 
 
 def test_a_prefix_resolves_a_collision(db_conn, tenant, monkeypatch):
@@ -2328,7 +2328,7 @@ def test_use_router_reaches_the_built_app():
 
     assert len(app.routers()) == 1
     paths = {r.path for r, _ in app.routers() for r in [r.routes[0]]}
-    assert paths == {"/api/saved-questions"}
+    assert paths == {"/api/bookmarks"}
 
 
 def test_the_shutdown_budget_clips_what_teardown_may_still_spend(monkeypatch: pytest.MonkeyPatch) -> None:

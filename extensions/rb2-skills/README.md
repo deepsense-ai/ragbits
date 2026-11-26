@@ -66,7 +66,5 @@ feature page for the full list of what is not applied.
 ## Where the rest is
 
 - Skills — the feature page: the format, invocation
-  modes, the API, converting saved questions.
+  modes, the API.
 - File storage — where bundle bytes go.
-- `python -m rb2.skills.saved_questions --help` — the saved-question converter
-  (ADR 0106).

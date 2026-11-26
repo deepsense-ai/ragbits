@@ -36,8 +36,8 @@ class AppWithRoutes(RagbitsAPI):
     def setup_routes(self) -> None:
         super().setup_routes()
 
-        @self.app.get("/api/saved-questions")
-        async def saved_questions() -> list[dict]:
+        @self.app.get("/api/bookmarks")
+        async def bookmarks() -> list[dict]:
             return [{"id": "q1"}]
 
         @self.app.post("/api/scheduled-tasks", status_code=201)
@@ -68,7 +68,7 @@ def _paths(router) -> set[str]:
 def test_the_applications_own_routes_are_carried(api):
     paths = _paths(v1_routes(api))
 
-    assert {"/api/saved-questions", "/api/scheduled-tasks", "/api/user/me"} <= paths
+    assert {"/api/bookmarks", "/api/scheduled-tasks", "/api/user/me"} <= paths
 
 
 def test_v1s_own_server_routes_are_left_behind(api):
@@ -101,7 +101,7 @@ def test_a_carried_route_still_serves(api):
     app.include_router(router)
 
     with TestClient(app) as client:
-        assert client.get("/api/saved-questions").json() == [{"id": "q1"}]
+        assert client.get("/api/bookmarks").json() == [{"id": "q1"}]
         assert client.post("/api/scheduled-tasks").status_code == 201
 
 

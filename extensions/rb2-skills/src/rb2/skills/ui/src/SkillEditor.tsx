@@ -43,7 +43,7 @@ const MAX_BODY_BYTES = 64 * 1024
 /** The choices offered; the format's fourth state (`neither`) is shown as disabled, never picked here. */
 const MODES: { mode: Exclude<InvocationMode, 'neither'>; label: string; detail: string }[] = [
     { mode: 'both', label: 'You and the agent', detail: 'you send it as a slash command; the agent opens it when the moment fits' },
-    { mode: 'user', label: 'Only you', detail: 'a slash command — a saved question, a step you run on purpose' },
+    { mode: 'user', label: 'Only you', detail: 'a slash command — a prompt you reuse, a step you run on purpose' },
     { mode: 'agent', label: 'Only the agent', detail: 'background knowledge it reads by itself; not in the slash menu' },
 ]
 

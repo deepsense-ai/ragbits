@@ -170,7 +170,7 @@ class RagbitsApp:
         The counterpart to ``Extension.routers`` (``rb2.core.extension``), for the other owner:
         an *extension* is installed and discovered, this is the application's own surface, declared
         by the application. A served app is usually more than a chat — a real ragbits v1 deployment
-        carries saved questions, scheduled tasks and a tools catalog next to it — and without this
+        carries bookmarks, scheduled tasks and a tools catalog next to it — and without this
         there is no supported way to keep them.
 
         Routers are included **after** every ragbits route, so a path ragbits already owns is a

@@ -1,7 +1,7 @@
 """A v1 application's own HTTP routes, lifted off its ``RagbitsAPI`` and onto a ragbits app.
 
 ``serve_chat_interface`` mounts the chat. A real v1 deployment is more than that: it subclasses
-``RagbitsAPI`` and registers its own endpoints — saved questions, scheduled tasks, a tools catalog,
+``RagbitsAPI`` and registers its own endpoints — bookmarks, scheduled tasks, a tools catalog,
 release notes — as decorators on ``self.app`` inside ``__init__``. Those endpoints are what the
 app's own frontend is built on, and without them a mounted v1 app is a chat and nothing else.
 

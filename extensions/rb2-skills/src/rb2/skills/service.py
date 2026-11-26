@@ -1,7 +1,7 @@
 """The one door for changing a personal skill: validate, then store one revision (decision 4).
 
-Every way a bundle arrives — a zip, a set of files from the browser, the panel's editor, the
-saved-question importer, a test — comes through :class:`SkillService`, so there is exactly one place a bundle is
+Every way a bundle arrives — a zip, a set of files from the browser, the panel's editor, a test —
+comes through :class:`SkillService`, so there is exactly one place a bundle is
 parsed, one place the per-user limit is checked, and one place a save is made atomic. Export is
 here too, so the round trip (import, export, import) is owned by the code that can promise it is
 byte-for-byte.
