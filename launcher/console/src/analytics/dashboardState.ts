@@ -61,17 +61,7 @@ function isSavedPanel(value: unknown): value is SavedPanelLayout {
     )
 }
 
-export function parseSavedLayout(raw: string): ParsedSavedLayout | null {
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(raw)
-    } catch {
-        return null
-    }
-    return parseLayoutValue(parsed)
-}
-
-/** The same validation for a layout that arrived as a parsed value — from the launcher's store. */
+/** Validate a personal or shared layout returned by the launcher. */
 export function parseLayoutValue(parsed: unknown): ParsedSavedLayout | null {
     if (!isRecord(parsed)) return null
     if (parsed.version === 2 && Array.isArray(parsed.panels)) {
@@ -102,27 +92,23 @@ export interface HeldLayouts {
     main: boolean
 }
 
-/** Which of the four candidates the panels on screen came from — what the toolbar badge names. */
-export type LayoutSource = 'personal' | 'browser' | 'main' | 'shipped'
+/** Which of the three candidates the panels on screen came from — what the toolbar badge names. */
+export type LayoutSource = 'personal' | 'main' | 'shipped'
 
 /**
  * Resolve one layout out of the candidates, in precedence order:
  *
  * 1. this operator's own layout, saved on the launcher;
- * 2. the copy in this browser's storage — written before the launcher stored layouts at all, so it
- *    stands in for a personal layout the operator did arrange, just somewhere else;
- * 3. the project's shared layout, whatever an operator last published as the starting point;
- * 4. nothing, meaning the dashboard's shipped panels.
+ * 2. the project's shared layout, whatever an operator last published as the starting point;
+ * 3. nothing, meaning the dashboard's shipped panels.
  *
  * `shipped` returns a null layout rather than the coded panels: the caller owns those, and building
  * them needs a payload this function has no business seeing.
  */
 export function resolveLayout(
-    layouts: StoredLayouts,
-    browser: ParsedSavedLayout | null
+    layouts: StoredLayouts
 ): { layout: ParsedSavedLayout | null; source: LayoutSource } {
     if (layouts.personal) return { layout: layouts.personal, source: 'personal' }
-    if (browser) return { layout: browser, source: 'browser' }
     if (layouts.main) return { layout: layouts.main, source: 'main' }
     return { layout: null, source: 'shipped' }
 }
@@ -155,32 +141,19 @@ export function layoutBadge(
     return resolution
 }
 
-/**
- * Which reset controls have something to forget.
- *
- * Keyed off what is *held* rather than what parsed, so a stored layout too corrupt to use can still
- * be deleted rather than being stuck there for good. "Reset mine" also answers for this browser's
- * legacy copy, which outranks the project layout and so has to go with it.
- */
-export function resettable(held: HeldLayouts, browserCopy: boolean): HeldLayouts {
-    return { personal: held.personal || browserCopy, main: held.main }
-}
+const LAYOUT_SOURCES: readonly LayoutSource[] = ['personal', 'main', 'shipped']
 
-const LAYOUT_SOURCES: readonly LayoutSource[] = ['personal', 'browser', 'main', 'shipped']
-
-/** A stored preference is only a string; anything but one of the four sources reads as none. */
+/** A stored preference is only a string; anything but one of the three sources reads as none. */
 export function parseLayoutSource(raw: string | null | undefined): LayoutSource | null {
     return LAYOUT_SOURCES.includes(raw as LayoutSource) ? (raw as LayoutSource) : null
 }
 
 /** Which sources have a layout to show. The shipped panels always exist; the rest only when stored. */
 export function availableLayoutSources(
-    layouts: StoredLayouts,
-    browser: ParsedSavedLayout | null
+    layouts: StoredLayouts
 ): Record<LayoutSource, boolean> {
     return {
         personal: layouts.personal !== null,
-        browser: browser !== null,
         main: layouts.main !== null,
         shipped: true,
     }
@@ -196,21 +169,18 @@ export function availableLayoutSources(
  */
 export function effectiveLayoutSource(
     preferred: LayoutSource | null,
-    layouts: StoredLayouts,
-    browser: ParsedSavedLayout | null
+    layouts: StoredLayouts
 ): LayoutSource {
-    if (preferred !== null && availableLayoutSources(layouts, browser)[preferred]) return preferred
-    return resolveLayout(layouts, browser).source
+    if (preferred !== null && availableLayoutSources(layouts)[preferred]) return preferred
+    return resolveLayout(layouts).source
 }
 
 /** The layout a source names, or `null` for the shipped panels, which the caller builds itself. */
 export function layoutForSource(
     source: LayoutSource,
-    layouts: StoredLayouts,
-    browser: ParsedSavedLayout | null
+    layouts: StoredLayouts
 ): ParsedSavedLayout | null {
     if (source === 'personal') return layouts.personal
-    if (source === 'browser') return browser
     if (source === 'main') return layouts.main
     return null
 }

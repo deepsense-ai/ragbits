@@ -108,7 +108,6 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
 fn is_launcher_api(path: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "/api/agents",
-        "/api/aggregate",
         "/api/analytics/layouts",
         "/api/console",
         "/api/login",
@@ -407,6 +406,7 @@ mod tests {
             "/api/user/preferences",
             "/api/scheduled-tasks",
             "/api/auth/config",
+            "/api/aggregate/projects",
             // The project's own OAuth flow; the launcher mounts these only with a console
             // provider configured, so they must otherwise fall through to the project.
             "/api/auth/login/google",
@@ -421,7 +421,6 @@ mod tests {
         for path in [
             "/api",
             "/api/permissions",
-            "/api/aggregate/projects",
             "/api/agents/missing",
             "/api/console/missing",
             "/api/users",
@@ -444,16 +443,13 @@ mod tests {
         let state = state_with(Config::default()).await;
         let request = Request::builder()
             .method("GET")
-            .uri("/api/aggregate/projects")
+            .uri("/api/console/missing")
             .body(Body::empty())
             .unwrap();
         let response = proxy_to_agent(State(state.clone()), request).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let body = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(
-            String::from_utf8_lossy(&body),
-            "no launcher route at /api/aggregate/projects\n"
-        );
+        assert_eq!(String::from_utf8_lossy(&body), "no launcher route at /api/console/missing\n");
     }
 
     #[tokio::test]

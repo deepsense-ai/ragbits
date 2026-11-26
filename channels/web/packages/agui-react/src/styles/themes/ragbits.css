@@ -123,12 +123,12 @@
     border-color: var(--agui-cat-tool);
     background: var(--agui-rb-warning-bg);
 }
-[data-agui-theme='ragbits'] .agui-button-primary {
+[data-agui-theme='ragbits'] .agui-button[data-variant='solid'] {
     background: #17c964; /* success */
     color: #000000;
     border-radius: var(--agui-radius);
 }
-[data-agui-theme='ragbits'] .agui-button-secondary {
+[data-agui-theme='ragbits'] .agui-button[data-variant='bordered'] {
     border-radius: var(--agui-radius);
 }
 

@@ -20,16 +20,12 @@ import {
     type SortDirection,
     contentLabel,
     conversationsEndpoint,
-    initialProject,
     orderedPage,
     pageSummary,
     projectsEndpoint,
 } from './listState'
 import './conversation.css'
 
-/** The project last looked at, kept for the session so a round trip does not lose the operator's
- *  place. Module state, like the dashboard's: it must outlive this component's unmount. */
-let remembered = ''
 
 type Load<T> = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; value: T }
 
@@ -67,30 +63,19 @@ function useRead<T>(url: string | null): Load<T> {
 }
 
 export function ConversationsPage({
-    preferred,
     openConversation,
 }: {
-    /** The console's current project — where the listing starts unless one was already looked at. */
-    preferred?: string
     openConversation: (e: React.MouseEvent | undefined, target: ConversationTarget) => void
 }) {
     const projects = useRead<{ projects: ProjectRow[] }>(projectsEndpoint())
     const known = projects.kind === 'ok' ? projects.value.projects : []
-    const [project, setProject] = useState(remembered)
+    const project = known[0]?.name || ''
     const [search, setSearch] = useState('')
     const [range, setRange] = useState<TimeRange>(EMPTY_RANGE)
     const [direction, setDirection] = useState<SortDirection>('newest')
     const [offset, setOffset] = useState(0)
     // Every keystroke would otherwise ask the launcher to read the project's whole index.
     const query = useDebounced(search, 300)
-
-    // Settle on a project as soon as the record names one, preferring the last one looked at.
-    useEffect(() => {
-        if (!known.length) return
-        const chosen = initialProject(known, project || remembered || preferred || '')
-        if (chosen !== project) setProject(chosen)
-        remembered = chosen
-    }, [known, project])
 
     const listing = useRead<ConversationListing>(
         project ? conversationsEndpoint(project, range, query, offset) : null
@@ -103,7 +88,7 @@ export function ConversationsPage({
         [listing, direction]
     )
     const total = listing.kind === 'ok' ? listing.value.total : 0
-    const unregistered = known.find((row) => row.name === project && !row.registered)
+    const unregistered = known[0]?.registered === false
 
     return (
         <main>
@@ -121,26 +106,6 @@ export function ConversationsPage({
                         <h2>{project || 'Conversations'}</h2>
                         <p>Newest first. Click one to read it.</p>
                     </div>
-                    {/* The console is one project's; the picker only earns its place once the
-                        record names more than one (a removed project still counts). */}
-                    {known.length > 1 && <label className="conversationField">
-                        <small>Project</small>
-                        <select
-                            aria-label="Project"
-                            value={project}
-                            onChange={(e) => {
-                                remembered = e.target.value
-                                setProject(e.target.value)
-                            }}
-                        >
-                            {known.map((row) => (
-                                <option key={row.name} value={row.name}>
-                                    {row.name}
-                                    {row.registered ? '' : ' (removed)'}
-                                </option>
-                            ))}
-                        </select>
-                    </label>}
                 </div>
                 <div className="filterBar">
                     <input

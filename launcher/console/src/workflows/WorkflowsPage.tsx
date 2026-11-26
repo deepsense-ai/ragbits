@@ -15,7 +15,6 @@ import { ConfigForm, editableSchema, fixedBindings } from './ConfigForm'
 import {
   isPending,
   normalizeWorkflow,
-  runBlockedWhileDisabled,
   type RunResult,
   type TimeseriesResponse,
   type Workflow,
@@ -499,14 +498,14 @@ function WorkflowList({
                           disabled={
                             !run ||
                             !workflow.capabilities.manual_run ||
-                            runBlockedWhileDisabled(workflow)
+                            !workflow.enabled
                           }
                           title={
                             !workflow.capabilities.manual_run
                               ? 'Runs from its trigger; cannot be run manually'
                               : !run
                                 ? 'Workflow run permission required'
-                                : runBlockedWhileDisabled(workflow)
+                                : !workflow.enabled
                                   ? 'Enable the workflow to run it'
                                   : 'Run now'
                           }

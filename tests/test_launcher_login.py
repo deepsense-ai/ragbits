@@ -202,7 +202,7 @@ def test_behind_the_launcher_the_config_names_the_launchers_providers(_clean_env
         described = client.get("/api/config").json()["authentication"]
     assert described["authority"] == "launcher"
     assert described["providers"] == [{"name": "google", "display_name": "Google", "kind": "redirect"}]
-    assert described["oauth2_providers"] == ["google"]
+    assert "auth_types" not in described
 
 
 @pytest.mark.parametrize(

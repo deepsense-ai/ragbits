@@ -749,12 +749,8 @@ def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenan
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"] == {
             "enabled": True,
-            # `providers` is the shape a client should read; `auth_types` and `oauth2_providers`
-            # are derived from the same registry and kept for the clients that already parse them.
             "authority": "launcher",
             "providers": [],
-            "auth_types": [],
-            "oauth2_providers": [],
             # A config that declares no roles still offers the one this package defines itself.
             "roles": ["admin"],
         }
@@ -809,7 +805,7 @@ def test_a_second_identity_extension_describes_its_own_sign_in(monkeypatch, db_c
 
     @asynccontextmanager
     async def _lifespan(app):
-        app.state.authentication = {"enabled": True, "auth_types": ["saml"], "oauth2_providers": []}
+        app.state.authentication = {"enabled": True, "providers": [{"name": "saml", "kind": "redirect"}]}
         yield
 
     saml = Extension(
@@ -821,8 +817,7 @@ def test_a_second_identity_extension_describes_its_own_sign_in(monkeypatch, db_c
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"] == {
             "enabled": True,
-            "auth_types": ["saml"],
-            "oauth2_providers": [],
+            "providers": [{"name": "saml", "kind": "redirect"}],
         }
         # ...and it is genuinely authenticating, not merely claiming to.
         assert client.get("/api/conversations", headers={"x-saml-subject": "alice"}).status_code == 200
@@ -858,8 +853,6 @@ def test_an_identity_extension_without_a_sign_in_description_uses_launcher_autho
             "enabled": True,
             "authority": "launcher",
             "providers": [],
-            "auth_types": [],
-            "oauth2_providers": [],
         }
 
 
@@ -878,7 +871,7 @@ def test_the_escape_hatch_overrides_a_published_sign_in_description(monkeypatch,
 
     @asynccontextmanager
     async def _lifespan(app):
-        app.state.authentication = {"enabled": True, "auth_types": ["saml"], "oauth2_providers": []}
+        app.state.authentication = {"enabled": True, "providers": [{"name": "saml", "kind": "redirect"}]}
         yield
 
     saml = Extension(id="saml", lifespan=_lifespan, identity=lambda: IdentityContribution(providers=()))

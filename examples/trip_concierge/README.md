@@ -40,7 +40,7 @@ Every framework feature, and where it lives in this example:
 
 And the features you get **without writing a line** just by serving: embedded-database-backed dual history
 with conversation list/replay/rename/delete (ADR 0002), message feedback + bug reports
-(ADR 0016), Google SSO when `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`BASE_URL` are set,
+(ADR 0016), launcher Developer sign-in,
 OpenTelemetry/Langfuse tracing when `rb2-otel` is installed and `OTEL_ENABLED=1`
 (ADR 0012), reactive context-window compaction, and client-disconnect cancellation of the
 running turn (ADR 0013).
@@ -51,22 +51,12 @@ running turn (ADR 0013).
 mise r examples:trip-concierge
 ```
 
-Builds the chat frontend and starts **one consolidated server** — `server.py` serves the API and
-the built UI same-origin (the web channel's `set_frontend`). Open http://127.0.0.1:8100 to chat in the browser.
-One origin means the Google sign-in session cookie is first-party for every fetch; splitting UI and
-API across hosts (e.g. `localhost:5173` vs `127.0.0.1:8100`) breaks cookie-based sign-in.
-
-Needs `OPENAI_API_KEY` (or `PYDANTIC_AI_MODEL=anthropic:...` + `ANTHROPIC_API_KEY`). No database
-service: history persists to an embedded database file created on first run. A repo-root `.env` is picked up
-automatically if present.
-
-`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are **optional**. With them you get Google SSO and the
-Google Calendar connection. Without them the server still starts: it prints a warning, skips
-declaring the calendar connection (declaring it would fail boot-time validation), and prints an
-**invitation link** — `http://127.0.0.1:8100/?invite=<token>`, a signed bearer token the chat UI
-sends on every request, so anyone with the link can use the app without signing in. The link is
-valid for 7 days; unless `EMBED_SIGNING_SECRET` is set, the signing secret is generated per run,
-so a restart invalidates previously printed links.
+Builds the chat frontend and starts the launcher. Open the printed chat URL (normally
+http://127.0.0.1:8000) and choose **Developer**. On a fresh launcher, enter your email and select the
+`admin` role to create the first owner. Subsequent Developer users can sign in
+with their own addresses and no console role. Calendar is available only
+when both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are configured. A model API key
+is needed to generate a reply.
 
 ### Under the launcher
 
@@ -98,18 +88,7 @@ uv run examples/trip_concierge/agent.py "10 days in Japan in October, two of us,
 ## `server.py`
 
 Imports the application from `agent.py`, adds its channels — the web channel (welcome, starter
-chips, themes and the built chat UI) and the Slack channel with its account link — prints the
-invitation link when Google is not configured, and serves it
-(run `uv sync` first — no database service needed; the server creates its embedded database file on first run):
-
-```bash
-cd channels/web && npm run build --workspace=apps/chat   # once, or after UI changes
-uv run examples/trip_concierge/server.py             # API + chat UI on http://127.0.0.1:8100
-```
-
-For UI development with hot reload, `cd channels/web && npm run dev:chat` still works — the Vite dev
-server proxies `/agui`, `/api`, and `/blobs` to the backend — but Google sign-in redirects land on
-the backend origin, so use the consolidated server when exercising auth.
+chips, themes and the built chat UI) and the Slack channel with its account link — and serves them behind the launcher.
 
 Slack is on when `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN` and `SLACK_TEAM_ID` are set, with
 `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` for the account link; a partial set fails the boot. Without

@@ -337,7 +337,7 @@ def test_the_config_advertises_password_without_an_oauth2_provider(password_clie
     assert authentication["enabled"] is True
     assert authentication["authority"] == "launcher"
     assert authentication["providers"] == []
-    assert authentication["oauth2_providers"] == []
+    assert "auth_types" not in authentication
 
 
 # --- which provider a login names (retired record 0053; current contract: ADR 0195)

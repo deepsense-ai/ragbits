@@ -11,10 +11,10 @@ import { RUNS_REFRESH_MS, WorkflowsPage } from './WorkflowsPage'
 import { describeRefusal } from './api'
 import type { WorkflowDescriptor } from './types'
 
-/** The legacy shape an application's own router serves: no contract, title or capabilities. */
-const legacy: WorkflowDescriptor = {
+/** An agent may omit capabilities during a rolling upgrade. */
+const inline: WorkflowDescriptor = {
   id: 'demo',
-  name: 'Demo',
+  title: 'Demo',
   description: 'A test workflow',
   enabled: true,
   production: false,
@@ -42,7 +42,6 @@ const background: WorkflowDescriptor = {
   contract: 'ragbits.workflows/v1',
   id: 'reindex',
   title: 'Search reindex',
-  name: 'Search reindex',
   description: 'Rebuild one collection',
   enabled: true,
   production: true,
@@ -70,7 +69,7 @@ let sent: { url: string; method: string; body: any }[],
 beforeEach(() => {
   sent = []
   refuseSave = false
-  listed = [legacy]
+  listed = [inline]
   storedConfig = { text: 'old', fixed: 'original' }
   runReply = null
   statusReplies = []
@@ -179,11 +178,11 @@ it('keeps the configuration draft after a failed save and excludes fixed propert
 
 it('saves unrelated workflow edits while preserving inherited nullable configuration', async () => {
   listed = [{
-    ...legacy,
+    ...inline,
     config_schema: {
-      ...legacy.config_schema,
+      ...inline.config_schema,
       properties: {
-        ...legacy.config_schema.properties,
+        ...inline.config_schema.properties,
         command_channels: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }], default: null },
         channel: { anyOf: [{ type: 'string' }, { type: 'null' }], default: null },
       },
@@ -225,7 +224,7 @@ it('runs once and shows the result in the dialog', async () => {
   ).not.toBeInTheDocument()
 })
 
-it('never polls after a legacy run: its result is final', async () => {
+it('never polls when the agent omits execution capabilities: its result is final', async () => {
   mount('admin:workflows:read', 'admin:workflows:run')
   fireEvent.click(await screen.findByRole('button', { name: 'Run Demo' }))
   fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
@@ -336,20 +335,13 @@ it('offers no cancellation when the adapter cannot cancel', async () => {
   ).not.toBeInTheDocument()
 })
 
-it("shows the project's refusal and disables Run for a disabled workflow", async () => {
-  listed = [{ ...legacy, enabled: false }, { ...background, enabled: false }]
-  runReply = { status: 409, data: { detail: 'Workflow is disabled' } }
+it("disables Run for a disabled workflow even when capabilities are absent", async () => {
+  listed = [{ ...inline, enabled: false }, { ...background, enabled: false }]
   runner()
   expect(
     await screen.findByRole('button', { name: 'Run Search reindex' }),
   ).toBeDisabled()
-  // The legacy router ran a switched-off workflow manually; its button keeps that behaviour.
-  expect(screen.getByRole('button', { name: 'Run Demo' })).toBeEnabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Run Demo' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Workflow is disabled',
-  )
+  expect(screen.getByRole('button', { name: 'Run Demo' })).toBeDisabled()
 })
 
 it('reports a project without the workflow feature as unavailable', async () => {

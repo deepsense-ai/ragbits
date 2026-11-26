@@ -122,11 +122,12 @@ def test_unknown_ids_and_malformed_run_ids_are_refused_before_any_adapter(client
 # --- catalogue and configuration ----------------------------------------------------------------
 
 
-def test_descriptors_carry_schemas_capabilities_and_the_legacy_fields(client):
+def test_descriptors_carry_schemas_capabilities_and_title(client):
     listed = {w["id"]: w for w in client.get(BASE, headers=as_(client, "read")).json()}
     digest, reindex = listed["release-digest"], listed["reindex"]
     assert digest["contract"] == "ragbits.workflows/v1"
-    assert digest["name"] == digest["title"] == "Release digest"
+    assert "name" not in digest
+    assert digest["title"] == "Release digest"
     assert digest["enabled"] is True and reindex["enabled"] is False
     assert digest["capabilities"] == {"manual_run": True, "execution": "inline", "cancel": False}
     assert reindex["capabilities"] == {"manual_run": True, "execution": "background", "cancel": True}

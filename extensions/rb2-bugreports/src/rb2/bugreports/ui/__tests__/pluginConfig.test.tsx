@@ -1,7 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ChatStore } from '@ragbits/agui'
-import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
+import type { ChatPluginUiContext } from '@ragbits/chat'
 import plugin, { parseConfig } from '../src/index'
 
 afterEach(() => {
@@ -29,32 +28,10 @@ describe('parseConfig', () => {
 })
 
 describe('against a server without selection', () => {
-    it('keeps the all-or-nothing drawer and never sends message_ids', async () => {
-        const header = document.createElement('div')
-        document.body.appendChild(header)
-        const store = new ChatStore({ url: 'http://api.test/agui' })
-        vi.spyOn(store, 'getState').mockReturnValue({ conversation: { threadId: 'c9', runId: 'r1' } } as ReturnType<ChatStore['getState']>)
-        const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 1 }), { status: 201 }))
-        vi.stubGlobal('fetch', fetchMock)
-        const ctx = {
-            apiUrl: 'http://api.test',
-            variant: 'embedded',
-            store,
-            featureConfig: { enabled: true, kinds: ['bug', 'feedback'] },
-            readOnly: false,
-            sharedWithMe: false,
-            slots: { headerActions: header, headerCenter: null, sidebar: null, menu: null, composerAbove: null },
-            shell: new ShellSurfaces(),
-            openConversation: vi.fn(),
-        } as unknown as ChatPluginUiContext
+    it('hides reporting when the agent omits selection support', () => {
         const Ui = plugin.Ui!
+        const ctx = { featureConfig: { enabled: true } } as ChatPluginUiContext
         render(<Ui ctx={ctx} />)
-        fireEvent.click(screen.getByRole('button', { name: 'Report' }))
-        expect(screen.getByRole('dialog', { name: 'Report a bug or share feedback' }).parentElement).toHaveAttribute('data-surface', 'drawer')
-        fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'broken' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Send report' }))
-        await waitFor(() => expect(fetchMock).toHaveBeenCalled())
-        const calls = fetchMock.mock.calls as unknown as [string, RequestInit][]
-        expect(JSON.parse(String(calls[0][1].body))).not.toHaveProperty('message_ids')
+        expect(screen.queryByRole('button')).toBeNull()
     })
 })

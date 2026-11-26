@@ -326,11 +326,7 @@ app.configure(
     ]
 )
 
-# Every Google-backed piece (SSO sign-in, the calendar connection) needs GOOGLE_CLIENT_ID/
-# GOOGLE_CLIENT_SECRET. Declaring the connection without them would fail the framework's boot-time
-# connection validation, so the example checks once up front and degrades instead of dying: no
-# credentials means no calendar capability and no cookie sign-in — `server.py` warns and hands out
-# an invitation link so the app stays usable.
+# Calendar requires both Google credentials. Developer sign-in is independent.
 GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
 
 if GOOGLE_CONFIGURED:

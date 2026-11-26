@@ -1022,11 +1022,11 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             axum::routing::put(admin::set_admin_overrides).layer(need(perm::CONSOLE_USERS_MANAGE)),
         )
         .route(
-            "/api/analytics/layouts/{project}",
+            "/api/analytics/layouts",
             get(admin::analytics_layouts).layer(need(perm::ANALYTICS_READ)),
         )
         .route(
-            "/api/analytics/layouts/{project}/{scope}",
+            "/api/analytics/layouts/{scope}",
             axum::routing::put(admin::save_analytics_layout)
                 .delete(admin::delete_analytics_layout)
                 .layer(need(perm::ANALYTICS_LAYOUTS_WRITE)),

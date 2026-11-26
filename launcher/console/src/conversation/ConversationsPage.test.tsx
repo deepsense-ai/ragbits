@@ -8,7 +8,6 @@ import {
     type ConversationRow,
     contentLabel,
     conversationsEndpoint,
-    initialProject,
     orderedPage,
     pageSummary,
 } from './listState'
@@ -108,22 +107,6 @@ describe('ordering the page', () => {
             'older',
             'newer',
         ])
-    })
-})
-
-describe('which project the index opens on', () => {
-    const projects = [
-        { name: 'billing', registered: true },
-        { name: 'support', registered: false },
-    ]
-
-    it('returns to the one last looked at', () => {
-        expect(initialProject(projects, 'support')).toBe('support')
-    })
-
-    /** A remembered project the record no longer holds must not leave the page on a dead choice. */
-    it('falls back to the first when the remembered one is gone', () => {
-        expect(initialProject(projects, 'deleted-since')).toBe('billing')
     })
 })
 

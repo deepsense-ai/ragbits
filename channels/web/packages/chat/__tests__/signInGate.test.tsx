@@ -31,6 +31,8 @@ const json = (body: unknown, status = 200) =>
         json: async () => body,
     }) as Response
 
+const GOOGLE = { name: 'google', displayName: 'Google', kind: 'redirect' as const }
+
 /** Two credentials providers, as a server that serves both describes them. */
 const TWO_CREDENTIALS = [
     {
@@ -72,7 +74,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x">
+            <SignInGate apiUrl="http://x" authProviders={[GOOGLE]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -87,24 +89,11 @@ describe('SignInGate', () => {
         )
     })
 
-    it('offers only Google when the server names no auth types', async () => {
-        // A server that predates `auth_types` but reports sign-in on: Google is the only thing it
-        // could have meant, so the gate must not render an empty screen.
-        vi.stubGlobal(
-            'fetch',
-            vi.fn(async () => ({ ok: false, status: 401 }) as Response)
-        )
-
-        render(
-            <SignInGate apiUrl="http://x">
-                <div>the chat</div>
-            </SignInGate>
-        )
-
-        expect(
-            await screen.findByRole('button', { name: /sign in with google/i })
-        ).toBeInTheDocument()
-        expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument()
+    it('explains when the server advertises no providers', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => json({}, 401)))
+        render(<SignInGate apiUrl="http://x">chat</SignInGate>)
+        expect(await screen.findByText(/no sign-in methods are available/i)).toBeInTheDocument()
+        expect(screen.queryByRole('button')).toBeNull()
     })
 
     it('offers only the password form on a server with no Google client', async () => {
@@ -114,7 +103,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -132,7 +121,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['oauth2', 'password']}>
+            <SignInGate apiUrl="http://x" authProviders={[GOOGLE, TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -213,33 +202,6 @@ describe('SignInGate', () => {
         )
     })
 
-    it('prefers the provider list over the legacy auth types', async () => {
-        // A server sending both must not render the Google button `auth_types` implies alongside
-        // the providers it actually named.
-        vi.stubGlobal(
-            'fetch',
-            vi.fn(async () => ({ ok: false, status: 401 }) as Response)
-        )
-
-        render(
-            <SignInGate
-                apiUrl="http://x"
-                authTypes={['oauth2']}
-                authProviders={[
-                    { name: 'entra', displayName: 'Microsoft', kind: 'redirect' },
-                ]}
-            >
-                <div>the chat</div>
-            </SignInGate>
-        )
-
-        expect(
-            await screen.findByRole('button', { name: /sign in with microsoft/i })
-        ).toBeInTheDocument()
-        expect(
-            screen.queryByRole('button', { name: /sign in with google/i })
-        ).not.toBeInTheDocument()
-    })
 
     it('signs in with a local password and re-checks the user rather than trusting the login body', async () => {
         let signedIn = false
@@ -258,7 +220,7 @@ describe('SignInGate', () => {
         vi.stubGlobal('fetch', fetchMock)
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -293,7 +255,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -328,7 +290,7 @@ describe('SignInGate', () => {
         vi.stubGlobal('fetch', fetchMock)
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -363,7 +325,7 @@ describe('SignInGate', () => {
         vi.stubGlobal('fetch', fetchMock)
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -398,7 +360,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -420,7 +382,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -546,33 +508,6 @@ describe('SignInGate', () => {
         })
     })
 
-    it('still names a provider on the legacy auth_types path', async () => {
-        // `auth_types` names flows, not providers, so it is the one path that could keep posting a
-        // nameless login — the surviving order-dependent shape if it went untested.
-        const fetchMock = vi.fn(async (url: string) => {
-            if (url.includes('/api/auth/user'))
-                return { ok: false, status: 401 } as Response
-            return json({ user_id: 'ada', must_change_password: false })
-        })
-        vi.stubGlobal('fetch', fetchMock)
-
-        render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
-                <div>the chat</div>
-            </SignInGate>
-        )
-
-        fireEvent.change(await screen.findByLabelText(/username/i), {
-            target: { value: 'ada' },
-        })
-        fireEvent.change(screen.getByLabelText(/password/i), {
-            target: { value: 'correct-horse-battery-staple' },
-        })
-        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
-
-        await waitFor(() => expect(loginBody(fetchMock)).not.toBeNull())
-        expect(loginBody(fetchMock)).toMatchObject({ provider: 'password' })
-    })
 
     it.each([400, 404])(
         'calls a %d a misconfiguration rather than a wrong password',
@@ -626,7 +561,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )
@@ -654,7 +589,7 @@ describe('SignInGate', () => {
         )
 
         render(
-            <SignInGate apiUrl="http://x" authTypes={['password']}>
+            <SignInGate apiUrl="http://x" authProviders={[TWO_CREDENTIALS[0]]}>
                 <div>the chat</div>
             </SignInGate>
         )

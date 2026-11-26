@@ -944,7 +944,8 @@ export function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps) {
                         type="button"
                         disabled={!onRespond}
                         onClick={() => onRespond?.(item.confirmationId, true)}
-                        className="agui-button agui-button-primary"
+                        className="agui-button"
+                        data-variant="solid"
                     >
                         Run {item.toolName}
                     </button>
@@ -952,7 +953,8 @@ export function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps) {
                         type="button"
                         disabled={!onRespond}
                         onClick={() => onRespond?.(item.confirmationId, false)}
-                        className="agui-button agui-button-secondary"
+                        className="agui-button"
+                        data-variant="bordered"
                     >
                         Don't run
                     </button>
@@ -1071,7 +1073,8 @@ function QuestionnaireBlock({
                     <button
                         type="submit"
                         disabled={!onRespond || !canSend}
-                        className="agui-button agui-button-primary"
+                        className="agui-button"
+                        data-variant="solid"
                     >
                         Send answers
                     </button>

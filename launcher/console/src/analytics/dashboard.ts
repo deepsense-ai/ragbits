@@ -56,9 +56,7 @@ import {
     layoutForSource,
     parseLayoutSource,
     parseLayoutValue,
-    parseSavedLayout,
     partitionPanels,
-    resettable,
     withDormant,
     type HeldLayouts,
     type LayoutBadge,
@@ -204,7 +202,6 @@ function renderAgentOptions(agents: readonly string[]): void {
 
 const BADGE_LABELS: Record<LayoutBadge, string> = {
     personal: 'your layout',
-    browser: 'this browser',
     main: 'project layout',
     shipped: 'shipped layout',
     unavailable: 'layouts unavailable',
@@ -214,7 +211,6 @@ const BADGE_LABELS: Record<LayoutBadge, string> = {
 /** The layout picker's option text — lowercase like the neighbouring controls. */
 const SOURCE_LABELS: Record<LayoutSource, string> = {
     personal: 'mine',
-    browser: 'this browser',
     main: 'project',
     shipped: 'shipped',
 }
@@ -252,45 +248,32 @@ function disableLayoutActions(): void {
  *
  * The two reset controls then say what exists to *forget*, not whether the grid has been touched:
  * "reset" deletes a stored layout, so enabling it when nothing is stored offers an action that
- * cannot do anything, and discarding an unsaved rearrangement is what reload does. `resettable`
- * decides which of them have anything to act on.
+ * cannot do anything, and discarding an unsaved rearrangement is what reload does.
  */
 function syncLayoutControls(project: string | null): void {
     const ready = live.ready && project !== null
     for (const button of addPanelButtons()) button.disabled = !ready
     toolbar.savePersonal.disabled = !ready
     toolbar.saveMain.disabled = !ready
-    const browserCopy = project !== null ? savedLayout(project) : null
-    const forgettable = resettable(live.held, browserCopy !== null)
-    toolbar.resetPersonal.disabled = !ready || !forgettable.personal
-    toolbar.resetMain.disabled = !ready || !forgettable.main
+    toolbar.resetPersonal.disabled = !ready || !live.held.personal
+    toolbar.resetMain.disabled = !ready || !live.held.main
     // Discarding puts the baseline back, so it has nothing to do until the grid has moved off it.
     toolbar.discard.disabled = !ready || !live.dirty
     toolbar.layoutSource.disabled = !ready
     toolbar.scopeAgent.disabled = !ready
     toolbar.scopeSince.disabled = !ready
-    syncLayoutSourceOptions(browserCopy)
+    syncLayoutSourceOptions()
 }
 
 /**
  * Keep the layout picker describing what can actually be shown.
  *
  * An option whose layout is not stored is disabled and says so, rather than hidden: the operator
- * should be able to see that a project layout *could* exist. The legacy browser copy is the one
- * option that appears only when there is one — it is a migration leftover, not a scope anyone
- * chooses to save into.
+ * should be able to see that a project layout *could* exist.
  */
-function syncLayoutSourceOptions(browserCopy: ParsedSavedLayout | null): void {
+function syncLayoutSourceOptions(): void {
     const select = toolbar.layoutSource
-    const available = availableLayoutSources(live.layouts, browserCopy)
-    let browserOption = select.querySelector<HTMLOptionElement>('option[value="browser"]')
-    if (available.browser && browserOption === null) {
-        browserOption = document.createElement('option')
-        browserOption.value = 'browser'
-        select.querySelector('option[value="personal"]')?.after(browserOption)
-    } else if (!available.browser && browserOption !== null) {
-        browserOption.remove()
-    }
+    const available = availableLayoutSources(live.layouts)
     for (const option of Array.from(select.options)) {
         const source = parseLayoutSource(option.value)
         if (source === null) continue
@@ -330,24 +313,6 @@ function closeMenus(): void {
     for (const menu of toolbar.menus) menu.removeAttribute('open')
 }
 
-/**
- * Saved layouts.
- *
- * Everything a viewer's config holds — plugin, group-by, split-by, filters, sort, aggregates,
- * expressions — round-trips through `save()` / `restore()`, so remembering a layout is a matter of
- * storing what `save()` returns and handing it back next time.
- *
- * **This key is now the legacy path.** Layouts live on the launcher, per operator and per project,
- * with one shared fallback (ADR 0035) — the browser copy is what an operator saved before there
- * was anywhere else to put one, so resolution still honours it, and saving a personal layout
- * deletes it.
- *
- * **Keyed per project.** The annotation dimensions are whatever a project's developer declared, so a
- * layout saved against one project may name columns another does not have. Keying by project keeps them
- * from leaking into each other.
- */
-const layoutKey = (project: string) => `ragbits.analytics.layout.${project}`
-
 /** `localStorage` throws when storage is disabled or full; a preference is never worth an exception. */
 const storage = {
     get(key: string): string | null {
@@ -365,26 +330,6 @@ const storage = {
             return false
         }
     },
-    remove(key: string): void {
-        try {
-            localStorage.removeItem(key)
-        } catch {
-            /* nothing to forget */
-        }
-    },
-}
-
-/** A saved layout as `{panel title: viewer config}`, or `null` when there is none (or it is corrupt). */
-function savedLayout(project: string): ParsedSavedLayout | null {
-    const raw = storage.get(layoutKey(project))
-    if (raw === null) return null
-    const parsed = parseSavedLayout(raw)
-    if (parsed === null) {
-        // Written by an older build, hand-edited, or structurally incomplete. Drop it rather than
-        // letting it break every load before the viewer can fall back to its shipped config.
-        storage.remove(layoutKey(project))
-    }
-    return parsed
 }
 
 /**
@@ -393,13 +338,12 @@ function savedLayout(project: string): ParsedSavedLayout | null {
  * Kept by the launcher rather than the project (see `launcher/ragbits/src/analytics_layout.rs`): the
  * console is the launcher's surface, and the operator's identity is only known there.
  */
-const layoutsUrl = (project: string) => `/api/analytics/layouts/${encodeURIComponent(project)}`
+const layoutsUrl = '/api/analytics/layouts'
 
 async function fetchStoredLayouts(
-    project: string,
     signal?: AbortSignal
 ): Promise<{ layouts: StoredLayouts; held: HeldLayouts; provenance: LayoutProvenance }> {
-    const response = await fetch(layoutsUrl(project), { signal })
+    const response = await fetch(layoutsUrl, { signal })
     if (!response.ok) {
         throw new Error(`the launcher did not return saved layouts (HTTP ${response.status})`)
     }
@@ -430,11 +374,10 @@ async function fetchStoredLayouts(
 }
 
 async function writeStoredLayout(
-    project: string,
     scope: 'personal' | 'main',
     layout: SavedDashboardLayout
 ): Promise<void> {
-    const response = await fetch(`${layoutsUrl(project)}/${scope}`, {
+    const response = await fetch(`${layoutsUrl}/${scope}`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(layout),
@@ -442,8 +385,8 @@ async function writeStoredLayout(
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
 }
 
-async function deleteStoredLayout(project: string, scope: 'personal' | 'main'): Promise<void> {
-    const response = await fetch(`${layoutsUrl(project)}/${scope}`, { method: 'DELETE' })
+async function deleteStoredLayout(scope: 'personal' | 'main'): Promise<void> {
+    const response = await fetch(`${layoutsUrl}/${scope}`, { method: 'DELETE' })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
 }
 
@@ -953,7 +896,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     // unreachable one both look like "shipped layout".
     let storeReadable = true
     try {
-        const stored = await fetchStoredLayouts(source.name, attempt.signal)
+        const stored = await fetchStoredLayouts(attempt.signal)
         live.layouts = stored.layouts
         live.held = stored.held
         live.provenance = stored.provenance
@@ -966,11 +909,10 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     }
     if (!loads.isCurrent(attempt)) return
     live.storeReadable = storeReadable
-    const browserCopy = savedLayout(source.name)
     // The picker's last choice wins when that layout still exists; otherwise the ordinary
     // precedence (`resolveLayout`) decides, exactly as if nothing had been chosen.
-    live.source = effectiveLayoutSource(parseLayoutSource(storage.get(sourceKey(source.name))), live.layouts, browserCopy)
-    live.baseline = layoutForSource(live.source, live.layouts, browserCopy)
+    live.source = effectiveLayoutSource(parseLayoutSource(storage.get(sourceKey(source.name))), live.layouts)
+    live.baseline = layoutForSource(live.source, live.layouts)
     live.project = source.name
     live.defaults = combined.defaults
 
@@ -1273,7 +1215,7 @@ async function main(): Promise<void> {
             const revision = live.revision
             const layout = await currentLayout()
             try {
-                await writeStoredLayout(project, scope, layout)
+                await writeStoredLayout(scope, layout)
             } catch (cause: unknown) {
                 setStatus(
                     `could not save the layout — ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -1287,10 +1229,6 @@ async function main(): Promise<void> {
             live.layouts = { ...live.layouts, [scope]: layout }
             live.held = { ...live.held, [scope]: true }
             if (scope === 'personal') {
-                // The browser copy has been superseded by a real personal layout, so it stops being
-                // a candidate: leaving it would make "reset personal" fall back to a stale
-                // arrangement instead of revealing the project layout.
-                storage.remove(layoutKey(project))
                 // Saving is what makes a layout yours, whichever one you were looking at: the view
                 // just kept is now your own copy, so the picker follows it there.
                 const forked = live.source !== 'personal'
@@ -1347,9 +1285,8 @@ async function main(): Promise<void> {
                 toolbar.layoutSource.value = live.source
                 return
             }
-            const browserCopy = savedLayout(project)
             live.source = next
-            live.baseline = layoutForSource(next, live.layouts, browserCopy)
+            live.baseline = layoutForSource(next, live.layouts)
             storage.set(sourceKey(project), next)
             if (await applyLayout(live.baseline)) {
                 setLayoutStatus(badgeText(layoutBadge(next, live.layouts, live.held, live.storeReadable)))
@@ -1370,13 +1307,9 @@ async function main(): Promise<void> {
             ) return
             if (live.project !== project || !live.ready) return
             live.dirty = false
-            // Only ask the launcher to forget what it is actually holding. When the browser copy is
-            // all that is left — including when the store could not be read at all, so `held` is
-            // false for both scopes — "reset mine" is a purely local operation, and a request that
-            // had nothing to delete should not be what blocks it.
             if (live.held[scope]) {
                 try {
-                    await deleteStoredLayout(project, scope)
+                    await deleteStoredLayout(scope)
                 } catch (cause: unknown) {
                     setStatus(
                         `could not reset the layout — ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -1388,8 +1321,6 @@ async function main(): Promise<void> {
             }
             live.layouts = { ...live.layouts, [scope]: null }
             live.held = { ...live.held, [scope]: false }
-            // Resetting yours also drops this browser's copy — see `syncLayoutControls`.
-            if (scope === 'personal') storage.remove(layoutKey(project))
             reload()
         })()
     }

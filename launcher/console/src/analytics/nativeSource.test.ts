@@ -37,7 +37,7 @@ describe('the native conversation source', () => {
         expect(panel?.config).toMatchObject({ group_by: ['purpose'], columns: ['cost_usd'] })
     })
 
-    it('serves no spend table for a host that predates it', () => {
+    it('omits spend when the running host does not report that table', () => {
         const { spend: _spend, ...older } = payload
         expect(nativeTables(older as FactsPayload).map((table) => table.key)).not.toContain('spend')
     })

@@ -16,7 +16,7 @@ it('opens an initial route after authentication, preserves grants, and reports n
     let authenticate!: (response: Response) => void
     const auth = new Promise<Response>((resolve) => { authenticate = resolve })
     const fetcher = vi.fn(async (url: string) => {
-        if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, auth_types: ['password'] } })
+        if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, providers: [{ name: 'password', display_name: 'password', kind: 'credentials' }] } })
         if (url.endsWith('/api/auth/user')) return (await auth).clone()
         return json(replay('shared'))
     })

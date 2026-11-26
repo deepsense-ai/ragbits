@@ -4,7 +4,7 @@
  * take that copy back. Taking it back deletes the copy, so reviewers lose access; the report stays filed.
  */
 import { useEffect, useRef, useState } from 'react'
-import { safeExternalRef } from './BugReportModal'
+import { safeExternalRef } from './reportPresentation'
 
 export interface ReportReceiptProps {
     externalRef: string | null | undefined

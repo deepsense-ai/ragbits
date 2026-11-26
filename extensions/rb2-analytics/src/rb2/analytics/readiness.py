@@ -3,7 +3,7 @@
 An application configures **which default panels a fresh dashboard opens with** —
 ``analytics(insights=InsightsLayout(panels=[...]))`` — and the console reads that preset from
 discovery, where it orders the shipped panels before any operator saved a layout. The precedence
-does not change: an operator's own layout, then this browser's legacy copy, then the project's
+does not change: an operator's own layout, then the project's
 shared layout, then this shipped one. A preset is application configuration (ADR 0287 §1): the
 console shows it and never stores a copy.
 

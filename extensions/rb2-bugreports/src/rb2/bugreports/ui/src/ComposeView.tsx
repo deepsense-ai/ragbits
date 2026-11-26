@@ -8,7 +8,7 @@
 import { useEffect, useRef } from 'react'
 import { Icon, type AguiRenderers } from '@ragbits/agui-react'
 import type { ReportDraft } from './draft'
-import { label } from './BugReportModal'
+import { label } from './reportPresentation'
 import { describeExcerpt, useExcerptPreview, type ExcerptPreviewSource } from './excerpt'
 import { ExcerptPreview } from './ExcerptPreview'
 import { describePreviewFailure } from './failure'

@@ -17,12 +17,6 @@ const AGUI_URL: string =
 const API_URL: string =
     import.meta.env.VITE_API_URL ?? AGUI_URL.replace(/\/agui\/?$/, '')
 
-// A server running without Google SSO prints an invitation link (`/?invite=<token>`). The token is
-// a signed embed token; passed to the widget it rides every request as `Authorization: Bearer`,
-// replacing the cookie session — and its presence also bypasses the sign-in gate.
-const inviteToken =
-    new URLSearchParams(window.location.search).get('invite') ?? undefined
-
 /** The standalone app is just the widget in its full-page variant; the same
  *  component embeds in other apps — see embed.html for the demo. */
 export function App() {
@@ -31,7 +25,6 @@ export function App() {
             url={AGUI_URL}
             apiUrl={API_URL}
             variant="full"
-            token={inviteToken}
         />
     )
 }

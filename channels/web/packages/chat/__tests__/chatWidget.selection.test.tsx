@@ -151,7 +151,7 @@ describe('ctx.setSelection', () => {
 
     it('ends when the user signs out', async () => {
         stubFetch((url) => {
-            if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, auth_types: ['oauth2'] } })
+            if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, providers: [{ name: 'google', display_name: 'Google', kind: 'redirect' }] } })
             if (url.endsWith('/api/auth/user')) return json({ user_id: 'u1' })
             if (url.endsWith('/api/auth/logout')) return json({})
             return undefined

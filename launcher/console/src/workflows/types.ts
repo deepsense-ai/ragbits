@@ -2,9 +2,7 @@ import type { RJSFSchema } from '@rjsf/utils'
 
 /**
  * The project-side contract behind the Workflows page, relayed by the launcher from
- * `/api/console/workflows`. `rb2-workflows` serves `ragbits.workflows/v1`; an application's own
- * older router serves the legacy shape (no `contract`, `title` or `capabilities`, synchronous
- * runs). `normalizeWorkflow` reads both, so the page needs no per-application code.
+ * `/api/console/workflows`. `rb2-workflows` serves `ragbits.workflows/v1`.
  */
 export const WORKFLOWS_CONTRACT = 'ragbits.workflows/v1'
 
@@ -29,13 +27,11 @@ export interface WorkflowCapabilities {
   cancel: boolean
 }
 
-/** A workflow as the project describes it on the wire; every optional field is v1-only. */
+/** A workflow as the project describes it on the wire; optional fields may be absent during launcher/agent version skew. */
 export interface WorkflowDescriptor {
   contract?: string
   id: string
   title?: string
-  /** Legacy display name; v1 sends it equal to `title`. */
-  name?: string
   description?: string
   /** False while the workflow is still a test workflow. Absent: no badge. */
   production?: boolean
@@ -44,13 +40,13 @@ export interface WorkflowDescriptor {
   config_schema: RJSFSchema
   /** Params for a manual run; null when the workflow cannot be run manually. */
   run_params_schema: RJSFSchema | null
-  capabilities?: WorkflowCapabilities
+  capabilities?: Partial<WorkflowCapabilities>
   stats?: WorkflowStats
 }
 
 /** The descriptor after `normalizeWorkflow`: what the page renders. */
 export interface Workflow {
-  /** The contract version, or null for the legacy router. */
+  /** The contract version, when reported by the agent. */
   contract: string | null
   id: string
   title: string
@@ -72,11 +68,11 @@ const EMPTY_STATS: WorkflowStats = {
 }
 
 export function normalizeWorkflow(wire: WorkflowDescriptor): Workflow {
-  const manual = wire.run_params_schema !== null
+  const manual = wire.run_params_schema != null
   return {
     contract: wire.contract ?? null,
     id: wire.id,
-    title: wire.title ?? wire.name ?? wire.id,
+    title: wire.title ?? wire.id,
     description: wire.description ?? '',
     production: typeof wire.production === 'boolean' ? wire.production : null,
     triggers: Array.isArray(wire.triggers) ? wire.triggers : [],
@@ -111,7 +107,6 @@ export interface TimeseriesResponse {
 
 export interface WorkflowRun {
   id: string
-  /** v1 names the workflow; the legacy contract sent `bot_id`. */
   workflow_id?: string
   trigger_source?: string
   status: string
@@ -119,9 +114,9 @@ export interface WorkflowRun {
   error: string | null
   started_at: string
   finished_at?: string | null
-  /** v1 only: whether the status can still change. */
+  /** Whether the status can still change. */
   terminal?: boolean
-  /** v1 only: whether Cancel applies to this run now. */
+  /** Whether Cancel applies to this run now. */
   cancellable?: boolean
 }
 
@@ -138,15 +133,7 @@ export interface RunResult {
 
 export const TERMINAL_STATUSES = ['success', 'failed', 'cancelled', 'skipped', 'approved', 'rejected_by_user']
 
-/**
- * Whether Run is refused while the workflow is switched off. `rb2-workflows` answers 409 then;
- * the legacy router ran a disabled workflow manually, so its Run button stays available.
- */
-export function runBlockedWhileDisabled(workflow: Workflow): boolean {
-  return workflow.contract !== null && !workflow.enabled
-}
-
-/** Whether the page should keep polling a run it started. Legacy results are always final. */
+/** Whether the page should keep polling a run it started. Inline results are final. */
 export function isPending(workflow: Workflow, run: RunResult): boolean {
   if (workflow.capabilities.execution !== 'background') return false
   return run.terminal === undefined

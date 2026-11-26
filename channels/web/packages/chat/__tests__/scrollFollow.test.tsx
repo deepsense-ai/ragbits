@@ -12,7 +12,7 @@ const json = (body: unknown, status = 200) =>
 
 it('notices the reader scrolling up once the sign-in gate lets them in', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-        if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, auth_types: ['oauth2'] } })
+        if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, providers: [{ name: 'google', display_name: 'Google', kind: 'redirect' }] } })
         if (url.includes('/api/auth/user')) return json({ user_id: 'u1', email: 'a@b.c' })
         if (url.includes('/api/conversations')) return json([])
         return json({})

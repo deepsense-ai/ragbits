@@ -27,7 +27,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 #: The provider name a local account carries — on its ``auth/users`` row, on the :class:`Session`
-#: it signs in with, and in the ``auth_types`` the sign-in description advertises. One constant, so
+#: it signs in with, and in the providers the sign-in description advertises. One constant, so
 #: the stored row and the wire contract cannot drift apart.
 PASSWORD_PROVIDER = "password"
 

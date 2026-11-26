@@ -234,7 +234,7 @@ const renderDocumentSource: DocumentSourceRenderer = async (source, context) =&g
 <h2>Writing your own client</h2>
 <p>A client that is not the widget talks to the same server. It posts turns to <code>/agui</code> and learns how to present itself from one public, unauthenticated endpoint. That is also how one built chat serves every project: the server, not the build, decides the title, the themes and which features exist.</p>
 <pre data-lang="json" data-file="GET /api/config"><code>{
-  "authentication": { "enabled": true, "authority": "launcher", "providers": [], "auth_types": [], "oauth2_providers": [] },
+  "authentication": { "enabled": true, "authority": "launcher", "providers": [] },
   "features": { "&lt;extension id&gt;": {} },
   "connections": { "available": [] },
   "supports_upload": false,
@@ -265,7 +265,7 @@ const renderDocumentSource: DocumentSourceRenderer = async (source, context) =&g
 <p>The response also carries five constant keys the widget does not read: <code>customization</code>, <code>user_settings</code>, <code>debug_mode</code>, <code>conversation_history</code> and <code>show_usage</code>.</p>
 <p><code>/api/config</code> exists only when the app adds the web channel. Every server also answers <code>GET /api/client-config</code> with the two keys that do not depend on a channel:</p>
 <pre data-lang="json" data-file="GET /api/client-config"><code>{
-  "authentication": { "enabled": true, "authority": "launcher", "providers": [], "auth_types": [], "oauth2_providers": [] },
+  "authentication": { "enabled": true, "authority": "launcher", "providers": [] },
   "features": { "&lt;extension id&gt;": {} }
 }</code></pre>
 <p>Both endpoints carry public settings only. Anything about one user, such as which connections they have linked, comes from an authenticated route.</p>

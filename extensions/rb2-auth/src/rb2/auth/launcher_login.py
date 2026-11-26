@@ -170,15 +170,12 @@ def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list
     provider that verifies who signed in (an OIDC issuer, or GitHub, ADR 0276), and another way this
     person could have signed in. A single provider leaves nothing.
     """
-    redirects = [provider for provider in providers if provider.get("kind") != "credentials"]
     credentials = [provider for provider in providers if provider.get("kind") == "credentials"]
     linkable = any(provider.get("kind") in {"oidc", "github"} for provider in providers) and len(providers) > 1
     return {
         "enabled": True,
         "authority": "launcher",
         **({"account_links_url": "/admin/sign-ins"} if linkable else {}),
-        "auth_types": [*(["oauth2"] if redirects else []), *(["password"] if credentials else [])],
-        "oauth2_providers": [provider["name"] for provider in redirects],
         # Every launcher provider is a button that starts at the launcher, whatever it is there.
         "providers": [
             {**provider, "kind": "credentials" if provider in credentials else "redirect"} for provider in providers

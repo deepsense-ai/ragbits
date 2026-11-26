@@ -351,12 +351,6 @@ def auth(
         # What `/api/config` reports to a browser, published rather than left for core to derive:
         # core has no business knowing what an AuthConfig is or that an OAuth2 provider carries a
         # `name` (see rb2.serve.identity.sign_in_description).
-        #
-        # `providers` is the shape to read; `auth_types` and `oauth2_providers` are derived from the
-        # same registry and kept for the clients that already parse them. Reporting one entry per
-        # *available* flow is what lets the SPA render a Google button, a password form, or both,
-        # without a second endpoint to ask — and it is why an unconfigured Google client does not
-        # suppress the whole description, only its own entry.
         offered = [
             provider
             for provider in launcher_sign_in_providers()

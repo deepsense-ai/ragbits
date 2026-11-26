@@ -288,7 +288,7 @@ it('gates plugin effects and clears the old conversation when a cookie identifie
         return <span data-testid="private-plugin">Private plugin</span>
     } }
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-        if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, auth_types: ['password'] } })
+        if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, providers: [{ name: 'password', display_name: 'password', kind: 'credentials' }] } })
         if (url.endsWith('/api/auth/user')) {
             if (first) { first = false; return initial.promise }
             return user ? json({ user_id: user }) : json({}, 401)

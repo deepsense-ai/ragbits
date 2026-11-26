@@ -174,7 +174,6 @@
 }
 
 /* Primary actions carry the accent instead of the ink block. */
-[data-agui-theme='deepsense'] .agui-button-primary,
 [data-agui-theme='deepsense'] .agui-button[data-variant='solid'],
 [data-agui-theme='deepsense'] .agui-note-submit {
     background: var(--agui-accent);

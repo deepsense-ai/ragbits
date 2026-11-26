@@ -10,17 +10,17 @@ import {
     LoadCoordinator,
     parseLayoutSource,
     parseLayoutValue,
-    parseSavedLayout,
     partitionPanels,
-    resettable,
     withDormant,
     resolveLayout,
     type ParsedSavedLayout,
 } from './dashboardState'
 
 describe('saved dashboard layouts', () => {
+    const readFixture = (json: string) => parseLayoutValue(JSON.parse(json))
+
     it('accepts panel configs', () => {
-        expect(parseSavedLayout('{"spend":{"plugin":"Y Bar"}}')).toEqual({
+        expect(readFixture('{"spend":{"plugin":"Y Bar"}}')).toEqual({
             version: 1,
             configs: { spend: { plugin: 'Y Bar' } },
         })
@@ -28,7 +28,7 @@ describe('saved dashboard layouts', () => {
 
     it('accepts a draggable dashboard layout', () => {
         expect(
-            parseSavedLayout(
+            readFixture(
                 '{"version":2,"panels":[{"id":"spend","title":"spend","table":"conversations","config":{"plugin":"Y Bar"},"x":0,"y":1,"w":6,"h":5}]}'
             )
         ).toEqual({
@@ -49,17 +49,17 @@ describe('saved dashboard layouts', () => {
     })
 
     it.each(['null', '[]', '{"spend":null}', '{"spend":[]}'])('rejects invalid shape %s', (raw) => {
-        expect(parseSavedLayout(raw)).toBeNull()
+        expect(readFixture(raw)).toBeNull()
     })
 
     it('accepts a panel on an application dataset, by its namespaced id', () => {
-        const layout = parseSavedLayout('{"version":2,"panels":[{"id":"shop.orders/revenue","title":"Revenue","table":"shop.orders","config":{}}]}')
+        const layout = readFixture('{"version":2,"panels":[{"id":"shop.orders/revenue","title":"Revenue","table":"shop.orders","config":{}}]}')
         expect(layout?.version === 2 && layout.panels[0].table).toBe('shop.orders')
     })
 
     it('accepts native and unknown table keys so unavailable panels can stay dormant', () => {
         for (const table of ['conversations', 'turns', 'annotations', 'subagents', 'business_turns', 'business_llm_calls', 'unknown']) {
-            expect(parseSavedLayout(`{"version":2,"panels":[{"id":"x","title":"x","table":"${table}","config":{}}]}`)).not.toBeNull()
+            expect(readFixture(`{"version":2,"panels":[{"id":"x","title":"x","table":"${table}","config":{}}]}`)).not.toBeNull()
         }
     })
 
@@ -70,7 +70,7 @@ describe('saved dashboard layouts', () => {
         '{"version":2,"panels":[{"id":"x","title":"x","table":"turns","config":{},"w":0}]}',
         '{"version":2,"panels":[{"id":"x","title":"x","table":"turns","config":{}},{"id":"x","title":"again","table":"turns","config":{}}]}',
     ])('rejects an invalid draggable layout %s', (raw) => {
-        expect(parseSavedLayout(raw)).toBeNull()
+        expect(readFixture(raw)).toBeNull()
     })
 })
 
@@ -122,26 +122,19 @@ describe('layout precedence', () => {
 
     it("prefers this operator's own layout over everything else", () => {
         expect(
-            resolveLayout({ personal: layout('mine'), main: layout('project') }, layout('browser'))
+            resolveLayout({ personal: layout('mine'), main: layout('project') })
         ).toEqual({ layout: layout('mine'), source: 'personal' })
     })
 
-    it("treats this browser's older copy as standing in for a personal layout", () => {
-        expect(resolveLayout({ personal: null, main: layout('project') }, layout('browser'))).toEqual({
-            layout: layout('browser'),
-            source: 'browser',
-        })
-    })
-
     it('falls back to the project layout for an operator who saved nothing', () => {
-        expect(resolveLayout({ personal: null, main: layout('project') }, null)).toEqual({
+        expect(resolveLayout({ personal: null, main: layout('project') })).toEqual({
             layout: layout('project'),
             source: 'main',
         })
     })
 
     it('resolves to no layout at all, leaving the shipped panels to the caller', () => {
-        expect(resolveLayout({ personal: null, main: null }, null)).toEqual({
+        expect(resolveLayout({ personal: null, main: null })).toEqual({
             layout: null,
             source: 'shipped',
         })
@@ -188,21 +181,6 @@ describe('what the layout badge reports', () => {
     })
 })
 
-describe('what the reset controls can forget', () => {
-    it('offers nothing when nothing is stored anywhere', () => {
-        expect(resettable({ personal: false, main: false }, false)).toEqual({ personal: false, main: false })
-    })
-
-    it("counts this browser's legacy copy as something reset mine has to clear", () => {
-        expect(resettable({ personal: false, main: false }, true)).toEqual({ personal: true, main: false })
-    })
-
-    it('stays available for a stored layout too corrupt to parse, which is the only way to be rid of it', () => {
-        // `held` says the launcher has an entry; whether it parsed is beside the point for deleting.
-        expect(resettable({ personal: true, main: true }, false)).toEqual({ personal: true, main: true })
-    })
-})
-
 describe('the layout picker', () => {
     const layout = (id: string): ParsedSavedLayout => ({
         version: 2,
@@ -210,43 +188,39 @@ describe('the layout picker', () => {
     })
     const mine = layout('mine')
     const project = layout('project')
-    const browser = layout('browser')
 
     it('reads a stored preference back as a source, and anything else as none', () => {
         expect(parseLayoutSource('main')).toBe('main')
-        expect(parseLayoutSource('browser')).toBe('browser')
+        expect(parseLayoutSource('browser')).toBeNull()
         expect(parseLayoutSource('default')).toBeNull()
         expect(parseLayoutSource(null)).toBeNull()
     })
 
     it('says which sources have something to show, with the shipped panels always there', () => {
-        expect(availableLayoutSources({ personal: null, main: project }, null)).toEqual({
+        expect(availableLayoutSources({ personal: null, main: project })).toEqual({
             personal: false,
-            browser: false,
             main: true,
             shipped: true,
         })
     })
 
     it('honours a preference whose layout exists', () => {
-        expect(effectiveLayoutSource('main', { personal: mine, main: project }, null)).toBe('main')
-        expect(effectiveLayoutSource('shipped', { personal: mine, main: project }, null)).toBe('shipped')
-        expect(effectiveLayoutSource('browser', { personal: mine, main: null }, browser)).toBe('browser')
+        expect(effectiveLayoutSource('main', { personal: mine, main: project })).toBe('main')
+        expect(effectiveLayoutSource('shipped', { personal: mine, main: project })).toBe('shipped')
     })
 
     it('falls back to the ordinary precedence when the preferred layout is gone', () => {
         // The project layout was deleted by someone else; the preference outlived it.
-        expect(effectiveLayoutSource('main', { personal: mine, main: null }, null)).toBe('personal')
-        expect(effectiveLayoutSource('personal', { personal: null, main: project }, null)).toBe('main')
-        expect(effectiveLayoutSource(null, { personal: null, main: null }, null)).toBe('shipped')
+        expect(effectiveLayoutSource('main', { personal: mine, main: null })).toBe('personal')
+        expect(effectiveLayoutSource('personal', { personal: null, main: project })).toBe('main')
+        expect(effectiveLayoutSource(null, { personal: null, main: null })).toBe('shipped')
     })
 
     it('names the layout a source stands for, and none for the shipped panels', () => {
         const layouts = { personal: mine, main: project }
-        expect(layoutForSource('personal', layouts, browser)).toBe(mine)
-        expect(layoutForSource('browser', layouts, browser)).toBe(browser)
-        expect(layoutForSource('main', layouts, browser)).toBe(project)
-        expect(layoutForSource('shipped', layouts, browser)).toBeNull()
+        expect(layoutForSource('personal', layouts)).toBe(mine)
+        expect(layoutForSource('main', layouts)).toBe(project)
+        expect(layoutForSource('shipped', layouts)).toBeNull()
     })
 })
 

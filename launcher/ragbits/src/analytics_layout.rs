@@ -34,7 +34,7 @@ const LAYOUTS: TableDefinition<&str, &str> = TableDefinition::new("console/analy
 /// authenticating edge or the literal `local-admin`, and neither is bracketed by underscores.
 pub const MAIN_OWNER: &str = "__main__";
 
-/// What one operator can be shown, before the browser's own legacy copy and the dashboard's coded
+/// What one operator can be shown, before the dashboard's coded
 /// default are considered.
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Layouts {

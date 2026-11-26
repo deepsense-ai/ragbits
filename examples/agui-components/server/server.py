@@ -423,7 +423,7 @@ _CONFIG_RESPONSE: dict[str, Any] = {
     "debug_mode": False,
     "conversation_history": False,
     "show_usage": True,
-    "authentication": {"enabled": False, "auth_types": [], "oauth2_providers": []},
+    "authentication": {"enabled": False, "providers": []},
 }
 
 

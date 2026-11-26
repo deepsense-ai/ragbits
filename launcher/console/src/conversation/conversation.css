@@ -88,12 +88,6 @@
     line-height: 1.55;
 }
 
-/* The project picker in the listing's head (shown only once the record names more than one
-   project). The shell already puts a `select` on the control scale; this only bounds its width. */
-.conversationField select {
-    min-width: 180px;
-}
-
 /* A conversation's owner, named where the directory knows one and the operator may be told
    (ADR 0145): the name reads, the address sits under it, and the id is in the cell's title. */
 .conversationOwner{display:grid;gap:1px;min-width:0}

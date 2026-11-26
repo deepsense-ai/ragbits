@@ -575,7 +575,7 @@ def no_auth_installed(app: Any) -> bool:
 
 
 #: What a client is told when nothing on this server can sign anyone in.
-_NO_SIGN_IN: dict[str, Any] = {"enabled": False, "auth_types": [], "oauth2_providers": []}
+_NO_SIGN_IN: dict[str, Any] = {"enabled": False, "providers": []}
 
 
 def sign_in_description(app: Any) -> dict[str, Any]:
@@ -603,11 +603,7 @@ def sign_in_description(app: Any) -> dict[str, Any]:
     if no_auth_installed(app):
         return dict(_NO_SIGN_IN)
     published = getattr(app.state, "authentication", None)
-    return (
-        dict(published)
-        if published
-        else {"enabled": True, "authority": "launcher", "providers": [], "auth_types": [], "oauth2_providers": []}
-    )
+    return dict(published) if published else {"enabled": True, "authority": "launcher", "providers": []}
 
 
 def user_directory(app: Any) -> UserDirectory | None:

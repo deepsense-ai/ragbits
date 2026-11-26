@@ -15,7 +15,7 @@ import { usePulses, type PulseState } from './console/pulse'
 import { I, type IconName } from './console/Icons'
 import type { Permissions } from './permissions'
 import { SignInGate } from './console/SignInGate'
-import { BASE, ROUTE_PATHS, type Route, canonicalPath, parsePath, routeAvailable, ROUTE_EXTENSIONS } from './routes'
+import { BASE, ROUTE_PATHS, type Route, parsePath, routeAvailable, ROUTE_EXTENSIONS } from './routes'
 import type { Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
@@ -44,7 +44,7 @@ const AppConfigPage = lazy(() => import('./appconfig/AppConfigPage').then(module
 const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({ default: module.PluginsPage })))
 
 
-const routeFromPath = (): Route => parsePath(location.pathname).route
+const routeFromPath = (): Route => parsePath(location.pathname)
 
 type Activity = { updated_at?: number; last_line?: string } | null
 type Agent = { name:string; provider:string; framework:string; path:string; state:string; port:number; socket?:string; autostart:boolean; owner:string|null; chat_url:string; chat_label:string; activity:Activity; ragbits_version:string|null }
@@ -179,12 +179,10 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     // for. Hidden elements have no size, so returning asks the panels to measure again.
     const [analyticsMounted,setAnalyticsMounted]=useState(route==='analytics')
     useEffect(()=>{if(route!=='analytics')return;setAnalyticsMounted(true);window.dispatchEvent(new Event('resize'))},[route])
-    // An old address keeps working and the bar shows the one it now lives at.
-    useEffect(()=>{const canonical=canonicalPath(location.pathname);if(canonical)history.replaceState(null,'',`${canonical}${location.search}`)},[])
     // Bumped when the address changes without the route doing so (a drill-in followed on Analytics,
     // the back button between two of them), so what the shell reads from the query is read again.
     const [,setAddressTick]=useState(0)
-    useEffect(()=>{const onPop=()=>{setRoute(parsePath(location.pathname).route);setConversation(conversationTarget(location.search));setAddressTick(n=>n+1)};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
+    useEffect(()=>{const onPop=()=>{setRoute(parsePath(location.pathname));setConversation(conversationTarget(location.search));setAddressTick(n=>n+1)};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
     // Analytics closing its own drill-in changes the address without a navigation; follow it.
     useEffect(()=>{const onAddress=()=>setAddressTick(n=>n+1);document.addEventListener(ANALYTICS_ADDRESS_EVENT,onAddress);return()=>document.removeEventListener(ANALYTICS_ADDRESS_EVENT,onAddress)},[])
     const navigate=(e:MouseEvent|undefined,to:Route)=>{e?.preventDefault();history.pushState(null,'',`${BASE}${ROUTE_PATHS[to]}`);setRoute(to);scrollTo(0,0)}
@@ -285,7 +283,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             ? <RolesPage mayEdit={seeRoles}>{seeScopes && <ScopesPanel project={project} held={held}/>}</RolesPage>
             : <main><p className="error">Role access is required to read roles.</p></main>
         if (route==='reports') return <ReportsPage openConversation={openConversation} mayReadConversation={mayReadConversation}/>
-        if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
+        if (route==='conversations') return <ConversationsPage openConversation={openConversation}/>
         if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
         if (route==='plugins') return <PluginsPage plugins={plugins} project={project} permissions={held} themes={{offered:consoleThemes,project:consoleTheme??null,choice:themeChoice,choose:chooseTheme}}/>
         // Before the first read answers there is no project yet, not "no project".

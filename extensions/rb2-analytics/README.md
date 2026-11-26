@@ -140,7 +140,7 @@ launcher (ADR 0035):
 `save as mine` keeps one layout per operator, `save for the project` publishes the starting point
 for every operator without one of their own, and `reset mine` / `reset the project's` delete them,
 falling back to the project's layout and then the shipped one. The writes go to the launcher's
-`/api/analytics/layouts/...` routes and need its `admin:analytics:layouts:write` permission. None
+`/api/analytics/layouts/{scope}` routes (`personal` or `main`) and need its `admin:analytics:layouts:write` permission. None
 of this adds a write path to the project or to this extension.
 
 Layout authorization does not replace the separate

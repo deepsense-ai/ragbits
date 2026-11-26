@@ -104,10 +104,6 @@ class SessionAuth:
             providers.append({"name": "password", "display_name": "Username and password", "kind": "credentials"})
         return {
             "enabled": self._backend is not None,
-            "auth_types": (["oauth2"] if self._oauth else []) + (["password"] if credentials else []),
-            "oauth2_providers": [
-                {"name": name, "display_name": backend.provider.display_name} for name, backend in self._oauth.items()
-            ],
             "providers": providers,
         }
 

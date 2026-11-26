@@ -128,10 +128,6 @@ export function AnalyticsPage({
                         <span>project</span>
                         <select id="project" className="analytics-select"></select>
                     </label>
-                    {/* Which layout to show — yours, the project's, the shipped panels, or the legacy copy
-                        this browser holds, which `dashboard.ts` adds only when one exists. A value, so a
-                        native `<select>` like the project picker. Options whose layout is not stored are
-                        disabled rather than hidden, so what *could* be there stays discoverable. */}
                     <label className="analytics-field">
                         <span>layout</span>
                         <select id="layout-source" className="analytics-select">

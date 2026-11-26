@@ -1530,8 +1530,8 @@ const FEATURE_CONFIG_PATH: &str = "/api/console/feature-config";
 /// The features come from [`FEATURE_CONFIG_PATH`], so an agent with no web channel still shows
 /// them. The web channel's `/api/config` is read beside it where the agent serves one: it carries
 /// `ui.plugins`, and `live` has always been that payload verbatim, so an agent with the web channel
-/// reports what it did before. An older ragbits serves no feature-config route; its `/api/config`
-/// features stand.
+/// reports what it did before. Launcher and agent versions can differ. If the agent omits the feature-config
+/// route, its `/api/config` features still describe the running application.
 async fn fetch_agent_live(
     state: &AppState,
     instance: &crate::routing::Instance,
@@ -1639,7 +1639,7 @@ mod agent_live_tests {
     }
 
     #[test]
-    fn an_older_ragbits_without_the_route_keeps_its_api_config() {
+    fn version_skew_preserves_api_config_when_an_agent_omits_the_feature_route() {
         let config = json!({"features": {"memory": {}}, "ui": {"plugins": []}});
         assert_eq!(agent_live(None, Some(config.clone())), Some(config));
         assert_eq!(agent_live(None, None), None);
@@ -2097,18 +2097,14 @@ pub async fn save_agent_annotations(
 pub async fn analytics_layouts(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
-    Path(project): Path<String>,
 ) -> Response {
-    if !known_project(&state, &project).await {
-        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
-    }
     let Some(owner) = personal_owner(&principal) else {
         return reserved_subject();
     };
     match state.analytics_layouts.get(owner).await {
         Ok(layouts) => Json(layouts).into_response(),
         Err(err) => {
-            tracing::warn!(project = %project, "reading analytics layouts failed: {err:#}");
+            tracing::warn!("reading analytics layouts failed: {err:#}");
             (StatusCode::SERVICE_UNAVAILABLE, "could not read saved layouts\n").into_response()
         }
     }
@@ -2117,15 +2113,12 @@ pub async fn analytics_layouts(
 pub async fn save_analytics_layout(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
-    Path((project, scope)): Path<(String, String)>,
+    Path(scope): Path<String>,
     Json(layout): Json<serde_json::Value>,
 ) -> Response {
     let Some(scope) = LayoutScope::parse(&scope) else {
         return (StatusCode::NOT_FOUND, "no such layout scope\n").into_response();
     };
-    if !known_project(&state, &project).await {
-        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
-    }
     if !layout.is_object() {
         return (StatusCode::UNPROCESSABLE_ENTITY, "a layout must be an object\n").into_response();
     }
@@ -2135,7 +2128,7 @@ pub async fn save_analytics_layout(
     match state.analytics_layouts.put(owner, layout, &principal.subject).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => {
-            tracing::warn!(project = %project, "saving an analytics layout failed: {err:#}");
+            tracing::warn!("saving an analytics layout failed: {err:#}");
             (StatusCode::SERVICE_UNAVAILABLE, "could not save the layout\n").into_response()
         }
     }
@@ -2144,14 +2137,11 @@ pub async fn save_analytics_layout(
 pub async fn delete_analytics_layout(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
-    Path((project, scope)): Path<(String, String)>,
+    Path(scope): Path<String>,
 ) -> Response {
     let Some(scope) = LayoutScope::parse(&scope) else {
         return (StatusCode::NOT_FOUND, "no such layout scope\n").into_response();
     };
-    if !known_project(&state, &project).await {
-        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
-    }
     let Some(owner) = scope.owner(&principal) else {
         return reserved_subject();
     };
@@ -2160,7 +2150,7 @@ pub async fn delete_analytics_layout(
         // the console disables these controls when there is nothing to forget anyway.
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => {
-            tracing::warn!(project = %project, "deleting an analytics layout failed: {err:#}");
+            tracing::warn!("deleting an analytics layout failed: {err:#}");
             (StatusCode::SERVICE_UNAVAILABLE, "could not delete the layout\n").into_response()
         }
     }

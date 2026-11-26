@@ -701,8 +701,6 @@
  *   data-tone      danger — a destructive hover
  *   aria-pressed   a toggle that is currently on
  *
- * `.agui-button-primary` / `-secondary` predate this and are kept as aliases of solid/bordered:
- * both themes and downstream code already target them by name.
  */
 
 .agui-button {
@@ -762,24 +760,20 @@
 
 /* Variants. Hover tints are mixed from `ink` rather than read from `--agui-bg`, so they stay
    visible on a theme whose page and surface are the same color (ragbits's light half is). */
-.agui-button-primary,
 .agui-button[data-variant='solid'] {
     background: var(--agui-ink);
     border-color: transparent;
     color: var(--agui-surface);
 }
-.agui-button-primary:not(:disabled):hover,
 .agui-button[data-variant='solid']:not(:disabled):hover {
     opacity: 0.85;
 }
 
-.agui-button-secondary,
 .agui-button[data-variant='bordered'] {
     background: transparent;
     border-color: var(--agui-line);
     color: var(--agui-ink-muted);
 }
-.agui-button-secondary:not(:disabled):hover,
 .agui-button[data-variant='bordered']:not(:disabled):hover {
     border-color: var(--agui-ink-faint);
     color: var(--agui-ink);

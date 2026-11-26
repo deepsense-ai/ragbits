@@ -4,7 +4,7 @@
     "An Analytics drill-in is /admin/analytics with a dataset (a provided dataset id or a native table) and zero or more filter parameters, each a URL-encoded JSON triple [column, op, value].",
     "op is a dataset filter op (eq, in, gte, lt). The page applies it server-side when the column accepts that op and as a pivot filter otherwise; a filter on an unknown column is shown as unsupported, never dropped silently.",
     "A conversation drill-through uses the existing /admin/conversation?agent=&tenant=&id= link and is offered only to an operator holding admin:conversations:read; withheld conversations stay withheld.",
-    "Legacy addresses (/admin/business-analytics, /admin/analytics without parameters) keep opening the saved layout unchanged."
+    "/admin/analytics without parameters opens the saved layout."
   ],
   "examples": [
     {"link": {"dataset": "feedback.conversation_ratings", "filters": [["rating", "gte", 3], ["agent", "eq", "support"]]},

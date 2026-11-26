@@ -4,41 +4,24 @@ Everything the agent does, and every framework feature it exercises, is in ``age
 only adds the channels — the web channel (welcome, starter chips, themes, the built chat UI — all
 served from ``GET /api/config``) and the Slack channel with its account link — and starts the
 server. Serving at all switches on the zero-code features: embedded-database-backed dual history +
-replay (ADR 0002), message feedback + bug reports (ADR 0016), Google SSO when
-``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL`` are set, OpenTelemetry/Langfuse when
+replay (ADR 0002), message feedback + bug reports (ADR 0016), launcher Developer sign-in, OpenTelemetry/Langfuse when
 ``rb2-otel`` is installed and ``OTEL_ENABLED`` is truthy (ADR 0012), reactive context-window
 compaction, and client-disconnect cancellation (ADR 0013).
 
-Run (workspace venv — no database service needed; storage is an embedded file created on first
-run. Build the chat UI once via ``cd channels/web && npm run build --workspace=apps/chat``):
-
-    uv run examples/trip_concierge/server.py
-
-then chat at http://127.0.0.1:8100. Needs ``OPENAI_API_KEY`` (or ``PYDANTIC_AI_MODEL=anthropic:...``
-+ ``ANTHROPIC_API_KEY``). Without ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET`` the server still
-starts: it warns, and prints an **invitation link** (``/?invite=<token>``, a signed bearer token
-the chat UI sends on every request) that anyone can open to use the app without signing in.
-``SLACK_SIGNING_SECRET``/``SLACK_BOT_TOKEN``/``SLACK_TEAM_ID`` plus ``SLACK_CLIENT_ID``/
-``SLACK_CLIENT_SECRET`` turn Slack on (docs/how-to/channels/answer_in_slack.md).
-
-Or just run ``mise r examples:trip-concierge`` to build the UI and start the server in one go.
+Run ``mise run examples:trip-concierge`` and sign in with Developer at the launcher.
 """
 
 from __future__ import annotations
 
 import os
-import secrets
-import sys
 from pathlib import Path
 
 import rb2.permissions
 
 # Runnable as a script: examples/trip_concierge/ is sys.path[0], so the sibling agent imports as-is.
-from agent import GOOGLE_CONFIGURED, app, conns
+from agent import app, conns
 from env_flags import env_flag  # examples/_shared, on the path agent.py set
-from rb2.auth.config import embed_signing_secret
-from rb2.auth.embed_tokens import mint_embed_token
-from rb2.config import base_url, configured
+from rb2.config import configured
 from rb2.connections import connections
 from rb2.slack import declare_connection as declare_slack_link
 from rb2.slack import slack
@@ -113,7 +96,7 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     # The account link — the "Slack" entry in the connections panel — tells the channel whom a
     # message is from and gives the concierge read-only `slack__*` tools as that person (ADR 0175,
     # ADR 0177). Restricted: one grant of `connections:slack` in the console decides who may link,
-    # be answered and be read as (ADR 0143), so the invitation link's shared guest reaches none of it.
+    # be answered and be read as (ADR 0143).
     slack_conns = conns if conns is not None else connections()
     if conns is None:
         app.configure([slack_conns])
@@ -125,32 +108,5 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     )
 
 
-def _print_invitation_link() -> None:
-    """Without Google there is no sign-in: mint and print a link anyone can open instead.
-
-    The link carries a signed embed token as ``/?invite=<token>``; the chat UI sends it as
-    ``Authorization: Bearer`` on every request, and everyone who opens it shares one guest identity.
-    Without ``EMBED_SIGNING_SECRET`` the secret is generated per run, so a restart voids the link.
-    """
-    print(
-        "WARNING: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are not set — starting without Google sign-in\n"
-        "         and the Google Calendar connection; open the invitation link below instead.",
-        file=sys.stderr,
-    )
-    if embed_signing_secret() is None:
-        os.environ["EMBED_SIGNING_SECRET"] = secrets.token_urlsafe(32)
-        print("NOTE: EMBED_SIGNING_SECRET is not set — this link expires when the server restarts.", file=sys.stderr)
-    token = mint_embed_token(
-        user_id="invited-guest",
-        tenant_key="trip-concierge",
-        secret=embed_signing_secret() or "",
-        ttl_seconds=7 * 24 * 3600,
-    )
-    print(f"\nInvitation link (valid 7 days):\n\n    {base_url()}/?invite={token}\n", file=sys.stderr)
-
-
 if __name__ == "__main__":
-    # Under the launcher the developer sign-in is the way in, so no invitation is needed.
-    if not GOOGLE_CONFIGURED and os.environ.get("RAGBITS_LAUNCHER") != "1":
-        _print_invitation_link()
     app.run()

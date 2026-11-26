@@ -44,19 +44,9 @@ export interface UiConfig {
      * `/api/config`, a sibling of `ui`, not nested under it). */
     accountLinksUrl?: string
     authEnabled: boolean
-    /** Which sign-in flows the server offers (`authentication.auth_types`): `'oauth2'` for the
-     * Google redirect, `'password'` for a local username/password form. A server may offer both,
-     * so the gate renders per entry rather than choosing one. Empty while config is unresolved,
-     * and empty when `authEnabled` is false.
-     *
-     * Superseded by {@link authProviders}, which names each provider rather than its flow — a
-     * server offering two redirect providers reports `['oauth2']` here and both of them there.
-     * Kept because a server may predate `authentication.providers`. */
-    authTypes: string[]
     /** Every sign-in provider the server serves (`authentication.providers`), in the order it
      * offers them. The gate renders one button per `'redirect'` provider and a form when any
-     * `'credentials'` provider is present. Empty against a server that predates the field — the
-     * gate falls back to {@link authTypes} there. */
+     * `'credentials'` provider is present. */
     authProviders: AuthProvider[]
     /** The raw `features` map (`/api/config`, a sibling of `ui`): key presence per extension id
      * says the feature is on; each extension's UI parses its own payload. */
@@ -116,7 +106,6 @@ export const EMPTY_UI_CONFIG: UiConfig = {
     uploadLimits: null,
     consoleUrl: null,
     authEnabled: false,
-    authTypes: [],
     authProviders: [],
     features: {},
     connections: [],
@@ -276,18 +265,14 @@ export async function fetchUiConfig(
             console_url?: unknown
         }
         supports_upload?: unknown
-        authentication?: { enabled?: unknown; auth_types?: unknown; providers?: unknown; account_links_url?: unknown }
+        authentication?: { enabled?: unknown; providers?: unknown; account_links_url?: unknown }
         features?: unknown
         connections?: { available?: unknown }
     }
     // `authentication`, `features`, and `connections` are siblings of `ui`, not nested under it —
     // read them independently so none depends on whether the server also configured any `ui`.
     const authEnabled = payload.authentication?.enabled === true
-    // Only when sign-in is on. A server that reports `enabled: false` has no flow to offer, so
-    // carrying its `auth_types` (or its `providers`) forward would let the gate render a form
-    // nothing answers.
     const accountLinksUrl = authEnabled && payload.authentication?.account_links_url === '/admin/sign-ins' ? '/admin/sign-ins' : undefined
-    const authTypes = authEnabled ? stringList(payload.authentication?.auth_types) : []
     const authProviders = authEnabled ? parseAuthProviders(payload.authentication?.providers) : []
     const features = parseFeatures(payload.features)
     const connections = connectionCatalog(payload.connections?.available)
@@ -300,7 +285,6 @@ export async function fetchUiConfig(
         return {
             ...EMPTY_UI_CONFIG,
             authEnabled,
-            authTypes,
             authProviders,
             accountLinksUrl,
             features,
@@ -333,7 +317,6 @@ export async function fetchUiConfig(
         uploadLimits,
         consoleUrl: typeof ui.console_url === 'string' && ui.console_url !== '' ? ui.console_url : null,
         authEnabled,
-        authTypes,
         authProviders,
         accountLinksUrl,
         features,

@@ -536,7 +536,7 @@ def test_the_config_describes_the_oidc_provider_beside_the_others(_clean_env, mo
         authentication = client.get("/api/config").json()["authentication"]
     assert authentication["authority"] == "launcher"
     assert authentication["providers"] == []
-    assert authentication["oauth2_providers"] == []
+    assert "auth_types" not in authentication
 
 
 # -- a server whose only provider is an OIDC issuer ------------------------------------------------
@@ -570,7 +570,7 @@ def test_an_oidc_only_server_reports_itself_correctly(_oidc_only, db_conn):
         authentication = client.get("/api/config").json()["authentication"]
     assert authentication["authority"] == "launcher"
     assert authentication["providers"] == []
-    assert authentication["oauth2_providers"] == []
+    assert "auth_types" not in authentication
 
 
 def test_an_oidc_only_server_serves_the_rest_of_the_auth_surface(_oidc_only, db_conn):

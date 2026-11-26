@@ -34,8 +34,7 @@ from .stores import WorkflowConfigStore, WorkflowRunHistory
 
 logger = logging.getLogger("rb2.workflows")
 
-#: The wire contract version the catalogue serves; the console treats a descriptor without it as
-#: the legacy synchronous contract.
+#: The wire contract version served by the catalogue.
 CONTRACT = "ragbits.workflows/v1"
 
 #: Range preset -> (bucket width in seconds, bucket count) for the success-rate trend.
@@ -159,8 +158,6 @@ class WorkflowCatalog:
                     "contract": CONTRACT,
                     "id": workflow.id,
                     "title": workflow.title,
-                    # The legacy console reads `name`; kept so an older console build still renders.
-                    "name": workflow.title,
                     "description": workflow.description,
                     "production": workflow.production,
                     "triggers": list(workflow.triggers),

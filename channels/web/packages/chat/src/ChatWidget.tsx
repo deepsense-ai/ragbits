@@ -564,8 +564,7 @@ function ChatWidgetSession({
     // The embedded-widget case authenticates via `token` (host-owned auth) and is never gated
     // here; the full variant is gated only once the server confirms it can sign someone in. Which
     // providers it offers is `uiConfig.authProviders`, read by the gate itself — a button per
-    // redirect provider, a username/password form, or both. `authTypes` rides along as the
-    // fallback for a server that predates the provider list.
+    // redirect provider, a username/password form, or both.
     const authGate = variant === 'full' && uiConfig.authEnabled && !token
     // With sign-in off there is one user, and nothing for the gate to report; with a host token the
     // widget never learns who it is, so it keeps nothing (ADR 0159) — nor does an embedded widget on
@@ -1776,7 +1775,6 @@ function Chat({
                     <SignInGate
                         key={authNonce}
                         apiUrl={apiUrl}
-                        authTypes={uiConfig.authTypes}
                         authProviders={uiConfig.authProviders}
                         onSessionChange={handleSessionChange}
                         onIdentity={onIdentity}

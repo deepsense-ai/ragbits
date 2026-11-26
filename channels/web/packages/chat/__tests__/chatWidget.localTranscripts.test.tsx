@@ -89,7 +89,7 @@ it.each(['full', 'embedded'] as const)('shows the kept turn of a conversation th
 
 it('keeps transcripts for the user the sign-in gate admits', async () => {
     const open = stubIndexedDb()
-    serve({ authentication: { enabled: true, auth_types: ['password'] } }, 'alice')
+    serve({ authentication: { enabled: true, providers: [{ name: 'password', display_name: 'password', kind: 'credentials' }] } }, 'alice')
     render(<ChatWidget url="/agui" localTranscripts />)
     await screen.findByLabelText('Message the agent')
     await waitFor(() => expect(open).toHaveBeenCalled())

@@ -137,20 +137,6 @@ export function orderedPage(
 }
 
 /**
- * Which project the index should open on: the one last looked at if the record still holds it,
- * else the first. Remembered across visits so a round trip into a conversation and back does not
- * cost the operator their place.
- */
-export function initialProject(
-  projects: readonly ProjectRow[],
-  remembered: string,
-): string {
-  if (remembered && projects.some((project) => project.name === remembered))
-    return remembered;
-  return projects[0]?.name ?? "";
-}
-
-/**
  * Who owns a conversation, as an operator would recognise them.
  *
  * An account id is opaque on purpose (ADR 0071) and unreadable by design: `acct_2113d6…` tells

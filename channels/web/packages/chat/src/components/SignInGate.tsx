@@ -26,52 +26,11 @@ interface UserResponse {
     must_change_password?: boolean
 }
 
-/** The legacy shape: `/api/config`'s `authentication.auth_types`, which names *flows* rather than
- *  providers. Still read as a fallback — see {@link providersFrom}. */
-const OAUTH2 = 'oauth2'
-const PASSWORD = 'password'
-
 /** One provider as the gate renders it, mirroring `authentication.providers`. */
 interface Provider {
     name: string
     displayName: string
     kind: 'redirect' | 'credentials'
-}
-
-/**
- * What to render, from whichever shape the server speaks.
- *
- * `authentication.providers` is the real answer and names each provider, so two redirect providers
- * become two buttons. A server that predates it reports only `auth_types`, which names flows — at
- * most one redirect flow, and `'oauth2'` could only ever have meant Google there, so that is what
- * it becomes. Reconstructing the old shape here rather than branching at each render site keeps the
- * screen below written against one thing.
- */
-function providersFrom(
-    authProviders: Provider[] | undefined,
-    authTypes: string[]
-): Provider[] {
-    if (authProviders?.length) return authProviders
-    return [
-        ...(authTypes.includes(OAUTH2)
-            ? [
-                  {
-                      name: 'google',
-                      displayName: 'Google',
-                      kind: 'redirect' as const,
-                  },
-              ]
-            : []),
-        ...(authTypes.includes(PASSWORD)
-            ? [
-                  {
-                      name: PASSWORD,
-                      displayName: 'Email address and password',
-                      kind: 'credentials' as const,
-                  },
-              ]
-            : []),
-    ]
 }
 
 /** Shown for every failed sign-in, whatever the server said. The backend already answers a wrong
@@ -105,7 +64,7 @@ const FIELD_CLASS =
  *
  * On mount, checks `GET /api/auth/user` (with `credentials: 'include'`, so the session cookie — if
  * any — is sent). `200` renders `children` (the actual chat); anything else (typically `401`)
- * renders a sign-in screen instead, built from `authTypes`: a "Sign in with Google" button that
+ * renders a sign-in screen instead, built from the advertised providers: a "Sign in with Google" button that
  * asks the backend for a real authorize URL (passing this page's own URL as `return_to`, so the
  * OAuth2 callback sends the browser back here rather than stranding it on the bare API — see
  * `rb2.config.validate_return_to`), a local username/password form, or both.
@@ -121,7 +80,6 @@ const FIELD_CLASS =
  */
 export function SignInGate({
     apiUrl,
-    authTypes,
     authProviders,
     children,
     onSessionChange,
@@ -129,11 +87,6 @@ export function SignInGate({
     onUsername,
 }: {
     apiUrl: string
-    /** Defaults to the Google flow: a server that reports sign-in is on but names no types is one
-     *  that predates `auth_types`, and Google was the only thing it could have meant. */
-    authTypes?: string[]
-    /** `/api/config`'s `authentication.providers`. Takes precedence over `authTypes` when the
-     *  server sends it; empty or absent falls back to `authTypes`. */
     authProviders?: Provider[]
     children: React.ReactNode
     /** Clear host-owned private state before admitting another cookie session. */
@@ -258,7 +211,7 @@ export function SignInGate({
         return (
             <SignedOut
                 apiUrl={apiUrl}
-                providers={providersFrom(authProviders, authTypes ?? [OAUTH2])}
+                providers={authProviders ?? []}
                 onSignedIn={() => void check().then(applyCheck)}
                 onDeactivated={() => applyCheck({ status: 'deactivated', definitive: true })}
             />
@@ -399,7 +352,7 @@ function SignedOut({
                 Sign in to start chatting
             </h1>
             <p className="max-w-sm text-sm text-ink-muted">
-                Your conversations are tied to your account.
+                {providers.length ? 'Your conversations are tied to your account.' : 'No sign-in methods are available. Contact your administrator.'}
             </p>
 
             {offersPassword && (
