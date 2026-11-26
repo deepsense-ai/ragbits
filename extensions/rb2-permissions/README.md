@@ -23,9 +23,6 @@ app.configure(
 )
 ```
 
-`rb2.permissions.register(app, ...)` takes the same keywords and still works, with a
-`DeprecationWarning`.
-
 Routes gate on a scope with `Depends(require_scope("reports:read"))`; a capability provider gates
 its tools with `permitted_tools(scopes_of(ctx), tools, {"hubspot__search": "tools:hubspot"})`.
 The `permissions:admin` scope is always declared and is what the `/api/permissions` admin routes

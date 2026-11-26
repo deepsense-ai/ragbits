@@ -32,9 +32,8 @@ Use a turn limit of at least two. The offline fixture completes this scenario in
 turns with no provider calls. This checks the execution plumbing; it is not an LLM
 quality evaluation.
 
-The launcher’s administrator role includes the new read/run permissions when seeded
-or upgraded untouched. Custom or previously edited roles need explicit
-`simulations.read` and `simulations.run` grants for this project.
+The launcher's default administrator role includes `simulations.read` and `simulations.run`.
+Grant both permissions to custom roles that run simulations for this project.
 
 ## LLM mode
 

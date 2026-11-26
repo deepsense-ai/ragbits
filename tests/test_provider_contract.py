@@ -490,13 +490,14 @@ def test_v3_scenario_bodies_match_the_schemas() -> None:
 
 def test_the_version_is_the_integer_and_the_names_are_names() -> None:
     versions = v3("versions.json")
-    assert versions["current"] == contracts.EXECUTION_PROVIDER_VERSION == 3
-    assert versions["path_prefix"] == "/v3" and versions["fixture_dir"] == "v3"
+    assert versions["current"] == contracts.EXECUTION_PROVIDER_VERSION == CONTRACT_VERSION == 2
+    assert versions["runtime_calls_version"] == contracts.RUNTIME_CALLS_VERSION == 3
+    assert versions["path_prefix"] == "/v1" and versions["fixture_dir"] == "v1"
     by_version = {entry["version"]: entry for entry in versions["history"]}
     # Version 2 lived under version 1's names: the rule this fixture exists to record.
     assert by_version[2]["fixture_dir"] == "v1" and by_version[2]["path_prefix"] == "/v1"
     assert by_version[3]["fixture_dir"] == "v3"
-    assert set(versions["retired"]) == {1, 2} and versions["supported"] == [3]
+    assert set(versions["retired"]) == {1} and versions["supported"] == [2]
     for name in ("get-info.local.response.json", "get-info.kubernetes.response.json"):
         info = v3(name)
         assert info["contract_version"] == 3 and 3 in info["contract_versions"]
@@ -505,14 +506,14 @@ def test_the_version_is_the_integer_and_the_names_are_names() -> None:
 
 
 def test_a_mismatched_provider_version_fails_clearly() -> None:
-    assert contracts.check_provider_version(3, base_url="https://p") == 3
-    assert contracts.check_provider_version(2, base_url="https://p", served=[2, 3]) == 3
+    assert contracts.check_provider_version(2, base_url="https://p") == 2
+    assert contracts.check_provider_version(2, base_url="https://p", served=[2, 3]) == 2
     with pytest.raises(contracts.ContractVersionMismatch) as caught:
-        contracts.check_provider_version(2, base_url="https://ragbits-k8s.internal", served=[1, 2])
+        contracts.check_provider_version(3, base_url="https://ragbits-k8s.internal", served=[2, 3])
     assert str(caught.value) == (
-        "execution provider at https://ragbits-k8s.internal speaks contract version 2; this launcher speaks version 3"
+        "execution provider at https://ragbits-k8s.internal speaks contract version 3; this launcher speaks version 2"
     )
-    assert (caught.value.reported, caught.value.expected) == (2, 3)
+    assert (caught.value.reported, caught.value.expected) == (3, 2)
     for not_a_version in ("3", "/v3", 3.0, True, 0, -1):
         with pytest.raises(contracts.ContractError):
             contracts.check_provider_version(not_a_version, base_url="https://p")
@@ -523,7 +524,7 @@ def test_an_unsupported_version_has_no_fixture_dir() -> None:
     assert contracts.fixture_dir("execution-provider", 2).name == "v1"
     with pytest.raises(contracts.UnsupportedContractVersion) as caught:
         contracts.fixture_dir("execution-provider", 4)
-    assert str(caught.value) == "execution-provider contract version 4 is not supported by this build (supported: [3])"
+    assert str(caught.value) == "execution-provider contract version 4 is not supported by this build (supported: [2])"
     with pytest.raises(contracts.ContractError):
         contracts.fixture_dir("no-such-contract", 1)
 

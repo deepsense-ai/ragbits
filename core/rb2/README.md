@@ -130,9 +130,7 @@ report` prints the per-model cost rollup.
 Bytes never go inline in the log. Each runner replaces image/file bytes with a content-addressed
 `blob://<sha256>` reference (dedup for free) and stores the bytes via `BlobStore`; they are rehydrated
 right before a model call. `RecordBlobStore` is the one implementation of the core `BlobStore`
-seam — it stores blobs in the record backend, whichever one that is, and was called
-`RedbBlobStore` before ADR 0127;
-the old name still imports and warns. No second backing store is built. Behind the host, a
+seam. It stores blobs in the configured record backend (ADR 0127). Behind the host, a
 conversation's files are reached through `rb2.host.files` and the session's `files.*`
 operations, in chunks, and a runtime never learns where the bytes are.
 
@@ -555,7 +553,7 @@ get the memory-only rescue — consumer code is never silently re-run.
 - Frontend consumption of the history endpoints is not wired yet — the UI still lists conversations
   from IndexedDB; the server-side log is the source a future ChatHistoryPlugin fetch would replay
   through the web channel's fold (`channels/web/packages/agui/src/reducer.ts`).
-- Human-in-the-loop confirmations (`ragbits.confirmation_request` round-trip) and file upload are
+- Human-in-the-loop confirmations and file upload are
   not implemented for the real agents.
 - One AG-UI event = one `agui_events` row (chatty; batch/compact per turn before production).
 - Bug reports land in a queryable table; routing them onward to an issue tracker is not implemented

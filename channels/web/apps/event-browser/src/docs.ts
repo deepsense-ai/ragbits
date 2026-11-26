@@ -78,16 +78,3 @@ export const CUSTOM_DOCS: Record<string, string> = {
     [RAGBITS_CUSTOM.compaction]:
         'A compaction of the conversation history: phase "started" while it runs (a live status in the timeline), then phase "done" with the token counts either side and the summary, which turns the status into a divider.',
 }
-
-/**
- * Concerns that used to be ragbits.* custom events but are AG-UI-native now:
- * documented here so the catalog explains where they went.
- */
-export const RETIRED_CUSTOM_DOCS: Record<string, string> = {
-    'ragbits.confirmation_request':
-        'Retired — tool confirmation is a RUN_FINISHED interrupt outcome (reason "tool_call") in AG-UI; see RUN_FINISHED.',
-    'ragbits.escalation':
-        'Retired — escalation is a RUN_FINISHED interrupt outcome (reason "escalation") in AG-UI; see RUN_FINISHED.',
-    'ragbits.clear_message':
-        'Retired — replaceable progress content is what ACTIVITY_SNAPSHOT / ACTIVITY_DELTA are for.',
-}

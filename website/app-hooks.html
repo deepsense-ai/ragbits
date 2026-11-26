@@ -38,7 +38,6 @@
 <tr><td><code>add_channel(channel)</code><br><code>channel(id)</code></td><td>Serves a channel, and reads one back to configure it. See <a href="channels.html">Channels</a>.</td></tr>
 <tr><td><code>configure([...])</code></td><td>Lists the configured extensions. An entry is a factory's result, <code>rb2.disabled(id)</code>, <code>rb2.behind_feature_flag(ext)</code> or <code>rb2.in_debug(normal, debug=...)</code>. See <a href="extensions.html">Extensions</a>.</td></tr>
 <tr><td><code>use(extension)</code><br><code>disable(id)</code></td><td>One entry at a time. <code>configure</code> calls these for each item of its list.</td></tr>
-<tr><td><code>declare(id, **options)</code></td><td>Deprecated. Pass options to the extension's factory in <code>configure</code>.</td></tr>
 <tr><td><code>set_app_config(config)</code></td><td>Serves the project's values to the console. <a href="#app-config">Below</a>.</td></tr>
 <tr><td><code>set_uploads(...)</code></td><td>Accepts attachments on every channel, with optional <code>max_bytes</code>, <code>max_count</code>, <code>max_total_bytes</code> and <code>allowed_mime_types</code>. Off by default.</td></tr>
 <tr><td><code>set_console_url(url)</code></td><td>Where the chat's <em>Admin console</em> link points. Defaults to <code>/admin/</code>; <code>None</code> hides the link.</td></tr>

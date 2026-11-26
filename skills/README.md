@@ -55,5 +55,4 @@ Every API name in these files comes from the source: `core/rb2/src/rb2`, `extens
 `channels/*` and `adapters/*`. When the API changes, change the skill in the same pull request. `ragbits-install-extension`
 finds the site through the `ragbits` uv index `ragbits init` writes; the launcher's tests hold the two
 together.
-Prefer the current configuration path (`app.configure([...])` with typed factories) over the
-deprecated `app.use`, `app.declare` and `register(app, ...)` helpers.
+Configure extensions with typed factories in `app.configure([...])`.

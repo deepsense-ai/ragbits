@@ -33,15 +33,16 @@ from pathlib import Path
 
 # --- versions -------------------------------------------------------------------------------------
 
-#: ``contract/execution-provider/v3.md``. A provider must report this integer, or list it in
-#: ``contract_versions``, or the launcher does not boot.
-EXECUTION_PROVIDER_VERSION = 3
+#: The launcher requires this exact version at GET /v1/info.
+EXECUTION_PROVIDER_VERSION = 2
+#: Scoped runtime calls use /v3 after the project protocol handshake.
+RUNTIME_CALLS_VERSION = 3
 #: ``contract/agent-image/v2.md``. An image reports this on ``/health`` and on registration.
 AGENT_IMAGE_VERSION = 2
 #: An image that reports no ``contract_version`` is a version 1 image: it predates the field.
 LEGACY_AGENT_IMAGE_VERSION = 1
 
-#: Which fixture directory documents the *current* integer of each contract. The directory name is
+#: Which fixture directory contains the version manifest of each contract. The directory name is
 #: not the version — version 2 of the provider contract lives in ``v1/`` — which is exactly why the
 #: mapping is written down instead of derived.
 CURRENT_FIXTURE_DIR = {"execution-provider": "v3", "agent-image": "v2"}
@@ -98,14 +99,12 @@ def _as_version(value: object, *, what: str) -> int:
 def check_provider_version(reported: object, *, base_url: str, served: Iterable[object] = ()) -> int:
     """Refuse an execution provider that does not speak :data:`EXECUTION_PROVIDER_VERSION`.
 
-    ``reported`` is ``get_info``'s ``contract_version``; ``served`` its ``contract_versions``
-    (absent on a version 2 provider). The launcher's version must be one or the other. Returns the
-    version the launcher will use — always its own — so a caller can log it.
+    ``reported`` is the integer returned by GET /v1/info. Additional versions
+    advertised in ``served`` do not affect the launcher handshake.
     """
     current = _as_version(reported, what="contract_version")
-    spoken = {current} | {_as_version(v, what="contract_versions[]") for v in served}
-    if EXECUTION_PROVIDER_VERSION in spoken:
-        return EXECUTION_PROVIDER_VERSION
+    if current == EXECUTION_PROVIDER_VERSION:
+        return current
     raise ContractVersionMismatch(
         PROVIDER_MISMATCH.format(base_url=base_url, reported=current, expected=EXECUTION_PROVIDER_VERSION),
         reported=current,

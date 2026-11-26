@@ -59,13 +59,6 @@ namespace and execution-provider deployment per project; do not point independen
 one provider's workload namespace. An explicit external record store, blob directory or other
 storage also needs a separate location per deployment.
 
-**Migration:** existing config files or registries containing multiple projects are refused before
-startup imports or launches them. Set up one home/deployment per project and register it there;
-existing state is not moved or deleted automatically. A single-project legacy home remains usable
-by explicitly setting `RAGBITS_HOME` to its old location. Stop the old launcher with its existing
-binary before upgrading: new local clients require deployment identity support. Manually started
-agent processes are no longer adopted simply because their ports answer.
-
 ## Quick start
 
 ```bash

@@ -64,7 +64,6 @@ from rb2.db import (
     WriteView,
     apply_schemas,
 )
-from rb2.db._native import StorageError
 
 logger = logging.getLogger("history.host_schema")
 
@@ -870,13 +869,3 @@ def transition_revision_in(
 def conversations_on_revision_in(view: ReadView, tenant: str, revision: str) -> list[str]:
     """Which conversations of a tenant are assigned to ``revision`` — what retirement refuses on."""
     return [key[1] for key, row in view.prefix(CONVERSATION_REVISIONS, tenant) if row["assigned_revision"] == revision]
-
-
-def host_tables_present(db: Database) -> bool:
-    """Whether a database has the host tables at all (a legacy file opened by a tool may not)."""
-    try:
-        with db.read() as view:
-            tables = set(view.tables())
-    except StorageError:
-        return False
-    return all(t.full in tables for t in _ALL)

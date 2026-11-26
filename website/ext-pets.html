@@ -63,7 +63,6 @@ pets(pets=[Pet("kettle", "Kettle", "Acme's own. Use the helpdesk on five days.",
 <tr><td><code>achievements</code></td><td>none</td><td>Maps a pet id to an <code>Achievement(hint, words=(...), tools=(...))</code>. Naming the rabbit or a pet that does not exist fails at startup, and so does a word that is not one whole word.</td></tr>
 <tr><td><code>pets</code></td><td><code>()</code></td><td>The app's own <code>Pet(id, name, description, completed_turns=0, active_days=0)</code> entries, listed after the built-in two. A pet with neither number set unlocks only through an achievement or an administrator.</td></tr>
 <tr><td><code>workspace_entry</code></td><td><code>True</code></td><td><code>False</code> removes the <i>Pets</i> entry and its dialog, for an app that offers the collection in its own settings. The pets still visit.</td></tr>
-<tr><td><code>legacy_visibility</code></td><td>none</td><td>An async <code>(database, principal)</code> callback returning whether the pet was shown before. It imports an older "show the pet" preference once per person.</td></tr>
 </tbody></table></div>
 <p>There are no environment variables.</p>
 

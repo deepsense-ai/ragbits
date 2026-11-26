@@ -46,8 +46,8 @@ keyword (default `text`):
 | "show me an **image**"      | `image`        | `TEXT_MESSAGE_*`, `CUSTOM ragbits.image`, `CUSTOM ragbits.reference`     |
 | "**think** about it"        | `thinking`     | `REASONING_*` then `TEXT_MESSAGE_*`                                      |
 | "make a **plan**"           | `planning`     | `ACTIVITY_SNAPSHOT (PLAN)` ×3 + `TOOL_CALL_*`                            |
-| "**confirm** first"         | `confirmation` | `CUSTOM ragbits.confirmation_request`, round-trips via `forwardedProps.tool_confirmations` |
-| "**escalate** this"         | `escalation`   | `CUSTOM ragbits.escalation` (structured)                                |
+| "**confirm** first"         | `confirmation` | `RUN_FINISHED` interrupt with reason `tool_call` |
+| "**escalate** this"         | `escalation`   | `RUN_FINISHED` interrupt with reason `escalation`                                |
 | "**demo**"                  | `demo`         | several of the above in one run                                         |
 
 The event browser shows the same flows without a backend: every event type with its wire payload

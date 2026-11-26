@@ -2,9 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ragbits.dev/contract/execution-provider/v3/versions.schema.json",
   "type": "object",
-  "required": ["contract", "current", "supported", "retired", "path_prefix", "fixture_dir", "history", "mismatch_message", "unsupported_message"],
+  "required": ["contract", "current", "supported", "retired", "runtime_calls_version", "path_prefix", "fixture_dir", "history", "mismatch_message", "unsupported_message"],
   "properties": {
     "contract": { "type": "string" },
+    "runtime_calls_version": { "type": "integer", "minimum": 1 },
     "current": { "type": "integer", "minimum": 1 },
     "supported": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "uniqueItems": true },
     "retired": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "uniqueItems": true },

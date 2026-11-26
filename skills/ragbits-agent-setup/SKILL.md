@@ -328,7 +328,7 @@ where a turn came from.
   `ragbits.toml` (`[project] command = [...]`).
 - The web channel serves a built chat UI only when you pass it:
   `WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))`.
-- Storage is created on first run under `.ragbits/`. Nothing to migrate by hand.
+- Storage is created on first run under `.ragbits/`.
 - `RAGBITS_AUTH_DISABLED=1` is for local development only; with a public `BASE_URL` it is a boot error.
 - The model is configuration: read it from the environment (`PYDANTIC_AI_MODEL`,
   `OPENAI_AGENTS_MODEL`, `CLAUDE_AGENT_MODEL`). Pydantic AI's `test` model runs a turn with no key.
@@ -340,7 +340,7 @@ where a turn came from.
 - [ ] `agent_history` passed as SDK memory; nothing reconstructed from `agui_history`.
 - [ ] Identity read from `user_context`.
 - [ ] A channel added (`app.add_channel(WebChannel()...)`) if people should chat in a browser.
-- [ ] Features configured in one `app.configure([...])`, not `app.use`.
+- [ ] Features configured in one `app.configure([...])`.
 - [ ] Figures come from tools in Python; a Claude adapter passes `builtin_tools`.
 - [ ] If people attach documents: `app.set_uploads(...)`, and a Pydantic AI or OpenAI function
       passes the files on.

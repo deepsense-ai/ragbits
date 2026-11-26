@@ -78,8 +78,7 @@ import { ChatPopup, ChatWidget } from "@ragbits/chat";
 | `position`, `defaultOpen`, `label` | `ChatPopup` only; everything else is forwarded to the widget |
 
 Browser sign-in is owned by the launcher. Point `url`/`apiUrl` at the **launcher origin** so the
-widget's requests carry the launcher session. The old `POST /api/auth/embed-token` flow is removed;
-do not point a widget straight at an application instance to bypass the launcher.
+widget's requests carry the launcher session.
 
 A host plugin (`ChatPlugin`: `name`, `events`, `renderers`, `Ui`) adds app-specific UI. When the
 same plugin should ship with a feature to every app, make it an extension's web surface instead

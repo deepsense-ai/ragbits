@@ -19,8 +19,7 @@ shutdown and erasure. Installing the package alone does not expose its routes.
 Application code can use the same interface. The store is the extension's **state**, available
 during the host lifespan: in a route, take it as `store: VectorStore = ExtensionState("vector_store")`
 (from `rb2.ext.http`); elsewhere, read `runtime.extension_state("vector_store")` off the agent
-runtime. `fastapi_app.state.vector_store` still holds the same object for one release, and is
-deprecated in favour of those two.
+runtime.
 
 ```python
 from fastapi import Depends

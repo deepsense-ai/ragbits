@@ -370,8 +370,6 @@ class ApplicationLifecycle:
         app.state.user_directory = self.config.user_directory
         app.state.linked_identities = self.config.linked_identities
         app.state.connections = {}
-        # Compatibility alias for routes and extensions using app.state.
-        app.state.erase_usage = self.config.erase_usage
         app.state.extensions = self.config.extensions
         # Who answers "what may this caller reach" for a *route* (ADR 0103). The per-turn half
         # travels on `ctx.extras` and needs no state; a route holds a request and nothing else, so

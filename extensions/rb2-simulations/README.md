@@ -62,7 +62,6 @@ Validated at build: at least one target, unique ids matching `[a-z0-9][a-z0-9_-]
 target has a simulated user (its own or the extension-wide one), `1 <= max_concurrent <= 8`. While
 the app runs, the `SimulationService` is the extension's state (`ExtensionState("simulations")` from
 `rb2.ext.http` in a route, `ctx.state_of("simulations")` in another lifespan).
-`app.state.simulations` still points at it for one release and is deprecated.
 
 `SimulationTarget(id, title, respond, description="", simulated_user=None, readiness=None)` — one
 runnable target. `simulated_user` overrides the extension-wide one for this target. `readiness` is an
@@ -165,8 +164,7 @@ on open.
   store refuses to open (`StoreOwnershipError`) on a record several instances share (PostgreSQL) —
   pass an explicit store there.
 - `MemorySimulationStore(retain=200)` — per process, gone on restart. Tests and examples.
-- `SqliteSimulationStore(path, retain=200)` — **deprecated**; kept one release for applications that
-  pass it explicitly. Durable, in its **own SQLite file**, outside the server's embedded database, so
+- `SqliteSimulationStore(path, retain=200)` — **deprecated**. Durable, in its **own SQLite file**, outside the server's embedded database, so
   its rows are neither replicated nor erased. Older terminal runs beyond `retain` are pruned.
   - **One owner process.** `open()` takes an exclusive non-blocking `flock` on `<path>.lock` and
     raises `StoreOwnershipError` when another process holds it. Serve the extension from a single

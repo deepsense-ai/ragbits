@@ -10,9 +10,11 @@ First-run guidance for the chat widget, as a serve extension (ADR 0149):
 Both are off until the application declares them:
 
 ```python
-import rb2.onboarding
+from pathlib import Path
 
-rb2.onboarding.register(app, tour=True, release_notes=Path(__file__).parent / "release_notes")
+from rb2.onboarding import onboarding
+
+app.configure([onboarding(tour=True, release_notes=Path(__file__).parent / "release_notes")])
 ```
 
 Release notes are one Markdown file per release, `YYYY-MM-DD.md` or `YYYY-MM-DD-slug.md`, optionally

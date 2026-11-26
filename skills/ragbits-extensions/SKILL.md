@@ -1,6 +1,6 @@
 ---
 name: ragbits-extensions
-description: Turn on and configure the features that ship with ragbits v2 (package rb2) — feedback, bug reports, memory, connections and connected tools, skills, sign-in (auth with GitHub, Google, Slack providers), permissions, search, files, shares, settings, onboarding, breakdown, pets, otel, analytics, vector store, workflows — through app.configure([...]) with disabled, behind_feature_flag and in_debug. Use when adding a ragbits_* package to an app, wiring a feature in server.py, migrating app.use / app.declare / register(app, ...) code, or deciding why a feature is off.
+description: Turn on and configure the features that ship with ragbits v2 (package rb2) — feedback, bug reports, memory, connections and connected tools, skills, sign-in (auth with GitHub, Google, Slack providers), permissions, search, files, shares, settings, onboarding, breakdown, pets, otel, analytics, vector store, workflows — through app.configure([...]) with disabled, behind_feature_flag and in_debug. Use when adding a ragbits_* package to an app, wiring a feature in server.py, or deciding why a feature is off.
 ---
 
 # Use the shipped extensions
@@ -151,26 +151,13 @@ async def post_to_slack(request, principal) -> None: ...
 app.configure([feedback(sinks=[post_to_slack])])
 ```
 
-## Migrating deprecated configuration
-
-`app.use(x)`, `app.declare(id, ...)` and the `register(app, ...)` helpers still work and warn.
-
-| Was | Now |
-| --- | --- |
-| `app.use(x)` | an entry in `app.configure([x])` |
-| `app.disable("search")` | `disabled("search")` in `app.configure` |
-| `rb2.settings.register(app, form=schema)` | `settings(form=schema)` |
-| `rb2.permissions.register(app, scopes=..., roles=...)` | `permissions(scopes=..., roles=...)` |
-| `rb2.onboarding.register(app, tour=True, release_notes=path)` | `onboarding(tour=True, release_notes=path)` |
-| `rb2.feedback.register(app, sink=s, config=c)` | `feedback(sinks=[s], config=c)` |
-| `app.declare(id, **opts)` | the extension's factory with typed keywords |
-| sign-in providers under `rb2.auth.providers` | the `rb2.auth.providers` entry-point group |
+Use `app.use(extension)` to add a single extension or `app.disable(id)` to disable one.
 
 ## Reading a feature's state from your own code
 
 An extension's runtime object is its **state**, yielded by its lifespan. In a route use
 `ExtensionState("vector_store")` from `rb2.ext.http`; in a channel or background task use
-`runtime.extension_state("vector_store")`. Do not read `app.state.<x>`; those aliases are deprecated.
+`runtime.extension_state("vector_store")`.
 
 ## Why is my feature off?
 

@@ -5,7 +5,7 @@ because they belong to no single language. The examples beside each specificatio
 normative and are meant to be read as test fixtures on both sides.
 
 A contract's **version is an integer**, reported on the wire (`contract_version`) and pinned in a
-`versions.json` beside the current fixtures; the document and fixture directory names (`v1.md`,
+`versions.json` in the contract fixture tree; the document and fixture directory names (`v1.md`,
 `v3/`) are names, not versions, and move only when a meaning changes. Every document that was ever
 current stays in the tree unedited except for the banner that says what replaced it; an
 implementation that meets a version this build does not support fails at boot naming both integers
@@ -13,15 +13,14 @@ implementation that meets a version this build does not support fails at boot na
 
 ## Execution provider
 
-- [`execution-provider/v3.md`](execution-provider/v3.md) — **current, version 3.** How the
-  launcher asks an environment to run a project's host instances, bring scoped agent runtimes into
-  existence (pooled, per conversation, per user), observe, drain and terminate them, and how a
-  runtime's credentials stay narrower than its host's. Fixtures in [`v3/`](execution-provider/v3),
-  JSON Schemas for every shape in [`v3/schema/`](execution-provider/v3/schema).
-- [`execution-provider/v1.md`](execution-provider/v1.md) — historical: versions 1 and 2, the
-  fixed-replica interface with one embedded database per instance (ADR 0026,
-  ADR 0028). Served by
-  providers under `/v1/` for as long as a version 2 launcher exists.
+- The launcher requires **version 2** at `GET /v1/info` and uses `/v1/` for project
+  registration and instance management. The Kubernetes provider reports the same integer.
+  [Project protocol](execution-provider/v1.md) · [normative fixtures](execution-provider/v1) ·
+  [launcher handshake](../launcher/ragbits/src/provider/remote.rs) ·
+  [provider version](../launcher/provider-kubernetes/src/rb2/provider_kubernetes/__init__.py).
+- Scoped runtime operations use **version 3** under `/v3/` after that handshake.
+  [Runtime protocol](execution-provider/v3.md) · [fixtures](execution-provider/v3) ·
+  [schemas](execution-provider/v3/schema) · [launcher runtime types](../launcher/ragbits/src/provider/contract_v3.rs).
 
 ## Agent image
 

@@ -160,18 +160,6 @@ app.configure(
 <tr><td><code>connections</code></td><td>a credential resolver per connection</td><td><code>conns.add(id, resolver=...)</code></td></tr>
 </tbody></table></div>
 
-<h2>Moving off the old configuration</h2>
-<p><code>app.use(...)</code>, <code>app.declare(...)</code> and the per-package <code>register(app, ...)</code> helpers still work and warn. Move each to its factory:</p>
-<div class="table"><table>
-<thead><tr><th>Was</th><th>Now</th></tr></thead>
-<tbody>
-<tr><td class="wrap-code"><code>rb2.settings.register(app, form=schema)</code></td><td><code>settings(form=schema)</code></td></tr>
-<tr><td class="wrap-code"><code>rb2.permissions.register(app, scopes=..., roles=...)</code></td><td><code>permissions(scopes=..., roles=...)</code></td></tr>
-<tr><td class="wrap-code"><code>rb2.onboarding.register(app, tour=True, release_notes=path)</code></td><td><code>onboarding(tour=True, release_notes=path)</code></td></tr>
-<tr><td class="wrap-code"><code>rb2.feedback.register(app, sink=s, config=c)</code></td><td><code>feedback(sinks=[s], config=c)</code></td></tr>
-<tr><td><code>app.use(x)</code></td><td>an entry in <code>app.configure([...])</code></td></tr>
-</tbody></table></div>
-
 <div class="next">
   <a href="embed.html"><small>Previous</small>Embed the chat</a>
   <a class="fwd" href="ext-auth.html"><small>Next</small>auth →</a>

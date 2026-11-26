@@ -104,10 +104,8 @@ uv pip install ragbits-chat
 
 ## Mounting the rest of a v1 app
 
-A real v1 deployment is not only a `ChatInterface` — it subclasses `RagbitsAPI` and registers its
-own endpoints (bookmarks, scheduled tasks, a tools catalog) as decorators on `self.app`.
-`serve_chat_interface` mounts the chat; `v1_routes` lifts those endpoints off the v1 server and onto
-the ragbits app, so they keep serving instead of 404ing:
+`serve_chat_interface` mounts the chat. Use `v1_routes` to mount application endpoints
+registered on a `RagbitsAPI` instance, such as bookmarks or scheduled tasks:
 
 ```python
 api = MyV1App(chat_interface=MyChat)  # the v1 application, constructed as usual
@@ -205,8 +203,6 @@ CUSTOM event rather than vanishing. The gaps are all in the app shell around the
   reads them works), but the declarative form is never published to the UI.
 - **`ui_customization.header.subtitle` / `.logo` / `.meta`** — only `header.title` is mirrored;
   ragbits's `UIConfig` has nowhere to put the rest.
-- **A v1 app's own HTTP routes** (`RagbitsAPI` extras, `/api/theme`) — mounting them is
-  `RagbitsApp.use_router(router, prefix=)`.
 
 **Constraints inherited from v1:**
 

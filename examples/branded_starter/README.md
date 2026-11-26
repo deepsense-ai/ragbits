@@ -31,7 +31,7 @@ an API that exists today:
 
 - **Sign-in** — the launcher signs browsers in by default; an application login hook is
   `app.configure([auth(...)])` from `rb2-auth`. See Sign users in.
-- **Permissions** — `rb2.permissions.register(app, scopes=[...], roles={...})`. See
+- **Permissions** — `app.configure([permissions(scopes=[...], roles={...})])`. See
   Gate routes and tools on scopes.
 - **Connections** — `conns = connections()`, `conns.add(...)`, `app.configure([conns])`. See
   Declare a connection.

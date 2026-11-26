@@ -142,27 +142,6 @@ pub struct RevisionStatus {
     pub image: Option<String>,
 }
 
-/// The envelope every non-2xx response carries. `code` and `message` are always present;
-/// `provider` and `field` (a JSON Pointer into the request body) where they apply.
-/// Unconstructed since the client moved to version 3's envelope, which is this plus
-/// `current_generation` and so parses both ([`super::contract_v3::ErrorEnvelope`]); kept as the
-/// version 2 record of what the field set was.
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorEnvelope {
-    pub error: ErrorBody,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorBody {
-    pub code: String,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<String>,
-}
-
 /// Environment variables a registration may not declare, because they are how a project learns what
 /// it is and how it recognizes its launcher. `RAGBITS_LAUNCHER_PUBLIC_KEY` and `RAGBITS_INSTANCE_ID`
 /// are the two halves of that recognition — the key a launcher call is verified against, and the
@@ -259,6 +238,15 @@ mod tests {
         let info: ProviderInfo = serde_json::from_str(INFO).unwrap();
         assert_eq!(info.provider, "local");
         assert_eq!(info.contract_version, VERSION);
+        let versions: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../contract/execution-provider/v3/versions.json"
+        ))
+        .unwrap();
+        assert_eq!(versions["current"], VERSION);
+        assert_eq!(
+            versions["runtime_calls_version"],
+            super::super::contract_v3::RUNTIME_CALLS_VERSION
+        );
     }
 
     /// The document states the local provider's capabilities and so does the code; this is what
@@ -315,11 +303,12 @@ mod tests {
         assert_eq!(status.state, super::super::ProjectState::Starting);
         assert_eq!(status.revisions[0].desired, 2);
 
-        let error: ErrorEnvelope = serde_json::from_str(include_str!(concat!(
-            "../../../../contract/execution-provider/v1/",
-            "error.unsupported-field.response.json"
-        )))
-        .unwrap();
+        let error: super::super::contract_v3::ErrorEnvelope =
+            serde_json::from_str(include_str!(concat!(
+                "../../../../contract/execution-provider/v1/",
+                "error.unsupported-field.response.json"
+            )))
+            .unwrap();
         assert_eq!(error.error.code, "unsupported_field");
         assert!(error.error.field.is_some());
     }

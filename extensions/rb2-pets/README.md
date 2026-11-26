@@ -21,7 +21,3 @@ Custom surfaces use the exported moments, `TourPet`, and schedule/MCP helpers.
 `PetPreview` and `PET_ANIMATIONS` are the same components used by the console.
 A new character supplies every frame and driver pose in the frontend catalog and
 an unlock rule in `catalog.py`; it reuses the complete animation repertoire.
-
-Hosts migrating an existing visibility setting may pass an async
-`legacy_visibility(database, principal)` callback to `extension()`. It is imported
-once; all subsequent pet preferences belong to this extension.

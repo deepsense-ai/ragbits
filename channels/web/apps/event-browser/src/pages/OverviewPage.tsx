@@ -7,7 +7,6 @@ import {
 } from '@ragbits/agui'
 import { CATEGORY_BG } from '@ragbits/agui-react'
 import { SCENARIOS } from '@ragbits/agui/fixtures'
-import { RETIRED_CUSTOM_DOCS } from '../docs'
 
 export function OverviewPage() {
     return (
@@ -62,26 +61,6 @@ export function OverviewPage() {
                 The same hue follows a category everywhere: in this sidebar, on
                 each card, and as the tick on the chat's event spine.
             </p>
-
-            <h2 className="mt-10 font-serif text-xl font-semibold">
-                Retired custom events
-            </h2>
-            <p className="mt-3 text-sm leading-6 text-ink-muted">
-                A <code className="font-mono text-[13px]">ragbits.*</code> name
-                is reserved only when the base protocol has no event for the
-                concern. These used to be custom events and are AG-UI-native
-                now:
-            </p>
-            <ul className="mt-3 space-y-2">
-                {Object.entries(RETIRED_CUSTOM_DOCS).map(([name, doc]) => (
-                    <li key={name} className="text-sm leading-6">
-                        <code className="font-mono text-[13px] text-ink-faint line-through">
-                            {name}
-                        </code>{' '}
-                        <span className="text-ink-muted">{doc}</span>
-                    </li>
-                ))}
-            </ul>
 
             <h2 className="mt-10 font-serif text-xl font-semibold">
                 Scenarios

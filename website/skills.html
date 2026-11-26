@@ -60,7 +60,7 @@ curl -fsSL &lt;site&gt;/init | bash</code></pre>
   <div class="body"><pre data-lang="text" data-file="skills/ragbits-channels/SKILL.md"><code>Loading…</code></pre></div>
 </details>
 <details class="skill" data-skill="skills/ragbits-extensions/SKILL.md">
-  <summary><span class="n">ragbits-extensions</span><span class="d">Configure every shipped feature in one <code>app.configure([...])</code>, and move deprecated <code>app.use</code> and <code>register</code> code to it.</span><span class="chev" aria-hidden="true">›</span></summary>
+  <summary><span class="n">ragbits-extensions</span><span class="d">Configure every shipped feature in one <code>app.configure([...])</code> call.</span><span class="chev" aria-hidden="true">›</span></summary>
   <div class="body"><pre data-lang="text" data-file="skills/ragbits-extensions/SKILL.md"><code>Loading…</code></pre></div>
 </details>
 <details class="skill" data-skill="skills/ragbits-evaluation/SKILL.md">
@@ -94,7 +94,7 @@ curl -fsSL &lt;site&gt;/init | bash</code></pre>
 </tbody></table></div>
 
 <h2>Keeping them true</h2>
-<p>Every API name in the skills was checked against the source in <code>core/rb2</code>, <code>extensions/</code>, <code>channels/</code> and <code>adapters/</code>. When the API changes, change the skill in the same pull request, and prefer the current configuration path (<code>app.configure([...])</code> with typed factories) over the deprecated helpers.</p>
+<p>Every API name in the skills was checked against the source in <code>core/rb2</code>, <code>extensions/</code>, <code>channels/</code> and <code>adapters/</code>. When the API changes, change the skill in the same pull request, and prefer the current configuration path (<code>app.configure([...])</code> with typed factories).</p>
 
 <div class="next">
   <a href="cli.html"><small>Previous</small>CLI reference</a>

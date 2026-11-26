@@ -167,8 +167,7 @@ contract enforces that line.
   events in an agent function.
 - Identity (user, tenant, roles) comes from `user_context` or the principal, never from settings or
   forwarded props.
-- Configure features in one place: `app.configure([...])`. `app.use`, `app.declare` and the
-  `register(app, ...)` helpers are deprecated.
+- Configure features in one place: `app.configure([...])`. Use `app.use(extension)` to add a single extension or `app.disable(id)` to disable one.
 - Channels are added, not configured by installation: no channel serves until `app.add_channel(...)`.
 - Code that writes to the database: never hold a `WriteView` across an `await`, and never open a
   write transaction inside `Database.awrite` (nested `begin_write` deadlocks).

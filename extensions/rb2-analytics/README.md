@@ -98,16 +98,14 @@ and `summary.complete: false`; a capped payload reports `truncated: true` in the
 ## Access
 
 The endpoint is an operator surface: it covers every tenant in the project and answers only a call the
-launcher signed for this instance, scoped to analytics (`rb2.serve.launcher`). It used to answer any
-call from a local peer, which measured the launcher's proxy connection rather than the browser behind
-it. The same module computes turn, conversation and project measures, so there is no second statistics
+launcher signed for this instance, scoped to analytics (`rb2.serve.launcher`). The same module computes turn, conversation and project measures, so there is no second statistics
 endpoint with another interpretation of cost or tokens.
 
 ## The dashboard
 
 This extension ships **no UI**. It contributes the data and the `features.analytics` announcement; the
 dashboard is the Analytics page of the operator console, `launcher/console`, served by the Rust
-launcher at **`/admin/analytics`** (the old `/ragbits/analytics/` URL redirects there).
+launcher at **`/admin/analytics`**.
 
 That split is deliberate. Analytics is an operator surface — you open it beside the launcher's
 dashboard, not from inside a conversation — so it is not a chat plugin. It also needs a pivot engine
@@ -145,8 +143,7 @@ falling back to the project's layout and then the shipped one. The writes go to 
 `/api/analytics/layouts/...` routes and need its `admin:analytics:layouts:write` permission. None
 of this adds a write path to the project or to this extension.
 
-A layout an earlier console saved in browser `localStorage` is still read, as a legacy copy, and is
-removed when a personal layout is saved. Layout authorization does not replace the separate
+Layout authorization does not replace the separate
 cross-tenant analytics access boundary in
 ADR 0022.
 
@@ -165,8 +162,7 @@ Perspective.
 Notes for whoever touches the frontend next:
 
 - **Built on `@perspective-dev/*` at `^5.5.1`** (`client`, `server`, `viewer`, `viewer-charts` and
-  `viewer-datagrid` in `launcher/console/package.json`). The earlier pin to the deprecated
-  `@finos/perspective` 3.8.0 is gone.
+  `viewer-datagrid` in `launcher/console/package.json`).
 - **`perspective-workspace` is not used.** Its dock of linked panels with a global-filter sidebar is the
   obvious fit and was tried; at its only published version against a 5.1.0 engine the layout built and
   tables bound, but panels never painted and `flush()`/`resize()` never resolved. GridStack manages

@@ -7,22 +7,15 @@ renders it as a panel behind a gear button; the user's answers are stored **per 
 every turn as `settings`.
 
 ```python
-import rb2.settings
+from rb2.settings import settings
 
-rb2.settings.register(app, form=MyPreferences.model_json_schema())
+app.configure([settings(form=MyPreferences.model_json_schema())])
 ```
 
-Until an app calls `register`, the feature is inert: no panel, no per-turn read, nothing stored.
+Until an app supplies a form, the feature is inert: no panel, no per-turn read, nothing stored.
 
-Adapters read the answers through one seam — `rb2.core.registration.settings_for` — so a
-compatibility layer that already owns a form declaration can mirror it through `register` and
-change nothing else.
-
-## Scope: per user, not per conversation
-
-v1 kept these values in the client and resent them with every request, so the browser was their
-scope and v1 never had to name one. Server-side state has to, and per `(tenant, user)` is what
-reproduces v1's behaviour: the same answers apply to every conversation.
+Answers are scoped to the tenant and user and apply across their conversations.
+Adapters read them through `rb2.core.registration.settings_for`.
 
 There is deliberately **no** `on_erase` hook — erasing a conversation must not reset a user's
 preferences, which were never that conversation's content.

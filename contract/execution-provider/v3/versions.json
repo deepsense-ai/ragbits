@@ -1,10 +1,11 @@
 {
   "contract": "execution-provider",
-  "current": 3,
-  "supported": [3],
-  "retired": [1, 2],
-  "path_prefix": "/v3",
-  "fixture_dir": "v3",
+  "current": 2,
+  "supported": [2],
+  "retired": [1],
+  "path_prefix": "/v1",
+  "fixture_dir": "v1",
+  "runtime_calls_version": 3,
   "history": [
     { "version": 1, "document": "v1.md", "path_prefix": "/v1", "fixture_dir": "v1", "note": "providers could build from a dockerfile or git source" },
     { "version": 2, "document": "v1.md", "path_prefix": "/v1", "fixture_dir": "v1", "note": "registration names a pushed image; no provider builds" },
