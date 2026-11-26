@@ -12,7 +12,7 @@ reader of the table wants to know.
     python3 bin/extension_matrix.py --write    # rewrite the generated block in docs/reference/extension-parts.md
     python3 bin/extension_matrix.py --check    # fail when that block is stale (run by docs:check)
 
-Stdlib only.
+On Python 3.10 the project environment supplies the TOML reader.
 """
 
 from __future__ import annotations
@@ -23,7 +23,10 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "docs" / "reference" / "extension-parts.md"
