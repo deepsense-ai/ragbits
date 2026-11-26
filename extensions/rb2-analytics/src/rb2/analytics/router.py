@@ -48,7 +48,7 @@ from rb2.ext.http import database, launcher_only
 from .access import require_launcher_read
 from .conversations import label_column
 from .dataset_router import dataset_router
-from .datasets import Dataset, LayoutImport
+from .datasets import Dataset
 from .pulse import pulse_payload
 from .query import QueryRequest, generate_query
 from .readiness import InsightsLayout
@@ -166,7 +166,6 @@ def build_router(
     *,
     native: bool = True,
     datasets: Sequence[Dataset] = (),
-    layout_import: LayoutImport | None = None,
     owners: dict[str, str] | None = None,
     layout: InsightsLayout | None = None,
 ) -> APIRouter:
@@ -177,7 +176,7 @@ def build_router(
     exists whenever either does.
     """
     router = APIRouter()
-    router.include_router(dataset_router(datasets, layout_import, owners=owners, native=native, layout=layout))
+    router.include_router(dataset_router(datasets, owners=owners, native=native, layout=layout))
 
     @router.post("/api/analytics/query", dependencies=[Depends(launcher_only("analytics-query"))])
     async def api_analytics_query(body: QueryRequest) -> dict:

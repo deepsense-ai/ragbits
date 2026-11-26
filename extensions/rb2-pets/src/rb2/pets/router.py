@@ -1,20 +1,17 @@
 """Own-collection APIs and separately signed launcher administration."""
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from rb2.db import Database
 from rb2.ext import Principal
 from rb2.ext.http import database, get_principal, launcher_only
 from rb2.ext.identity import DirectoryUser, user_directory
 
 from .catalog import PETS, Achievement, Pet
 from .store import PetStore
-
-LegacyVisibility = Callable[[Database, Principal], Awaitable[bool]]
 
 
 class Selection(BaseModel):
@@ -55,7 +52,6 @@ async def target(request: Request, user_id: str) -> DirectoryUser:
 
 
 def router(
-    legacy_visibility: LegacyVisibility | None = None,
     achievements: Mapping[str, Achievement] | None = None,
     pets: Sequence[Pet] = PETS,
 ) -> APIRouter:
@@ -69,9 +65,6 @@ def router(
     @routes.get("/api/pets")
     async def collection(request: Request, principal: Principal = Depends(person)) -> JSONResponse:
         store = PetStore(database(request), pets)
-        if legacy_visibility:
-            enabled = await legacy_visibility(database(request), principal)
-            await store.initialize_visibility(principal.tenant_key, principal.user_id, enabled)
         return private(hinted(await store.read(principal.tenant_key, principal.user_id)))
 
     @routes.put("/api/pets")

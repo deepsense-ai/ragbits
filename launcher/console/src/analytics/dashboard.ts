@@ -28,8 +28,7 @@ import { ensureEngine } from "../analytics/engine";
  * saved layouts store, default panels and a status clause; the engine builds "Add panel", the shipped
  * layout and the status line from those alone, so an application with new datasets needs no change
  * to this file. A saved panel whose table did not load is kept aside and written back on save rather
- * than drawn empty or dropped; one naming a key its application retired reads the dataset that
- * declared it, under the key it was saved with.
+ * than drawn empty or dropped.
  *
  * **Why a grid of viewers and not `perspective-workspace`.** The workspace element — a dock of linked
  * panels with a global-filter sidebar — was tried first, at its only published version (4.5.2) against
@@ -80,17 +79,13 @@ import {
     columnsOf,
     combineLoads,
     datetimeColumns,
-    defaultsById,
     loadSources,
-    messageOf,
-    resolveTableKey,
     withRealDates,
     type AnalyticsSource,
     type LoadedTable,
     type PanelSpec,
     type ProjectCapabilities,
     type ShippedPreset,
-    type SourceLoad,
     type SourceOutcome,
 } from './sources'
 
@@ -149,8 +144,6 @@ let toolbar: {
     discard: HTMLButtonElement
     /** The "Add panel" popover: one button per loaded table, rebuilt by every load. */
     addPanelMenu: HTMLElement
-    /** Brings in panels an older page saved; shown only when a loaded source can. */
-    importLegacy: HTMLButtonElement
     /** The `<details>` dropdowns — the layout menu today, queried as a set so a second one would
         inherit the same open/close behaviour. */
     menus: HTMLDetailsElement[]
@@ -239,7 +232,6 @@ const sourceKey = (project: string) => `ragbits.analytics.layoutSource.${project
  */
 function disableLayoutActions(): void {
     for (const button of addPanelButtons()) button.disabled = true
-    toolbar.importLegacy.disabled = true
     toolbar.savePersonal.disabled = true
     toolbar.saveMain.disabled = true
     toolbar.resetPersonal.disabled = true
@@ -266,8 +258,6 @@ function disableLayoutActions(): void {
 function syncLayoutControls(project: string | null): void {
     const ready = live.ready && project !== null
     for (const button of addPanelButtons()) button.disabled = !ready
-    toolbar.importLegacy.hidden = live.importers.length === 0
-    toolbar.importLegacy.disabled = !ready || live.importers.length === 0
     toolbar.savePersonal.disabled = !ready
     toolbar.saveMain.disabled = !ready
     const browserCopy = project !== null ? savedLayout(project) : null
@@ -579,8 +569,6 @@ const live: {
     panels: LivePanel[]
     /** The tables this load has, by key — what panels and "Add panel" may name. */
     loaded: Map<string, LoadedTable>
-    /** Retired table keys saved panels may still hold, to the loaded table that answers each. */
-    aliases: ReadonlyMap<string, string>
     grid: GridStack | null
     ready: boolean
     dirty: boolean
@@ -604,8 +592,6 @@ const live: {
     dormant: SavedPanelLayout[]
     /** `"host"` when some source says its answering side holds transcripts rows can open. */
     conversationReader: string | undefined
-    /** The loaded sources that can import panels an older page saved. */
-    importers: NonNullable<SourceLoad['importPanels']>[]
     /** Every table's read this load, loaded or failed — what a drill-in explains a missing table by. */
     outcomes: SourceOutcome[]
     /** The application's shipped Insights layout, when it configured one. */
@@ -616,7 +602,6 @@ const live: {
     viewers: [],
     panels: [],
     loaded: new Map(),
-    aliases: new Map(),
     grid: null,
     ready: false,
     dirty: false,
@@ -631,7 +616,6 @@ const live: {
     defaults: [],
     dormant: [],
     conversationReader: undefined,
-    importers: [],
     outcomes: [],
     preset: undefined,
 }
@@ -670,11 +654,9 @@ function clear(): void {
     live.tableSet = null
     live.panels = []
     live.loaded = new Map()
-    live.aliases = new Map()
     live.grid = null
     live.defaults = []
     live.dormant = []
-    live.importers = []
     live.outcomes = []
     live.preset = undefined
     live.conversationReader = undefined
@@ -840,7 +822,7 @@ async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: Lo
     }
     try {
         if (attempt && !loads.isCurrent(attempt)) return
-        await panel.viewer.load(panel.source ?? tables[resolveTableKey(live.aliases, panel.table)])
+        await panel.viewer.load(panel.source ?? tables[panel.table])
     } catch (cause: unknown) {
         if (attempt && !loads.isCurrent(attempt)) return
         fail(cause)
@@ -947,9 +929,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     live.tables = Object.values(tables)
     live.tableSet = tables
     live.loaded = new Map(loadedTables.map((table) => [table.key, table]))
-    live.aliases = combined.aliases
     live.conversationReader = combined.conversationReader
-    live.importers = combined.importers
     live.outcomes = combined.outcomes
     live.preset = combined.preset
     renderAddPanelMenu(loadedTables)
@@ -1020,7 +1000,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
 async function openDrillIn(attempt: LoadAttempt): Promise<{ text: string; warn: boolean } | null> {
     const link = drillIn?.() ?? null
     if (link === null || live.grid === null || live.tableSet === null) return null
-    const key = resolveTableKey(live.aliases, link.dataset)
+    const key = link.dataset
     const table = live.loaded.get(key)
     if (table === undefined) {
         const failed = live.outcomes.find((outcome) => outcome.key === key && outcome.state === 'failed')
@@ -1080,11 +1060,10 @@ function dormantNote(): string {
 async function buildPanels(saved: ParsedSavedLayout | null, attempt: LoadAttempt): Promise<void> {
     const tables = live.tableSet
     if (tables === null || live.grid === null) return
-    const shipped = defaultsById(live.defaults)
+    const shipped = new Map(live.defaults.map((panel) => [panel.id, panel]))
     // A saved panel whose table this load lacks stays out of the grid but in the layout: see
-    // `partitionPanels`. The shipped panels are already only the loaded tables'. A retired key
-    // counts as loaded when a dataset declared it; the panel keeps that key for the next save.
-    const readable = new Set([...live.loaded.keys(), ...live.aliases.keys()])
+    // `partitionPanels`. The shipped panels only reference loaded tables.
+    const readable = new Set(live.loaded.keys())
     const { live: selectedPanels, dormant } =
         saved?.version === 2
             ? partitionPanels(saved.panels.map((panel): Panel => ({ ...panel })), readable)
@@ -1096,7 +1075,7 @@ async function buildPanels(saved: ParsedSavedLayout | null, attempt: LoadAttempt
     const pending = selectedPanels.map((panel) => {
         const fallback = shipped.get(panel.id)?.config ?? { plugin: 'Datagrid', settings: true }
         const config = saved?.version === 1 ? (saved.configs[panel.title] ?? panel.config) : panel.config
-        return createLivePanel(panel, live.loaded.get(resolveTableKey(live.aliases, panel.table))!, config, fallback)
+        return createLivePanel(panel, live.loaded.get(panel.table)!, config, fallback)
     })
     live.grid.batchUpdate(false)
 
@@ -1456,7 +1435,6 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
         reload: root.querySelector<HTMLButtonElement>('#reload')!,
         discard: root.querySelector<HTMLButtonElement>('#discard')!,
         addPanelMenu: root.querySelector<HTMLElement>('#add-panel-menu')!,
-        importLegacy: root.querySelector<HTMLButtonElement>('#import-legacy')!,
         menus: Array.from(root.querySelectorAll<HTMLDetailsElement>('.analytics-menu')),
         savePersonal: root.querySelector<HTMLButtonElement>('#save-personal')!,
         saveMain: root.querySelector<HTMLButtonElement>('#save-main')!,
@@ -1477,30 +1455,6 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
             })
         )
     }
-    toolbar.importLegacy.addEventListener('click', () => {
-        closeMenu(toolbar.importLegacy)
-        const tableSet = live.tableSet
-        if (!live.project || !live.ready || live.importers.length === 0) return
-        void (async () => {
-            let imported = 0
-            for (const importer of live.importers) {
-                const found = await importer()
-                if (live.tableSet !== tableSet) return
-                for (const panel of [...(found ?? [])].reverse()) {
-                    const table = resolveTableKey(live.aliases, panel.table)
-                    if (!live.loaded.has(table)) continue
-                    addCustomPanel(table, panel)
-                    imported += 1
-                }
-            }
-            if (imported === 0) {
-                setStatus('No saved panels to import exist for this project.')
-                return
-            }
-            setLayoutStatus('unsaved imported panels')
-            setStatus('Imported your saved panels. Save as mine to keep them in this layout.')
-        })().catch((cause: unknown) => setStatus(`Could not import layout: ${messageOf(cause)}`, true))
-    })
     const beforeUnload = (event: BeforeUnloadEvent) => {
         if (live.dirty) { event.preventDefault(); event.returnValue = '' }
     }

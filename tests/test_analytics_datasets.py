@@ -480,100 +480,21 @@ def test_socket_disconnect_reaches_the_dataset_provider() -> None:
     assert not thread.is_alive()
 
 
-# --- retired layouts: legacy ids, shipped order, and an application's saved-panel import ---------
-
-
-def test_a_default_panel_declares_the_saved_ids_and_order_it_answers_for() -> None:
-    panel = DefaultPanel(id="by-day", title="Revenue per day", legacy_ids=("shop-revenue", "old:by_day"), order=3)
+def test_a_default_panel_declares_its_order() -> None:
+    panel = DefaultPanel(id="by-day", title="Revenue per day", order=3)
     descriptor = _dataset(panels=[panel]).descriptor()["panels"][0]
-    assert descriptor["legacy_ids"] == ["shop-revenue", "old:by_day"]
     assert descriptor["order"] == 3
-    # Undeclared, neither key appears: an existing application's descriptor is unchanged.
     plain = _dataset().descriptor()["panels"][0]
-    assert "legacy_ids" not in plain and "order" not in plain
+    assert "order" not in plain
 
 
 @pytest.mark.parametrize(
     ("panel", "message"),
     [
-        (DefaultPanel(id="p", title="P", legacy_ids=("../facts",)), "legacy_ids"),
-        (DefaultPanel(id="p", title="P", legacy_ids=tuple(f"id-{n}" for n in range(9))), "legacy_ids"),
         (DefaultPanel(id="p", title="P", order=True), "order"),  # type: ignore[arg-type]
         (DefaultPanel(id="p", title="P", order=5000), "order"),
     ],
 )
-def test_malformed_legacy_ids_or_order_fail_at_build(panel, message) -> None:
+def test_malformed_order_fail_at_build(panel, message) -> None:
     with pytest.raises(DatasetDefinitionError, match=message):
         _dataset(panels=[panel])
-
-
-def test_a_saved_panel_id_resolves_to_exactly_one_panel() -> None:
-    first = _dataset(panels=[DefaultPanel(id="a", title="A", legacy_ids=("old-a",))])
-    second = _dataset(id="shop.refunds", panels=[DefaultPanel(id="b", title="B", legacy_ids=("old-a",))])
-    with pytest.raises(DatasetDefinitionError, match="ambiguous"):
-        analytics(datasets=[first, second])
-    # A current panel id (`dataset/panel`) can never be declared as a saved one: no slash is allowed.
-    with pytest.raises(DatasetDefinitionError, match="legacy_ids"):
-        _dataset(id="shop.refunds", panels=[DefaultPanel(id="b", title="B", legacy_ids=("shop.orders/a",))])
-
-
-def test_a_layout_import_needs_datasets_to_import_onto() -> None:
-    with pytest.raises(DatasetDefinitionError, match="layout_import"):
-        analytics(layout_import=lambda operator: [])
-
-
-def test_the_layout_import_reads_the_operators_panels_mapped_onto_datasets(db, monkeypatch) -> None:
-    from rb2.analytics import ImportedPanel
-
-    seen: list[str | None] = []
-
-    async def earlier(operator):
-        seen.append(operator)
-        return [ImportedPanel("shop.orders", "Old revenue", {"plugin": "Y Bar", "columns": ["total"]})]
-
-    with _client(db, monkeypatch, analytics(datasets=[_dataset()], layout_import=earlier)) as client:
-        assert client.get("/api/analytics/datasets").json()["imports"] is True
-        answer = client.get("/api/analytics/datasets/imports?operator=ada%40example.com")
-    assert answer.status_code == 200
-    assert answer.json() == {
-        "panels": [
-            {"dataset": "shop.orders", "title": "Old revenue", "config": {"plugin": "Y Bar", "columns": ["total"]}}
-        ]
-    }
-    assert seen == ["ada@example.com"]
-
-
-def test_without_a_layout_import_there_is_no_import_operation(db, monkeypatch) -> None:
-    with _client(db, monkeypatch, analytics(datasets=[_dataset()])) as client:
-        assert "imports" not in client.get("/api/analytics/datasets").json()
-        assert client.get("/api/analytics/datasets/imports").status_code == 404
-
-
-def test_the_layout_import_refuses_an_unsigned_call(db, monkeypatch) -> None:
-    extension = analytics(datasets=[_dataset()], layout_import=lambda operator: [])
-    with _client(db, monkeypatch, extension, signed=False) as client:
-        assert client.get("/api/analytics/datasets/imports").status_code == 401
-
-
-@pytest.mark.parametrize(
-    ("answer", "status", "error"),
-    [
-        (lambda operator: [object()], 502, "import_contract"),
-        (lambda operator: [_imported("other.table")], 502, "import_contract"),
-        (lambda operator: [_imported("shop.orders", config={"x": float("nan")})], 502, "import_contract"),
-        (lambda operator: [_imported("shop.orders", config={"x": "y" * 70_000})], 502, "import_contract"),
-        (lambda operator: [_imported("shop.orders")] * 51, 502, "import_contract"),
-        (lambda operator: (_ for _ in ()).throw(RuntimeError("store down")), 502, "import_failed"),
-        (lambda operator: (_ for _ in ()).throw(DatasetAccessDenied("not yours")), 403, "access_denied"),
-    ],
-)
-def test_a_failing_or_malformed_import_is_an_error_never_an_empty_answer(answer, status, error) -> None:
-    response = asyncio.run(dataset_router_module.run_import([_dataset()], answer, "ada@example.com"))
-    assert response.status_code == status
-    assert error in response.body.decode()
-
-
-def _imported(dataset: str, config: dict | None = None):
-    from rb2.analytics import ImportedPanel
-
-    return ImportedPanel(dataset, "Panel", config if config is not None else {"plugin": "Datagrid"})

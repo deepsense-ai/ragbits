@@ -179,7 +179,7 @@ Notes for whoever touches the frontend next:
 An application adds its own tables with `app.use(analytics(datasets=[...]))`: typed descriptors
 plus in-process providers, served through two launcher-signed operations
 (`GET /api/analytics/datasets`, `POST /api/analytics/datasets/{id}/query`) and rendered by the same
-console page; `layout_import=` adds a third, `GET /api/analytics/datasets/imports`. `native=False`
+console page. `native=False`
 serves only the datasets. See
 Application analytics datasets and
 [`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).

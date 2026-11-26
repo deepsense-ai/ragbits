@@ -11,7 +11,5 @@ workflow. `CONSOLE_URL` overrides the preview origin; `UI_SMOKE_OUTPUT` selects 
 screenshot and result directory (default `/tmp/console-smoke`). It covers desktop
 and mobile navigation, failed configuration saves, a single manual run, immediate
 panel rename/save, and unified Analytics using one Perspective engine. It also checks a saved
-panel on a retired table key reading the application dataset that declares it, importing an
-application's earlier saved panels, generating a query panel, saving the combined layout (with the
-retired key written back unchanged), paging history records, and opening the legacy
+panel on an application dataset, generating a query panel, saving the layout, paging history records, and opening the legacy
 business-analytics URL.

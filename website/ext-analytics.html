@@ -77,7 +77,6 @@ analytics(datasets=[TICKETS])</code></pre>
 <tr><td><code>datasets</code></td><td><code>()</code></td><td>Your application's own datasets. They are checked when the app is built, and a bad definition fails startup naming itself.</td></tr>
 <tr><td><code>native</code></td><td><code>True</code></td><td><code>False</code> drops the built-in conversation tables and the overview totals, for an app whose analytics are only its datasets.</td></tr>
 <tr><td><code>providers</code></td><td><code>True</code></td><td>Also show the datasets other installed extensions declare under the <code>rb2.analytics.datasets</code> entry point, such as <code>evaluations.scores</code>. Each is served only while its extension is enabled.</td></tr>
-<tr><td><code>layout_import</code></td><td><code>None</code></td><td>A callable that offers the panels saved in a dashboard your app had before, mapped onto your datasets. It needs at least one dataset and only reads.</td></tr>
 </tbody></table></div>
 <p>The seeding command takes these flags after <code>seed</code>. <code>--db</code>, the path of the scratch file, is required and goes before it.</p>
 <div class="table"><table>

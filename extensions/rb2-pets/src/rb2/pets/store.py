@@ -83,7 +83,7 @@ class PetStore:
                 raise ValueError("Unknown pet")
             if not available(row, selected):
                 raise PermissionError("This pet is locked")
-            row.update(selected=selected, enabled=enabled, visibility_initialized=True)
+            row.update(selected=selected, enabled=enabled)
             txn.put(COLLECTIONS, (tenant, user), row)
             return snapshot(row, self.pets)
 
@@ -150,19 +150,3 @@ class PetStore:
         earned.update(achieved)
         row["earned"] = sorted(earned)
         txn.put(COLLECTIONS, (tenant, user), row)
-
-    async def initialize_visibility(self, tenant: str, user: str, enabled: bool) -> None:
-        """Import a host's former preference once without overwriting a saved collection."""
-        # Read first: after the first turn there is nothing to import, and a write transaction per
-        # turn would queue every other conversation behind redb's one writer.
-        if await self.db.aread(lambda view: bool(load(view, tenant, user).get("visibility_initialized"))):
-            return
-
-        def save(txn: WriteView) -> None:
-            row = load(txn, tenant, user)
-            if not row.get("visibility_initialized"):
-                row["enabled"] = enabled
-                row["visibility_initialized"] = True
-                txn.put(COLLECTIONS, (tenant, user), row)
-
-        await self.db.awrite(save, MODULE.module_id, replicate=Context(tenant))

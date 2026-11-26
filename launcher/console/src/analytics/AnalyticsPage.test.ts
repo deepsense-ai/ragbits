@@ -21,11 +21,10 @@ describe('AnalyticsPage composition', () => {
         expect(options?.sources?.map((source) => source.id)).toEqual(['native', 'datasets'])
     })
 
-    it('leaves "Add panel" for the dashboard to fill from what loaded, and hides the legacy import until a source offers one', () => {
+    it('leaves "Add panel" for the dashboard to fill from what loaded', () => {
         render(createElement(AnalyticsPage))
 
         expect(document.querySelector('#add-panel-menu')?.children).toHaveLength(0)
-        expect(document.querySelector('#import-legacy')).toHaveAttribute('hidden')
     })
 })
 
@@ -136,13 +135,6 @@ describe('AnalyticsPage accessibility', () => {
         expect(screen.getAllByRole('group')[1].querySelector('summary')).toHaveAttribute('aria-expanded', 'false')
     })
 
-    it('keeps the import action product-neutral and in the layout disclosure', () => {
-        render(createElement(AnalyticsPage))
-
-        const disclosure = screen.getAllByRole('group')[1]
-        // Hidden until a loaded source can import, and a hidden control has no accessible name yet.
-        expect(disclosure.querySelector('#import-legacy')).toHaveTextContent('import earlier saved panels')
-    })
 
     it('offers no history browser without conversation access', () => {
         render(createElement(AnalyticsPage))

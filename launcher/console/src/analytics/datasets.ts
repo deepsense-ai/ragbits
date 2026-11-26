@@ -13,7 +13,7 @@
  * naming the dataset — never an empty table, which would read as "no data".
  */
 import { readinessOf, type LinkFilter, type ModuleReadiness } from '../insights/contract'
-import { datasetImportsPath, datasetQueryPath, datasetsPath } from '../launcherAnalytics'
+import { datasetQueryPath, datasetsPath } from '../launcherAnalytics'
 import { describeScopeNote, scopeRows, sinceDate, UNSCOPED, type PageScope, type ScopeColumns, type ScopeNote } from './scope'
 import {
     messageOf,
@@ -32,10 +32,6 @@ export const DATASET_SCHEMA_VERSION = 1
 export const DATASET_ID = /^[a-z][a-z0-9_]{0,31}(?:\.[a-z][a-z0-9_]{0,31}){1,2}$/
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 const PANEL_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
-/** Mirrors `ragbits_analytics.datasets.LEGACY_PANEL_ID`: a panel id an older page saved. */
-const LEGACY_PANEL_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$/
-const MAX_LEGACY_IDS = 8
-const MAX_IMPORTED_PANELS = 50
 const MAX_DATASETS = 32
 
 const COLUMN_TYPES: readonly ColumnType[] = ['string', 'integer', 'float', 'boolean', 'datetime']
@@ -78,14 +74,11 @@ export interface DatasetPanel {
     time_bucket: { column: string; unit: string; name: string } | null
     width: number
     height: number
-    /** Saved panel ids this default answers for, declared by the application. */
-    legacy_ids: string[]
     /** Placement among every dataset's default panels, lower first; ties keep declaration order. */
     order: number
 }
 
 export interface DatasetDescriptor {
-    legacy_tables?: string[]
     id: string
     version: number
     title: string
@@ -98,8 +91,6 @@ export interface DatasetDescriptor {
 
 export interface Discovery {
     datasets: DatasetDescriptor[]
-    /** The application offers panels its earlier dashboard saved, mapped onto these datasets. */
-    imports: boolean
     /** Datasets refused, each with its reason — surfaced, not silently dropped. */
     rejected: { id: string; reason: string }[]
     /** The Analytics module's `insights` readiness block; `null` from a project older than it. */
@@ -191,10 +182,6 @@ function parsePanel(value: unknown, columns: Set<string>, datetimes: Set<string>
     const width = positiveInt(value.width, `${where} width`)
     const height = positiveInt(value.height, `${where} height`)
     if (width > 12 || height > 24) fail(`${where} is larger than the grid`)
-    const legacyIds = value.legacy_ids ?? []
-    if (!Array.isArray(legacyIds) || legacyIds.length > MAX_LEGACY_IDS || legacyIds.some((id) => typeof id !== 'string' || !LEGACY_PANEL_ID.test(id))) {
-        fail(`${where} legacy_ids is invalid`)
-    }
     const order = value.order ?? 0
     if (!Number.isInteger(order) || Math.abs(order as number) > 1000) fail(`${where} order is invalid`)
     return {
@@ -210,7 +197,6 @@ function parsePanel(value: unknown, columns: Set<string>, datetimes: Set<string>
         time_bucket: bucket,
         width,
         height,
-        legacy_ids: legacyIds as string[],
         order: order as number,
     }
 }
@@ -234,14 +220,11 @@ export function parseDescriptor(value: unknown): DatasetDescriptor {
     const panels = (Array.isArray(value.panels) ? value.panels : fail('panels are not a list')).map((panel) => parsePanel(panel, columnNames, datetimes))
     if (new Set(panels.map((panel) => panel.id)).size !== panels.length) fail('it declares a panel twice')
     const limits = isRecord(value.limits) ? value.limits : fail('it declares no limits')
-    const legacy = value.legacy_tables ?? []
-    if (!Array.isArray(legacy) || legacy.length > 16 || legacy.some((key) => typeof key !== 'string' || !NAME.test(key))) fail('legacy_tables is invalid')
     const defaultRows = positiveInt(limits.default_rows, 'default_rows')
     const maxRows = positiveInt(limits.max_rows, 'max_rows')
     if (defaultRows > maxRows) fail('default_rows exceeds max_rows')
     return {
         id: value.id,
-        legacy_tables: legacy,
         version: positiveInt(value.version, 'version'),
         title: text(value.title, 'title', 160),
         description: value.description === undefined ? '' : text(value.description, 'description'),
@@ -264,8 +247,7 @@ export function parseDiscovery(value: unknown): Discovery {
         )
     }
     if (!Array.isArray(value.datasets) || value.datasets.length > MAX_DATASETS) throw new Error('the dataset discovery answer has no dataset list')
-    if (value.imports !== undefined && typeof value.imports !== 'boolean') throw new Error('the dataset discovery answer has an invalid imports flag')
-    const discovery: Discovery = { datasets: [], imports: value.imports === true, rejected: [], readiness: readinessOf(value) }
+    const discovery: Discovery = { datasets: [], rejected: [], readiness: readinessOf(value) }
     if (value.layout !== undefined) {
         try {
             discovery.preset = parsePreset(value.layout)
@@ -324,7 +306,6 @@ export function datasetTable(dataset: DatasetDescriptor, answer: DatasetAnswer):
     const conversation = dataset.columns.find((column) => column.role === 'conversation_id')
     return {
         key: dataset.id,
-        legacyTables: dataset.legacy_tables,
         title: dataset.title,
         schema: Object.fromEntries(dataset.columns.map((column) => [column.name, column.type])),
         rows: answer.rows,
@@ -435,9 +416,7 @@ export function panelSpec(dataset: DatasetDescriptor, panel: DatasetPanel): Pane
     if (panel.time_bucket) {
         config.expressions = { [panel.time_bucket.name]: `bucket("${panel.time_bucket.column}", '${panel.time_bucket.unit}')` }
     }
-    const spec: PanelSpec = { id: datasetPanelId(dataset.id, panel.id), title: panel.title, table: dataset.id, w: panel.width, h: panel.height, config }
-    if (panel.legacy_ids.length) spec.legacyIds = [...panel.legacy_ids]
-    return spec
+    return { id: datasetPanelId(dataset.id, panel.id), title: panel.title, table: dataset.id, w: panel.width, h: panel.height, config }
 }
 
 /**
@@ -450,29 +429,6 @@ export function orderedDefaults(datasets: readonly DatasetDescriptor[]): PanelSp
         .map((entry, index) => ({ ...entry, index }))
         .sort((a, b) => a.panel.order - b.panel.order || a.index - b.index)
         .map((entry) => entry.spec)
-}
-
-/** An imported panel, as the import operation answers it. */
-export interface ImportedPanel {
-    table: string
-    title: string
-    config: Record<string, unknown>
-}
-
-/**
- * The import operation's answer: each panel names a dataset this discovery described. A panel on a
- * dataset this console did not load is dropped by the caller, not here — its data may load next time.
- */
-export function parseImports(value: unknown, known: ReadonlySet<string>): ImportedPanel[] {
-    if (!isRecord(value) || !Array.isArray(value.panels) || value.panels.length > MAX_IMPORTED_PANELS) {
-        throw new Error('the layout import answer is incompatible — restart the project and reload this page')
-    }
-    return value.panels.map((panel): ImportedPanel => {
-        if (!isRecord(panel) || typeof panel.dataset !== 'string' || !known.has(panel.dataset)) throw new Error('the layout import names an unknown dataset')
-        if (typeof panel.title !== 'string' || panel.title.length === 0 || panel.title.length > 160) throw new Error('the layout import has an invalid title')
-        if (!isRecord(panel.config)) throw new Error('the layout import has an invalid panel config')
-        return { table: panel.dataset, title: panel.title, config: panel.config }
-    })
 }
 
 function formatMetric(value: number | null, format: MetricFormat): string {
@@ -503,8 +459,7 @@ async function failureOf(response: Response): Promise<string> {
     const detail = isRecord(body) && typeof body.detail === 'string' ? body.detail : `HTTP ${response.status}`
     const error = isRecord(body) && typeof body.error === 'string' ? body.error : null
     if (error === 'provider_failed' || error === 'provider_contract') return `provider failed — ${detail}`
-    if (error === 'import_failed' || error === 'import_contract') return `layout import failed — ${detail}`
-    if (error === 'provider_timeout' || error === 'import_timeout') return 'provider timed out'
+    if (error === 'provider_timeout') return 'provider timed out'
     if (response.status === 403) return `access refused — ${detail}`
     return detail
 }
@@ -601,15 +556,6 @@ export const datasetSource: AnalyticsSource = {
         load.agents = [...agents]
         load.defaults = orderedDefaults(loaded)
         if (!signal.aborted) described = discovery.datasets.map(guideOf)
-        if (discovery.imports) {
-            const known = new Set(discovery.datasets.map((dataset) => dataset.id))
-            load.importPanels = async () => {
-                const reply = await fetch(datasetImportsPath(project.name))
-                if (reply.status === 404) return null
-                if (!reply.ok) throw new Error(await failureOf(reply))
-                return parseImports(await reply.json(), known)
-            }
-        }
         load.summary = clauses.length ? clauses.map((clause) => clause.text).join(' · ') : null
         load.warn = clauses.some((clause) => clause.warn)
         return load

@@ -713,33 +713,6 @@ fn dataset_query_path(dataset: &str, operator: &str) -> String {
     format!("/api/analytics/datasets/{dataset}/query?operator={}", path_segment(operator))
 }
 
-/// The relayed path for an application's layout import, carrying the authenticated operator whose
-/// saved panels it reads — the same encoding and trust as [`dataset_query_path`].
-fn dataset_imports_path(operator: &str) -> String {
-    format!("/api/analytics/datasets/imports?operator={}", path_segment(operator))
-}
-
-/// Panels an application's earlier dashboard saved for this operator, mapped by the application
-/// onto its datasets (`ragbits_analytics.dataset_router`, `layout_import`). Read-only on both sides:
-/// the console adds them to the layout on screen and the operator decides whether to save, so the
-/// application's store stays as it was — the backup a rollback reads.
-pub async fn agent_analytics_dataset_imports(
-    State(state): State<AppState>,
-    Path(name): Path<String>,
-    Extension(principal): Extension<AdminPrincipal>,
-) -> Response {
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::GET,
-        &dataset_imports_path(&principal.subject),
-        None,
-        Scope::Analytics,
-        SCAN_TIMEOUT,
-    )
-    .await
-}
-
 /// Read one application dataset. The body is validated as a bounded JSON object and passed on; the
 /// project checks it against the dataset's declaration and answers rows with explicit truncation and
 /// completeness, or a distinct error — relayed with its status, so a provider failure never reaches
@@ -6413,10 +6386,6 @@ mod dataset_relay_tests {
         assert_eq!(
             super::dataset_query_path("shop.orders", "x&operator=root"),
             "/api/analytics/datasets/shop.orders/query?operator=x%26operator%3Droot"
-        );
-        assert_eq!(
-            super::dataset_imports_path("x&operator=root"),
-            "/api/analytics/datasets/imports?operator=x%26operator%3Droot"
         );
     }
 

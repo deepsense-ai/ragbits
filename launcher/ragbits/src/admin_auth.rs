@@ -1177,7 +1177,6 @@ mod gate {
             ("POST", "/api/agents/visible/workflows/job/run", StatusCode::FORBIDDEN),
             ("GET", "/api/agents/visible/analytics/tables/turns", StatusCode::FORBIDDEN),
             ("POST", "/api/agents/visible/analytics/query", StatusCode::FORBIDDEN),
-            ("GET", "/api/agents/visible/analytics/datasets/imports", StatusCode::FORBIDDEN),
         ] {
             let mut request = Request::builder()
                 .method(method)
@@ -1228,25 +1227,6 @@ mod gate {
             ),
             (&history, "GET", "/api/agents/visible/analytics/datasets", StatusCode::FORBIDDEN),
             (&history, "POST", query, StatusCode::FORBIDDEN),
-            // The saved-panel import is layout configuration, gated like discovery.
-            (
-                &analytics,
-                "GET",
-                "/api/agents/visible/analytics/datasets/imports",
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                &analytics,
-                "GET",
-                "/api/agents/secret/analytics/datasets/imports",
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                &history,
-                "GET",
-                "/api/agents/visible/analytics/datasets/imports",
-                StatusCode::FORBIDDEN,
-            ),
         ] {
             let mut request = Request::builder()
                 .method(method)

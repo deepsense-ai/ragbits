@@ -212,14 +212,9 @@ def test_the_owner_downloads_as_an_attachment(client, adapter):
     assert response.headers["cache-control"] == "private, max-age=3600"
 
 
-def test_legacy_uuid_download_and_preview_links_keep_owner_checks(client, adapter, monkeypatch):
+def test_dashed_uuid_download_and_preview_links_are_rejected(client, adapter):
     _produce(client, adapter, "legacy-links")
     legacy_id = str(uuid.UUID(adapter.last.file_id))
-    assert client.get(f"/api/files/{legacy_id}").content == b"DOCX-BYTES"
-    preview = client.get(f"/api/files/{legacy_id}/pages/1")
-    assert preview.status_code == 200
-    assert preview.content == client.get(f"/api/files/{adapter.last.file_id}/pages/1").content
-    monkeypatch.setenv("RAGBITS_USER_ID", "someone-else")
     assert client.get(f"/api/files/{legacy_id}").status_code == 404
     assert client.get(f"/api/files/{legacy_id}/pages/1").status_code == 404
 

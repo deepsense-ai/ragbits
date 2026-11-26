@@ -59,15 +59,6 @@ async def test_achievement_is_idempotent_and_admin_revoke_wins(store: PetStore) 
     assert (await store.select("a", "person", "whale", True))["selected"] == "whale"
 
 
-async def test_legacy_opt_out_is_imported_once(store: PetStore) -> None:
-    await store.access("a", "person", "whale", "grant", "operator")
-    await store.initialize_visibility("a", "person", False)
-    assert (await store.read("a", "person"))["enabled"] is False
-    await store.select("a", "person", "rabbit", True)
-    await store.initialize_visibility("a", "person", False)
-    assert (await store.read("a", "person"))["enabled"] is True
-
-
 async def test_before_turn_does_not_award_and_resume_does_not_count(pets_db: Database, store: PetStore) -> None:
     hooks = PetHooks()
     ctx = SimpleNamespace(

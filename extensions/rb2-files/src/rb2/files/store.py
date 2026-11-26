@@ -275,7 +275,6 @@ class GeneratedFileStore:
         parent_id: str | None,
         version: int,
         metadata: dict[str, Any] | None,
-        created_at: datetime | None = None,
     ) -> GeneratedFile:
         if txn.get(GENERATED, (tenant_id, file_id)) is not None:
             raise ValueError("Generated file ID already exists")
@@ -285,9 +284,7 @@ class GeneratedFileStore:
             intent and intent["epochs"] != _epochs(txn, tenant_id, conversation_id)
         ):
             raise ValueError("Generated file source was erased")
-        now = created_at or now_utc()
-        if now.utcoffset() is None:
-            raise ValueError("Generated file creation time must include a timezone")
+        now = now_utc()
         row = {
             "owner_user_id": owner_user_id,
             "conversation_id": conversation_id,

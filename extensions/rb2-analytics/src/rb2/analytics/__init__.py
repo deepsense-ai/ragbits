@@ -49,8 +49,6 @@ from .datasets import (
     DatasetResult,
     DefaultPanel,
     Filter,
-    ImportedPanel,
-    LayoutImport,
     Metric,
     TimeBucket,
     validate_datasets,
@@ -98,7 +96,6 @@ def analytics(
     *,
     datasets: Sequence[Dataset] = (),
     native: bool = True,
-    layout_import: LayoutImport | None = None,
     providers: bool = True,
     insights: InsightsLayout | None = None,
 ) -> Extension:
@@ -109,10 +106,6 @@ def analytics(
     pulse — for an application whose analytics are only its datasets. The
     result replaces the installed default with the same ``analytics`` id; with neither native nor
     any dataset, the feature is on but exposes no data operation.
-
-    ``layout_import`` lets an application that had its own dashboard offer that dashboard's saved
-    panels to the console, mapped onto its datasets (:class:`ImportedPanel`). It reads, never
-    writes, so the earlier store remains the backup.
 
     ``providers`` adds the datasets other installed extensions declare under
     ``rb2.analytics.datasets`` (:mod:`.providers`, ADR 0270) after the application's own; each is
@@ -125,8 +118,6 @@ def analytics(
     from .router import AgentScope, build_router
 
     checked = validate_datasets(datasets)
-    if layout_import is not None and (not checked or not callable(layout_import)):
-        raise DatasetDefinitionError("layout_import must be a callable, and needs at least one dataset to import onto")
     discovered = discover_dataset_providers() if providers else {}
     own = {dataset.id for dataset in checked}
     for owner, provided in list(discovered.items()):
@@ -145,7 +136,6 @@ def analytics(
                     scope,
                     native=native,
                     datasets=checked,
-                    layout_import=layout_import,
                     owners=owners,
                     layout=preset,
                 )
@@ -186,9 +176,7 @@ __all__ = [
     "DatasetResult",
     "DefaultPanel",
     "Filter",
-    "ImportedPanel",
     "InsightsLayout",
-    "LayoutImport",
     "Metric",
     "TimeBucket",
     "analytics",

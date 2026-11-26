@@ -916,11 +916,6 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/analytics/datasets",
             get(admin::agent_analytics_datasets).layer(need(perm::ANALYTICS_READ)),
         )
-        // An application's saved-panel import is layout configuration, not rows: discovery's gate.
-        .route(
-            "/api/agents/{name}/analytics/datasets/imports",
-            get(admin::agent_analytics_dataset_imports).layer(need(perm::ANALYTICS_READ)),
-        )
         .route(
             "/api/agents/{name}/analytics/datasets/{dataset}/query",
             post(admin::agent_analytics_dataset_query).layer(need(perm::ANALYTICS_READ)),

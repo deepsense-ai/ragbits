@@ -1,14 +1,13 @@
 import { DATASET_ID } from './datasets'
 
 /**
- * The table a saved panel reads: a native table, an application dataset's namespaced id, or a key an
- * application retired and still declares on the dataset that replaced it (`legacy_tables`). A string
+ * The table a saved panel reads: a native table or an application dataset's namespaced id. A string
  * rather than a union because datasets are whatever a project declares — the check is
  * {@link isSavedTableName}, and whether the table is *loaded* is decided per load, never here.
  */
 export type SavedTableName = string
 
-/** A plain table key: every native name, and the shape the library requires of a retired one. */
+/** A plain table key: the shape used by native tables. */
 const TABLE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 
 /**

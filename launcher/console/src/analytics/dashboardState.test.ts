@@ -57,9 +57,7 @@ describe('saved dashboard layouts', () => {
         expect(layout?.version === 2 && layout.panels[0].table).toBe('shop.orders')
     })
 
-    it('keeps accepting every table name a layout saved before datasets existed, and any retired key an application may declare', () => {
-        // The retired keys are the application's (`legacy_tables`), so the console holds no list of them:
-        // an unrecognised key keeps its panel dormant rather than making the whole layout unreadable.
+    it('accepts native and unknown table keys so unavailable panels can stay dormant', () => {
         for (const table of ['conversations', 'turns', 'annotations', 'subagents', 'business_turns', 'business_llm_calls', 'unknown']) {
             expect(parseSavedLayout(`{"version":2,"panels":[{"id":"x","title":"x","table":"${table}","config":{}}]}`)).not.toBeNull()
         }

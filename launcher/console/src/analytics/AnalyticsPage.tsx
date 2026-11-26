@@ -172,11 +172,6 @@ export function AnalyticsPage({
                             <I name="chevron" size={14} />
                         </summary>
                         <div className="analytics-menu-popover">
-                            {/* Shown by `dashboard.ts` only when the project offers panels its earlier
-                                dashboard saved (`analytics(layout_import=...)`), mapped onto its datasets. */}
-                            <button id="import-legacy" type="button" hidden>
-                                import earlier saved panels
-                            </button>
                             <button
                                 id="save-personal"
                                 type="button"

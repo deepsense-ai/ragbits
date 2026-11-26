@@ -621,7 +621,8 @@ def test_reinviting_a_pending_address_updates_it_in_place(db_conn, tenant):
     assert len(pending) == 1 and pending[0]["permission"] == "write"
 
 
-def test_an_expired_pending_share_is_neither_claimable_nor_shown_as_waiting(db_conn, tenant):
+@pytest.mark.parametrize("expiry", ["past", "absent", "null"])
+def test_an_expired_pending_share_is_neither_claimable_nor_shown_as_waiting(db_conn, tenant, expiry):
     """A pending share bounds its own wait: the email-bound invite links it
     replaced expired, and an address that never signs in would otherwise sit in the owner's panel as
     "waiting for first sign-in" forever."""
@@ -630,7 +631,14 @@ def test_an_expired_pending_share_is_neither_claimable_nor_shown_as_waiting(db_c
     store.upsert_pending_share(tenant, "c1", "slow@acme.com", "alice", Permission.WRITE)
     assert len(store.list_pending_shares(tenant, "c1", "alice")) == 1
 
-    _expire_pending_shares(db_conn, tenant)  # age it past its TTL
+    with db_conn.write_sync("shares") as txn:
+        key = (tenant, "c1", "slow@acme.com")
+        row = txn.get(PENDING_SHARES, key)
+        if expiry == "absent":
+            del row["expires_at"]
+        else:
+            row["expires_at"] = None if expiry == "null" else now_utc() - timedelta(days=1)
+        txn.put(PENDING_SHARES, key, row)
 
     assert store.list_pending_shares(tenant, "c1", "alice") == []  # not shown as still waiting
     assert store.claim_pending_shares(tenant, "google_slow", "slow@acme.com") == 0

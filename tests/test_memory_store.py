@@ -7,8 +7,7 @@ erasure sweeps it.
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import pytest
 from cryptography.fernet import Fernet
@@ -67,47 +66,6 @@ async def test_an_entry_round_trips_and_is_ciphertext_on_disk(store, db_conn, te
     assert b"bullet points" not in raw["content"]
 
 
-async def test_import_preserves_history_and_never_overwrites_live_edits(store, db_conn, tenant):
-    template = await _note(store, tenant, "alice", "template")
-    historical_time = datetime(2020, 1, 2, tzinfo=timezone.utc)
-    entry = replace(
-        template,
-        id="historical-id",
-        content="  historical memory\n",
-        use_count=12,
-        reinforce_count=4,
-        last_reinforced_at=historical_time,
-        last_used_at=historical_time,
-        valid_from=historical_time,
-        valid_until=datetime(2030, 1, 1, tzinfo=timezone.utc),
-        created_at=historical_time,
-        updated_at=historical_time,
-        source_conversation_id="old-chat",
-    )
-    assert await db_conn.awrite(lambda txn: store.import_entry_in(txn, entry), "memory")
-    assert await store.aget(tenant, "alice", entry.id) == entry
-    assert await store.aget(tenant, "bob", entry.id) is None
-    with db_conn.read() as view:
-        assert b"historical memory" not in view.get(ENTRIES, (tenant, "alice", entry.id))["content"]
-
-    await store.aupdate(tenant, "alice", entry.id, content="edited by owner")
-    assert not await db_conn.awrite(lambda txn: store.import_entry_in(txn, entry), "memory")
-    assert (await store.aget(tenant, "alice", entry.id)).content == "edited by owner"
-
-
-async def test_import_rolls_back_with_callers_transaction(store, db_conn, tenant):
-    template = await _note(store, tenant, "alice", "template")
-    entry = replace(template, id="rollback-id")
-
-    def import_then_fail(txn):
-        store.import_entry_in(txn, entry)
-        raise ValueError("migration failed")
-
-    with pytest.raises(ValueError, match="migration failed"):
-        await db_conn.awrite(import_then_fail, "memory")
-    assert await store.aget(tenant, "alice", entry.id) is None
-
-
 async def test_the_store_keeps_no_credential_through_any_write(store, tenant):
     with pytest.raises(MemoryWithheld):
         await _note(store, tenant, "alice", "my password: hunter2222")
@@ -119,25 +77,6 @@ async def test_the_store_keeps_no_credential_through_any_write(store, tenant):
 
     assert [kept.content for kept in await store.alist(tenant, "alice")] == ["Likes tea"]
     assert await store.alist_proposals(tenant, "alice") == []
-
-
-async def test_an_import_refuses_a_credential_and_leaves_the_callers_transaction_to_decide(store, db_conn, tenant):
-    template = await _note(store, tenant, "alice", "template")
-    secret = replace(template, id="secret-id", content="The database is postgres://app:hunter22@db.internal/prod")
-    kept = replace(template, id="kept-id", content="Prefers tables")
-
-    def import_both(txn):
-        skipped = []
-        for entry in (secret, kept):
-            try:
-                store.import_entry_in(txn, entry)
-            except MemoryWithheld:
-                skipped.append(entry.id)
-        return skipped
-
-    assert await db_conn.awrite(import_both, "memory") == ["secret-id"]
-    assert await store.aget(tenant, "alice", "secret-id") is None
-    assert (await store.aget(tenant, "alice", "kept-id")).content == "Prefers tables"
 
 
 async def test_a_row_is_unreadable_under_another_key_or_another_owner(store, db_conn, tenant):

@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -229,34 +228,6 @@ class MemoryStore:
         return alive
 
     # --- writes -----------------------------------------------------------------------------------
-
-    def import_entry_in(self, txn: WriteView, entry: MemoryEntry) -> bool:
-        """Import a historical entry without changing its identity or telemetry.
-
-        Existing IDs are left untouched, including edits made after an earlier import.
-        The caller verifies the source owner and commits its migration marker in the
-        same transaction. Content always passes through the configured cipher.
-
-        Raises :class:`MemoryWithheld` for a text memory never keeps (ADR 0192); the caller decides
-        whether to skip that entry and go on within the same transaction.
-        """
-        if not entry.tenant_id or not entry.user_id or not entry.id:
-            raise ValueError("Memory import requires a tenant, owner and entry ID")
-        refuse_withheld(entry.content)
-        key = (entry.tenant_id, entry.user_id, entry.id)
-        if txn.get(ENTRIES, key) is not None:
-            return False
-        row = asdict(entry)
-        for field in ("id", "tenant_id", "user_id"):
-            row.pop(field)
-        row.update(
-            type=entry.type.value,
-            layer=entry.layer.value,
-            provenance=entry.provenance.value,
-            content=self._sealed(entry.tenant_id, entry.user_id, entry.content),
-        )
-        txn.put(ENTRIES, key, row)
-        return True
 
     def create_in(
         self,

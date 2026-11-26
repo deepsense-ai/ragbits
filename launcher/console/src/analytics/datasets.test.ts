@@ -9,6 +9,7 @@ import {
     datasetSource,
     datasetTable,
     describeAnswer,
+    orderedDefaults,
     panelSpec,
     parseAnswer,
     parseDescriptor,
@@ -84,6 +85,19 @@ describe('one console build renders both example applications', () => {
         expect(shop!.tables[0].conversationLink).toBeUndefined()
         expect(projectOf('support', supportDesk).native).toBe(true)
         expect(projectOf('shop', shopOrders).native).toBe(false)
+    })
+
+    it('orders panels across datasets and keeps declaration order for ties', () => {
+        const shop = parseDescriptor(shopOrders.discovery.datasets[0])
+        const support = parseDescriptor(supportDesk.discovery.datasets[0])
+        shop.panels = [{ ...shop.panels[0], order: 2 }, { ...shop.panels[1], order: 1 }]
+        support.panels = [{ ...support.panels[0], order: 1 }]
+
+        expect(orderedDefaults([shop, support]).map((panel) => panel.id)).toEqual([
+            shop.id + '/' + shop.panels[1].id,
+            support.id + '/' + support.panels[0].id,
+            shop.id + '/' + shop.panels[0].id,
+        ])
     })
 
     it('turns a declarative time bucket into the pivot engine expression, never taking expression text', () => {

@@ -14,7 +14,7 @@ the context allows.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from rb2.db import (
     Context,
@@ -214,10 +214,8 @@ class BugReportStore:
         allow_null_owner: bool,
         message_id: str | None = None,
         message_ids: Sequence[str] = (),
-        created_at: datetime | None = None,
-        check_ownership: bool = True,
     ) -> int | None:
-        if conversation_id is not None and check_ownership:
+        if conversation_id is not None:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
             if (
                 row is None
@@ -226,9 +224,7 @@ class BugReportStore:
             ):
                 return None
 
-        now = created_at or now_utc()
-        if now.utcoffset() is None:
-            raise ValueError("Report creation time must include a timezone")
+        now = now_utc()
         if hourly_limit:
             # Count this user's reports over the trailing hour straight off the BY_USER index:
             # lo = the hour-ago boundary inside the (tenant, user) prefix, hi = the prefix's end.
@@ -269,42 +265,6 @@ class BugReportStore:
         txn.put(BY_USER, (tenant_id, user_id or "", to_us(now), report_id), {})
         if conversation_id is not None:
             txn.put(BY_CONV, (tenant_id, conversation_id, report_id), {})
-        return report_id
-
-    @staticmethod
-    def import_report_in(
-        txn: WriteView,
-        tenant_id: str,
-        *,
-        user_id: str | None,
-        kind: str,
-        description: str,
-        conversation_id: str | None,
-        include_conversation: bool,
-        created_at: datetime,
-        message_id: str | None = None,
-    ) -> int:
-        """Import an existing operational record without delivery or a new filing timestamp.
-
-        The caller verifies source ownership and commits its source-ID marker in this
-        transaction. Historical imports bypass the new-submission rate-limit check.
-        """
-        report_id = BugReportStore._insert_in(
-            txn,
-            tenant_id,
-            user_id=user_id,
-            kind=kind,
-            description=description,
-            conversation_id=conversation_id,
-            include_conversation=include_conversation if conversation_id else False,
-            diagnostics=None,
-            hourly_limit=0,
-            allow_null_owner=False,
-            message_id=message_id,
-            created_at=created_at,
-            check_ownership=False,
-        )
-        assert report_id is not None
         return report_id
 
     def insert_bug_report(

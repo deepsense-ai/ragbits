@@ -8,28 +8,21 @@ from rb2.ext import WEB_CHANNEL_ID, Data, Erasure, Extension, Server, Turn, Turn
 from rb2.ext.record import CONVERSATIONS
 
 from .catalog import PETS, Achievement, Pet, checked, collection
-from .router import LegacyVisibility, router
+from .router import router
 from .store import SCHEMA, PetStore, erase_conversation, erase_tenant
 
 
 class PetHooks(TurnHooks):
     def __init__(
         self,
-        legacy_visibility: LegacyVisibility | None = None,
         achievements: Mapping[str, Achievement] | None = None,
         pets: Sequence[Pet] = PETS,
     ) -> None:
-        self.legacy_visibility = legacy_visibility
         self.pets = tuple(pets)
         self.achievements = dict(achievements or {})
 
     async def before_turn(self, ctx: TurnContext, db: Database) -> None:
         ctx.extras["pets"] = db
-        principal = ctx.principal
-        if self.legacy_visibility and principal and principal.user_id and not principal.is_service_account:
-            await PetStore(db).initialize_visibility(
-                principal.tenant_key, principal.user_id, await self.legacy_visibility(db, principal)
-            )
 
     def in_commit(self, ctx: TurnContext, txn: WriteView, turn_index: int) -> None:
         """Count successful turns atomically with the turn's own commit."""
@@ -50,7 +43,6 @@ class PetHooks(TurnHooks):
 
 def extension(
     *,
-    legacy_visibility: LegacyVisibility | None = None,
     achievements: Mapping[str, Achievement] | None = None,
     pets: Sequence[Pet] = (),
     workspace_entry: bool = True,
@@ -64,10 +56,10 @@ def extension(
     rules = checked(achievements or {}, catalog)
     return Extension(
         "pets",
-        turn=Turn(hooks=PetHooks(legacy_visibility, rules, catalog)),
+        turn=Turn(hooks=PetHooks(rules, catalog)),
         data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
         server=Server(
-            routers=[router(legacy_visibility, rules, catalog)],
+            routers=[router(rules, catalog)],
             config=lambda: {"default": "rabbit", "workspace_entry": bool(workspace_entry)},
         ),
         surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},
