@@ -1,0 +1,83 @@
+# A Slack app manifest for one ragbits project (Slack: Create New App → From a manifest).
+# Replace <BASE_URL> with the project's public origin and path, e.g. https://ragbits.example.com/travel
+# — the same value the project runs with as BASE_URL. Every URL must be HTTPS.
+# It is what rb2.slack.app_manifest() generates for the default app (tests/test_slack_manifest_reference.py
+# fails when the two drift apart); the console's Channels page generates it with the URLs filled in.
+display_information:
+  name: Ragbits agent
+  description: Talk to this project's agent from Slack.
+features:
+  bot_user:
+    display_name: Ragbits agent
+    always_online: true
+  app_home:
+    # The Home tab says where the agent works for the person opening it (ADR 0213).
+    home_tab_enabled: true
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  # Slack's agent messaging experience — the only one a new app can choose. An existing app on the
+  # legacy assistant_view moves to agent_view for good: Slack does not let it go back.
+  agent_view:
+    agent_description: Ask the project's agent anything — each thread is one conversation.
+oauth_config:
+  redirect_urls:
+    - <BASE_URL>/api/connections/callback
+  scopes:
+    bot:
+      - app_mentions:read
+      - channels:history
+      - groups:history
+      - mpim:history
+      - chat:write
+      - im:history
+      - assistant:write
+      - files:read
+      - files:write
+      # What kind of conversation a message came from (conversations.info needs the read scope of
+      # its type): an enabled location's name and type, and the automatic policy's check (ADR 0207).
+      - channels:read
+      - groups:read
+      - mpim:read
+      - im:read
+      # Open the DM telling someone who asked an operator that a channel is on (ADR 0213).
+      - im:write
+    # The Slack connection's user token (rb2.slack.DEFAULT_USER_SCOPES): read-only. users:read and
+    # users:read.email are what the account link itself needs; drop the rest only together with
+    # declare_connection(..., user_scopes=[...]) — a consent short of what the app declares is refused.
+    user:
+      - users:read
+      - users:read.email
+      - search:read
+      - channels:read
+      - channels:history
+      - groups:read
+      - groups:history
+      - im:read
+      - im:history
+      - mpim:read
+      - mpim:history
+      - files:read
+settings:
+  interactivity:
+    is_enabled: true
+    request_url: <BASE_URL>/slack/interactions
+  event_subscriptions:
+    request_url: <BASE_URL>/slack/events
+    bot_events:
+      - app_mention
+      - message.channels
+      - message.groups
+      - message.im
+      - message.mpim
+      # The native Stop button appears only for an app subscribed to agent_session_stopped.
+      - agent_session_stopped
+      - agent_session_title_changed
+      - app_home_opened
+      - app_context_changed
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  # Off: a static bot token would expire 12 hours after rotation is turned on, and once on Slack
+  # does not let it be turned off again. Turn it on only together with rb2.slack.RotatingBotToken
+  # in the main file (and reinstall the app). The console's Channels page generates this file with
+  # the URLs filled in (ADR 0182).
+  token_rotation_enabled: false

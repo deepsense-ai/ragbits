@@ -84,10 +84,21 @@ for path in paths:
     mime = mimetypes.guess_type(path)[0] or "text/plain"
     kind = "image" if mime.startswith("image/") else "document"
     value = base64.b64encode(open(path, "rb").read()).decode()
-    parts.append({"type": kind, "source": {"type": "data", "value": value, "mimeType": mime}, "metadata": {"name": path}})
-body = {"threadId": str(uuid.uuid4()), "runId": str(uuid.uuid4()), "state": {}, "tools": [], "context": [],
-        "forwardedProps": {}, "messages": [{"id": str(uuid.uuid4()), "role": "user", "content": parts}]}
-request = urllib.request.Request("http://localhost:8000/agui", json.dumps(body).encode(), {"content-type": "application/json"})
+    parts.append(
+        {"type": kind, "source": {"type": "data", "value": value, "mimeType": mime}, "metadata": {"name": path}}
+    )
+body = {
+    "threadId": str(uuid.uuid4()),
+    "runId": str(uuid.uuid4()),
+    "state": {},
+    "tools": [],
+    "context": [],
+    "forwardedProps": {},
+    "messages": [{"id": str(uuid.uuid4()), "role": "user", "content": parts}],
+}
+request = urllib.request.Request(
+    "http://localhost:8000/agui", json.dumps(body).encode(), {"content-type": "application/json"}
+)
 for line in urllib.request.urlopen(request, timeout=300):
     if line.startswith(b"data: "):
         event = json.loads(line[6:])

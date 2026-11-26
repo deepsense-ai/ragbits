@@ -5199,7 +5199,10 @@ mod simulation_tests {
         for bad in ["../runs", "A".repeat(32).as_str(), "a".repeat(33).as_str(), ""] {
             let mut body = run_body();
             body["rerun_of"] = bad.into();
-            assert!(parsed(body).unwrap().violation().is_some(), "rerun_of {bad:?} should be refused");
+            assert!(
+                parsed(body).unwrap().violation().is_some(),
+                "rerun_of {bad:?} should be refused"
+            );
         }
         let mut null = run_body();
         null["rerun_of"] = serde_json::Value::Null;

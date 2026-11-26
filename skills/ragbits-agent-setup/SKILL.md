@@ -268,7 +268,9 @@ def attached(agui_history: list) -> list[str | BinaryContent]:
 
 # in the agent function:
 files = attached(agui_history)
-async with agent.run_stream_events([user_input, *files] if files else user_input, message_history=agent_history) as events:
+async with agent.run_stream_events(
+    [user_input, *files] if files else user_input, message_history=agent_history
+) as events:
     async for event in events:
         yield event
 ```

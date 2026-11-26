@@ -2,8 +2,8 @@
 
 `ragbits init` writes three things a person — or, more often now, their coding agent — reads before
 writing a line of `server.py`: the project template, a managed `AGENTS.md` block, and the skills in
-the repository's `skills/` (the launcher has none of its own, ADR 0286). They are documentation that ships as a *product surface*, and
-nothing else in the gate reads them.
+the repository's `skills/` (the launcher has none of its own, ADR 0286). They are documentation that
+ships as a *product surface*, and nothing else in the gate reads them.
 
 So they drifted. `app.set_plugins([...])` survived the plugin list becoming derived from the
 installed extensions (ADR 0021), and `app.add_connection(...)` / `@app.connection_tools(...)`
