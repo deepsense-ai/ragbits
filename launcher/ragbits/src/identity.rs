@@ -393,7 +393,7 @@ impl LauncherIdentity {
 
 /// The cipher for `RAGBITS_STATE_KEY`, or `None` when it is unset or empty. The key is
 /// domain-separated through SHA-256, so the secret may be one the deployment already holds for
-/// another purpose (HostApp passes its database field-encryption key) without the two uses meeting.
+/// another purpose (an application may pass its database field-encryption key) without the two uses meeting.
 fn state_cipher(secret: Option<String>) -> Result<Option<XChaCha20Poly1305>> {
     let Some(secret) = secret.filter(|secret| !secret.is_empty()) else {
         return Ok(None);

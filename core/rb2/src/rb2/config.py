@@ -411,7 +411,7 @@ ENV_DB_BACKEND = "RAGBITS_DB_BACKEND"
 ENV_DB_PATH = "RAGBITS_DB_PATH"
 ENV_STATE_DIR = "RAGBITS_STATE_DIR"
 #: The PostgreSQL DSN. `RAGBITS_DB_DSN` is the name the migration settles on; `RAGBITS_POSTGRES_DSN` is
-#: what HostApp deployments set today and keeps working. Setting both to different values is refused.
+#: what earlier deployments set and keeps working. Setting both to different values is refused.
 ENV_DB_DSN = "RAGBITS_DB_DSN"
 ENV_POSTGRES_DSN = "RAGBITS_POSTGRES_DSN"
 ENV_POSTGRES_SCHEMA = "RAGBITS_POSTGRES_SCHEMA"

@@ -1070,12 +1070,6 @@ a.card:hover { border-color: var(--blue-ink); }
 .diagram .grid { stroke: var(--line); }
 .shot a { display: block; cursor: zoom-in; }
 
-/* ---------- the name: hostapp or ragbits (assets/brand.js) ---------- */
-:root[data-brand="hostapp"] .b-ragbits, :root:not([data-brand="hostapp"]) .b-hostapp { display: none !important; }
-.brand-switch { display: inline-flex; gap: 2px; margin-left: 10px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; vertical-align: middle; }
-.brand-switch a { font-size: 12px; color: var(--muted); text-decoration: none; padding: 1px 9px; border-radius: 999px; }
-.brand-switch a[aria-current] { color: var(--ink); background: var(--surface-2); }
-
 /* ---------- hero wordmark and copy ---------- */
 .hero h1 { font-size: clamp(36px, 4.6vw, 56px); line-height: 1.12; }
 .wordmark { display: inline-flex; align-items: baseline; gap: .14em; white-space: nowrap; margin-right: .12em; }
@@ -1084,7 +1078,6 @@ a.card:hover { border-color: var(--blue-ink); }
   background: linear-gradient(160deg, #3d72ff, var(--blue) 70%); color: #fff; font-size: 1em; font-weight: 700; line-height: 1;
   box-shadow: 0 10px 28px -10px var(--glow), inset 0 1px 0 rgba(255, 255, 255, .25);
 }
-.wm-badge .b-hostapp { font-size: .74em; translate: 0 -.02em; }
 .wm-badge .pet { width: .52em; height: .62em; }
 .wm-name { background: linear-gradient(90deg, #3d6dff, #7c9cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
 :root[data-theme="light"] .wm-name { background-image: linear-gradient(90deg, #1b54ff, #4d7bff); }
@@ -1092,7 +1085,6 @@ a.card:hover { border-color: var(--blue-ink); }
 .hero .lede { margin: 0 0 12px; }
 .hero .lede-lead { margin-top: 24px; font-size: clamp(19px, 1.75vw, 23px); color: color-mix(in srgb, var(--ink) 82%, var(--muted)); font-weight: 500; line-height: 1.4; }
 .hero .lede-last { margin-bottom: 30px; }
-:root[data-brand="hostapp"] .hero .eyebrow .dot { background: #e5233f; }
 
 /* ---------- quick start ---------- */
 .qs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 56px; align-items: center; }

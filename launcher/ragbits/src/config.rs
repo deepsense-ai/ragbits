@@ -2031,12 +2031,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         for auth in ["disabled", "google"] {
-            let raw = format!("[project]\nname = \"hostapp\"\npath = \".\"\nsocket = \"app.sock\"\n[project.env]\nAUTH = \"{auth}\"\n");
+            let raw = format!("[project]\nname = \"acme\"\npath = \".\"\nsocket = \"app.sock\"\n[project.env]\nAUTH = \"{auth}\"\n");
             std::fs::write(&path, &raw).unwrap();
             let config = load_at(&path).unwrap();
-            assert_eq!(config.record("hostapp").unwrap().env["AUTH"], auth);
-            assert_eq!(config.record("hostapp").unwrap().path, dir.path());
-            assert_eq!(config.record("hostapp").unwrap().socket, Some(dir.path().join("app.sock")));
+            assert_eq!(config.record("acme").unwrap().env["AUTH"], auth);
+            assert_eq!(config.record("acme").unwrap().path, dir.path());
+            assert_eq!(config.record("acme").unwrap().socket, Some(dir.path().join("app.sock")));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
         }
         assert!(!dir.path().join("state/registry.redb").exists());
@@ -2071,7 +2071,7 @@ mod tests {
     fn legacy_project_tables_require_explicit_migration() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        for table in ["projects.hostapp", "agents.hostapp"] {
+        for table in ["projects.acme", "agents.acme"] {
             std::fs::write(&path, format!("[{table}]\npath = \".\"\n")).unwrap();
             assert!(load_at(&path)
                 .unwrap_err()

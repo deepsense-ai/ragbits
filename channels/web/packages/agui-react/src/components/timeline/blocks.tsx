@@ -89,7 +89,7 @@ export function UserText({ text }: { text: string }) {
 }
 
 /** `children`, when given, is how the text reads — a host renderer's markup over `item.text`
- *  (HostApp shows its redaction placeholders as chips); the bubble around it stays this one. */
+ *  (an application may show its redaction placeholders as chips); the bubble around it stays this one. */
 export function UserBlock({ item, children }: { item: UserItem; children?: ReactNode }) {
     return (
         <div className="agui-user">

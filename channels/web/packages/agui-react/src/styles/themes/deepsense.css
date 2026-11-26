@@ -191,7 +191,7 @@
 /* --------------------------------------------------------------------------
  * Shell — the sidebar rail, header actions, composer and empty state
  *
- * These are the HostApp shell decisions (rail as a sunken column with the brand and a solid
+ * These are the application shell decisions (rail as a sunken column with the brand and a solid
  * primary action, labelled header actions, the composer as a raised card). Anatomy stays in
  * the components; only the look is here.
  * ------------------------------------------------------------------------ */

@@ -15,7 +15,7 @@ const dataset = {id:'acme.turns',version:1,title:'Exchanges',description:'One ro
 const discovery = {schema_version:1,imports:true,datasets:[dataset]};
 const answer = {dataset:{id:'acme.turns',version:1},rows:[{at:'2026-09-09T10:00:00+00:00',surface:'slack',user_email:'demo@example.com',total_tokens:1200,estimated_cost:0.02}],metrics:{total_cost:0.02},stats:{returned_rows:1,limit:100,truncated:false,complete:true,total_rows:null,stop_reason:null}};
 const imported = {panels:[{dataset:'acme.turns',title:'Earlier exchanges',config:{plugin:'Datagrid',columns:['surface','user_email','total_tokens','estimated_cost']}}]};
-const nativeFacts = { scope:{all_tenants:true,agents:['hostapp'],limit:100},dimensions:[],label_columns:[],conversations:[],turns:[],annotations:[],subagents:[],stats:{returned_conversations:0,returned_rows:0,annotated_conversations:0,annotation_facts:0,truncated:false},totals:{turns:0,messages:0,total_tokens:0,cost_usd:null} };
+const nativeFacts = { scope:{all_tenants:true,agents:['acme'],limit:100},dimensions:[],label_columns:[],conversations:[],turns:[],annotations:[],subagents:[],stats:{returned_conversations:0,returned_rows:0,annotated_conversations:0,annotation_facts:0,truncated:false},totals:{turns:0,messages:0,total_tokens:0,cost_usd:null} };
 (async()=>{
  fs.mkdirSync(output,{recursive:true}); const browser=await chromium.launch({headless:true});const results=[];
  try { for(const width of [1440,390]) {
@@ -25,10 +25,10 @@ const nativeFacts = { scope:{all_tenants:true,agents:['hostapp'],limit:100},dime
    const req=route.request(),url=new URL(req.url()),p=url.pathname,method=req.method();requests.push({path:p,method,body:req.postData()});let body={},status=200;
    if(p.endsWith('/session')) body={...me,authenticated:true,must_change_password:false,providers:[]};
    else if(p.endsWith('/me')) body=me;
-   else if(p.endsWith('/agents')) body={agents:[{name:'hostapp',provider:'local',state:'healthy',path:'/hostapp',framework:'ragbits',autostart:true}]};
+   else if(p.endsWith('/agents')) body={agents:[{name:'acme',provider:'local',state:'healthy',path:'/acme',framework:'ragbits',autostart:true}]};
    else if(p.endsWith('/overview')) body={stats:{agents:1,running:1,uptime_secs:100},settings:{version:'0.1.0',server_port:8000}};
    else if(p.endsWith('/plugins')) body={plugins:[]};
-   else if(p.endsWith('/agents/hostapp')) body={live:{features:{analytics:{panel:{endpoint:'/api/analytics/facts'},datasets:{endpoint:'/api/analytics/datasets'}}}}};
+   else if(p.endsWith('/agents/acme')) body={live:{features:{analytics:{panel:{endpoint:'/api/analytics/facts'},datasets:{endpoint:'/api/analytics/datasets'}}}}};
    else if(p.endsWith('/workflows')) body=[bot];
    else if(p.includes('/workflows/timeseries')) body={range:url.searchParams.get('range'),buckets:Array.from({length:7},(_,i)=>({start:`2026-09-0${i+1}T00:00:00Z`,successful:10+i,failed:i%3}))};
    else if(p.endsWith('/workflows/demo/config')) {if(method==='GET')body={enabled:true,config:{channel:'weekly',fixed:'fixed'}};else if(saveFails){status=503;body={detail:'Temporary failure'}}}
@@ -39,9 +39,9 @@ const nativeFacts = { scope:{all_tenants:true,agents:['hostapp'],limit:100},dime
    else if(p.endsWith('/analytics/datasets/acme.turns/query')) body=answer;
    else if(p.endsWith('/analytics/query')) body={title:'Tokens by agent',explanation:'Total tokens grouped by agent.',table:'turns',config:{plugin:'Datagrid',group_by:['agent'],columns:['total_tokens']}};
    else if(p.includes('/analytics/tables/')) body={source:'aggregate',rows:[{key:['tenant','conversation',url.searchParams.has('after')?2:1],value:{event_type:'TOOL_CALL_START',event:{toolCallName:'search'}}}],next:url.searchParams.has('after')?null:['tenant','conversation',1]};
-   else if(p.endsWith('/analytics/layouts/hostapp/personal')) {status=204;body=null;}
+   else if(p.endsWith('/analytics/layouts/acme/personal')) {status=204;body=null;}
    else if(p.endsWith('/analytics/facts')) body=nativeFacts;
-   else if(p.endsWith('/analytics/layouts/hostapp')) body={personal:null,main:{version:2,panels:[{id:'native',title:'Ragbits conversations',table:'conversations',config:{plugin:'Datagrid',columns:['conversation_id','turns']},x:0,y:0,w:12,h:5},{id:'app-turn-pivot',title:'Saved exchanges',table:'app_turns',config:{plugin:'Datagrid',columns:['surface','total_tokens']},x:0,y:5,w:12,h:5}]}};
+   else if(p.endsWith('/analytics/layouts/acme')) body={personal:null,main:{version:2,panels:[{id:'native',title:'Ragbits conversations',table:'conversations',config:{plugin:'Datagrid',columns:['conversation_id','turns']},x:0,y:0,w:12,h:5},{id:'app-turn-pivot',title:'Saved exchanges',table:'app_turns',config:{plugin:'Datagrid',columns:['surface','total_tokens']},x:0,y:5,w:12,h:5}]}};
    else {status=404;body={detail:'No fixture for '+p};}
    await route.fulfill({status,contentType:'application/json',body:body===null?'':JSON.stringify(body)});
   });
@@ -74,7 +74,7 @@ const nativeFacts = { scope:{all_tenants:true,agents:['hostapp'],limit:100},dime
   await page.screenshot({path:path.join(output,`unified-analytics-${width}.png`),fullPage:true});
   await page.goto(origin+'/admin/business-analytics');
   await page.getByText('Ragbits conversations',{exact:true}).waitFor({timeout:30000});
-  assert.deepEqual(errors,[]);assert.equal(requests.filter(r=>r.method==='POST'&&r.path.includes('/workflows/')).length,1);assert.ok(requests.filter(r=>r.method==='PUT'&&r.path.includes('/workflows/')).every(r=>!JSON.parse(r.body).config.fixed));const saved=requests.find(r=>r.method==='PUT'&&r.path.endsWith('/analytics/layouts/hostapp/personal'));assert.ok(saved);assert.ok(JSON.parse(saved.body).panels.some(p=>p.id==='app-turn-pivot'&&p.table==='app_turns'));assert.equal(requests.filter(r=>r.path.includes('business-analytics')).length,0);
+  assert.deepEqual(errors,[]);assert.equal(requests.filter(r=>r.method==='POST'&&r.path.includes('/workflows/')).length,1);assert.ok(requests.filter(r=>r.method==='PUT'&&r.path.includes('/workflows/')).every(r=>!JSON.parse(r.body).config.fixed));const saved=requests.find(r=>r.method==='PUT'&&r.path.endsWith('/analytics/layouts/acme/personal'));assert.ok(saved);assert.ok(JSON.parse(saved.body).panels.some(p=>p.id==='app-turn-pivot'&&p.table==='app_turns'));assert.equal(requests.filter(r=>r.path.includes('business-analytics')).length,0);
   results.push({width,pageErrors:errors,manualRuns:1,configurationRecovery:true,unifiedAnalytics:true,queryPanel:true,historyPagination:true});await context.close();
  } } finally {await browser.close();}
  fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(results,null,2));console.log(JSON.stringify(results,null,2));

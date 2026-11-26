@@ -69,7 +69,7 @@ def _custom(name: str, value: dict) -> dict:
     return {"type": "CUSTOM", "name": name, "value": value, "timestamp": 1, "rawEvent": {"leak": LEAK}}
 
 
-HOSTAPP_TURN: list[dict] = [
+APP_TURN: list[dict] = [
     {"type": "RUN_STARTED", "threadId": "src", "runId": "r1", "parentRunId": "p", "input": {"messages": [LEAK]}},
     _custom(
         "ragbits.user_message",
@@ -96,15 +96,15 @@ HOSTAPP_TURN: list[dict] = [
     {"type": "ACTIVITY_SNAPSHOT", "messageId": "s1", "activityType": "SUBAGENTS", "content": {"rows": [LEAK]}},
     {"type": "ACTIVITY_DELTA", "messageId": "s1", "activityType": "SUBAGENTS", "patch": [{"value": LEAK}]},
     _custom("ragbits.warning", {"text": f"{LEAK} warning"}),
-    _custom("hostapp.followup_messages", {"messages": [f"{LEAK} ask more"]}),
-    _custom("hostapp.reference", {"id": "ref1", "title": LEAK}),
+    _custom("myapp.followup_messages", {"messages": [f"{LEAK} ask more"]}),
+    _custom("myapp.reference", {"id": "ref1", "title": LEAK}),
     _custom("ragbits.image", {"url": f"/blobs/{LEAK}"}),
     _custom("ragbits.artifact", {"id": "f1", "name": f"{LEAK}.xlsx", "mimeType": "x", "url": "/blobs/f1"}),
     _custom("ragbits.compaction", {"phase": "done", "summary": f"{LEAK} summary"}),
     _custom("ragbits.usage", {"usage": {"m": {"total_tokens": 9}}}),
     _custom("ragbits.context_usage", {"used_tokens": 1}),
-    _custom("hostapp.redaction_summary", {"counts": {"EMAIL": 1}}),
-    _custom("hostapp.conversation_summary", {"text": f"{LEAK} summary"}),
+    _custom("myapp.redaction_summary", {"counts": {"EMAIL": 1}}),
+    _custom("myapp.conversation_summary", {"text": f"{LEAK} summary"}),
     _custom("ragbits.resume_decisions", {"decisions": [LEAK]}),
     _custom("acme.brand_new_event", {"anything": LEAK}),
     {"type": "STATE_SNAPSHOT", "snapshot": {"leak": LEAK}},
@@ -163,7 +163,7 @@ def _shared(policy: ExcerptPolicy, events: list[dict]) -> list[dict]:
 
 
 def test_text_only_copies_the_allowlist_and_nothing_else():
-    shared = _shared(ExcerptPolicy.text_only(), HOSTAPP_TURN)
+    shared = _shared(ExcerptPolicy.text_only(), APP_TURN)
 
     assert shared == TEXT_ONLY_GOLDEN
     assert LEAK not in json.dumps(shared)
@@ -185,14 +185,14 @@ def test_only_a_co_authors_turn_is_marked_as_someone_elses():
 
 
 def test_the_errors_and_tool_rows_preset_adds_only_what_triage_needs():
-    shared = _shared(ExcerptPolicy.with_errors_and_tool_rows(), HOSTAPP_TURN)
+    shared = _shared(ExcerptPolicy.with_errors_and_tool_rows(), APP_TURN)
 
     assert shared == TRIAGE_GOLDEN
     assert LEAK not in json.dumps(shared)
 
 
 def test_an_event_type_the_policy_never_heard_of_is_dropped_until_it_is_allowed():
-    novel = [*HOSTAPP_TURN, {"type": "CUSTOM", "name": "acme.verdict", "value": {"text": "keep", "private": LEAK}}]
+    novel = [*APP_TURN, {"type": "CUSTOM", "name": "acme.verdict", "value": {"text": "keep", "private": LEAK}}]
     allowed = ExcerptPolicy.text_only().allowing(custom={"acme.verdict": ExcerptRule(keep=("text",))})
 
     assert _shared(ExcerptPolicy.text_only(), novel) == TEXT_ONLY_GOLDEN
@@ -205,7 +205,7 @@ def test_a_malformed_event_is_dropped_not_raised(event: dict):
 
 
 def test_a_turn_with_nothing_but_its_lifecycle_left_is_not_an_excerpt_turn():
-    lifecycle = [event for event in HOSTAPP_TURN if event["type"] in ("RUN_STARTED", "RUN_FINISHED")]
+    lifecycle = [event for event in APP_TURN if event["type"] in ("RUN_STARTED", "RUN_FINISHED")]
 
     assert ExcerptEvents.of(_rows(lifecycle), [0], EXCERPT_ID, ExcerptPolicy.text_only()) == []
 

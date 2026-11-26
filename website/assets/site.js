@@ -54,31 +54,7 @@
   };
   var HEAD_ONLY = EARS_UP.concat([HEAD_TOP, HEAD, EYES_OPEN, NOSE, CHIN]);
 
-  /* Under the hostapp name the rabbit is the sensei: a red hachimaki with its knot trailing off the
-     right edge, a long silver beard, and a black belt. Rows follow rabbit(): 8 is the brow, 11–12 the
-     chin, 13–15 the body. The knot draws past the 14-column viewBox; sprite SVGs overflow visibly. */
   var BRAND = window.SITE_BRAND || { key: "ragbits", name: "ragbits", product: "Ragbits", suffix: "v2", full: "Ragbits v2", title: "Ragbits v2" };
-  function sensei(rows, band) {
-    var r = rows.slice();
-    if (band) {
-      r[8] = ".orrrrwwrrrrorr";
-      r[9] = r[9].slice(0, 14) + "rr";
-    }
-    if (r.length > 11) r[11] = "..offmwwmffo..";
-    if (r.length > 12) r[12] = "..offmwwmffo..";
-    if (r.length > 15) {
-      r[13] = ".offfmwwmfffo.";
-      r[14] = "ottttmwwmtttto";
-      r[15] = "offfffmmftftfo";
-    }
-    return r;
-  }
-  if (BRAND.key === "hostapp") {
-    Object.keys(FRAMES).forEach(function (k) { FRAMES[k] = sensei(FRAMES[k], k.indexOf("goggles") !== 0); });
-    DRIVER.wind = sensei(DRIVER.wind, true);
-    DRIVER.happy = sensei(DRIVER.happy, true);
-    HEAD_ONLY = sensei(HEAD_ONLY, true).concat(["....omwwmo....", ".....owwo.....", "......oo......"]);
-  }
   var HEART = [".pp.pp.", "ppppppp", "ppppppp", ".ppppp.", "..ppp..", "...p..."];
   var PALETTE = {
     o: "var(--pet-outline)", e: "var(--pet-eye)", f: "var(--pet-fur)", s: "var(--pet-shade)",
@@ -357,10 +333,7 @@
     if (!el) return;
     el.className = "site-footer";
     el.innerHTML =
-      '<div class="wrap"><div><span class="ds">deepsense.ai</span> · ' + BRAND.name + ' v2. Python packages ship under the working name <code>ragbits</code>.' +
-      '<span class="brand-switch" aria-label="Site name">' + Object.keys(window.SITE_BRANDS || {}).map(function (k) {
-        return '<a href="?brand=' + k + '"' + (k === BRAND.key ? ' aria-current="true"' : "") + ">" + k + "</a>";
-      }).join("") + "</span></div>" +
+      '<div class="wrap"><div><span class="ds">deepsense.ai</span> · ' + BRAND.name + ' v2. Python packages ship under the working name <code>ragbits</code>.</div>' +
       '<nav aria-label="Footer"><a href="docs.html">Docs</a><a href="tutorial-first-agent.html">Tutorials</a><a href="extensions.html">Extensions</a><a href="skills.html">Agent skills</a>' +
       '<a href="' + REPO + '" target="_blank" rel="noopener">GitHub</a><a href="https://deepsense.ai" target="_blank" rel="noopener">deepsense.ai</a></nav></div>';
   }

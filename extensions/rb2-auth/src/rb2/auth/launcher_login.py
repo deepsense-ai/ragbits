@@ -229,7 +229,7 @@ def launcher_login_router(
                 )
             else:
                 raise HTTPException(status_code=403, detail="This application does not admit linking that provider")
-            # Custom applications can use a provider-specific data key (HostApp's google_<sub>).
+            # Custom applications can use a provider-specific data key (for example google_<sub>).
             # A link must never make the same auth account reach a different application's account.
             user = user.model_copy(update={"user_id": session.user.user_id})
             if account_id is not None and account_id(user) != account_id(session.user):

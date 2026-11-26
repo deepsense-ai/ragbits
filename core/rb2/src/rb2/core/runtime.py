@@ -171,7 +171,7 @@ _admission_stops: dict[asyncio.Event, AgentRuntime] = {}
 #: turn's transaction and killing it mid-write is not a repair.
 IN_COMMIT_BUDGET_S = 0.25
 #: How long a replay waits for a turn of the same conversation that is still being saved. The save
-#: runs after the stream ends and includes the persistence policy (HostApp's redaction allows 60 s),
+#: runs after the stream ends and includes the persistence policy (an application's redaction may allow 60 s),
 #: so a reload right after a reply would otherwise read the conversation without that reply.
 REPLAY_PERSIST_WAIT_S = 75.0
 #: How long a turn waits for the previous turn of its conversation to finish committing — the

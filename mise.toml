@@ -101,15 +101,6 @@ run = "uv run pytest -q"
 description = "Run fast unit/contract tests"
 run = "uv run pytest tests/test_core_isolation.py tests/test_annotations_optional.py tests/test_serve_extensions.py -q"
 
-[tasks."test:migration"]
-description = "Run the standalone migration tooling's tests (migration/ — outside the wheel, not part of `test`)"
-run = "uv run pytest migration/tests -q"
-
-[tasks.migration]
-description = "Run the one-off migration tool (migration/ragbits_migration): scan, manifest, reconcile, import, verify, upgrade, runs"
-dir = "migration"
-run = "uv run python -m ragbits_migration"
-
 [tasks."test:frontend"]
 description = "Typecheck, test, and build every web-channel app, then the library build of every package and extension web surface and its consumer smoke check (channels/web)"
 dir = "channels/web"

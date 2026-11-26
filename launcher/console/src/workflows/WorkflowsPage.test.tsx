@@ -135,7 +135,7 @@ afterEach(() => {
 const mount = (...permissions: string[]) =>
   render(
     <WorkflowsPage
-      projects={['hostapp']}
+      projects={['acme']}
       permissions={{
         allow: permissions.map((permission) => ({ permission })),
         deny: [],
@@ -213,7 +213,7 @@ it('runs once and shows the result in the dialog', async () => {
   expect(await screen.findByText('Finished once')).toBeInTheDocument()
   expect(sent.filter((s) => s.method === 'POST')).toEqual([
     {
-      url: '/api/agents/hostapp/workflows/demo/run',
+      url: '/api/agents/acme/workflows/demo/run',
       method: 'POST',
       body: { params: { text: 'hello' } },
     },
@@ -238,12 +238,12 @@ it('never polls after a legacy run: its result is final', async () => {
 const runner = (pollMs = 5) =>
   render(
     <WorkflowsPage
-      projects={['hostapp']}
+      projects={['acme']}
       pollMs={pollMs}
       permissions={{
         allow: ['admin:workflows:read', 'admin:workflows:run'].map((permission) => ({
           permission,
-          projects: ['hostapp'],
+          projects: ['acme'],
         })),
         deny: [],
       }}
@@ -292,8 +292,8 @@ it('polls a background run and cancels it because the workflow advertises cancel
     screen.queryByRole('button', { name: 'Cancel run' }),
   ).not.toBeInTheDocument()
   expect(sent.filter((s) => s.method === 'POST').map((s) => s.url)).toEqual([
-    '/api/agents/hostapp/workflows/reindex/run',
-    '/api/agents/hostapp/workflows/reindex/runs/run1/cancel',
+    '/api/agents/acme/workflows/reindex/run',
+    '/api/agents/acme/workflows/reindex/runs/run1/cancel',
   ])
 })
 

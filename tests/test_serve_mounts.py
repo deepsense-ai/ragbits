@@ -3,7 +3,7 @@
 The framework owns where a mount lands (after every route, ahead of the SPA catch-all, most
 specific first), that its bare path redirects to its root, that a missing static site is a boot
 error or a skipped mount by declaration, and that a mounted app's lifespan runs inside ragbits's
-and unwinds in reverse — the things the HostApp app used to reimplement by moving routes around.
+and unwinds in reverse — the things an application used to reimplement by moving routes around.
 """
 
 from __future__ import annotations

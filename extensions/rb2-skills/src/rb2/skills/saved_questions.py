@@ -1,4 +1,4 @@
-"""Converting HostApp saved questions into user-only personal skills (decision 27).
+"""Converting an application's saved questions into user-only personal skills (decision 27).
 
 A saved question was a title and a query a user asked often. As a skill it is the same two things
 in the format's shape: the title is the ``description`` (what the slash menu shows), the query is
@@ -203,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     """``python -m rb2.skills.saved_questions --db PATH --tenant T EXPORT.json [--dry-run]``"""
     parser = argparse.ArgumentParser(
         prog="rb2.skills.saved_questions",
-        description="Convert a HostApp saved-questions JSON export into user-only personal skills.",
+        description="Convert a saved-questions JSON export into user-only personal skills.",
     )
     parser.add_argument("export", type=Path, help="JSON export of ragbits_saved_questions (decrypted queries)")
     parser.add_argument("--db", required=True, type=Path, help="the agent server's redb file (server stopped)")

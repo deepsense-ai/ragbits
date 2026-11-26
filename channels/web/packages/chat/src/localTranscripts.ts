@@ -1,7 +1,7 @@
 /**
  * Local transcripts — this browser's own turns, kept as they streamed (ADR 0159).
  *
- * An application may rewrite a turn before it is saved (HostApp redacts it), so the server's replay
+ * An application may rewrite a turn before it is saved (redacting it, say), so the server's replay
  * is not always what the writer saw. With the widget's `localTranscripts` on, every turn this
  * browser streams is kept in IndexedDB under the signed-in user, keyed by the turn's run id — the
  * `runId` the client minted for the run, which the agent echoes on `RUN_STARTED` and the server

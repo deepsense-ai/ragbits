@@ -133,11 +133,11 @@ async def test_an_application_failure_keeps_its_code_on_the_run_error():
     """A function that fails with ``RunFailure`` ends the run with that code (ADR 0190)."""
 
     async def fn(user_input, agui_history, agent_history, user_context, settings):
-        raise RunFailure("**The service is down.** Try again later.", code="hostapp.model_unreachable")
+        raise RunFailure("**The service is down.** Try again later.", code="myapp.model_unreachable")
         yield
 
     events = await _collect(PydanticFunctionAdapter(fn=fn), _ctx())
 
     error = next(event for event in events if event.type == EventType.RUN_ERROR)
-    assert error.code == "hostapp.model_unreachable"
+    assert error.code == "myapp.model_unreachable"
     assert error.message == "**The service is down.** Try again later."

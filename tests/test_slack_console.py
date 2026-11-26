@@ -192,7 +192,7 @@ def test_a_tunnel_changes_slack_urls_without_changing_local_sign_in(db_conn, lau
 
 
 def test_a_public_webhook_route_leaves_the_account_link_callback_on_base_url(db_conn, launcher, monkeypatch):
-    monkeypatch.setenv("BASE_URL", "https://hostapp.intra.example")
+    monkeypatch.setenv("BASE_URL", "https://app.intra.example")
     public = "https://slack-hooks.example.com"
     conns = connections()
     declare_connection(conns, client_id="client", client_secret="secret")
@@ -201,7 +201,7 @@ def test_a_public_webhook_route_leaves_the_account_link_callback_on_base_url(db_
         entry = described(client, launcher)
     manifest = manifest_of(entry)
     assert manifest["settings"]["event_subscriptions"]["request_url"] == public + "/slack/events"
-    assert manifest["oauth_config"]["redirect_urls"] == ["https://hostapp.intra.example/api/connections/callback"]
+    assert manifest["oauth_config"]["redirect_urls"] == ["https://app.intra.example/api/connections/callback"]
     assert not any("HTTPS" in problem for problem in entry["problems"])
 
 

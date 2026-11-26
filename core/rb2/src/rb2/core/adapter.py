@@ -132,7 +132,7 @@ class RunFailure(RuntimeError):
     The serve app maps it to a RUN_ERROR with the exception text verbatim and ``code`` (an adapter
     that reports errors itself, such as the Pydantic AI one, carries the code too), so a host's
     chat can tell its application's own messages apart by code and render them as it chooses.
-    Raise it with a message written for the end user. The code is namespaced (``hostapp.budget``),
+    Raise it with a message written for the end user. The code is namespaced (``myapp.budget``),
     so it can never be one of core's own codes, which the widget gives meaning to."""
 
     def __init__(self, message: str, *, code: str) -> None:

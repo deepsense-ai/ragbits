@@ -826,7 +826,7 @@ def _remember_interrupted(
 
     Only the user side is appended. Storing the partial reply as an assistant message would tell the
     next turn the exchange completed (the same reason a failed turn stores none), and an application
-    that pairs its own per-turn records with the assistant messages in memory — HostApp's tool-trace
+    that pairs its own per-turn records with the assistant messages in memory — an application's tool-trace
     replay aligns on exactly that count — would see one assistant message too many. A resume run's
     interrupted question is left to the frontend's replayed messages, as ``confirmations`` explains.
     """

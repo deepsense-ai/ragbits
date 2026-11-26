@@ -11,7 +11,7 @@ Three layers, separated the way ``test_analytics.py`` separates its three:
 - **The routes**, through ``TestClient``, on both sides of the gate. A gate tested only on the allow
   side is not tested, so every scope is proved to open exactly one route family and no other.
 
-The inventory (``docs/migration/storage-ownership-inventory.md`` §4) lists five console consumers of
+The storage-ownership inventory lists five console consumers of
 the launcher's aggregate read side: analytics facts and pulse, the conversation index/transcript/blob,
 reports, the Access tab's per-user usage, and the operator's generic table read.
 :func:`test_every_inventoried_console_read_has_a_host_operation` is the check that each one has an

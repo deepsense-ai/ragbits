@@ -53,7 +53,7 @@ def test_invalid_configuration_fails_before_open(config, monkeypatch):
 def test_explicit_postgres_selection_passes_dsn_and_schema(monkeypatch):
     monkeypatch.setenv("RAGBITS_DB_BACKEND", "postgres")
     monkeypatch.setenv("RAGBITS_POSTGRES_DSN", "dsn")
-    monkeypatch.setenv("RAGBITS_POSTGRES_SCHEMA", "hostapp_ragbits")
+    monkeypatch.setenv("RAGBITS_POSTGRES_SCHEMA", "myapp_ragbits")
     calls = []
     result = object()
 
@@ -63,7 +63,7 @@ def test_explicit_postgres_selection_passes_dsn_and_schema(monkeypatch):
 
     monkeypatch.setattr(Database, "open_postgres", opened)
     assert open_database() is result
-    assert calls == [("dsn", "hostapp_ragbits")]
+    assert calls == [("dsn", "myapp_ragbits")]
     with pytest.raises(ValueError):
         open_database("snapshot.redb")
 

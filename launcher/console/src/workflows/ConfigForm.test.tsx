@@ -143,7 +143,7 @@ it('renders a nullable list as the list itself, with the empty state when unset'
   expect(data().note).toBe('hi')
 })
 
-// HostApp's MentionCommandConfig.command_channels and SlackEchoConfig.channel use these shapes.
+// MentionCommandConfig.command_channels and SlackEchoConfig.channel in a real application use these shapes.
 const nullableConfig: RJSFSchema = {
   type: 'object',
   properties: {

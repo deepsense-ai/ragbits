@@ -135,7 +135,7 @@ dev = [
     # suite does not rest on another package's dependency.
     "pydantic-ai-slim>=2.1.0,<3",
 ]
-# The generated documentation site (`mise run docs:build`); see docs/migration/site-rulings.md §8.
+# The generated documentation site (`mise run docs:build`).
 docs = [
     "mkdocs>=1.6.1,<2",  # MkDocs 2.0 drops the plugin system Material and mkdocstrings rest on.
     "mkdocs-material>=9.6",

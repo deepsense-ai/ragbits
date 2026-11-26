@@ -6,11 +6,8 @@ shared chrome, the rabbit sprites, code blocks and the on-this-page list come fr
 `assets/site.js`, and the styles from `assets/site.css`. The site is dark by default; the header
 toggle switches to light.
 
-The site wears one of two names, set in `assets/brand.js` (loaded synchronously on every page): `hostapp`
-(the default for now, with the rabbit dressed as a sensei: headband, beard and black belt) or `ragbits`.
-Append `?brand=ragbits` or `?brand=hostapp` to any URL to switch (it is remembered), or use the switch in
-the footer. Text that carries the name is marked `data-brand-text`; blocks only one brand shows are
-`.b-hostapp` / `.b-ragbits`.
+The site's name is set once in `assets/brand.js` (loaded synchronously on every page); text that
+carries it is marked `data-brand-text`.
 
 After the hero come a quick start (the `install.sh` one-liner and `ragbits init`, beside a
 video placeholder) and a gallery of the real screenshots in `assets/tour/`.
