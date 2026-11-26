@@ -19,8 +19,8 @@ implementation that meets a version this build does not support fails at boot na
   runtime's credentials stay narrower than its host's. Fixtures in [`v3/`](execution-provider/v3),
   JSON Schemas for every shape in [`v3/schema/`](execution-provider/v3/schema).
 - [`execution-provider/v1.md`](execution-provider/v1.md) — historical: versions 1 and 2, the
-  fixed-replica interface with one embedded database per instance ([ADR 0026](../docs.old/adr/0026-agents-run-behind-one-execution-provider-seam.md),
-  [ADR 0028](../docs.old/adr/0028-registration-is-a-json-spec-of-a-pushed-image.md)). Served by
+  fixed-replica interface with one embedded database per instance (ADR 0026,
+  ADR 0028). Served by
   providers under `/v1/` for as long as a version 2 launcher exists.
 
 ## Agent image

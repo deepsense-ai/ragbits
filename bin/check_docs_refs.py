@@ -4,11 +4,11 @@
 Replaces the retired `noboard upkeep check-refs`. Walks every tracked text file, and fails when
 
 - a relative markdown link (in a tracked ``.md`` file, outside code) resolves to no file or directory,
-- an ``ADR NNNN`` mention (in any tracked source or markdown file) names a number with no
-  ``docs/adr/NNNN-*.md`` (or, for the records kept from before the docs rebuild,
-  ``docs.old/adr/NNNN-*.md``) behind it,
-- an ``@nb/`` reference survives outside the migration's frozen working notes,
-- two records across ``docs/adr/`` and ``docs.old/adr/`` share one number (a bare ``ADR NNNN`` would name either).
+- an ``ADR NNNN`` mention (in any tracked source or markdown file) names a number from 0255 onward
+  with no ``docs/adr/NNNN-*.md`` behind it (records 0001-0254 predate the public repository and are
+  not published, so a mention below 0255 is not checked),
+- an ``@nb/`` reference survives,
+- two records in ``docs/adr/`` share one number.
 
 Stdlib only; run as ``mise run docs:check`` or ``python3 bin/check_docs_refs.py``.
 """
@@ -22,12 +22,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ADR_DIR = ROOT / "docs" / "adr"
-# The decision record from before the docs rebuild: its numbers stay valid and are never reused.
-OLD_ADR_DIR = ROOT / "docs.old" / "adr"
-ADR_DIRS = (ADR_DIR, OLD_ADR_DIR)
+ADR_DIRS = (ADR_DIR,)
+# Records 0001-0254 were written before the repository was public and are not published; their
+# numbers stay valid in comments and are never reused.
+FIRST_PUBLISHED_ADR = 255
 
-# The migration's working notes cite the old noboard numbering and notation on purpose.
-HISTORICAL = ("docs.old/migration/", "docs.old/research/", "docs.old/adr/inventory.md")
+HISTORICAL: tuple[str, ...] = ()
 SOURCE_SUFFIXES = {".py", ".rs", ".ts", ".tsx", ".js", ".toml", ".yml", ".yaml", ".md", ".html"}
 
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
@@ -88,9 +88,11 @@ def check_adr_mentions(path: Path, text: str, known: set[str]) -> list[str]:
     seen = set()
     problems = []
     for number in ADR_MENTION.findall(text):
+        if int(number) < FIRST_PUBLISHED_ADR:
+            continue
         if number not in known and number not in seen:
             seen.add(number)
-            problems.append(f"{path.relative_to(ROOT)}: `ADR {number}` has no record in docs/adr/ or docs.old/adr/")
+            problems.append(f"{path.relative_to(ROOT)}: `ADR {number}` has no record in docs/adr/")
     return problems
 
 

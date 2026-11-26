@@ -262,7 +262,7 @@ _Avoid_: revoked user, banned, locked out, deleted user
 **Removed account**:
 An account an operator deleted from a project's directory: the row, its addresses, its identities,
 its password and its live sessions go in one transaction, and the addresses are free again
-([ADR 0147](../docs.old/adr/0147-an-account-can-be-deleted-from-a-projects-directory.md)). What the
+(ADR 0147). What the
 account *did* stays, under an id that outlives it — erasing that is a different operation
 (ADR 0063). Not an undo: signing in again opens a new account with a new id.
 _Avoid_: disabled user (that one is reversible), erased user (that is the history), purge
@@ -293,10 +293,10 @@ _Avoid_: creator, author (a turn's author may be a grantee), admin
 An agent-local label *this project's administrator* assigns to a user, carried on its own as
 `Principal.roles` / `UserContext.roles` and written by nothing but the project's own access
 directory and the person's *account access*
-([ADR 0073](../docs.old/adr/0073-a-role-is-administrator-assigned-and-separate-from-a-group.md),
-[ADR 0222](../docs.old/adr/0222-a-person-is-one-account-and-the-console-is-the-authority-for-what-it-may-do.md)),
+(ADR 0073,
+ADR 0222),
 plus any *group-derived role* an operator's mapping declared
-([ADR 0237](../docs.old/adr/0237-an-account-is-reached-by-its-linked-identity-and-linking-is-a-deliberate-act.md)).
+(ADR 0237).
 Still agent vocabulary — ragbits ascribes no meaning to any particular role — but a name no identity
 provider can put there on its own, which is what makes it safe to map to *scopes*. What a gate compares is the
 scope, never the role name. Analytics' *role* (a fact row's `main` / `additional` / `seen_only`) is a
@@ -307,10 +307,10 @@ _Avoid_: platform role, admin role, group, scope (a role maps to scopes, it is n
 The name of a gate in an application's code — `reports:read`, `connections:google-drive`,
 `skills:booking_change` — declared in a catalog, held through the roles and grants an administrator
 gave somebody, and compared by every gate
-([ADR 0103](../docs.old/adr/0103-a-scope-is-held-by-role-or-by-grant-and-a-deny-wins.md)). A connection
+(ADR 0103). A connection
 declared `restricted` and a skill whose `SKILL.md` says `metadata: {restricted: true}` each *derive*
 theirs from their own id rather than being configured with one
-([ADR 0143](../docs.old/adr/0143-a-connection-or-a-skill-gates-on-a-scope-it-derives.md)). Carried for a
+(ADR 0143). Carried for a
 turn as `UserContext.scopes`; asked of a request through `rb2.core.scopes.held_scopes`. Distinct
 from an OAuth2 *scope* (the provider's, in a connection's grant) and from a *console permission*
 (which decides who may open a console page).
@@ -455,7 +455,7 @@ The console sign-in provider with `kind = "developer"`: no issuer, so the person
 launcher's sign-in page describes — address, name, groups, roles, scopes, attributes — and the
 address counts as verified. Served only by a launcher bound to loopback, refused at boot otherwise,
 and admitted only by an application that declares `DeveloperSignInProvider`
-([ADR 0167](../docs.old/adr/0167-a-developer-sign-in-is-a-launcher-provider-served-on-loopback-only.md)).
+(ADR 0167).
 For local development; still the one sign-in, ending at the same session as Google.
 _Avoid_: dev login, fake auth, impersonation, the no-auth escape hatch (that is the *anonymous
 principal*), test user

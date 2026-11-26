@@ -4,7 +4,7 @@ The application's identity and login hook under launcher-owned browser authentic
 The launcher signs users in once for both the application and the admin console, resolves their
 current console grants on every request, and forwards an instance-bound signed assertion.
 The application does not host a separate browser login, callback, logout or embed-token endpoint.
-See [ADR 0195](../../docs.old/adr/0195-console-permissions-are-hierarchical-and-browser-authentication-is-always-launcher-owned.md).
+See ADR 0195.
 
 ## Default authentication
 
@@ -20,7 +20,7 @@ if user.has_console_permission("admin:analytics:read"):
 The default admin role holds `admin:*`. Roles and per-user overrides may grant an entire branch
 such as `admin:analytics:*`; a matching deny always wins. A grant names a permission, never a
 project: the launcher runs one project, so a grant it holds is a grant on that project
-([ADR 0240](../../docs.old/adr/0240-a-launchers-configuration-models-one-project.md)). Raw application cookies and embed bearer tokens do not authenticate requests.
+(ADR 0240). Raw application cookies and embed bearer tokens do not authenticate requests.
 
 There is no `[server.console_auth.shared]`, `python_hook` or `roles_from_hook` configuration.
 Configure sign-in providers and session lifetime in the launcher. If a domain allowlist is needed,
@@ -65,7 +65,7 @@ assertion through their own identity extension; the signed hook and private dire
 `Extension.console_permissions` declares the console actions an extension contributes, under
 `admin:<extension-id>:`. Its routes use `require_console_permission` over the authenticated
 principal. The launcher publishes both literal actions and wildcard branches in its Roles and
-Users permission editors. See the [permissions API](../../docs.old/api_reference/extensions/permissions.md).
+Users permission editors. See the permissions API.
 
 ## Storage and administration
 

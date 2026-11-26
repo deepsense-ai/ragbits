@@ -58,5 +58,5 @@ reply (ADR 0013). A crash fails its own turn with the tail of Pi's stderr; the n
 fresh process from the journal. Concurrent conversations are concurrent processes.
 
 `init_agent`-style function registration is not supported — serve `PiAgentAdapter` directly. See
-[ADR 0249](../../docs.old/adr/0249-the-pi-adapter-drives-one-rpc-process-per-turn.md) for the design and
+ADR 0249 for the design and
 `examples/pi_agent/` for a runnable server.

@@ -15,8 +15,7 @@ Three layers:
 | **Serving core + extensions** | `core/rb2`, `extensions/`, `identity/`, `analytics/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
 | **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
 
-("ragbits" is the working codename; brand strings centralize in `rb2/_brand.py` and
-`launcher/ragbits/src/brand.rs`.)
+(Brand strings centralize in `rb2/_brand.py` and `launcher/ragbits/src/brand.rs`.)
 
 ## Deployment isolation
 
@@ -41,7 +40,7 @@ ragbits up
 
 Anything else — another `command`, a socket, console sign-in — goes in a checked-in `ragbits.toml`
 beside the code, found without `RAGBITS_CONFIG`
-([ADR 0194](docs.old/adr/0194-a-project-directory-runs-without-configuration.md)):
+(ADR 0194):
 
 ```toml
 [project]
@@ -106,7 +105,7 @@ console, with its user and role management.
 
 If an operator's credentials are stolen, you do not have to wait for the identity provider. From a
 shell on the launcher's own host, `ragbits revoke <subject>` denies that subject immediately —
-every session they hold, on every device ([ADR 0036](docs.old/adr/0036-an-operator-can-be-locked-out-without-waiting-for-the-idp.md)). Deliberately unavailable through the
+every session they hold, on every device (ADR 0036). Deliberately unavailable through the
 remote API, because a remote administrator is exactly who might be holding the stolen credential.
 
 Projects run through one **execution provider** (`contract/execution-provider/v1.md`). The default
@@ -144,19 +143,14 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 | `extensions/rb2-*/` | Installable extensions, one per distribution, and the providers that plug into them (`rb2-auth-github` beside `rb2-auth`). UI-shipping ones carry their frontend plugin under `src/rb2/*/ui/`. See [Integration kinds](docs/concepts/integration-kinds.md). |
 | `channels/` | Channels: `channels/web/` is the web channel's frontend workspace ([channels/web/README.md](channels/web/README.md)), `channels/rb2-slack/` the Slack channel. |
 | `examples/` | Runnable agents: the travel agent on several SDKs, classification demos, a multi-agent concierge. |
-| `docs/` | **The documentation, being rebuilt** — integration kinds, extensions, channels, the how-tos for writing each, and new decision records (0255 onward). |
-| `docs.old/` | **The documentation from before the rebuild**, kept as-is: the constitution, concept pages, how-tos, tutorials, decision records 0001–0254, and the hand-written stakeholder site (`mise run docs`, `mise run docs:deploy`). |
+| `docs/` | **The documentation** — integration kinds, extensions, channels, the how-tos for writing each, and the decision records (0255 onward). |
 | `CONTEXT-MAP.md`, `*/CONTEXT.md` | **Vocabulary** — the six bounded contexts and one glossary per context, next to its code. |
 
 ## Documentation
 
-- **[docs/README.md](docs.old/README.md)** — the documentation index: the how-to guides by topic (serving
-  agents, the launcher, extensions, the frontend, auth, connections, history, files, sharing,
-  observability, analytics, the console) and the tutorials.
-- **[docs/concepts/](docs.old/README.md)** — how ragbits is shaped and why: the constitution, one
-  document per area as built (the turn record and the AG-UI wire, extensions and channels, the
-  launcher, storage and replication, identity, analytics) and where next.
-- **[docs/adr/README.md](docs.old/adr/README.md)** — why things are the way they are: the decision
+- **[docs/](docs/index.md)** — the documentation: integration kinds, extensions, the how-tos for
+  writing each, and the tutorials (`mise run docs:serve`).
+- **[docs/adr/README.md](docs/adr/README.md)** — why things are the way they are: the decision
   record, indexed by bounded context.
 - **[CONTEXT-MAP.md](CONTEXT-MAP.md)** — the bounded contexts and the words that change meaning
   across a line; each context's `CONTEXT.md` is its glossary.

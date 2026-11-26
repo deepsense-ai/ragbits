@@ -115,4 +115,4 @@ Slack is on when `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN` and `SLACK_TEAM_ID` a
 `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` for the account link; a partial set fails the boot. Without
 them the channel waits, and the launcher console's **Channels → Slack** page generates the Slack
 app. Nobody is answered until an administrator grants `connections:slack` in the console — see
-[Answer in Slack](../../docs.old/how-to/channels/answer_in_slack.md).
+Answer in Slack.

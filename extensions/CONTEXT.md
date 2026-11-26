@@ -126,7 +126,7 @@ _Avoid_: function, tool (bare, for the spec), skill
 What a tool's author claims about it for the surfaces that show it — a title, a group, whether it
 only reads, is destructive, idempotent or reaches an open world (MCP's vocabulary), and the scope
 it is gated on — each unclaimed unless said; claims a surface presents and confirms on, never
-enforced ([ADR 0241](../docs.old/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
+enforced (ADR 0241).
 _Avoid_: annotations (bare — that is Analytics' word for a turn's labels), metadata, hints, tool display
 
 **Unspecified output**:
@@ -134,7 +134,7 @@ A tool declaration that declares no output schema (`output_type=rb2.UNSPECIFIED`
 `output_schema` is `None`) — for a handler whose return annotation is an SDK envelope, such as
 Pydantic AI's bare `ToolReturn`, rather than the value the model sees, and for a tool class's
 methods, whose return was never part of their contract
-([ADR 0243](../docs.old/adr/0243-a-declaration-may-leave-its-output-unspecified-and-pydantic-ai-tools-are-declared-and-rendered-through-it.md)).
+(ADR 0243).
 _Avoid_: null output (that is a declared `None` return), untyped tool
 
 **Schema gate**:
@@ -142,7 +142,7 @@ The one check, in core, that a tool's final input schema is one every adapter ca
 `rb2.validate_declarations`, run at boot on an application's declarations, by
 `rb2.tool_console` at server start on every console tool catalog, and, through
 `validation_errors`, on a producer's tool classes
-([ADR 0242](../docs.old/adr/0242-one-schema-path-and-one-gate-decide-what-a-tool-may-take.md)).
+(ADR 0242).
 _Avoid_: annotation check (it reads the schema, not the annotations), compatibility check (bare)
 
 **Console tool catalog**:
@@ -150,7 +150,7 @@ The tools an application or an extension (`Extension.console_tools`) lets an ope
 from the console's Tools page, each bound by its owner for that operator; the application's catalog
 lists first and owns a name it shares. `rb2.DeclaredToolCatalog` is the common one: fixed
 declarations and one bind function
-([ADR 0241](../docs.old/adr/0241-a-tool-carries-its-annotations-and-extensions-list-tools-in-the-console.md)).
+(ADR 0241).
 _Avoid_: tool registry, tool list, console tools (bare, for the catalog)
 
 **Tool-result screen**:
@@ -313,7 +313,7 @@ deliberately does not use)
 A tool of a connection this user may use but has not connected, offered to the model under the
 real tool's name and schema: calling it runs nothing, puts a *connection prompt* in the turn and
 tells the model the user must connect first
-([ADR 0176](../docs.old/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
+(ADR 0176).
 _Avoid_: stub tool, fake tool, disabled tool
 
 **Connection prompt**:
@@ -327,7 +327,7 @@ _Avoid_: connect popup (the popup is the consent window), connection error
 **Result page**:
 The app's own page the consent popup is sent to, named by `connections(result_page=...)`: it shows
 the connecting step and then the outcome, which it reads once under a one-time id
-([ADR 0224](../docs.old/adr/0224-an-app-may-render-the-connection-popup-on-its-own-page.md)). Without
+(ADR 0224). Without
 one, the connections router renders a plain page.
 _Avoid_: callback page (the callback is the provider's redirect target), error page
 
@@ -335,7 +335,7 @@ _Avoid_: callback page (the callback is the provider's redirect target), error p
 Declared by `restricted=True` on a connection, or `metadata: {restricted: true}` in a skill's
 `SKILL.md`: the thing is offered only to a caller holding the scope it derives from its own id
 (`connections:{id}`, `skills:{name}`), and to nobody at all where no extension decides scopes
-([ADR 0143](../docs.old/adr/0143-a-connection-or-a-skill-gates-on-a-scope-it-derives.md)). The app
+(ADR 0143). The app
 unions those scopes into the catalog it registers.
 _Avoid_: private, gated on a role, required_role (the retired spelling), hidden
 

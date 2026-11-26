@@ -47,7 +47,7 @@ the rows the erase kept — the gravestone, the re-keyed usage rows, an extensio
 — because the aggregate's erase clears the whole scope and would otherwise end an erasure holding
 less than this instance does (ADR 0063).
 
-**Eviction** (ADR 0027, deepsense-ai/ragbits#156) is narrower than a purge, on
+**Eviction** (ADR 0027) is narrower than a purge, on
 purpose, because what it removes must still be readable back from the aggregate:
 
 - **Only after acknowledgement.** A conversation is evicted only when no envelope of it is left

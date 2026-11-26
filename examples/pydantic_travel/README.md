@@ -25,7 +25,7 @@ A Pydantic AI agent that researches flights, with two tools:
   that document" are different requests. `read_trip_document` pulls the text into the model's
   context, for when it has to reason over it; `deliver_trip_document` exports the file and hands it
   straight to the user as a download card via
-  [`rb2.emit_artifact`](../../docs.old/how-to/files/accept_uploads_and_emit_artifacts.md), returning the
+  `rb2.emit_artifact`, returning the
   model nothing but a one-line confirmation. A tool result joins `agent_history` and is replayed on
   every later turn, so reading a document the user only wanted to *have* is a cost paid for the rest
   of the conversation.
@@ -39,7 +39,7 @@ even in the same risk class: Drive's scope is non-sensitive, Gmail's two are res
 ## Skills
 
 Four house procedures the agent follows, written as files rather than paragraphs bolted onto
-`agent.py`'s `SYSTEM_PROMPT` ([Skills](../../docs.old/how-to/extensions/add_skills.md)). They live in
+`agent.py`'s `SYSTEM_PROMPT` (Skills). They live in
 [`../_shared/skills/`](../_shared/skills/) and are shared verbatim with
 [`../claude_travel/`](../claude_travel/README.md), the same way the connected tool classes are: a
 house procedure belongs to the travel desk, not to the SDK serving it.
@@ -87,7 +87,7 @@ This example is also the repo's sign-in test bed: it states **four ways in** as 
 whole of adding a provider ([`../_shared/sign_in.py`](../_shared/sign_in.py), shared verbatim with
 the OpenAI and Claude examples so all three offer the same ways in and build the same callback
 URLs, and
-[Browser authentication](../../docs.old/how-to/auth/sign_users_in.md)).
+Browser authentication).
 
 | Provider | Comes from | On when |
 |---|---|---|
@@ -99,7 +99,7 @@ URLs, and
 Each is skipped rather than half-configured: a button that leads to an error page is worse than no
 button. Deleting a line removes that way in from the routes, `/api/auth/providers`, the sign-in
 screen and the console's create-user form at once, because all four read the one registry
-([ADR 0049](../../docs.old/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md)).
+(ADR 0049).
 
 To exercise SSO with no cloud account, use **Company SSO** — the dev issuer lets you type any
 subject and email, which is what makes the directory rules easy to poke at. To exercise a real one,
@@ -139,7 +139,7 @@ and the serving layer streams + persists everything (event log, agent memory, us
 
 ## Annotations
 
-This example ships `annotations.json`: two [annotation dimensions](../../docs.old/how-to/analytics/configure_dimensions_from_the_console.md)
+This example ships `annotations.json`: two annotation dimensions
 — `intent` (what the traveller is asking for, several labels allowed, judged on the latest message)
 and `trip_purpose` (one label, judged on the conversation so far). After every turn commits, a small
 model picks from each closed set and the labels are stored on the conversation: content-free, so they

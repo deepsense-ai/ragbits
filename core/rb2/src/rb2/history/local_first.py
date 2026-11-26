@@ -31,7 +31,7 @@ Only the async read surface supplements (``aget_conversation``, ``aload_events``
 ``alist_conversations``, ``amaterialize``, ``RecordBlobStore.aget``): the sync methods run inside
 a turn's write transaction or a worker thread, where a network round-trip is exactly what
 ADR 0014 forbids holding a view across. ``next_turn_index`` stays local as well — numbering
-after a handover is the lease's business (ADR 0027, deepsense-ai/ragbits#155), which
+after a handover is the lease's business (ADR 0027), which
 reads ``last_replicated_seq`` from the lease row, not from a row scan.
 """
 

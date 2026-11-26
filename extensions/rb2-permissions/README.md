@@ -31,9 +31,9 @@ its tools with `permitted_tools(scopes_of(ctx), tools, {"hubspot__search": "tool
 The `permissions:admin` scope is always declared and is what the `/api/permissions` admin routes
 require. Role mappings are edited on the launcher console's **Roles & permissions** page and one
 account's direct grants and denies on its row under **Users**
-([ADR 0107](../../docs.old/adr/0107-project-scopes-are-administered-from-the-launcher-console.md),
-[ADR 0222](../../docs.old/adr/0222-a-person-is-one-account-and-the-console-is-the-authority-for-what-it-may-do.md)).
+(ADR 0107,
+ADR 0222).
 The chat plugin draws one thing: an *Admin console* entry in the workspace menu, for a caller who
 holds `permissions:admin` when the application publishes the console's address;
 `permissions(workspace_entry=False)` drops it. See
-[Gate routes and tools on scopes](../../docs.old/how-to/auth/gate_routes_and_tools_on_scopes.md).
+Gate routes and tools on scopes.

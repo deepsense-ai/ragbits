@@ -3,7 +3,7 @@
 ragbits's ubiquitous language is split across six bounded contexts. Each context owns its words in
 a `CONTEXT.md` at its home directory, next to the code it names; this map says which context owns
 which words, which other directories each speaks for, and how the contexts touch. The
-[constitution](docs.old/concepts/constitution.md) is the frame every context is written under.
+constitution is the frame every context is written under.
 
 *ragbits* is a working name; the tree is written so a rename is a search-and-replace.
 

@@ -36,12 +36,12 @@ Another host — e.g. internal-rag over an async SQLAlchemy stack — implements
 own store.
 
 **Who reads the labels back:** `rb2-analytics` aggregates them per conversation alongside spend
-([ADR 0022](../../docs.old/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md)). It reads only what this package's `merge_annotations` already stores and adds nothing
+(ADR 0022). It reads only what this package's `merge_annotations` already stores and adds nothing
 to the write path — which is why the stored shape's two costs are worth knowing about here: the record
 carries no timestamp (recoverable from the turn it stamps) and each turn overwrites the last, so only
 the sticky `seen` union preserves any history at all.
 
-See [ADR 0010](../../docs.old/adr/0010-annotations-are-opt-in-closed-label-classification-in-the-turn-transaction.md) (the seam's semantics); the persistence inversion behind the injected seams and this extraction are
+See ADR 0010 (the seam's semantics); the persistence inversion behind the injected seams and this extraction are
 done work.
 
 ## Status, readiness and Insights

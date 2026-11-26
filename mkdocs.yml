@@ -5,14 +5,10 @@ repo_name: deepsense-ai/ragbits
 site_dir: site
 docs_dir: docs
 
-# The documentation is being rebuilt around the five integration kinds. Everything written before
-# the rebuild is kept, unbuilt, in docs.old/ (its decision record included: ADR 0001-0254 live in
-# docs.old/adr/ and keep their numbers; new records continue the sequence in docs/adr/).
-# The ADR compaction audit is an editorial working note read in the repository, not a site page:
-# its relative links into docs.old/ resolve there (and are checked by docs:check), not on the site.
+# The documentation is built around the five integration kinds. Decision records start at 0255;
+# records 0001-0254 predate the public repository and are not published.
 exclude_docs: |
   /README.md
-  /adr-audit.md
 
 # Every page is reachable from the nav except the decision record, which is reached from its index
 # and from the concept pages that cite it.

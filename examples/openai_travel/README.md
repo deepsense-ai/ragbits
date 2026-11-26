@@ -21,7 +21,7 @@ same flight-research agent, same two tools, so you can compare the two SDKs on o
   All three tool classes are shared verbatim with the Pydantic and Claude travel examples, and all
   three connections declare a `required_role`, so an administrator grants `google-calendar`,
   `google-gmail` or `google-drive` in the console's Access tab before the Connect button appears
-  ([ADR 0074](../../docs.old/adr/0074-a-connection-may-be-gated-on-an-administrator-assigned-role.md)). They share one OAuth2 client
+  (ADR 0074). They share one OAuth2 client
   and one callback route (`/api/connections/callback`), so adding one needs no second redirect URI.
 
 
@@ -59,8 +59,8 @@ button. Redirect URIs are built from `BASE_URL`, so they follow wherever the app
 `{BASE_URL}/api/connections/callback` for every tool connection. Under the launcher that prefix is
 the agent's own (`http://localhost:8000/<name>/…`), and a `.env` change needs the **launcher**
 restarted, not just the agent. See
-[Browser authentication](../../docs.old/how-to/auth/sign_users_in.md)
-and [ADR 0049](../../docs.old/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md).
+Browser authentication
+and ADR 0049.
 
 ## `agent.py`
 

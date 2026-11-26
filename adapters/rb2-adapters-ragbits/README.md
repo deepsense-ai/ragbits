@@ -148,7 +148,7 @@ re-run reproduces it and finds the approval. The corollary: if the model picks *
 on the re-run, the id changes and the user is asked again.
 
 One upstream gap rides along: a confirmation turn bills one model call fewer than it made, because
-v1 drops the text-only summary call's usage before it reaches any consumer (the compatibility notes). The
+v1 drops the text-only summary call's usage before it reaches any consumer. The
 adapter reports what v1 hands it rather than estimating the difference.
 
 ## Uploads
@@ -164,7 +164,7 @@ v1's own ingestion contract.
 ## Context-window rescue
 
 When a conversation outgrows the model, the class adapter folds the old history into a summary and
-retries the run once ([ADR 0015](../../docs.old/adr/0015-agent-memory-is-an-append-only-journal-with-checkpoints.md)). The function and ChatInterface adapters cannot retry — a
+retries the run once (ADR 0015). The function and ChatInterface adapters cannot retry — a
 consumer's side effects already happened — so their rescue is memory-only: the *stored* history is
 shortened so the user's next message fits, and this turn fails readably. Set
 `RagbitsFunctionAdapter.compaction_llm` to summarize rather than trim.
@@ -204,7 +204,7 @@ CUSTOM event rather than vanishing. The gaps are all in the app shell around the
 - **`user_settings.form`** — the client's settings *values* reach `ChatContext` (so an app that
   reads them works), but the declarative form is never published to the UI.
 - **`ui_customization.header.subtitle` / `.logo` / `.meta`** — only `header.title` is mirrored;
-  ragbits's `UIConfig` has nowhere to put the rest (the compatibility notes).
+  ragbits's `UIConfig` has nowhere to put the rest.
 - **A v1 app's own HTTP routes** (`RagbitsAPI` extras, `/api/theme`) — mounting them is
   `RagbitsApp.use_router(router, prefix=)`.
 

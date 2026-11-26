@@ -75,18 +75,18 @@ repeated per row: filter and group by them, never sum them.
 Both readers use `ragbits-analytics-core`, shipped through the existing `rb2-db` wheel
 (`rb2.db.analytics`): this extension's scan in the project's own process, and the project host's
 console reads (`rb2.host.console_reads`), which is what the console is answered from
-([ADR 0127](../../docs.old/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)).
+(ADR 0127).
 The launcher keeps no aggregate copy of its own any more; it takes only the shared row limits from
 the crate. Neither reader prices a call: spend is the `cost_usd` the store
 stamped on each `llm_calls` row when it was written, from the registry (seed plus the application's
 `register_pricing`) in force at that instant, so the two readers sum the same figure by construction.
-See [ADR 0077](../../docs.old/adr/0077-analytics-calculations-are-shared-rust.md) and
-[ADR 0124](../../docs.old/adr/0124-a-model-call-is-priced-once-at-write-time.md).
+See ADR 0077 and
+ADR 0124.
 
 ## Cost and bounds
 
 Every request is a **full project scan** across all tenants — four scans with a msgpack decode per row, and no
-index, because the labels are opaque bytes inside a value field. [ADR 0014](../../docs.old/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md) is explicit that new access
+index, because the labels are opaque bytes inside a value field. ADR 0014 is explicit that new access
 patterns pay for their own index tables, and none exists yet.
 
 So the scan merge-reads the keyspaces in bounded chunks. A 10-second deadline and client
@@ -138,7 +138,7 @@ mise run analytics:dashboard    # seed, build, serve, and print the URL
 The default twelve panels — spend by purpose and sub-agent failure rate and latency among them — are only a starting point. GridStack makes them movable and resizable; a
 panel can be removed, and `Add panel` creates a fresh Perspective datagrid from any fact table or
 dataset the load brought. The **Layout** menu stores the list, geometry and viewer configs on the
-launcher ([ADR 0035](../../docs.old/adr/0035-analytics-dashboard-layouts-are-launcher-state.md)):
+launcher (ADR 0035):
 `save as mine` keeps one layout per operator, `save for the project` publishes the starting point
 for every operator without one of their own, and `reset mine` / `reset the project's` delete them,
 falling back to the project's layout and then the shipped one. The writes go to the launcher's
@@ -148,7 +148,7 @@ of this adds a write path to the project or to this extension.
 A layout an earlier console saved in browser `localStorage` is still read, as a legacy copy, and is
 removed when a personal layout is saved. Layout authorization does not replace the separate
 cross-tenant analytics access boundary in
-[ADR 0022](../../docs.old/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md).
+ADR 0022.
 
 The demo seeds rows under `trip_concierge`, the agent the project it serves
 (`examples/trip_concierge`) registers. It gives the launcher the seeded file as `[storage] path`
@@ -185,7 +185,7 @@ plus in-process providers, served through two launcher-signed operations
 (`GET /api/analytics/datasets`, `POST /api/analytics/datasets/{id}/query`) and rendered by the same
 console page; `layout_import=` adds a third, `GET /api/analytics/datasets/imports`. `native=False`
 serves only the datasets. See
-[Application analytics datasets](../../docs.old/how-to/analytics/show_your_own_datasets.md) and
+Application analytics datasets and
 [`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).
 
 ## Insights

@@ -19,7 +19,7 @@ Where the product is installed from (ADR 0277): for now the website, served by
 `bin/serve_website.py` with `install.sh`, the launcher binaries, the wheel index, the prebuilt chat
 UI and the extension catalog beside its pages. The installer records its URL; `RAGBITS_DIST_URL`
 overrides it. A project made outside a checkout resolves its packages from it.
-_Avoid_: CDN, registry, distribution server, docs site (that is `docs.old/`)
+_Avoid_: CDN, registry, distribution server, docs site (that is `docs/`)
 
 **Installer**:
 `install.sh` on the site: puts `ragbits` on the PATH and the chat UI beside it, and installs uv.
@@ -138,7 +138,7 @@ _Avoid_: proxy (that one forwards the browser's own request untouched), passthro
 **Triage status**:
 Where a filed report stands with the team — `new`, `accepted`, `in-progress`, `done` or `declined`.
 The launcher's own record beside its copy of the report
-([ADR 0146](../docs.old/adr/0146-report-triage-is-the-launchers-record-beside-the-projects-report.md)),
+(ADR 0146),
 moved by an operator holding `reports.triage`; a rated message has none, because a thumb is nothing
 to accept or decline.
 _Avoid_: report state, ticket status, workflow state
@@ -188,7 +188,7 @@ _Avoid_: grace period (the granting side of the same duration), timeout, shutdow
 
 ### Runtime scheduling
 
-The vocabulary of execution-provider contract version 3 and [ADR 0127](../docs.old/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md),
+The vocabulary of execution-provider contract version 3 and ADR 0127,
 as `launcher/ragbits/src/scheduler` uses it.
 
 **Host**:

@@ -28,8 +28,8 @@ app.use(
 ```
 
 The distribution declares a `rb2.extensions` entry point, but installed alone it is inert
-([ADR 0104](../../docs.old/adr/0104-an-in-scope-feature-is-inert-until-the-application-declares-it.md)):
+(ADR 0104):
 no routes and no lifespan, only `features.workflows` announced as `{"enabled": false}`, until the
 application hands over `workflows(...)`. See
-[Configurable workflows](../../docs.old/how-to/console/expose_workflows.md) and
+Configurable workflows and
 [`examples/workflow_ops`](../../examples/workflow_ops/README.md).
