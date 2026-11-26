@@ -11,7 +11,6 @@ import pytest
 import rb2
 from rb2.core.channel import Channel
 from rb2.core.extension import Extension
-from rb2.core.registration import clear_registry
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Database
 from rb2.serve import configuration, lifecycle
@@ -20,7 +19,6 @@ from rb2.serve.app import build_fastapi_app
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch):
-    clear_registry()
     for name in (
         "RAGBITS_DISABLE_EXTENSIONS",
         "RAGBITS_AGGREGATE_URL",
@@ -32,8 +30,6 @@ def isolated_environment(monkeypatch):
     monkeypatch.setenv("BASE_URL", "http://localhost:8000")
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    yield
-    clear_registry()
 
 
 async def test_empty_and_populated_apps_never_inherit_global_or_other_app_agents(db, monkeypatch):
@@ -50,8 +46,6 @@ async def test_empty_and_populated_apps_never_inherit_global_or_other_app_agents
     async def agent(*args):
         yield
 
-    with pytest.deprecated_call(match="process-global"):
-        rb2.init_agent(agent, name="legacy")
     first = rb2.create_app()
     first.agent(agent, name="first")
     second = rb2.create_app()
@@ -65,25 +59,10 @@ async def test_empty_and_populated_apps_never_inherit_global_or_other_app_agents
     assert builds == ["first", "second"]
 
 
-async def test_legacy_factory_takes_a_warned_snapshot(db, monkeypatch):
-    from rb2.core import registration
-
-    monkeypatch.setattr(
-        registration,
-        "adapter_module",
-        lambda framework: SimpleNamespace(build_adapter=lambda reg: SimpleNamespace(sdk=reg.name)),
-    )
-
-    async def agent(*args):
-        yield
-
-    with pytest.deprecated_call():
-        rb2.init_agent(agent, name="old")
-    with pytest.deprecated_call(match="process-global"):
-        app = build_fastapi_app(db=db, extensions={})
-    clear_registry()
+async def test_empty_factory_serves_no_agents(db):
+    app = build_fastapi_app(db=db, extensions={})
     async with app.router.lifespan_context(app):
-        assert set(app.state.runtime.adapters) == {"old"}
+        assert app.state.runtime.adapters == {}
 
 
 def test_explicit_adapters_do_not_build_replaced_registrations(monkeypatch):

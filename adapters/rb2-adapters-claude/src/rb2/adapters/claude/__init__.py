@@ -23,15 +23,15 @@ _link_tool_calls()
 
 
 def build_adapter(registration: AgentRegistration):
-    """``init_agent``-style function registration is not implemented for this SDK yet.
+    """``app.agent``-style function registration is not implemented for this SDK yet.
 
     The Claude Agent SDK's orchestration (session resume, the database session store) lives inside
     the adapter, not the agent function — serve ``ClaudeAgentAdapter`` directly via
-    ``create_app(adapters=...)`` instead.
+    ``app.fastapi(adapters=...)`` instead.
     """
     raise NotImplementedError(
-        f"agent {registration.name!r}: framework='claude_agent' does not support init_agent yet; "
-        "use ClaudeAgentAdapter with create_app(adapters=...)"
+        f"agent {registration.name!r}: framework='claude_agent' does not support app.agent yet; "
+        "use ClaudeAgentAdapter with app.fastapi(adapters=...)"
     )
 
 

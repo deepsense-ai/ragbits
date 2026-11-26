@@ -10,7 +10,6 @@ import rb2
 from fastapi.testclient import TestClient
 from rb2.core.channel import Channel, ChannelAction, ChannelActionRefused, ChannelDescription, ChannelFact
 from rb2.core.extension import Extension
-from rb2.core.registration import clear_registry
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Database
 from rb2.web import WebChannel
@@ -20,7 +19,6 @@ CHANNELS = "/api/console/channels"
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    clear_registry()
     for name in (
         "RAGBITS_DISABLE_EXTENSIONS",
         "RAGBITS_AGGREGATE_URL",

@@ -20,13 +20,13 @@ if TYPE_CHECKING:
 
 
 def build_adapter(registration: AgentRegistration):
-    """``init_agent``-style function registration is not implemented for Pi.
+    """``app.agent``-style function registration is not implemented for Pi.
 
     Pi runs its own agent loop in its own process — there is no agent object for a function to drive
     — so serve ``PiAgentAdapter`` directly via ``app.fastapi(adapters=...)`` instead.
     """
     raise NotImplementedError(
-        f"agent {registration.name!r}: framework='pi' does not support init_agent; "
+        f"agent {registration.name!r}: framework='pi' does not support app.agent; "
         "use PiAgentAdapter with app.fastapi(adapters=...)"
     )
 

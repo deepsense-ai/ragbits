@@ -11,7 +11,6 @@ from types import ModuleType
 
 import pytest
 from fastapi.testclient import TestClient
-from rb2.core.registration import clear_registry
 from rb2.db import Database
 from rb2.voice_elevenlabs import ElevenLabsVoice
 from rb2.voice_mistral import MistralVoice
@@ -23,7 +22,6 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "desktop_assista
 def example(monkeypatch: pytest.MonkeyPatch, tenant: str):
     """The example's `server` module, imported fresh: its siblings import as `agent`, a name every
     example uses, so neither may outlive the test."""
-    clear_registry()
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("PYDANTIC_AI_MODEL", "test")
@@ -44,7 +42,6 @@ def example(monkeypatch: pytest.MonkeyPatch, tenant: str):
     for name in ("agent", "server"):
         sys.modules.pop(name, None)
     sys.modules.update(stale)
-    clear_registry()
 
 
 def serve(module: ModuleType, tmp_path: Path) -> TestClient:

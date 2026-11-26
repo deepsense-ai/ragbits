@@ -105,21 +105,10 @@ def share_lookups_per_hour() -> int:
     return hourly_cap("RAGBITS_SHARE_LOOKUPS_PER_HOUR", DEFAULT_SHARE_LOOKUPS_PER_HOUR)
 
 
-def default_agent() -> str:
-    """Which agent adapter handles a run when the request doesn't pick one (``forwardedProps.agent``).
-
-    ``AGUI_AGENT`` wins; otherwise the first ``init_agent`` registration; otherwise the demo default.
-    """
+def default_agent() -> str | None:
+    """The configured default agent for a new conversation."""
     load_env()
-    configured = os.getenv("AGUI_AGENT")
-    if configured:
-        return configured
-    from .registration import registered_agents
-
-    registered = registered_agents()
-    if registered:
-        return next(iter(registered))
-    return "pydantic_ai"
+    return os.getenv("AGUI_AGENT") or None
 
 
 def serve_host() -> str:

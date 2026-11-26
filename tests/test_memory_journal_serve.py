@@ -2,7 +2,7 @@
 
 Runs against the shared embedded database (``build_fastapi_app(db=db_conn)``). Two stub adapters
 drive the full pipeline: one cuts its own delta (the bring-your-own-agent shape), one hands back
-only the full state (the ``init_agent`` function shape — the serve layer prefix-cuts it).
+only the full state (the ``app.agent`` function shape — the serve layer prefix-cuts it).
 Covered: rows persist atomically with the turn and feed the next one, the serve-side cut appends
 entries for append-only producers and checkpoints for history rewriters, a concurrent write
 degrades to a checkpoint, and erasure leaves nothing behind. (The cancel path is covered in
@@ -47,7 +47,7 @@ class JournalStubAdapter:
 
 
 class WholeStateAdapter:
-    """The init_agent function shape: only the full final state, the serve layer cuts the delta.
+    """The app.agent function shape: only the full final state, the serve layer cuts the delta.
     ``rewrite=True`` models a consumer function that edits the history it was handed. ``sdk`` is
     per-instance: a conversation is pinned to its first turn's sdk, so the two variants must not
     share one."""

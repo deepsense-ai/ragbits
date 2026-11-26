@@ -10,7 +10,6 @@ from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from rb2.core.channel import Channel
 from rb2.core.extension import Extension
-from rb2.core.registration import clear_registry
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.mounts import Mount, attach_mounts
 from rb2.serve.routes import api_endpoints, http_routes, mount_claims, route_key
@@ -22,13 +21,10 @@ from starlette.routing import Route
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch):
-    clear_registry()
     monkeypatch.delenv("RAGBITS_DISABLE_EXTENSIONS", raising=False)
     monkeypatch.setenv("BASE_URL", "http://localhost:8000")
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    yield
-    clear_registry()
 
 
 def _nested() -> APIRouter:

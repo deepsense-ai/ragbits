@@ -5,7 +5,7 @@ imports the SDK; ``rb2.core.registration`` resolves this module for ``framework=
 
 Two serving shapes (mirroring the Pydantic adapter): ``OpenAIAgentAdapter`` for a bring-your-own
 ``agents.Agent`` served via ``app.fastapi(adapters=...)``, and ``OpenAIFunctionAdapter`` for a
-function registered with ``rb2.init_agent`` — the latter is what ``build_adapter`` builds.
+function registered with ``app.agent`` — the latter is what ``build_adapter`` builds.
 """
 
 from __future__ import annotations

@@ -53,7 +53,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -267,8 +267,7 @@ def build_fastapi_app(
     ``RagbitsApp``); ``None`` discovers every installed one — no channel among them, since a channel
     is only there when an application adds it (ADR 0168). ``rosters``
     is each agent's declared extension roster (``{agent name: ExtensionRoster}``, ADR 0038);
-    ``None`` with no ``adapters`` reads the process-global ``init_agent`` registry's, and an agent
-    without one gets every installed extension in id order. ``persistence_policy`` prepares
+    an agent without one gets every installed extension in id order. ``persistence_policy`` prepares
     buffered turn content before the write (ADR 0083); ``defer_title`` moves the first-turn
     title from first contact into the final turn transaction — set it alongside a policy
     that transforms titles, since a policy alone does not change when the title lands.
@@ -278,23 +277,6 @@ def build_fastapi_app(
     after every route and ahead of the SPA catch-all, their lifespans entered inside this server in
     declaration order."""
 
-    # The bare factory retains the old process-global entry point as a compatibility shim.
-    # RagbitsApp always supplies its own adapters, including an explicitly empty registry.
-    if adapters is None and _application is None:
-        import warnings
-
-        from rb2.core.registration import build_adapters_for, registered_agents, rosters_for
-
-        legacy = registered_agents()
-        if legacy:
-            warnings.warn(
-                "building an app from process-global registrations is deprecated; use RagbitsApp.fastapi()",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            adapters = build_adapters_for(legacy)
-            if rosters is None:
-                rosters = rosters_for(legacy)
     config = ApplicationConfig.resolve(
         application=_application,
         extensions=extensions,
@@ -603,30 +585,3 @@ def build_fastapi_app(
     attach_mounts(app, mounts or ())
 
     return app
-
-
-#: Memoized backing store for the module-level ``app`` below. Built on first access, never at import.
-_default_app: FastAPI | None = None
-
-
-def __getattr__(name: str) -> Any:
-    """Build the module-level ``app`` on first access rather than at import (PEP 562).
-
-    ``python -m rb2.serve`` points uvicorn at the import string ``rb2.serve.app:app``, which is
-    the only reason this module has ever had one — every other caller builds its own through
-    :func:`build_fastapi_app`. Constructing it at import made every one of those callers pay for a
-    second, unused app, and turned any construction error into a traceback on *their* import line.
-
-    :class:`rb2.core.identity.NoAuthProvider`'s origin check was the first such error, and the
-    CORS allowlist guard in :func:`build_fastapi_app` is the second (ADR 0039, ADR 0052): with
-    ``RAGBITS_AUTH_DISABLED`` set on a reachable ``http://`` origin,
-    ``from rb2.serve.app import build_fastapi_app`` died before the caller could do anything about
-    it — including the ``RagbitsApp.fastapi()`` import, so every example failed that way. The refusal
-    belongs to the boot, so the boot is where it has to happen.
-    """
-    if name != "app":
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    global _default_app
-    if _default_app is None:
-        _default_app = build_fastapi_app()
-    return _default_app

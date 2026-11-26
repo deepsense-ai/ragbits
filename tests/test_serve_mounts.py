@@ -16,7 +16,6 @@ import rb2
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from rb2.core.extension import Extension
-from rb2.core.registration import clear_registry
 from rb2.serve.mounts import Mount, MountRegistry, attach_mounts, normalize_mount_path, ordered
 from rb2.web import WebChannel
 from starlette.applications import Starlette
@@ -27,7 +26,6 @@ from starlette.routing import Route
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch):
-    clear_registry()
     for name in (
         "RAGBITS_DISABLE_EXTENSIONS",
         "RAGBITS_AGGREGATE_URL",
@@ -38,8 +36,6 @@ def isolated_environment(monkeypatch):
     monkeypatch.setenv("BASE_URL", "http://localhost:8000")
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    yield
-    clear_registry()
 
 
 def _sub_app(label: str, events: list[str] | None = None) -> Starlette:

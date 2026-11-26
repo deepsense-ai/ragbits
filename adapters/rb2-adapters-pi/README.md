@@ -57,6 +57,6 @@ A stopped turn sends Pi's `abort`, closes the process and keeps the user's messa
 reply (ADR 0013). A crash fails its own turn with the tail of Pi's stderr; the next turn starts a
 fresh process from the journal. Concurrent conversations are concurrent processes.
 
-`init_agent`-style function registration is not supported — serve `PiAgentAdapter` directly. See
+`app.agent`-style function registration is not supported — serve `PiAgentAdapter` directly. See
 ADR 0249 for the design and
 `examples/pi_agent/` for a runnable server.

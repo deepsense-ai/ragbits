@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 import rb2
 from fastapi.testclient import TestClient
-from rb2.core.registration import clear_registry
 from rb2.core.theme import (
     THEME_GROUP,
     chat_stylesheet,
@@ -28,7 +27,6 @@ FEATURE_CONFIG = "/api/console/feature-config"
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    clear_registry()
     for name in (
         "RAGBITS_DISABLE_EXTENSIONS",
         "RAGBITS_AGGREGATE_URL",

@@ -14,8 +14,6 @@ Application code needs one import:
 
     app.run()
 
-(The older process-global ``@rb2.init_agent`` + ``rb2.run()`` flow still works.)
-
 The names below are resolved lazily (PEP 562): the seams and helpers come from ``rb2.core``,
 the application object and the server from ``rb2.serve``. Lazy so that importing a
 ``rb2.core`` module — which is what a channel or a test holding a runtime does — never drags
@@ -77,7 +75,6 @@ _PUBLIC: dict[str, str] = {
     "tool_console": "rb2.serve.tool_console",
     # the web channel's configuration (ADR 0168) — rb2.web
     "WebChannel": "rb2.web",
-    "run": "rb2.serve",
     # the seams and helpers an agent author reaches for — rb2.core
     "BackgroundTask": "rb2.core.background",
     "BackgroundTaskFailed": "rb2.core.background",
@@ -85,8 +82,6 @@ _PUBLIC: dict[str, str] = {
     "TaskState": "rb2.core.background",
     "AgentRegistration": "rb2.core.registration",
     "UserContext": "rb2.core.registration",
-    "init_agent": "rb2.core.registration",
-    "registered_agents": "rb2.core.registration",
     "Artifact": "rb2.core.artifacts",
     "emit_artifact": "rb2.core.artifacts",
     "emit_event": "rb2.core.turn_events",

@@ -9,5 +9,5 @@ Claude Agent SDK adapter for the `ragbits` AG-UI serving layer. Imports as
 - **`ClaudeAguiMapper`** — the hand-written Claude-SDK-message → AG-UI event state machine
   (the SDK has no native AG-UI support).
 
-`init_agent`-style function registration is not implemented for this SDK yet — serve
-`ClaudeAgentAdapter` directly via `create_app(adapters=...)`.
+`app.agent`-style function registration is not implemented for this SDK yet — serve
+`ClaudeAgentAdapter` directly via `app.fastapi(adapters=...)`.

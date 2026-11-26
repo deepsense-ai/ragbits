@@ -16,7 +16,7 @@ Everything Pydantic-AI-specific about serving lives here, behind the SDK-agnosti
 Two shapes are supported:
 
 - ``PydanticAgentAdapter`` — bring your own ``Agent`` object; the SDK runs it from the AG-UI input.
-- ``PydanticFunctionAdapter`` — bring a function (registered via ``rb2.init_agent``) that
+- ``PydanticFunctionAdapter`` — bring a function (registered via ``app.agent``) that
   runs the agent itself and yields the *native* event stream from ``Agent.run_stream_events``.
 """
 
@@ -360,9 +360,9 @@ class PydanticAgentAdapter:
 
 @dataclass
 class PydanticFunctionAdapter:
-    """Serves a function registered with ``rb2.init_agent``.
+    """Serves a function registered with ``app.agent``.
 
-    The function receives the five-argument contract documented on ``init_agent`` — with
+    The function receives the five-argument contract documented on ``app.agent`` — with
     ``agent_history`` already deserialized to a native ``ModelMessage`` list — runs its agent
     however it likes, and yields the native stream from ``Agent.run_stream_events``. This adapter
     translates that stream to AG-UI events and harvests memory/usage from each

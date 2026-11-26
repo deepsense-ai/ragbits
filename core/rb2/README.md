@@ -453,24 +453,26 @@ Agent selection: a new conversation uses `forwardedProps.agent`, the `AGUI_AGENT
 when the app registered agents in code — the first registration; an existing conversation is pinned
 to the agent that started it (memory is not portable across SDKs).
 
-### Registering your own agent (`init_agent`)
+### Registering your own agent (`app.agent`)
 
 Applications bring their own agents in code; the framework-specific translation lives in separate
 adapter distributions (`rb2-adapters-pydantic`, `rb2-adapters-claude`), so this core
 package never imports an SDK:
 
 ```python
-import rb2.serve as serve
+import rb2
+
+app = rb2.create_app()
 
 
-@serve.init_agent(name="flight_search")  # framework="pydantic_ai" is the default
+@app.agent(name="flight_search")  # framework="pydantic_ai" is the default
 async def flight_search(user_input, agui_history, agent_history, user_context, settings):
     async with my_agent.run_stream_events(user_input, message_history=agent_history) as events:
         async for event in events:  # native Pydantic AI events out;
             yield event  # the adapter package maps them to AG-UI
 
 
-serve.run()  # uvicorn on AGUI_HOST/AGUI_PORT
+app.run()  # uvicorn on AGUI_HOST/AGUI_PORT
 ```
 
 The function receives the turn's `user_input`, the frontend's replayed `agui_history`, the
@@ -483,9 +485,7 @@ usage and the AG-UI event log are captured and persisted by the serving layer �
 
 ```bash
 uv sync                                   # storage is an embedded file; schema auto-applies on server start
-export OPENAI_API_KEY=...                 # the demo Pydantic AI agent (openai:gpt-4o-mini)
-# Claude adapter: needs the `claude` CLI on PATH (+ its auth or ANTHROPIC_API_KEY)
-uv run python -m rb2.serve                    # http://127.0.0.1:8100 (AGUI_HOST/AGUI_PORT to override)
+RAGBITS_AUTH_DISABLED=1 uv run python examples/extension_tour/server.py  # offline helpdesk agent
 ```
 
 Point the ragbits frontend at it (same single backend as the `examples/agui-components` mock):
@@ -496,8 +496,8 @@ Curl smoke (no UI):
 ```bash
 curl -N -X POST http://127.0.0.1:8100/agui -H 'content-type: application/json' -d '{
   "threadId": "conv-1", "runId": "run-1",
-  "messages": [{"id": "u1", "role": "user", "content": "What is the weather in Warsaw?"}],
-  "tools": [], "context": [], "state": null, "forwardedProps": {"agent": "pydantic_ai"}}'
+  "messages": [{"id": "u1", "role": "user", "content": "Where is my order A-10432?"}],
+  "tools": [], "context": [], "state": {}, "forwardedProps": {"agent": "helpdesk"}}'
 curl -sG http://127.0.0.1:8100/api/conversations/replay --data-urlencode 'conversation_id=conv-1' | jq '.turns[0].user, [.turns[0].events[].type]'
 ```
 
@@ -507,8 +507,8 @@ curl -sG http://127.0.0.1:8100/api/conversations/replay --data-urlencode 'conver
 |---|---|
 | `serve/app.py` | FastAPI app: run endpoint (stream + record), history endpoints, config |
 | `serve/agents/base.py` | the adapter seam: `TurnContext` + `AgentAdapter` protocol |
-| `serve/registration.py` | `init_agent` registry + resolution of framework adapter packages |
-| `../rb2-adapters-pydantic/` | Pydantic AI adapters (`rb2.adapters.pydantic`): BYO-`Agent` + `init_agent` functions; blob memory |
+| `core/registration.py` | `app.agent` registry + resolution of framework adapter packages |
+| `../rb2-adapters-pydantic/` | Pydantic AI adapters (`rb2.adapters.pydantic`): BYO-`Agent` + `app.agent` functions; blob memory |
 | `../rb2-adapters-claude/` | Claude Agent SDK adapter (`rb2.adapters.claude`): `query()`, durable session resume, the Claude-message → AG-UI mapper |
 | `serve/store.py` | `AguiStore`: event log + memory refs, on the shared `HistoryStore` write path |
 | `serve/session_store.py` | embedded-database-backed Claude `SessionStore` (the history README's roadmap item) |
@@ -519,7 +519,7 @@ The schema lives with the rest of the core tables in `rb2.history`'s `tables.py`
 module; applied by `python -m rb2.history init-db` *and* automatically on server startup).
 
 Tests: `tests/test_serve_helpers.py` (pure: mapper + helpers), `tests/test_serve_pydantic_adapter.py`
-and `tests/test_serve_init_agent.py` (offline via `TestModel`), `tests/test_serve_store.py` /
+and `tests/test_serve_agent_functions.py` (offline via `TestModel`), `tests/test_serve_store.py` /
 `tests/test_serve_api.py` (against a temp database file — no services; the API suite drives the full
 pipeline with a stub adapter).
 
@@ -545,7 +545,7 @@ summarizer where the SDK ships one:
 If content already streamed when the rejection lands (mid-reply), the run is **not** re-run —
 the compacted memory is persisted anyway (memory persists even on error turns) and the turn fails
 with a user-facing message + `code="context_limit"`, so the user's next message just works. One
-rescue per turn; `autocompact=False` opts an adapter out. Function-shaped agents (`init_agent`)
+rescue per turn; `autocompact=False` opts an adapter out. Function-shaped agents (`app.agent`)
 get the memory-only rescue — consumer code is never silently re-run.
 
 ### Known limits (PoC)

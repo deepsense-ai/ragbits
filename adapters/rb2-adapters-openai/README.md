@@ -11,5 +11,5 @@ OpenAI Agents SDK adapter for the `ragbits` AG-UI serving layer. Imports as
 - **`OpenAIAguiMapper`** — the hand-written OpenAI-SDK-message → AG-UI event state machine
   (the SDK has no native AG-UI support).
 
-`init_agent`-style function registration is not implemented for this SDK yet — serve
-`OpenAIAgentAdapter` directly via `create_app(adapters=...)`.
+Register a function with `@app.agent(framework="openai_agents")` to serve it through
+`OpenAIFunctionAdapter`.

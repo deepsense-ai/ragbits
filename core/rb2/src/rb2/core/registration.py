@@ -1,4 +1,4 @@
-"""App-owned agent registration, adapter-package glue, and the deprecated global shim.
+"""App-owned agent registration and adapter-package glue.
 
 This is how an application hands its own agent to the serving layer:
 
@@ -38,7 +38,6 @@ the agent's first registration serves every other channel::
 from __future__ import annotations
 
 import importlib.metadata
-import warnings
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -127,48 +126,11 @@ class AgentRegistration:
         return replace(self, fn=self.channel_handlers[channel_id], channel_handlers={})
 
 
-_registry: dict[str, AgentRegistration] = {}
-
 #: Entry-point group an adapter distribution declares itself under. The entry-point *name* is the
 #: framework id (``pydantic_ai``, ``claude_agent``, ``openai_agents``, ...); the value is a module
 #: exporting ``build_adapter`` (and optionally ``build_connection_tools``). Installing the
 #: distribution is what makes the framework servable — core carries no framework list.
 ADAPTER_GROUP = "rb2.adapters"
-
-
-def init_agent(
-    fn: AgentFunction | None = None,
-    *,
-    name: str | None = None,
-    framework: str = "pydantic_ai",
-    extensions: Sequence[str] | None = None,
-    rest: RestPlacement = "after",
-) -> Any:
-    """Deprecated process-global compatibility decorator. Register under ``name`` (default: the function's name).
-
-    Usable bare (``@init_agent``) or with arguments (``@init_agent(name=..., framework=...)``).
-    The name is what conversations pin to and what ``forwardedProps.agent`` selects; with a single
-    registered agent it is also the server's default.
-
-    ``extensions`` / ``rest`` declare the agent's **extension roster** (ADR 0038,
-    :class:`~rb2.core.extension.ExtensionRoster`): the pinned ids run first, in that order, for
-    every agent-space part — each ``TurnHooks`` phase and the capability merge, so the pin decides
-    which extension's tool wins a name collision — and ``rest`` locations every unpinned installed
-    extension ``"after"`` (default) or ``"before"`` them, or ``"skip"``s them for this agent's
-    turns only (their routers, channel, surfaces, config and schema stay). A pin naming an id that
-    is not installed fails the boot. Declaring nothing keeps every installed extension,
-    alphabetically::
-
-        @rb2.init_agent(name="flight_search", extensions=["connections", "annotations"], rest="after")
-        async def flight_search(...): ...
-    """
-
-    warnings.warn(
-        "process-global init_agent() is deprecated; use app = rb2.create_app() and @app.agent instead",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return register_agent(_registry, fn, name=name, framework=framework, extensions=extensions, rest=rest)
 
 
 def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed through from app.agent
@@ -229,20 +191,6 @@ def _with_channel_handler(  # noqa: PLR0913
     if channel in registration.channel_handlers:
         raise ValueError(f"agent {name!r} already has a {channel!r} handler")
     return replace(registration, channel_handlers={**registration.channel_handlers, channel: func})
-
-
-def registered_agents() -> dict[str, AgentRegistration]:
-    return dict(_registry)
-
-
-def clear_registry() -> None:
-    """Test hook — registrations are process-global."""
-    _registry.clear()
-
-
-def build_registered_adapters() -> dict[str, AgentAdapter]:
-    """Resolve every global registration through its framework's adapter package."""
-    return build_adapters_for(_registry)
 
 
 def _entry_point_source(ep: importlib.metadata.EntryPoint) -> str:

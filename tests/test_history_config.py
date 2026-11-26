@@ -14,7 +14,6 @@ import pytest
 from rb2 import config as ragbits_config
 from rb2 import demo
 from rb2.core import config as serve_config
-from rb2.core.registration import clear_registry, init_agent
 from rb2.history import config as history_config
 
 HISTORY_VARS = (
@@ -166,27 +165,9 @@ def test_max_request_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert serve_config.max_request_bytes() == 1024
 
 
-@pytest.fixture
-def empty_registry() -> None:
-    clear_registry()
-    yield
-    clear_registry()
-
-
-def test_default_agent_env_wins(monkeypatch: pytest.MonkeyPatch, empty_registry: None) -> None:
-    init_agent(lambda: None, name="registered_one")
+def test_default_agent_env_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AGUI_AGENT", "claude_agent")
     assert serve_config.default_agent() == "claude_agent"
-
-
-def test_default_agent_first_registration(empty_registry: None) -> None:
-    init_agent(lambda: None, name="first")
-    init_agent(lambda: None, name="second")
-    assert serve_config.default_agent() == "first"
-
-
-def test_default_agent_demo_fallback(empty_registry: None) -> None:
-    assert serve_config.default_agent() == "pydantic_ai"
 
 
 def test_serve_host(monkeypatch: pytest.MonkeyPatch) -> None:

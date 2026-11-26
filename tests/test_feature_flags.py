@@ -17,7 +17,6 @@ from rb2.core.extension import Extension
 from rb2.core.feature_flags import FeatureFlags
 from rb2.core.hooks import TurnHooks
 from rb2.core.principal import Principal
-from rb2.core.registration import clear_registry
 from rb2.core.runtime import AgentRuntime
 from rb2.core.schemas import installed_schemas
 from rb2.db import Database, apply_schemas
@@ -28,7 +27,6 @@ FEATURES = "/api/console/features"
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    clear_registry()
     for name in (
         "RAGBITS_DISABLE_EXTENSIONS",
         "RAGBITS_AGGREGATE_URL",

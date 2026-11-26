@@ -23,7 +23,6 @@ from rb2.auth.identity import LinkedIdentityDirectory
 from rb2.core.channel import Channel, ChannelActionRefused, LocationPage, LocationReads
 from rb2.core.extension import Extension
 from rb2.core.identity import ServiceAccount
-from rb2.core.registration import clear_registry
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Database
 from rb2.memory import FernetMemoryCipher, memory
@@ -195,7 +194,6 @@ CHANNELS = "/api/console/channels"
 
 @pytest.fixture
 def served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    clear_registry()
     for name in (
         "RAGBITS_DISABLE_EXTENSIONS",
         "RAGBITS_AGGREGATE_URL",

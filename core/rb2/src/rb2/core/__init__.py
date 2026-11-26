@@ -13,7 +13,7 @@ Every seam is its own module, and a seam module holds nothing but the seam:
     extension     Extension, discover_extensions, ... — what an installed feature contributes
     channel       Channel — the surface a user talks through (ADR 0034)
     principal     Principal — who a turn is for, vouched by the channel that admitted it
-    registration  AgentRegistration, init_agent, build_adapters_for — entry-point loading
+    registration  AgentRegistration, register_agent, build_adapters_for — entry-point loading
     capability    Capability, ContextBlock, CapabilityProvider — what an extension hands the model
     tools         ToolSpec, describe_tools, validation_errors — the tool contract every producer shares
     tool_schema   validate_declarations — the one gate on what every adapter can serve (ADR 0242)

@@ -265,7 +265,7 @@ def test_app_agent_registers_per_app_not_globally():
         yield  # pragma: no cover
 
     assert set(app.agents()) == {"mine"}
-    assert "mine" not in rb2.registered_agents()  # no process-global leakage
+    assert "mine" not in rb2.create_app().agents()  # no process-global leakage
 
     with pytest.raises(ValueError, match="already registered"):
 

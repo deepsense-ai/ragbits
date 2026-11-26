@@ -63,7 +63,7 @@ class ApplicationConfig:
     user_directory: Callable[[Database], UserDirectory] | None
     linked_identities: Callable[[Database], LinkedIdentities] | None
     no_auth: bool
-    adapters: dict[str, AgentAdapter] | None
+    adapters: dict[str, AgentAdapter]
     erase_usage: str
     classify_inline: bool
 
@@ -114,7 +114,7 @@ class ApplicationConfig:
             user_directory=identity.directory if identity is not None else None,
             linked_identities=identity.linked_identities if identity is not None else None,
             no_auth=no_auth,
-            adapters=dict(adapters) if adapters is not None else None,
+            adapters=dict(adapters or {}),
             erase_usage=erase_usage,
             classify_inline=classify_inline,
         )

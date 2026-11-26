@@ -7,7 +7,7 @@ Two shapes:
 
 - **`PydanticAgentAdapter`** — wrap an existing `pydantic_ai.Agent`; the SDK's own AG-UI
   integration runs it straight from the AG-UI run input.
-- **`PydanticFunctionAdapter`** — serve a function registered with `rb2.init_agent`.
+- **`PydanticFunctionAdapter`** — serve a function registered with `app.agent`.
   The function receives `(user_input, agui_history, agent_history, user_context, settings)` —
   `agent_history` already deserialized to a native `ModelMessage` list — and yields the native
   event stream from `Agent.run_stream_events`. This package translates those events to AG-UI and

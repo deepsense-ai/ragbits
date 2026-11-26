@@ -2,7 +2,7 @@
 
 Everything else an extension contributes is declarative (:mod:`rb2.core.extension`); this is
 the one deep seam into the turn. Hooks run in the **agent's declared extension order**
-(ADR 0038: ``init_agent(extensions=[...], rest=...)``; alphabetical by id for an agent that
+(ADR 0038: ``app.agent(extensions=[...], rest=...)``; alphabetical by id for an agent that
 declares nothing) — every phase forward, ``turn_scope`` exited in reverse. An extension must not
 depend on running before another: the phase boundaries are the guarantees, the order is the app
 author's.

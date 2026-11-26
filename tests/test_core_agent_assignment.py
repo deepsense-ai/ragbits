@@ -120,8 +120,12 @@ async def test_the_default_agent_is_offered_as_not_explicit(tmp_path: Path, monk
     assigner = Assigner()
     base, variant = Named("base"), Named("variant")
     runtime = _runtime(assigner)
-    async with runtime.lifespan(lambda: Database.open(tmp_path / "e.redb"), {"base": base, "variant": variant}):
+    async with runtime.lifespan(
+        lambda: Database.open(tmp_path / "e.redb"),
+        {"base": base, "pydantic_ai": Named("pydantic_ai"), "variant": variant},
+    ):
         await _run(runtime, "c1", agent=None)
+    assert assigner.requests[0].requested == "base"
     assert assigner.requests[0].explicit is False
     assert variant.served == ["c1"]
 

@@ -47,7 +47,7 @@ class TurnContext:
     # channels can mint principals for one tenant, which surface a turn came through is not
     # derivable from anything else. ``None`` only on rows recorded before the field existed.
     channel_id: str | None = None
-    # Which agent serves this turn — the registered name (``init_agent(name=...)``, the adapters
+    # Which agent serves this turn — the registered name (``app.agent(name=...)``, the adapters
     # key). The runtime resolves the agent's extension roster by it (ADR 0038): which hooks
     # run and in what order, which capabilities merge. ``None`` only on a context built by hand.
     agent_name: str | None = None
@@ -203,7 +203,7 @@ class MemoryStamp:
 class AppCut:
     """The adapter hands back the whole state; the app cuts the turn's delta against what it loaded.
 
-    The ``init_agent`` function shape: consumer code may edit the history it was handed, so the
+    The ``app.agent`` function shape: consumer code may edit the history it was handed, so the
     adapter cannot know what the delta is.
     """
 

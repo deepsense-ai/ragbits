@@ -1,6 +1,6 @@
 """Who and where the current turn runs for, readable from anywhere inside it.
 
-An ``init_agent`` function receives a :class:`~rb2.core.registration.UserContext` as an
+An ``app.agent`` function receives a :class:`~rb2.core.registration.UserContext` as an
 argument — but a bring-your-own-agent object never sees the serve layer at all: its tools are
 plain SDK tools, and a tool that wants to know *whose conversation it is running in* (log per
 user, key an external lookup by conversation, scope a cache by tenant) has no argument to find
@@ -42,6 +42,6 @@ def current_context() -> UserContext | None:
     """The identity of the turn currently executing, or ``None`` outside a served turn.
 
     The consumer-facing accessor (exported as ``rb2.current_context``): safe to call
-    from agent tools, ``init_agent`` function bodies, and anything they await or spawn.
+    from agent tools, ``app.agent`` function bodies, and anything they await or spawn.
     """
     return _current_context.get()

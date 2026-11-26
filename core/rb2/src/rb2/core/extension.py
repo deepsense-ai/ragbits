@@ -732,7 +732,7 @@ class ExtensionRoster:
 
 
 def roster_from(extensions: Sequence[str] | None = None, rest: RestPlacement = "after") -> ExtensionRoster:
-    """The ``init_agent`` keywords as a roster (``extensions=None`` is an undeclared pin)."""
+    """The ``app.agent`` keywords as a roster (``extensions=None`` is an undeclared pin)."""
     return ExtensionRoster(extensions=tuple(extensions or ()), rest=rest)
 
 

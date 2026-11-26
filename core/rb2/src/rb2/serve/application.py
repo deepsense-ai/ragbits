@@ -269,8 +269,7 @@ class RagbitsApp:
         rest: RestPlacement = "after",
         channel: str | None = None,
     ) -> Any:
-        """Register an agent function on this app (same contract as ``init_agent``, including the
-        agent's extension roster — ``extensions=[...]`` / ``rest=`` — ADR 0038).
+        """Register an agent function on this app with an optional extension roster (ADR 0038).
 
         Usable bare (``@app.agent``) or with arguments (``@app.agent(name=..., framework=...)``).
         Without a decorator, ``handler=`` registers the function and returns the app, so it chains

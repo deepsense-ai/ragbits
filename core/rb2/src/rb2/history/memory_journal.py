@@ -3,7 +3,7 @@
 Where ``claude_sessions`` mirrors a journal the Claude SDK authors itself (its keys, its entries,
 written mid-run in their own small transactions), this journal is authored by *us*: a snapshot
 SDK hands back the whole history after the run, the turn's delta is cut out (``journal_delta`` —
-by the adapter when it drives the run, by the serve layer for ``init_agent`` functions), and the
+by the adapter when it drives the run, by the serve layer for ``app.agent`` functions), and the
 app appends it inside the same ``_persist_turn`` write transaction as everything else — which is
 why the write methods take the open ``WriteView`` explicitly (``txn=``) and need no locking of
 their own (the exclusive writer serialises seq allocation). There is no blob fallback: the
@@ -44,7 +44,7 @@ def journal_delta(prior: list, full: list) -> tuple[str, bytes]:
     ``("entry", delta-json)`` when ``prior`` is an exact structural prefix of ``full`` — the
     normal append-only turn, only the new items land in the journal. ``("checkpoint", full-json)``
     when the prefix diverged — history was rewritten (compaction, a handoff input filter, an
-    ``init_agent`` function that edits what it was handed) and the old rows no longer prefix this
+    ``app.agent`` function that edits what it was handed) and the old rows no longer prefix this
     state, so the full state is stored and reads restart from it. The fallback makes the journal
     correct for ANY producer; only its write amplification varies with how append-only the
     producer is.

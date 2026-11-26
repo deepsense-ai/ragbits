@@ -1,4 +1,4 @@
-"""``init_agent`` registration flow: the five-argument function contract, served over TestModel.
+"""``app.agent`` registration flow: the five-argument function contract, served over TestModel.
 
 Covers the whole in-code registration path — decorator → registry → adapter-package resolution →
 native-event translation → memory round-trip — without network or DB. The Pydantic case runs over
@@ -24,17 +24,9 @@ from pydantic_ai.models.test import TestModel
 from rb2.core.adapter import TurnContext
 from rb2.core.registration import (
     adapter_module,
-    build_registered_adapters,
-    clear_registry,
+    build_adapters_for,
     installed_frameworks,
 )
-
-
-@pytest.fixture(autouse=True)
-def clean_registry():
-    clear_registry()
-    yield
-    clear_registry()
 
 
 def _run_input(messages, run_id="r1", forwarded_props=None) -> RunAgentInput:
@@ -53,7 +45,9 @@ async def test_registered_function_streams_agui_events_and_round_trips_memory():
     agent = Agent(TestModel(), instructions="be brief")
     calls: list[dict] = []
 
-    @rb2.init_agent(name="test_agent")
+    app = rb2.create_app()
+
+    @app.agent(name="test_agent")
     async def serve_fn(user_input, agui_history, agent_history, user_context, settings):
         calls.append(
             {
@@ -68,7 +62,7 @@ async def test_registered_function_streams_agui_events_and_round_trips_memory():
             async for event in events:
                 yield event
 
-    adapters = build_registered_adapters()
+    adapters = build_adapters_for(app.agents())
     assert set(adapters) == {"test_agent"}
     adapter = adapters["test_agent"]
     assert adapter.sdk == "test_agent"  # conversations pin to the registration name
@@ -110,15 +104,17 @@ async def test_registered_function_streams_agui_events_and_round_trips_memory():
 
 
 def test_bare_decorator_registers_under_function_name_and_rejects_duplicates():
-    @rb2.init_agent
+    app = rb2.create_app()
+
+    @app.agent
     async def my_agent(user_input, agui_history, agent_history, user_context, settings):
         yield  # pragma: no cover
 
-    assert "my_agent" in rb2.registered_agents()
+    assert "my_agent" in app.agents()
 
     with pytest.raises(ValueError, match="already registered"):
 
-        @rb2.init_agent(name="my_agent")
+        @app.agent(name="my_agent")
         async def other(user_input, agui_history, agent_history, user_context, settings):
             yield  # pragma: no cover
 
@@ -157,7 +153,9 @@ def _stub_result(input_list, response_id="resp_1", model="gpt-stub"):
 async def test_registered_openai_function_streams_agui_events_and_round_trips_memory():
     calls: list[dict] = []
 
-    @rb2.init_agent(name="oa_agent", framework="openai_agents")
+    app = rb2.create_app()
+
+    @app.agent(name="oa_agent", framework="openai_agents")
     async def serve_fn(user_input, agui_history, agent_history, user_context, settings):
         calls.append(
             {
@@ -180,7 +178,7 @@ async def test_registered_openai_function_streams_agui_events_and_round_trips_me
         # Terminal: hand the adapter the result handle to finalise memory/usage from.
         yield _stub_result(updated)
 
-    adapters = build_registered_adapters()
+    adapters = build_adapters_for(app.agents())
     assert set(adapters) == {"oa_agent"}
     adapter = adapters["oa_agent"]
     assert adapter.sdk == "oa_agent"  # conversations pin to the registration name
@@ -230,7 +228,9 @@ async def test_openai_function_without_a_yielded_result_handle_warns_and_loses_m
     If it forgets, the reply still streams but memory/usage can't be harvested — the conversation
     would silently forget the exchange, so the adapter must at least log a loud warning."""
 
-    @rb2.init_agent(name="oa_forgetful", framework="openai_agents")
+    app = rb2.create_app()
+
+    @app.agent(name="oa_forgetful", framework="openai_agents")
     async def serve_fn(user_input, agui_history, agent_history, user_context, settings):
         yield _raw(type="response.created", response=SimpleNamespace(id="resp_1", model="gpt-stub"))
         yield _raw(type="response.output_item.added", item=SimpleNamespace(id="msg_1", type="message"))
@@ -238,7 +238,7 @@ async def test_openai_function_without_a_yielded_result_handle_warns_and_loses_m
         yield _raw(type="response.output_item.done", item=SimpleNamespace(id="msg_1"))
         # NB: no `yield _stub_result(...)` — the handle is dropped.
 
-    adapter = build_registered_adapters()["oa_forgetful"]
+    adapter = build_adapters_for(app.agents())["oa_forgetful"]
     ctx = TurnContext(
         tenant_id="t",
         conversation_id="c1",
@@ -255,19 +255,6 @@ async def test_openai_function_without_a_yielded_result_handle_warns_and_loses_m
     assert memory_full(ctx) is None
     assert ctx.usage == {}
     assert any("without yielding its RunResultStreaming handle" in r.message for r in caplog.records)
-
-
-def test_default_agent_is_first_registration_when_env_unset(monkeypatch):
-    monkeypatch.delenv("AGUI_AGENT", raising=False)
-    from rb2.core.config import default_agent
-
-    assert default_agent() == "pydantic_ai"  # nothing registered: the demo default
-
-    @rb2.init_agent
-    async def solo(user_input, agui_history, agent_history, user_context, settings):
-        yield  # pragma: no cover
-
-    assert default_agent() == "solo"
 
 
 # --- resolving a framework id to its adapter distribution -----------------------------------------
@@ -302,12 +289,14 @@ def test_an_unknown_framework_names_the_group_and_what_is_installed():
 
 
 def test_an_agent_registered_for_a_missing_framework_is_named_in_the_failure():
-    @rb2.init_agent(name="orphan", framework="nope")
+    app = rb2.create_app()
+
+    @app.agent(name="orphan", framework="nope")
     async def orphan(user_input, agui_history, agent_history, user_context, settings):
         yield  # pragma: no cover
 
     with pytest.raises(ImportError, match="agent 'orphan'"):
-        build_registered_adapters()
+        build_adapters_for(app.agents())
 
 
 def test_adapter_module_refuses_two_distributions_claiming_one_framework(monkeypatch):

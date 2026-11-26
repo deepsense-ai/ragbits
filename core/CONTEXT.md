@@ -243,7 +243,7 @@ ragbits v1; the shape of memory belongs to it.
 _Avoid_: provider, framework (the code field `framework` names the adapter)
 
 **Agent**:
-The registration name an adapter answers to — what `init_agent` registers, what a conversation
+The registration name an adapter answers to — what `app.agent` registers, what a conversation
 is pinned to, the roster unit. The launcher's *agent* is a different word (Serving & Ops).
 _Avoid_: `sdk` (the column name), project, model, bot
 

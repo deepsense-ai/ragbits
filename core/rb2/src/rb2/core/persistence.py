@@ -142,7 +142,7 @@ def journal_turn_memory(
         journal.append_entry(tenant_id, conversation_id, payload, sdk, version, txn=txn)
     else:
         journal.append_checkpoint(tenant_id, conversation_id, payload, sdk, version, txn=txn)
-    # The per-turn write-amplification meter for the ``init_agent`` function shape: a conversation
+    # The per-turn write-amplification meter for the ``app.agent`` function shape: a conversation
     # logging ``checkpoint`` every turn is paying full-state writes and should be looked at.
     logger.info("journal write for a served function: %s (conversation=%s)", kind, conversation_id)
     return kind

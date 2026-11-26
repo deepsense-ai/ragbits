@@ -1543,8 +1543,11 @@ class AgentRuntime:
             # The conversation's SDK is pinned on first contact: agent memory is not portable
             # across SDKs, so a later `forwardedProps.agent` cannot re-route an old conversation.
             forwarded = payload.forwarded_props if isinstance(payload.forwarded_props, dict) else {}
-            requested = forwarded.get("agent") or default_agent()
+            requested = forwarded.get("agent") or default_agent() or next(iter(self.adapters), None)
             bound = adapter is not None  # a channel handed its own adapter; nothing to assign
+            if row is None and requested is None:
+                await emit(RunErrorEvent(message="no agents registered", code="unknown_agent"))
+                return
             sdk = row["sdk"] if row else str(requested)
             if sdk in self._reserved_sdks:
                 # Before any adapter is looked up (ADR 0185): a reserved sdk marks a conversation no

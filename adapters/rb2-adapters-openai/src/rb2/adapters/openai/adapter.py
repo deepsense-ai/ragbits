@@ -16,7 +16,7 @@ Two shapes are supported, mirroring the Pydantic adapter:
 
 - ``OpenAIAgentAdapter`` — bring your own ``agents.Agent`` object (or none for the demo agent); the
   adapter drives ``Runner.run_streamed`` itself.
-- ``OpenAIFunctionAdapter`` — bring a function (registered via ``rb2.init_agent``) that
+- ``OpenAIFunctionAdapter`` — bring a function (registered via ``app.agent``) that
   runs the agent itself and yields the *native* ``stream_events()`` objects, terminated by yielding
   the ``RunResultStreaming`` handle so this adapter can harvest memory/usage from it.
 
@@ -267,9 +267,9 @@ class OpenAIAgentAdapter:
 
 @dataclass
 class OpenAIFunctionAdapter:
-    """Serves a function registered with ``rb2.init_agent`` (framework="openai_agents").
+    """Serves a function registered with ``app.agent`` (framework="openai_agents").
 
-    The function receives the five-argument contract documented on ``init_agent`` — with
+    The function receives the five-argument contract documented on ``app.agent`` — with
     ``agent_history`` already decoded to the SDK's native input-item list — runs its agent however it
     likes, and yields the *native* objects ``Runner.run_streamed(...).stream_events()`` produces. It
     must terminate by yielding the ``RunResultStreaming`` handle itself: the OpenAI SDK carries no

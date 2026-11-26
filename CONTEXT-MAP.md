@@ -61,7 +61,7 @@ are distributions under `extensions/` and contexts by vocabulary. Adapters live 
 ## One word, two contexts
 
 - **Agent** changes meaning across the Conversation / Serving & Ops line, on purpose. In
-  Conversation an agent is the registration name an adapter answers to (`init_agent`, the roster
+  Conversation an agent is the registration name an adapter answers to (`app.agent`, the roster
   unit, what a conversation is pinned to). In Serving & Ops an agent is the unit the launcher
   registers, runs and routes — one URL prefix, one host-owned record. One launcher agent may
   register several Conversation agents.

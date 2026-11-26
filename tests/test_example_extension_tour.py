@@ -9,7 +9,6 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from rb2.core.registration import clear_registry
 from rb2.db import Database, apply_schemas
 from rb2.vector_store import EmbeddingVectorStore, LocalVectorStore, TextSearchQuery
 from rb2.vector_store.local import MODULE, SCHEMA
@@ -20,7 +19,6 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "extension_tour"
 @pytest.fixture
 def tour(monkeypatch: pytest.MonkeyPatch):
     """The example's `server` module, imported fresh and removed again afterwards."""
-    clear_registry()
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.syspath_prepend(str(EXAMPLE))
     stale = {name: sys.modules.pop(name) for name in ("scripted_model", "server") if name in sys.modules}
@@ -33,7 +31,6 @@ def tour(monkeypatch: pytest.MonkeyPatch):
     for name in ("scripted_model", "server"):
         sys.modules.pop(name, None)
     sys.modules.update(stale)
-    clear_registry()
 
 
 class GatedEmbedder:

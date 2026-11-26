@@ -15,7 +15,7 @@ Everything ragbits-v1-specific about serving lives here, behind the SDK-agnostic
 Two shapes are supported, mirroring the other adapters:
 
 - ``RagbitsAgentAdapter`` — bring your own v1 ``Agent``, served via ``app.fastapi(adapters=...)``.
-- ``RagbitsFunctionAdapter`` — bring a function registered with ``rb2.init_agent`` /
+- ``RagbitsFunctionAdapter`` — bring a function registered with
   ``@app.agent(framework="ragbits")`` that runs the agent itself and yields the native items.
 
 **Why the class adapter takes a factory, not an ``Agent``.** A v1 ``Agent`` is not turn-safe: with
@@ -437,7 +437,7 @@ class RagbitsAgentAdapter:
 class RagbitsFunctionAdapter:
     """Serves a function registered with ``@app.agent(framework="ragbits")``.
 
-    The function receives the five-argument contract documented on ``init_agent`` — with
+    The function receives the five-argument contract documented on ``app.agent`` — with
     ``agent_history`` already decoded to a v1 ``ChatFormat`` list — builds and runs its agent
     however it likes, and yields the native items ``Agent.run_streaming()`` produces. It must
     terminate by yielding the ``AgentResultStreaming`` handle itself: v1 carries no result-bearing

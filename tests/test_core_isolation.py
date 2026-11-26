@@ -307,11 +307,6 @@ def test_core_imports_nothing_it_does_not_declare():
 def test_importing_the_serve_module_never_builds_an_app(tmp_path):
     """Importing ``rb2.serve.app`` must not construct a server.
 
-    The module exposes a ready-built ``app`` because ``python -m rb2.serve`` points uvicorn at
-    the import string ``rb2.serve.app:app``. Building it eagerly meant every consumer that only
-    wanted ``build_fastapi_app`` — ``RagbitsApp.fastapi()``, the CLI, this suite — built a second,
-    unused app on import, and any construction error arrived as a traceback on *their* import line.
-
     ``NoAuthProvider``'s origin refusal is exactly such an error, so it is what this test uses: with
     ``RAGBITS_AUTH_DISABLED`` set on a reachable ``http://`` origin the import must still succeed and
     only the explicit build may raise. A fresh interpreter, because the failure is import-time and
@@ -329,7 +324,7 @@ def test_importing_the_serve_module_never_builds_an_app(tmp_path):
 
         from rb2.serve.app import build_fastapi_app   # must not raise
 
-        assert "app" not in sys.modules["rb2.serve.app"].__dict__, (
+        assert not hasattr(sys.modules["rb2.serve.app"], "app"), (
             "importing rb2.serve.app built an app eagerly"
         )
         try:
