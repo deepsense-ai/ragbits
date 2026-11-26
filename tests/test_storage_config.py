@@ -79,21 +79,25 @@ def test_an_explicit_path_outranks_the_state_dir(tmp_path: Path) -> None:
     assert StorageConfig.from_env(env, path=tmp_path / "y.db").path == tmp_path / "y.db"
 
 
-def test_postgres_reads_either_dsn_name_and_defaults_to_the_host_authority() -> None:
-    new = StorageConfig.from_env({"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_DB_DSN": "postgresql://a"}).validate()
-    legacy = StorageConfig.from_env(
-        {"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_POSTGRES_DSN": "postgresql://a", "RAGBITS_POSTGRES_SCHEMA": "s"}
+def test_postgres_uses_the_canonical_dsn_and_defaults_to_host_authority() -> None:
+    config = StorageConfig.from_env(
+        {
+            "RAGBITS_DB_BACKEND": "postgres",
+            "RAGBITS_DB_DSN": "postgresql://a",
+            "RAGBITS_POSTGRES_DSN": "ignored",
+            "RAGBITS_POSTGRES_SCHEMA": "s",
+        }
     ).validate()
-    assert new.dsn == legacy.dsn == "postgresql://a"
-    assert (new.authority, legacy.schema, new.max_owners, new.path) == ("host", "s", None, None)
-    assert new.pool_size == ragbits_config.DEFAULT_DB_POOL_SIZE and not new.pool_size_explicit
+    assert (config.dsn, config.schema, config.authority) == ("postgresql://a", "s", "host")
+    assert config.path is None and config.max_owners is None
+    assert config.pool_size == ragbits_config.DEFAULT_DB_POOL_SIZE and not config.pool_size_explicit
 
 
 def test_legacy_postgres_as_instance_authority_stays_selectable() -> None:
     config = StorageConfig.from_env(
         {
             "RAGBITS_DB_BACKEND": "postgres",
-            "RAGBITS_POSTGRES_DSN": "postgresql://a",
+            "RAGBITS_DB_DSN": "postgresql://a",
             "RAGBITS_STORAGE_AUTHORITY": "instance",
             "RAGBITS_AGGREGATE_URL": "http://l",
         }
@@ -115,19 +119,12 @@ def test_legacy_postgres_as_instance_authority_stays_selectable() -> None:
         ),
         ({"RAGBITS_DB_BACKEND": "postgres"}, "requires RAGBITS_DB_DSN"),
         ({"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_DB_DSN": "CHANGE_ME"}, "placeholder"),
-        (
-            {
-                "RAGBITS_DB_BACKEND": "postgres",
-                "RAGBITS_DB_DSN": "postgresql://a",
-                "RAGBITS_POSTGRES_DSN": "postgresql://b",
-            },
-            "disagree",
-        ),
+        ({"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_POSTGRES_DSN": "old"}, "requires RAGBITS_DB_DSN"),
         (
             {"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_DB_DSN": "postgresql://a", "RAGBITS_DB_PATH": "/x.redb"},
             "database file path",
         ),
-        ({"RAGBITS_POSTGRES_DSN": "postgresql://a"}, "requires RAGBITS_DB_BACKEND=postgres"),
+        ({"RAGBITS_DB_DSN": "postgresql://a"}, "requires RAGBITS_DB_BACKEND=postgres"),
         ({"RAGBITS_POSTGRES_SCHEMA": "custom"}, "requires RAGBITS_DB_BACKEND=postgres"),
         ({"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_DB_DSN": "postgresql://a"}, "requires RAGBITS_DB_BACKEND=postgres"),
         (

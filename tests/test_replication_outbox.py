@@ -158,11 +158,11 @@ def test_enqueue_envelope_refuses_an_unknown_kind(installed, tenant):
     assert set(KINDS) == {"turn", "change", "erase"}
 
 
-def test_enqueue_envelope_defaults_to_turn_and_copies_blob_refs(installed, tenant):
+def test_enqueue_envelope_records_the_kind_and_copies_blob_refs(installed, tenant):
     refs = ["blob://1"]
     with installed.write_sync(replicate=False) as txn:
         row_id = enqueue_envelope(
-            txn, turn_id="abc", tenant=tenant, conversation_id=None, rows=[{"x": 1}], blob_refs=refs
+            txn, turn_id="abc", kind="turn", tenant=tenant, conversation_id=None, rows=[{"x": 1}], blob_refs=refs
         )
     refs.append("blob://2")  # mutating the caller's list must not reach the stored row
     with installed.read() as view:
@@ -185,8 +185,12 @@ def test_next_id_never_goes_backwards_past_a_future_row(fresh_db, tenant):
         txn.put(REPLICATION_OUTBOX, (far_future,), {"tenant": tenant, "created_at": now_utc()})
         assert _next_id(txn) == far_future + 1
         # A queued envelope takes that id, and the next one follows it — strictly increasing.
-        first = enqueue_envelope(txn, turn_id="a", tenant=tenant, conversation_id=None, rows=[], blob_refs=[])
-        second = enqueue_envelope(txn, turn_id="b", tenant=tenant, conversation_id=None, rows=[], blob_refs=[])
+        first = enqueue_envelope(
+            txn, turn_id="a", kind="turn", tenant=tenant, conversation_id=None, rows=[], blob_refs=[]
+        )
+        second = enqueue_envelope(
+            txn, turn_id="b", kind="turn", tenant=tenant, conversation_id=None, rows=[], blob_refs=[]
+        )
     assert (first, second) == (far_future + 1, far_future + 2)
 
 
@@ -195,7 +199,9 @@ def test_ids_increase_in_commit_order_across_transactions(installed, tenant):
     for i in range(3):
         with installed.write_sync(replicate=False) as txn:
             ids.append(
-                enqueue_envelope(txn, turn_id=str(i), tenant=tenant, conversation_id=None, rows=[], blob_refs=[])
+                enqueue_envelope(
+                    txn, turn_id=str(i), kind="turn", tenant=tenant, conversation_id=None, rows=[], blob_refs=[]
+                )
             )
     assert ids == sorted(ids) and len(set(ids)) == 3
     assert [i for i, _ in _rows_of(installed, tenant)] == ids

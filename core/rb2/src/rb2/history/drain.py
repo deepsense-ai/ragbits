@@ -105,7 +105,7 @@ def envelope_for(outbox_id: int, row: dict, *, instance_id: str, lease_generatio
     """The outbox row as the wire envelope of ADR 0031, stamped with what the drain knows."""
     return {
         "turn_id": row["turn_id"],
-        "kind": row.get("kind", "turn"),
+        "kind": row["kind"],
         "tenant": row["tenant"] or "",
         "conversation_id": row.get("conversation_id"),
         "instance_id": instance_id,

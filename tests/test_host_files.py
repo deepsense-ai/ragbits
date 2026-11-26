@@ -13,8 +13,6 @@ store.
 
 from __future__ import annotations
 
-import warnings
-
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -49,8 +47,6 @@ from rb2.host.session_client import ConversationSessionClient
 from rb2.host.session_transport import Transport, TransportPolicy, session_router
 
 from .test_session_service import NOW, a_run, seed_conversation
-
-pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
 #: A ref of the right shape that names bytes nobody ever stored — what a forged reference looks
 #: like from the host's side, since a runtime cannot invent a link row.
@@ -97,17 +93,6 @@ def link_row(db: Database, tenant: str, conversation_id: str, ref: str) -> dict 
 
 class TestTheBackendNeutralName:
     """The store is named for what it is (a record store), not for the one backend it had."""
-
-    def test_the_old_name_still_imports_and_is_the_same_class(self):
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            legacy = blob_module.RedbBlobStore
-        assert legacy is RecordBlobStore
-        assert any(issubclass(w.category, DeprecationWarning) for w in caught)
-
-    def test_an_unknown_attribute_is_still_an_attribute_error(self):
-        with pytest.raises(AttributeError):
-            blob_module.PostgresBlobStore
 
     def test_rows_keep_the_storage_marker_every_reader_already_knows(self, db, store):
         """The class was renamed; the value written into the row was not. The import scanners

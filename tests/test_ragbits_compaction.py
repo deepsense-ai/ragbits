@@ -142,8 +142,7 @@ def test_the_summarizers_spend_is_attributable():
         )
     )
 
-    assert calls == [dict(calls[0], agent_id="compaction")]
-    assert calls[0]["agent_id"] == "compaction"
+    assert [(row["agent_id"], row["purpose"]) for row in calls] == [("compaction", "compaction")]
 
 
 # --- trimming ---------------------------------------------------------------------------------
@@ -210,7 +209,7 @@ async def test_the_class_adapter_compacts_and_retries_once():
     # a rewritten history cannot be a delta against the old journal rows
     assert isinstance(ctx.memory_outcome, Rewritten)
     # the summarizer is billed even though the turn recovered
-    assert any(call.get("agent_id") == "compaction" for call in ctx.llm_calls)
+    assert any(call.get("agent_id") == call.get("purpose") == "compaction" for call in ctx.llm_calls)
 
 
 async def test_an_unrelated_failure_is_not_retried():
@@ -323,7 +322,7 @@ async def test_the_function_shape_summarizes_when_given_an_llm():
         await _collect(RagbitsFunctionAdapter(fn=fn, compaction_llm=llm), ctx)
 
     assert len(llm.seen_prompts) > 0
-    assert any(call.get("agent_id") == "compaction" for call in ctx.llm_calls)
+    assert any(call.get("agent_id") == call.get("purpose") == "compaction" for call in ctx.llm_calls)
 
 
 # --- when the rescue itself fails ----------------------------------------------------------------
@@ -429,6 +428,7 @@ async def test_the_adapter_bills_a_partway_compaction_failure():
     # ...and the two windows that succeeded are billed
     compaction_rows = [call for call in ctx.llm_calls if call.get("agent_id") == "compaction"]
     assert compaction_rows
+    assert all(row["purpose"] == "compaction" for row in compaction_rows)
     assert sum(row["input_tokens"] for row in compaction_rows) > 0
 
 

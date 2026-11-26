@@ -61,8 +61,6 @@ from rb2.host.session_transport import (
     unix_socket_listener,
 )
 
-pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
-
 NOW = datetime(2026, 9, 16, 12, 0, tzinfo=timezone.utc)
 
 

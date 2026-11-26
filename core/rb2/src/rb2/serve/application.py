@@ -30,9 +30,6 @@ that ship UI; see ``rb2.core.extension``.)
 
 from __future__ import annotations
 
-import copy
-import re
-import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,8 +71,6 @@ if TYPE_CHECKING:
 
     from .feature_plan import FeaturePlan
 
-
-_EXTENSION_ID = re.compile(r"[a-z][a-z0-9_]*")
 
 #: Where the admin console is unless the application says otherwise: the launcher's console path,
 #: relative, because the launcher serves the console and the app it proxies at its root on one
@@ -157,7 +152,6 @@ class RagbitsApp:
         self._disabled_extensions: set[str] = set()
         self._routers: list[tuple[Any, str]] = []
         self._mounts = MountRegistry()
-        self._declarations: dict[str, dict[str, Any]] = {}
         self._feature_flags: dict[str, bool] = {}
         self._background = BackgroundTasks()
         self._app_config: AppConfig | None = None
@@ -664,40 +658,6 @@ class RagbitsApp:
         else:
             self._channels.pop(extension.id, None)
         return self
-
-    def declare(self, extension_id: str, **options: Any) -> RagbitsApp:
-        """**Deprecated** (ADR 0258): a feature's options are its typed factory's keywords, handed
-        over in :meth:`configure`. Supply options to an extension that consumes ``declaration()``
-        in ``configure``.
-
-        This records application configuration; it does not itself enable a feature, remove its
-        routes, or apply the options. The extension owns those decisions. Extensions may instead
-        use their typed factory with ``configure()`` (for example, ``app.configure([settings(form=...)])``).
-        Consult that feature's API to see which options it consumes.
-
-        A declaration for an extension that is not installed, or that this app disabled, fails
-        the build naming it: a main file that declares a feature means to configure it.
-        """
-        warnings.warn(
-            f"app.declare({extension_id!r}, ...) is deprecated — configure the feature with its typed "
-            f"factory in app.configure([...]) instead (ADR 0258)",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if not _EXTENSION_ID.fullmatch(extension_id):
-            raise ValueError(f"invalid extension id {extension_id!r}: expected [a-z][a-z0-9_]*")
-        self._declarations[extension_id] = copy.deepcopy(options)
-        return self
-
-    def declaration(self, extension_id: str) -> Mapping[str, Any] | None:
-        """What the main file declared for ``extension_id`` — read by the extension's
-        ``configure(app)`` at build; ``None`` when it declared nothing. The extension decides
-        whether absence means defaults or an inert feature."""
-        found = self._declarations.get(extension_id)
-        return copy.deepcopy(found) if found is not None else None
-
-    def declarations(self) -> dict[str, Mapping[str, Any]]:
-        return copy.deepcopy(self._declarations)
 
     def disable(self, extension_id: str) -> RagbitsApp:
         """Turn one installed extension off for this app (see also ``RAGBITS_DISABLE_EXTENSIONS``,

@@ -9,7 +9,6 @@ test — sees the same refusals before anything touches a file or a socket.
 
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 
@@ -17,8 +16,6 @@ from rb2.config import DB_FILENAMES, ConfigError, StorageConfig
 from rb2.db import Database
 
 from .config import load_env
-
-logger = logging.getLogger("history.db")
 
 #: Explicit file override (tests, backups, "open this snapshot").
 ENV_DB_PATH = "RAGBITS_DB_PATH"
@@ -66,9 +63,4 @@ def open_database(path: str | Path | None = None, *, role: str | None = None) ->
     assert config.path is not None
     if config.backend == "sqlite":
         return Database.open_sqlite(config.path)
-    if os.getenv("DATABASE_URL"):
-        logger.warning(
-            "DATABASE_URL is set but ignored — ragbits uses an embedded database file (resolved to %s), not Postgres",
-            config.path,
-        )
     return Database.open(config.path)

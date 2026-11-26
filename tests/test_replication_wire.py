@@ -194,8 +194,8 @@ class TestEnvelopeFor:
             "blob_refs": ["blob://a"],
         }
 
-    def test_defaults_for_kind_conversation_tenant_and_blob_refs(self):
-        row = {"turn_id": "t-2", "tenant": None, "rows": []}
+    def test_defaults_for_conversation_tenant_and_blob_refs(self):
+        row = {"turn_id": "t-2", "kind": "turn", "tenant": None, "rows": []}
         env = envelope_for(1, row, instance_id="i", lease_generation=0)
         assert env["kind"] == "turn"
         assert env["tenant"] == ""
@@ -204,6 +204,10 @@ class TestEnvelopeFor:
         assert env["blob_refs"] == []
         assert env["seq"] == 1
 
+    def test_a_missing_kind_is_refused(self):
+        with pytest.raises(KeyError, match="kind"):
+            envelope_for(1, {"turn_id": "t", "tenant": None, "rows": []}, instance_id="i", lease_generation=0)
+
     def test_blob_refs_none_becomes_empty_list(self):
-        row = {"turn_id": "t-3", "tenant": "acme", "rows": [], "blob_refs": None}
+        row = {"turn_id": "t-3", "kind": "turn", "tenant": "acme", "rows": [], "blob_refs": None}
         assert envelope_for(2, row, instance_id="i", lease_generation=1)["blob_refs"] == []

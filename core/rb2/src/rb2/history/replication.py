@@ -18,7 +18,7 @@ the drain, which stamps the generation it holds at ship time, not to the commit:
   ``HistoryStore.turn()``, lease-checked by the aggregate; ``change`` — the rows one other
   transaction wrote, ``conversation_id`` carried when the writer knew it but never checked
   against the lease; ``erase`` — no rows, a command the aggregate executes over the scope
-  ``(tenant, conversation_id?)``. A row without ``kind`` (written before 0038) reads as ``turn``.
+  ``(tenant, conversation_id?)``.
 - ``turn_id`` is a fresh UUID; the aggregate is idempotent on it (delivery is at-least-once).
 - ``rows`` are in write order; ``value`` is ``None`` for a delete. A key written twice in one
   transaction appears twice — the aggregate applies them in order and the last write wins, as it
@@ -192,7 +192,7 @@ def enqueue_envelope(
     conversation_id: str | None,
     rows: list[dict],
     blob_refs: list[str],
-    kind: str = "turn",
+    kind: str,
 ) -> int:
     """Queue one ready-made envelope (a backfill's, ADR 0032 — ``conversation_id`` ``None``
     for a conversation-less one); :func:`outbox_writer` is the live path onto this."""

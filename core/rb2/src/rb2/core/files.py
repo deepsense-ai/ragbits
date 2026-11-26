@@ -41,7 +41,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
-from urllib.parse import quote
 
 if TYPE_CHECKING:
     from rb2.db import Database
@@ -208,22 +207,19 @@ class LocalDirectoryFileStorage:
     (:func:`validate_key`). All traversal uses directory descriptors and O_NOFOLLOW, including
     sidecars, so a symlink in the tree is refused rather than followed. Writes land through a
     temporary file and a rename, so a reader never sees half a file. The filesystem work runs in a
-    worker thread — the protocol is async and the event loop must not block on a disk. Legacy trees
-    are never read implicitly; migrate explicitly with ``migrate_legacy``.
+    worker thread — the protocol is async and the event loop must not block on a disk.
     """
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).absolute()
 
     def _ensure_layout(self, *, create: bool = False) -> None:
-        """Do not interpret a legacy tenant named v2 as a new-format storage tree."""
+        """Check the layout marker when present and write it when initializing storage."""
         try:
             with self._directory(self.root, create=create) as fd:
                 try:
                     marker = self._read(fd, ".ragbits-layout")
                 except FileNotFoundError:
-                    if "v2" in os.listdir(fd):
-                        raise FileStorageError("legacy v2 directory requires operator isolation before migration")
                     if not create:
                         return
                     try:
@@ -339,13 +335,13 @@ class LocalDirectoryFileStorage:
     async def delete(self, ref: FileRef) -> None:
         await asyncio.to_thread(self._delete_sync, ref)
 
-    def _entries(self, fd: int, prefix: str = "", *, strict: bool = False):
+    def _entries(self, fd: int, prefix: str = ""):
         for name in sorted(os.listdir(fd)):
             mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
             if stat.S_ISDIR(mode):
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                 try:
-                    yield from self._entries(child, prefix + name + "/", strict=strict)
+                    yield from self._entries(child, prefix + name + "/")
                 finally:
                     os.close(child)
             elif name.endswith(_META_SUFFIX) and stat.S_ISREG(mode):
@@ -354,8 +350,6 @@ class LocalDirectoryFileStorage:
                 described = json.loads(self._read(fd, name))
                 data = self._read(fd, name[: -len(_META_SUFFIX)])
                 yield key, described, data
-            elif strict and not name.endswith(_META_SUFFIX) and name + _META_SUFFIX not in os.listdir(fd):
-                raise FileStorageError("unrecognized legacy entry requires operator review")
             elif stat.S_ISLNK(mode):
                 raise FileStorageError("symbolic link in stored files")
 
@@ -374,38 +368,13 @@ class LocalDirectoryFileStorage:
     async def list(self, tenant_id: str, owner_id: str, prefix: str = "") -> builtins.list[FileRef]:
         return await asyncio.to_thread(self._list_sync, tenant_id, owner_id, prefix)
 
-    async def migrate_legacy(self, tenant_id: str, owner_id: str) -> int:
-        """Explicitly copy one reviewed legacy scope, retaining every original byte.
-
-        Refuses ambiguous scope names, links and destination collisions. Suspicious scopes
-        remain isolated in the legacy tree for operator review. Stop legacy writers first.
-        """
-        _validate_scope(tenant_id, owner_id)
-        if tenant_id in {".", "..", "v2"} or owner_id in {".", ".."}:
-            raise FileStorageError("ambiguous legacy scope requires operator review")
-
-        def migrate() -> int:
-            legacy = self.root / quote(tenant_id, safe="") / quote(owner_id, safe="")
-            with self._directory(legacy) as fd:
-                entries = list(self._entries(fd, strict=True))
-            for key, row, data in entries:
-                ref = FileRef(tenant_id, owner_id, key, row["content_type"], len(data))
-                current = self._get_sync(ref)
-                if current is not None and current != data:
-                    raise FileStorageError("migration destination contains different bytes")
-            for key, row, data in entries:
-                self._put_sync(tenant_id, owner_id, key, data, row["content_type"])
-            return len(entries)
-
-        return await asyncio.to_thread(migrate)
-
 
 def encode_scope_dir(name: str) -> str:
     return "s-" + base64.urlsafe_b64encode(name.encode()).decode().rstrip("=")
 
 
 def decode_scope_dir(name: str) -> str:
-    """Decode a v2 scope directory; legacy names require explicit migration."""
+    """Decode a v2 scope directory."""
     if not name.startswith("s-"):
         raise FileStorageError("not a v2 scope directory")
     encoded = name[2:]

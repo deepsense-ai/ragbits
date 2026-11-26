@@ -20,7 +20,6 @@ from rb2.auth.tables import USERS
 from rb2.core.extension import Extension, discover_extensions
 from rb2.core.identity import ORIGIN_AUTOMATIC, ORIGIN_MANUAL, ORIGIN_UNKNOWN, Rejected, Resolved
 from rb2.core.principal import SERVICE_ACCOUNT
-from rb2.core.runtime import _origin_argument
 from rb2.core.scopes import AccountAuthority, apply_account_authority
 from rb2.permissions import PermissionEvaluator, PermissionsError
 from rb2.permissions.evaluate import DeclaredScopeSource, explain_in
@@ -487,11 +486,3 @@ def test_effective_answers_by_the_evaluators_rule(console, tenant):
     held = client.get(url, params={"user_id": person}, headers=read).json()
     assert held["scopes"] == [] and held["explained"][0]["denied"]
     assert client.get(url, params={"user_id": "nobody"}, headers=read).status_code == 404
-
-
-def test_a_contributor_older_than_origin_keeps_working():
-    class Old:
-        async def provision_location(self, *, provider, subject, tenant_key, service_account, roles): ...
-
-    assert _origin_argument(Old().provision_location, "slack-location-console") == {}
-    assert _origin_argument(LinkedIdentityDirectory(None).provision_location, "x") == {"origin_source": "x"}

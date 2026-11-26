@@ -48,14 +48,11 @@ class FeaturePlan:
         }
         overrides = application._extension_overrides if application is not None else {}
         disabled = application._disabled_extensions if application is not None else set()
-        declarations = application.declarations() if application is not None else {}
         flags = application.feature_flags() if application is not None else {}
         env_disabled = {name.strip() for name in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if name.strip()}
         required = set(surface_extension_ids(extensions, "web"))
         decisions = []
-        for name in sorted(
-            set(installed) | set(extensions) | set(overrides) | disabled | env_disabled | set(declarations)
-        ):
+        for name in sorted(set(installed) | set(extensions) | set(overrides) | disabled | env_disabled):
             sources = []
             if name in installed:
                 sources.append(installed[name])
@@ -68,8 +65,6 @@ class FeaturePlan:
                     sources.append("app.disable")
                 if name in env_disabled:
                     sources.append("RAGBITS_DISABLE_EXTENSIONS")
-            if name in declarations:
-                sources.append("app.declare")
             if name in flags:
                 sources.append(f"behind_feature_flag (default {'on' if flags[name] else 'off'})")
             extension = extensions.get(name)
@@ -81,8 +76,7 @@ class FeaturePlan:
                     installed=name in installed,
                     enabled=extension is not None,
                     overridden=name in overrides and not exact,
-                    configured=extension is not None
-                    and (name in overrides or name in declarations or extension.configure is not None),
+                    configured=extension is not None and (name in overrides or extension.configure is not None),
                     ui_required=name in required,
                     bundled=None,
                     sources=tuple(sources),

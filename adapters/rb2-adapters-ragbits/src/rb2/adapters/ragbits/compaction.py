@@ -229,4 +229,4 @@ def compaction_calls(usage: Usage) -> list[dict[str, Any]]:
     channel the serve layer still writes on an error turn — routing the summarizer through it is
     what keeps its cost attributable even when the turn never recovers.
     """
-    return [call | {"agent_id": "compaction"} for call in llm_calls(usage)]
+    return [call | {"agent_id": "compaction", "purpose": "compaction"} for call in llm_calls(usage)]

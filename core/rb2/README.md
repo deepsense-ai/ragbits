@@ -72,7 +72,7 @@ rollup edits, no constraints to grow (the `sdk` fields are deliberately unconstr
 |------|------|
 | `history/config.py` | env loading, tenant + model defaults |
 | `history/db.py` | resolves the database file path (`RAGBITS_DB_PATH` / `$RAGBITS_STATE_DIR/ragbits.redb` / `./.ragbits/ragbits.redb`) and opens the one process-wide `rb2.db.Database` handle |
-| `history/blobs.py` | `BlobStore` / `StreamingBlobStore` protocols; `RecordBlobStore` (`core/blobs`, content-addressed per tenant, insert-only; `RedbBlobStore` is its retired name) |
+| `history/blobs.py` | `BlobStore` / `StreamingBlobStore` protocols; `RecordBlobStore` (`core/blobs`, content-addressed per tenant, insert-only) |
 | `history/tables.py` | the core module's table registry — every `core/*` table, its key shape, and the versioned schema (applied automatically at boot via `rb2.db.apply_schemas`) |
 | `history/stores/` | `base.py` = the single `HistoryStore` (all writes) + per-SDK codec modules — **pure storage code, imports no SDK** (fast + testable) |
 | `history/runners/` | shared runner bits (SDK version stamping, error summaries) used by the serve-path adapters |

@@ -186,7 +186,6 @@ async def test_the_directory_backend_sweeps_empty_directories_on_delete(tmp_path
 async def test_the_directory_backend_ignores_a_file_without_its_sidecar(tmp_path: Path) -> None:
     """A stray file an operator dropped in is not a stored file: it has no media type."""
     storage = LocalDirectoryFileStorage(tmp_path)
-    storage._ensure_layout(create=True)
     (storage._owner_dir("t", "alice")).mkdir(parents=True)
     (storage._owner_dir("t", "alice") / "stray.txt").write_bytes(b"?")
 
@@ -244,18 +243,13 @@ async def test_directory_links_cannot_read_external_bytes(tmp_path: Path, level:
     assert (moved / "nested/x").read_bytes() == b"inside" if level == "owner" else moved.exists()
 
 
-async def test_explicit_legacy_migration_retains_originals(tmp_path: Path) -> None:
+async def test_unencoded_tree_is_ignored(tmp_path: Path) -> None:
     storage = LocalDirectoryFileStorage(tmp_path)
     legacy = tmp_path / "t/u"
     legacy.mkdir(parents=True)
     (legacy / "x").write_bytes(b"old")
     (legacy / "x.ragbits-meta.json").write_text('{"content_type":"text/plain","size":3}')
     assert await storage.list("t", "u") == []
-    assert await storage.migrate_legacy("t", "u") == 1
-    assert await storage.get((await storage.list("t", "u"))[0]) == b"old"
-    assert (legacy / "x").read_bytes() == b"old"
-    with pytest.raises(FileStorageError):
-        await storage.migrate_legacy("..", "u")
 
 
 async def test_directory_swap_after_open_does_not_redirect_write(tmp_path, monkeypatch):
@@ -286,11 +280,11 @@ async def test_directory_swap_after_open_does_not_redirect_write(tmp_path, monke
     assert (owner / "held/x").read_bytes() == b"replacement"
 
 
-async def test_legacy_v2_tenant_cannot_be_read_as_new_layout(tmp_path):
+async def test_existing_v2_scope_is_readable(tmp_path):
     storage = LocalDirectoryFileStorage(tmp_path)
-    owner = storage._owner_dir("t", "u")
+    owner = tmp_path / "v2/s-dA/s-dQ"
     owner.mkdir(parents=True)
-    (owner / "x").write_bytes(b"legacy tenant content")
-    (owner / "x.ragbits-meta.json").write_text('{"content_type":"text/plain","size":21}')
-    with pytest.raises(FileStorageError, match="legacy v2"):
-        await storage.list("t", "u")
+    (owner / "x").write_bytes(b"existing v2 file")
+    (owner / "x.ragbits-meta.json").write_text('{"content_type":"text/plain","size":16}')
+    [ref] = await storage.list("t", "u")
+    assert await storage.get(ref) == b"existing v2 file"

@@ -33,7 +33,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import inspect
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
@@ -134,12 +133,6 @@ from .turn_events import TurnEvents, reset_turn_events, set_turn_events, wake_on
 from .usage import bind_llm_call_sink, reset_llm_call_sink
 
 logger = logging.getLogger("serve")
-
-
-def _origin_argument(method: Callable[..., Any], origin_source: str | None) -> dict[str, str | None]:
-    """``origin_source`` for an identity contributor that takes it. One written before ADR 0223 has
-    no such parameter, keeps working, and its accounts read ``unknown`` — which is the truth."""
-    return {"origin_source": origin_source} if "origin_source" in inspect.signature(method).parameters else {}
 
 
 #: Resolves user ids to display names (``name or email``) — the directory lookup the runtime
@@ -937,7 +930,7 @@ class AgentRuntime:
             tenant_key=tenant_key,
             service_account=service_account,
             roles=list(roles),
-            **_origin_argument(registry.provision_location, origin_source),
+            origin_source=origin_source,
         )
 
     async def update_service_account(
@@ -988,7 +981,7 @@ class AgentRuntime:
             service_account=service_account,
             roles=list(roles),
             creation_key=creation_key,
-            **_origin_argument(chain[0].create_location_if_absent, origin_source),
+            origin_source=origin_source,
         )
 
     async def location_account(self, provider: str, subject: str) -> ServiceAccount | None:

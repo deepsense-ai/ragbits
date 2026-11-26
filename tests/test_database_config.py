@@ -10,7 +10,6 @@ def clean_storage_env(monkeypatch):
     monkeypatch.setattr("rb2.history.db.load_env", lambda: None)
     for key in (
         "RAGBITS_DB_BACKEND",
-        "RAGBITS_POSTGRES_DSN",
         "RAGBITS_POSTGRES_SCHEMA",
         "RAGBITS_DB_PATH",
         "RAGBITS_DB_DSN",
@@ -35,10 +34,10 @@ def test_default_remains_redb(tmp_path):
     [
         {"RAGBITS_DB_BACKEND": "unknown"},
         {"RAGBITS_DB_BACKEND": "postgres"},
-        {"RAGBITS_POSTGRES_DSN": "dsn"},
+        {"RAGBITS_DB_DSN": "dsn"},
         {"RAGBITS_POSTGRES_SCHEMA": "custom"},
-        {"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_POSTGRES_DSN": "dsn", "RAGBITS_DB_PATH": "file.redb"},
-        {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_POSTGRES_DSN": "dsn"},
+        {"RAGBITS_DB_BACKEND": "postgres", "RAGBITS_DB_DSN": "dsn", "RAGBITS_DB_PATH": "file.redb"},
+        {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_DB_DSN": "dsn"},
         {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_STORAGE_AUTHORITY": "instance"},
         {"RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_AGGREGATE_URL": "http://launcher"},
     ],
@@ -52,7 +51,7 @@ def test_invalid_configuration_fails_before_open(config, monkeypatch):
 
 def test_explicit_postgres_selection_passes_dsn_and_schema(monkeypatch):
     monkeypatch.setenv("RAGBITS_DB_BACKEND", "postgres")
-    monkeypatch.setenv("RAGBITS_POSTGRES_DSN", "dsn")
+    monkeypatch.setenv("RAGBITS_DB_DSN", "dsn")
     monkeypatch.setenv("RAGBITS_POSTGRES_SCHEMA", "myapp_ragbits")
     calls = []
     result = object()
@@ -68,7 +67,7 @@ def test_explicit_postgres_selection_passes_dsn_and_schema(monkeypatch):
         open_database("snapshot.redb")
 
 
-def test_the_new_dsn_name_selects_postgres_too(monkeypatch):
+def test_postgres_uses_the_default_schema_and_pool_size(monkeypatch):
     monkeypatch.setenv("RAGBITS_DB_BACKEND", "postgres")
     monkeypatch.setenv("RAGBITS_DB_DSN", "dsn")
     calls = []

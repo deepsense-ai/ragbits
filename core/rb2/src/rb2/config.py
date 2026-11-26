@@ -410,10 +410,7 @@ DEFAULT_DB_POOL_TIMEOUT_S = 30.0
 ENV_DB_BACKEND = "RAGBITS_DB_BACKEND"
 ENV_DB_PATH = "RAGBITS_DB_PATH"
 ENV_STATE_DIR = "RAGBITS_STATE_DIR"
-#: The PostgreSQL DSN. `RAGBITS_DB_DSN` is the name the migration settles on; `RAGBITS_POSTGRES_DSN` is
-#: what earlier deployments set and keeps working. Setting both to different values is refused.
 ENV_DB_DSN = "RAGBITS_DB_DSN"
-ENV_POSTGRES_DSN = "RAGBITS_POSTGRES_DSN"
 ENV_POSTGRES_SCHEMA = "RAGBITS_POSTGRES_SCHEMA"
 ENV_DB_POOL_SIZE = "RAGBITS_DB_POOL_SIZE"
 ENV_DB_POOL_TIMEOUT_S = "RAGBITS_DB_POOL_TIMEOUT_S"
@@ -542,13 +539,9 @@ class StorageConfig:
             )
         authority = raw_authority or ("instance" if backend == "redb" else "host")
 
-        dsn = configured(env.get(ENV_DB_DSN, "").strip() or None)
-        legacy_dsn = configured(env.get(ENV_POSTGRES_DSN, "").strip() or None)
-        if dsn and legacy_dsn and dsn != legacy_dsn:
-            raise ConfigError(f"{ENV_DB_DSN} and {ENV_POSTGRES_DSN} are both set and disagree; set one")
-        dsn = dsn or legacy_dsn
-        dsn_named = bool(env.get(ENV_DB_DSN, "").strip() or env.get(ENV_POSTGRES_DSN, "").strip())
-        if dsn_named and dsn is None:
+        raw_dsn = env.get(ENV_DB_DSN, "").strip()
+        dsn = configured(raw_dsn or None)
+        if raw_dsn and dsn is None:
             raise ConfigError(f"the PostgreSQL DSN is the {_PLACEHOLDER} placeholder; set a real {ENV_DB_DSN}")
 
         schema = env.get(ENV_POSTGRES_SCHEMA, "").strip() or "ragbits"
@@ -615,7 +608,7 @@ class StorageConfig:
                     f"{ENV_DB_BACKEND}=postgres cannot be combined with a database file path ({ENV_DB_PATH})"
                 )
             if self.dsn is None:
-                raise ConfigError(f"{ENV_DB_BACKEND}=postgres requires {ENV_DB_DSN} (or the legacy {ENV_POSTGRES_DSN})")
+                raise ConfigError(f"{ENV_DB_BACKEND}=postgres requires {ENV_DB_DSN}")
             if require_budgets and not self.pool_size_explicit:
                 raise ConfigError(
                     f"a non-local deployment must state its host connection budget: set {ENV_DB_POOL_SIZE} "

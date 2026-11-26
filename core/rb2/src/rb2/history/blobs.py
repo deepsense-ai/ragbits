@@ -2,8 +2,7 @@
 
 The append-only message log stores only a small content-addressed reference; the bytes live here —
 the ``core/blobs`` table, dedup by sha256 per tenant. :class:`RecordBlobStore` is the one
-implementation over the record backend — redb, SQLite or PostgreSQL alike, which is why it no
-longer carries a backend's name (it was ``RedbBlobStore``; that spelling still imports and warns).
+implementation over the record backend — redb, SQLite or PostgreSQL alike.
 ``BlobStore`` is the seam a bucket-backed store would enter through, and none is built (ADR 0011).
 The reference is OURS — the model never sees it; we hydrate it to real bytes right before a call
 and dehydrate new bytes back to a reference before appending to the log.
@@ -23,10 +22,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from rb2.db import Context, Database, WriteView
 
@@ -219,8 +217,6 @@ class RecordBlobStore:
 
     One class for every record backend — redb, SQLite, PostgreSQL — because the table, the key
     and the dedup rule are the same on all three; the backend is the ``Database`` it is given.
-    It was called ``RedbBlobStore`` when redb was the only one, and that name still imports (with
-    a :class:`DeprecationWarning`) so a caller mid-migration is not broken by the rename.
 
     Insert-only with get-before-put — identical bytes are stored once *per tenant*. Dedup
     deliberately does not cross tenants: ``get()`` is keyed by tenant, and deleting a tenant's
@@ -324,24 +320,3 @@ class RecordBlobStore:
         sender's whole body.
         """
         return self.put(join_chunks(chunks, max_bytes=max_bytes), media_type, tenant_id=tenant_id)
-
-
-#: The spelling this store had while redb was the only record backend. Kept importable for the
-#: transition (ADR 0127, T11): a plain alias rather than a subclass, so ``isinstance`` and
-#: ``is RecordBlobStore`` both still answer what a caller expects. ``from rb2.history.blobs
-#: import RedbBlobStore`` warns through the module ``__getattr__`` below.
-_RENAMED = {"RedbBlobStore": RecordBlobStore}
-
-
-def __getattr__(name: str) -> Any:
-    """Serve the retired spellings once, loudly, instead of silently forever."""
-    replacement = _RENAMED.get(name)
-    if replacement is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(
-        f"{name} is the pre-migration name of {replacement.__name__}; import {replacement.__name__} instead "
-        "(the store is backed by the record backend, which is no longer necessarily redb).",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return replacement

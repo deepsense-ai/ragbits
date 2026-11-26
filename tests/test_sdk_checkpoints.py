@@ -54,8 +54,6 @@ from rb2.host.errors import (
 )
 from rb2.host.session import SessionAuthority
 
-pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
-
 NOW = datetime(2026, 9, 16, 12, 0, tzinfo=timezone.utc)
 KEY = {"session_id": "sess-1", "project_key": "proj"}
 
