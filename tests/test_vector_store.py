@@ -191,7 +191,7 @@ def test_external_backend_is_used_without_local_schema(db, monkeypatch, launcher
     app = rb2.create_app()
     app.use(extension)
     with TestClient(app.fastapi(db=db)) as client:
-        assert client.app.state.vector_store is backend
+        assert client.app.state.runtime.extension_state("vector_store") is backend
         response = client.get(BASE + "/indexes?tenant=external", headers=launcher.headers("vector-store-read"))
         assert response.json() == {"indexes": [], "index_count": 0, "record_count": 0}
     backend.indexes.assert_awaited_once_with("external")

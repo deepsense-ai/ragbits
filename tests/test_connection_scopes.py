@@ -210,17 +210,6 @@ def test_an_id_that_could_not_name_a_scope_is_refused_where_it_is_declared():
         connections_catalog().add("Google Drive", display_name="x", restricted=True, resolver=object())
 
 
-def test_the_deprecated_spelling_still_gates_and_says_so():
-    """``required_role`` shipped in ADR 0074 and every use of it named the connection's own id,
-    which is exactly what the derived scope is — so it keeps working, warns, and gates on the
-    derived name rather than on whatever was typed."""
-    catalog = connections_catalog()
-    with pytest.deprecated_call():
-        catalog.add("google-drive", display_name="x", required_role="anything-at-all", resolver=object())
-
-    assert catalog.connections()["google-drive"].required_scope == _GATE
-
-
 # --- the turn path ------------------------------------------------------------------------------------
 
 

@@ -21,9 +21,10 @@ def signed_in(tenant, monkeypatch):
 
 def serve(db, **declared) -> TestClient:
     app = rb2.create_app()
-    rb2.onboarding.register(app, **declared)
     return TestClient(
-        app.fastapi(db=db, extensions={"web": WebChannel().extension(), "onboarding": rb2.onboarding.extension()})
+        app.fastapi(
+            db=db, extensions={"web": WebChannel().extension(), "onboarding": rb2.onboarding.onboarding(**declared)}
+        )
     )
 
 
@@ -106,12 +107,12 @@ def test_an_empty_directory_is_a_204_and_a_note_added_later_is_published_without
 def test_a_malformed_directory_fails_the_app_at_startup(tmp_path, name, text, complaint):
     write(tmp_path, name, text)
     with pytest.raises(ValueError, match=complaint):
-        rb2.onboarding.register(rb2.create_app(), release_notes=tmp_path)
+        rb2.onboarding.onboarding(release_notes=tmp_path)
 
 
 def test_a_missing_directory_fails_the_app_at_startup(tmp_path):
     with pytest.raises(ValueError, match="does not exist"):
-        rb2.onboarding.register(rb2.create_app(), release_notes=tmp_path / "missing")
+        rb2.onboarding.onboarding(release_notes=tmp_path / "missing")
 
 
 def test_a_note_that_went_bad_after_startup_is_skipped_for_the_one_before_it(tmp_path, db_conn, signed_in):

@@ -246,15 +246,18 @@ app.configure([rb2.settings.settings(form=Preferences.model_json_schema())])
 # What the widget shows only to some people. `ui:preview` gates the prototype controls (ADR 0142):
 # conferred by every declared role by default, and revocable per user from the console's
 # permissions page — a deny there hides them for that person alone.
-rb2.permissions.register(
-    app,
-    scopes=[
-        *(conns.scopes() if conns else []),
-        *procedures.scopes(),
-        ("ui:preview", "See the widget's preview controls (usage, export, scheduled tasks, model choice)"),
-    ],
-    roles={role: ["ui:preview"] for role in declared_roles()},
-    role_names=[*declared_roles(), SLACK_SERVICE_ACCOUNT_ROLE],
+app.configure(
+    [
+        rb2.permissions.permissions(
+            scopes=[
+                *(conns.scopes() if conns else []),
+                *procedures.scopes(),
+                ("ui:preview", "See the widget's preview controls (usage, export, scheduled tasks, model choice)"),
+            ],
+            roles={role: ["ui:preview"] for role in declared_roles()},
+            role_names=[*declared_roles(), SLACK_SERVICE_ACCOUNT_ROLE],
+        )
+    ]
 )
 
 

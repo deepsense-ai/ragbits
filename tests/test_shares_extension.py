@@ -216,7 +216,7 @@ async def test_reach_is_stamped_on_owned_rows_however_the_payload_was_assembled(
     appends a "shared with you" row for the same conversation — keying the result by id would read
     the appended row and prove nothing.
     """
-    from rb2.shares.access import SharesHooks
+    from rb2.shares.access import SharesReads
 
     store = ConversationShareStore(db_conn)
     agui = AguiStore(db_conn, sdk="stub")
@@ -229,7 +229,7 @@ async def test_reach_is_stamped_on_owned_rows_however_the_payload_was_assembled(
     bobs_row = {"conversation_id": "his", "owned": True}
     bob = Principal(user_id="bob", tenant_key=tenant, anonymous=False)
 
-    await SharesHooks().augment_conversation_list(bob, db_conn, {"conversations": [alices_row, bobs_row]})
+    await SharesReads().augment_conversation_list(bob, db_conn, {"conversations": [alices_row, bobs_row]})
 
     # Alice's conversation is reachable by one person (bob) — but that is not bob's to be told.
     assert "shared_with" not in alices_row

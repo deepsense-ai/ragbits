@@ -1,4 +1,4 @@
-"""The feedback extension's sink seam: ``register``, config overrides, and best-effort fan-out.
+"""The feedback extension's sink seam: factory configuration and best-effort fan-out.
 
 Sinks are outlets, not stores — the invariants worth pinning are exactly the ones that would
 regress silently: a failing sink is swallowed (the rating was already stored; failing the request
@@ -16,9 +16,8 @@ from rb2.feedback import (
     FeedbackRequest,
     FeedbackState,
     _run_sinks,  # the swallow itself lives here
-    extension,
+    feedback,
     notify_sinks,
-    register,
 )
 
 
@@ -27,14 +26,8 @@ def _request() -> FeedbackRequest:
 
 
 def _app() -> Any:
-    """A minimal stand-in: ``register`` only needs an attribute host, ``notify_sinks`` a ``.state``."""
+    """A minimal stand-in: ``notify_sinks`` reads the lifespan state."""
     return SimpleNamespace(state=SimpleNamespace())
-
-
-def _configured_extension(app: Any):
-    ext = extension()
-    ext.configure(app)
-    return ext
 
 
 # ---- failure swallowing ----
@@ -98,24 +91,14 @@ async def test_notify_sinks_is_a_noop_without_sinks():
 # ---- per-app isolation ----
 
 
-def test_two_apps_do_not_share_sinks_or_config():
-    app_a, app_b = _app(), _app()
-
-    async def sink_a(request: FeedbackRequest, principal: Any) -> None: ...
-
-    register(app_a, sink=sink_a, config={"like": {"enabled": False}})
-    register(app_b, config={"categories": ["other"]})
-
-    config_a = _configured_extension(app_a).config()
-    config_b = _configured_extension(app_b).config()
+def test_feedback_factories_do_not_share_config():
+    config_a = feedback(config={"like": {"enabled": False}}).config()
+    config_b = feedback(config={"categories": ["other"]}).config()
 
     assert config_a["like"]["enabled"] is False
     assert config_b["like"]["enabled"] is True  # A's override never leaked into B
     assert config_b["categories"] == ["other"]
     assert config_a["categories"] != ["other"]
-
-    assert getattr(app_a, "_ragbits_feedback_registrations")["sinks"] == [sink_a]
-    assert getattr(app_b, "_ragbits_feedback_registrations", {"sinks": []})["sinks"] == []
 
 
 async def test_each_apps_lifespan_publishes_only_its_own_sinks():
@@ -125,11 +108,8 @@ async def test_each_apps_lifespan_publishes_only_its_own_sinks():
     async def sink_a(request: FeedbackRequest, principal: Any) -> None:
         heard.append("a")
 
-    register(app_a, sink=sink_a)
-
-    for app in (app_a, app_b):
+    for app, ext in ((app_a, feedback(sinks=[sink_a])), (app_b, feedback())):
         app.state.background_tasks = set()
-        ext = _configured_extension(app)
         async with ext.lifespan(app) as state:
             app.state.extension_states = {"feedback": state}  # the registry core fills from the lifespan
 
@@ -147,24 +127,12 @@ async def test_each_apps_lifespan_publishes_only_its_own_sinks():
 
 
 def test_nested_override_keeps_sibling_keys():
-    app = _app()
-    register(app, config={"like": {"enabled": False}})
-    config = _configured_extension(app).config()
+    config = feedback(config={"like": {"enabled": False}}).config()
     assert config["like"] == {"enabled": False, "form": None}  # form survived the partial override
     assert config["dislike"] == {"enabled": True, "form": None}
     assert config["categories"]  # defaults untouched
 
 
-def test_successive_registers_compose_one_level_deep():
-    app = _app()
-    register(app, config={"dislike": {"form": {"fields": []}}})
-    register(app, config={"dislike": {"enabled": False}})
-    config = _configured_extension(app).config()
-    assert config["dislike"] == {"enabled": False, "form": {"fields": []}}
-
-
 def test_non_dict_override_replaces_wholesale():
-    app = _app()
-    register(app, config={"categories": ["custom"]})
-    config = _configured_extension(app).config()
+    config = feedback(config={"categories": ["custom"]}).config()
     assert config["categories"] == ["custom"]

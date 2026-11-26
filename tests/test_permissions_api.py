@@ -55,15 +55,11 @@ def client(db_conn, tenant, monkeypatch):
     extensions["stub_identity"] = Extension(
         id="stub_identity", identity=lambda: IdentityContribution(providers=(_HeaderProvider(tenant),))
     )
-    # What `RagbitsApp.fastapi()` does at build time: hand the extension the app that registered.
-    app_stub = type("AppStub", (), {})()
-    rb2.permissions.register(
-        app_stub,
+    extensions["permissions"] = rb2.permissions.permissions(
         scopes=[("reports:read", "Read reports"), ("tools:hubspot", "HubSpot tools")],
         roles={"manager": ["reports:read"]},
         role_names=["reviewer"],
     )
-    extensions["permissions"].configure(app_stub)
 
     app = build_fastapi_app(
         adapters={},
@@ -291,14 +287,11 @@ def console(db_conn, tenant, monkeypatch, launcher):
     extensions["stub_identity"] = Extension(
         id="stub_identity", identity=lambda: IdentityContribution(providers=(_HeaderProvider(tenant),))
     )
-    app_stub = type("AppStub", (), {})()
-    rb2.permissions.register(
-        app_stub,
+    extensions["permissions"] = rb2.permissions.permissions(
         scopes=[("reports:read", "Read reports")],
         roles={"manager": ["reports:read"]},
         tenants=[tenant, "other-tenant"],
     )
-    extensions["permissions"].configure(app_stub)
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as test_client:
         yield test_client, launcher
@@ -378,9 +371,6 @@ def test_declared_tenants_are_validated_at_registration():
     from rb2.permissions import PermissionsError
 
     with pytest.raises(PermissionsError):
-        rb2.permissions.register(type("AppStub", (), {})(), tenants=[" "])
-    stub = type("AppStub", (), {})()
-    rb2.permissions.register(stub, tenants=["acme", "acme", "zeta"])
-    from rb2.permissions.evaluate import REGISTRY_ATTR
-
-    assert getattr(stub, REGISTRY_ATTR).console_tenants() == ("acme", "zeta")
+        rb2.permissions.permissions(tenants=[" "])
+    feature = rb2.permissions.permissions(tenants=["acme", "acme", "zeta"])
+    assert feature.hooks.declared.console_tenants() == ("acme", "zeta")

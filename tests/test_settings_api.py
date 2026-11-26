@@ -47,11 +47,8 @@ def client(db_conn, tenant, monkeypatch):
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
 
     extensions = discover_extensions()
-    settings_ext = extensions["settings"]
-    # What `RagbitsApp.fastapi()` does at build time: hand the extension the app that declared a form.
-    app_stub = type("AppStub", (), {})()
-    rb2.settings.register(app_stub, form=FORM)
-    settings_ext.configure(app_stub)
+    extensions["settings"] = rb2.settings.settings(form=FORM)
+    extensions["settings"].configure(rb2.create_app())
 
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as test_client:
@@ -148,17 +145,6 @@ def test_no_declared_form_accepts_nothing(undeclared_client):
     assert response.status_code == 404
 
 
-def test_declaring_nothing_is_not_an_error():
-    """`register(form=None)` is silence, not an instruction to turn the feature on."""
-    app = rb2.create_app()
-    rb2.settings.register(app, form=None)
-
-    assert not hasattr(app, "_ragbits_settings_registration")
-
-
-# --- identity ------------------------------------------------------------------------------------
-
-
 def test_an_unidentified_caller_is_refused(db_conn, tenant, monkeypatch):
     """`Principal.user_id` is typed `str` but is not guaranteed non-empty — an embed token is minted
     from whatever the host sends, and `EmbedTokenRequest` sets no minimum length. These rows are
@@ -169,9 +155,8 @@ def test_an_unidentified_caller_is_refused(db_conn, tenant, monkeypatch):
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     extensions = discover_extensions()
-    app_stub = type("AppStub", (), {})()
-    rb2.settings.register(app_stub, form=FORM)
-    extensions["settings"].configure(app_stub)
+    extensions["settings"] = rb2.settings.settings(form=FORM)
+    extensions["settings"].configure(rb2.create_app())
 
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     app.dependency_overrides[get_principal] = lambda: Principal(user_id="", tenant_key=tenant)
@@ -277,9 +262,8 @@ def number_client(db_conn, tenant, monkeypatch):
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     extensions = discover_extensions()
-    app_stub = type("AppStub", (), {})()
-    rb2.settings.register(app_stub, form=NumberPrefs.model_json_schema())
-    extensions["settings"].configure(app_stub)
+    extensions["settings"] = rb2.settings.settings(form=NumberPrefs.model_json_schema())
+    extensions["settings"].configure(rb2.create_app())
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as test_client:
         yield test_client

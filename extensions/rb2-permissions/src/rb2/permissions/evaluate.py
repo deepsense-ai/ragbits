@@ -45,10 +45,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("serve")
 
-#: Attribute the declarations are parked on by the deprecated ``register()``. Not a module global: two apps in one
-#: process (tests, an embedding host) must not see each other's catalogs.
-REGISTRY_ATTR = "_ragbits_permissions_registration"
-
 
 class PermissionEvaluator:
     """The async question, bound to one database and one set of declarations."""
@@ -184,8 +180,7 @@ def _declared_in(extensions: Mapping[str, Any]) -> Declarations:
 
 def declarations_of(app: Any) -> Declarations:
     """The declarations in force for a built app, read off the extension the app resolved at build
-    time — the same object whose ``configure`` hook read the application's ``permissions(...)`` (or
-    deprecated ``register()``). Empty declarations (the admin scope alone) for an app that never
+    time. Empty declarations (the admin scope alone) for an app that never
     declared any."""
     return _declared_in(getattr(app.state, "extensions", None) or {})
 

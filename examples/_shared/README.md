@@ -26,8 +26,8 @@ Two groups, and it is worth being clear which is which, because they are often c
   provider is the client that talks to it (`CORP_ISSUER = "http://localhost:9000"`).
 
 Sign-in is not decoration on top of the tools; the tools depend on it. A connection's grant is
-stored per `(user, connection_id)`, keyed on a real `user_id`, and a connection's `required_role`
-is read off `Principal.roles`. Run with `RAGBITS_AUTH_DISABLED` and everyone collapses into one
+stored per `(user, connection_id)`, keyed on a real `user_id`, and restricted connections require
+the corresponding `connections:<id>` scope. Run with `RAGBITS_AUTH_DISABLED` and everyone collapses into one
 synthetic anonymous principal — one shared conversation history, and one shared Google grant, so
 whoever connects first is the account everybody else's agent then acts on.
 

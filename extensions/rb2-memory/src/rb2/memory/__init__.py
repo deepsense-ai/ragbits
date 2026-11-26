@@ -282,10 +282,6 @@ def extension() -> Memory:
     return _build(cipher=None, policy=None)
 
 
-#: The name the feature object had while it subclassed ``Extension`` (before ADR 0257).
-MemoryExtension = Memory
-
-
 __all__ = [
     "ENABLED_ENV",
     "EXTENSION_ID",
@@ -309,7 +305,6 @@ __all__ = [
     "MemoryConsent",
     "MemoryEntry",
     "Memory",
-    "MemoryExtension",
     "MemoryExtractor",
     "MemoryHooks",
     "MemoryLayer",

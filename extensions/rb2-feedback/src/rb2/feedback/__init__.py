@@ -25,13 +25,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import warnings
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol, get_args
+from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from rb2.ext import (
@@ -166,21 +166,8 @@ class FeedbackSink(Protocol):
     async def __call__(self, request: FeedbackRequest, principal: Any) -> None: ...
 
 
-#: Attribute the registrations are parked on. Not a module global: two apps in one process (tests,
-#: an embedding host) must not see each other's sinks.
-_REGISTRY_ATTR = "_ragbits_feedback_registrations"
-
-
-def register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None = None) -> None:
-    """Deprecated (ADR 0258): configure ``feedback(sinks=[...], config=...)`` in
-    ``app.configure([...])`` instead. Warns, then does what :func:`_register` does."""
-    warnings.warn(
-        "rb2.feedback.register(app, ...) is deprecated — configure feedback(sinks=[...], config=...) "
-        "in app.configure([...]) (ADR 0258)",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    _register(app, sink=sink, config=config)
+# Declarations contributed by the Ragbits v1 adapter before extension resolution.
+_bridge_feedback: WeakKeyDictionary[Any, dict] = WeakKeyDictionary()
 
 
 def _register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None = None) -> None:
@@ -193,15 +180,12 @@ def _register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None
     rest. The merged result is served verbatim in the public, unauthenticated ``/api/config``
     payload: never put secrets (tokens, keys, internal URLs) in ``config``.
 
-    What the deprecated :func:`register` does, without the warning — for a bridge inside the
-    framework that still registers on the application's behalf. It is deliberately
-    registration-time and order-independent — an extension must not depend on running before
-    another (``rb2.core.extension``).
+    The Ragbits v1 adapter contributes these options before extension resolution.
     """
-    registrations = getattr(app, _REGISTRY_ATTR, None)
+    registrations = _bridge_feedback.get(app)
     if registrations is None:
         registrations = {"sinks": [], "config": {}}
-        setattr(app, _REGISTRY_ATTR, registrations)
+        _bridge_feedback[app] = registrations
     if sink is not None:
         registrations["sinks"].append(sink)
     if config:
@@ -333,7 +317,7 @@ def extension(
     registrations: dict[str, Any] = {"sinks": list(configured_sinks), "config": configured}
 
     def _configure(app: Any) -> None:
-        registered = getattr(app, _REGISTRY_ATTR, None) or {"sinks": [], "config": {}}
+        registered = _bridge_feedback.get(app) or {"sinks": [], "config": {}}
         legacy_config = registered["config"]
         for key in configured.keys() & legacy_config.keys():
             left, right = configured[key], legacy_config[key]
@@ -396,5 +380,4 @@ __all__ = [
     "extension",
     "feedback",
     "notify_sinks",
-    "register",
 ]

@@ -19,9 +19,9 @@ same flight-research agent, same two tools, so you can compare the two SDKs on o
   [`../_shared/drive_tools.py`](../_shared/drive_tools.py).
 
   All three tool classes are shared verbatim with the Pydantic and Claude travel examples, and all
-  three connections declare a `required_role`, so an administrator grants `google-calendar`,
-  `google-gmail` or `google-drive` in the console's Access tab before the Connect button appears
-  (ADR 0074). They share one OAuth2 client
+  three connections declare `restricted=True`. The caller needs the corresponding scope
+  (`connections:google-calendar`, `connections:google-gmail`, or `connections:google-drive`)
+  to connect (ADR 0143). They share one OAuth2 client
   and one callback route (`/api/connections/callback`), so adding one needs no second redirect URI.
 
 

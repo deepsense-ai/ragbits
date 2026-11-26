@@ -46,7 +46,6 @@ routes accept custom scopes an administrator adds by hand.
 from __future__ import annotations
 
 import logging
-import warnings
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -66,7 +65,6 @@ from rb2.ext import (
 )
 
 from .evaluate import (
-    REGISTRY_ATTR,
     DeclaredScopeSource,
     PermissionEvaluator,
     ScopedCapability,
@@ -96,64 +94,16 @@ from .store import (
 logger = logging.getLogger("serve")
 
 
-def register(
-    app: Any,
-    *,
-    scopes: Iterable[tuple[str, str] | Scope | str] = (),
-    roles: Mapping[str, Iterable[str]] | None = None,
-    role_names: Iterable[str] = (),
-    tenants: Iterable[str] = (),
-) -> None:
-    """Deprecated (ADR 0258): configure ``permissions(...)`` in ``app.configure([...])`` instead."""
-    warnings.warn(
-        "rb2.permissions.register(app, ...) is deprecated — configure permissions(...) in "
-        "app.configure([...]) (ADR 0258)",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    _register(app, scopes=scopes, roles=roles, role_names=role_names, tenants=tenants)
-
-
-def _register(
-    app: Any,
-    *,
-    scopes: Iterable[tuple[str, str] | Scope | str] = (),
-    roles: Mapping[str, Iterable[str]] | None = None,
-    role_names: Iterable[str] = (),
-    tenants: Iterable[str] = (),
-) -> None:
-    """Declare this app's scope catalog, default role mappings and console tenants.
-
-    ``scopes`` are ``(id, description)`` pairs (or :class:`Scope` objects, or bare ids); ``roles``
-    maps a role name to the scopes it confers by default — a stored mapping an administrator saves
-    later replaces the default for that role. ``role_names`` lists further roles the console should
-    offer even before anything maps them (``rb2.auth.declared_roles()`` is the natural source).
-    ``tenants`` names the tenants the launcher console administers, the default first — the same
-    keys the application's identity provider signs users in under. Left empty, the console
-    administers the deployment's default tenant (``RAGBITS_TENANT_ID``).
-
-    Call before ``app.fastapi()``: the extension reads it in its ``configure`` hook. Registration-time
-    and order-independent, like ``rb2.settings._register``. Raises :class:`PermissionsError` at the
-    call for a malformed id or a mapping naming an undeclared scope.
-    """
-    declared = Declarations.build(scopes, roles, role_names, tenants)
-    previous = getattr(app, REGISTRY_ATTR, None)
-    if previous is not None and previous != declared:
-        raise ValueError("Conflicting permissions declarations")
-    setattr(app, REGISTRY_ATTR, declared)
-
-
 class _PermissionHooks(TurnHooks):
     """Publishes the caller's scopes before the turn, for capability providers and agent code.
 
-    ``declared`` starts as the bare defaults and is replaced by :func:`_configure` when the app
-    registered a catalog. **This method must not raise**: the hook loop swallows per-hook
+    **This method must not raise**: the hook loop swallows per-hook
     exceptions, and a missing slot is what :func:`scopes_of` reports as ``None`` — the fail-closed
     answer every consumer is told to treat as "no scopes".
     """
 
-    def __init__(self) -> None:
-        self.declared: Declarations = Declarations.build()
+    def __init__(self, declared: Declarations) -> None:
+        self.declared = declared
 
     async def before_turn(self, ctx: Any, db: Database) -> None:
         principal = ctx.principal
@@ -175,9 +125,12 @@ def permissions(
     tenants: Iterable[str] = (),
     workspace_entry: bool = True,
 ) -> Extension:
-    """The scope catalog, configured — hand it to ``app.configure([...])`` (ADR 0131, ADR 0258). The
-    keywords are :func:`register`'s. ``workspace_entry=False`` drops the
-    *Admin console* entry, for an application that offers its own way there (ADR 0248)."""
+    """The scope catalog, configured — hand it to ``app.configure([...])`` (ADR 0131, ADR 0258).
+
+    ``scopes`` accepts ids, (id, description) pairs, or Scope objects. ``roles`` maps role names
+    to their default scopes. ``role_names`` lists additional roles for the console to offer.
+    ``tenants`` lists the tenants the console administers, default first. An empty list uses
+    the deployment default. ``workspace_entry=False`` hides the *Admin console* entry (ADR 0248)."""
     return extension(
         declarations=Declarations.build(scopes, roles, role_names, tenants), workspace_entry=workspace_entry
     )
@@ -186,19 +139,7 @@ def permissions(
 def extension(*, declarations: Declarations | None = None, workspace_entry: bool = True) -> Extension:
     from .router import console_router, router
 
-    hooks = _PermissionHooks()
-    # A catalog handed to the factory is in force from here, not from `configure`: an app built by
-    # `build_fastapi_app` (a test, an embedding host) never calls that hook, and a catalog that only
-    # landed sometimes made every grant against it read as a scope outside the catalog — held by
-    # nobody, for a reason nothing said out loud.
-    if declarations is not None:
-        hooks.declared = declarations
-
-    def _configure(app: Any) -> None:
-        registered = getattr(app, REGISTRY_ATTR, None)
-        if declarations is not None and registered is not None and declarations != registered:
-            raise ValueError("Conflicting permissions factory and registration")
-        hooks.declared = declarations or registered or Declarations.build()
+    hooks = _PermissionHooks(declarations or Declarations.build())
 
     def _config() -> dict:
         # Static and public (the endpoint is unauthenticated): the feature is on and this is the
@@ -211,7 +152,7 @@ def extension(*, declarations: Declarations | None = None, workspace_entry: bool
         EXTENSION_ID,
         turn=Turn(hooks=hooks),
         data=Data(schema=SCHEMA, erasure=Erasure(tenant=erase_tenant)),
-        server=Server(routers=[router, console_router], config=_config, configure=_configure),
+        server=Server(routers=[router, console_router], config=_config),
         console=Console(
             permissions=(
                 ConsolePermission("admin:permissions:read", "Read project scopes"),
@@ -248,7 +189,6 @@ __all__ = [
     "permissions_of",
     "permissions_of_request",
     "permitted_tools",
-    "register",
     "require_scope",
     "scopes_of",
 ]

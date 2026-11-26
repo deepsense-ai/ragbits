@@ -120,10 +120,6 @@ def simulations(
         if unbound is not None:
             unbound.bind(ctx.db)
         await service.start()
-        if ctx.app is not None:
-            # Deprecated alias, kept one release for applications that read the service off
-            # ``app.state``; read the extension's state instead (ADR 0256).
-            ctx.app.state.simulations = service
         try:
             yield service
         finally:

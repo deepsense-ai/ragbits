@@ -19,7 +19,6 @@ from rb2.auth import (
     SignInRegistry,
     User,
     auth,
-    google_oauth,
 )
 from rb2.auth.backends import new_session
 from rb2.auth.registry import (
@@ -133,33 +132,6 @@ def test_mixing_an_explicit_list_with_the_config_switches_is_refused():
 def test_a_duplicate_name_fails_at_the_call_site_not_at_startup(_clean_env):
     with pytest.raises(DuplicateProviderError):
         auth([OAuth2SignInProvider(_google_config()), OAuth2SignInProvider(_google_config())])
-
-
-def test_google_oauth_still_works_and_says_it_is_deprecated(_clean_env, db_conn):
-    """The name stopped being true when this extension gained a second provider, but an app that
-    already calls it must not break on the release that renames it."""
-    with pytest.deprecated_call():
-        extension = google_oauth(_google_config(), password_auth=True)
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": extension, "web": WebChannel().extension()})
-    with TestClient(app) as client:
-        names = [p["name"] for p in client.get("/api/config").json()["authentication"]["providers"]]
-        assert names == []
-        assert app.state.extension_states["auth"].registry.names() == ("google", "password")
-
-
-# -- what the routes do with it ------------------------------------------------------------------
-
-
-# -- the one fact, published four ways -----------------------------------------------------------
-
-
-# -- the provider list a client reads before it can sign in ---------------------------------------
-
-
-# -- Google is verified too (ADR 0072) -----------------------------------------------------------
-
-
-# -- the application's own user model --------------------------------------------------------------
 
 
 class _AcmeUser(User):

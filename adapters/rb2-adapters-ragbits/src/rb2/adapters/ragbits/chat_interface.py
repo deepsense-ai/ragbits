@@ -1068,7 +1068,7 @@ def _bridge_feedback(app: Any, instance: ChatInterface) -> None:
 
     **Only an interface that actually configured feedback overrides ragbits's defaults.** The two
     defaults point opposite ways — v1's ``FeedbackConfig`` starts with both thumbs *off*, rb2-feedback
-    with both *on* — and ``register``'s config is merged per top-level key, so mirroring
+    with both *on* — and the bridged config is merged per top-level key, so mirroring
     unconditionally would replace ``like``/``dislike`` wholesale and silently strip the ratings UI
     from every v1 app that never mentioned feedback. Silence means "no opinion", so ragbits's defaults
     stand; an interface that set ``feedback_config`` gets its exact config, off included.
@@ -1090,9 +1090,7 @@ def _bridge_feedback(app: Any, instance: ChatInterface) -> None:
     from ragbits.chat.interface.types import FeedbackType
 
     try:
-        # The non-warning registration: `register` is deprecated for applications (ADR 0258), while
-        # this bridge still registers on the application's behalf (ADR 0131).
-        from rb2.feedback import _register as register
+        from rb2.feedback import _register
     except ImportError:
         logger.info(
             "rb2-feedback is not installed, so %r's feedback_config/save_feedback are not bridged "
@@ -1118,7 +1116,7 @@ def _bridge_feedback(app: Any, instance: ChatInterface) -> None:
             "dislike": {"enabled": config.dislike_enabled, "form": config.dislike_form},
         }
     )
-    register(app, sink=sink, config=override)
+    _register(app, sink=sink, config=override)
 
 
 def _warn_if_upload_handler_cannot_be_cancelled(instance: ChatInterface) -> None:
@@ -1174,7 +1172,7 @@ def _bridge_user_settings(app: Any, instance: ChatInterface) -> None:
 
     try:
         # The non-warning registration, as for the feedback bridge above (ADR 0258).
-        from rb2.settings import _register as register
+        from rb2.settings import _register
     except ImportError:
         logger.info(
             "rb2-settings is not installed, so %r's user_settings form is not served "
@@ -1183,7 +1181,7 @@ def _bridge_user_settings(app: Any, instance: ChatInterface) -> None:
         )
         return
 
-    register(app, form=form)
+    _register(app, form=form)
 
 
 def build_adapter(registration: Any) -> RagbitsChatAdapter:

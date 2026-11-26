@@ -19,41 +19,32 @@ def resolve(app):
 FORM = {"type": "object", "properties": {"compact": {"type": "boolean", "default": False}}}
 
 
-@pytest.mark.parametrize("feature", ["settings", "permissions", "feedback"])
+@pytest.mark.parametrize("feature", ["settings", "feedback"])
 def test_factory_and_legacy_registration_resolve_equally(feature: str) -> None:
     legacy = rb2.create_app()
     modern = rb2.create_app()
     if feature == "settings":
-        rb2.settings.register(legacy, form=FORM)
+        rb2.settings._register(legacy, form=FORM)
         modern.use(rb2.settings.settings(form=FORM))
-    elif feature == "permissions":
-        options = dict(scopes=["reports:read"], roles={"reader": ["reports:read"]}, tenants=["acme"])
-        rb2.permissions.register(legacy, **options)
-        modern.use(rb2.permissions.permissions(**options))
     else:
         options = {"like": {"enabled": False}}
-        rb2.feedback.register(legacy, config=options)
+        rb2.feedback._register(legacy, config=options)
         modern.use(rb2.feedback.feedback(config=options))
     old = resolve(legacy)[feature]
     new = resolve(modern)[feature]
     assert old.config() == new.config()
-    if feature == "permissions":
-        assert old.hooks.declared == new.hooks.declared
     if feature == "settings":
         assert old.hooks.form == new.hooks.form
 
 
-@pytest.mark.parametrize("feature", ["settings", "permissions", "feedback"])
+@pytest.mark.parametrize("feature", ["settings", "feedback"])
 def test_conflicting_factory_and_legacy_registration_fail_before_database_open(feature: str) -> None:
     app = rb2.create_app()
     if feature == "settings":
-        rb2.settings.register(app, form=FORM)
+        rb2.settings._register(app, form=FORM)
         app.use(rb2.settings.settings(form={"type": "object", "properties": {}}))
-    elif feature == "permissions":
-        rb2.permissions.register(app, scopes=["reports:read"])
-        app.use(rb2.permissions.permissions(scopes=["reports:write"]))
     else:
-        rb2.feedback.register(app, config={"like": {"enabled": False}})
+        rb2.feedback._register(app, config={"like": {"enabled": False}})
         app.use(rb2.feedback.feedback(config={"like": {"enabled": True}}))
     with pytest.raises(ValueError, match="Conflicting"):
         app.fastapi()
@@ -80,7 +71,7 @@ async def test_feedback_factory_and_register_deliver_each_sink_once() -> None:
 
     app = rb2.create_app()
     app.use(rb2.feedback.feedback(sinks=[sink]))
-    rb2.feedback.register(app, sink=sink)
+    rb2.feedback._register(app, sink=sink)
     extension = resolve(app)["feedback"]
     host = SimpleNamespace(state=SimpleNamespace())
     async with extension.lifespan(host) as state:

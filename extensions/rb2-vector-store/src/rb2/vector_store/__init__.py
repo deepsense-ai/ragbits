@@ -48,16 +48,7 @@ def vector_store(
     async def lifespan(ctx: ServerContext) -> AsyncIterator[VectorStore]:
         backend = store if store is not None else LocalVectorStore(ctx.db)
         served = EmbeddingVectorStore(backend, embedding_strategy) if embedding_strategy is not None else backend
-        # Deprecated alias, kept for one release: application code that still reads
-        # `fastapi_app.state.vector_store` should move to `ExtensionState("vector_store")` /
-        # `runtime.extension_state("vector_store")` — the state this lifespan yields (ADR 0256).
-        if ctx.app is not None:
-            ctx.app.state.vector_store = served
-        try:
-            yield served
-        finally:
-            if ctx.app is not None and getattr(ctx.app.state, "vector_store", None) is served:
-                del ctx.app.state.vector_store
+        yield served
 
     return Extension(
         EXTENSION_ID,

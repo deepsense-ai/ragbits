@@ -97,7 +97,6 @@ __all__ = [
     "SkillStore",
     "SkillsCapability",
     "Skills",
-    "SkillsExtension",
     "UnavailableBehaviour",
     "extension",
     "invocation_mode",
@@ -194,7 +193,7 @@ class Skills:
 
         Handed to the scope catalog by the app, the way a connection catalog's is::
 
-            rb2.permissions.register(app, scopes=[*conns.scopes(), *procedures.scopes()])
+            app.configure([rb2.permissions.permissions(scopes=[*conns.scopes(), *procedures.scopes()])])
 
         The skill's own description is the description, because it is already written to say when
         the procedure applies — which is exactly what an operator deciding whether to grant it
@@ -298,7 +297,3 @@ def skills(
 def extension() -> Skills:
     """The zero-config entry point: whatever the environment names, personal skills always."""
     return skills()
-
-
-#: The name the skill set had while it subclassed ``Extension`` (before ADR 0257).
-SkillsExtension = Skills

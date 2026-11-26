@@ -67,16 +67,7 @@ def workflows(
 
     @asynccontextmanager
     async def _lifespan(ctx: ServerContext) -> AsyncIterator[WorkflowCatalog]:
-        # Deprecated alias, kept for one release: application code that still reads
-        # `app.state.workflows` should move to `ExtensionState("workflows")` /
-        # `runtime.extension_state("workflows")` — the state this lifespan yields (ADR 0256).
-        if ctx.app is not None:
-            ctx.app.state.workflows = catalog
-        try:
-            yield catalog
-        finally:
-            if ctx.app is not None and getattr(ctx.app.state, "workflows", None) is catalog:
-                del ctx.app.state.workflows
+        yield catalog
 
     return Extension(
         EXTENSION_ID,

@@ -294,7 +294,7 @@ class ConnectionCatalog(Protocol):
 
     Written down as a protocol because the catalog crosses a package boundary — every adapter's
     ``build_connection_tools`` forwards one, and an app can hand in its own object — so "anything
-    with these three methods" is the real contract, not "a :class:`ConnectionsExtension`". Naming it
+    with these three methods" is the real contract, not "a :class:`Connections`". Naming it
     also keeps that contract from growing by accident: the turn path may reach for these three
     methods and nothing else, which is what stopped the old back-injection of the whole ``RagbitsApp``.
     """

@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import warnings
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from importlib.metadata import entry_points
@@ -415,21 +414,6 @@ def auth(
     )
 
 
-def google_oauth(auth_config: AuthConfig | None = None, *, password_auth: bool | None = None) -> Extension:
-    """Deprecated alias for :func:`auth`, kept one release for apps that already call it.
-
-    The name stopped being true when this extension gained a second provider: it is the entry point
-    for *sign-in*, including on a deployment that has no Google client at all. Prefer
-    ``app.use(auth(...))``.
-    """
-    warnings.warn(
-        "google_oauth() is deprecated — use auth(auth_config=..., password_auth=...) instead.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return auth(auth_config=auth_config, password_auth=password_auth)
-
-
 def extension() -> Extension:
     """The zero-argument factory the ``rb2.extensions`` entry point names."""
     return auth()
@@ -486,7 +470,6 @@ __all__ = [
     "entra_id_provider",
     "entra_user_factory",
     "extension",
-    "google_oauth",
     "installed_providers_from_env",
     "isolated_tenant",
     "mint_embed_token",

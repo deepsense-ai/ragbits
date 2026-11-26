@@ -350,9 +350,9 @@ def console(db_conn, tenant, monkeypatch, launcher):
         id="stub_identity",
         identity=lambda: IdentityContribution(providers=(_Refuser(),), linked_identities=LinkedIdentityDirectory),
     )
-    app_stub = type("AppStub", (), {})()
-    rb2.permissions.register(app_stub, scopes=[("reports:read", "Read")], roles={"member": ["reports:read"]})
-    extensions["permissions"].configure(app_stub)
+    extensions["permissions"] = rb2.permissions.permissions(
+        scopes=[("reports:read", "Read")], roles={"member": ["reports:read"]}
+    )
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as client:
         yield client, launcher

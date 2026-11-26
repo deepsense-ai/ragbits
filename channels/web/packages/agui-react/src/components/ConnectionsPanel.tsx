@@ -42,7 +42,7 @@ export function connectionState(
 
 /** The tooltip on a Connect button this user may not use.
  *
- *  Deliberately says nothing about *which* connection or which role: `required_role` is not
+ *  Deliberately says nothing about which scope grants access: the required scope is not
  *  published to the client at all (ADR 0074 — naming it would tell any visitor how a deployment
  *  carves up its access), so the panel can only report that access is missing. One string for every
  *  connection, gated or not, which is what keeps a newly declared gated connection from needing a

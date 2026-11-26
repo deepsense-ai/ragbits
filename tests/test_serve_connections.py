@@ -690,7 +690,7 @@ def test_list_connections_reports_status(conn_client, db_conn, conn_user):
             "description": "calendar events",
             "connected": False,
             "connectable": True,  # an OAuth2 connection has a consent flow, so the widget may offer Connect
-            "authorized": True,  # this one declares no `required_role`, so nobody needs one (ADR 0074)
+            "authorized": True,  # this connection is unrestricted
         }
     ]
 
@@ -1182,7 +1182,7 @@ def bundle_client(monkeypatch, tenant, db_conn):
     ext.add("google-calendar", display_name="Google Calendar", resolver=_resolver([_CALENDAR_SCOPE]))
     ext.add("google-gmail", display_name="Gmail", resolver=_resolver(_GMAIL_SCOPES))
     ext.add("google-drive", display_name="Google Drive", resolver=_resolver([_DRIVE_SCOPE]))
-    ext.add("google-admin", display_name="Admin", resolver=_resolver(["admin"]), required_role="admins")
+    ext.add("google-admin", display_name="Admin", resolver=_resolver(["admin"]), restricted=True)
     ext.add("catalog", display_name="Catalog", resolver=StaticApiKeyResolver(env_var="CATALOG_KEY"))
     app = build_fastapi_app(
         adapters={}, db=db_conn, extensions=_with_identity({"web": WebChannel().extension(), "connections": ext})

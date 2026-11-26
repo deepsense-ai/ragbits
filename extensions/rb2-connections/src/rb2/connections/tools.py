@@ -451,7 +451,7 @@ async def resolve_connected_tools(
     """Resolve every currently-usable connection for this identity into neutral tool descriptors.
 
     ``catalog`` is any :class:`~rb2.connections.base.ConnectionCatalog` — in practice the
-    :class:`~rb2.connections.ConnectionsExtension` the app declared its connections on. For each
+    :class:`~rb2.connections.Connections` the app declared its connections on. For each
     registered class: ask that connection's
     resolver for a credential (fetching its stored grant first, only when the resolver is
     ``Connectable`` — a non-interactive resolver like a static API key has no grant row to fetch),

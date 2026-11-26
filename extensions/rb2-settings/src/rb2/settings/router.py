@@ -50,7 +50,7 @@ def _declared_form(request: Request) -> dict[str, Any] | None:
     """The form this app declared, read off the extension the app resolved at build time.
 
     The resolved extension is the single source of truth — the same object whose ``configure`` hook
-    read the application's ``settings(form=...)`` (or deprecated ``register()``) — so the write path
+    read the application's settings form — so the write path
     validates against exactly the form the panel was rendered from.
     """
     extension = runtime(request).extensions.get(EXTENSION_ID)

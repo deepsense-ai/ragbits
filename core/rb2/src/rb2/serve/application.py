@@ -673,9 +673,8 @@ class RagbitsApp:
 
         This records application configuration; it does not itself enable a feature, remove its
         routes, or apply the options. The extension owns those decisions. Extensions may instead
-        use their typed factory with ``use()`` or a package-specific registration helper (for
-        example, ``rb2.settings.register(app, form=...)``). Consult that feature's API rather
-        than assuming every installed extension consumes declarations.
+        use their typed factory with ``configure()`` (for example, ``app.configure([settings(form=...)])``).
+        Consult that feature's API to see which options it consumes.
 
         A declaration for an extension that is not installed, or that this app disabled, fails
         the build naming it: a main file that declares a feature means to configure it.

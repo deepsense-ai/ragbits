@@ -222,8 +222,4 @@ class SharesReads(ConversationReads):
         return payload
 
 
-#: The name the read hooks had while they rode on a ``TurnHooks`` (before ADR 0257).
-SharesHooks = SharesReads
-
-
-__all__ = ["SharesAccess", "SharesHooks", "SharesReads"]
+__all__ = ["SharesAccess", "SharesReads"]

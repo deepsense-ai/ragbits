@@ -71,12 +71,9 @@ def test_no_scopes_at_all_withholds_every_gated_tool():
 
 
 async def test_the_hook_publishes_the_turns_scopes(db, tenant):
-    ext = permissions_extension()
-    app_stub = type("AppStub", (), {})()
     import rb2.permissions
 
-    rb2.permissions.register(app_stub, scopes=["a:x", "b:y"], roles={"r": ["a:x"]})
-    ext.configure(app_stub)
+    ext = rb2.permissions.permissions(scopes=["a:x", "b:y"], roles={"r": ["a:x"]})
     await PermissionStore(db, ext.hooks.declared).aset_user_scopes(tenant, "alice", grants=["b:y"], denies=[])
 
     ctx = _Ctx(Principal(user_id="alice", tenant_key=tenant, roles=["r"]))

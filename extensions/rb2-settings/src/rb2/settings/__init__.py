@@ -16,7 +16,7 @@ Without that the announcement is empty, the panel never mounts, and no per-turn 
 an app that never asked for settings pays nothing for the extension being installed. Adapters read
 the published answers through one seam, ``rb2.core.registration.settings_for``, so a compatibility
 layer that already owns a form declaration can mirror it through ``_register`` and change nothing
-else. The public :func:`register` is deprecated (ADR 0258).
+else.
 
 **Scope: per user, not per conversation** (see ``store``). v1 kept these values in the client and
 resent them each request, so the browser was their scope; per user is what reproduces that.
@@ -25,10 +25,10 @@ resent them each request, so the browser was their scope; per user is what repro
 from __future__ import annotations
 
 import logging
-import warnings
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from rb2.db import Database
 from rb2.ext import Data, Erasure, Extension, Server, Turn, TurnHooks, WebSurface
@@ -40,19 +40,8 @@ from .store import EXTENSION_ID, SCHEMA, SettingsStore, erase_tenant
 logger = logging.getLogger("serve")
 
 
-#: Attribute the declaration is parked on. Not a module global: two apps in one process (tests, an
-#: embedding host) must not see each other's forms.
-_REGISTRY_ATTR = "_ragbits_settings_registration"
-
-
-def register(app: Any, *, form: dict[str, Any] | None) -> None:
-    """Deprecated (ADR 0258): configure ``settings(form=...)`` in ``app.configure([...])`` instead."""
-    warnings.warn(
-        "rb2.settings.register(app, ...) is deprecated — configure settings(...) in app.configure([...]) (ADR 0258)",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    _register(app, form=form)
+# Declarations contributed by the Ragbits v1 adapter before extension resolution.
+_bridge_settings: WeakKeyDictionary[Any, dict] = WeakKeyDictionary()
 
 
 def _register(app: Any, *, form: dict[str, Any] | None) -> None:
@@ -69,10 +58,10 @@ def _register(app: Any, *, form: dict[str, Any] | None) -> None:
         return
     if not isinstance(form, dict):
         raise TypeError(f"settings form must be a JSON Schema object, got {type(form).__name__}")
-    previous = getattr(app, _REGISTRY_ATTR, None)
+    previous = _bridge_settings.get(app)
     if previous is not None and previous != form:
         raise ValueError("Conflicting settings forms")
-    setattr(app, _REGISTRY_ATTR, deepcopy(form))
+    _bridge_settings[app] = deepcopy(form)
 
 
 class _SettingsHooks(TurnHooks):
@@ -136,7 +125,7 @@ def extension(*, form: dict[str, Any] | None = None) -> Extension:
     hooks = _SettingsHooks()
 
     def _configure(app: Any) -> None:
-        registered = getattr(app, _REGISTRY_ATTR, None)
+        registered = _bridge_settings.get(app)
         if form is not None and registered is not None and form != registered:
             raise ValueError("Conflicting settings factory and registration")
         hooks.form = deepcopy(form if form is not None else registered)
@@ -171,4 +160,4 @@ def extension(*, form: dict[str, Any] | None = None) -> Extension:
     )
 
 
-__all__ = ["EXTENSION_ID", "SettingsValidationError", "extension", "register", "settings"]
+__all__ = ["EXTENSION_ID", "SettingsValidationError", "extension", "settings"]

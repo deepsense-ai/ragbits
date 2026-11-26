@@ -50,7 +50,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -178,7 +177,6 @@ class Connections:
         description: str | None = None,
         credential_only: bool = False,
         restricted: bool = False,
-        required_role: str | None = None,
         prompt_to_connect: bool = True,
         shared_credentials: Mapping[str, SharedCredential] | None = None,
     ) -> Connections:
@@ -205,7 +203,7 @@ class Connections:
         off and the connection behaves as every connection did before — offered to anyone signed in.
         The scope is *derived* from the id rather than spelled beside it, so the name the gate reads
         and the name an operator grants cannot drift apart; hand :meth:`scopes` to
-        ``rb2.permissions.register(app, scopes=...)`` and the scope is one a role can be built out
+        ``rb2.permissions.permissions(scopes=...)`` and the scope is one a role can be built out
         of.
 
         ``prompt_to_connect`` (default on) keeps the connection's tools in front of the model while
@@ -220,24 +218,13 @@ class Connections:
         key", StaticApiKeyResolver(env_var=...)), ...}`` — of which an operator picks one per service_account
         (ADR 0211). Only for a shared ``resolver``, and each must be a shared, non-interactive
         resolver itself; ``resolver`` still serves every person's turn, unchanged.
-
-        ``required_role`` is the deprecated spelling ADR 0074 shipped. Any value is treated as
-        ``restricted=True``: every use of it in practice named the connection's own id, which is
-        exactly what the derived scope now is.
         """
-        if required_role is not None:
-            warnings.warn(
-                "connections.add(required_role=...) is deprecated — pass restricted=True instead; "
-                "the scope is derived from the connection id (ADR 0143).",
-                DeprecationWarning,
-                stacklevel=2,
-            )
         if connection_id in self._specs:
             raise ValueError(f"connection {connection_id!r} is already declared")
         # Checked here, at the call that chose the id, rather than wherever the derived scope is
         # first used. The catalog would refuse a malformed one three frames deep in somebody else's
         # boot, naming a string this call site never typed — and an app that never wires
-        # :meth:`scopes` into `register(...)` would not fail at all: it would gate forever on a
+        # :meth:`scopes` into `permissions(...)` would not fail at all: it would gate forever on a
         # scope no role could ever contain.
         if not valid_scope_id(connection_scope(connection_id)):
             raise ValueError(
@@ -267,7 +254,7 @@ class Connections:
             description=description,
             resolver=resolver,
             credential_only=credential_only,
-            required_scope=(connection_scope(connection_id) if restricted or required_role is not None else None),
+            required_scope=(connection_scope(connection_id) if restricted else None),
             prompt_to_connect=prompt_to_connect,
             shared_credentials=named,
         )
@@ -303,7 +290,7 @@ class Connections:
         the scope catalog, so that adding a gated connection does not also mean remembering to type
         its name into a second place::
 
-            rb2.permissions.register(app, scopes=[*conns.scopes(), *procedures.scopes()])
+            app.configure([rb2.permissions.permissions(scopes=[*conns.scopes(), *procedures.scopes()])])
 
         The description is the connection's own display name and blurb, because those are already
         the best available answer to "what does granting this give someone?" and an operator
@@ -319,22 +306,6 @@ class Connections:
             for spec in sorted(self._specs.values(), key=lambda spec: spec.id)
             if spec.required_scope is not None
         ]
-
-    def required_roles(self) -> list[str]:
-        """Deprecated (ADR 0143): the gated connections' ids, which is what the old role names were.
-
-        Kept one release so an app that still *calls* it keeps starting, and nothing more — there is
-        nowhere to pass the result any more. The gate reads ``connections:google-drive``, so an id
-        from here would gate nothing even if it could still be handed over. Use :meth:`scopes` with
-        ``rb2.permissions.register(app, scopes=...)``.
-        """
-        warnings.warn(
-            "Connections.required_roles() is deprecated — use scopes() with "
-            "rb2.permissions.register(app, scopes=...) (ADR 0143).",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return sorted(spec.id for spec in self._specs.values() if spec.required_scope is not None)
 
     def connection_tool_classes(self) -> dict[str, type]:
         return dict(self._tool_classes)
@@ -540,10 +511,6 @@ def connections(*, result_page: str | None = None, workspace_entry: bool = True)
     return Connections(result_page=result_page, workspace_entry=bool(workspace_entry))
 
 
-#: The name the catalog had while it subclassed ``Extension`` (before ADR 0257).
-ConnectionsExtension = Connections
-
-
 def _check_result_page(path: str | None) -> None:
     """A result page is a plain path on this server: one leading ``/`` (so no scheme and no host),
     nothing after it, and no backslash a browser might read as a slash."""
@@ -567,7 +534,6 @@ __all__ = [
     "ConnectionGrantStore",
     "ConnectionSpec",
     "Connections",
-    "ConnectionsExtension",
     "CredentialResolver",
     "Disconnectable",
     "GrantRefused",
