@@ -3,6 +3,7 @@ name = "rb2-db"
 version = "0.1.0"
 description = "Embedded storage for ragbits agent servers: a redb file with module-namespaced tables"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = ["msgpack>=1"]
 
 [project.optional-dependencies]
