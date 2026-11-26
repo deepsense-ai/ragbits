@@ -66,9 +66,20 @@ def requested() -> list[str]:
     return [_name(line) for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 
+def foreign() -> list[str]:
+    """The names requirements.txt asks for that are not first-party distributions.
+
+    There should be none. The image installs with ``--find-links``, which *adds* the wheelhouse to
+    the index rather than replacing it, so a name with no wheel here is not an error: it is fetched
+    from PyPI. A first-party package that was renamed and left behind in requirements.txt therefore
+    builds an image around somebody else's distribution of the old name, silently."""
+    packages = first_party()
+    return [name for name in requested() if name not in packages]
+
+
 def wheelhouse_packages() -> list[str]:
     """What the image needs a wheel for: the first-party names requirements.txt asks for, plus the
-    first-party packages those depend on (``ragbits`` brings ``rb2-db``, and neither is asked for by
+    first-party packages those depend on (``rb2`` brings ``rb2-db``, which is not asked for by
     name). Sorted, so two runs build the same directory."""
     packages = first_party()
     closed: set[str] = set()
@@ -86,6 +97,14 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(f"usage: {Path(argv[0]).name} <out-dir>", file=sys.stderr)
         return 2
+    if unknown := foreign():
+        print(
+            f"{REQUIREMENTS.relative_to(ROOT)} names {', '.join(unknown)}, which no workspace member "
+            "provides: the image would install it from PyPI instead of from this repository. "
+            "Name the first-party distribution (the core is `rb2`).",
+            file=sys.stderr,
+        )
+        return 1
     out = Path(argv[1])
     out.mkdir(parents=True, exist_ok=True)
     # Only the wheels, not the directory: `infra/docker/agent/wheels/.gitignore` is an untracked `*`

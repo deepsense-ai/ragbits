@@ -140,12 +140,34 @@ def test_the_wheelhouse_covers_everything_requirements_txt_asks_for():
     assert named, "requirements.txt names no first-party package — the derivation would build nothing"
     assert set(named) <= packages
 
-    # ...and everything those depend on, transitively. `ragbits` brings `rb2-db`, which
+    # ...and everything those depend on, transitively. `rb2` brings `rb2-db`, which
     # requirements.txt never names and the image cannot install without.
     for package in packages:
         for dependency in first_party[package]:
             if dependency in first_party:
                 assert dependency in packages, f"{package} needs {dependency}, which is not built"
+
+
+def test_requirements_txt_names_only_first_party_distributions():
+    """`--find-links` adds the wheelhouse to the index, it does not replace it: a name with no wheel
+    is fetched from PyPI. After the core was renamed to `rb2`, a leftover `ragbits` line built the
+    reference image around the unrelated v1 framework of that name (and its CUDA build of torch)."""
+    wh = _wheelhouse()
+    assert wh.foreign() == []
+    assert "rb2" in wh.requested()
+
+
+def test_the_wheelhouse_builder_refuses_a_name_no_workspace_member_provides(tmp_path, monkeypatch, capsys):
+    wh = _wheelhouse()
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("# the core\nragbits\nrb2-auth\n")
+    monkeypatch.setattr(wh, "REQUIREMENTS", requirements)
+    monkeypatch.setattr(wh, "ROOT", tmp_path)
+    monkeypatch.setattr(wh, "first_party", lambda: {"rb2": [], "rb2-auth": []})
+
+    assert wh.main(["build_agent_wheelhouse.py", str(tmp_path / "out")]) == 1
+    assert "ragbits" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
 
 
 def test_nothing_still_spells_the_wheelhouse_list_by_hand():
