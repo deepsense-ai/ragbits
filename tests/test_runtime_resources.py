@@ -19,7 +19,6 @@ from rb2.serve.resources import resources_of, runtime_of
 
 async def test_headless_lifespan_binds_feature_services_and_closes_store(tmp_path: Path) -> None:
     extension = permissions(scopes=["reports:read"])
-    extension.configure(rb2.create_app())
     runtime = AgentRuntime(extensions={extension.id: extension})
     path = tmp_path / "headless.redb"
     with pytest.raises(RuntimeError, match="not open"):
