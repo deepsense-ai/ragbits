@@ -58,14 +58,14 @@ USERS = AUTH.table("users", key=("user_id",))
 # deliberately unverified and still claimable by a provider-verified sign-in.
 ADDRESSES = AUTH.table("addresses", key=("address",))
 
-# -> {user_id, linked_at, issuer?, email?, method?, linked_by?} — one row per way a person can prove
+# -> {user_id, linked_at, issuer?, email, method?, linked_by?} — one row per way a person can prove
 # they are ``user_id``. ``(provider, subject)`` is the sign-in provider's name and the issuer's own
 # opaque handle; the account it points at is shared. Since ADR 0237 this row is the *only* thing a
 # sign-in reaches an existing account through: an address never joins two identities by itself.
 #
-# The optional fields arrived with ADR 0237 and are absent on older rows, which read unchanged.
+# Every identity records its last asserted email, including an explicit None for no address.
 # ``issuer`` is the ``iss`` the identity was first seen under, pinned so a provider name re-pointed
-# at another issuer cannot reach the accounts its subjects happen to collide with (an older row
+# at another issuer cannot reach the accounts its subjects happen to collide with (an unpinned row
 # adopts the issuer of its next sign-in). ``email`` is the address this identity last asserted —
 # what an issuer-side rename supersedes. ``method`` says how the row came to be: ``sign_in`` (first
 # sight, a new account), ``grant`` (an operator's pre-created account or link grant), ``link`` (the

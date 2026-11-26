@@ -57,8 +57,7 @@ class ConsumedState(NamedTuple):
     return_to: str | None
     #: The PKCE verifier minted with this state, or ``None`` for a flow that used no PKCE.
     code_verifier: str | None
-    #: The nonce minted with this state, which the ID token has to carry back (ADR 0072). ``None``
-    #: only for a row written before this field existed — a live flow always has one.
+    #: The nonce minted with this state, which the ID token has to carry back (ADR 0072), if requested.
     nonce: str | None = None
 
 
@@ -284,7 +283,7 @@ def _identity_view(provider: str, subject: str, row: dict) -> dict:
         "provider": provider,
         "subject": subject,
         "issuer": row.get("issuer"),
-        "email": row.get("email"),
+        "email": row["email"],
         "method": row.get("method"),
         "linked_by": row.get("linked_by"),
         "linked_at": row.get("linked_at"),
@@ -1000,7 +999,7 @@ class AuthSessionStore(SessionStore):
         txn.delete(OAUTH_STATES, (state,))
         if row["expires_at"] <= now_utc():
             return ConsumedState(False, None, None, None)
-        return ConsumedState(True, row.get("return_to"), row.get("code_verifier"), row.get("nonce"))
+        return ConsumedState(True, row["return_to"], row["code_verifier"], row["nonce"])
 
     @staticmethod
     def _upsert_user_in(  # noqa: PLR0912, PLR0913, PLR0915 — one resolution, stated in one place
@@ -1146,14 +1145,8 @@ class AuthSessionStore(SessionStore):
         if asserted and (verified or provider is None):
             held_now = txn.get(ADDRESSES, (asserted,))
             if held_now is None or held_now.get("user_id") == user_id:
-                if identity_row is None:
-                    retire: tuple[str, ...] | None = ()
-                elif "email" in identity_row:
-                    retire = tuple(a for a in (identity_row.get("email"),) if a and a != asserted)
-                else:
-                    # A row from before identities recorded their address: the account's other
-                    # primaries, which is what every rename retired then (ADR 0071).
-                    retire = None
+                previous = identity_row["email"] if identity_row is not None else None
+                retire = (previous,) if previous and previous != asserted else ()
                 AuthSessionStore._claim_address_in(txn, asserted, user_id, now, verified=verified, retire=retire)
 
         primary = AuthSessionStore._primary_address_in(txn, user_id) or (
@@ -1276,7 +1269,7 @@ class AuthSessionStore(SessionStore):
         now,
         *,
         verified: bool = True,
-        retire: tuple[str, ...] | None = None,
+        retire: tuple[str, ...] = (),
     ) -> None:
         """Record that ``address`` names ``user_id``, and retire whatever it replaces.
 
@@ -1285,10 +1278,8 @@ class AuthSessionStore(SessionStore):
         and what it replaces is stamped ``superseded_at``, still pointing here, so it is neither free
         for a stranger nor a second account for this person.
 
-        ``retire`` names what it replaces. ``None`` is the account's other primaries — every rename's
-        answer while an account had one identity's address at a time, and still the answer for an
-        identity row from before identities recorded theirs. A tuple is exactly those addresses: since
-        ADR 0237 two identities of one account may assert two addresses, and one provider renaming its
+        ``retire`` names the addresses this identity replaces. Under ADR 0237 two identities of one
+        account may assert two addresses, and one provider renaming its
         user must not supersede what another provider asserts. The recorded address is primary when it
         replaces the primary, or when the account has none.
 
@@ -1302,12 +1293,12 @@ class AuthSessionStore(SessionStore):
         # Only a verified assertion retires the address it replaces. An unverified one records an
         # address this account did not have; it never decides that an address it *did* have is
         # over, which is the decision the takeover turned on.
-        primary = retire is None
+        primary = False
         if verified:
             for (other,), row in list(txn.prefix(ADDRESSES)):
                 if other == address or row.get("user_id") != user_id:
                     continue
-                if (retire is None and row.get("is_primary")) or (retire is not None and other in retire):
+                if other in retire:
                     primary = primary or bool(row.get("is_primary"))
                     row["is_primary"] = False
                     row["superseded_at"] = row.get("superseded_at") or now
@@ -1346,8 +1337,6 @@ class AuthSessionStore(SessionStore):
         The optional fields are the record ADR 0237 keeps of *how*: the issuer the subject is pinned
         to, the address this identity asserted, the operation that linked it and who decided.
         """
-        # `email` is written even when there is none: its *presence* is what tells a row written under
-        # ADR 0237 from one written before it, which a rename treats differently (`_upsert_user_in`).
         row: dict[str, Any] = {"user_id": user_id, "linked_at": now_utc(), "email": email or None}
         for key, value in (("issuer", canonical_issuer(issuer)), ("method", method), ("linked_by", linked_by)):
             if value:

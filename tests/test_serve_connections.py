@@ -185,6 +185,7 @@ async def test_oauth_state_consumed_exactly_once(db_conn, conn_user):
         tenant_id="acme",
         return_to="http://localhost:5173/",
         # The authorization generation it was minted at, which its callback is fenced on (ADR 0202).
+        connection_ids=("google-calendar",),
         epochs={"google-calendar": 0},
     )
     assert await store.consume_oauth_state(state) is None  # already consumed
@@ -1293,11 +1294,6 @@ def test_a_bundle_refuses_a_member_it_cannot_merge_with(google_creds):
     assert google.bundle_key() != other.bundle_key()
     with pytest.raises(TypeError):
         asyncio.run(google.begin_bundle_authorize(members={"a": google, "b": other}, scope_key="k", store=None))
-
-
-def test_a_state_row_minted_before_merged_consents_reads_as_one_connection():
-    pending = PendingAuthorization(scope_key="k", connection_id="google-calendar", tenant_id=None, return_to=None)
-    assert pending.connection_ids == ("google-calendar",)
 
 
 # --- the Pydantic edge (per-turn tool assembly) ----------------------------------------
@@ -2467,27 +2463,6 @@ def test_a_tenant_scoped_connection_is_unchanged_by_the_qualification():
 
     assert resolver.scope_key_for(user_id="alice", tenant_id="acme") == "acme"
     assert resolver.scope_key_for(user_id="bob", tenant_id="acme") == "acme"
-
-
-async def test_the_v2_upgrade_drops_grants_it_cannot_attribute_to_a_tenant(db_conn, caplog):
-    """v1 keyed a per-user grant on the bare user id, and the row records no tenant — so there is no
-    correct re-key, only a guess. They are deleted rather than orphaned: left in place they are
-    unreachable *and* still hold live credential material nothing can revoke."""
-    from rb2.connections.store import _upgrade
-
-    await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key="legacy-bare-user-id",
-        connection_id="google-calendar",
-        credential_data=_credential_data(access_token="orphaned"),
-        expires_at=_future(hours=1),
-    )
-
-    with caplog.at_level(logging.WARNING, logger="rb2.connections.store"):
-        with db_conn.write_sync() as view:
-            _upgrade(view, 1)
-
-    assert _grant_rows_for(db_conn, "legacy-bare-user-id") == []
-    assert "reconnect" in caplog.text
 
 
 # --- an unidentified caller has no scope -----------------------------------------------------------

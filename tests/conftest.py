@@ -165,3 +165,17 @@ def application_launcher(launcher):
 
     use_application_launcher(launcher)
     return launcher
+
+
+@pytest.fixture
+def simulation_db(tmp_path):
+    from rb2.core.schemas import installed_schemas
+    from rb2.simulations import SCHEMA
+
+    db = Database.open(tmp_path / "simulations.redb")
+    apply_schemas(db, installed_schemas())
+    apply_schemas(db, {"simulations": SCHEMA})
+    try:
+        yield db
+    finally:
+        db.close()

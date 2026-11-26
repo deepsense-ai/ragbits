@@ -84,12 +84,7 @@ USER_SCOPES = PERMISSIONS_MODULE.table("user_scopes", key=("tenant_id", "user_id
 ACCOUNT_ACCESS = PERMISSIONS_MODULE.table("account_access", key=("tenant_id", "user_id"))
 
 
-def _upgrade(view: WriteView, from_version: int) -> None:  # noqa: ARG001 - a new, empty table
-    """v1 → v2 adds ``account_access`` and writes nothing: no account gains a row, so every principal
-    keeps exactly the roles it had until an operator or an application records otherwise (ADR 0222)."""
-
-
-SCHEMA = Schema(version=2, tables=[SCOPES, ROLE_SCOPES, USER_SCOPES, ACCOUNT_ACCESS], upgrade=_upgrade)
+SCHEMA = Schema(version=2, tables=[SCOPES, ROLE_SCOPES, USER_SCOPES, ACCOUNT_ACCESS])
 
 #: What a console write stamps on the row, against what an application's provisioning named.
 CONSOLE_SOURCE = "console"

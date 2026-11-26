@@ -64,7 +64,6 @@ from .stores import (
     DatabaseSimulationStore,
     MemorySimulationStore,
     SimulationStore,
-    SqliteSimulationStore,
     StoreOwnershipError,
 )
 from .users import DEFAULT_INSTRUCTIONS, PydanticSimulatedUser, ScriptedSimulatedUser, build_user_prompt
@@ -182,7 +181,6 @@ __all__ = [
     "SimulationStore",
     "SimulationTarget",
     "SimulationTask",
-    "SqliteSimulationStore",
     "StoreOwnershipError",
     "TargetCallback",
     "TargetReply",

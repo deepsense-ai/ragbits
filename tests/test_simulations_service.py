@@ -8,15 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-import os
-import stat
-import threading
 import time
 
 import pytest
 from pydantic import ValidationError
+from rb2.db import Database
 from rb2.simulations import (
     MAX_TURNS,
+    DatabaseSimulationStore,
     MemorySimulationStore,
     PydanticSimulatedUser,
     RunRequest,
@@ -27,14 +26,12 @@ from rb2.simulations import (
     SimulationService,
     SimulationTarget,
     SimulationTask,
-    SqliteSimulationStore,
     StoreOwnershipError,
     TargetReply,
     Turn,
     UserRequest,
     expected_substring,
 )
-from rb2.simulations import stores as stores_module
 from rb2.simulations.service import ERROR_RESTART, ERROR_RUN_TIMEOUT, ERROR_SHUTDOWN, _reply
 
 SECRET_EXPECTED = "zebra-4471"
@@ -511,9 +508,9 @@ def test_registration_is_validated_at_build():
 # --- stores --------------------------------------------------------------------------------------
 
 
-@pytest.fixture(params=["memory", "sqlite"])
-async def store(request, tmp_path):
-    built = MemorySimulationStore() if request.param == "memory" else SqliteSimulationStore(tmp_path / "sim.sqlite3")
+@pytest.fixture(params=["memory", "database"])
+async def store(request, simulation_db):
+    built = MemorySimulationStore() if request.param == "memory" else DatabaseSimulationStore(simulation_db)
     await built.open()
     yield built
     await built.close()
@@ -564,10 +561,10 @@ async def test_store_first_terminal_write_wins(store):
     assert [r.id for r in await store.recent(10)] == [queued.id, run.id]
 
 
-async def test_store_returns_copies_and_prunes_old_terminal_runs(tmp_path):
+async def test_store_returns_copies_and_prunes_old_terminal_runs(simulation_db):
     from datetime import datetime, timezone
 
-    for built in (MemorySimulationStore(retain=2), SqliteSimulationStore(tmp_path / "p.sqlite3", retain=2)):
+    for built in (MemorySimulationStore(retain=2), DatabaseSimulationStore(simulation_db, retain=2)):
         await built.open()
         live = new_run()
         await built.add(live)
@@ -586,9 +583,8 @@ async def test_store_returns_copies_and_prunes_old_terminal_runs(tmp_path):
         await built.close()
 
 
-async def test_sqlite_store_persists_and_recovery_ends_orphans(tmp_path):
-    path = tmp_path / "results.sqlite3"
-    first = SqliteSimulationStore(path)
+async def test_database_store_persists_and_recovery_ends_orphans(simulation_db):
+    first = DatabaseSimulationStore(simulation_db)
     await first.open()
     orphan = new_run()
     await first.add(orphan)
@@ -600,7 +596,7 @@ async def test_sqlite_store_persists_and_recovery_ends_orphans(tmp_path):
         return "e"
 
     service = SimulationService(
-        [target(respond)], simulated_user=ScriptedSimulatedUser(), store=SqliteSimulationStore(path)
+        [target(respond)], simulated_user=ScriptedSimulatedUser(), store=DatabaseSimulationStore(simulation_db)
     )
     await service.start()
     try:
@@ -612,70 +608,10 @@ async def test_sqlite_store_persists_and_recovery_ends_orphans(tmp_path):
         await service.stop()
 
 
-async def test_sqlite_store_is_owned_by_one_opener_at_a_time(tmp_path):
-    path = tmp_path / "owned.sqlite3"
-    owner, rival = SqliteSimulationStore(path), SqliteSimulationStore(path)
-    await owner.open()
-    with pytest.raises(StoreOwnershipError):
-        await rival.open()
-    assert not rival.is_open
-    await owner.close()
-    await rival.open()
-    assert rival.is_open
-    await rival.close()
-
-
-async def test_sqlite_store_fails_closed_without_file_locks(tmp_path, monkeypatch):
-    monkeypatch.setattr(stores_module, "fcntl", None)
-    store = SqliteSimulationStore(tmp_path / "nolock.sqlite3")
-    with pytest.raises(StoreOwnershipError):
-        await store.open()
-    assert not store.is_open and not (tmp_path / "nolock.sqlite3").exists()
-
-
-async def test_sqlite_store_creates_owner_only_files(tmp_path):
-    old_umask = os.umask(0o022)
-    try:
-        directory = tmp_path / "fresh" / "dir"
-        store = SqliteSimulationStore(directory / "private.sqlite3")
-        await store.open()
-        run = new_run()
-        await store.add(run)
-        for path in (store.path, store.lock_path, store.path.with_name(store.path.name + "-wal")):
-            assert path.exists(), path
-            assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
-        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
-        await store.close()
-    finally:
-        os.umask(old_umask)
-
-
-async def test_a_cancelled_sqlite_open_never_leaves_the_lock_or_connection_held(tmp_path):
-    path = tmp_path / "cancelled.sqlite3"
-    store = SqliteSimulationStore(path)
-    gate, finished = threading.Event(), threading.Event()
-    original = store._open_sync
-
-    def slow_open(generation):
-        gate.wait(5)
-        try:
-            original(generation)
-        finally:
-            finished.set()
-
-    store._open_sync = slow_open
-    opening = asyncio.create_task(store.open())
-    await asyncio.sleep(0.05)
-    opening.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await opening
-    gate.set()
-    assert await asyncio.to_thread(finished.wait, 5)
-
-    assert not store.is_open
-    rival = SqliteSimulationStore(path)
-    await rival.open()  # the abandoned thread released the lock it took
-    await rival.close()
+async def test_database_store_requires_single_process_ownership(simulation_db, monkeypatch):
+    monkeypatch.setattr(Database, "shared_across_processes", property(lambda self: True))
+    with pytest.raises(StoreOwnershipError, match="single owner"):
+        await DatabaseSimulationStore(simulation_db).open()
 
 
 async def test_service_start_failure_releases_the_store(tmp_path):

@@ -49,9 +49,7 @@ answer text. No live LLM calls are needed to test the default example.
 
 ## Results and limits
 
-`SIMULATION_DB` selects the SQLite results file (default `.ragbits/simulations.sqlite3`,
-relative to the child process directory). Keep it outside source control. Protect the
-file and backups: transcripts are not application-encrypted. The example admits two
+Runs and transcripts persist in the server’s embedded database. The example admits two
 active runs and two queued runs, with a 30-second callback timeout and a 120-second
 run timeout. Use one server worker and one project instance; this is not a distributed
 worker queue.

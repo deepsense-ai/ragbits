@@ -4423,16 +4423,12 @@ dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "rb2" },
-    { name = "rb2-annotations" },
     { name = "rb2-db" },
 ]
 
 [package.optional-dependencies]
 agent = [
     { name = "pydantic-ai-slim", extra = ["openai"] },
-]
-llm = [
-    { name = "rb2-annotations", extra = ["llm"] },
 ]
 
 [package.metadata]
@@ -4441,11 +4437,9 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2" },
     { name = "pydantic-ai-slim", extras = ["openai"], marker = "extra == 'agent'", specifier = ">=2.1.0,<3" },
     { name = "rb2", editable = "core/rb2" },
-    { name = "rb2-annotations", editable = "extensions/rb2-annotations" },
-    { name = "rb2-annotations", extras = ["llm"], marker = "extra == 'llm'", editable = "extensions/rb2-annotations" },
     { name = "rb2-db", editable = "core/rb2-db" },
 ]
-provides-extras = ["llm", "agent"]
+provides-extras = ["agent"]
 
 [[package]]
 name = "rb2-annotations"

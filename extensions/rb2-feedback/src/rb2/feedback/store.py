@@ -35,11 +35,7 @@ FEEDBACK = FEEDBACK_MODULE.table("message_feedback", key=("tenant_id", "conversa
 CONVERSATION_RATINGS = FEEDBACK_MODULE.table("conversation_ratings", key=("tenant_id", "conversation_id"))
 
 
-def _upgrade(view: WriteView, from_version: int) -> None:  # noqa: ARG001 - a new, empty table
-    """v1 -> v2 adds ``conversation_ratings`` and writes nothing: no conversation gains a rating."""
-
-
-SCHEMA = Schema(version=2, tables=[FEEDBACK, CONVERSATION_RATINGS], upgrade=_upgrade)
+SCHEMA = Schema(version=2, tables=[FEEDBACK, CONVERSATION_RATINGS])
 
 
 def _conversation_owned(

@@ -12,10 +12,10 @@ from fastapi.testclient import TestClient
 from rb2.serve import configuration
 from rb2.simulations import (
     BODY_MAX,
+    DatabaseSimulationStore,
     MemorySimulationStore,
     ScriptedSimulatedUser,
     SimulationTarget,
-    SqliteSimulationStore,
     TargetReply,
     simulations,
 )
@@ -64,7 +64,7 @@ def body(expected: str = "you said: hello", goal: str = "hello", **overrides):
 
 
 @pytest.fixture
-def app_factory(db, monkeypatch):
+def app_factory(simulation_db, monkeypatch):
     monkeypatch.setattr(configuration, "discover_extensions", lambda: {})
     monkeypatch.delenv("RAGBITS_DISABLE_EXTENSIONS", raising=False)
 
@@ -79,7 +79,7 @@ def app_factory(db, monkeypatch):
         )
         if disable:
             app.disable("simulations")
-        return app.fastapi(db=db)
+        return app.fastapi(db=simulation_db)
 
     return build
 
@@ -233,13 +233,12 @@ def test_cancel_ends_a_live_run_and_leaves_a_finished_one(client):
     assert again.status_code == 200 and again.json() == cancelled.json()
 
 
-def test_results_survive_a_restart_in_the_sqlite_store(app_factory, launcher, tmp_path):
-    path = tmp_path / "simulations.sqlite3"
-    with TestClient(app_factory(store=SqliteSimulationStore(path))) as first:
+def test_results_survive_a_restart_in_the_database_store(app_factory, launcher):
+    with TestClient(app_factory(store=DatabaseSimulationStore())) as first:
         first.launcher = launcher
         run = first.post(f"{BASE}/runs", json=body(), headers=as_(first, "run")).json()
         assert wait_terminal(first, run["id"])["status"] == "passed"
-    with TestClient(app_factory(store=SqliteSimulationStore(path))) as second:
+    with TestClient(app_factory(store=DatabaseSimulationStore())) as second:
         second.launcher = launcher
         kept = second.get(f"{BASE}/runs/{run['id']}", headers=as_(second, "read")).json()
         assert kept["status"] == "passed" and len(kept["turns"]) == 1

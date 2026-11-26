@@ -150,8 +150,7 @@ Bounds: 10 tasks, name 120 / persona 4000 / goal 2000 / expected 500 characters,
 `SimulationStore` is the protocol (`open`, `close`, `add`, `get`, `recent`, `mark_running`,
 `append_turn`, `finish`, `recover`); every state change is a conditional write, and the first
 terminal write wins. A store may also offer `count()` (readiness uses it; otherwise it reads up to
-1 000 recent runs). Every run keeps its `rerun_of`; a version-1 SQLite results file gains the column
-on open.
+1 000 recent runs). Every run keeps its `rerun_of`.
 
 - `DatabaseSimulationStore(db=None, retain=200)` — **the default** (`store=None`): runs live in the
   server's embedded database under the extension's `simulations/runs`, `simulations/turns` and
@@ -164,19 +163,6 @@ on open.
   store refuses to open (`StoreOwnershipError`) on a record several instances share (PostgreSQL) —
   pass an explicit store there.
 - `MemorySimulationStore(retain=200)` — per process, gone on restart. Tests and examples.
-- `SqliteSimulationStore(path, retain=200)` — **deprecated**. Durable, in its **own SQLite file**, outside the server's embedded database, so
-  its rows are neither replicated nor erased. Older terminal runs beyond `retain` are pruned.
-  - **One owner process.** `open()` takes an exclusive non-blocking `flock` on `<path>.lock` and
-    raises `StoreOwnershipError` when another process holds it. Serve the extension from a single
-    worker per results file. On start, runs a previous process left unfinished are ended `error`
-    (`"Simulation interrupted by server restart"`) — safe only because of that lock.
-  - **Fails closed** where `fcntl` is unavailable (Windows): `open()` raises `StoreOwnershipError`.
-    Network filesystems that do not enforce `flock` give no protection; use local storage.
-  - **Permissions.** The results file, the lock file and a directory the store creates are created
-    owner-only (`0600` / `0700`) regardless of umask; SQLite's `-wal`/`-shm` files inherit the file's
-    mode. **Pre-existing files and directories keep their permissions — secure them yourself.**
-  - **Cancellation-safe lifecycle.** A cancelled `open()` (startup unwinding) never leaves a worker
-    thread holding the lock or a connection afterwards; `close()` releases both synchronously.
 
 ## Readiness
 

@@ -5,10 +5,9 @@ import json
 import time
 from pathlib import Path
 
-import rb2
 from fastapi.testclient import TestClient
 from rb2.serve import configuration
-from rb2.simulations import SqliteSimulationStore, TargetRequest, UserRequest, simulations
+from rb2.simulations import TargetRequest, UserRequest
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "agent_simulation"
 
@@ -103,21 +102,24 @@ async def test_llm_target_preserves_per_run_sdk_history_without_network(monkeypa
     assert len(first_state["messages"]) > len(second_state["messages"])
 
 
-def test_example_runs_through_signed_console_api_and_survives_restart(db, launcher, monkeypatch, tmp_path):
+def test_example_runs_through_signed_console_api_and_survives_restart(tmp_path, launcher, monkeypatch):
     monkeypatch.setattr(configuration, "discover_extensions", lambda: {})
     monkeypatch.delenv("RAGBITS_DISABLE_EXTENSIONS", raising=False)
-    results_file = tmp_path / "simulation-results.sqlite3"
 
-    def build():
-        app = rb2.create_app()
-        app.use(simulations(*load_targets().registrations(), store=SqliteSimulationStore(results_file)))
-        return app.fastapi(db=db)
+    monkeypatch.setenv("RAGBITS_DB_PATH", str(tmp_path / "example.redb"))
+    monkeypatch.setenv("RAGBITS_DB_BACKEND", "redb")
+    monkeypatch.delenv("SIMULATION_MODEL", raising=False)
+    spec = importlib.util.spec_from_file_location("simulation_example_server", EXAMPLE / "server.py")
+    assert spec is not None and spec.loader is not None
+    server = importlib.util.module_from_spec(spec)
+    monkeypatch.syspath_prepend(str(EXAMPLE))
+    spec.loader.exec_module(server)
 
     base = "/api/console/simulations"
     read = launcher.headers("simulations-read")
     run = launcher.headers("simulations-run")
     scenario = json.loads((EXAMPLE / "scenario.json").read_text())
-    with TestClient(build()) as client:
+    with TestClient(server.build().fastapi()) as client:
         assert client.get(base).status_code == 401
         discovery = client.get(base, headers=read)
         assert discovery.headers["cache-control"] == "no-store"
@@ -141,7 +143,7 @@ def test_example_runs_through_signed_console_api_and_survives_restart(db, launch
         assert all(turn["passed"] for turn in result["turns"])
         assert result["scenario"] == scenario
 
-    with TestClient(build()) as restarted:
+    with TestClient(server.build().fastapi()) as restarted:
         response = restarted.get(f"{base}/runs/{run_id}", headers=read)
         assert response.headers["cache-control"] == "no-store"
         retained = response.json()

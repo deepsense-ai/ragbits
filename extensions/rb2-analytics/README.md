@@ -8,8 +8,7 @@ agent it registers included.
 
 The distribution ships one extension, `analytics`. Write-time annotation is a distribution of its
 own, [`rb2-annotations`](../rb2-annotations/README.md)
-([ADR 0260](../../docs/adr/0260-five-integration-kinds.md)); this one still depends on it for one
-release so that installing `rb2-analytics` keeps it. The `annotations(...)` factory is
+([ADR 0260](../../docs/adr/0260-five-integration-kinds.md)). Install it explicitly to enable write-time annotations. The `annotations(...)` factory is
 `rb2.annotations.serve.annotations`, and nothing here exports it.
 
 ```bash

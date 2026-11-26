@@ -18,10 +18,8 @@ from fastapi.testclient import TestClient
 from rb2.analytics import analytics
 from rb2.analytics.access import SCOPE_ANALYTICS
 from rb2.analytics.insights import SIMULATION_RUNS, conformance
-from rb2.db import Database, apply_schemas
 from rb2.serve import configuration
 from rb2.simulations import (
-    SCHEMA,
     DatabaseSimulationStore,
     MemorySimulationStore,
     ScriptedSimulatedUser,
@@ -74,20 +72,7 @@ def body(target: str = "support", max_turns: int = 6, scenario_: dict | None = N
 
 
 @pytest.fixture
-def fresh_db(tmp_path):
-    from rb2.core.schemas import installed_schemas
-
-    db = Database.open(tmp_path / "simulations.redb")
-    apply_schemas(db, installed_schemas())
-    apply_schemas(db, {"simulations": SCHEMA})
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-@pytest.fixture
-def build(fresh_db, launcher, monkeypatch):
+def build(simulation_db, launcher, monkeypatch):
     monkeypatch.setattr(configuration, "discover_extensions", lambda: {})
     monkeypatch.delenv("RAGBITS_DISABLE_EXTENSIONS", raising=False)
     GATES.clear()
@@ -108,7 +93,7 @@ def build(fresh_db, launcher, monkeypatch):
             )
         )
         app.use(analytics())
-        client = TestClient(app.fastapi(db=fresh_db))
+        client = TestClient(app.fastapi(db=simulation_db))
         client.launcher = launcher
         return client
 
@@ -225,8 +210,8 @@ def test_unknown_usage_stays_unknown_in_the_dataset(build):
         assert row["tool_calls"] == 0 and row["mean_latency_ms"] is not None
 
 
-def test_an_interrupted_run_is_recovered_as_an_error_and_counted(build, fresh_db):
-    store = DatabaseSimulationStore(fresh_db)
+def test_an_interrupted_run_is_recovered_as_an_error_and_counted(build, simulation_db):
+    store = DatabaseSimulationStore(simulation_db)
     interrupted = SimulationRun(
         id="f" * 32,
         target_id="support",
@@ -315,7 +300,7 @@ def test_an_unavailable_target_is_named_refused_and_points_at_a_next_action(buil
         assert query(client)["metrics"]["runs"] == 0
 
 
-def test_no_runnable_target_is_unconfigured(fresh_db, launcher, monkeypatch):
+def test_no_runnable_target_is_unconfigured(simulation_db, launcher, monkeypatch):
     monkeypatch.setattr(configuration, "discover_extensions", lambda: {})
     app = rb2.create_app()
     app.use(
@@ -324,7 +309,7 @@ def test_no_runnable_target_is_unconfigured(fresh_db, launcher, monkeypatch):
             simulated_user=ScriptedSimulatedUser(),
         )
     )
-    with TestClient(app.fastapi(db=fresh_db)) as client:
+    with TestClient(app.fastapi(db=simulation_db)) as client:
         block = client.get(BASE, headers=launcher.headers("simulations-read")).json()["insights"]
     assert block["state"] == "unconfigured"
     assert block["summary"] == "1 target registered, none can run"
@@ -362,13 +347,13 @@ def test_the_dataset_is_unknown_not_empty_while_simulations_are_not_running():
     assert set(answer["metrics"].values()) == {None}
 
 
-def test_a_disabled_extension_contributes_no_dataset(fresh_db, launcher, monkeypatch):
+def test_a_disabled_extension_contributes_no_dataset(simulation_db, launcher, monkeypatch):
     monkeypatch.setattr(configuration, "discover_extensions", lambda: {})
     app = rb2.create_app()
     app.use(simulations(SimulationTarget(id="s", title="S", respond=support), simulated_user=ScriptedSimulatedUser()))
     app.use(analytics())
     app.disable("simulations")
-    with TestClient(app.fastapi(db=fresh_db)) as client:
+    with TestClient(app.fastapi(db=simulation_db)) as client:
         listed = client.get("/api/analytics/datasets", headers=launcher.headers(SCOPE_ANALYTICS)).json()
         assert DATASET not in {d["id"] for d in listed["datasets"]}
         refused = client.post(
@@ -377,22 +362,7 @@ def test_a_disabled_extension_contributes_no_dataset(fresh_db, launcher, monkeyp
         assert refused.status_code == 404
 
 
-def test_every_store_keeps_rerun_of_and_an_old_sqlite_file_gains_the_column(tmp_path, fresh_db):
-    import sqlite3
-
-    from rb2.simulations import SqliteSimulationStore
-
-    path = tmp_path / "v1.sqlite"
-    old = sqlite3.connect(path)
-    old.executescript(
-        """CREATE TABLE simulation_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-           target_id TEXT NOT NULL, scenario TEXT NOT NULL, max_turns INTEGER NOT NULL, status TEXT NOT NULL,
-           created_at TEXT NOT NULL, finished_at TEXT, error TEXT);
-           CREATE TABLE simulation_turns (run_id TEXT NOT NULL, idx INTEGER NOT NULL, body TEXT NOT NULL,
-           PRIMARY KEY (run_id, idx));
-           PRAGMA user_version = 1;"""
-    )
-    old.close()
+def test_every_store_keeps_rerun_of_on_round_trip(simulation_db):
     run = SimulationRun(
         id="b" * 32,
         target_id="support",
@@ -411,5 +381,5 @@ def test_every_store_keeps_rerun_of_and_an_old_sqlite_file_gains_the_column(tmp_
         finally:
             await store.close()
 
-    for store in (MemorySimulationStore(), DatabaseSimulationStore(fresh_db), SqliteSimulationStore(path)):
+    for store in (MemorySimulationStore(), DatabaseSimulationStore(simulation_db)):
         assert asyncio.run(round_trip(store)) == ("a" * 32, 1), store

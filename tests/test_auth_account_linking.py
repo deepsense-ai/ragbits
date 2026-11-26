@@ -150,11 +150,8 @@ async def test_an_issuers_two_spellings_of_its_own_name_are_one_pin(store, first
         await sign_in(store, "corp", "s-1", "ada@example.com", issuer="http://accounts.issuer-a.example")
 
 
-async def test_an_identity_from_before_the_record_adopts_its_next_issuer(db, store):
+async def test_an_identity_without_an_issuer_adopts_its_next_issuer(store):
     ada = await sign_in(store, "corp", "s-1", "ada@example.com")
-    with db.write_sync() as view:
-        # As an upgraded file holds it: no issuer, no address, no method.
-        view.put(IDENTITIES, ("corp", "s-1"), {"user_id": ada.user_id, "linked_at": now_utc()})
 
     await sign_in(store, "corp", "s-1", "ada@example.com", issuer="https://issuer-a.example")
 

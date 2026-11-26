@@ -558,7 +558,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
         txn.put(
             IDENTITIES,
             (provider, subject),
-            {"user_id": account.user_id, "linked_at": now_utc(), "creation_key": creation_key},
+            {"user_id": account.user_id, "linked_at": now_utc(), "creation_key": creation_key, "email": None},
         )
         return LocationCreated(account=account, created=True, account_created=account_created)
 

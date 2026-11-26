@@ -18,7 +18,7 @@ exactly the contract's:
   ``outcome="turn_limit"``, distinct from ``error`` and ``cancelled``.
 
 The provider reads the runs through the running extension's own store (``context.state_of``), so an
-explicit ``MemorySimulationStore`` or ``SqliteSimulationStore`` is read as faithfully as the default
+explicit ``MemorySimulationStore`` is read as faithfully as the default
 in-record one. While the extension is not running there is nothing to read: the answer is empty,
 ``complete=False``, with unknown (``None``) population metrics — never a zero count.
 """

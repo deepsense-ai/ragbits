@@ -83,3 +83,22 @@ def test_blob_without_inline_bytes_reads_as_stored_off_database(db_conn, tenant)
         )
     with pytest.raises(KeyError, match="off-database"):
         RecordBlobStore(db_conn).get("blob://" + "0" * 64, tenant_id=tenant)
+
+
+@pytest.mark.parametrize("module", ["connections", "feedback", "permissions"])
+@pytest.mark.parametrize("existing_version", [None, 1])
+def test_extension_requires_v2_schema(fresh_db, module, existing_version):
+    from rb2.connections.store import SCHEMA as connections
+    from rb2.feedback.store import SCHEMA as feedback
+    from rb2.permissions.store import SCHEMA as permissions
+
+    schema = {"connections": connections, "feedback": feedback, "permissions": permissions}[module]
+    if existing_version is None:
+        assert apply_schemas(fresh_db, {module: schema}) == {module: "initialized at v2"}
+        assert apply_schemas(fresh_db, {module: schema}) == {module: "current (v2)"}
+    else:
+        old = {module: Schema(version=1, tables=[])}
+        apply_schemas(fresh_db, old)
+        with pytest.raises(SchemaVersionError, match="no upgrade path from v1 to v2"):
+            apply_schemas(fresh_db, {module: schema})
+        assert apply_schemas(fresh_db, old) == {module: "current (v1)"}

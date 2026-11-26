@@ -50,7 +50,7 @@ CONNECTIONS_MODULE = ModuleHandle(EXTENSION_ID)
 # which resolves a row's scope from its own `tenant`/`tenant_id` field; it is None for a grant
 # written by a caller that has no tenant.
 GRANTS = CONNECTIONS_MODULE.table("grants", key=("scope_key", "connection_id"))
-# -> {scope_key, connection_id, connection_ids, tenant_id, return_to, expires_at}
+# -> {scope_key, connection_id, connection_ids, tenant_id, return_to, expires_at, epochs}
 # Short-lived CSRF state for a connection's step-up authorize/callback round trip. The flow is
 # initiated by an *already-authenticated* caller, so the state binds scope_key, the connection(s)
 # and the caller's tenant at mint time; the callback then trusts the state row for who and what —
@@ -107,35 +107,6 @@ SERVICE_ACCOUNT_RESULTS = CONNECTIONS_MODULE.table(
 )
 
 
-def _upgrade(view: WriteView, from_version: int) -> None:
-    """v1 → v2: drop every grant, because v1's keys cannot be translated into v2's.
-
-    v1 keyed a user-scoped grant on the bare ``user_id``; v2 keys it on ``(tenant, user_id)``
-    (:meth:`OAuth2Resolver.scope_key_for`) because a bare ``user_id`` is host-supplied on the embed
-    path and therefore collides across tenants. Re-keying an existing row would require knowing
-    which tenant it belonged to — and the row records only the ``scope_key``, so that information
-    does not exist. It is not a hard migration, it is an undefined one, and the rows it would have
-    to guess at are precisely the ambiguous ones the change exists to eliminate.
-
-    Deleting rather than orphaning: left in place they are unreachable under the v2 key *and* they
-    still hold live credential material that nothing can read, refresh or revoke. A token nobody can
-    reach is not harmless, it is untracked. Every user reconnects once, which works cleanly because
-    ``begin_authorize`` forces fresh consent whenever a grant cannot be resolved.
-    """
-    dropped = 0
-    for key, _ in view.prefix(GRANTS):
-        view.delete(GRANTS, key)
-        dropped += 1
-    logger.warning(
-        "connections schema v%d → v2: deleted %d connection grant(s). v1 keyed a per-user grant on "
-        "the bare user_id, which is host-supplied for embed tokens and so collides across tenants; "
-        "v2 keys it on (tenant, user_id) and the old rows cannot be attributed to a tenant. Every "
-        "user must reconnect once — the Connect button forces fresh consent.",
-        from_version,
-        dropped,
-    )
-
-
 SCHEMA = Schema(
     version=2,
     tables=[
@@ -147,7 +118,6 @@ SCHEMA = Schema(
         SERVICE_ACCOUNT_EVENTS,
         SERVICE_ACCOUNT_RESULTS,
     ],
-    upgrade=_upgrade,
 )
 
 #: A repeated outcome is written again only after this long, so a busy service_account does not write per call.
@@ -187,9 +157,7 @@ def _pending_in(view: ReadView, scope_key: str, connection_id: str, now: datetim
     pending = [
         row["expires_at"]
         for _key, row in view.prefix(OAUTH_STATES)
-        if row.get("scope_key") == scope_key
-        and connection_id in (row.get("connection_ids") or [row.get("connection_id")])
-        and row["expires_at"] > now
+        if row.get("scope_key") == scope_key and connection_id in row["connection_ids"] and row["expires_at"] > now
     ]
     return max(pending) if pending else None
 
@@ -281,20 +249,14 @@ class PendingAuthorization:
     #: Every connection the round trip was minted for — ``(connection_id,)`` for an ordinary
     #: Connect, the whole group for a merged consent. Always non-empty and always led by
     #: ``connection_id``, so a caller that only knows the singular field is never lied to.
-    connection_ids: tuple[str, ...] = ()
+    connection_ids: tuple[str, ...]
     #: The authorization generation of each connection when the state was minted (ADR 0202) — the
-    #: callback's grant write is fenced on it. Empty on a row minted before generations existed.
-    epochs: dict[str, int] | None = None
+    #: callback's grant write is fenced on it.
+    epochs: dict[str, int]
 
     def fence(self) -> dict[tuple[str, str], int]:
-        """The ``(scope_key, connection_id) → generation`` fence a callback's store writes under —
-        generation 0 for a row that predates generations, which a revocation since has bumped."""
-        epochs = self.epochs or {}
-        return {(self.scope_key, cid): int(epochs.get(cid, 0)) for cid in self.connection_ids}
-
-    def __post_init__(self) -> None:
-        if not self.connection_ids:
-            object.__setattr__(self, "connection_ids", (self.connection_id,))
+        """The authorization generations a callback's grant writes must match."""
+        return {(self.scope_key, cid): int(self.epochs[cid]) for cid in self.connection_ids}
 
 
 @dataclass(frozen=True)
@@ -326,11 +288,6 @@ class ConnectionGrantStore:
     the state row in the callback (before the row says which tenant it is) and what sweeps expired
     CSRF states, neither of which writes a grant. A grant written through one stays outside every
     tenant erase; that is the ruled behaviour, not a hole to close by guessing.
-
-    (C12 words the exception as "a ``scope_key`` that is a bare user id, for the embed case". That
-    was schema v1. ``_upgrade`` deleted those rows precisely because a bare user id collides across
-    tenants on the embed path, and :meth:`OAuth2Resolver.scope_key_for` has been tenant-qualified
-    ever since.)
     """
 
     def __init__(
@@ -733,7 +690,7 @@ class ConnectionGrantStore:
         # The pending consents go too: the generation already fences them, and a state row that can
         # only ever be refused is clutter — and a click on its link now says "expired" at once.
         for (state,), row in list(txn.prefix(OAUTH_STATES)):
-            covered = row.get("connection_ids") or [row["connection_id"]]
+            covered = row["connection_ids"]
             if row.get("scope_key") == scope_key and connection_id in covered:
                 txn.delete(OAUTH_STATES, (state,))
 
@@ -816,14 +773,10 @@ class ConnectionGrantStore:
         return PendingAuthorization(
             scope_key=row["scope_key"],
             connection_id=row["connection_id"],
-            # Absent on a state row minted before the field existed (its TTL is 10 minutes, so
-            # only across an upgrade): the callback then writes a tenant-less grant, exactly as
-            # it did before.
-            tenant_id=row.get("tenant_id"),
-            return_to=row.get("return_to"),
-            # Absent on a row minted before merged consents existed: one connection, the singular.
-            connection_ids=tuple(row.get("connection_ids") or (row["connection_id"],)),
-            epochs=dict(row.get("epochs") or {}),
+            tenant_id=row["tenant_id"],
+            return_to=row["return_to"],
+            connection_ids=tuple(row["connection_ids"]),
+            epochs=dict(row["epochs"]),
         )
 
     @staticmethod
