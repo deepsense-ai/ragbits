@@ -41,7 +41,7 @@ def store(db):
 async def account_of(store, address: str) -> str:
     """The account id an address names.
 
-    Ids are allocated, never derived (ADR 0071), so a test that wants one has to ask. That is the
+    Ids are allocated, never derived, so a test that wants one has to ask. That is the
     property under test as much as it is a convenience: nothing in the system can turn an address
     into an id any more, which is what stops an address change forking a person in two.
     """
@@ -119,7 +119,7 @@ async def test_expired_oauth_state_is_rejected_and_removed(db, store):
 
 
 async def test_get_by_email_resolves_the_one_account_that_address_owns(store):
-    """One address is one account (retired record 0069; current contract: ADR 0237), so there is nothing to
+    """One address is one account, so there is nothing to
     disambiguate.
 
     This used to pick "the newest verified row" among several, because an address could appear on
@@ -151,7 +151,7 @@ async def test_an_unverified_row_is_not_resolvable_by_email(store):
 
 
 async def test_a_linked_identity_outranks_a_changed_address(db, store):
-    """The identity is authoritative once linked (retired record 0069; current contract: ADR 0237).
+    """The identity is authoritative once linked.
 
     A person whose address changes at the issuer keeps the account they have always had — the
     ``(provider, subject)`` row still points at it — rather than forking a second one under the new
@@ -237,11 +237,11 @@ async def test_the_directory_answers_a_stated_shape_not_the_stored_row(db, store
         "disabled",
         "pending",
         "email_verified",
-        # A person or a shared location's own account (ADR 0197) — stated, like every other field.
+        # A person or a shared location's own account — stated, like every other field.
         "kind",
         "origin",
         "origin_source",
-        # Group-derived roles, apart from the assigned ones (ADR 0237).
+        # Group-derived roles, apart from the assigned ones.
         "group_roles",
     }
     users, _ = await store.list_users()
@@ -280,7 +280,7 @@ async def test_the_resolved_tenant_is_the_accounts_stored_one(store):
         tenant_key="example.com",
         email_verified=True,
     )
-    # A second identity reaches the account only by an operator's grant (ADR 0237).
+    # A second identity reaches the account only by an operator's grant.
     await store.grant_link(first.user_id, provider="cognito", address="ada@example.com")
     second = await store.upsert_user(
         email="ada@example.com",
@@ -349,7 +349,7 @@ async def test_an_unverified_linked_sign_in_cannot_rewrite_the_address(store):
     row = next(u for u in users if u["user_id"] == account)
     assert row["email"] == "attacker@evil.example", "the displayed address did not move"
     # And nothing was recorded for the address it asserted: an unverified sign-in writes no
-    # address row at all, which is what stops it locking or unlocking one (ADR 0071).
+    # address row at all, which is what stops it locking or unlocking one.
     assert await store.account_for_address("victim@corp.example") is None
 
 
@@ -440,7 +440,7 @@ async def test_set_password_still_creates_a_fresh_account_in_the_local_shape(sto
     assert tenant == resolved.user_id, "a local account is its own tenant, named by its account id"
 
 
-# -- address locking, relinking and the verified-claim gate (retired record 0069; current contract: ADR 0237)
+# -- address locking, relinking and the verified-claim gate
 
 
 async def test_a_reset_cannot_staple_a_password_onto_a_locked_address(store):
@@ -468,7 +468,7 @@ async def test_a_reset_cannot_staple_a_password_onto_a_locked_address(store):
 
 
 async def test_an_administrator_releases_a_recycled_address_rather_than_transferring_it(db, store):
-    """The recycled-address answer under ADR 0071: a release, never a transfer.
+    """The recycled-address answer: a release, never a transfer.
 
     The old lever handed the *account* to the new holder and unlinked the previous holder's
     identities to stop them signing back into it — which meant fixing a mistaken lock cost the
@@ -653,8 +653,7 @@ async def test_first_verified_sign_in_claims_the_grant_and_keeps_its_roles(store
 
 
 async def test_a_grant_is_claimed_by_whichever_provider_verifies_the_address(store):
-    """The inversion this decision is for (retired record 0069; current contract: ADR 0237 superseding
-    ADR 0048's provider pairing).
+    """The inversion this decision is for (superseding the earlier provider pairing).
 
     A grant is written for a *person*. Any provider that verifies the address proves that person,
     so the operator no longer has to predict which one they will use.
@@ -717,7 +716,7 @@ async def test_a_later_verified_sign_in_still_claims_the_grant(store):
 async def test_a_password_account_and_a_google_sign_in_are_one_person_once_linked(store):
     """Sign in with a password, then with Google: one account — but only by a deliberate link.
 
-    The address alone no longer joins them (ADR 0237): Google's first sign-in at an address the
+    The address alone no longer joins them: Google's first sign-in at an address the
     password account holds is refused with a reason, and nothing is written. An operator's grant (or
     the person's own link) is what makes them one account, roles and password intact.
     """
@@ -758,7 +757,7 @@ async def test_a_password_account_and_a_google_sign_in_are_one_person_once_linke
 
 async def test_providers_asserting_one_address_are_not_joined_by_it(store):
     """Same address, different identities: the first opens the account, the others are refused —
-    neither merged into it nor given a second account the address cannot name (ADR 0237)."""
+    neither merged into it nor given a second account the address cannot name."""
     first = await store.upsert_user(
         email="ada@example.com",
         name="Ada",
@@ -804,7 +803,7 @@ async def test_two_addresses_are_two_accounts(store):
 
 
 async def test_the_tenant_is_stamped_once_and_a_later_provider_inherits_it(store):
-    """ADR 0045 survives linking: two issuers would derive two tenants for one person."""
+    """The tenant stamp survives linking: two issuers would derive two tenants for one person."""
     await store.upsert_user(
         email="ada@example.com",
         name="Ada",
@@ -1003,8 +1002,8 @@ async def test_an_issuer_rename_does_not_fork_a_person_across_providers(store):
     assert moved.user_id == ada.user_id
 
     # A second provider, asserting the address she uses now: the address is recorded against her
-    # account, so it is not free — the sign-in is refused rather than forked (ADR 0071) or joined
-    # by address (ADR 0237).
+    # account, so it is not free — the sign-in is refused rather than forked or joined
+    # by address.
     with pytest.raises(AccountLinkRequired):
         await store.upsert_user(
             email="ada@new.example",
@@ -1034,8 +1033,8 @@ async def test_an_issuer_rename_does_not_fork_a_person_across_providers(store):
 
 
 async def test_a_linked_identity_wins_over_an_address_another_account_holds(store):
-    """ADR 0071 refused this disagreement because the address could choose between accounts. Since
-    ADR 0237 it chooses nothing: the identity reaches its own account, the address stays its
+    """This disagreement was once refused because the address could choose between accounts. It now
+    chooses nothing: the identity reaches its own account, the address stays its
     holder's, and neither account moves."""
     ada = await store.upsert_user(
         email="ada@corp.example",
@@ -1067,7 +1066,7 @@ async def test_a_linked_identity_wins_over_an_address_another_account_holds(stor
     assert await store.account_for_address("ada@corp.example") == ada.user_id, "and Ada's is still hers"
 
 
-# --- removing an account (ADR 0147) ---------------------------------------------------------------
+# --- removing an account ---------------------------------------------------------------
 
 
 async def test_deleting_an_account_removes_every_way_it_could_be_used(db, store):
@@ -1097,7 +1096,7 @@ async def test_deleting_an_account_removes_every_way_it_could_be_used(db, store)
 async def test_a_released_address_opens_a_new_account_after_a_deletion(store):
     """Released, not held: the address is free, and the next verified sign-in under it opens an
     account of its own. Deleting and re-inviting somebody is therefore not an undo — they come back
-    with a new id, and their old conversations stay under the old one (ADR 0071)."""
+    with a new id, and their old conversations stay under the old one."""
     first = (await store.upsert_user(email="ada@example.com", name="Ada", email_verified=True)).user_id
 
     await store.delete_user(first)

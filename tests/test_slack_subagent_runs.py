@@ -1,6 +1,6 @@
-"""A Slack reply shows each declared sub-agent's run on a task card (ADR 0247).
+"""A Slack reply shows each declared sub-agent's run on a task card.
 
-A top-level run (``ragbits.subagent``, ADR 0244) is a card from its ``RUN_STARTED`` to its
+A top-level run (``ragbits.subagent``) is a card from its ``RUN_STARTED`` to its
 ``RUN_FINISHED`` / ``RUN_ERROR``, taking over the card of the tool call that delegated to it. What a
 finished run found, or why it failed, is one line on that card in the asker's own DM, and nothing in
 a shared space; a run's input, its text, its own calls and the runs it calls never reach Slack.
@@ -246,7 +246,7 @@ def test_run_summary_is_one_line_of_text_from_a_known_field_or_nothing(result, l
     assert run_summary(result) == line
 
 
-# --- the ×N card a tool's calls share (ADR 0228) -------------------------------------------------
+# --- the ×N card a tool's calls share -------------------------------------------------
 
 
 async def test_a_later_call_counted_on_a_shared_card_leaves_it_for_a_card_of_its_own():

@@ -11,7 +11,7 @@ Shipped implementations:
   zero-config path). Rotating the key makes every stored memory unreadable: treat rotation as a
   wipe until a re-encryption path exists.
 - :class:`NoMemoryCipher` — **only** for a database whose every record is already encrypted by
-  a value codec (ADR 0082). It must be named in code; nothing defaults to it, which is what keeps
+  a value codec. It must be named in code; nothing defaults to it, which is what keeps
   the boot guarantee: memory enabled with no cipher configured refuses to start.
 """
 
@@ -66,7 +66,7 @@ class FernetMemoryCipher:
 
 class NoMemoryCipher:
     """Stores the text as-is. Legitimate in exactly one case: the database itself encrypts every
-    record through a value codec (ADR 0082), so a second layer would be redundant. Naming it is the
+    record through a value codec, so a second layer would be redundant. Naming it is the
     application's explicit statement of that; there is no implicit path to it."""
 
     def encrypt(self, data: bytes, *, tenant_id: str, user_id: str) -> bytes:

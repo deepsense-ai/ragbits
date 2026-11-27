@@ -1,4 +1,4 @@
-"""Pure tests for the context-window autocompact path (ADR 0015, issue #34) — no DB, no
+"""Pure tests for the context-window autocompact path — no DB, no
 network. The provider's rejection is simulated (openai ``BadRequestError`` / Pydantic AI
 ``ModelHTTPError``), the summarizer is a ``FunctionModel``, and the OpenAI compaction endpoint is
 a fake client."""
@@ -109,7 +109,7 @@ def test_an_unclassifiable_failure_falls_back_to_the_message_text(exc, text, res
 @pytest.mark.parametrize(
     "message",
     [
-        # Verified against real provider text (2026-09-03) — see ADR 0065.
+        # Verified against real provider text (2026-09-03).
         "Input is too long for requested model",  # Bedrock
         "input length and `max_tokens` exceed context limit",  # Bedrock
         "The input token count (461428) exceeds the maximum number of tokens allowed (131072).",  # Google
@@ -564,6 +564,6 @@ async def test_the_function_shape_reports_a_bare_stored_model_name_as_an_unavail
 
 
 def test_an_applications_own_failure_is_never_an_overflow():
-    """A ``RunFailure`` is the application's verdict, even when its prose mentions the context (ADR 0190)."""
+    """A ``RunFailure`` is the application's verdict, even when its prose mentions the context."""
     text = "You've reached the context limit for this document."
     assert not is_context_limit(RunFailure(text, code="app.limit"), text)

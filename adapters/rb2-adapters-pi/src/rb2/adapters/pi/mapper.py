@@ -2,7 +2,7 @@
 
 Pi has no AG-UI support, so this mapper is the Pi half of "one protocol for every SDK". It consumes
 the agent events ``pi --mode rpc`` writes to stdout (Pi's ``docs/rpc.md``) and emits the AG-UI
-vocabulary the web channel's fold consumes (``channels/web/packages/agui/src/reducer.ts``, ADR 0003):
+vocabulary the web channel's fold consumes (``channels/web/packages/agui/src/reducer.ts``):
 
 - token level comes from ``message_update``: its ``assistantMessageEvent`` is a delta keyed by
   ``contentIndex`` — ``text_*`` → ``TEXT_MESSAGE_*``, ``thinking_*`` → ``REASONING_*``,

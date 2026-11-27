@@ -1,4 +1,4 @@
-"""The real Slack client's own reach (ADR 0178): a file is fetched with the bot token current at that
+"""The real Slack client's own reach: a file is fetched with the bot token current at that
 moment, only from Slack, and never past the size cap however large Slack said it was."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""An application's sub-agents in the launcher console (ADR 0244): listed, and run by an operator.
+"""An application's sub-agents in the launcher console: listed, and run by an operator.
 
 Every sub-agent the application registered with ``RagbitsApp.subagent`` is listed; nothing else is
 needed to make one visible. Launcher-only routes, relayed by the launcher under the operator's
@@ -8,7 +8,7 @@ console permissions (``admin:subagents:read`` / ``admin:subagents:run``):
                                                framework, input and output schemas.
     POST /api/console/subagents/{name}/run     ``{"input": {...}, "invoked_by": str?}`` — run one and
                                                answer once, with its output and captured events.
-    POST /api/console/subagents/{name}/stream  the same body — run one and stream it (ADR 0252).
+    POST /api/console/subagents/{name}/stream  the same body — run one and stream it.
 
 A run happens outside any conversation, so nothing is billed to a turn. ``/run`` captures the
 sub-run's events and answers with its output, ``{ok, output, events, duration_ms}``. ``/stream``
@@ -76,7 +76,7 @@ async def _stream_run(subagent: SubagentDeclaration, value: BaseModel) -> AsyncI
     """Run ``subagent`` on ``value`` and yield its inner events as SSE frames, then its result.
 
     The run lives on its own task and reaches this generator through a queue, as a turn reaches
-    ``relay_turn`` (ADR 0013): a disconnect cancels this generator, which cancels the run without
+    ``relay_turn``: a disconnect cancels this generator, which cancels the run without
     awaiting its teardown on a cancelled stack. The queue is unbounded — an event is never dropped
     or made to wait — so a slow reader holds at most the run's events, which ``/run`` holds anyway.
     """

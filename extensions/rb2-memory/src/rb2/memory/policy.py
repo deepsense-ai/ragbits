@@ -155,7 +155,7 @@ class MemoryPolicy:
     inactive_after_days: int = 180
     #: The per-entry text limit.
     max_content_chars: int = MAX_CONTENT_CHARS
-    #: Days a proposal waits for the user's answer in ``ask`` mode before it lapses (ADR 0191).
+    #: Days a proposal waits for the user's answer in ``ask`` mode before it lapses.
     proposal_ttl_days: int = 7
     #: Proposals one user may have waiting; the oldest is dropped first.
     max_pending_per_user: int = 50
@@ -164,10 +164,10 @@ class MemoryPolicy:
         self._extractor = extractor
 
     def allows_channel(self, channel_id: str) -> bool:
-        """Whether turns on this channel may read or extract memory (ADR 0138)."""
+        """Whether turns on this channel may read or extract memory."""
         return True
 
-    #: Channels whose turns *propose* what they would remember instead of storing it (ADR 0179).
+    #: Channels whose turns *propose* what they would remember instead of storing it.
     #: Slack's is one by default: it has no memory panel to undo a write in, and the notice of a
     #: write is an ephemeral message gone on the next reload — so the person is asked first.
     proposal_channels: frozenset[str] = frozenset({"slack"})
@@ -178,8 +178,8 @@ class MemoryPolicy:
         return channel_id in self.proposal_channels
 
     async def screen(self, content: str) -> str | None:
-        """The application's redaction of one memory text before it is offered or written
-        (ADR 0192): a message for the person naming the kinds of thing it found, such as "client
+        """The application's redaction of one memory text before it is offered or written:
+        a message for the person naming the kinds of thing it found, such as "client
         details", or ``None`` to keep the text. The message quotes none of the text, because a turn
         shows it under the reply and a widget may store it with the transcript.
 
@@ -187,14 +187,14 @@ class MemoryPolicy:
         conversation or a proposing channel, text a person types in the panel, and a waiting
         proposal when it is saved. Raises :class:`MemoryScreenUnavailable` when it cannot judge
         the text, which is then kept nowhere. The default keeps everything; an application that
-        redacts its conversations (ADR 0083) runs the same redaction here.
+        redacts its conversations runs the same redaction here.
         """
         return None
 
     def shares_channel(self, channel_id: str | None) -> bool:
         """Whether turns on this channel are seen by more people than the user, such as a team
-        chat. Such a group turn uses only the user's shareable entries and saves nothing
-        (ADR 0193)."""
+        chat. Such a group turn uses only the user's shareable entries and saves nothing.
+        """
         return False
 
     # --- 1. extract -------------------------------------------------------------------------------
@@ -267,7 +267,7 @@ class MemoryPolicy:
         checking the local database before an external await is insufficient. Legacy overrides
         without this keyword are refused before execution for proposal saves.
 
-        Raises :class:`MemoryWithheld` when the store refuses the text it would write (ADR 0192),
+        Raises :class:`MemoryWithheld` when the store refuses the text it would write,
         for a new entry and an update alike.
         """
         tenant_id, user_id = turn.tenant_id, turn.user_id

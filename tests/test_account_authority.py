@@ -1,4 +1,4 @@
-"""[ADR 0222] Ragbits's record of an account has the last word; [ADR 0223] an account says what kind it
+"""Ragbits's record of an account has the last word; an account says what kind it
 is and how it came to exist.
 
 Pinned here: a recorded account is held to its row on every path, and an account with no row keeps
@@ -184,7 +184,7 @@ async def test_a_service_account_stays_its_contributors(db, tenant):
 
 async def test_a_linked_message_is_held_to_the_record_on_the_next_one(db, tenant):
     """A channel with no request and no launcher in its path: the person's Slack message reads the
-    same row the console wrote, with no session to invalidate (ADR 0222)."""
+    same row the console wrote, with no session to invalidate."""
     store = AuthSessionStore(db)
     person = await store.upsert_user(
         email=f"ada@{tenant}.example.com",
@@ -216,7 +216,7 @@ async def test_a_linked_message_is_held_to_the_record_on_the_next_one(db, tenant
     assert isinstance(refused, Rejected) and refused.status_code == 403
 
 
-# --- provenance (ADR 0223) --------------------------------------------------------------------------
+# --- provenance --------------------------------------------------------------------------
 
 
 async def test_automatic_creation_is_recorded_and_idempotent(db, tenant):

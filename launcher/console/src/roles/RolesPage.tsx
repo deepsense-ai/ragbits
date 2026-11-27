@@ -1,5 +1,5 @@
 /**
- * Roles: the console's role configurator (ADR 0067).
+ * Roles: the console's role configurator.
  *
  * An operator names a role and ticks the permissions it grants. The tick-boxes are rendered from `GET /api/permissions` — the launcher's
  * own catalogue — rather than from a list kept here, so the form can never offer a permission no

@@ -1,5 +1,5 @@
 /**
- * ShareModal — the owner's "Share this conversation" panel (ADR 0017): invite a
+ * ShareModal — the owner's "Share this conversation" panel: invite a
  * collaborator by email, mint a copyable org link, and manage who currently has access. Each share
  * carries a permission the owner picks: view only, or view and reply.
  *

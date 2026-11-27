@@ -96,8 +96,7 @@ def _user_content(run_input: RunAgentInput, text: str) -> str | list[dict[str, A
     Plain ``text`` when there are no uploads; otherwise an ``input_text`` part (omitted when ``text``
     is empty, since the composer allows upload-only turns and the API rejects an empty text part)
     plus one part per uploaded file (``input_image`` / ``input_file``). Audio/video parts are dropped
-    with a warning — the Responses input has no equivalent. Uploads ride the trailing user message
-    (ADR 0005).
+    with a warning — the Responses input has no equivalent. Uploads ride the trailing user message.
     """
     parts = attachment_parts(run_input)
     if not parts:
@@ -173,7 +172,7 @@ class OpenAIAgentAdapter:
     # per run from ``model``. A supplied agent already carries its own model, so ``model`` then only
     # tags usage rows until ``mapper.last_model`` overrides it.
     agent: Agent | None = None
-    # Reactive context-window rescue (ADR 0015): when the provider rejects the run as too long,
+    # Reactive context-window rescue: when the provider rejects the run as too long,
     # compact the item list via the Responses API's native compaction and retry the run once.
     autocompact: bool = True
 
@@ -188,7 +187,7 @@ class OpenAIAgentAdapter:
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 
         # Server-side agent memory (the stored input-item list) is the sole continuation source, and
-        # it is deliberately NOT derived from the AG-UI event log (ADR 0002; *Agent memory* in `core/CONTEXT.md`): when
+        # it is deliberately NOT derived from the AG-UI event log (*Agent memory* in `core/CONTEXT.md`): when
         # there is no stored memory the agent starts fresh, exactly like the Pydantic adapter. Only
         # the turn's newest user message is taken from the run input — the rest of run_input.messages
         # is the frontend replaying history the prior items already hold.
@@ -199,7 +198,7 @@ class OpenAIAgentAdapter:
         # just the prior items. Appending an old message again — or a fabricated {"role": "user",
         # "content": ""} — would be replayed to the model *and* persisted into the memory journal by
         # result.to_input_list(), so the duplicate would haunt every later turn.
-        # Uploaded files ride the trailing user message as native multimodal content (ADR 0011).
+        # Uploaded files ride the trailing user message as native multimodal content.
         input_items = [*prior, {"role": "user", "content": _user_content(run_input, user[1])}] if user else list(prior)
 
         mapper = OpenAIAguiMapper()
@@ -219,7 +218,7 @@ class OpenAIAgentAdapter:
                 except Exception as exc:
                     if not self.autocompact or compacted or not is_context_limit_error(exc):
                         raise
-                    # Reactive rescue (ADR 0015): the provider rejected the run as too long.
+                    # Reactive rescue: the provider rejected the run as too long.
                     # Compact once via the Responses API's native compaction and retry. Compaction
                     # uses self.model (the run may have died before the mapper sniffed one).
                     compacted = True
@@ -295,7 +294,7 @@ class OpenAIFunctionAdapter:
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 
         # agent_history is this SDK's native memory: the stored input-item list, sole continuation
-        # source (never derived from the AG-UI event log — ADR 0002; *Agent memory* in `core/CONTEXT.md`). The
+        # source (never derived from the AG-UI event log — *Agent memory* in `core/CONTEXT.md`). The
         # function decides how to feed it to the runner; the adapter just decodes and hands it over.
         prior: list = json.loads(ctx.memory) if ctx.memory else []
         user = last_user_message(run_input)

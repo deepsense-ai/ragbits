@@ -50,8 +50,8 @@ pub async fn create_new() -> Result<()> {
     let tool_choice = Select::new("Develop it with which coding agent?", tool_options).prompt()?;
     let tool = Tool::parse(tool_choice.split_whitespace().next().unwrap_or(""));
 
-    // Each extension chosen is a dependency and a file in extensions/ holding its configuration
-    // (ADR 0279); the rest are a `uv add` and a file away later.
+    // Each extension chosen is a dependency and a file in extensions/ holding its configuration;
+    // the rest are a `uv add` and a file away later.
     let offered: Vec<String> = scaffold::EXTENSIONS
         .iter()
         .map(|(id, _, description)| format!("{id} — {description}"))

@@ -1,4 +1,4 @@
-"""The turn outbox streams while a tool is still running (ADR 0244).
+"""The turn outbox streams while a tool is still running.
 
 What agent code emits mid-turn (``rb2.emit_event``, a sub-agent's envelopes) used to reach the
 stream only ahead of the adapter's next event, so a tool's whole progress arrived in one burst when

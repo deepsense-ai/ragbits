@@ -15,7 +15,7 @@ Three kinds of record come out (see Pi's ``docs/rpc.md``):
 - everything else is an agent event, handed to the caller by :meth:`PiProcess.next_record`.
 
 The process is the turn's: the adapter starts one per turn and closes it when the turn ends, so a
-crash costs exactly the turn it happened in and there is nothing to restart (ADR 0249).
+crash costs exactly the turn it happened in and there is nothing to restart.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Reactive context-window compaction for the ragbits v1 adapters.
 
-The rule is the journal ADR's (ADR 0015): compaction is reactive, with one retry. When a
+The rule: compaction is reactive, with one retry. When a
 conversation outgrows the model's context window, the turn is not simply lost — the stored history
 is folded into a summary so the *next* message fits, and the turn itself is retried once when that
 is safe.
@@ -33,7 +33,7 @@ logger = logging.getLogger("serve")
 # One marker per provider wording, and LiteLLM passes the text through. Identical to the Pydantic
 # adapter's `_MARKERS` on purpose — both adapters are model-agnostic, so both need every provider's
 # wording — and the two are pinned equal by a test, because this comment on its own did not stop
-# them drifting. ADR 0065 records why the set is widened per provider rather than narrowed.
+# them drifting. The set is widened per provider rather than narrowed.
 _MARKERS = (
     "context_length_exceeded",  # OpenAI / Azure OpenAI (an error code, not prose)
     "prompt is too long",  # Anthropic

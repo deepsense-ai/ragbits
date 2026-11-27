@@ -3,8 +3,8 @@
 //!
 //! It is a fake rather than a mock: it keeps the scopes it was asked for, enforces the generation
 //! fence exactly as the contract's error table does, serializes creation per scope, and counts
-//! every call — which is what the acceptance criteria are about. The real server sides are T17
-//! (local) and T18 (Kubernetes); nothing here is one of them.
+//! every call — which is what the acceptance criteria are about. The real server sides are the
+//! local and the Kubernetes providers'; nothing here is one of them.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};

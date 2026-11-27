@@ -1,7 +1,7 @@
-"""The replication drain: ships the outbox to the launcher-hosted aggregate (ADR 0030).
+"""The replication drain: ships the outbox to the launcher-hosted aggregate.
 
 The outbox (:mod:`.replication`) is written in the turn's transaction; this module is the
-background task that empties it. Its shape is the decision of ADR 0030:
+background task that empties it. Its shape:
 
 - **The commit triggers a drain, not a clock.** :class:`ReplicationDrain` is nudged from the
   database's commit hook the moment a journalled write lands; one drain runs at a time and turns
@@ -17,18 +17,18 @@ background task that empties it. Its shape is the decision of ADR 0030:
 
 Delivery is **at-least-once**: an outbox row is deleted only after the aggregate answered
 ``applied`` or ``duplicate`` for its turn id, and the aggregate is idempotent on that id
-(ADR 0031's ``replicated_turns``). ``stale_lease`` and ``invalid`` are final — the row is
-dropped and logged, as ADR 0027 prescribes for a fenced-off append — while ``error`` and
+(its ``replicated_turns``). ``stale_lease`` and ``invalid`` are final — the row is
+dropped and logged, as for any fenced-off append — while ``error`` and
 ``blobs_missing`` leave the row in place for the next sweep. Blob bytes go ahead of the envelope
-that references them (ADR 0031): each ``blob_refs`` entry is read from the local
+that references them: each ``blob_refs`` entry is read from the local
 ``core/blobs`` row and ``PUT`` before the batch ships; a ref whose bytes are no longer on disk
 (erased since) is dropped from the envelope, because the delete that removed it follows in a
 later turn and a ref that can never be uploaded would hold the queue forever.
 
 The envelope the wire carries is the outbox row plus what only the drain knows at ship time:
-``instance_id``, ``lease_generation`` — what the conversation lease of ADR 0027 grants this
+``instance_id``, ``lease_generation`` — what the conversation lease grants this
 instance, acquired and renewed at ship time through :class:`~.lease.ConversationLeases` (a
-conversation-less envelope carries :data:`~.lease.PRE_LEASE_GENERATION`, ADR 0032) — and
+conversation-less envelope carries :data:`~.lease.PRE_LEASE_GENERATION`) — and
 ``seq``, the outbox id. A turn whose conversation another instance holds the lease on waits in the
 outbox, and everything queued behind it waits with it, until the lease lapses or the contest is
 given up (:mod:`.lease`); on shutdown, after the drain, every held lease is released.
@@ -54,9 +54,9 @@ from .tables import BLOBS
 
 logger = logging.getLogger(__name__)
 
-#: A failed drain's retry interval doubles up to this (ADR 0030).
+#: A failed drain's retry interval doubles up to this.
 BACKOFF_CEILING_S = 60.0
-#: Warn once the oldest queued turn is older than this (ADR 0030).
+#: Warn once the oldest queued turn is older than this.
 STALE_WARNING_S = 60.0
 #: The aggregate routes, relative to the launcher origin the contract hands the instance.
 ROUTE_PREFIX = "/ragbits/aggregate"
@@ -102,7 +102,7 @@ def schema_tables(schemas: Mapping[str, Schema]) -> list[dict]:
 
 
 def envelope_for(outbox_id: int, row: dict, *, instance_id: str, lease_generation: int) -> dict:
-    """The outbox row as the wire envelope of ADR 0031, stamped with what the drain knows."""
+    """The outbox row as the wire envelope, stamped with what the drain knows."""
     return {
         "turn_id": row["turn_id"],
         "kind": row["kind"],
@@ -117,7 +117,7 @@ def envelope_for(outbox_id: int, row: dict, *, instance_id: str, lease_generatio
 
 
 # --------------------------------------------------------------------------------------
-# The HTTP client — the aggregate API is the contract, never the engine (ADR 0031)
+# The HTTP client — the aggregate API is the contract, never the engine
 # --------------------------------------------------------------------------------------
 
 
@@ -164,7 +164,7 @@ class AggregateClient:
             raise RuntimeError(f"aggregate refused blob {digest}: {response.status_code} {response.text[:300]}")
 
     async def acquire_lease(self, tenant: str, conversation_id: str, instance_id: str, *, ttl_s: int) -> dict:
-        """``POST /leases`` — the conditional take-or-renew of ADR 0027. ``200`` is
+        """``POST /leases`` — the conditional take-or-renew. ``200`` is
         ``{granted: true, lease_generation, lease_until}``; ``409`` is ``{granted: false,
         owner_instance, lease_until}``. Both come back as the dict; anything else is the
         launcher's fault and retried."""
@@ -201,7 +201,7 @@ class AggregateClient:
 
 
 class ReplicationDrain:
-    """The background task of ADR 0030. Construct, :meth:`start` inside the app lifespan,
+    """The background drain task. Construct, :meth:`start` inside the app lifespan,
     hand :meth:`nudge` to the database's commit hook, and on shutdown :meth:`stop` the loop then
     :meth:`drain_until` the deadline and :meth:`aclose` — which gives every held lease back."""
 
@@ -248,7 +248,7 @@ class ReplicationDrain:
             self._task = None
 
     async def aclose(self) -> None:
-        """Release the conversation leases this instance holds (ADR 0027: the previous owner
+        """Release the conversation leases this instance holds (the previous owner
         has finished replicating) and close the client. After :meth:`drain_until`."""
         await self.leases.release_all()
         await self.client.aclose()
@@ -285,7 +285,7 @@ class ReplicationDrain:
 
     async def drain_until(self, deadline_s: float) -> None:
         """The shutdown drain: ship everything queued within ``deadline_s``, then report what is
-        left — the loss a SIGKILL would now cause (ADR 0030)."""
+        left — the loss a SIGKILL would now cause."""
         if deadline_s <= 0:
             return
         try:

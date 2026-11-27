@@ -10,7 +10,7 @@ browser reads.
 Reconnecting is a sign-in started again. Behind the launcher that costs the person one consent
 screen and nothing else: every Google sign-in the launcher runs carries
 ``access_type=offline&prompt=consent`` (``launcher/ragbits/src/console_oidc.rs``), so Google issues a
-fresh refresh token and it reaches ``on_login`` with the new session (ADR 0154).
+fresh refresh token and it reaches ``on_login`` with the new session.
 """
 
 from __future__ import annotations

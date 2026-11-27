@@ -63,7 +63,7 @@ BEARER = "Bearer "
 SECRET_ENV = "RAGBITS_SESSION_SECRET"
 
 #: How long a capability lives when the caller names no budget. Short by design: expiry is
-#: bounded by the turn's budget and renewal is host-initiated (ADR 0127 §3), so this is a
+#: bounded by the turn's budget and renewal is host-initiated, so this is a
 #: ceiling on damage, not a session length anyone should be tuning upward.
 DEFAULT_TTL_SECONDS = 300
 

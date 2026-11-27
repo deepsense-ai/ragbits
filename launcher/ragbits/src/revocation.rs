@@ -1,15 +1,15 @@
 //! Locking an operator out of a launcher without waiting for the identity provider.
 //!
-//! `ragbits login` stores IdP tokens in `credentials.toml` (0600) in the ragbits home (ADR 0029).
+//! `ragbits login` stores IdP tokens in `credentials.toml` (0600) in the ragbits home.
 //! A token lifted off that disk is an Administrator session — able to register projects and
-//! trigger image rebuilds, which is to say run code in the cluster (ADR 0028) — and there was
+//! trigger image rebuilds, which is to say run code in the cluster — and there was
 //! nothing the launcher could do about it. Deprovisioning at the IdP is the real fix and is
 //! someone else's console, on someone else's timescale; until then the launcher had no answer.
 //!
 //! ## Why this denies a subject rather than revoking a token
 //!
 //! The launcher never sees the token. The authenticating edge validates it and injects identity
-//! headers, and `crate::admin_auth` trusts those headers from a configured proxy (ADR 0024).
+//! headers, and `crate::admin_auth` trusts those headers from a configured proxy.
 //! So there is no `jti` to blacklist and no `iat` to compare a `not_before` against — the only
 //! thing the launcher is ever told is *who the edge says this is*.
 //!

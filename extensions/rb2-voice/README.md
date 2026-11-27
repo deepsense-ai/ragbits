@@ -1,7 +1,7 @@
 # rb2-voice
 
 Speech in and out for ragbits: `POST /api/voice/transcriptions` turns a recording into text and
-`POST /api/voice/speech` turns a reply into audio, each through a **voice provider** (ADR 0264).
+`POST /api/voice/speech` turns a reply into audio, each through a **voice provider**.
 The extension owns the routes, the caps and the `features.voice` announcement; the provider owns
 the vendor call.
 

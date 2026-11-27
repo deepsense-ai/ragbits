@@ -1,4 +1,4 @@
-"""Sub-agents in core (ADR 0244): the declaration, one run's envelopes, nesting, billing, capture.
+"""Sub-agents in core: the declaration, one run's envelopes, nesting, billing, capture.
 
 Every run here goes through a scripted :class:`SubagentDriver` handed in as ``driver=``, so no SDK,
 model or network is involved: what is under test is core's own seam — what ``declare_subagent``
@@ -293,7 +293,7 @@ async def test_a_run_streams_a_whole_wrapped_ag_ui_run_into_the_turn(turn) -> No
     run_id = envelopes[0]["runId"]
     assert all(envelope["runId"] == run_id and envelope["name"] == "researcher" for envelope in envelopes)
     start = envelopes[0]
-    # The run's start and end carry their own time, for the per-run analytics grain (ADR 0251).
+    # The run's start and end carry their own time, for the per-run analytics grain.
     lifecycle = (start["event"], envelopes[-1]["event"])
     assert all(isinstance(event.pop("timestamp"), int) for event in lifecycle)
     assert start["event"] == {

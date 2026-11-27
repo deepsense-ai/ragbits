@@ -145,7 +145,7 @@ def _discovery(datasets: Sequence[Dataset], *, native: bool, layout: InsightsLay
 
 async def _enabled_owners(request: Request, owners: dict[str, str]) -> set[str] | None:
     """The provider ids whose extension is enabled on this server right now, or ``None`` when every
-    dataset is the application's own and there is nothing to check (ADR 0270)."""
+    dataset is the application's own and there is nothing to check."""
     if not owners:
         return None
     try:

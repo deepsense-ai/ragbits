@@ -1,7 +1,6 @@
 """Optional PostgreSQL implementation of the byte transaction interface.
 
-Connections are pooled and owned by the backend's lifecycle (ADR 0081, T06 of the storage
-migration). Two bounded budgets, never mixed:
+Connections are pooled and owned by the backend's lifecycle. Two bounded budgets, never mixed:
 
 - the **transaction pool** lends a connection to one view for the life of that transaction;
   writers take the schema-local writer guard before reading anything, preserving redb's serial
@@ -92,7 +91,7 @@ class _ConnectionPool:
         Raises :class:`PoolExhausted` after ``timeout`` seconds, ``RuntimeError`` once closed.
         A ``timeout`` of zero fails immediately when nothing is available.
         """
-        # T20: how long a caller waited here, and whether it waited in vain, is the difference
+        # How long a caller waited here, and whether it waited in vain, is the difference
         # between "the store is slow" and "the store is out of connections" — two different
         # operator actions, so two different observations.
         started = time.monotonic()
@@ -327,7 +326,7 @@ class PostgresBackend:
         # A claim is held for a whole turn, so waiting for a slot is pointless: fail fast and let
         # the runtime report capacity rather than park a request behind a stranger's turn.
         #
-        # T20: the three ways this ends are three different operator facts — a busy conversation
+        # The three ways this ends are three different operator facts — a busy conversation
         # (the user is talking to themselves twice), an exhausted claim budget (the deployment is
         # at capacity) and an error (the store is unwell) — so they are three outcomes, never one
         # "claim failed".
@@ -420,7 +419,7 @@ class PostgresBackend:
             held = -1
         # Only a session that provably holds nothing is reused; otherwise closing it makes the
         # server drop whatever it held. A deployment where that is the common case is losing a
-        # connection per turn, which is why the two outcomes are counted apart (T20).
+        # connection per turn, which is why the two outcomes are counted apart.
         self._claims.release(conn, discard=held != 0)
         observe.emit(observe.CLAIM_RELEASE, reused=held == 0, backend="postgres")
 
@@ -492,7 +491,7 @@ class PostgresTransaction:
             # READ COMMITTED is intentional: a writer waiting for the lock must see
             # its predecessor's commit, not a snapshot taken before acquiring it.
             conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            # T20: the guard is schema-wide, so the time spent inside this one statement is the
+            # The guard is schema-wide, so the time spent inside this one statement is the
             # time every other writer in the deployment was also waiting. It is the first number
             # to look at when commits are slow and nothing else is.
             waited = time.monotonic()

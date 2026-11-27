@@ -32,11 +32,11 @@ export interface Memory {
     valid_from: string
     created_at: string
     updated_at: string
-    /** Used in group conversations too; private to the owner's own otherwise (ADR 0193). */
+    /** Used in group conversations too; private to the owner's own otherwise. */
     shareable: boolean
 }
 
-/** What happens to what a conversation turns up while memory is on (ADR 0191). */
+/** What happens to what a conversation turns up while memory is on. */
 export type ConsentMode = 'ask' | 'auto'
 
 /** The user's own switch, as the server reports it after reading or changing it. */
@@ -67,7 +67,7 @@ export interface MemoryProposal {
 /** Fields a PATCH may carry; `confidence` is the stored form of the panel's priority. */
 export interface MemoryPatch {
     content?: string
-    /** A new type restarts the entry's lifetime (ADR 0193). */
+    /** A new type restarts the entry's lifetime. */
     type?: MemoryType
     confidence?: number
     shareable?: boolean

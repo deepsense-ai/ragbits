@@ -17,7 +17,7 @@
  *
  * Something other than the owner can still ask a surface to open by its id: the owner answers
  * `useOpenRequest(shell, id, open)` and anyone with the registry calls `shell.requestOpen(id)`
- * (ADR 0176, a connect card in the conversation opening the Connections panel).
+ * (a connect card in the conversation opening the Connections panel).
  *
  * The component renders where `Ui` mounts: inside the widget root, which is positioned, so the
  * overlay is scoped to the widget and never the host page. Esc closes, focus is trapped while

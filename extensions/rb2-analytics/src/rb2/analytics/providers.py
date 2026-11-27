@@ -1,4 +1,4 @@
-"""Provided datasets: another extension's datasets, discovered by entry point (ADR 0270).
+"""Provided datasets: another extension's datasets, discovered by entry point.
 
 An application hands its own datasets to the factory (``analytics(datasets=[...])``). An *extension*
 that keeps operational data worth pivoting — experiment assignments, evaluation scores — instead

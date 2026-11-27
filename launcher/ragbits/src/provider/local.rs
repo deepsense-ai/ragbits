@@ -1,4 +1,4 @@
-//! The **local execution provider** (ADR 0026): it answers the seam's duties by running each
+//! The **local execution provider**: it answers the seam's duties by running each
 //! project as a child process of the launcher.
 //!
 //! Being in-process is the point — every other provider is a service the deployment has to stand
@@ -10,7 +10,7 @@
 //! The process-group detail is load-bearing: the default command is `uv run server.py`, which
 //! spawns a child python — killing only the direct child would leak the actual server. Stop
 //! therefore signals the *group* (SIGTERM, then SIGKILL after a grace period), which also honours
-//! the constitution's cancellation rule: stopping a project tears down all of its work.
+//! the cancellation rule: stopping a project tears down all of its work.
 //!
 //! Each group's id is also written to `state/agents/<instance>.pid`. A launcher that dies without
 //! running its teardown (SIGKILL, a crashed terminal) leaves the group alive and its socket
@@ -51,7 +51,7 @@ pub struct LocalProvider {
     project_config: crate::project_config::ProjectHandoff,
     public_url: Option<String>,
     /// `[storage]`, rendered per project as its host's environment (`StorageConfig::host_env`):
-    /// the record store the project hosts own (ADR 0127).
+    /// the record store the project hosts own.
     storage: crate::config::StorageConfig,
 }
 
@@ -60,7 +60,7 @@ impl LocalProvider {
     /// instance gets a private state directory, but a spec cannot ask for a size or a class), and
     /// resolves no secret references (values arrive through the environment and the project's env
     /// file). Replicas and revisions it does honour — one process per replica, each with its own
-    /// port and its own database (ADR 0025) — so weighted A/B is a launcher feature, not a
+    /// port and its own database — so weighted A/B is a launcher feature, not a
     /// Kubernetes one.
     /// This provider's budgets: every instance it creates is a process on this machine.
     pub const TIMEOUTS: Timeouts = Timeouts::LOOPBACK;
@@ -178,7 +178,7 @@ impl LocalProvider {
         // The instance's state dir (its embedded database lives there): created before spawn so
         // the server never has to guess a location, exported before the env file merges so a
         // project can still override it explicitly. Keyed by instance id: replicas must never
-        // share a database file (ADR 0014), and a legacy agent's dir keeps its old name.
+        // share a database file, and a legacy agent's dir keeps its old name.
         let state_dir = crate::config::agent_state_dir(&instance.id)?;
         create_private_dir(&state_dir)?;
 
@@ -228,7 +228,7 @@ impl LocalProvider {
             cmd.env(brand::ENV_FRONTEND_DIST, dist);
         }
         // Off a local origin the agent will not boot with its CORS allowlist left at the serve
-        // layer's localhost dev default (ADR 0052), and the launcher knows the answer: it serves
+        // layer's localhost dev default, and the launcher knows the answer: it serves
         // every agent on one origin, so same-origin is the whole of it. Set before the env file
         // merges, like BASE_URL, so a project embedding its widget elsewhere states the full list.
         if let Some(origins) = crate::config::same_origin_allowlist_for(&chat_url) {
@@ -428,8 +428,8 @@ impl LocalProvider {
 
     /// A reachable upstream for launcher-to-project administration calls: the first instance
     /// answering `/health`. With one instance this is today's behavior; with several it means
-    /// project user administration talks to one replica's directory (see the fragmentation
-    /// caveat in the revisions ADR).
+    /// project user administration talks to one replica's directory (the fragmentation
+    /// caveat of revisions).
     pub async fn healthy_upstream(
         &self,
         name: &str,
@@ -563,8 +563,8 @@ fn default_frontend_dist() -> Option<std::path::PathBuf> {
 /// This is the one layer nothing above refuses on our behalf. The registry's `env` is checked at
 /// registration and again at load (`config::validate_env`), and the reserved identity names are
 /// re-applied *after* this merge so a file cannot claim them — but an env file is read fresh on
-/// every spawn from a path the launcher does not own, so addressing has to be refused right here
-/// (ADR 0066). `AGUI_HOST` stays the project's to set: it selects an interface, not an address.
+/// every spawn from a path the launcher does not own, so addressing has to be refused right here.
+/// `AGUI_HOST` stays the project's to set: it selects an interface, not an address.
 ///
 /// Refused rather than skipped. A person wrote the line, and an ignored one leaves them debugging
 /// an instance that comes up and never becomes ready — the failure this rule exists to prevent.
@@ -616,8 +616,8 @@ mod tests {
     }
 
     /// A checkout's env file is the one inbound channel the registry's checks do not cover — it is
-    /// read fresh on every spawn — and the Helm chart exposes it per agent (`agents.<name>.envFile`),
-    /// so this is a deployment path, not a laptop one. Addressing declared there is refused by name.
+    /// read fresh on every spawn —
+    /// and a deployment may set it per agent, so this is not only a laptop path. Addressing declared there is refused by name.
     #[test]
     fn an_env_file_cannot_move_where_an_instance_listens() {
         let dir = tempfile::tempdir().unwrap();

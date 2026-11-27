@@ -1,4 +1,4 @@
-"""The optional 0-5 conversation rating (ADR 0287, ``contract/insights/v1.md`` §3), driven through
+"""The optional 0-5 conversation rating (``contract/insights/v1.md`` §3), driven through
 the real routes: the opt-in announcement, owner-only writes, strict bodies, replay, erasure, the
 ``feedback.conversation_ratings`` dataset, and coexistence with the message thumbs."""
 
@@ -314,7 +314,7 @@ def test_message_thumbs_and_the_conversation_rating_are_separate_records(client,
     assert [request.message_id for request in client.heard] == ["m1"]
 
 
-# --- erasure (ADR 0064) ----------------------------------------------------------------------------
+# --- erasure ----------------------------------------------------------------------------
 
 
 def test_conversation_erase_keeps_a_scrubbed_rating_that_links_nowhere(client, db_conn, launcher, tenant):

@@ -1,4 +1,4 @@
-"""The Pydantic AI sub-agent driver and ``subagent_tool`` (ADR 0244), on ``TestModel`` / ``FunctionModel``.
+"""The Pydantic AI sub-agent driver and ``subagent_tool``, on ``TestModel`` / ``FunctionModel``.
 
 The SDK runs for real — ``run_stream_events``, its tool loop, its output validation — with the
 model replaced by the SDK's own offline stand-ins.

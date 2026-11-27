@@ -1,5 +1,5 @@
 /**
- * The files plugin's shell half (ADR 0142): a *Files* conversation action in the header — a count
+ * The files plugin's shell half: a *Files* conversation action in the header — a count
  * of what the open conversation produced — that opens the list as a shell panel. Nothing is
  * offered without files, and nothing for a conversation shared with the caller.
  */

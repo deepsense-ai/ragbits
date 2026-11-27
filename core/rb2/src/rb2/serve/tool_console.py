@@ -1,7 +1,7 @@
-"""An application's declared tools in the launcher console (ADR 0169): listed, and called by an operator.
+"""An application's declared tools in the launcher console: listed, and called by an operator.
 
 The application hands :func:`tool_console` a :class:`ToolCatalog`, and every configured extension
-may hand it one more (``Extension.console_tools``, ADR 0241); the console lists them as one. It
+may hand it one more (``Extension.console_tools``); the console lists them as one. It
 reaches them through two launcher-only routes, relayed by the launcher under the operator's console
 permissions:
 
@@ -18,7 +18,7 @@ model and the result is credential-screened (:func:`rb2.core.tools.screened`). I
 answer ``422``; a tool that raises answers ``200`` with ``ok: false`` and the exception, screened
 too — the operator is debugging the tool, and the console is where its failure is meant to show.
 
-At server start the console runs the schema gate (``rb2.validate_declarations``, ADR 0242) over
+At server start the console runs the schema gate (``rb2.validate_declarations``) over
 every catalog it can reach — the application's and each configured extension's, flagged off or
 not — and refuses to start with every problem listed (:func:`check_catalogs`).
 """
@@ -65,8 +65,8 @@ BODY_MAX = 256 * 1024
 class ConsoleTool:
     """One declared tool as the console lists it.
 
-    ``title``, ``group`` and ``confirm`` override what the declaration's tool annotations say
-    (ADR 0241); left unset, the console reads them from there.
+    ``title``, ``group`` and ``confirm`` override what the declaration's tool annotations say;
+    left unset, the console reads them from there.
     """
 
     #: Usually a :class:`ToolDeclaration`; any described tool lists, though only a declaration's
@@ -199,7 +199,7 @@ async def _catalog_for(request: Request, catalog: ToolCatalog | None, include_ex
             contributed = extension.console_tools
             if contributed is None:
                 continue
-            # A feature flag switched off hides the extension's tools with the rest of it (ADR 0166).
+            # A feature flag switched off hides the extension's tools with the rest of it.
             if runtime is not None and not await runtime.feature_enabled(extension.id):
                 continue
             catalogs.append((f"extension {extension.id!r}", contributed))
@@ -304,12 +304,12 @@ async def _listed_descriptors(catalog: ToolCatalog) -> list[ToolDescriptor]:
 async def check_catalogs(
     catalog: ToolCatalog | None, extensions: Mapping[str, Extension], *, include_extensions: bool = True
 ) -> list[str]:
-    """Every reason a tool these catalogs list could not be served on every adapter (ADR 0242).
+    """Every reason a tool these catalogs list could not be served on every adapter.
 
     The application's catalog and, with ``include_extensions``, every configured extension's —
     whether or not a feature flag has it off now, since a flag can turn it on without a restart.
     Each catalog is checked on its own: a name one catalog shadows in another is the console's
-    precedence rule (ADR 0241), not a problem. A catalog other than a :class:`DeclaredToolCatalog`
+    precedence rule, not a problem. A catalog other than a :class:`DeclaredToolCatalog`
     is asked for its ``tools()`` once; it takes no request, so it can answer at start.
     """
     catalogs: list[tuple[str, ToolCatalog]] = [] if catalog is None else [("the application", catalog)]
@@ -329,11 +329,11 @@ def tool_console(catalog: ToolCatalog | None = None, *, include_extensions: bool
     """The extension serving ``catalog`` to the launcher console. Hand it to ``RagbitsApp.configure``.
 
     With ``include_extensions`` (the default) the console also lists the tools every configured
-    extension contributes (``Extension.console_tools``, ADR 0241), after the application's; a name
+    extension contributes (``Extension.console_tools``), after the application's; a name
     the application lists is the application's. ``tool_console()`` alone lists only those.
 
     At server start it runs :func:`check_catalogs` and refuses to start, listing every problem,
-    when a listed tool takes a schema some adapter cannot serve (ADR 0242).
+    when a listed tool takes a schema some adapter cannot serve.
     """
 
     @asynccontextmanager

@@ -219,7 +219,7 @@ def test_an_unsigned_body_over_the_channels_cap_is_refused_even_without_a_length
 
 
 def test_the_channel_is_an_extension_with_its_schema_its_erase_hooks_and_its_part():
-    """What ``app.add_channel(slack(...))`` installs (ADR 0168): no entry point creates it, so its
+    """What ``app.add_channel(slack(...))`` installs: no entry point creates it, so its
     tables and the erase hooks that keep a thread from outliving its conversation travel with it."""
     ext = slack(signing_secret="s", bot_token="xoxb", team_id=TEAM)
     assert ext.id == "slack"
@@ -244,7 +244,7 @@ def test_an_unknown_task_display_mode_is_refused():
 
 
 def test_whether_attachments_are_read_is_the_applications_upload_policy():
-    """Read off the RagbitsApp at build, like the web composer's (ADR 0102); a bare build reads none."""
+    """Read off the RagbitsApp at build, like the web composer's; a bare build reads none."""
     channel = SlackChannel(SlackSettings(signing_secret="s", bot_token="xoxb", team_id=TEAM))
     assert channel.settings.uploads is False
     channel.extension().configure(SimpleNamespace(uploads_enabled=lambda: True))
@@ -308,7 +308,7 @@ def test_a_replayed_click_is_acknowledged_and_not_run_again(channel_app):
     assert client.fake.deleted == [first, second]
 
 
-# --- listeners on the same app (ADR 0178) -----------------------------------------------------------
+# --- listeners on the same app -----------------------------------------------------------
 
 
 class Standup(Listener):

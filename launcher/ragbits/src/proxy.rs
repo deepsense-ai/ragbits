@@ -1,4 +1,4 @@
-//! The reverse proxy to the launcher's one project (ADR 0130), served at the launcher's root: every
+//! The reverse proxy to the launcher's one project, served at the launcher's root: every
 //! path no launcher route claims → the project's upstream (loopback TCP port, or a unix socket when
 //! the record names one) at the same path.
 //!
@@ -7,7 +7,7 @@
 //! request and response bodies are streamed, never buffered, and no compression layer is mounted
 //! on these routes. Disconnect propagation is free by construction: when the client drops, axum
 //! drops the response future, hyper drops the upstream connection, and the Python server's
-//! existing cancellation path fires (the constitution's cancellation rule, end to end).
+//! existing cancellation path fires (the cancellation rule, end to end).
 
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -38,7 +38,7 @@ const HOP_BY_HOP: &[&str] = &[
 ];
 
 /// The console's cookies are launcher identity and must never cross into an agent. The sessions
-/// are root-scoped and the setup cookie rides every `/api` request (ADR 0148), so browsers send
+/// are root-scoped and the setup cookie rides every `/api` request, so browsers send
 /// them on agent routes too — the project serves its own `/api/*` — and forwarding any of them
 /// would hand an agent backend a credential for the launcher's own admin surface: the session is
 /// a bearer, and the OIDC state is the only thing binding a sign-in to the browser that began it.
@@ -217,7 +217,7 @@ pub async fn proxy_to_agent(State(state): State<AppState>, request: Request) -> 
             strip_hop_by_hop(&mut parts.headers);
             // An agent must not set (or clear) any console cookie: the response lands on the
             // shared origin, a longer-path duplicate outranks the real cookie, and the operator
-            // would silently start administering as whoever the agent chose (ADR 0070). Setting
+            // would silently start administering as whoever the agent chose. Setting
             // the OIDC state is the same attack one step earlier — plant a state the agent knows
             // and the operator completes the *agent's* sign-in. Only those names are dropped; an
             // agent's own Set-Cookie passes.
@@ -527,7 +527,7 @@ mod tests {
     /// Both directions, one rule: a cookie the console owns never reaches an agent, and an agent
     /// never sets one. The OIDC state is here because it was the name the first cut forgot — the
     /// session was stripped, the state was forwarded, and a state an agent can read *and* plant is
-    /// the whole login-CSRF binding handed to the attacker (ADR 0070).
+    /// the whole login-CSRF binding handed to the attacker.
     #[test]
     fn every_console_cookie_is_stripped_on_the_way_to_an_agent() {
         let mut headers = HeaderMap::new();

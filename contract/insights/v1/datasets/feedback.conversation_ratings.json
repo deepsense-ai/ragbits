@@ -69,7 +69,7 @@
       "type": "boolean",
       "title": "Retained after erasure",
       "role": null,
-      "description": "The conversation was erased; its scrubbed rating is kept and links nowhere (ADR 0064).",
+      "description": "The conversation was erased; its scrubbed rating is kept and links nowhere.",
       "filters": []
     }
   ],
@@ -111,7 +111,7 @@
   ],
   "notes": [
     "c1 rated 0: a rating, counted in rated and mean, never treated as unrated.",
-    "The erased conversation's scrubbed rating is retained with null link columns (ADR 0064).",
+    "The erased conversation's scrubbed rating is retained with null link columns.",
     "unrated counts live conversations without a row; it is null when the provider did not count."
   ],
   "result": {

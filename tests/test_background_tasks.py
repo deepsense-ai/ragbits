@@ -1,4 +1,4 @@
-"""Background tasks (ADR 0170): started with the server, never awaited by startup, readable by handle."""
+"""Background tasks: started with the server, never awaited by startup, readable by handle."""
 
 from __future__ import annotations
 

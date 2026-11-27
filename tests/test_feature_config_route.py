@@ -1,4 +1,4 @@
-"""The launcher's read of the feature config (ADR 0173): ``GET /api/console/feature-config`` is
+"""The launcher's read of the feature config: ``GET /api/console/feature-config`` is
 core's, served whatever channels the application added, with the feature flags applied, and only to
 a launcher call carrying ``features-read``."""
 

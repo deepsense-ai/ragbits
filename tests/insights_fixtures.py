@@ -1,4 +1,4 @@
-"""The Insights contract fixtures (``contract/insights/v1``) as datasets tests can serve (ADR 0287).
+"""The Insights contract fixtures (``contract/insights/v1``) as datasets tests can serve.
 
 Feature work develops against these before the real providers land: ``fixture_dataset(id)`` is the
 contract's dataset answered from the normative rows, honouring the query's filters and limit and

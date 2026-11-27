@@ -1,5 +1,5 @@
-"""`rb2.config.StorageConfig` / `ExecutionPolicy` — the `[storage]` and `[execution]` tables
-(migration plan T04): conflicting backends, unsupported modes, missing secrets and unsafe file
+"""`rb2.config.StorageConfig` / `ExecutionPolicy` — the `[storage]` and `[execution]` tables:
+conflicting backends, unsupported modes, missing secrets and unsafe file
 reuse are refused; user mode needs a principal; budgets are explicit off a laptop.
 
 Pure: nothing is opened. `open_database`'s dispatch over this is `test_database_config.py`.

@@ -1,4 +1,4 @@
-"""The Insights contract (``ragbits.insights.v1``, ADR 0287): the frozen dataset shapes, their
+"""The Insights contract (``ragbits.insights.v1``): the frozen dataset shapes, their
 normative fixtures, and the rating, readiness and link examples every feature builds against."""
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def test_fixture_dataset_honours_declared_filters():
     assert sorted(row["rating"] for row in answer["rows"]) == [3, 4, 5]
 
 
-def test_online_scores_keep_every_column_adr_0271_shipped():
+def test_online_scores_keep_every_original_column():
     """Saved layouts name the old columns: the contract only adds after them."""
     from rb2.evaluations.analytics import datasets
 

@@ -1,5 +1,5 @@
 /**
- * The console's sign-in gate (proposed ADR 0067). Everything renders behind it:
+ * The console's sign-in gate. Everything renders behind it:
  *
  * - a session cookie → straight through (held at the change-password screen while the launcher
  *   says `must_change_password` — a 200 that reports it is not signed in as far as this gate is
@@ -16,7 +16,7 @@
  * (`/api/auth/login/{name}?application=true&return_to=`), the developer sign-in hands it to its
  * POST, and the password form navigates there itself once its session stuck.
  *
- * A connection is never a credential (ADR 0067): being on the launcher's own host earns no free
+ * A connection is never a credential: being on the launcher's own host earns no free
  * pass here, which is the whole point — before it, opening the console from the host let anyone
  * straight in.
  */
@@ -222,7 +222,7 @@ function SignIn({ session, error, returnTo, onSignedIn }: { session: SessionInfo
         history.replaceState(null, '', url.pathname + url.search)
     }, [bounced])
     const refusal = bounced ? (SIGNIN_REFUSALS[bounced] ?? 'That sign-in did not complete.') : ''
-    // The developer sign-in (ADR 0167): opened by its button, or by the launcher redirecting here
+    // The developer sign-in: opened by its button, or by the launcher redirecting here
     // with `?developer=` from the application's own sign-in screen.
     const [developer, setDeveloper] = useState(() => developerMode(location.search))
     useEffect(() => {

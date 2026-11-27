@@ -29,7 +29,7 @@ DEFAULT_MAX_REQUEST_BYTES = 40 * 1024 * 1024
 # an intention waiting on someone else's first login.
 DEFAULT_PENDING_SHARE_TTL_DAYS = 30
 
-# Hourly caps (ADR 0058). Every one is sized to sit far above what a person at a keyboard does and
+# Hourly caps. Every one is sized to sit far above what a person at a keyboard does and
 # far below what a loop does, so the guard is invisible until something is wrong. 0 disables.
 #
 # Turns: the expensive one — each is a provider call the tenant pays for. Two an hour is a real
@@ -62,7 +62,7 @@ def _int_env(name: str, default: int, *, minimum: int) -> int:
 def hourly_cap(name: str, default: int) -> int:
     """How many times one caller may do something per hour, from the environment (``0`` disables).
 
-    The one spelling every cap in the app reads (ADR 0058), so an operator turning a guard off has
+    The one spelling every cap in the app reads, so an operator turning a guard off has
     the same answer everywhere and a malformed value is loud rather than silently the default.
     ``minimum=0`` is the whole difference from a plain :func:`_int_env` call: a negative cap is a
     typo, but zero is a deliberate "no cap here".
@@ -88,7 +88,7 @@ def turns_per_hour() -> int:
 
     The route that spends provider tokens, so this is the cap that bounds a bill rather than a
     table. It counts *requests*, not tokens: spend-based accounting over the turn record's
-    ``llm_calls`` rows is the more accurate shape and is deliberately deferred (ADR 0058).
+    ``llm_calls`` rows is the more accurate shape and is deliberately deferred.
     """
     return hourly_cap("RAGBITS_TURNS_PER_HOUR", DEFAULT_TURNS_PER_HOUR)
 
@@ -171,10 +171,10 @@ def serve_shutdown_kwargs() -> dict[str, int]:
 
 #: How often the web channel writes an SSE comment (``: keep-alive``) into a turn's stream while
 #: no real event was written. Idle hops — a load balancer, an ingress, a CDN — close a silent
-#: response and the launcher reads that as a disconnect, which cancels the run (ADR 0013); a
+#: response and the launcher reads that as a disconnect, which cancels the run; a
 #: periodic comment turns their idle-timeout contract from "every hop outlasts a whole model call"
 #: into "every hop outlasts one heartbeat". Five seconds clears the short idle limits seen on a
-#: browser's own path too (ADR 0161). ``0`` turns it off.
+#: browser's own path too. ``0`` turns it off.
 SSE_HEARTBEAT_ENV = "RAGBITS_SSE_HEARTBEAT_S"
 
 DEFAULT_SSE_HEARTBEAT_S = 5.0

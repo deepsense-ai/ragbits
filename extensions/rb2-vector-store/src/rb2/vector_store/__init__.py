@@ -35,7 +35,7 @@ def vector_store(
 
     Pass an embedding strategy to enable ``upsert_text`` and ``search_text``.
     Console tenants are explicitly configured; no end-user route can select a tenant. The store is
-    the extension's state (ADR 0256): application code reaches it with
+    the extension's state: application code reaches it with
     ``ExtensionState("vector_store")`` in a route or ``runtime.extension_state("vector_store")``,
     and must pass its principal's tenant key. External backends and their tenant
     erasure/connection lifetime remain application-owned.
@@ -65,7 +65,7 @@ def vector_store(
 
 def extension() -> Extension:
     """The entry point: installed, ``vector_store`` is inert until the application configures it with
-    ``vector_store(...)`` (ADR 0104) — it serves nothing without that configuration."""
+    ``vector_store(...)`` — it serves nothing without that configuration."""
     return inert(EXTENSION_ID)
 
 

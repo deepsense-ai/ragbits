@@ -5,7 +5,7 @@ channel a recorder and the handler is proven against the protocol, not against `
 ``SdkSlackClient`` is the one real implementation, over ``slack_sdk``'s ``AsyncWebClient``.
 
 The bot token is asked for on **every** call (:class:`RotatingWebClient`), never captured when the
-client is built: a token Slack rotates is fresh on the next call after the rotation (ADR 0178).
+client is built: a token Slack rotates is fresh on the next call after the rotation.
 
 Streaming: Slack's ``chat.startStream`` / ``chat.appendStream`` / ``chat.stopStream`` (2025) render an
 answer as it is produced, which is what the runtime's typed AG-UI events are for. A deployment or a

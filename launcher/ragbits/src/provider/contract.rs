@@ -29,7 +29,7 @@ pub struct ProviderInfo {
     pub provider: String,
     pub contract_version: u32,
     /// The registry the provider pulls its images from, as a repository prefix — where
-    /// a project's image is pushed for the provider to pull (ADR 0028). Absent for a provider that runs code it
+    /// a project's image is pushed for the provider to pull. Absent for a provider that runs code it
     /// is pointed at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
@@ -199,7 +199,7 @@ pub fn reject_addressing_env(env: &BTreeMap<String, String>) -> Result<()> {
 /// Every problem is reported at once, each with the path of the field it is about: someone who wrote a
 /// spec file wants the whole list, not one error per attempt.
 ///
-/// No caller since `ragbits add`/`submit` went with project registration (ADR 0130); the local
+/// No caller since `ragbits add`/`submit` went with project registration; the local
 /// provider's tests still hold its schema to it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn check_against(schema: &serde_json::Value, config: &serde_json::Value) -> Result<()> {
@@ -315,7 +315,7 @@ mod tests {
 
     /// The three env lists the contract keeps — the five a registration may not carry, the three a
     /// provider applies itself, and the three nobody may declare — are one file, read here and by
-    /// the Kubernetes provider's suite. Neither side can quietly grow or shrink its own copy.
+    /// `tests/test_provider_contract.py`. Neither side can quietly grow or shrink its own copy.
     #[test]
     fn env_rules_are_the_documented_lists() {
         #[derive(Deserialize)]
@@ -345,7 +345,7 @@ mod tests {
         for key in [brand::ENV_LAUNCHER, brand::ENV_LAUNCHER_PUBLIC_KEY] {
             assert!(!documented.provider_applies.iter().any(|applied| applied == key));
         }
-        // Addressing is a third list, refused by both sides and supplied by neither (ADR 0066).
+        // Addressing is a third list, refused by both sides and supplied by neither.
         let addressing: std::collections::BTreeSet<&str> = ADDRESSING_ENV.into_iter().collect();
         let listed: std::collections::BTreeSet<&str> =
             documented.addressing_refuses.iter().map(String::as_str).collect();

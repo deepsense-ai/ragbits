@@ -1,4 +1,4 @@
-"""The host-owned commit pipeline (ADR 0127 §4 step 5, T09).
+"""The host-owned commit pipeline.
 
 Two claims, and everything below is one of them:
 
@@ -275,7 +275,7 @@ class TestOneCommit:
 
 class TestHostPolicy:
     def test_the_event_log_is_redacted_by_the_host(self, db, session):
-        """A runtime cannot opt out of ADR 0057 by preparing its own record."""
+        """A runtime cannot opt out of redaction by preparing its own record."""
         session.commit(a_record(events=[{"type": "TEXT_MESSAGE_CONTENT", "delta": LEAKED}]))
         (stored,) = stored_events(db)
         assert "ghp_" not in stored["event"]["delta"]

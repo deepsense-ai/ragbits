@@ -18,14 +18,14 @@ from .store import ConnectionGrantStore
 class StaticApiKeyResolver:
     """Reads one env var and hands it back as the credential — no grant, no store, no route."""
 
-    #: One project key for everyone: a place holds it only where an operator bound it (ADR 0202).
+    #: One project key for everyone: a place holds it only where an operator bound it.
     credential_scope = "shared"
 
     def __init__(self, *, env_var: str) -> None:
         self._env_var = env_var
 
     def configured(self) -> bool:
-        """Whether the variable is set — what a console listing asks instead of resolving (ADR 0211)."""
+        """Whether the variable is set — what a console listing asks instead of resolving."""
         return bool(os.getenv(self._env_var))
 
     def scope_key_for(self, *, user_id: str, tenant_id: str) -> str:

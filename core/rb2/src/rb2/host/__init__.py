@@ -3,7 +3,7 @@
 Two audiences, deliberately in separate modules and behind separate transports:
 
 * an **agent runtime**, which holds a run-scoped ``ConversationSession`` capability and nothing
-  else — :mod:`rb2.host.session` and its transport and client (ADR 0127 §3);
+  else — :mod:`rb2.host.session` and its transport and client;
 * the **console**, which is privileged, reads across conversations, and is authorized by the
   launcher's own signature — a separate module, never reachable from a session capability.
 

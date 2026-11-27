@@ -7,7 +7,7 @@
 //! timer, replicas converge on their own, one that starts an hour later reads the same document,
 //! and an operator can edit a project that is stopped.
 //!
-//! Today the answer is the annotation dimensions of ADR 0010. The route is named for the general
+//! Today the answer is the annotation dimensions. The route is named for the general
 //! case because the shape is the general one — a project asking the launcher what it was configured
 //! with — but nothing else rides it yet, and a second reader should be a second field rather than a
 //! second credential.

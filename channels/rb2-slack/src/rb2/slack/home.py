@@ -1,4 +1,4 @@
-"""The app's Home tab: where the agent works for *this* person, and as whom (ADR 0213).
+"""The app's Home tab: where the agent works for *this* person, and as whom.
 
 Published with ``views.publish`` when a person opens the tab (``app_home_opened``, ``tab: home``),
 built fresh each time from what is true now — never cached, so a link revoked or a membership left
@@ -184,7 +184,7 @@ async def _reach(runtime: AgentRuntime, principal: Any) -> list[str]:
 
 
 async def _personal_access(store: ThreadStore, principal: Any) -> list[dict]:
-    """The person's choice about their own access in channels (ADR 0227), and the way back to being asked."""
+    """The person's choice about their own access in channels, and the way back to being asked."""
     if not await store.always_allows(principal.tenant_key, principal.user_id):
         return [
             _context(

@@ -1,12 +1,12 @@
-"""[ADR 0074, ADR 0143] A connection may be gated on an administrator's decision.
+"""A connection may be gated on an administrator's decision.
 
 Two questions have to be answered separately for every gated connection, and both are here:
 
 - *May this person use it at all?* — the administrator's, answered from the **scopes** the caller
-  holds (ADR 0103), which an operator grants through whatever roles they built.
+  holds, which an operator grants through whatever roles they built.
 - *Has this person connected their account?* — the user's, answered by the resolver as before.
 
-ADR 0074 gated on a role name an app author typed. ADR 0143 makes it a scope the connection
+This was once gated on a role name an app author typed. It is now a scope the connection
 *derives* from its own id (``connections:google-drive``), so the name the gate reads and the name
 an operator grants cannot drift apart, and so the thing an operator composes roles out of is the
 name of a gate in code rather than a job title.
@@ -123,8 +123,8 @@ def directory(db_conn):
 def _declarations():
     """The catalog the app registers: exactly what the connection catalog derived.
 
-    A grant naming a scope outside the catalog is refused by the store and held by nobody
-    (ADR 0103), so a test that skipped this would be granting a string that means nothing.
+    A grant naming a scope outside the catalog is refused by the store and held by nobody,
+    so a test that skipped this would be granting a string that means nothing.
     """
     from rb2.permissions import Declarations
 
@@ -194,7 +194,7 @@ def test_a_gated_connection_needs_the_scope_and_refuses_an_unanswered_question()
 
 
 def test_the_scope_is_derived_from_the_id_and_never_typed():
-    """The drift ADR 0143 closes: one id, one scope, computed in one place. An app that spelled the
+    """The drift this closes: one id, one scope, computed in one place. An app that spelled the
     name itself could gate on a string no role would ever contain."""
     catalog = _catalog()
 
@@ -422,7 +422,7 @@ def test_a_deployment_that_decides_no_scopes_refuses_a_gated_connection(monkeypa
 
 
 async def test_an_idp_group_named_like_the_scope_unlocks_nothing(db_conn, directory, catalog):
-    """The question ADR 0073, ADR 0074 and ADR 0143 exist to answer, asserted across them at once.
+    """The question all of this exists to answer, asserted across the halves at once.
 
     No half proves it alone: `test_identity_roles.py` shows a group never becomes a role, and the
     tests above show the gate reads scopes — but the thing anyone actually wants to know is whether

@@ -1,10 +1,10 @@
 /**
  * A project's registered sub-agents, through the launcher's relay at `/api/agents/{name}/subagents` —
- * the tools relay (ADR 0169) for sub-agents.
+ * the tools relay for sub-agents.
  *
  * The list is what the application registered with `app.subagent(...)`: name, framework and the
  * input and output schemas. A run sends only the input — the launcher stamps who is running it. The
- * page streams it (ADR 0252): the AG-UI events of the sub-run arrive as SSE frames while it runs, then
+ * page streams it: the AG-UI events of the sub-run arrive as SSE frames while it runs, then
  * one frame with its structured output or its failure.
  */
 import { SseParser, type AguiEvent } from '@ragbits/agui'

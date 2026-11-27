@@ -10,7 +10,7 @@
  * Two screens, as the review asked for: the conversation, or what is left of a conversation whose
  * content this copy cannot show. Which one is always the server's answer (`content.state`), never
  * an inference from an empty timeline — the difference between a purged conversation and one
- * nobody used is a marker on the record (ADR 0061), and guessing at it here would put words in the
+ * nobody used is a marker on the record, and guessing at it here would put words in the
  * record's mouth. A conversation purged and then used again is both screens at once.
  */
 import { useEffect, useState } from 'react'

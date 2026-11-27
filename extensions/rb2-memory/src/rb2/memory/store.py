@@ -7,7 +7,7 @@ The corpus and proposals are keyed by **owner**; conversation rows index their s
   :class:`~rb2.memory.model.MemoryEntry`; nothing in this module matches on it, which is
   affordable because a corpus is tens of entries, not thousands.
 * ``memory/user_switch`` ``(tenant_id, user_id)`` — the user's own setting: ``enabled`` and the
-  consent mode they chose, if they chose one (ADR 0191). Absent means on, at the deployment default.
+  consent mode they chose, if they chose one. Absent means on, at the deployment default.
 * ``memory/conversation_switch`` ``(tenant_id, conversation_id)`` — a per-conversation opt-out,
   stamped with the user who set it. Absent means not disabled.
 * ``memory/proposals`` ``(tenant_id, user_id, proposal_id)`` — candidates waiting for the user's
@@ -17,7 +17,7 @@ The corpus and proposals are keyed by **owner**; conversation rows index their s
   the listings and answers "busy" to a second save or a dismissal while its lease is live. A
   claim older than :data:`CLAIM_LEASE` reads as waiting again, even if its save is still running;
   that save is then refused at its write, which checks the claim token, the lease and the user's
-  memory generation in the same transaction (ADR 0278). ``memory/proposals_by_conversation``
+  memory generation in the same transaction. ``memory/proposals_by_conversation``
   indexes proposals by source conversation for the per-conversation listing and the erasure.
 
 Every read and every write names the owner in its key, so a caller holding only an entry id
@@ -25,7 +25,7 @@ can never reach another user's row — the owner scoping is structural, not a ``
 A conversation's erasure leaves the corpus alone (a memory outlives the turn that produced it;
 the panel shows "source deleted" instead) and drops that conversation's switch row and the
 proposals it produced; tenant erasure removes content and switches. Generation fences survive
-erasure so an older acceptance cannot restore content (ADR 0278).
+erasure so an older acceptance cannot restore content.
 """
 
 from __future__ import annotations
@@ -54,14 +54,14 @@ from .model import (
     candidate_identity,
 )
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id`` and
+#: The extension id — durable, spelled once: the entry point, ``Extension.id`` and
 #: the storage module handle all read it.
 EXTENSION_ID = "memory"
 MEMORY_MODULE = ModuleHandle(EXTENSION_ID)
 
 # -> {type, layer, content: bytes (ciphertext), provenance, source_conversation_id, confidence,
 #     use_count, last_used_at, reinforce_count, last_reinforced_at, valid_from, valid_until,
-#     created_at, updated_at, shareable}; ``shareable`` is absent on rows written before ADR 0193
+#     created_at, updated_at, shareable}; ``shareable`` is absent on rows written before it existed
 ENTRIES = MEMORY_MODULE.table("entries", key=("tenant_id", "user_id", "memory_id"))
 # -> {enabled, consent, updated_at}; ``consent`` is absent until the user picks a consent mode
 USER_SWITCH = MEMORY_MODULE.table("user_switch", key=("tenant_id", "user_id"))
@@ -244,7 +244,7 @@ class MemoryStore:
         now: datetime | None = None,
     ) -> MemoryEntry:
         """Store one new entry, its text sealed by the cipher. Raises :class:`MemoryWithheld` when
-        ``content`` is a text memory never keeps (ADR 0192)."""
+        ``content`` is a text memory never keeps."""
         refuse_withheld(content)
         now = now or now_utc()
         memory_id = uuid.uuid4().hex
@@ -291,11 +291,11 @@ class MemoryStore:
         rendering partitions on provenance, so it must stop being rendered as inferred. Text that
         changes without ``reauthor`` (an extracted update) makes the entry private again: its owner
         shared the old text, not the new one. A new type sets ``valid_until`` to the new type's
-        lifetime counted from the change, and keeps ``valid_from``, the date the entry was learned
-        (ADR 0193). ``content`` equal to the stored text is no change of text: the entry keeps its
+        lifetime counted from the change, and keeps ``valid_from``, the date the entry was learned.
+        ``content`` equal to the stored text is no change of text: the entry keeps its
         author and its sharing.
 
-        Raises :class:`MemoryWithheld` when ``content`` is a text memory never keeps (ADR 0192)."""
+        Raises :class:`MemoryWithheld` when ``content`` is a text memory never keeps."""
         row = txn.get(ENTRIES, (tenant_id, user_id, memory_id))
         if row is None:
             return None
@@ -501,8 +501,8 @@ class MemoryStore:
         erasure and its strip above the composer. A save in progress keeps its claim, and settles
         the refreshed row as it would have settled the old one. A conversation erased since its
         turn committed gets none: the erasure already ran, and nothing would sweep them again.
-        Raises :class:`MemoryWithheld` when a candidate's text is one memory never keeps
-        (ADR 0192), before anything is written; a reinforce carries no text of its own and passes."""
+        Raises :class:`MemoryWithheld` when a candidate's text is one memory never keeps,
+        before anything is written; a reinforce carries no text of its own and passes."""
         for candidate in candidates:
             if candidate.action != "reinforce":
                 refuse_withheld(candidate.content)

@@ -21,7 +21,7 @@ review the expected numbers and the relevant public interface together. Do not r
 file from the shared implementation merely to make a failing assertion pass.
 
 The `llm_calls` inputs carry `cost_usd` and `price_ref` as the store stamps them at write time
-(ADR 0124) — the same figures the calculation used to derive from the seed at read time, so every
+— the same figures the calculation used to derive from the seed at read time, so every
 expected number is unchanged. The undated and unknown-model calls carry a null: unpriced when
 written, unpriced when read.
 
@@ -31,6 +31,6 @@ carries a `purpose`, so every group is `answer` — and because spend rows count
 limit, `returned_rows` and the `limit: 10` case's retention moved with them: that case now keeps only
 the first conversation, so the second one's turns also leave the pulse.
 
-The `subagent_runs` table (one row per declared sub-agent run, ADR 0251) was added the same way. No
+The `subagent_runs` table (one row per declared sub-agent run) was added the same way. No
 input row carries a `ragbits.subagent` envelope, so every case expects it empty and no other number
 moved; its rules are tested beside the fold, in `../src/runs/tests.rs`.

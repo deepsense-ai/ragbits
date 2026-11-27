@@ -265,7 +265,7 @@ describe('HistoryClient.rate', () => {
     })
 })
 
-describe('HistoryClient sharing (ADR 0017)', () => {
+describe('HistoryClient sharing', () => {
     it('keeps opaque conversation, grantee, email, and token ids out of path segments', async () => {
         const fetchMock = mockFetch(200, {})
         const client = new HistoryClient({ baseUrl: 'http://x' })

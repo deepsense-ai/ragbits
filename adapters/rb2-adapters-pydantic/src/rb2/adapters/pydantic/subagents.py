@@ -1,4 +1,4 @@
-"""A Pydantic AI ``Agent`` as a ragbits sub-agent (ADR 0244).
+"""A Pydantic AI ``Agent`` as a ragbits sub-agent.
 
 :class:`PydanticSubagentDriver` is this adapter's ``subagent_driver``: core finds it through the
 ``rb2.adapters`` entry point and runs a declared sub-agent with it. The run is the SDK's own
@@ -43,7 +43,7 @@ class _SubrunEventStream(AGUIEventStream):
 
 
 class PydanticSubagentDriver:
-    """Runs a Pydantic AI ``Agent`` as a sub-agent (the ``SubagentDriver`` seam, ADR 0244)."""
+    """Runs a Pydantic AI ``Agent`` as a sub-agent (the ``SubagentDriver`` seam)."""
 
     framework = "pydantic_ai"
 

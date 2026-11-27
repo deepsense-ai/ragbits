@@ -190,7 +190,7 @@ async def test_cancelled_execution_releases_its_revision_pin(db, files, tenant, 
 
 
 async def test_an_execution_that_reads_no_file_writes_nothing(db, files, tenant, monkeypatch):
-    """Selecting the skills is a read; only a file read pins (ADR 0284)."""
+    """Selecting the skills is a read; only a file read pins."""
     import asyncio
 
     from rb2.db import Database

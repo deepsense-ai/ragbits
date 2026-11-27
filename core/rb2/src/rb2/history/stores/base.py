@@ -16,7 +16,7 @@ Persisting a turn should happen inside ``store.turn(...)``: it opens ONE redb wr
 turn — reads and writes alike — is serialised against every other writer in the process; that is
 what makes the last-key+1 sequence allocation in ``_next_seq`` / ``next_turn_index`` race-free
 (it replaces the old Postgres ``FOR UPDATE`` row lock). The same transaction ends with the
-turn's replication-outbox row (ADR 0027), derived from the writes it recorded.
+turn's replication-outbox row, derived from the writes it recorded.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ class ConversationOwnershipError(RuntimeError):
 def accepted_parent(
     view: ReadView, tenant_id: str, conversation_id: str, parent_conversation_id: object, user_id: str | None
 ) -> str | None:
-    """The parent a new conversation may name, or ``None`` (ADR 0261).
+    """The parent a new conversation may name, or ``None``.
 
     A client names the parent; core takes it only when it is a live conversation of the same tenant
     (the key carries the tenant), owned by the very ``user_id`` the new conversation will be — the
@@ -108,8 +108,8 @@ class HistoryStore:
     @contextmanager
     def _write(self, tenant_id: str, conversation_id: str) -> Iterator[WriteView]:
         """The ambient turn transaction if one is open, else a fresh short write transaction —
-        a ``change`` of the named conversation, so its outbox envelope carries the scope
-        (ADR 0033)."""
+        a ``change`` of the named conversation, so its outbox envelope carries the scope.
+        """
         if self._txn is not None:
             yield self._txn
         else:
@@ -161,13 +161,13 @@ class HistoryStore:
         """Register the conversation if missing. Identity is set on first insert only — never
         overwritten on later turns (the old ``ON CONFLICT DO NOTHING``).
 
-        ``parent_conversation_id`` is the conversation this one was started from (ADR 0261), kept
+        ``parent_conversation_id`` is the conversation this one was started from, kept
         only when :func:`accepted_parent` takes it — judged here, inside the inserting transaction,
         so a parent erased since the turn began is not named — and indexed in
         ``conversations_by_parent``. Like the owner it is never changed afterwards.
 
         ``channel`` is the id of the channel the conversation was *started* through (``"web"``,
-        ``"slack"`` — ADR 0034): the first turn's channel, kept on the row like ``sdk`` so a listing
+        ``"slack"``): the first turn's channel, kept on the row like ``sdk`` so a listing
         can say where a conversation came from without opening its turns. Later turns may arrive
         through another channel; each turn's own row keeps its own. ``None`` on rows written before
         the field existed and on rows created by a runner, so readers use ``row.get("channel")``."""
@@ -292,7 +292,7 @@ class HistoryStore:
 
         The conversation row is created if missing (identity fields stay untouched when it
         exists); ``owner_user_id``, ``channel`` — the channel this turn came through, which
-        becomes the conversation's — and ``parent_conversation_id`` (ADR 0261) are only ever
+        becomes the conversation's — and ``parent_conversation_id`` are only ever
         applied on that first insert.
 
         An erased conversation (``status='deleted'`` gravestone) raises
@@ -313,7 +313,7 @@ class HistoryStore:
         The view carries a change journal: every write to a replicating table — by this store,
         by the caller through the yielded view, or by an extension through ``txn.scoped(...)`` —
         is recorded, and the last write of the transaction is one ``core/replication_outbox``
-        row of kind ``turn`` holding them all (ADR 0027, ADR 0033 — the database's
+        row of kind ``turn`` holding them all (the database's
         installed outbox writer puts it before commit, :mod:`rb2.history.replication`). A
         turn that raises never reaches that write, so an aborted turn queues nothing.
         """
@@ -346,7 +346,7 @@ class HistoryStore:
 
         Same guards, same ambient stashing, no transaction of its own — for a writer that must
         put the turn and something else of its own into one commit. The host's commit pipeline is
-        that writer (ADR 0127 §4 step 5): the turn and the durable ``committed`` row are written
+        that writer: the turn and the durable ``committed`` row are written
         through :func:`~rb2.history.host_schema.commit_once`'s single transaction, so the turn
         cannot land without its outcome and the outcome cannot claim a turn that did not land.
 
@@ -458,7 +458,7 @@ class HistoryStore:
         on purpose: everything in ``usage`` is also stored verbatim in ``raw``, which the erase
         tombstone nulls, so routing an identity through it would leave the same fact scrubbed in
         one column and intact in another. Callers with no principal (the runners) leave it None.
-        ``channel`` is the id of the channel that admitted the turn (ADR 0034) — absent on rows
+        ``channel`` is the id of the channel that admitted the turn — absent on rows
         written before it existed and on runner turns, so readers use ``row.get("channel")``.
         """
         with self._write(tenant_id, conversation_id) as txn:
@@ -494,7 +494,7 @@ class HistoryStore:
         ``cache_write_tokens`` = cache-creation input where reported; ``reported_cost_usd`` is the
         framework's own figure for the call, where it has one.
 
-        This is where a call is priced — once, now, and never again on a read (ADR 0124):
+        This is where a call is priced — once, now, and never again on a read:
         :func:`~rb2.history.pricing.price_calls` stamps ``cost_usd`` and ``price_ref`` from the
         registry in force at this instant, or from the reported figure, or leaves both ``None``.
         """

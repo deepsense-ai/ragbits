@@ -1,4 +1,4 @@
-"""The extension catalogue and the launcher-authenticated application identity (ADR 0195)."""
+"""The extension catalogue and the launcher-authenticated application identity."""
 
 from __future__ import annotations
 

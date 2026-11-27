@@ -305,5 +305,5 @@ permissions in your branch, the web surface's source exists, and channel discove
 - [ ] `config` holds only public, static values.
 - [ ] Console permissions under `admin:<id>:`.
 - [ ] `conformance(...) == []` in a test; `uv run pytest` green.
-- [ ] In this repo: add a row to `docs/features/extensions.md`, run `mise run docs:check`, and update
+- [ ] In this repo: add a card to `website/pages/extensions.md` and a page `website/pages/ext-<id>.md`, run `mise run docs:check`, and update
       the context's `CONTEXT.md` if you introduce a term.

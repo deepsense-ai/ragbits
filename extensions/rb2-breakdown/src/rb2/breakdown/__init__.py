@@ -82,7 +82,7 @@ def breakdown(
             "free": catalog.free,
             "templates": [t.wire() for t in catalog.templates.values()],
             "specialists": [s.wire() for s in catalog.specialists.values()],
-            # The composer's `/breakdown` entry, which the web plugin contributes (ADR 0126).
+            # The composer's `/breakdown` entry, which the web plugin contributes.
             "command": slash_command(catalog),
         },
     )

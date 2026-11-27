@@ -87,7 +87,7 @@ class ApplicationConfig:
             for extension in resolved.values():
                 if extension.configure is not None:
                     extension.configure(application)
-        # A surface names a channel, installed (ADR 0259) whether or not this app added it.
+        # A surface names a channel, installed whether or not this app added it.
         warn_unknown_surfaces(resolved, installed_channel_ids())
         identity = resolve_identity(resolved)
         providers = list(identity.providers if identity is not None else ())

@@ -8,10 +8,10 @@
  *
  * A connection is the person's, not one conversation's, so the way in is a workspace entry — the
  * rail foot while the rail is up, the header's overflow menu otherwise — and the list opens as a
- * shell panel over the conversation (ADR 0142). The entry counts the connections the user could
+ * shell panel over the conversation. The entry counts the connections the user could
  * connect with one click, so an unconnected one is visible without opening anything.
  *
- * The conversation half (ADR 0176): a placeholder tool emits `connections.required`, rendered by
+ * The conversation half: a placeholder tool emits `connections.required`, rendered by
  * `ConnectionRequiredCard` with its own Connect button. The panel answers
  * `ctx.shell.requestOpen('connections.panel')`, so the card — or any other plugin — can open it, and
  * a link to the app with `?open=connections` opens it on arrival.

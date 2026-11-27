@@ -5,7 +5,7 @@ and folds each turn to its user text and assistant text. Owner-scoped like the f
 conversation the filer does not own, or one that was erased, yields nothing — the route already
 404'd such a report before any delivery ran, so this is defence in depth, not the gate.
 
-A report may select the turns it shares (ADR 0180). The selection is resolved here, from the log,
+A report may select the turns it shares. The selection is resolved here, from the log,
 by :class:`TurnSelection`, and it *replaces* the tail rule: it is never truncated to
 ``max_turns``, and one that resolves to nothing yields an empty transcript, never the tail.
 """
@@ -47,7 +47,7 @@ class TurnSelection:
     reply, says little to a reviewer. An id is a user message id (``ragbits.user_message``,
     ``value.message_id``) or an assistant message id (the ``messageId`` of a reply or reasoning
     event). An id the log does not hold selects nothing — it fails closed, because the lib does not
-    reject unknown ids (ADR 0180).
+    reject unknown ids.
     """
 
     @staticmethod
@@ -132,7 +132,7 @@ async def load_transcript(
 
     With ``message_ids``, exactly the turns holding those messages instead — all of them, however
     many, and an empty transcript when none resolves (never the tail). Its ``turn_indices`` are the
-    log turns they resolved to in this read, which a share pins (ADR 0185).
+    log turns they resolved to in this read, which a share pins.
     """
 
     def _in(view: ReadView) -> Transcript | None:

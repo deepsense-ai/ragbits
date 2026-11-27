@@ -13,7 +13,7 @@
  * (`/deep-dive <id>` and the brief); that turn binds the conversation to the section.
  *
  * When the person may start a breakdown, the plugin offers `/breakdown` in the composer's menu
- * (ADR 0126) from the entry the server publishes in `features.breakdown.command`; the server reads the
+ * from the entry the server publishes in `features.breakdown.command`; the server reads the
  * command off the message itself.
  */
 import './style.css'
@@ -176,7 +176,7 @@ function BreakdownCanvasUi({ ctx }: { ctx: ChatPluginUiContext }) {
                 setLaunched({ breakdown: shown.breakdown, role: 'deep_dive', section_id: section.id })
                 launchedThread.current = null
                 setCanvasState({ pendingLaunch: launch.message, closedIn: null })
-                // A child of the breakdown's home: the sidebar nests it there (ADR 0261).
+                // A child of the breakdown's home: the sidebar nests it there.
                 ctx.newConversation({ parentConversationId: launch.parentConversationId })
             } catch {
                 // The canvas stays as it was; the next read shows the breakdown as the server has it.

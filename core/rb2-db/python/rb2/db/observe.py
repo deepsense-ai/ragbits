@@ -1,4 +1,4 @@
-"""A seam for watching the store's lifecycle events, and nothing more (T20).
+"""A seam for watching the store's lifecycle events, and nothing more.
 
 ``rb2.db`` is the lowest layer in the tree: it may not import ``ragbits``, it has no metrics
 facility of its own, and giving it one would put a monitoring opinion underneath every other

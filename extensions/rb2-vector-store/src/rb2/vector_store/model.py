@@ -6,8 +6,8 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-#: The durable extension id (ADR 0020): the entry-point name, the disable key, the storage
-#: module id of the local backend's tables and the id its state is published under (ADR 0256).
+#: The durable extension id: the entry-point name, the disable key, the storage
+#: module id of the local backend's tables and the id its state is published under.
 EXTENSION_ID = "vector_store"
 CONTRACT = "ragbits.vector-store.v1"
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")]

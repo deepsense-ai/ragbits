@@ -2,19 +2,18 @@
 owns ``permissions/scopes``, ``permissions/role_scopes``, ``permissions/user_scopes`` and
 ``permissions/account_access``.
 
-Four tables, all keyed by **tenant first** (ADR 0033): a scope catalog, a role mapping, a user
+Four tables, all keyed by **tenant first**: a scope catalog, a role mapping, a user
 assignment and an account's access are each an administrator's decision about *their* tenant, and an
 administrator of one tenant never sees, let alone edits, another's rows.
 
-``account_access`` is the project's one record of who an account is to it (ADR 0222): the roles
+``account_access`` is the project's one record of who an account is to it: the roles
 assigned to a person, a disabled bit and an expiry, read uncached by every path a person arrives
 on. An account with a row is held to the row, whatever its identity contributor believes. An account
 with none keeps the contributor's roles, which is how an application that never provisioned anything
 keeps working.
 
 The combination rule lives here too, as one pure function (:func:`combine`) that the request
-path, the turn path and the routes' lock-out guard all call — three call sites, one rule
-(ADR 0103):
+path, the turn path and the routes' lock-out guard all call — three call sites, one rule:
 
     held = (scopes of every role the principal carries) ∪ grants − denies, restricted to the catalog
 
@@ -41,7 +40,7 @@ from rb2.ext import Principal
 from rb2.ext.identity import SCOPE_ID_MAX_CHARS, SCOPE_ID_PATTERN, AccountAccess
 from rb2.ext.record import now_utc
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the
+#: The extension id — durable, spelled once: the entry point, ``Extension.id``, the
 #: ``ctx.extras`` slot the turn hook fills and the storage module handle all read it from here.
 EXTENSION_ID = "permissions"
 PERMISSIONS_MODULE = ModuleHandle(EXTENSION_ID)
@@ -61,8 +60,8 @@ ADMIN_ROLE = "admin"
 #:
 #: The rule itself lives in :mod:`rb2.core.scopes`, and is re-exported here under the names this
 #: extension has always used. It has to be readable by an extension that *derives* an id from its
-#: own vocabulary — a gated connection, a restricted skill — and those may not import this package
-#: (ADR 0074's deferred seam, built as ADR 0143); a second copy of the pattern is how the catalog
+#: own vocabulary — a gated connection, a restricted skill — and those may not import this package;
+#: a second copy of the pattern is how the catalog
 #: comes to refuse an id the deriving code was happy with.
 SCOPE_ID_RE = SCOPE_ID_PATTERN
 SCOPE_DESCRIPTION_MAX_CHARS = 500
@@ -116,7 +115,7 @@ class Declarations:
     :data:`ADMIN_SCOPE` and the :data:`ADMIN_ROLE` default are always present, whatever the
     application declared.
 
-    ``tenants`` is what the launcher console's page picks from (ADR 0107): a launcher call carries
+    ``tenants`` is what the launcher console's page picks from: a launcher call carries
     no principal and so no tenant, and the tenant a user signs in under is the identity provider's
     rule, which this extension cannot read. The first one is the default the console opens on.
     An application that declares none administers :func:`rb2.config.default_tenant` — the
@@ -319,7 +318,7 @@ def all_account_access_in(view: ReadView, tenant_id: str) -> dict[str, AccountAc
 
 def effective_roles_in(view: ReadView, principal: Principal) -> tuple[frozenset[str], bool]:
     """``(roles in force, admitted)`` for a principal: the recorded ones when a row exists, and
-    whether that row still stands. A service account's are its identity contributor's (ADR 0220)."""
+    whether that row still stands. A service account's are its identity contributor's."""
     if principal.is_service_account or not principal.user_id:
         return frozenset(principal.roles), True
     access = account_access_in(view, principal.tenant_key, principal.user_id)
@@ -591,7 +590,7 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
 class PermissionStore:
     """Takes the app's :class:`rb2.db.Database` and the application's :class:`Declarations`;
     the ``a*`` methods are the async surface the routes, the turn hook and the evaluator use.
-    Every write names its tenant (ADR 0033) and none names a conversation."""
+    Every write names its tenant and none names a conversation."""
 
     def __init__(self, db: Database, declared: Declarations) -> None:
         self.db = db

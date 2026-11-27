@@ -27,7 +27,7 @@ def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, 
     installed extension that declares one — ``auth`` among them, discovered rather than named.
     ``extensions`` defaults to entry-point discovery, so the CLI sees the same modules the server
     it migrates did."""
-    # The host's own tables (ADR 0127: runs, commits, revocations, assigned revisions, the canary
+    # The host's own tables (runs, commits, revocations, assigned revisions, the canary
     # salt) are additive and ride the same boot step, so a legacy instance and a host open the
     # same table set and a file moved between them needs no migration.
     schemas: dict[str, Schema] = {"core": CORE_SCHEMA, HOST.module_id: HOST_SCHEMA}
@@ -39,7 +39,7 @@ def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, 
 
 def schema_owners(extensions: Mapping[str, Any] | None = None) -> dict[str, str]:
     """The distribution owning each module id of :func:`installed_schemas` — what
-    ``apply_schemas`` stamps next to the format version and refuses a change of (ADR 0020).
+    ``apply_schemas`` stamps next to the format version and refuses a change of.
     ``core`` is the ``rb2`` wheel's; every other module id, ``auth`` included, is owned by the
     distribution declaring its entry point. ``auth`` was hardcoded here alongside ``core`` while it
     was in-wheel-adjacent; discovery answers ``rb2-auth`` for it now, which is the same string,

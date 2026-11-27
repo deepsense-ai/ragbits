@@ -241,7 +241,7 @@ export function ReportFlow({ ctx, config, previewSource }: ReportFlowProps) {
 
     return (
         <>
-            {/* A conversation action (ADR 0142): the report is about this conversation. */}
+            {/* A conversation action: the report is about this conversation. */}
             {available && (
                 <HeaderActionPortal ctx={ctx}>
                     <HeaderAction

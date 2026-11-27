@@ -1,7 +1,7 @@
 """`contract/agent-image/v2/` — the fixtures for version 2 and the Python side of its rules.
 
-`ragbits-conform` does not judge a version 2 image yet (the runner grows the `role.*`, `env.*` and
-`runtime.token.*` checks in the migration plan's T14). What is held here is the fixture set: the
+`ragbits-conform` does not judge a version 2 image yet (the runner has yet to grow the `role.*`, `env.*`
+and `runtime.token.*` checks). What is held here is the fixture set: the
 role vocabulary and environment lists `rb2.contracts` embeds equal the fixture both providers
 will read; the health shapes carry what the contract requires and no secret; the runtime-token
 fixture verifies under its published key with the documented claims; the conformance-id fixture is

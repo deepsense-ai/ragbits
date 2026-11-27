@@ -1,4 +1,4 @@
-"""Service accounts shared by locations (ADR 0220).
+"""Service accounts shared by locations.
 
 Pinned: locations on one account run as that one principal and share what it holds; a location's own
 switch stops only it while the account's stops all of them; moving a location starts its threads over

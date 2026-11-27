@@ -1,4 +1,4 @@
-"""Provided analytics datasets (ADR 0270): another extension's datasets, served while it is enabled."""
+"""Provided analytics datasets: another extension's datasets, served while it is enabled."""
 
 from __future__ import annotations
 

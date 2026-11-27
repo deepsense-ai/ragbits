@@ -1,6 +1,6 @@
 """``ragbits history reprice``: stamp ``llm_calls`` rows with the cost the store would give them today.
 
-A call is priced once, when its row is written (ADR 0124); readers only sum. Two kinds of row are
+A call is priced once, when its row is written; readers only sum. Two kinds of row are
 therefore behind: those written before the stamp existed, which carry no ``cost_usd`` at all, and
 those stamped unpriced because the registry did not list their model at the time. Both are what
 this command visits by default — a priced row is left as it was, since re-pricing a figure already
@@ -9,9 +9,9 @@ from the registry of today, for the operator who has corrected a price and means
 backwards: an explicit, logged decision, never a side effect of a read.
 
 Rows are stamped one conversation at a time, in that conversation's own write transaction, so the
-change reaches the aggregate the way any other change to the conversation does (ADR 0033).
+change reaches the aggregate the way any other change to the conversation does.
 The initial scan selects conversations only; the write transaction rereads the surviving calls
-and their current stamps, so an intervening erase or correction cannot be undone (ADR 0041).
+and their current stamps, so an intervening erase or correction cannot be undone.
 """
 
 from __future__ import annotations

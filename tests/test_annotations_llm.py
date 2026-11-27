@@ -78,7 +78,7 @@ def test_a_spec_takes_the_shape_a_console_can_offer():
     ],
 )
 def test_a_malformed_spec_is_refused_where_it_is_declared(overrides, message):
-    """Validation is the trust boundary (ADR 0010): the closed set has to be well-formed before a
+    """Validation is the trust boundary: the closed set has to be well-formed before a
     turn ever runs, so every refusal happens here rather than per classification."""
     with pytest.raises(ValidationError, match=message):
         _spec(**overrides)

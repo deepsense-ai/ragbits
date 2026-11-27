@@ -1,4 +1,4 @@
-"""The OpenAI Agents sub-agent driver and ``subagent_tool`` (ADR 0244), on the SDK's ``ScriptedModel``.
+"""The OpenAI Agents sub-agent driver and ``subagent_tool``, on the SDK's ``ScriptedModel``.
 
 ``Runner.run_streamed``, its tool loop and its output parsing run for real; only the model is the
 SDK's own deterministic test double (``agents.testing``). Tracing is off, so nothing is exported.

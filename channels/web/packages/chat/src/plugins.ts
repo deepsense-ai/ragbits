@@ -11,7 +11,7 @@
  * bundle — so the names here are generated wiring, not a hand-kept registry.
  * A host can additionally register its own (`registerChatPlugin`) or pass
  * implementations to `<ChatWidget plugins>` to enable them unconditionally, or while the
- * feature a plugin names in `feature` is on (ADR 0248).
+ * feature a plugin names in `feature` is on.
  */
 import type { ComponentType } from 'react'
 import type {
@@ -56,7 +56,7 @@ export interface SelectionContribution {
 }
 
 /**
- * One entry of the composer's slash menu (ADR 0126): what `/name` the writer can type, shown
+ * One entry of the composer's slash menu: what `/name` the writer can type, shown
  * with its argument hint and a line of description while the name is being typed.
  */
 export interface SlashCommand {
@@ -74,7 +74,7 @@ export interface OpenConversationOptions {
     messageId?: string
 }
 
-/** How {@link ChatPluginUiContext.newConversation} starts the fresh conversation (ADR 0261). */
+/** How {@link ChatPluginUiContext.newConversation} starts the fresh conversation. */
 export interface NewConversationOptions {
     /** The conversation the new one is started from — its parent. The fresh conversation's runs
      *  send it to the server (`forwardedProps.parent_conversation_id`), which keeps it when the
@@ -116,7 +116,7 @@ export interface ChatPluginUiContext {
     sharedWithMe: boolean
     openedConversation: OpenedConversation | null
     /**
-     * Portal targets — each is one of the homes of ADR 0142, and which one a control belongs
+     * Portal targets — each is one of the homes, and which one a control belongs
      * in follows from what it acts on. `headerActions` is the header's button row, for a
      * *conversation action*: something done to the open conversation from the outside (share,
      * report, the generated files). `sidebar` / `menu` are the two homes of a *workspace entry*:
@@ -134,7 +134,7 @@ export interface ChatPluginUiContext {
      * the ordinary state for `sidebar`: the rail only exists in the full variant, at ≥1024px — so
      * mounting into it is also what scopes a plugin's fetches to "the user can actually see this".
      * While the rail is collapsed to its icon strip the slot stays mounted and its entries show
-     * their icons only (ADR 0230), so an entry should keep its icon meaningful on its own.
+     * their icons only, so an entry should keep its icon meaningful on its own.
      */
     slots: {
         headerActions: HTMLElement | null
@@ -151,7 +151,7 @@ export interface ChatPluginUiContext {
         headerCenter: HTMLElement | null
         /**
          * The rail's head, under "New conversation" — for ONE navigation control such as the
-         * search trigger (ADR 0230). Mounted with the rail (full variant, ≥1024px), expanded or
+         * search trigger. Mounted with the rail (full variant, ≥1024px), expanded or
          * collapsed; collapsed it is an icon strip, so what is portalled here should read as its
          * icon when `.agui-rail[data-collapsed]` hides `.agui-rail-label`.
          */
@@ -167,7 +167,7 @@ export interface ChatPluginUiContext {
         composerAbove: HTMLElement | null
         /**
          * Inside the composer's bar, beside Attach and before Send — for a compact *turn control*
-         * (ADR 0142) that should sit next to the text box rather than above it: the skills
+         * that should sit next to the text box rather than above it: the skills
          * picker in its `composer` placement. Mounted only while the composer is (never in a
          * read-only conversation). Keep what goes here button-sized: the bar wraps on a narrow
          * column, and a popover it opens should open upward (`bottom-full`), over the transcript.
@@ -230,9 +230,9 @@ export interface ChatPluginUiContext {
      * `undefined` when no plugin brings any, which `AguiProvider` reads as the built-ins.
      */
     renderers: AguiRenderers | undefined
-    /** Contribute this plugin's slash commands to the composer (ADR 0126); `undefined` withdraws
+    /** Contribute this plugin's slash commands to the composer; `undefined` withdraws
      *  them. Each plugin holds its own share and the menu offers every plugin's together; a name
-     *  two plugins both contribute is the later plugin's (ADR 0158). */
+     *  two plugins both contribute is the later plugin's. */
     setSlashCommands: (commands: readonly SlashCommand[] | undefined) => void
     /** Route a rejected credential (HTTP 401) into the widget's auth-expiry flow. */
     onAuthError: () => void
@@ -248,12 +248,12 @@ export interface ChatPluginUiContext {
      */
     openConversation: (conversationId: string, options?: OpenConversationOptions) => Promise<boolean>
     /** The conversation listing exactly as the sidebar shows it — the titles this browser kept
-     *  (ADR 0159) in place of the stored ones — for a plugin that offers conversations by title. */
+     *  in place of the stored ones — for a plugin that offers conversations by title. */
     listConversations?: () => Promise<ConversationListing>
     /** Reload the conversation list, after a plugin changed something its rows show (a share). */
     refreshConversations?: () => void
     /** Leave the open conversation for a fresh one, as the header's compose button does; with
-     *  `parentConversationId`, the fresh one is started as that conversation's child (ADR 0261). */
+     *  `parentConversationId`, the fresh one is started as that conversation's child. */
     newConversation?: (options?: NewConversationOptions) => void
     /** The host's address of a conversation (`ChatWidgetProps.conversationHref`); `null` when
      *  conversations have none. */
@@ -300,8 +300,8 @@ export interface ChatPlugin {
      *  `ctx.slots` for placed UI, or renders overlays (modals) directly. */
     Ui?: ComponentType<{ ctx: ChatPluginUiContext }>
     /**
-     * The extension id this plugin follows: it is active only while `ui.plugins` lists that id
-     * (ADR 0248). For a host plugin that replaces an extension's UI (`name` and `feature` both its
+     * The extension id this plugin follows: it is active only while `ui.plugins` lists that id.
+     * For a host plugin that replaces an extension's UI (`name` and `feature` both its
      * id) or depends on one; a host plugin without it is always on.
      */
     feature?: string
@@ -388,7 +388,7 @@ export function renderersOf(plugins: ChatPlugin[]): AguiRenderers | undefined {
 }
 
 /**
- * The composer's slash menu from every plugin's share (ADR 0158): commands first, then skills, each
+ * The composer's slash menu from every plugin's share: commands first, then skills, each
  * in plugin order, a later plugin's entry replacing an earlier one of the same name in place. A
  * skill named like a command is left out: the server runs the command. Undefined when no plugin
  * contributes.

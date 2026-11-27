@@ -1,4 +1,4 @@
-"""[ADR 0207] Automatic locations: with ``auto_enable_channels`` on, the first message addressed to the bot
+"""Automatic locations: with ``auto_enable_channels`` on, the first message addressed to the bot
 in a public or private channel that is no location yet creates it — once, with the default location role
 alone — and is answered as it in the same turn; nothing an operator decided is ever changed by it.
 
@@ -468,7 +468,7 @@ def test_a_misspelt_flag_refuses_the_boot(monkeypatch, raw):
 
 class ManualOnly:
     """An identity contributor that keeps locations the PR-before way: the full ``ServiceAccounts`` surface
-    and resolution, and no ``create_location_if_absent`` — a third party's, written before ADR 0207."""
+    and resolution, and no ``create_location_if_absent`` — a third party's, written before it existed."""
 
     def __init__(self, inner) -> None:
         self._inner = inner

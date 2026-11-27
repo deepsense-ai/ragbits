@@ -48,7 +48,7 @@ app.use(
 )
 ```
 
-The entry point is **inert** (ADR 0104): installing the package turns nothing on, and nothing is
+The entry point is **inert**: installing the package turns nothing on, and nothing is
 discovered or wrapped automatically. Only the targets a main file registers can be run — register test or
 staging targets, not production adapters. `app.disable("simulations")` (or
 `RAGBITS_DISABLE_EXTENSIONS=simulations`) removes the routes and the lifespan.
@@ -180,7 +180,7 @@ Targets stay application configuration: nothing in the console registers or enab
 ## Analytics
 
 With `rb2-analytics` installed (the `analytics` extra), the extension provides the
-`simulations.runs` dataset (`rb2.analytics.datasets` entry point `simulations`, ADR 0270) — one row
+`simulations.runs` dataset (`rb2.analytics.datasets` entry point `simulations`) — one row
 per stored run, built from the frozen `ragbits.insights.v1` contract (`rb2.analytics.insights`):
 target, scenario name and version, `rerun_of`, status and outcome, tasks passed of total, turns of
 the budget, start, finish and duration, mean reply latency, input/output tokens (null when any turn's

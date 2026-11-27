@@ -12,7 +12,7 @@ export const ChatPluginContext = createContext<SharedPluginContext | null>(null)
 
 /**
  * The shared context sliced for the plugin `name`: its own feature config, a
- * `setSlashCommands` bound to its own share of the composer's menu (ADR 0158), and a
+ * `setSlashCommands` bound to its own share of the composer's menu, and a
  * `setSelection` bound to its claim on the selection slot, and a `setMessageActions` bound to its
  * own list of message actions. The setters keep their identity while
  * the shared context changes, so a plugin's effect that contributes commands does not withdraw

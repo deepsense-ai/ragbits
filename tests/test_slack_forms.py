@@ -1,4 +1,4 @@
-"""[ADR 0215, #426] The combined answer form: questions a turn stopped on, answered together in one
+"""[#426] The combined answer form: questions a turn stopped on, answered together in one
 Slack modal, validated against the schemas kept server-side and resumed once.
 
 Pinned, end to end through a location's real turn (rb2-auth, the Slack store, the runtime): the asker

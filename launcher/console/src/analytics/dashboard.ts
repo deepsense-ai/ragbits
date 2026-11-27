@@ -6,7 +6,7 @@ import { ensureEngine } from "../analytics/engine";
  * a standalone app. It is an operator surface — you open it beside the console's project list, not
  * from inside a conversation — and both halves of what it shows come from the launcher: the numbers
  * through its own analytics route (`launcherAnalytics.ts`), and saved layouts, which are console
- * state keyed to the operator and so could be held nowhere else (ADR 0035).
+ * state keyed to the operator and so could be held nowhere else.
  *
  * **The unit is a project, not an agent**, and the distinction matters because this repo overloads the
  * word. A launcher entry is one directory, one port, one process, one database file — a *project*. A
@@ -16,8 +16,8 @@ import { ensureEngine } from "../analytics/engine";
  * for the former; this page does not follow it.
  *
  * How it finds data: the launcher surfaces each running project's live feature config under
- * `/api/agents/{name}` (`live.features`, served whether or not the project has a web channel,
- * ADR 0173). A project with `rb2-analytics` installed announces
+ * `/api/agents/{name}` (`live.features`, served whether or not the project has a web channel).
+ * A project with `rb2-analytics` installed announces
  * `features.analytics.panel`, naming the route to read. So the dashboard discovers what it can chart
  * rather than being configured with it — install the extension in a project and the project appears
  * here.

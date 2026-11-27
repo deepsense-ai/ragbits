@@ -1,5 +1,5 @@
-//! Sub-agent run facts (ADR 0251): one row per declared sub-agent run, with how it ended and how
-//! long it took. A grain of its own beside the subagent facts of ADR 0246, which stay one row per
+//! Sub-agent run facts: one row per declared sub-agent run, with how it ended and how
+//! long it took. A grain of its own beside the subagent facts, which stay one row per
 //! distinct sub-agent per turn and carry no outcome.
 use super::*;
 
@@ -7,7 +7,7 @@ use super::*;
 pub(crate) const COMPLETED: &str = "completed";
 /// The run ended with `RUN_ERROR`.
 pub(crate) const FAILED: &str = "failed";
-/// The turn's end found the run still running — the timeline fold's word for it (ADR 0244).
+/// The turn's end found the run still running — the timeline fold's word for it.
 pub(crate) const CANCELLED: &str = "cancelled";
 
 /// One declared sub-agent run in a turn.

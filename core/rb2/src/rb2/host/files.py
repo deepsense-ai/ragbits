@@ -1,6 +1,6 @@
 """The host's file service: where a conversation's bytes actually live, and the rules they obey.
 
-ADR 0127 §3, T11. A runtime reaches an attachment only through the ``files.*`` operations of
+A runtime reaches an attachment only through the ``files.*`` operations of
 :mod:`rb2.host.session`, which decide *whether this conversation may have these bytes*. This
 module is the other half: *what a file is allowed to be, and how it moves*. The split is the
 point —
@@ -23,10 +23,10 @@ leave the store in one row read (:meth:`~rb2.history.blobs.RecordBlobStore.open_
 why); the seam is shaped so that a bucket-backed store streams for real without a caller above
 changing a line.
 
-**Not the named-file seam.** ``rb2.core.files.FileStorage`` (ADR 0117) stores *named*,
+**Not the named-file seam.** ``rb2.core.files.FileStorage`` stores *named*,
 owner-scoped bytes for features — a skill bundle, a generated report — and stays a host-side
-service: it is not reachable from a capability, because ADR 0127 §3 puts only the
-content-addressed, conversation-entitled files on the runtime's surface. A feature that needs to
+service: it is not reachable from a capability, because only the
+content-addressed, conversation-entitled files are on the runtime's surface. A feature that needs to
 hand a runtime one of its files does it through that feature's own host service, which decides
 its own authorization and may link the bytes into the conversation here.
 """
@@ -143,7 +143,7 @@ class HostFileService:
     :class:`~rb2.host.session.SessionAuthority`. Nothing here consults a capability or a link
     row — a caller that reaches this class has already been authorized, which is why every method
     takes a ``tenant_id`` and none takes a conversation: *entitlement* is the session's question,
-    *tenancy* is the store's (content-addressed dedup never crosses a tenant, ADR 0011).
+    *tenancy* is the store's (content-addressed dedup never crosses a tenant).
     """
 
     def __init__(self, store: BlobStore, *, policy: FilePolicy | None = None) -> None:

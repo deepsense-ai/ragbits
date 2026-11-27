@@ -199,7 +199,7 @@ describe('the page', () => {
 })
 
 describe('naming a conversation\'s owner', () => {
-    /** An account id is opaque by construction (ADR 0071): `acct_2113d6…` under a column headed
+    /** An account id is opaque by construction: `acct_2113d6…` under a column headed
      *  "Owner" is the one thing about that person nobody can recognise. */
     it('prefers the name, then the address, then the id it always carried', () => {
         expect(ownerLabel(row({ user_id: 'acct_1', user_name: 'Ada Lovelace', user_email: 'ada@corp' }))).toBe(

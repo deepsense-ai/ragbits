@@ -1,4 +1,4 @@
-"""Uploaded files → ragbits v1 message content (ADR 0011, ADR 0005).
+"""Uploaded files → ragbits v1 message content.
 
 The ragbits sibling of ``test_adapter_multimodal_input``, plus the two adapter-level facts that
 translation alone does not prove: an upload has to reach the agent's *history* (v1's
@@ -146,7 +146,7 @@ def test_a_resumed_undecodable_attachment_is_refused_like_any_other(caplog):
         context_attachments(run_input, resuming=True)
 
 
-# --- delivery on the context (ADR 0101) — the shape, url and resume cases are in
+# --- delivery on the context — the shape, url and resume cases are in
 # test_ragbits_context_uploads.py; these are the edges around them.
 
 

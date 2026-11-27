@@ -25,7 +25,7 @@ Everything else maps by type:
 - tool progress payloads → a replaceable TOOL_EVENTS activity card (``ACTIVITY_SNAPSHOT`` +
   ``ACTIVITY_DELTA``), which is what v1's retired ``ragbits.clear_message`` became;
 - ``ConfirmationRequest`` → collected on :attr:`confirmations` for the adapter to report; the
-  answer round-trip is not implemented (#274).
+  answer round-trip is not implemented.
 
 The mapper is a pure state machine over ragbits objects — no I/O — so it is unit-testable without an
 LLM.

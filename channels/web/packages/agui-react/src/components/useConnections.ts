@@ -2,13 +2,13 @@
  * useConnections — this user's connections and the connect flow, for any UI that offers one.
  *
  * Extracted from `ConnectionsPanel` so the panel, the widget's Connections entry (its count) and a
- * card in the conversation asking for one connection (ADR 0176) run the same flow instead of three
+ * card in the conversation asking for one connection run the same flow instead of three
  * copies of a popup dance whose every line exists because a browser broke the simpler version.
  *
  * Connect opens a popup during the click (before fetching the authorize URL — see `connect`), then
  * navigates it to the server's authorize URL. A blocked popup, or a narrow screen, runs the consent in
- * this tab instead, and the provider sends the person back here (ADR 0225). The server's callback page — or the app's result page
- * it hands the outcome to (ADR 0224) — posts a `ragbits:connection-result` message back — from the
+ * this tab instead, and the provider sends the person back here. The server's callback page — or the app's result page
+ * it hands the outcome to — posts a `ragbits:connection-result` message back — from the
  * *API* origin, which is what we check it against — and closes on success; we also poll
  * `popup.closed` as a fallback for the "user just closed it"
  * case, and refetch on window focus.
@@ -24,7 +24,7 @@ import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui'
 const RESULT_MESSAGE = 'ragbits:connection-result'
 const POPUP_FEATURES = 'width=480,height=640,menubar=no,toolbar=no'
 // A phone opens a "popup" as a tab the person must find their way back from; the consent runs in
-// this tab there instead (ADR 0225).
+// this tab there instead.
 const NARROW_SCREEN = '(max-width: 640px)'
 
 function prefersSameTab(): boolean {
@@ -34,7 +34,7 @@ function prefersSameTab(): boolean {
 const RETURN_MARK = 'ragbits.connections.same-tab.'
 
 /**
- * Whether this page is the one a same-tab consent for `id` returned to (ADR 0225): the reload loses
+ * Whether this page is the one a same-tab consent for `id` returned to: the reload loses
  * the state that said a connect card asked for it, so the consent leaves a mark in this tab's
  * session storage on its way out. Reading it changes nothing; `forgetConsent` clears it.
  */
@@ -204,12 +204,12 @@ export function useConnections(
             // up to that point, so this still counts as inside the click's user activation —
             // fetching the authorize URL first would consume the activation, and browsers (Safari
             // especially) then block the popup outright, whatever the user's popup settings say.
-            // It opens on the server's connecting page — the app's own when it has one (ADR 0224),
+            // It opens on the server's connecting page — the app's own when it has one,
             // rather than a blank window — and is navigated once the URL arrives.
             const popup = prefersSameTab() ? null : window.open(client.connectingUrl, `connect-${id}`, POPUP_FEATURES)
             if (!popup) {
                 // Blocked, or a narrow screen: the consent runs in this tab and the provider sends
-                // the person back to this page (ADR 0225). Navigating needs no user activation.
+                // the person back to this page. Navigating needs no user activation.
                 setPending(id)
                 try {
                     const url = await authorizeUrl()

@@ -1,10 +1,6 @@
 # rb2-skills
 
-**Skills** for a served agent — a serve extension
-(ADR 0075,
-ADR 0118,
-ADR 0119,
-ADR 0110).
+**Skills** for a served agent — a serve extension.
 
 A skill is a **bundle** in the Claude Code `SKILL.md` format — frontmatter, a body, and the files
 beside it — in one of two namespaces:

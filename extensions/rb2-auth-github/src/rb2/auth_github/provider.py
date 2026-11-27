@@ -1,16 +1,16 @@
-"""GitHub as a redirect sign-in provider — the one issuer here with no ID token (ADR 0165).
+"""GitHub as a redirect sign-in provider — the one issuer here with no ID token.
 
 GitHub's OAuth apps speak OAuth 2.0 and not OpenID Connect: the token endpoint answers with an
 access token and nothing signed about who the person is. So identity comes from GitHub's own API,
 asked with that token during the sign-in — ``/user`` for the stable numeric id, ``/user/emails`` for
 the primary address and whether GitHub verified it — and the token is dropped when the sign-in ends.
 That is a weaker assertion than a verified ID token, and it is confined to this provider: nothing in
-``rb2-auth`` reads identity off an API for an issuer that mints a signed one (ADR 0072).
+``rb2-auth`` reads identity off an API for an issuer that mints a signed one.
 
 What a GitHub sign-in has no answer for is a tenant. Without ``organization`` every user is a tenant
 of one; with it, only that organization's active members are admitted and they share one tenant.
 
-Behind the launcher, the launcher runs that exchange and those API calls itself (ADR 0276) and hands
+Behind the launcher, the launcher runs that exchange and those API calls itself and hands
 this provider the result through its login hook: ``sub``, ``email``, ``email_verified``, the profile's
 ``login``, ``name`` and ``picture``, and ``organization`` when its entry names one and it found an
 active membership. :meth:`GitHubSignInProvider.sign_in_with_claims` takes it from there. No access
@@ -58,7 +58,7 @@ _API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version":
 
 
 #: The claim that names the organization whose active membership was checked: by :meth:`GitHubSignInProvider.identity`
-#: on this side, or by the launcher's ``kind = "github"`` provider on its own (ADR 0276).
+#: on this side, or by the launcher's ``kind = "github"`` provider on its own.
 ORGANIZATION_CLAIM = "organization"
 
 
@@ -107,7 +107,7 @@ def _checked_organization(claims: dict[str, Any]) -> str | None:
 
 class GitHubSignInProvider(Generic[TUser]):
     """GitHub as a :class:`~rb2.auth.registry.RedirectProvider`, and behind the launcher as a
-    :class:`~rb2.auth.registry.ClaimsSignInProvider` (ADR 0276).
+    :class:`~rb2.auth.registry.ClaimsSignInProvider`.
 
     The authorization URL, the code exchange, the account resolution and the session write are the
     shared backend's (:class:`~rb2.auth.backends.OAuth2AuthenticationBackend`); only where the
@@ -214,7 +214,7 @@ class GitHubSignInProvider(Generic[TUser]):
         return dataclasses.replace(self._config, provider=provider)
 
     async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
-        """Finish a sign-in from the identity the launcher read off GitHub's API (ADR 0276).
+        """Finish a sign-in from the identity the launcher read off GitHub's API.
 
         The same second half as :meth:`complete`: the factory, the organization rule, the tenant, the
         account resolution and the session write. What differs is who asked GitHub.
@@ -223,7 +223,7 @@ class GitHubSignInProvider(Generic[TUser]):
 
     async def prepare_link(self, db: Database, claims: dict[str, Any]) -> User:
         """Check a GitHub identity against this provider's rules before it is linked to an account
-        that is already signed in (ADR 0235). Creates no account and no session."""
+        that is already signed in. Creates no account and no session."""
         return await self._config_for(claims).backend(db).prepare_link(claims)
 
     async def start(

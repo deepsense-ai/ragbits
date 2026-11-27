@@ -15,7 +15,7 @@ Data classes age independently (see the README's retention section for the decis
   row. Deleting it makes the conversation non-resumable but still viewable. This class has a
   second, finer grain: ``journal_idle_days`` prunes the journal rows *behind* the K-th newest
   checkpoint rather than taking the whole class, keeping the conversation resumable and paying
-  for it in rewind depth (ADR 0109). It must be the shorter of the two — the prune is a stage on
+  for it in rewind depth. It must be the shorter of the two — the prune is a stage on
   the way to the class delete, not an alternative to it, and a conversation old enough for both
   simply loses the whole journal.
 - **usage** — ``turns``/``llm_calls`` are billing/audit data and are deliberately NOT covered
@@ -38,27 +38,27 @@ Each conversation is purged in ONE write transaction (redb's exclusive writer re
 Postgres row lock), and candidacy is re-checked inside it — a conversation a concurrent turn
 revived between the sweep's scan and this transaction is skipped rather than purged.
 
-**Replication** (ADR 0033): a TTL purge replicates like any write — unless an aggregate is
+**Replication**: a TTL purge replicates like any write — unless an aggregate is
 the system of record, in which case it is *eviction* (``local_only=True``) and the journal is
 off. An erasure — ``erase_conversation`` or ``delete_tenant`` — does not replicate its deletions row by
 row: its body runs with the journal off, deletes the scope's pending outbox rows, and queues one
 ``erase`` command the aggregate executes itself, with a tombstone. What the command *does* carry is
 the rows the erase kept — the gravestone, the re-keyed usage rows, an extension's retained records
 — because the aggregate's erase clears the whole scope and would otherwise end an erasure holding
-less than this instance does (ADR 0063).
+less than this instance does.
 
-**Eviction** (ADR 0027) is narrower than a purge, on
+**Eviction** is narrower than a purge, on
 purpose, because what it removes must still be readable back from the aggregate:
 
 - **Only after acknowledgement.** A conversation is evicted only when no envelope of it is left
   in the replication outbox (:func:`unacknowledged`) — checked inside the eviction transaction,
   under the exclusive writer, so a turn committed a moment earlier is never evicted ahead of
-  its ship. That is the invariant the ADR buys: data is either local (possibly not yet
+  its ship. That is the invariant this buys: data is either local (possibly not yet
   replicated) or in the aggregate (certainly replicated), so a local miss needs no freshness
   check.
 - **Only the replay class.** ``agui_events``, ``messages`` (+ its native-id index) and the
-  ``conversation_blobs`` links (+ ``blob_refs``) — exactly the rows the local-first reads of
-  ADR 0027 supplement from the aggregate. The ``conversations`` row is left whole (its
+  ``conversation_blobs`` links (+ ``blob_refs``) — exactly the rows the local-first reads
+  supplement from the aggregate. The ``conversations`` row is left whole (its
   title included: a purge clears it as derived content, an eviction must not — a locally nulled
   title would win the merge over the aggregate's). Agent memory stays local: the memory journal
   numbers its ``seq`` from the local head, so evicting it would restart numbering and shadow the
@@ -106,7 +106,7 @@ from .tables import (
 
 ERASE_USAGE_MODES = ("tombstone", "delete")
 
-#: Why a conversation's replay is gone, stamped on the row as ``replay_removal_reason`` (ADR 0061).
+#: Why a conversation's replay is gone, stamped on the row as ``replay_removal_reason``.
 #: One value so far — a retention TTL swept it. An open set: a reader that meets a reason it does
 #: not know reports it rather than deciding the transcript was never there.
 REMOVAL_RETENTION = "retention"
@@ -119,7 +119,7 @@ class Erased:
     Keeping is a real answer — a bug report is an operational record with its own triage
     lifecycle, so erasure scrubs it rather than deleting it. Saying so matters because the
     aggregate cannot see the difference: its erase deletes everything in the scope, and a row the
-    instance kept is a row the two copies would then disagree about (ADR 0063). A survivor is a
+    instance kept is a row the two copies would then disagree about. A survivor is a
     ``{"table": "<module>/<table>", "key": [...], "value": {...}}`` row as it now stands, which
     the erase command carries so the aggregate can put it back after clearing the scope.
     """
@@ -151,17 +151,17 @@ class DependentConversation:
 
 #: An extension's discovery hook: ``hook(view, tenant_id, conversation_id)`` → the conversations it
 #: derived from that one. Read-only, answered from the extension's own index. Core owns the safety
-#: rules (same owner, bounds), so a hook only *names* ids (ADR 0184).
+#: rules (same owner, bounds), so a hook only *names* ids.
 DependentsFinder = Callable[[ReadView, str, str], list[DependentConversation]]
 
-#: The ``kind`` of a dependent core itself names: a conversation started from the one being erased
-#: (ADR 0261). Offered beside the extensions' kinds, under the same rules.
+#: The ``kind`` of a dependent core itself names: a conversation started from the one being erased:.
+# Offered beside the extensions' kinds, under the same rules.
 CHILD_DEPENDENT_KIND = "child"
 
 
 def child_conversations(view: ReadView, tenant_id: str, conversation_id: str) -> list[DependentConversation]:
     """Core's own dependents finder: the conversations that name ``conversation_id`` as their
-    parent (ADR 0261), from the ``conversations_by_parent`` index. Like an extension's hook it only
+    parent, from the ``conversations_by_parent`` index. Like an extension's hook it only
     names ids; :func:`find_dependents` drops the ones already erased and applies the owner and size
     rules. Children only — a child's own children are not followed, as depth is one."""
     found: list[DependentConversation] = []
@@ -193,7 +193,7 @@ class ErasureRefused(Exception):
 def dependents_fingerprint(dependents: list[DependentConversation]) -> str:
     """What names one set of dependents without listing them: the listing hands it out, and an
     erase given it refuses unless it resolves the very same set, so nobody's conversation is taken
-    along that the owner was not shown (ADR 0184)."""
+    along that the owner was not shown."""
     ids = sorted({dependent.conversation_id for dependent in dependents})
     return hashlib.sha256("\n".join(ids).encode()).hexdigest()
 
@@ -209,7 +209,7 @@ class RetentionPolicy:
     ``None`` disables the class — the default for all three: nothing is ever deleted unless the
     consumer asks for it.
 
-    ``journal_idle_days`` is the memory class's finer grain (ADR 0109): instead of deleting the
+    ``journal_idle_days`` is the memory class's finer grain: instead of deleting the
     agent's memory it prunes the journal rows behind the ``journal_keep_checkpoints``-th newest
     checkpoint — rows no head read folds, kept until now as the rewind/audit trail. The
     conversation stays resumable; what it loses, permanently, is the ability to rewind past the
@@ -266,7 +266,7 @@ def _delete_conversation_blob_rows(txn: WriteView, tenant_id: str, conversation_
 
 
 def _host_tables_in(view) -> bool:
-    """Whether this database carries the host module's tables (ADR 0127).
+    """Whether this database carries the host module's tables.
 
     Retention runs against legacy files too — an instance that predates the host schema, a file a
     tool opened read-only — and neither the capability revocation nor the staged-checkpoint sweep
@@ -316,7 +316,7 @@ def _erase_content_classes(
     touched it, and a purge must not push an aged-out conversation back up the sidebar.
 
     ``removal_reason`` stamps ``replay_removed_at``/``replay_removal_reason`` on the row when the
-    replay class goes (ADR 0061) — the record saying its own transcript was removed, and why.
+    replay class goes — the record saying its own transcript was removed, and why.
     Only the TTL purge passes one: an erasure leaves a gravestone, which says more than a marker
     could, and an eviction has its own body that touches nothing here (the aggregate still holds
     the rows, so nothing was removed in the sense a reader cares about).
@@ -360,7 +360,7 @@ def _erase_content_classes(
             txn, tenant_id, conversation_id, row.get("provider_session_id")
         )
         counts["memory_journal"] = txn.delete_prefix(MEMORY_JOURNAL, tenant_id, conversation_id)
-        # Staged SDK checkpoints are agent memory that has not been committed yet (ADR 0127 §0.8):
+        # Staged SDK checkpoints are agent memory that has not been committed yet:
         # a run that was mid-turn when this ran holds the conversation's content under its fence,
         # and leaving it would be a purge that spared the newest copy of what it deleted. Host
         # tables, reached through the host-scoped view of this same transaction, so the sweep is
@@ -379,8 +379,8 @@ def _erase_content_classes(
 def unacknowledged(view: ReadView, tenant_id: str, conversation_id: str) -> bool:
     """Whether any queued outbox envelope still carries rows of this conversation — a ``turn`` or
     ``change`` naming it, or a conversation-less ``change`` whose rows are keyed under it
-    (ADR 0033: a write outside a turn may not know its conversation). While this is true the
-    aggregate may not hold the conversation complete, and eviction must wait (ADR 0027)."""
+    (a write outside a turn may not know its conversation). While this is true the
+    aggregate may not hold the conversation complete, and eviction must wait."""
     for _, row in view.prefix(REPLICATION_OUTBOX):
         if row.get("tenant") != tenant_id:
             continue
@@ -409,7 +409,7 @@ def evict_conversation(
 ) -> dict[str, int]:
     """Evict one conversation's replay rows from this instance — after acknowledgement only.
 
-    One write transaction with the journal off (ADR 0033): the aggregate keeps the record,
+    One write transaction with the journal off: the aggregate keeps the record,
     nothing is queued. Inside it, under the exclusive writer, the conversation is skipped when a
     turn revived it within ``idle_days`` (``skipped_active``) or when any of its envelopes is
     still in the outbox (``skipped_unacknowledged``) — the ship that would make the rows safe to
@@ -452,12 +452,12 @@ def purge_conversation_data(
 ) -> dict[str, int]:
     """Delete the selected data classes of one conversation, atomically.
 
-    ``prune_journal`` is the memory class's finer grain (ADR 0109): keep that many newest
+    ``prune_journal`` is the memory class's finer grain: keep that many newest
     checkpoints of the memory journal and drop the rows behind them, instead of taking the whole
     class. Ignored when ``memory`` is set — the journal is already gone in that transaction.
 
     ``local_only`` makes the purge an **eviction** — a purge on an instance whose aggregate keeps
-    the record and its own retention (ADR 0033): it delegates to :func:`evict_conversation`,
+    the record and its own retention: it delegates to :func:`evict_conversation`,
     so it waits for acknowledgement, touches only the replay class, and refuses ``memory`` (not
     evictable — see the module doc).
 
@@ -573,7 +573,7 @@ def _erase_in(
     given the listing's ``dependents_fingerprint``, an instant whose set differs from the one the
     owner was shown refuses instead. Depth is one: a dependent's own dependents are not followed.
     The source goes first — its gravestone makes a hook naming it back a no-op — then each
-    dependent gets the full erase of its own (and its own ``erase`` command, ADR 0033). The report
+    dependent gets the full erase of its own (and its own ``erase`` command). The report
     is the source's plus the dependents' per-table sums, ``conversation`` aside;
     ``dependent_conversations`` says how many went.
     """
@@ -624,7 +624,7 @@ def _erase_one_in(
 ) -> dict[str, int]:
     """The erase body of one conversation, inside the caller's core-scoped write transaction.
     ``replicating`` is whether the database has an aggregate (its outbox writer is installed) —
-    without one no ``erase`` command is queued (ADR 0027)."""
+    without one no ``erase`` command is queued."""
     counts = {
         "agui_events": 0,
         "messages": 0,
@@ -640,7 +640,7 @@ def _erase_one_in(
     }
     # What this erase *keeps*, gathered as it goes and carried by the command so the aggregate
     # ends where the instance did: the gravestone, the scrubbed usage rows, and whatever an
-    # extension reports keeping (ADR 0063). Without it the aggregate deletes the whole scope and
+    # extension reports keeping. Without it the aggregate deletes the whole scope and
     # the two copies quietly disagree — a bug report the instance kept is simply gone there.
     survivors: list[dict] = []
     # Re-read under the exclusive writer (replaces the old FOR UPDATE re-check): a repeated
@@ -650,7 +650,7 @@ def _erase_one_in(
         return counts
 
     # Before anything is deleted: stop honouring the capability of every run still live on this
-    # conversation (ADR 0127 §0.8 — "erasure and revocation must invalidate active capabilities so
+    # conversation ("erasure and revocation must invalidate active capabilities so
     # late writes cannot resurrect deleted data"). A run that loaded the conversation before the
     # delete landed is refused at its next operation and at its commit, and the gravestone below
     # closes the same window for the legacy in-process path.
@@ -663,9 +663,9 @@ def _erase_one_in(
     )
     counts.update(class_counts)
 
-    # Sharing dies with the conversation (ADR 0017) — but core no longer knows how. Grants, the
+    # Sharing dies with the conversation — but core no longer knows how. Grants, the
     # org link and pending invites are the sharing extension's rows now, swept through the same
-    # on_erase seam as every other extension's, in this transaction (ADR 0059).
+    # on_erase seam as every other extension's, in this transaction.
     #
     # Extension-owned conversation data (feedback, bug reports, ...) goes through the on_erase
     # seam: each hook runs inside THIS transaction, scoped to its own table namespace, so an
@@ -730,7 +730,7 @@ def _erase_one_in(
     # uses (title/provider_session_id were already nulled by the content-class step above).
     old_us = to_us(row["updated_at"])
     now = now_utc()
-    # The link to a parent goes too (ADR 0261): it names another conversation, and the parent's
+    # The link to a parent goes too: it names another conversation, and the parent's
     # index entry for this child would otherwise offer a gravestone as its dependent.
     if (parent := row.get("parent_conversation_id")) is not None:
         txn.delete(CONVERSATIONS_BY_PARENT, (tenant_id, parent, conversation_id))
@@ -742,10 +742,10 @@ def _erase_one_in(
     _put_conversation(txn, tenant_id, conversation_id, row)
     counts["conversation"] = 1
     survivors.append({"table": CONVERSATIONS.full, "key": [tenant_id, conversation_id], "value": row})
-    # The aggregate erases the scope itself (ADR 0033): nothing above was journaled (the caller
+    # The aggregate erases the scope itself: nothing above was journaled (the caller
     # opened this transaction with ``replicate=False``), the conversation's queued envelopes go,
     # and one ``erase`` command follows them — carrying what this erase deliberately kept, so the
-    # aggregate ends where the instance did rather than a row poorer (ADR 0063).
+    # aggregate ends where the instance did rather than a row poorer.
     enqueue_erase(txn, tenant_id, conversation_id, replicating=replicating, survivors=survivors)
     return counts
 
@@ -799,7 +799,7 @@ def erase_conversation(
 
     ``dependent_finders`` (extension id → its ``dependents`` hook) opts this erase into taking the
     conversations the extensions derived from this one along, in the same transaction — the caller
-    passes it only when the person chose that (ADR 0184). Omitted, dependents are left alone. A
+    passes it only when the person chose that. Omitted, dependents are left alone. A
     dependent of another owner (``dependents_owned``, by default the source's ``user_id``), too
     many of them, or a set whose :func:`dependents_fingerprint` is not the given
     ``dependents_fingerprint`` raises :class:`ErasureRefused` and nothing is erased. The runtime
@@ -908,7 +908,7 @@ def purge(
     acknowledged conversations go (``skipped_unacknowledged`` counts the rest), and a policy that
     touches agent memory at all — ``memory_idle_days`` or ``journal_idle_days`` — is refused. The
     whole class is not evictable (see the module doc), and pruning the journal under an aggregate
-    would delete rows the local-first read simply fetches back from it (ADR 0027): a write that
+    would delete rows the local-first read simply fetches back from it: a write that
     buys nothing.
     """
     if local_only and policy.memory_idle_days is not None:
@@ -982,7 +982,7 @@ def delete_tenant(
     tables and data belonging to extensions without a supplied eraser are not swept. Returns
     ``{table: deleted_count}``.
 
-    Replication-wise this is one ``erase`` of the tenant (ADR 0033): the body is not
+    Replication-wise this is one ``erase`` of the tenant: the body is not
     journaled and the tenant's queued envelopes are dropped. An installed outbox may enqueue an
     erase envelope; this does not establish deletion from a remote store.
     """

@@ -5,10 +5,10 @@ collected in a per-turn :class:`ArtifactSink` (held in a ``ContextVar`` the adap
 run), then — right before ``RUN_FINISHED`` — persisted to the tenant's blob store and streamed as a
 ``ragbits.artifact`` CUSTOM event by :func:`drain_artifacts`. AG-UI multimodal content is input-only,
 so a produced file has no native protocol shape and earns the ``ragbits.artifact`` name
-(ADR 0001, ADR 0011; generalizing the ``ragbits.image`` precedent).
+(generalizing the ``ragbits.image`` precedent).
 
 **Inbound** (user → agent): an uploaded file rides *native* AG-UI multimodal content on the trailing
-user message (ADR 0011: anything the protocol carries natively rides the protocol; ADR 0005:
+user message (anything the protocol carries natively rides the protocol;
 only the trailing message is new input). :func:`attachment_parts` pulls those parts off the run
 input; :func:`dehydrate_attachments` stores their bytes as tenant-scoped blobs and returns lean
 ``{name, mimeType, url}`` references for the log — the bytes stay out of the event log (*Blob* in
@@ -208,7 +208,7 @@ def attachment_parts(run_input: RunAgentInput) -> list[Any]:
     """The trailing user message's non-text multimodal parts (uploaded files), in order.
 
     Empty unless the run carries new input whose trailing message is a user message with list
-    content (ADR 0005) — i.e. exactly the parts an upload adds.
+    content — i.e. exactly the parts an upload adds.
     """
     messages = run_input.messages or []
     message = messages[-1] if messages else None
@@ -223,7 +223,7 @@ def attachment_parts(run_input: RunAgentInput) -> list[Any]:
 def replayed_attachment_parts(run_input: RunAgentInput) -> list[Any]:
     """The multimodal parts on the **newest user message** of a replay, in order — a resume's input.
 
-    A resume run carries no new trailing user message (ADR 0005): the client replays the whole
+    A resume run carries no new trailing user message: the client replays the whole
     conversation and the trailing entry is the assistant's interrupt summary, so
     :func:`attachment_parts` finds nothing. The file the approved rerun answers about sits on the
     newest user message instead — and that message came out of client-replayed history the request
@@ -246,7 +246,7 @@ def _estimated_bytes(value: str) -> int:
     Exact, not an upper bound, and the padding is why: ``4 * ceil(n / 3)`` characters encode *n*
     bytes, so the length alone rounds up to the next multiple of three. A file of exactly
     ``max_bytes`` — the one size the composer's check and this gate are meant to agree on, because
-    ``ui.upload_limits`` publishes it (ADR 0102) — would then measure up to two bytes over: admitted
+    ``ui.upload_limits`` publishes it — would then measure up to two bytes over: admitted
     by the browser, refused here.
     """
     if value.startswith("data:") and ";base64," in value:
@@ -335,7 +335,7 @@ def dehydrate_attachments(
     the event log; ``url`` sources are recorded as-is — *except* blob-shaped and inline-shaped
     (``data:``/overlong — see :func:`_is_inline_url_source`) ones. A legitimate
     client never sends a ``url`` source pointing at ``/blobs/...`` or ``blob://...`` (uploads ride
-    ``data`` sources, and replays never re-send attachments — ADR 0005); only a caller trying
+    ``data`` sources, and replays never re-send attachments); only a caller trying
     to smuggle a ref it doesn't own into its own transcript does, so those are dropped. The second
     return value feeds the turn's ``conversation_blobs`` links — download authorization comes from
     blobs the server stored for this conversation, never from strings in the log. Undecodable or

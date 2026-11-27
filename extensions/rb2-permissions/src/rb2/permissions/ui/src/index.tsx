@@ -1,8 +1,8 @@
 /**
  * The permissions extension's frontend plugin. The administration of scopes, role mappings and
- * user assignments lives in the launcher console (ADR 0107), reached through the launcher's
+ * user assignments lives in the launcher console, reached through the launcher's
  * signed relay rather than from inside the chat surface — so the one thing the plugin draws is
- * the way there: an *Admin console* workspace entry (ADR 0142), a link out, offered when the
+ * the way there: an *Admin console* workspace entry, a link out, offered when the
  * application published where the console is (`ui.console_url`) and this caller holds the admin
  * scope. The console signs its operators in on its own terms; the scope only decides who is shown
  * the door.
@@ -17,7 +17,7 @@ import { useMemo } from 'react'
 import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 
 /** `features.permissions` — on, which scope administration is, and whether the *Admin console*
- *  entry is offered (on unless the application turned it off, ADR 0248). */
+ *  entry is offered (on unless the application turned it off). */
 export function parsePermissionsConfig(
     featureConfig: unknown
 ): { enabled: boolean; adminScope: string; workspaceEntry: boolean } | null {

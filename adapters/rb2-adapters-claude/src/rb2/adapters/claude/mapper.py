@@ -2,7 +2,7 @@
 
 The Claude Agent SDK has no AG-UI support, so this mapper is the Claude half of "one protocol for
 every SDK". It consumes the objects ``query()`` yields and emits the AG-UI vocabulary the web
-channel's fold consumes (``channels/web/packages/agui/src/reducer.ts`` is the spec, ADR 0003):
+channel's fold consumes (``channels/web/packages/agui/src/reducer.ts`` is the spec):
 
 - token-level streaming comes from ``StreamEvent`` (requires ``include_partial_messages=True``):
   raw Anthropic stream events — ``content_block_start/delta/stop`` — become

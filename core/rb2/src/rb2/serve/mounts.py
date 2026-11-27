@@ -2,8 +2,8 @@
 
 An application is usually more than its agents — a built documentation site, an MCP server per
 tool family, a voice bot's endpoint — and those are whole ASGI applications, not ``APIRouter``
-routes. ``RagbitsApp.use_router`` covers the routes (ADR 0019); this module covers the mounts (ADR
-0111): the application declares *what* is served *where*, and the framework owns the three things
+routes. ``RagbitsApp.use_router`` covers the routes; this module covers the mounts:
+the application declares *what* is served *where*, and the framework owns the three things
 that used to be reimplemented, wrongly, per application:
 
 - **order** — a mount sits after every HTTP route (ragbits's, the application's, the channels')

@@ -1,9 +1,9 @@
-"""The web channel's surface type — what an extension contributes to the chat SPA (ADR 0020).
+"""The web channel's surface type — what an extension contributes to the chat SPA.
 
 A channel owns the type of the value an extension puts under its key in ``Extension.surfaces``;
 for the web channel that is :class:`WebSurface`: the **source** of a frontend plugin, shipped
-inside the Python distribution and compiled into the host app at deploy time (``ragbits-ui build``,
-ADR 0021). Nothing crosses the wire at runtime: at boot the built dist's manifest is checked
+inside the Python distribution and compiled into the host app at deploy time (``ragbits-ui build``).
+Nothing crosses the wire at runtime: at boot the built dist's manifest is checked
 against the resolved extensions (:func:`verify_ui_manifest`), and ``/api/config``'s
 ``ui.plugins`` is derived from the extensions that declare a web surface — never hand-authored.
 """

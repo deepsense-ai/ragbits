@@ -9,9 +9,9 @@ The one thing worth keeping is v1's own cost figure. ``usage_by_model_from_calls
 attribute a turn-level cost when a single model served the turn; v1 knows the cost *per request*,
 so :func:`usage_by_model` folds the exact per-model split back in afterwards. The same figure goes
 on the ``llm_calls`` row as ``reported_cost_usd``: what v1 charged for the call, which prices it
-when the registry has no row for its model (ADR 0124).
+when the registry has no row for its model.
 
-**Known gap, upstream (#275).** A turn that raises a tool confirmation under-reports by one
+**Known gap, upstream.** A turn that raises a tool confirmation under-reports by one
 model call: v1's ``_stream_internal`` breaks out of its loop on the text-only summary turn *before*
 ``context.usage += streaming_result.usage``, so that call's tokens never reach ``AgentResultStreaming``
 and there is nothing here to recover. The rows below are what v1 hands us, not an estimate — filling

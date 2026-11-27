@@ -1,4 +1,4 @@
-"""Principals, accounts, the identity seam and scopes (ADR 0255; ADR 0039, ADR 0103)."""
+"""Principals, accounts, the identity seam and scopes."""
 
 from __future__ import annotations
 

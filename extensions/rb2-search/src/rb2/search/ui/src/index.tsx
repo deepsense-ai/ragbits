@@ -82,7 +82,7 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
     }, [open, history, listConversations, store, ctx.onAuthError])
 
     if (!config) return null
-    // The trigger lives at the rail's head while the rail is up (ADR 0230), else in the header's
+    // The trigger lives at the rail's head while the rail is up, else in the header's
     // centre (the full variant, ≥640px). Where neither is — the embedded header, a phone — the
     // entry falls back to the workspace list, so search is reachable at every width without two
     // ways in at once.

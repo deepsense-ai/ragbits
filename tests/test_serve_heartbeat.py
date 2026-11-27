@@ -3,7 +3,7 @@
 An agent turn is one ``text/event-stream`` response that can go minutes without a byte while a
 model call or a tool is in flight; every idle hop on the path (a load balancer, an ingress, a CDN)
 eventually closes a silent response, and the launcher reads that close as a disconnect — which
-cancels the run (ADR 0013). The heartbeat is the web channel's answer: an SSE *comment* every
+cancels the run. The heartbeat is the web channel's answer: an SSE *comment* every
 ``RAGBITS_SSE_HEARTBEAT_S`` of silence. A comment, deliberately: it is not an AG-UI event, so the
 event log stays a pure fold of real events and the frontend's parser drops it unread.
 
@@ -118,7 +118,7 @@ async def test_a_disconnect_mid_silence_still_cancels_the_turn_and_leaks_nothing
     """The task's own constraint: the heartbeat must never keep a cancelled stream alive. A client
     disconnect cancels the consuming task at whatever await the generator is suspended in — with a
     heartbeat that await is the wait-for-next-frame — and the teardown must still reach
-    ``handle.cancel()`` (ADR 0013) and leave no orphaned pull behind."""
+    ``handle.cancel()`` and leave no orphaned pull behind."""
     monkeypatch.setenv("RAGBITS_SSE_HEARTBEAT_S", "0.05")
     handle = _ScriptedHandle([(3600.0, RunStartedEvent(thread_id="conv-hb", run_id="run-1"))])
     seen: list[str] = []

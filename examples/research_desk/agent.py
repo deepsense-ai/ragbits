@@ -1,4 +1,4 @@
-"""Research desk — one orchestrator delegating to sub-agents written in two SDKs (ADR 0244).
+"""Research desk — one orchestrator delegating to sub-agents written in two SDKs.
 
 - ``researcher`` is a Pydantic AI ``Agent`` with a web search tool. It takes a typed ``Brief`` and
   answers with typed ``Findings``.

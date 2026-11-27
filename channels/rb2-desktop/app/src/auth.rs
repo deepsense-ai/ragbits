@@ -1,10 +1,10 @@
-//! Signing in: the app as a public OAuth client of the project's authorization server (ADR 0267),
+//! Signing in: the app as a public OAuth client of the project's authorization server,
 //! when the server serves one (`auth(authorization_server=True)`).
 //!
 //! The app registers itself with a loopback redirect (RFC 8252 §7.3), sends the person to the
 //! consent page in the default browser — and catches the code on `127.0.0.1`. The token it asks for names the
 //! project's `/api` as its resource (RFC 8707): the desktop channel's routes, the person's pet and
-//! voice, and nothing outside `/api` (ADR 0273).
+//! voice, and nothing outside `/api`.
 //!
 //! What the sign-in leaves is a [`Credentials`] file next to `config.toml`, readable only by the
 //! person: the client registration, the access token and the refresh token. A refresh token is

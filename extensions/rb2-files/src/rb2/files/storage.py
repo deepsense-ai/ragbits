@@ -1,6 +1,6 @@
 """The built-in :class:`rb2.core.files.FileStorage`: bytes in this extension's own ``files/bytes``
-table, so the feature works out of the box on the one embedded database every server already has
-(ADR 0014). An application with a bucket hands ``files(storage=...)`` its own implementation and
+table, so the feature works out of the box on the one embedded database every server already has.
+An application with a bucket hands ``files(storage=...)`` its own implementation and
 this one is never constructed.
 
 Keyed ``(tenant_id, owner_id, key)`` — exactly the :class:`~rb2.core.files.FileRef`'s address —

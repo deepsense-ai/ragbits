@@ -24,7 +24,7 @@ def _content_disposition(filename: str) -> str:
 
 def files_router() -> APIRouter:
     """One router per extension object; the service is the extension's state, built by its
-    lifespan (ADR 0256)."""
+    lifespan."""
     router = APIRouter(tags=["files"])
 
     def _service(request: Request) -> FilesService:

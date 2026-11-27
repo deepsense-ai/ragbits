@@ -1,4 +1,4 @@
-"""Declaring, describing and binding tools (ADR 0255; ADR 0241, ADR 0242, ADR 0243)."""
+"""Declaring, describing and binding tools."""
 
 from __future__ import annotations
 

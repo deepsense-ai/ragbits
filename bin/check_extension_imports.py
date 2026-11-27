@@ -7,7 +7,7 @@ module expressions, so "``rb2.shares`` may import ``Permission`` from ``rb2.core
 not ``ConversationShareStore``" is out of reach.
 
 That distinction is load-bearing exactly once, and it is easy to get wrong silently. When sharing
-moved out of core (ADR 0059), one import — ``ConversationShareStore`` — had to be repointed from
+moved out of core, one import — ``ConversationShareStore`` — had to be repointed from
 ``rb2.core.store`` to the extension's own ``store``. Nothing else would have caught it: the
 module edge stays legal, because permission *vocabulary* genuinely stays in core
 (``rb2.core.runtime`` types its own return values with ``Permission``, so it cannot live in a

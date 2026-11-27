@@ -22,7 +22,7 @@ to the server's embedded database), so this example only exists in its `ragbits`
   All three tool classes are shared verbatim with the Pydantic and Claude travel examples, and all
   three connections declare `restricted=True`. The caller needs the corresponding scope
   (`connections:google-calendar`, `connections:google-gmail`, or `connections:google-drive`)
-  to connect (ADR 0143). They share one OAuth2 client
+  to connect. They share one OAuth2 client
   and one callback route (`/api/connections/callback`), so adding one needs no second redirect URI.
 
   The Claude wiring is the part built **from scratch** for this SDK: its only Python-tool mechanism
@@ -96,8 +96,7 @@ button. Redirect URIs are built from `BASE_URL`, so they follow wherever the app
 `{BASE_URL}/api/connections/callback` for every tool connection. Under the launcher that prefix is
 the agent's own (`http://localhost:8000/<name>/…`), and a `.env` change needs the **launcher**
 restarted, not just the agent. See
-Browser authentication
-and ADR 0049.
+Browser authentication.
 
 ## `server.py`
 
@@ -113,10 +112,10 @@ Claude's adapter is a *class* adapter (`ClaudeAgentAdapter`), served via
 the Pydantic and OpenAI examples use. Its session-resume orchestration (mirrored to an
 embedded-database `SessionStore`) lives inside the adapter itself, so a `@app.agent(framework="claude_agent")` function
 would have nowhere to plug into that state; `build_adapter` for that framework is a deliberate
-`NotImplementedError` (see ADR 0007).
+`NotImplementedError`.
 
-Nothing is handed to the adapter: the connections extension is the turn's capability provider
-(ADR 0038), so each turn the runtime resolves the current user's Google Calendar grant into
+Nothing is handed to the adapter: the connections extension is the turn's capability provider,
+so each turn the runtime resolves the current user's Google Calendar grant into
 `TurnContext.capabilities`, and `ClaudeAgentAdapter._stream` wraps those tool specs as an in-process
 MCP server attached via `ClaudeAgentOptions(mcp_servers=...)` — only for a user who has connected;
 everyone else gets a plain Claude turn with no calendar tools at all.

@@ -1,4 +1,4 @@
-"""The extension seam: how an installed feature plugs into the core server (ADR 0020, ADR 0257).
+"""The extension seam: how an installed feature plugs into the core server.
 
 A feature ships as its own distribution and declares one entry point in the ``rb2.extensions``
 group::
@@ -8,27 +8,27 @@ group::
 
 The value is a **zero-argument factory** returning an :class:`Extension` (or an
 :class:`ExtensionSource` that produces one). An extension is an id and its parts, grouped by who
-consumes them — the three spaces of ADR 0020 as types:
+consumes them — the three spaces as types:
 
 - :class:`Turn` (agent space) — ``hooks`` and ``capability``, run in the agent's roster order;
 - :class:`Data` (the record) — ``schema``, its :class:`Erasure` and ``reserved_sdks``;
 - :class:`Server` (core space) — ``routers``, ``lifespan`` (handed a :class:`ServerContext`; what it
-  yields is the extension's state, ADR 0256), ``config``, ``configure``, ``conversation_reads``;
+  yields is the extension's state), ``config``, ``configure``, ``conversation_reads``;
 - :class:`Console` (core space, launcher-facing) — console ``permissions`` and ``tools``;
 - :class:`Policy` (core space, one contributor per slot) — ``identity``, ``access``, ``scope_source``,
   ``agent_assignment``;
 - ``surfaces`` and ``channel`` (channel space);
-- ``theme`` — a look for the chat and the admin console (:mod:`rb2.core.theme`, ADR 0272).
+- ``theme`` — a look for the chat and the admin console (:mod:`rb2.core.theme`).
 
-A channel is declared under ``rb2.channels`` instead (ADR 0259): available once installed, served
-once an application adds it. A theme likewise, under ``rb2.themes`` (ADR 0272).
+A channel is declared under ``rb2.channels`` instead: available once installed, served
+once an application adds it. A theme likewise, under ``rb2.themes``.
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
 under ``"<id>/<table>"`` in the server's one embedded database; it writes only its own
 namespace and may read every module's tables (``core/*`` included — never the reverse: core
 never reads extension tables except through the :class:`Erasure` seam).
 
-**The extension id is a durable identifier; renames are unsupported** (ADR 0020). It is the
+**The extension id is a durable identifier; renames are unsupported**. It is the
 feature's only name everywhere — the entry-point name, the ``features[id]`` config key, the
 ``ui.plugins`` entry, the disable/override key — and it is *persisted*: every row the extension
 ever wrote lives under ``"<id>/..."``, replication envelopes carry that name, and the frontend
@@ -38,11 +38,11 @@ the distribution owning each module id and refuses a changed owner at boot.
 
 Ordering: core-space and channel-space parts are applied in extension-id order (stable,
 alphabetical); that order is not observable, and one server serves every agent. Agent-space parts
-run in the **agent's declared order** — each agent may pin an :class:`ExtensionRoster` (ADR 0038);
+run in the **agent's declared order** — each agent may pin an :class:`ExtensionRoster`;
 an agent that declares nothing gets every installed extension, alphabetically. An extension must
 not depend on running before another: the turn's phase boundaries are the guarantees. Resource
 lifespans are the explicit exception: ``lifespan_after`` orders resource acquisition and reverse
-cleanup only (ADR 0137), without changing turn-hook order.
+cleanup only, without changing turn-hook order.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ logger = logging.getLogger("serve")
 #: Entry-point group a feature distribution declares its extension factory under.
 EXTENSION_GROUP = "rb2.extensions"
 
-#: Entry-point group a channel distribution declares its channel factory under (ADR 0259). A
+#: Entry-point group a channel distribution declares its channel factory under. A
 #: channel is discovered here, never under :data:`EXTENSION_GROUP`: installing it makes it
 #: *available* — ``app.add_channel("<id>")`` — and nothing is served until an application adds it.
 CHANNEL_GROUP = "rb2.channels"
@@ -87,16 +87,16 @@ CHANNEL_GROUP = "rb2.channels"
 EXTENSION_ID_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 
-# --- the parts, grouped by who consumes them (ADR 0020, ADR 0257) ------------------------------
+# --- the parts, grouped by who consumes them ------------------------------
 
 
 class ConversationReads:
-    """Core-space hooks on the conversation read paths (ADR 0257). A read has no turn and no agent,
+    """Core-space hooks on the conversation read paths. A read has no turn and no agent,
     so these run for every installed extension in id order — never the agent roster.
 
     - ``augment_conversation_list`` — awaited on ``GET /api/conversations`` with the
       :class:`rb2.db.Database`; returns the (possibly modified) payload. It may add
-      ``payload["sections"]`` (ADR 0183): a list of ``{"id", "title", "conversations", "actions"?,
+      ``payload["sections"]``: a list of ``{"id", "title", "conversations", "actions"?,
       "delete_hint"?, "placement"?, "collapsible"?, "collapsed"?, "searchable"?}`` — a named group
       the sidebar renders after the owned list (``placement: "after_owned"``, the default) or after
       the shared block (``"after_shared"``). Its ``conversations`` rows have core's row shape and
@@ -120,17 +120,17 @@ class ConversationReads:
 @dataclass(frozen=True)
 class Turn:
     """Agent space: what an extension does around a turn and hands its model. Run in the agent's
-    roster order (ADR 0038); a feature flag switched off takes both out of every turn."""
+    roster order; a feature flag switched off takes both out of every turn."""
 
     #: The turn lifecycle (:class:`~rb2.core.hooks.TurnHooks`).
     hooks: TurnHooks | None = None
-    #: What the model gets each turn — tool specs and context blocks (ADR 0038).
+    #: What the model gets each turn — tool specs and context blocks.
     capability: CapabilityProvider | None = None
 
 
 @dataclass(frozen=True)
 class Erasure:
-    """How an extension's rows follow an erase (ADR 0041, ADR 0257). Each callable runs inside the
+    """How an extension's rows follow an erase. Each callable runs inside the
     erase transaction with a :class:`rb2.db.WriteView` scoped to the extension.
 
     An extension that declares a ``schema`` declares an erasure, or says with
@@ -138,14 +138,14 @@ class Erasure:
     """
 
     #: ``conversation(view, tenant_id, conversation_id)`` — delete or scrub every row about that
-    #: conversation. Returns ``{table: rows}`` for the erase report, or an
-    #: :class:`~rb2.history.retention.Erased` when it also *kept* rows (ADR 0063).
+    #: conversation. Returns ``{table: rows}`` for the erase report, or an:
+    #:class:`~rb2.history.retention.Erased` when it also *kept* rows.
     conversation: Callable[[WriteView, str, str], dict[str, int] | Erased | None] | None = None
     #: ``tenant(view, tenant_id)`` — delete every row about that tenant; returns ``{table: rows}``.
     tenant: Callable[[WriteView, str], dict[str, int]] | None = None
     #: ``dependents(view, tenant_id, conversation_id)`` with a **read-only** view: the
     #: conversations this extension derived from that one, so a person erasing the source can be
-    #: asked whether to erase them too (ADR 0184). Only conversations of this tenant the same user
+    #: asked whether to erase them too. Only conversations of this tenant the same user
     #: owns.
     dependents: Callable[[ReadView, str, str], list[DependentConversation]] | None = None
     #: Why this extension's rows deliberately survive a tenant erase, when ``tenant`` is ``None``.
@@ -168,13 +168,13 @@ class Data:
     schema: Schema | None = None
     erasure: Erasure | None = None
     #: The ``sdk`` values this extension writes on conversations no agent may continue — a
-    #: read-only copy such as a report excerpt (ADR 0185). Spell them under ``ragbits.``.
+    #: read-only copy such as a report excerpt. Spell them under ``ragbits.``.
     reserved_sdks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class ServerContext:
-    """What an extension's lifespan is handed (ADR 0256): the server's resources, framework-free.
+    """What an extension's lifespan is handed: the server's resources, framework-free.
     Whatever the lifespan yields becomes the extension's **state** — what its routes reach with
     ``rb2.ext.http.ExtensionState`` and other lifespans with :meth:`state_of`."""
 
@@ -212,9 +212,9 @@ class Server:
     Applied in extension-id order."""
 
     routers: tuple[APIRouter, ...] = ()
-    #: Entered inside the server's lifespan, after the database opens (ADR 0137, ADR 0256).
+    #: Entered inside the server's lifespan, after the database opens.
     lifespan: Lifespan | None = None
-    #: Lifespans that must start before this one (ADR 0137) — resource ownership only.
+    #: Lifespans that must start before this one — resource ownership only.
     lifespan_after: tuple[str, ...] = ()
     #: Feature-config payload served under ``features[id]`` (``None`` → ``{}``); evaluated once at
     #: build and public — only static capability data belongs here.
@@ -232,7 +232,7 @@ class Server:
 
 @dataclass(frozen=True)
 class Console:
-    """Core space, launcher-facing: administrative actions and operator tools (ADR 0241)."""
+    """Core space, launcher-facing: administrative actions and operator tools."""
 
     #: Console actions, each ``admin:<id>:<action>``, published to the launcher's catalogue.
     permissions: tuple[ConsolePermission, ...] = ()
@@ -246,13 +246,13 @@ class Console:
 @dataclass(frozen=True)
 class Policy:
     """Core space, at most one per slot across the installed set: who is calling, who may reach a
-    conversation they do not own, and which scopes a caller holds (ADR 0039, ADR 0059, ADR 0103).
+    conversation they do not own, and which scopes a caller holds.
     Two contributors to one slot is a boot error; a policy part cannot be feature-flagged."""
 
     identity: Callable[[], IdentityContribution] | None = None
     access: Callable[[], AccessPolicy] | None = None
     scope_source: Callable[[], ScopeSource] | None = None
-    #: Which agent a new conversation is pinned to (ADR 0268). The one policy slot that follows its
+    #: Which agent a new conversation is pinned to. The one policy slot that follows its
     #: extension's feature flag: switched off, the request's own choice stands.
     agent_assignment: Callable[[], AgentAssignment] | None = None
 
@@ -268,7 +268,7 @@ class ExtensionSource(Protocol):
 
 class Extension:
     """Everything one installed feature contributes to the server: an id and its parts, grouped by
-    who consumes them (ADR 0020, ADR 0257). See the module docstring.
+    who consumes them. See the module docstring.
 
     ``Extension(id, turn=Turn(...), data=Data(...), server=Server(...), console=Console(...),
     policy=Policy(...), surfaces={...}, channel=..., theme=...)``. The grouped contributions also have
@@ -407,7 +407,7 @@ def as_extension(obj: Extension | ExtensionSource) -> Extension:
 
 
 def inert(extension_id: str) -> Extension:
-    """An installed feature that needs configuration and has none yet (ADR 0104): its entry point
+    """An installed feature that needs configuration and has none yet: its entry point
     answers this until the application hands over the configured extension. No routes, no hooks,
     no lifespan — only ``features[id]`` as ``{"enabled": false}``, so a reader can tell "installed,
     not configured" from "not installed"."""
@@ -452,7 +452,7 @@ def installed_extension_ids() -> set[str]:
 
 
 def installed_channel_ids() -> set[str]:
-    """The ids of every installed channel (ADR 0259) — what a surface key is checked against."""
+    """The ids of every installed channel — what a surface key is checked against."""
     return {ep.name for ep in importlib.metadata.entry_points(group=CHANNEL_GROUP)}
 
 
@@ -490,12 +490,12 @@ def discover_extensions() -> dict[str, Extension]:
         if extension.channel is not None:
             raise ValueError(
                 f"extension entry point {ep.name!r} contributes a channel: a channel is declared under the "
-                f"{CHANNEL_GROUP!r} entry-point group and is off until an application adds it (ADR 0259)"
+                f"{CHANNEL_GROUP!r} entry-point group and is off until an application adds it"
             )
         if extension.theme is not None:
             raise ValueError(
                 f"extension entry point {ep.name!r} contributes a theme: a theme is declared under the "
-                "'rb2.themes' entry-point group and is worn only once an application adds it (ADR 0272)"
+                "'rb2.themes' entry-point group and is worn only once an application adds it"
             )
         if ep.name != extension.id:
             raise ValueError(
@@ -526,7 +526,7 @@ def surface_extension_ids(extensions: Mapping[str, Extension], channel_id: str) 
 
 
 def warn_unknown_surfaces(extensions: Mapping[str, Extension], installed: Iterable[str]) -> None:
-    """Log every surface key that names no installed extension (ADR 0020: a warning, never an
+    """Log every surface key that names no installed extension (a warning, never an
     error — a surface for a channel this deployment merely does not *enable* is the normal
     multi-channel state, so the check is against what is installed, not what is enabled)."""
     known = set(installed) | set(extensions)
@@ -541,7 +541,7 @@ def warn_unknown_surfaces(extensions: Mapping[str, Extension], installed: Iterab
                 )
 
 
-# --- the agent-space roster (ADR 0038) ---------------------------------------------------------
+# --- the agent-space roster ---------------------------------------------------------
 
 #: Where an agent's roster puts every installed extension it did not pin: ``"after"`` the pinned
 #: block (the default), ``"before"`` it, or ``"skip"`` — not in this agent's agent space at all.
@@ -550,7 +550,7 @@ RestPlacement = Literal["before", "after", "skip"]
 
 @dataclass(frozen=True)
 class ExtensionRoster:
-    """Which extensions are in one agent's **agent space**, and in what order (ADR 0038).
+    """Which extensions are in one agent's **agent space**, and in what order.
 
     ``extensions`` is a partial pin: those ids run first, in that order, for every agent-space
     part — each ``TurnHooks`` phase (reverse on exit, so ``turn_scope`` nesting is expressible) and

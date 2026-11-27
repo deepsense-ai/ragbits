@@ -31,7 +31,7 @@ async def api_search(
 ) -> dict:
     """The first content match in each of the caller's most recent conversations — what they
     own and what is shared with them, as ``GET /api/conversations`` lists them: the flat list plus
-    the rows of each sidebar section marked ``searchable`` (ADR 0183)."""
+    the rows of each sidebar section marked ``searchable``."""
     limits = _limits(request)
     listing = await runtime(request).list_conversations(principal)
     search = ConversationSearch(

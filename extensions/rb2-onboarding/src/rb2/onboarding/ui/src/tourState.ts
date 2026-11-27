@@ -1,5 +1,5 @@
 /**
- * The reads behind the onboarding extension's widget (ADR 0149): the latest release note, and
+ * The reads behind the onboarding extension's widget: the latest release note, and
  * whether this person has finished — or dismissed — the tour. Plus the one pure step builder the
  * tour starts from.
  *

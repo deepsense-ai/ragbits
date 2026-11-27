@@ -1,4 +1,4 @@
-"""The summary that replaces earlier turns, prepared before it is needed (ADR 0157).
+"""The summary that replaces earlier turns, prepared before it is needed.
 
 A summary is pydantic-ai-harness's: a request whose ``SystemPromptPart`` starts with
 :data:`SUMMARY_PREFIX`, which the harness's incremental summarizer finds and updates in place.

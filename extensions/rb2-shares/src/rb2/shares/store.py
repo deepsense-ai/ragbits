@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
 # Share-specific, but still core's: `tests/test_history_config.py` pins it to
-# `rb2.core.config`, so moving the knob here is a separate change (ADR 0059 follow-up).
+# `rb2.core.config`, so moving the knob here is a separate change.
 from rb2.ext.config import pending_share_ttl_days
 from rb2.ext.record import (
     BLOB_REFS,
@@ -41,7 +41,7 @@ from rb2.ext.record import (
 
 from .options import SharingOptions
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
+#: The extension id — durable, spelled once: the entry point, ``Extension.id``
 #: and the storage module handle all read it.
 EXTENSION_ID = "shares"
 SHARES_MODULE = ModuleHandle(EXTENSION_ID)
@@ -104,7 +104,7 @@ SCHEMA = Schema(
 
 
 def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> dict[str, int]:
-    """The extension's ``on_erase`` hook: sharing dies with the conversation (ADR 0017).
+    """The extension's ``on_erase`` hook: sharing dies with the conversation.
 
     Core used to sweep these rows inline, and the reasoning it carried is unchanged: a share is
     **access control, not content**, so a TTL purge must not touch it and only an outright erasure

@@ -3,7 +3,7 @@
 redb has ONE exclusive writer per file, so a write transaction held across the agent's stream
 stalls *every other conversation's* persistence process-wide — a slowdown that scales with
 concurrent users, or (when the writer is taken on the event-loop thread) a hard freeze. The rule
-is stated in ADR 0014 and CLAUDE.md; nothing enforced it, so these tests do.
+is stated in CLAUDE.md; nothing enforced it, so these tests do.
 
 Three guards, cheapest first:
 

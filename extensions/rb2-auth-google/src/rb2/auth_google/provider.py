@@ -1,7 +1,7 @@
 """Google as an OAuth2/OIDC issuer: its endpoints, its claims and its tenant rule.
 
 Constants rather than discovery, because Google's are known — asking an operator to copy them out of
-someone's documentation is asking them to get one wrong (ADR 0050's argument).
+someone's documentation is asking them to get one wrong.
 """
 
 from typing import Any
@@ -13,7 +13,7 @@ from rb2.auth.credentials import normalize_email
 def derive_tenant_key(user: User) -> str:
     """Google's rule: the Workspace hosted domain (shared by every member of that org) when present
     *and* verified, else the user's own id — so a personal account is a tenant of one by
-    construction, and an unverified address is never a basis for a shared tenant (ADR 0045, 0051).
+    construction, and an unverified address is never a basis for a shared tenant (0051).
     """
     hd = user.metadata.get("hd")
     if hd and claim_is_true(user.metadata.get("verified_email")):
@@ -22,7 +22,7 @@ def derive_tenant_key(user: User) -> str:
 
 
 def google_id_token_factory(claims: dict[str, Any]) -> User:
-    """A user from Google's *verified* ID-token claims (ADR 0072).
+    """A user from Google's *verified* ID-token claims.
 
     The spellings are the OIDC ones — ``sub``, ``email_verified`` — not the ones the userinfo
     endpoint answered with, because that endpoint is not read. ``hd`` is Google's Workspace-domain
@@ -34,7 +34,7 @@ def google_id_token_factory(claims: dict[str, Any]) -> User:
         raise ValueError(f"the Google id token is missing the required claim 'sub': {sorted(claims)}")
     if not email:
         raise ValueError(f"the Google id token is missing the required claim 'email' for subject {subject}")
-    # The account is the address, not ``google_<sub>`` (retired record 0069; current contract: ADR 0237): one
+    # The account is the address, not ``google_<sub>``: one
     # person is one row whichever provider they arrive through. The opaque id rides along as ``subject``.
     return User(
         user_id=normalize_email(str(email)),

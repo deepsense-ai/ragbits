@@ -1,4 +1,4 @@
-"""Speech in and out for the ragbits serving layer (ADR 0264).
+"""Speech in and out for the ragbits serving layer.
 
 Two routes and an announcement: ``POST /api/voice/transcriptions`` turns a recording into text,
 ``POST /api/voice/speech`` turns text into audio, and ``features.voice`` tells a client which of the
@@ -6,7 +6,7 @@ two this server offers. Neither route starts a turn — a channel that takes a s
 transcribes it here and sends the text as any other message, and speaks the reply it already has.
 Nothing is stored: a recording and the audio made from a reply live for one request.
 
-The vendor call is a **voice provider**'s (ADR 0260's *provider* kind): an object with
+The vendor call is a **voice provider**'s (the *provider* kind): an object with
 ``transcribe`` (a :class:`Transcriber`), ``synthesize`` (a :class:`Synthesizer`), or both. An
 application hands them to :func:`voice`; with none handed over, the installed providers configure
 themselves from the environment under the ``rb2.voice.providers`` entry-point group, and with
@@ -29,7 +29,7 @@ logger = logging.getLogger("serve")
 EXTENSION_ID = "voice"
 
 #: Where an installed provider declares its from-the-environment factory: a zero-argument callable
-#: answering the provider, or ``None`` when its credentials are not set here (ADR 0260, ADR 0264).
+#: answering the provider, or ``None`` when its credentials are not set here.
 PROVIDERS_ENTRY_POINT = "rb2.voice.providers"
 
 DEFAULT_MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -69,7 +69,7 @@ class Synthesizer(Protocol):
 
 @dataclass(frozen=True)
 class VoiceState:
-    """What the lifespan yields and the routes read (ADR 0256)."""
+    """What the lifespan yields and the routes read."""
 
     transcriber: Transcriber | None
     synthesizer: Synthesizer | None

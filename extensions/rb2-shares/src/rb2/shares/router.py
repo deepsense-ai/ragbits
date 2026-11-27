@@ -1,7 +1,7 @@
-"""Conversation-sharing routes and the ``/api/share-links/{token}`` lookup (ADR 0017), layered on
+"""Conversation-sharing routes and the ``/api/share-links/{token}`` lookup, layered on
 the per-user owner boundary.
 
-Externally supplied ids follow ADR 0054: they travel in the query on GET/DELETE and in the JSON body
+Externally supplied ids travel in the query on GET/DELETE and in the JSON body
 on POST/PATCH, never in a path segment.
 
 Sharing is within-tenant and comes in two shapes, both carrying a permission the owner picks —
@@ -21,7 +21,7 @@ This router only mints and manages grants. The reading — and the write gate on
 happens in core, which never touches these tables: it asks its one
 :class:`rb2.core.access.AccessPolicy` slot, and this extension answers through
 :class:`rb2.shares.access.SharesAccess`, whose ``effective_permission`` is the single place the
-owner / grant / org-link sources are combined (ADR 0059).
+owner / grant / org-link sources are combined.
 
 Every route requires a real, named principal and a user directory to name others with — the
 router-level :func:`_require_named_principal` 503s the lot otherwise. "Share with a specific user"
@@ -165,7 +165,7 @@ async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Pr
 
 
 def _background_tasks(request: Request) -> set[asyncio.Task] | None:
-    """The server's tracked background tasks, from the extension's state (ADR 0256) — ``None``
+    """The server's tracked background tasks, from the extension's state — ``None``
     for an app built without the serve lifespan."""
     state = extension_state(request, EXTENSION_ID, required=False)
     return state.background_tasks if state is not None else None
@@ -175,12 +175,12 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
     """The sharing routes over their own pair of hourly caps — one router per app, like
     ``WebSurface.router()``.
 
-    The caps live in this closure rather than at module level for the reason ADR 0049 gives about
+    The caps live in this closure rather than at module level for the same reason as
     the login throttle: a counter belongs to the thing it protects, and two apps built in one
     process (every test that does, and an embedding host running several servers at once) must not
     share a window — nor may building the second app reset the first one's in-flight counters.
 
-    Per-user caps, and two of them (ADR 0058), because the acts differ in kind and so does their
+    Per-user caps, and two of them, because the acts differ in kind and so does their
     honest ceiling: **minting** a grant is deliberate and rare, and each invite to an address with
     no account yet parks a row that outlives the request by RAGBITS_PENDING_SHARE_TTL_DAYS;
     **resolving** a link is ordinary reading, once per open of a shared URL.
@@ -499,7 +499,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
     # --- naming people (the share dialog's autocomplete) ---------------------------------------------
 
     # Under the share routes, not `/api/users/...`: behind the launcher every `/api/users` path is
-    # the console's own user management and never reaches the project (ADR 0216).
+    # the console's own user management and never reaches the project.
     @router.get("/api/conversations/share-suggestions")
     async def suggest_share_recipients(
         request: Request,

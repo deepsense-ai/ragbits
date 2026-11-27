@@ -1,4 +1,4 @@
-"""Provider-independent identity (ADR 0237): an account is reached by its linked identity alone.
+"""Provider-independent identity: an account is reached by its linked identity alone.
 
 An address is an attribute of an account and never joins a second identity to it. Linking is a
 deliberate act — an operator's link, an operator's one-time link grant, an operator's pre-created

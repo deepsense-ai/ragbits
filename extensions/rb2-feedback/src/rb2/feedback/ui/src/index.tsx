@@ -1,6 +1,6 @@
 /**
  * The feedback extension's frontend plugin: message thumbs, and — when the application opts in —
- * the owner's 0–5 rating of the whole conversation (`ConversationRating.tsx`, ADR 0287).
+ * the owner's 0–5 rating of the whole conversation (`ConversationRating.tsx`).
  *
  * It renders nothing of its own — the timeline's `MessageActions` already
  * knows how to draw thumbs against a `FeedbackApi`. What lives here is the

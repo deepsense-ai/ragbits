@@ -1,4 +1,4 @@
-"""Skills for a served agent — a serve extension (ADR 0075, ADR 0118).
+"""Skills for a served agent — a serve extension.
 
 A skill is a **bundle**: a directory holding one ``SKILL.md`` — YAML frontmatter in the Claude
 Code format, then the procedure as markdown — and whatever sits beside it. Two namespaces hold
@@ -22,8 +22,8 @@ The runtime is **tools only** this phase (decision 6): a bundle's hooks, shell c
 scripts are kept and reported, never run.
 
 The extension declares: a schema (``skills/personal_skills``), the ``/api/skills`` router, the
-per-turn ``capability`` (ADR 0038), its two tools for the launcher console (``console_tools``,
-ADR 0241), a web surface, a static feature config, and ``configure``, which fails the boot on a
+per-turn ``capability``, its two tools for the launcher console (``console_tools``),
+a web surface, a static feature config, and ``configure``, which fails the boot on a
 malformed shipped skill naming every problem at once.
 """
 
@@ -123,7 +123,7 @@ def _default_files(db: Database) -> FileStorage:
 
 class Skills:
     """The shipped skill set and the file-storage seam — an :class:`~rb2.ext.ExtensionSource`
-    (ADR 0257) and the skills extension's state (ADR 0256).
+    and the skills extension's state.
 
     The set is reachable rather than buried in the capability provider because two callers need
     it: :meth:`_configure`, which turns its errors into a boot failure, and the router, which

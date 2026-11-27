@@ -1,6 +1,6 @@
 """Where the web channel's host app — the stock chat SPA — lives, for ``ragbits-ui build``.
 
-The host app is declared, not hardcoded (ADR 0034): the channel that serves an SPA is the one
+The host app is declared, not hardcoded: the channel that serves an SPA is the one
 that knows where its source is, and :func:`host_app_dir` is what :class:`~rb2.core.channel.Channel`
 ``app_dir`` carries. Two places it can be, and they never both apply:
 

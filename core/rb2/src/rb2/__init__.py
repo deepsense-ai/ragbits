@@ -17,7 +17,7 @@ Application code needs one import:
 The names below are resolved lazily (PEP 562): the seams and helpers come from ``rb2.core``,
 the application object and the server from ``rb2.serve``. Lazy so that importing a
 ``rb2.core`` module — which is what a channel or a test holding a runtime does — never drags
-the HTTP layer (FastAPI) in through this package's ``__init__`` (ADR 0037).
+the HTTP layer (FastAPI) in through this package's ``__init__``.
 
 ``rb2`` is ragbits v2. It shares no import name with ragbits v1 (``ragbits.core``,
 ``ragbits.agents``, ``ragbits.chat``), so a v1 app and the v1 adapter import both side by side.
@@ -62,7 +62,7 @@ _PUBLIC: dict[str, str] = {
     "create_app": "rb2.serve.application",
     "disabled": "rb2.serve.application",
     "in_debug": "rb2.serve.application",
-    # the project's app config and extensions package (ADR 0279)
+    # the project's app config and extensions package
     "AppConfig": "rb2.core.app_config",
     "Editable": "rb2.core.app_config",
     "ConfigGroup": "rb2.core.app_config",
@@ -73,7 +73,7 @@ _PUBLIC: dict[str, str] = {
     "DeclaredToolCatalog": "rb2.serve.tool_console",
     "ToolCatalog": "rb2.serve.tool_console",
     "tool_console": "rb2.serve.tool_console",
-    # the web channel's configuration (ADR 0168) — rb2.web
+    # the web channel's configuration — rb2.web
     "WebChannel": "rb2.web",
     # the seams and helpers an agent author reaches for — rb2.core
     "BackgroundTask": "rb2.core.background",

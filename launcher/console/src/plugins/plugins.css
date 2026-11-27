@@ -1,4 +1,4 @@
-/* The Plugins page's feature-flag switch (ADR 0166): the workflows page's switch, drawn the same way. */
+/* The Plugins page's feature-flag switch: the workflows page's switch, drawn the same way. */
 .pluginsPage .pluginRow>span.pill+.featureSwitch{margin-left:12px}
 .pluginsPage .pluginRow p.flagProvenance{font-family:inherit}
 .featureSwitch{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--ink-dim);cursor:pointer;flex:none}
@@ -9,7 +9,7 @@
 .featureSwitch input.switch:checked::after{left:18px}
 .featureSwitch input.switch:disabled{opacity:.5;cursor:not-allowed}
 .featureSwitch input.switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* The theme menu (ADR 0274): one row per look, a swatch, and a scheme select where there is a dark half. */
+/* The theme menu: one row per look, a swatch, and a scheme select where there is a dark half. */
 .themeList{display:grid}
 .themeRow{display:flex;align-items:center;gap:13px;padding:12px 0;border-bottom:1px solid var(--line-soft);cursor:pointer}
 .themeRow:last-child{border:0}

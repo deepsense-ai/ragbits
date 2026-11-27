@@ -1,4 +1,4 @@
-//! The host-to-launcher placement handoff (ADR 0127 §6): three routes a project's host calls to
+//! The host-to-launcher placement handoff: three routes a project's host calls to
 //! get a runtime for a run it has already admitted, to say the run is over, and to see what its
 //! project is running.
 //!

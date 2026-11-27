@@ -50,7 +50,7 @@ interface ControllerConfig {
     /** Only the full widget can preserve a share link across a sign-in redirect. */
     shareAuth: 'sign-in' | 'expire'
     onAuthError?: () => void
-    /** Where this browser keeps its own turns (ADR 0159); absent — the default — keeps none. Used
+    /** Where this browser keeps its own turns; absent — the default — keeps none. Used
      *  only once {@link ConversationController.setTranscriptUser} names whose they are. */
     transcripts?: TranscriptStorage | null
 }
@@ -127,7 +127,7 @@ export class ConversationController implements KeptTitleSource {
 
     /**
      * Whose turns this browser keeps, from the sign-in gate's verified answer — null once nobody is
-     * signed in. Everything kept for anyone else is deleted (ADR 0159), so a change of account or
+     * signed in. Everything kept for anyone else is deleted, so a change of account or
      * a sign-out leaves nothing of the previous user's transcripts behind. A no-op without storage.
      *
      * A user can be named after a conversation was opened without one — an embedded widget opens
@@ -180,7 +180,7 @@ export class ConversationController implements KeptTitleSource {
 
     /**
      * Leave for a fresh conversation. With `parentConversationId` the fresh one is started from that
-     * conversation (ADR 0261): every run of its store forwards the id, and the server keeps it on
+     * conversation: every run of its store forwards the id, and the server keeps it on
      * the turn that creates the conversation and ignores it after. Checked at runtime as well as by
      * type, because a button's `onClick` hands its event to whatever it is given.
      */
@@ -211,7 +211,7 @@ export class ConversationController implements KeptTitleSource {
             return (
                 s.connection !== 'streaming' &&
                 s.phase !== 'finishing' &&
-                // A replay would drop answers held for the run's other cards (ADR 0217).
+                // A replay would drop answers held for the run's other cards.
                 !s.answersQueued &&
                 (s.refusedDraft === null || s.refusedDraft.taken)
             )
@@ -278,8 +278,8 @@ export class ConversationController implements KeptTitleSource {
 
     /**
      * Keep each turn `store` streams once its run closes — finished, failed or stopped by the
-     * writer alike, as far as it got: that is the prefix the server records for a cancelled turn
-     * (ADR 0013), and the merge substitutes only turns the server has. A run this controller ends
+     * writer alike, as far as it got: that is the prefix the server records for a cancelled turn,
+     * and the merge substitutes only turns the server has. A run this controller ends
      * itself (a change of session, disposal) is not kept: `local` is cleared before it ends them.
      *
      * The conversation's title is kept as the server derives it on the first turn: the summary
@@ -452,7 +452,7 @@ export class ConversationController implements KeptTitleSource {
      * Keep a conversation whose run is still open, instead of disposing it.
      *
      * `ChatStore.dispose` aborts the run's fetch, and the server reads that disconnect as the
-     * writer's stop (ADR 0013): it tears the agent down and records the turn `cancelled`, keeping
+     * writer's stop: it tears the agent down and records the turn `cancelled`, keeping
      * only the prefix already delivered. Disposing on navigation therefore did not merely stop
      * *watching* a reply — it destroyed it, unrecoverably, for a writer who had only clicked
      * another conversation. Retained stores stream on into their own log, so the turn is recorded

@@ -1,0 +1,18 @@
+# The reference image's dependency set. What is installed here decides what the ui stage
+# composes: add a UI-shipping extension and the built bundle gains its plugin, no other change.
+#
+# Every name here is a first-party distribution, installed from the wheelhouse built beside this
+# file. A name that is not one (a typo, a package since renamed) would be fetched from PyPI
+# instead, where `ragbits` is the unrelated v1 framework; `bin/build_agent_wheelhouse.py` refuses it.
+rb2
+# Annotation dimensions an operator configures in the console. The `llm` extra is what
+# makes a configured dimension runnable: without it the extension loads, logs one line naming this
+# install, and classifies nothing.
+rb2-annotations[llm]
+rb2-analytics
+# The launcher-token surface (`/api/auth/admin/users`) the agent-image contract's eight `launcher.*`
+# properties are checked against. It arrived transitively while `rb2` depended on rb2-auth; when
+# that stopped, the reference image quietly lost those routes and `ragbits-conform` began *skipping* a
+# third of the contract rather than failing it. Named here so the one image this repo owns exercises
+# the whole thing.
+rb2-auth

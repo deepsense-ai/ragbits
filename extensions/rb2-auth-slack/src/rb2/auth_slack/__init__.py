@@ -1,8 +1,8 @@
-"""Sign in with Slack for ``rb2-auth`` (ADR 0165).
+"""Sign in with Slack for ``rb2-auth``.
 
 Slack's sign-in is OpenID Connect, so this is an issuer of known constants on the same seat Google
-sits on: the ID token is verified against Slack's published keys, and identity comes from it
-(ADR 0072). What Slack adds is the workspace — ``https://slack.com/team_id`` in every token — which
+sits on: the ID token is verified against Slack's published keys, and identity comes from it.
+What Slack adds is the workspace — ``https://slack.com/team_id`` in every token — which
 is both the natural tenant and, when ``team_id`` is given, the one workspace this deployment admits.
 
 Installing this distribution offers Slack wherever ``SLACK_CLIENT_ID``/``SLACK_CLIENT_SECRET`` are

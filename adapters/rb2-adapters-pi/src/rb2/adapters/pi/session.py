@@ -3,7 +3,7 @@
 A Pi session is a JSONL file: a ``session`` header line, then entries — messages, model and
 thinking-level changes, compactions — each with an ``id`` and a ``parentId``. Pi only ever appends
 to it (a compaction is an appended entry, a branch is an entry whose parent is not the last one),
-which is exactly the journal's shape (ADR 0015). So the adapter is ``JOURNALLED`` (ADR 0249):
+which is exactly the journal's shape. So the adapter is ``JOURNALLED``:
 
 - the conversation's memory is the JSON array of the session's lines, header first;
 - before a turn, :func:`write_session` materialises that array as a real session file — the
@@ -125,7 +125,7 @@ def _cut(prior: Entries, delta: Entries, stamp: MemoryStamp) -> AdapterCut:
 def interrupted_entries(prior: Entries, current: Entries) -> Entries:
     """What a cancelled turn keeps: the loaded entries plus this turn's lines up to its user message.
 
-    ADR 0013: a cancelled turn never stores its reply, but the user's message was delivered and
+    A cancelled turn never stores its reply, but the user's message was delivered and
     replays, so the next turn must see it. Everything Pi appended before that message — a model or
     thinking-level change, the header of a new session — rides along, because the message's
     ``parentId`` chain runs through it. Nothing after it does: not the partial reply, not a tool call

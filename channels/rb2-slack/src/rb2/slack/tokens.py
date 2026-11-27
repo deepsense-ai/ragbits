@@ -1,4 +1,4 @@
-"""The bot token: a fixed string, or a credential Slack rotates (ADR 0178).
+"""The bot token: a fixed string, or a credential Slack rotates.
 
 Every Slack API call the channel makes asks a :class:`TokenProvider` for the token *at that moment*
 — the outbound client, a file download, a listener's client alike — so a rotation lands on the next
@@ -63,7 +63,7 @@ class TokenProvider(Protocol):
 
     A provider whose token Slack rotates says so with ``rotates = True`` (read with ``getattr``, so a
     provider without the attribute is a static one): the app manifest the Channels page generates
-    then keeps token rotation on (ADR 0182).
+    then keeps token rotation on.
     """
 
     async def token(self) -> str: ...

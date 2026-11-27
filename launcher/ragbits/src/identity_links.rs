@@ -69,7 +69,7 @@ pub async fn mine(State(state): State<AppState>, headers: HeaderMap) -> Response
                 .console_providers
                 .describe()
                 .into_iter()
-                // Every redirect provider links: an issuer, or GitHub (ADR 0276). The developer
+                // Every redirect provider links: an issuer, or GitHub. The developer
                 // sign-in describes a person rather than verifying one, so it never does.
                 .filter(|p| p["kind"] != "developer" && p["configured"] == true)
                 .collect();

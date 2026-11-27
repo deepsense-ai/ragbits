@@ -18,7 +18,7 @@ export function useConversationController({
     hostPlugins: ChatPlugin[]
     onAuthError?: () => void
     getForwardedProps?: (run: { resume: boolean }) => Record<string, unknown>
-    /** Keep this browser's own turns in IndexedDB (ADR 0159). */
+    /** Keep this browser's own turns in IndexedDB. */
     localTranscripts?: boolean
 }) {
     const latest = useRef({ hostPlugins, onAuthError, getForwardedProps })

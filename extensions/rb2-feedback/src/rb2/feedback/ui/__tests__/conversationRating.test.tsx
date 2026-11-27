@@ -1,5 +1,5 @@
 /**
- * The conversation rating control (ADR 0287): offered to the owner once an assistant answered,
+ * The conversation rating control: offered to the owner once an assistant answered,
  * five stars plus an explicit zero and a separate clear, seeded from the replay, labelled for a
  * screen reader, and honest about a failed save.
  */

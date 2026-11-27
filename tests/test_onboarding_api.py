@@ -1,4 +1,4 @@
-"""``rb2-onboarding`` (ADR 0149): release notes for *What's new* and the tour milestone."""
+"""``rb2-onboarding``: release notes for *What's new* and the tour milestone."""
 
 from __future__ import annotations
 

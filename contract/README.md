@@ -14,10 +14,9 @@ implementation that meets a version this build does not support fails at boot na
 ## Execution provider
 
 - The launcher requires **version 2** at `GET /v1/info` and uses `/v1/` for project
-  registration and instance management. The Kubernetes provider reports the same integer.
+  registration and instance management.
   [Project protocol](execution-provider/v1.md) · [normative fixtures](execution-provider/v1) ·
-  [launcher handshake](../launcher/ragbits/src/provider/remote.rs) ·
-  [provider version](../launcher/provider-kubernetes/src/rb2/provider_kubernetes/__init__.py).
+  [launcher handshake](../launcher/ragbits/src/provider/remote.rs).
 - Scoped runtime operations use **version 3** under `/v3/` after that handshake.
   [Runtime protocol](execution-provider/v3.md) · [fixtures](execution-provider/v3) ·
   [schemas](execution-provider/v3/schema) · [launcher runtime types](../launcher/ragbits/src/provider/contract_v3.rs).
@@ -36,5 +35,5 @@ implementation that meets a version this build does not support fails at boot na
 
 - [`insights/v1.md`](insights/v1.md) — **current, version 1.** The quality datasets, conversation
   ratings, module readiness and drill-in links the console's Insights area and its extensions build
-  against ([ADR 0287](../docs/adr/0287-insights-quality-datasets-ratings-and-readiness-share-one-contract.md)).
+  against.
   Fixtures in [`v1/`](insights/v1).

@@ -1,13 +1,13 @@
 /**
- * The console half of one person: their exceptions, a password reset, and the form that adds someone
- * (ADR 0067, ADR 0222). `../access/AccountsPage` is the page these sit on.
+ * The console half of one person: their exceptions, a password reset, and the form that adds someone.
+ * `../access/AccountsPage` is the page these sit on.
  *
  * Exceptions are what make "just for this week" a thing the launcher enforces rather than a thing
  * somebody has to remember to undo: permissions granted to or taken from one person on top of their
  * role, each optionally expiring.
  *
  * The create form writes the account and, when the project is ticked, relays a pending grant
- * (ADR 0048) under the same address. The grant's outcome is reported beside the account's, because
+ * under the same address. The grant's outcome is reported beside the account's, because
  * the two are separate writes with no transaction across them and pretending otherwise would lie.
  */
 import { useEffect, useState } from 'react'
@@ -77,7 +77,7 @@ async function send<T>(url: string, init: RequestInit): Promise<T> {
  * reasoning that a grant is claimed by a verified sign-in and a password account is a different
  * identity — but that left a password-only project impossible to provision from this screen at
  * all, which is most of them. It is not a different identity: the local login *is* the person's
- * email address (retired record 0069; current contract: ADR 0233), so the account a password creates is the one a later issuer sign-in
+ * email address, so the account a password creates is the one a later issuer sign-in
  * resolves to.
  */
 async function projectDirectory(project: string): Promise<ProjectDirectory> {
@@ -101,7 +101,7 @@ async function projectDirectory(project: string): Promise<ProjectDirectory> {
  * operators patching one entry each cannot interleave into a set neither of them chose.
  *
  * Three blocks, each headed by a sentence on what it is for. "Revoke", "deny" and "expires" are
- * three different things that look alike to somebody who has not read ADR 0067, and a control
+ * three different things that look alike, and a control
  * whose purpose has to be guessed is a control that gets used wrong.
  */
 export function OverridesEditor({ subject, role, overrides, catalogue, onSave }: {
@@ -389,7 +389,7 @@ export function CreateUser({ projects, roles, catalogue, signInProviders, onCrea
                     </div>
                 </div>
                 {signInProviders.length > 0 && (
-                    <p className="accessCreateNote">One account, every sign-in method (retired record 0069; current contract: ADR 0233): the password above <b>or</b> any of {signInProviders.map((p) => p.display_name).join(', ')} — whichever verifies their address lands on this same account.</p>
+                    <p className="accessCreateNote">One account, every sign-in method: the password above <b>or</b> any of {signInProviders.map((p) => p.display_name).join(', ')} — whichever verifies their address lands on this same account.</p>
                 )}
 
                 <div className="formStep"><span className="formStepNo">2</span><div>

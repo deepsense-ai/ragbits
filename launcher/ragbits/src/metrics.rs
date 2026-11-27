@@ -1,4 +1,4 @@
-//! Runtime lifecycle metrics and the launcher's health model (T20).
+//! Runtime lifecycle metrics and the launcher's health model.
 //!
 //! The launcher has no metrics dependency and does not gain one here: a counter is a number in a
 //! map, and what a deployment needs from this process is the numbers plus a rendering every
@@ -7,8 +7,7 @@
 //! **Every label value comes from a closed set declared with its family.** A placement names a
 //! project, a revision, a tenant, a scope id and a scope key; none of them is a label here. The
 //! scope key is the host's salted digest precisely so the identifiers behind it do not leave the
-//! host ([ADR 0127](../../../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)
-//! §7), and a metric label is a value that leaves — into a scrape, a time series database and
+//! host, and a metric label is a value that leaves — into a scrape, a time series database and
 //! every dashboard built on it. The project name is left off too: a launcher runs one project,
 //! so it would be the same value on every series, and per-scope detail already exists as a fact
 //! at `GET /ragbits/runtime/scopes`, where it is authenticated.
@@ -370,7 +369,7 @@ impl Metrics {
         out
     }
 
-    /// The same numbers as JSON — the baseline form the cutover comparison keeps (T29).
+    /// The same numbers as JSON — the baseline form the cutover comparison keeps.
     pub fn snapshot(&self) -> Value {
         let inner = self.inner.lock().expect("metrics mutex");
         let mut families = serde_json::Map::new();

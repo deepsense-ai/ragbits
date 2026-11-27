@@ -25,7 +25,7 @@ class PersistencePolicyError(RuntimeError):
 
 @dataclass
 class TurnRecord:
-    """Content an application may transform before persistence (ADR 0083).
+    """Content an application may transform before persistence.
 
     Identity, permissions, run IDs and blob grants stay under runtime control.
     The runtime supplies detached content, so transforming events does not mutate
@@ -66,7 +66,7 @@ class PersistencePolicy(Protocol):
 
 
 def apply_record(record: TurnRecord, ctx: TurnContext, events: list[dict], usage: dict) -> str | None:
-    """Write a prepared record back onto the turn, in place; return its title (ADR 0083).
+    """Write a prepared record back onto the turn, in place; return its title.
 
     The single write-back after ``PersistencePolicy.prepare``. ``events`` and ``usage``
     are the runtime's own lists/dicts, replaced in place so every later reader — the
@@ -97,11 +97,11 @@ def journal_turn_memory(
     prior: bytes | None,
     txn: WriteView,
 ) -> str:
-    """One turn's memory into the journal, inside the caller's open turn transaction (ADR 0015).
+    """One turn's memory into the journal, inside the caller's open turn transaction.
 
     The single place that decides *how* a turn's memory is journalled, shared by the two writers
     that persist a turn: the in-process runtime (``rb2.core.runtime``) and the host's commit
-    pipeline (``rb2.host.commit_pipeline``, ADR 0127 §4). Two copies of this policy would drift,
+    pipeline (``rb2.host.commit_pipeline``). Two copies of this policy would drift,
     and the one they would drift on — append-vs-checkpoint — decides whether a conversation's
     memory is correct.
 
@@ -119,7 +119,7 @@ def journal_turn_memory(
     empty state, which is a checkpoint of the whole thing: correct, merely larger.
 
     Encryption is the journal's own :class:`~rb2.history.memory_journal.PayloadCipher`, so the
-    payload is sealed on the way in wherever the record came from (ADR 0082).
+    payload is sealed on the way in wherever the record came from.
     """
     if isinstance(outcome, NoMemory | SelfManaged):
         return "none"

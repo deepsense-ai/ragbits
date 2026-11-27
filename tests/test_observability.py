@@ -1,4 +1,4 @@
-"""Lifecycle and persistence observability (T20), and the bound its labels are under.
+"""Lifecycle and persistence observability, and the bound its labels are under.
 
 Two claims, and everything below is one of them:
 
@@ -7,8 +7,8 @@ Two claims, and everything below is one of them:
    are six different things an operator would do six different things about, so they are six
    different series and three separately named health components — never one "errors" counter and
    one "unhealthy" flag.
-2. **Nothing identifying is ever a label.** ADR 0127 §7 salts the conversation and principal
-   identifiers so they do not leave the host; a metric label leaves the host. Every label value on
+2. **Nothing identifying is ever a label.** The conversation and principal
+   identifiers are salted so they do not leave the host; a metric label leaves the host. Every label value on
    every series comes from a set declared with the metric, and the tests below build a registry in
    *strict* mode so an undeclared value is an exception here rather than an ``other`` bucket in
    production.
@@ -146,7 +146,7 @@ class TestBaseline:
         assert "ragbits_host_commits_total" in snapshot["metrics"]
 
     def test_a_cutover_comparison_reads_counters_as_deltas_and_gauges_as_levels(self, metrics):
-        """The pre-cutover baseline and the post-cutover reading, which is what T29 does with
+        """The pre-cutover baseline and the post-cutover reading, which is what a cutover comparison does with
         these: a counter that went from 10 to 14 moved by four, a gauge that reads 5 *is* five."""
         metrics.commit_finished(outcome="committed", seconds=0.1)
         metrics.pool_connections.set(2, pool="claim", state="total")
@@ -257,7 +257,7 @@ class TestStoreSignals:
         obs.install_store_observer(metrics)
         backend = _backend_name(storage_db)
         if backend == "redb":
-            pytest.skip("the redb native backend has no writer-guard seam; T31 retires it")
+            pytest.skip("the redb native backend has no writer-guard seam; it is being retired")
         with storage_db.write_sync(CORE.module_id, replicate=Context("tenant-acme", "conversation-9f2a")) as txn:
             txn.put(CONVERSATIONS, ("tenant-acme", "conversation-9f2a"), _a_conversation())
         assert metrics.writer_guard_seconds.count(backend=backend) >= 1

@@ -1,6 +1,6 @@
-"""The fenced SDK checkpoint lifecycle: staged → promoted, or staged → discarded (ADR 0127 §0.8).
+"""The fenced SDK checkpoint lifecycle: staged → promoted, or staged → discarded.
 
-A turn's durable history is written once, by the host, in one transaction (T09). A turn's *SDK
+A turn's durable history is written once, by the host, in one transaction. A turn's *SDK
 state* is not: the Claude Agent SDK mirrors transcript entries as it produces them, and a long
 journalled run may park the memory it has built so far. That mid-run state has to be somewhere a
 resume can find it, and must not be anywhere a history reader, a later run or an unrelated
@@ -17,8 +17,8 @@ child task that outlives its producer is the same case one step later: it presen
 run's capability, :func:`~rb2.history.host_schema.run_is_live_in` refuses it, and it gets
 ``capability_revoked``. Both are re-decided inside the staging transaction, not only at the door.
 
-**The lifecycle, per adapter.** ADR 0127 §4 names four ends for a run and leaves what each does
-with staged state to the adapter. That declaration is :class:`CheckpointPolicy`, one per kind:
+**The lifecycle, per adapter.** A run has four ends, and what each does
+with staged state is left to the adapter. That declaration is :class:`CheckpointPolicy`, one per kind:
 
 ============== ============== ============== ============== ==============
 kind           commit         cancelled      failed/refused abandoned
@@ -29,8 +29,8 @@ journal        discard        discard        discard        discard
 
 *Why those.* The Claude transcript is **continuation state, not history** — its durable table is
 what ``options.resume`` materialises, and the SDK's own semantics is that a cancelled run's
-transcript survives for the next one, which is what ADR 0127 means by "the Claude session mirror
-keeps them for resume". A commit therefore promotes it in the commit's own transaction, and a
+transcript survives for the next one, which is why the Claude session mirror
+keeps them for resume. A commit therefore promotes it in the commit's own transaction, and a
 cancellation promotes it on cleanup. A commit the host **refused or failed** is the opposite case:
 the turn was not saved, and leaving the transcript behind would feed the next run a turn the
 record does not contain — precisely the compensating cleanup the in-process runtime already
@@ -99,7 +99,7 @@ RESERVED_ENTRY_KEYS = frozenset(
     {"tenant", "tenant_id", "conversation_id", "run_id", "generation", "principal", "project", "revision"}
 )
 
-# Lifecycle ends (ADR 0127 §4). ``COMMITTED`` is decided inside the commit transaction; the other
+# Lifecycle ends. ``COMMITTED`` is decided inside the commit transaction; the other
 # three are decided by the host at release, or by the sweep for a run nobody released.
 COMMITTED = "committed"
 CANCELLED = "cancelled"
@@ -229,7 +229,7 @@ def _parsed(scope: SessionScope, entries: list) -> list[cp.StagedEntry]:
 
 
 class HostCheckpoints:
-    """The host's checkpoint service: T08's ``CheckpointWriter``, its reader, and the cleanup.
+    """The host's checkpoint service: the ``CheckpointWriter``, its reader, and the cleanup.
 
     Constructed once beside the database in the host lifespan and passed as
     ``SessionAuthority(checkpoints=...)``. It holds the :class:`~rb2.db.Database`, which is the
@@ -254,7 +254,7 @@ class HostCheckpoints:
         self.clock = clock
 
     def _core_write(self, tenant: str, conversation_id: str):
-        """A ``core``-scoped write transaction naming the conversation (ADR 0033), for the paths
+        """A ``core``-scoped write transaction naming the conversation, for the paths
         that promote into ``core`` tables."""
         return self.db.write_sync(CORE.module_id, replicate=Context(tenant, conversation_id))
 
@@ -501,7 +501,7 @@ class HostCheckpoints:
         live run behind it. A fence whose run is still active is never swept, however old: a long
         turn is not an abandoned one, and the only thing distinguishing them is the run record.
 
-        Runs on the host's maintenance schedule and at claim release (ADR 0127 §4: "the host's
+        Runs on the host's maintenance schedule and at claim release ("the host's
         cleanup, which runs on claim release"). Returns ``{"fences", "promoted", "discarded"}``.
         """
         cutoff = self.clock() - timedelta(seconds=older_than_seconds)

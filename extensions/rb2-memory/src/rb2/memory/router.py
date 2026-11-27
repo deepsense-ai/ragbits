@@ -2,7 +2,7 @@
 
 Identity comes from the ``Principal`` dependency and **never** from the payload — every row is
 keyed by who is asking, so there is nothing a client could send to reach another user's memory.
-An entry id travels in the query or the JSON body, never a path segment (ADR 0054). A missing
+An entry id travels in the query or the JSON body, never a path segment. A missing
 entry and someone else's entry answer the same 404, and so do a missing, lapsed or someone else's
 proposal; one being saved answers 409 to a second save or a dismissal, and one that can never be
 saved answers 410 and is gone. When the extension is installed but memory
@@ -49,7 +49,7 @@ class MemoryCreate(BaseModel):
 
 class MemoryUpdate(BaseModel):
     """An edit; omitted fields are untouched. ``confidence`` is what the panel shows as priority,
-    and ``shareable`` lets group turns use the entry (ADR 0193)."""
+    and ``shareable`` lets group turns use the entry."""
 
     model_config = ConfigDict(extra="forbid")
 

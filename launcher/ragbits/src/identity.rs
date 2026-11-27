@@ -2,7 +2,7 @@
 //!
 //! A project exposes a few routes only its launcher may call — its user directory, and the
 //! cross-tenant analytics read model. Authenticating those on co-location does not survive an
-//! execution provider (ADR 0026): off one machine there is no shared loopback to appeal to, and
+//! execution provider: off one machine there is no shared loopback to appeal to, and
 //! a per-boot secret handed to every instance the launcher starts authenticates "some instance of
 //! this launcher", never "the launcher" — any of them can present it to any other.
 //!
@@ -28,7 +28,7 @@ use crate::registry::Registry;
 const PREFIX: &str = "ragbits1";
 
 /// Where the private key lives: the launcher's own registry database, which only the running
-/// launcher can open (ADR 0014).
+/// launcher can open.
 const SEED_KEY: &str = "launcher_signing_seed";
 
 /// The secret the signing seed is encrypted with at rest. Unset, the seed is stored as it always
@@ -85,7 +85,7 @@ pub enum Scope {
     WorkflowsManage,
     WorkflowsRun,
     /// A project's scope catalog, role mappings and user assignments as the console reads them
-    /// (`rb2-permissions`' `/api/console/permissions/*`, ADR 0107) — and the writes to the two
+    /// (`rb2-permissions`' `/api/console/permissions/*`) — and the writes to the two
     /// that are editable there. Two scopes, because reading who holds what and changing it are
     /// two console permissions.
     PermissionsRead,
@@ -102,21 +102,21 @@ pub enum Scope {
     ExperimentsManage,
     SimulationsRead,
     SimulationsRun,
-    /// A project's runtime feature flags (`/api/console/features`, ADR 0166): list the extensions
+    /// A project's runtime feature flags (`/api/console/features`): list the extensions
     /// the application put behind a flag, or switch one. Two scopes, because seeing what is
     /// switched off and switching it are two console permissions. `FeaturesRead` also opens the
-    /// feature config the flags resulted in (`/api/console/feature-config`, ADR 0173), which the
+    /// feature config the flags resulted in (`/api/console/feature-config`), which the
     /// launcher reads for the console whatever channels the agent serves.
     FeaturesRead,
     FeaturesManage,
-    /// A project's app config (`/api/console/config`, ADR 0279): list every declared value, or set
+    /// A project's app config (`/api/console/config`): list every declared value, or set
     /// and reset an editable one. Two scopes, mirroring the two console permissions.
     ConfigRead,
     ConfigManage,
     /// Pet catalog and per-person unlock administration.
     PetsRead,
     PetsManage,
-    /// A project's declared tools (`/api/console/tools`, ADR 0169): list their declarations, or
+    /// A project's declared tools (`/api/console/tools`): list their declarations, or
     /// call one with typed arguments. Two scopes, because a call reaches the tool's live
     /// integrations — it can send, write or spend — and reading its declaration does not.
     ToolsRead,
@@ -126,23 +126,23 @@ pub enum Scope {
     /// sub-agent's tools — and reading its registration does not.
     SubagentsRead,
     SubagentsRun,
-    /// The channels a project added, as each describes itself (`/api/console/channels`, ADR 0181).
+    /// The channels a project added, as each describes itself (`/api/console/channels`).
     ChannelsRead,
     /// An operator's change to a channel's administration — enable a shared location, set its access,
-    /// bind a connection to it (`/api/console/channels/{id}/actions`, ADR 0198).
+    /// bind a connection to it (`/api/console/channels/{id}/actions`).
     ChannelsManage,
-    /// A shared location's conversation index (`/api/console/channels/{id}/locations/{location}/conversations`,
-    /// ADR 0209) — never a transcript, which the host's conversation scope serves.
+    /// A shared location's conversation index (`/api/console/channels/{id}/locations/{location}/conversations`)
+    /// — never a transcript, which the host's conversation scope serves.
     ChannelsConversations,
-    /// A shared location's memory, and forgetting one entry of it (`.../memory`, `.../memory/forget`,
-    /// ADR 0209) — two scopes, because reading content and deleting it are two console permissions.
+    /// A shared location's memory, and forgetting one entry of it (`.../memory`, `.../memory/forget`)
+    /// — two scopes, because reading content and deleting it are two console permissions.
     ChannelsMemoryRead,
     ChannelsMemoryManage,
     /// The launcher's per-project configuration, read *by* an instance — today the annotation
     /// dimensions an operator configured. Its audience is the launcher rather than an instance, and
     /// it is read-only: an instance asks what it was told to run, it never writes what it was told.
     Project,
-    /// The host's console-read surface (`crate::host_reads`, ADR 0127) — four scopes, because
+    /// The host's console-read surface (`crate::host_reads`) — four scopes, because
     /// the console tabs behind them are four operator permissions and a token opens exactly one
     /// route family: the analytics grains and the capability probe; the conversation index,
     /// transcript and linked blobs; the reports listing; and the operator's history-table

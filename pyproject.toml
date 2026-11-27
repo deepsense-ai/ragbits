@@ -41,7 +41,6 @@ dependencies = [
     "rb2-simulations",
     "rb2-evaluations",
     "rb2-experiments",
-    "rb2-provider-kubernetes",
     "rb2-slack",
     "rb2-mcp",
     "rb2-desktop",
@@ -66,7 +65,6 @@ members = [
     "core/*",
     "adapters/*",
     "extensions/*",
-    "launcher/provider-kubernetes",
     "channels/rb2-slack",  # the Slack channel; not `channels/*` — `channels/web` is the TypeScript workspace
     "channels/rb2-mcp",  # the MCP channel
     "channels/rb2-desktop",  # the desktop channel's server half; its Rust app is `channels/rb2-desktop/app`
@@ -113,7 +111,6 @@ rb2-vector-store = { workspace = true }
 rb2-simulations = { workspace = true }
 rb2-evaluations = { workspace = true }
 rb2-experiments = { workspace = true }
-rb2-provider-kubernetes = { workspace = true }
 rb2-theme-forest = { workspace = true }
 
 [dependency-groups]
@@ -130,17 +127,15 @@ dev = [
     "ragbits-chat>=1.6",  # tests/test_serve_ragbits_chat_adapter.py — the application-level v1 path
     "ddgs>=9",  # examples/{pydantic,openai}_travel/agent.py (web_search tool)
     "import-linter>=2",
+    "jsonschema>=4.23",  # tests/test_provider_contract.py — validates the contract fixtures
     # tests/test_annotations_llm.py — the injected TestModel/FunctionModel. Present in the venv
     # today only because rb2-adapters-pydantic happens to depend on it; declared here so the
     # suite does not rest on another package's dependency.
     "pydantic-ai-slim>=2.1.0,<3",
 ]
-# The generated documentation site (`mise run docs:build`).
-docs = [
-    "mkdocs>=1.6.1,<2",  # MkDocs 2.0 drops the plugin system Material and mkdocstrings rest on.
-    "mkdocs-material>=9.6",
-    "mkdocs-autorefs>=1.4",
-    "mkdocstrings[python]>=0.30",
+# The website's page build (`mise run website:build`, bin/build_website.py).
+website = [
+    "markdown>=3.7",
 ]
 
 # ---- Ruff ----
@@ -155,7 +150,7 @@ ignore = []
 [tool.ruff.format]
 quote-style = "double"
 
-# ---- import-linter (ADR 0037) ----
+# ---- import-linter ----
 # The core/serve boundary is a module split inside the one `rb2` wheel, so packaging cannot
 # enforce it; this does. Configured at the workspace root because the forbidden contract must
 # see every `rb2-*` distribution, not one wheel. `lint-imports` runs in `mise run check`.
@@ -175,7 +170,7 @@ layers = [
     "rb2.ui_build | rb2.conform | rb2.history_cli | rb2.demo",
     "rb2.web",
     "rb2.serve",
-    # The host's own surfaces (ADR 0127): the runtime-facing conversation-session service
+    # The host's own surfaces: the runtime-facing conversation-session service
     # and the console read API. Above core and history because they are served over them,
     # below serve because serve mounts them — and never the other way round, which is what
     # keeps a capability from reaching a route an end user authenticates against.
@@ -184,13 +179,12 @@ layers = [
     "rb2.history",
     # Deployment-wide settings every layer reads (env, tenancy defaults, this server's origin).
     # The deepest layer by construction: it imports nothing of ragbits's and everything may read it,
-    # which is what lets `rb2.history` and `rb2.core` share one answer without a cycle
-    # (ADR 0039).
+    # which is what lets `rb2.history` and `rb2.core` share one answer without a cycle.
     "rb2.config",
 ]
 ignore_imports = [
     "rb2.history.__main__ -> rb2.history_cli",
-    # The composition API names the built-in web channel and its configuration (ADR 0168).
+    # The composition API names the built-in web channel and its configuration.
     # These concrete-channel bridges stay in serve; core and history remain channel-free.
     "rb2.serve.application -> rb2.web",
     "rb2.serve.application -> rb2.web.ui",
@@ -226,7 +220,6 @@ forbidden_modules = [
     "rb2.otel",
     "rb2.permissions",
     "rb2.pets",
-    "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
     "rb2.onboarding",
@@ -247,7 +240,7 @@ forbidden_modules = [
 
 [[tool.importlinter.contracts]]
 # The identity seam's central claim, checked on the import graph rather than only in a
-# subprocess test (ADR 0039): no layer of `ragbits` imports an *extension* distribution. Core
+# subprocess test: no layer of `ragbits` imports an *extension* distribution. Core
 # already could not (the contract above); this extends it up through `serve` and `web`, which
 # imported `rb2.auth` for `get_principal`, `Principal` and the session store. They ask
 # `rb2.core.identity` / `rb2.serve.identity` now, and an installed extension answers.
@@ -275,7 +268,6 @@ forbidden_modules = [
     "rb2.otel",
     "rb2.permissions",
     "rb2.pets",
-    "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
     "rb2.onboarding",
@@ -310,7 +302,7 @@ forbidden_modules = ["httpx"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-# ADR 0255: an integration builds against rb2.ext / rb2.adapter (and the lazy `rb2`),
+# An integration builds against rb2.ext / rb2.adapter (and the lazy `rb2`),
 # never against ragbits's internals. A name it needs and the SDK lacks is added to the SDK.
 name = "integrations build against the ragbits SDK only"
 type = "forbidden"
@@ -336,7 +328,6 @@ source_modules = [
     "rb2.otel",
     "rb2.permissions",
     "rb2.pets",
-    "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
     "rb2.onboarding",
@@ -368,9 +359,9 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-# A channel imports only the runtime (ADR 0034): the Slack channel reaches the agent, the identity
+# A channel imports only the runtime: the Slack channel reaches the agent, the identity
 # seam, the scope gate and the access decision through `rb2.core` — never through the HTTP layer,
-# the web channel or a specific identity distribution (the issuers included, ADR 0165).
+# the web channel or a specific identity distribution (the issuers included).
 # `rb2.connections` is allowed on purpose: the account link is a connection (its resolver
 # protocols live there), and `rb2.shares` is imported lazily and feature-detected, so it does not
 # appear on the graph.
@@ -380,8 +371,8 @@ source_modules = ["rb2.slack"]
 forbidden_modules = ["rb2.serve", "rb2.web", "rb2.auth", "rb2.auth_github", "rb2.auth_google", "rb2.auth_slack"]
 
 [[tool.importlinter.contracts]]
-# The MCP channel is an HTTP surface: it resolves its caller through `rb2.ext.http` like any route
-# (ADR 0265), but never names an identity distribution — which bearer it was is the seam's answer.
+# The MCP channel is an HTTP surface: it resolves its caller through `rb2.ext.http` like any route,
+# but never names an identity distribution — which bearer it was is the seam's answer.
 name = "the mcp channel vouches for nobody"
 type = "forbidden"
 source_modules = ["rb2.mcp"]
@@ -389,7 +380,7 @@ forbidden_modules = ["rb2.auth", "rb2.auth_github", "rb2.auth_google", "rb2.auth
 
 [[tool.importlinter.contracts]]
 # The desktop channel reads the voice capability off the feature config and never imports the
-# extension behind it (ADR 0263): the app calls `/api/voice` itself. Its routes relay turns through
+# extension behind it: the app calls `/api/voice` itself. Its routes relay turns through
 # `rb2.ext.http`, so the HTTP layer is reached only through the SDK.
 name = "the desktop channel imports no extension"
 type = "forbidden"
@@ -407,7 +398,7 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-# A voice provider fills `voice`'s slot and nothing else (ADR 0260, ADR 0264): it imports its host's
+# A voice provider fills `voice`'s slot and nothing else: it imports its host's
 # public package and its vendor's HTTP client — never ragbits itself, never another provider.
 name = "voice providers import only their host"
 type = "forbidden"

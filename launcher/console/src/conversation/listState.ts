@@ -102,7 +102,7 @@ export function pageSummary(listing: ConversationListing): string {
  * an operator opened to find blank.
  *
  * An erased conversation is one of the rows that stays: the erase command leaves a gravestone in
- * the record (ADR 0063), so the row is here, marked, holding nothing.
+ * the record, so the row is here, marked, holding nothing.
  */
 export function contentLabel(content: string): string {
   switch (content) {
@@ -139,7 +139,7 @@ export function orderedPage(
 /**
  * Who owns a conversation, as an operator would recognise them.
  *
- * An account id is opaque on purpose (ADR 0071) and unreadable by design: `acct_2113d6…` tells
+ * An account id is opaque on purpose and unreadable by design: `acct_2113d6…` tells
  * nobody anything. The name is what the directory knows, the address is the fallback everybody has,
  * and the id is what is left when the launcher was not allowed to ask or the directory holds no row
  * — which is honest, not a placeholder: it is the only true thing known about that owner.

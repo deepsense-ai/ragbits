@@ -18,7 +18,7 @@ the check that stops a redirect to an issuer other than the one an operator name
 included. The endpoints must be HTTPS, because a token, an access token or the keys an assertion is
 verified against travel over each of them.
 
-**Identity comes from the ID token, verified against the issuer's published keys** (ADR 0072). The
+**Identity comes from the ID token, verified against the issuer's published keys**. The
 token endpoint's ``id_token`` is checked for signature, issuer, audience, expiry and the ``nonce``
 this flow minted (:mod:`rb2.auth.id_token`, OIDC Core §3.1.3.7) — and a token that fails any of
 those is a refused sign-in, with no fallback anywhere. The fallback is the part worth being explicit
@@ -29,8 +29,6 @@ gained nothing to verify.
 **Userinfo is no longer read at all**, and ``userinfo_endpoint`` is therefore optional in the
 discovery document. It is recorded when published, because it is the issuer's own statement about
 itself, and never called.
-
-See ADR 0050, amended by ADR 0072.
 """
 
 from __future__ import annotations
@@ -72,7 +70,7 @@ DISCOVERY_PATH = "/.well-known/openid-configuration"
 #: What a provider name may be. Lower-case, and **no underscore**. The underscore ban outlived its
 #: first reason — identity rows were once keyed by the flat string ``f"{provider}_{sub}"``, where
 #: ``corp_sso``/``x`` and ``corp``/``sso_x`` collided; ``auth/identities`` is keyed by the tuple
-#: ``(provider, subject)`` now (ADR 0071), which cannot be spelled two ways. The rule stays for the
+#: ``(provider, subject)`` now, which cannot be spelled two ways. The rule stays for the
 #: reasons that are still live: this name is a key column, the ``{provider}`` segment of
 #: ``/authorize/{provider}``, and must survive the launcher's ``[A-Za-z0-9_.-]`` relay filter — and
 #: a name shape is not worth widening for its own sake once configurations depend on it.
@@ -108,7 +106,7 @@ class OidcEndpoints:
     authorize_url: str
     token_url: str
     #: Where this issuer publishes its signing keys. Required (OIDC Discovery §3 marks it REQUIRED),
-    #: because the ID token is the identity now (ADR 0072) and an issuer whose keys cannot be read
+    #: because the ID token is the identity now and an issuer whose keys cannot be read
     #: is one nobody can be signed in against.
     jwks_url: str
     #: The issuer's own name for itself, **verbatim** — kept, not merely compared. The comparison
@@ -116,7 +114,7 @@ class OidcEndpoints:
     #: to match to the byte; ``iss`` in an ID token does have to (OIDC Core §3.1.3.7 step 2), and it
     #: is this string it must equal.
     issuer: str
-    #: No ``userinfo_endpoint``: identity comes from the ID token (ADR 0072), nothing reads that
+    #: No ``userinfo_endpoint``: identity comes from the ID token, nothing reads that
     #: endpoint, and a document that omits it is a conformant one.
     #: How the token endpoint wants this client authenticated, from
     #: ``token_endpoint_auth_methods_supported``. Basic when the issuer offers it — OIDC Discovery
@@ -144,7 +142,7 @@ def oidc_user_factory(name: str) -> Callable[[dict[str, Any]], User]:
     """A ``user_factory`` for standard OIDC claims, namespaced under provider ``name``.
 
     ``sub`` is the only claim OIDC guarantees, so its absence is an error. It is no longer the
-    account key, though — under retired record 0069; current contract: ADR 0237 the account is the verified
+    account key, though — the account is the verified
     email and ``sub`` is the *identity* that links to it, so a person who signs in here and with a password is
     one row.
     A missing email is an error for the same reason: without one there is nothing to link on, and
@@ -154,7 +152,7 @@ def oidc_user_factory(name: str) -> Callable[[dict[str, Any]], User]:
     package already reads, so tenant derivation and the linking rule work here without a second
     spelling to check.
 
-    The claims are the *verified* ID token's (ADR 0072) — the caller has already checked the
+    The claims are the *verified* ID token's — the caller has already checked the
     signature, issuer, audience, expiry and nonce. This factory's own two refusals are about what
     the token has to *say*, not whether the issuer really said it.
     """
@@ -206,8 +204,7 @@ def issuer_tenant_key(name: str) -> Callable[[User], str]:
     addresses happen to be in. A domain rule excludes the contractor and admits the stranger.
 
     An issuer that genuinely serves several organisations wants something else, and passes
-    ``tenant_from``; that is a deliberate per-deployment answer rather than a default to fall into
-    (ADR 0051).
+    ``tenant_from``; that is a deliberate per-deployment answer rather than a default to fall into.
     """
 
     def tenant_key(user: User) -> str:
@@ -225,7 +222,7 @@ class OidcSignInProvider(Generic[TUser]):
     A second implementation of "redeem a code, write a session" is a second place for those to
     diverge, and the only thing genuinely new here is *where the endpoints come from*.
 
-    Verification of the ID token is this class's own (ADR 0072), and deliberately not the backend's:
+    Verification of the ID token is this class's own, and deliberately not the backend's:
     what a token has to say — which issuer, which audience, how much clock skew — is a fact about
     *this* provider, and a backend that decided it would be deciding it for every provider at once.
     """
@@ -454,7 +451,7 @@ class OidcSignInProvider(Generic[TUser]):
         )
 
     async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
-        """Finish a sign-in from claims the launcher verified (ADR 0144), through this issuer's factory."""
+        """Finish a sign-in from claims the launcher verified, through this issuer's factory."""
         return outcome_of(await (await self._backend(db)).authenticate_with_claims(claims))
 
     async def _backend(self, db: Database) -> OAuth2AuthenticationBackend:

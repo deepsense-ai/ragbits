@@ -1,5 +1,5 @@
 /**
- * The desktop app's download (ADR 0275): the account row links to the app for the reader's own
+ * The desktop app's download: the account row links to the app for the reader's own
  * platform, where the server's desktop channel offers one.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'

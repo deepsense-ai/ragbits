@@ -1,4 +1,4 @@
-//! Where a new project gets its Python packages and the chat UI from (ADR 0277).
+//! Where a new project gets its Python packages and the chat UI from.
 //!
 //! Two sources, checked in order:
 //!

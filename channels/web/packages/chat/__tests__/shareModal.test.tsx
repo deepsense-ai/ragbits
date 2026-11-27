@@ -84,7 +84,7 @@ describe('ShareModal email validation', () => {
     })
 })
 
-describe('ShareModal invites hand back nothing to relay (ADR 0017)', () => {
+describe('ShareModal invites hand back nothing to relay', () => {
     it('tells the owner an unregistered invitee will see it after signing in — with no link', async () => {
         const client = open(
             stubClient({

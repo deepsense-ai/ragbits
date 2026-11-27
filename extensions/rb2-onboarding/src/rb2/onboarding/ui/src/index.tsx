@@ -1,5 +1,5 @@
 /**
- * The onboarding extension's frontend plugin (ADR 0149): *Take a tour* and *What's new* workspace
+ * The onboarding extension's frontend plugin: *Take a tour* and *What's new* workspace
  * entries, the guided tour, and the release-notes drawer.
  *
  * Lives with the extension that owns the `/api/onboarding/*` routes; `ragbits-ui build` compiles it

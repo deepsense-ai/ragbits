@@ -1,7 +1,7 @@
 """A throwaway OIDC issuer on :9000 (or ``DEV_OIDC_PORT``) — enough of the spec to drive a real browser sign-in.
 
 Stands in for a company IdP (Okta, Auth0, Keycloak, Entra) so the generic OIDC provider
-(`OidcSignInProvider`, ADR 0050) can be exercised end to end with no Docker, no cloud tenant and no
+(`OidcSignInProvider`) can be exercised end to end with no Docker, no cloud tenant and no
 account. `mise run dev` starts it; nothing else depends on it.
 
 **Not a product, and not a reference.** No PKCE, no consent screen, and the login form lets the
@@ -10,7 +10,7 @@ claims a pre-created grant, what an unverified address may do) easy to poke at f
 point anything real at it.
 
 **The signatures, though, are real.** ragbits verifies the ID token against this issuer's published
-keys and refuses one it cannot verify (ADR 0059), so an issuer that signed nothing would not be a
+keys and refuses one it cannot verify, so an issuer that signed nothing would not be a
 simpler toy — it would be one nothing can sign in against. The key is generated at startup rather
 than pinned, which makes **a restart a key rotation** — the cheapest way to see the unknown-`kid`
 path by hand. The first sign-in after a restart normally just works: the token names a key ragbits
@@ -222,7 +222,7 @@ def token(code: str = Form(), grant_type: str = Form(default="authorization_code
 def userinfo(authorization: str = Header(default="")) -> JSONResponse | dict:
     """The claims behind a token.
 
-    Nothing in ragbits reads this any more — identity comes from the signed ID token (ADR 0059) — but
+    Nothing in ragbits reads this any more — identity comes from the signed ID token — but
     it is kept because the landing page advertises it and because `curl`-ing it is the quickest way
     to see what this issuer thinks it just asserted. `Header(...)` on purpose: a bare `str` default
     would make this a *query* parameter, and the endpoint would answer `{}` to every real bearer

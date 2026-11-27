@@ -31,7 +31,7 @@ from .config import connection_encryption_key
 
 logger = logging.getLogger(__name__)
 
-#: The extension id — durable, spelled once and owned here (ADR 0020); the entry point,
+#: The extension id — durable, spelled once and owned here; the entry point,
 #: ``Extension.id`` and the storage module handle all read it from here. The web channel spells the
 #: same string as ``CONNECTIONS_FEATURE_KEY``, the ``features`` slot it mirrors the catalog from — a
 #: slot core names, not this extension's identity.
@@ -44,7 +44,7 @@ CONNECTIONS_MODULE = ModuleHandle(EXTENSION_ID)
 # (see `_encode`); `expires_at` is nullable — None means "never expires / not applicable," a
 # value in the past means "refresh before use," not "row is garbage" (grants are never
 # TTL-swept; only the CSRF states below are).
-# Replicates (ADR 0031) — a grant must survive a cohort move; encryption at rest of the
+# Replicates — a grant must survive a cohort move; encryption at rest of the
 # replicated copy is #256. `tenant_id` is not part of the key (the key is the resolver's, opaque to
 # this store) but is recorded in the value so a tenant erase can reach the row on the aggregate,
 # which resolves a row's scope from its own `tenant`/`tenant_id` field; it is None for a grant
@@ -57,19 +57,19 @@ GRANTS = CONNECTIONS_MODULE.table("grants", key=("scope_key", "connection_id"))
 # never a client-supplied query param. `connection_ids` is the whole list a merged consent was
 # minted for (`BundleConnectable`); `connection_id` stays its first entry so a row reads the same
 # way whichever flow wrote it. The tenant is on the row for the same reason as the rest: the
-# callback route has no principal, and the grant it writes has to name its scope (ADR 0033).
+# callback route has no principal, and the grant it writes has to name its scope.
 # Consumed exactly once (`consume_oauth_state` deletes on read), otherwise expired after
 # `_STATE_TTL_MINUTES` and swept by `cleanup_expired`. A single-use nonce,
 # consumed by the instance that minted it — so it never replicates.
 OAUTH_STATES = CONNECTIONS_MODULE.table("oauth_states", key=("state",), replicate=False)
 # -> {ok, connection_id, reason, origin, return_to, expires_at}
-# A callback's outcome, waiting for the app's result page to read it (ADR 0224). The reason can
+# A callback's outcome, waiting for the app's result page to read it. The reason can
 # name an email address, so it travels under a random id rather than in the popup's URL. Readable
 # until it expires after `_RESULT_TTL_MINUTES`, then swept with the states. Holds no tenant: it
 # is gone before an erase could matter. Read by the instance that wrote it.
 POPUP_RESULTS = CONNECTIONS_MODULE.table("popup_results", key=("result_id",), replicate=False)
 # -> {epoch, tenant_id, updated_at}
-# The authorization generation of one (scope_key, connection_id) (ADR 0202): bumped, in the same
+# The authorization generation of one (scope_key, connection_id): bumped, in the same
 # transaction, by every revocation — a Disconnect, an operator unbinding a service account, a service account disabled.
 # A state row records the generation it was minted at and a callback may write its grant only while
 # that is still current, so a consent begun before a revocation cannot finish after it. A grant row
@@ -79,14 +79,14 @@ POPUP_RESULTS = CONNECTIONS_MODULE.table("popup_results", key=("result_id",), re
 EPOCHS = CONNECTIONS_MODULE.table("epochs", key=("scope_key", "connection_id"))
 # -> {bound_by, bound_at}
 # A shared service account's deliberate use of a connection whose credential is not per account — a
-# tenant-wide OAuth grant, a static project key (ADR 0202). Keyed by the service account's own account, never
+# tenant-wide OAuth grant, a static project key. Keyed by the service account's own account, never
 # by the resolver's scope key: that key is the tenant's for these credentials, and every service account of the
 # tenant would share one row. Unbinding deletes this row and never the shared credential behind it.
 SERVICE_ACCOUNT_BINDINGS = CONNECTIONS_MODULE.table(
     "service_account_bindings", key=("tenant_id", "account_id", "connection_id")
 )
 # -> {event, by, at, tenant_id}
-# The last operator decision about one connection of one place (ADR 0210): ``consent_started``,
+# The last operator decision about one connection of one place: ``consent_started``,
 # ``consent_cancelled``, ``bound`` (a shared credential), ``revoked`` (its own grant) or ``unbound``
 # (a shared binding) — what tells a connection revoked since from one never bound, and who did it.
 # Written in the very transaction that makes the change, so a later decision can never be overwritten
@@ -95,7 +95,7 @@ SERVICE_ACCOUNT_EVENTS = CONNECTIONS_MODULE.table(
     "service_account_events", key=("tenant_id", "account_id", "connection_id")
 )
 # -> {outcome, error, at, fence, tenant_id}
-# What a service account's turn last observed through one connection (ADR 0210), by ``kind``: ``credential`` —
+# What a service account's turn last observed through one connection, by ``kind``: ``credential`` —
 # its credential ``resolved`` or was ``unresolved`` (a refresh refused, a key gone) — and ``call`` —
 # its last tool call ``answered`` or ``raised`` (``error`` is the exception's type, never its
 # message). Neither is the provider's health: a tool may fail before reaching the provider, or answer
@@ -125,7 +125,7 @@ RESULT_REFRESH = timedelta(minutes=5)
 
 
 class GrantRevoked(Exception):
-    """A grant write that a revocation overtook (ADR 0202): a consent minted before the connection
+    """A grant write that a revocation overtook: a consent minted before the connection
     was disconnected or unbound, or a refresh of a grant that was revoked — and perhaps granted again —
     while it ran. Nothing is written. Raised to the writer; the callback route shows it to the person."""
 
@@ -147,7 +147,7 @@ def _now() -> datetime:
 
 @dataclass(frozen=True)
 class ServiceAccountEvent:
-    """Who made an operator's change to a service account's connection, for its event row (ADR 0210)."""
+    """Who made an operator's change to a service account's connection, for its event row."""
 
     account_id: str
     by: str | None
@@ -163,7 +163,7 @@ def _pending_in(view: ReadView, scope_key: str, connection_id: str, now: datetim
 
 
 def _current_in(view: ReadView, fence: Sequence[Sequence[Any]]) -> bool:
-    """Whether every entry of a service account observation's fence still holds (ADR 0210)."""
+    """Whether every entry of a service account observation's fence still holds."""
 
     def holds(entry: Sequence[Any]) -> bool:
         if len(entry) != 4:
@@ -186,7 +186,7 @@ def _revision_of(row: dict | None) -> int:
 
 def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     """The extension's ``on_tenant_erase`` for a service account's connection evidence and bindings — every
-    table here keyed by tenant first (ADR 0210). Grants, keyed by the resolver's opaque key, are not
+    table here keyed by tenant first. Grants, keyed by the resolver's opaque key, are not
     reached by a prefix and are left to their own erase, as before."""
     return {
         table.name: view.delete_prefix(table, tenant_id)
@@ -250,7 +250,7 @@ class PendingAuthorization:
     #: Connect, the whole group for a merged consent. Always non-empty and always led by
     #: ``connection_id``, so a caller that only knows the singular field is never lied to.
     connection_ids: tuple[str, ...]
-    #: The authorization generation of each connection when the state was minted (ADR 0202) — the
+    #: The authorization generation of each connection when the state was minted — the
     #: callback's grant write is fenced on it.
     epochs: dict[str, int]
 
@@ -261,28 +261,28 @@ class PendingAuthorization:
 
 @dataclass(frozen=True)
 class PopupResult:
-    """One callback's outcome as the app's result page reads it (ADR 0224). ``origin`` is the
+    """One callback's outcome as the app's result page reads it. ``origin`` is the
     opener's, already checked against the allowed origins, or ``None`` when none is known."""
 
     ok: bool
     connection_id: str | None
     reason: str | None
     origin: str | None
-    #: The page the consent started from, checked at authorize time (ADR 0225).
+    #: The page the consent started from, checked at authorize time.
     return_to: str | None = None
 
 
 class ConnectionGrantStore:
     """The grant table's async surface, bound to the tenant whose grants it is about to touch.
 
-    ``tenant_id`` is the scope every write names (ADR 0033): the key is the resolver's opaque
+    ``tenant_id`` is the scope every write names: the key is the resolver's opaque
     ``scope_key``, so neither the change journal nor the aggregate can read a tenant off a grant
     row — the writer has to say it. It is recorded twice, and both copies are needed: on the
     envelope, so a tenant erase drops the grant's queued rows and its tombstone is filed under the
     right tenant; and in the row value, because the aggregate's erase matches a row by the row's
     own ``tenant``/``tenant_id`` field, not by the envelope's.
 
-    ``None`` is the declared exception (#220 C12), not an oversight: a caller that genuinely has
+    ``None`` is the declared exception, not an oversight: a caller that genuinely has
     no tenant. Every route and the turn path have one — ``Principal.tenant_key`` is a ``str``, and
     an embed token falls back to its ``user_id`` for it — so the tenant-less store is what reads
     the state row in the callback (before the row says which tenant it is) and what sweeps expired
@@ -298,7 +298,7 @@ class ConnectionGrantStore:
         fence: dict[tuple[str, str], int] | None = None,
         refresh_only: bool = False,
     ) -> None:
-        """``fence`` and ``refresh_only`` are the two writers a revocation must overtake (ADR 0202).
+        """``fence`` and ``refresh_only`` are the two writers a revocation must overtake.
         A **fenced** store is a callback's: it writes a grant only while each fenced
         ``(scope_key, connection_id)`` is still at the generation its state was minted at. A
         **refresh-only** store is a turn's or a listing's: it never creates a grant, and it updates
@@ -309,7 +309,7 @@ class ConnectionGrantStore:
         self._fence = dict(fence or {})
         self._refresh_only = refresh_only
         #: ``(generation, revision)`` of each grant this store read — what a refresh-only write
-        #: must still find (ADR 0202, ADR 0210).
+        #: must still find.
         self._read: dict[tuple[str, str], tuple[int, int]] = {}
 
     # --- grant CRUD -------------------------------------------------------------------------
@@ -356,9 +356,9 @@ class ConnectionGrantStore:
         self, scope_key: str, connection_id: str, *, service_account: ServiceAccountEvent | None = None
     ) -> bool:
         """Revoke: delete the grant, bump its authorization generation and drop every consent still
-        pending for it, in one transaction (ADR 0202). Neither a consent minted before this nor a
+        pending for it, in one transaction. Neither a consent minted before this nor a
         refresh running across it can write the credential back. ``service_account`` records the operator's
-        ``revoked`` in the same transaction, when a grant was there (ADR 0210)."""
+        ``revoked`` in the same transaction, when a grant was there."""
 
         def body(txn: WriteView) -> bool:
             deleted = self._revoke_in(txn, scope_key, connection_id)
@@ -369,7 +369,7 @@ class ConnectionGrantStore:
         return await self.db.awrite(body, GRANTS.module_id, replicate=Context(self.tenant_id))
 
     async def cancel_pending(self, scope_key: str, connection_id: str, *, service_account: ServiceAccountEvent) -> bool:
-        """An operator's cancel of a service account's pending consent (ADR 0210): what :meth:`revoke_pending`
+        """An operator's cancel of a service account's pending consent: what :meth:`revoke_pending`
         does — every pending state dropped, the generation bumped, the grant kept — and the
         ``consent_cancelled`` event, in one transaction. Whether a consent was pending."""
         now = _now()
@@ -398,7 +398,7 @@ class ConnectionGrantStore:
     async def generation(self, scope_key: str, connection_id: str) -> int:
         return await self.db.aread(lambda view: _generation_in(view, scope_key, connection_id))
 
-    # --- a service account's binding of a shared credential (ADR 0202) -------------------------------------
+    # --- a service account's binding of a shared credential -------------------------------------
 
     async def bind_shared(self, account_id: str, connection_id: str, *, by: str, choice: str | None = None) -> None:
         """Write the service account's binding of a shared credential — fenced like a consent's state: a store
@@ -410,7 +410,7 @@ class ConnectionGrantStore:
             self._check_fence_in(txn)
             existing = txn.get(SERVICE_ACCOUNT_BINDINGS, key)
             if existing is not None and existing.get("choice") != choice:
-                # Another named credential than the one bound (ADR 0211): a switch, fenced like an
+                # Another named credential than the one bound: a switch, fenced like an
                 # unbind, so nothing observed of the old credential is read about the new one.
                 self._bump_in(txn, *self.binding_fence_key(account_id, connection_id))
             txn.put(SERVICE_ACCOUNT_BINDINGS, key, {"bound_by": by, "bound_at": _now(), "choice": choice})
@@ -458,7 +458,7 @@ class ConnectionGrantStore:
         key = (self._service_account_tenant(), account_id, connection_id)
         return await self.db.aread(lambda view: view.get(SERVICE_ACCOUNT_BINDINGS, key))
 
-    # --- what the console says about a service account's connection (ADR 0210) -----------------------------
+    # --- what the console says about a service account's connection -----------------------------
 
     async def pending_consent(self, scope_key: str, connection_id: str) -> datetime | None:
         """When the latest unexpired consent begun for ``(scope_key, connection_id)`` expires — a
@@ -619,7 +619,7 @@ class ConnectionGrantStore:
         return_to: str | None = None,
     ) -> str:
         """Keep a callback's outcome for the app's result page and return the one-time id it is
-        read back under (ADR 0224)."""
+        read back under."""
         result_id = secrets.token_urlsafe(32)
         row = {
             "ok": ok,
@@ -754,7 +754,7 @@ class ConnectionGrantStore:
                 # The generation this credential belongs to: a refresh that read an older one, or a
                 # row since revoked and granted again, does not overwrite it.
                 "epoch": generation,
-                # Which credential this is (ADR 0210): a refresh keeps it, any other write — a new
+                # Which credential this is: a refresh keeps it, any other write — a new
                 # consent replacing the grant, with or without a revocation first — is a new one.
                 "revision": _revision_of(existing)
                 if self._refresh_only and existing is not None

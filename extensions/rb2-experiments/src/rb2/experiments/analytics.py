@@ -1,4 +1,4 @@
-"""The experiments' tables on the Analytics page, provided datasets (ADR 0270).
+"""The experiments' tables on the Analytics page, provided datasets.
 
 Declared under ``rb2.analytics.datasets`` as ``experiments``, so ``rb2-analytics`` discovers it and
 serves these only while this extension is enabled. Imported only by that discovery — the extension

@@ -1,5 +1,5 @@
 /**
- * The composer's upload limits come from `/api/config` `ui.upload_limits` (ADR 0102), the same
+ * The composer's upload limits come from `/api/config` `ui.upload_limits`, the same
  * object the request gate enforces. A host prop can still override them; without usable limits
  * the widget offers no uploads rather than pre-validating with guessed caps.
  */

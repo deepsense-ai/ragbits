@@ -1,4 +1,4 @@
-"""What a theme is built from (ADR 0272): an :class:`~rb2.ext.Extension` whose ``theme`` part is a
+"""What a theme is built from: an :class:`~rb2.ext.Extension` whose ``theme`` part is a
 :class:`Theme` of two :class:`Palette` halves, declared under the ``rb2.themes`` entry-point group::
 
     from rb2.ext import Extension

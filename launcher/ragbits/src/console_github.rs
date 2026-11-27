@@ -1,8 +1,8 @@
-//! Sign in with GitHub, run by the launcher (ADR 0276).
+//! Sign in with GitHub, run by the launcher.
 //!
 //! GitHub's OAuth apps speak OAuth 2.0 and not OpenID Connect: the token endpoint answers with an
 //! access token and nothing signed about who the person is. Every other redirect provider here is
-//! an issuer whose ID token is verified (ADR 0072), so GitHub is a provider kind of its own,
+//! an issuer whose ID token is verified, so GitHub is a provider kind of its own,
 //! `kind = "github"`, with fixed endpoints and no discovery. Identity is read from GitHub's API
 //! with the token the exchange just bought: `/user` for the stable numeric id, `/user/emails` for
 //! the primary address and whether GitHub verified it, and, when the entry names an

@@ -1,7 +1,7 @@
 //! Durable launcher state: operator accounts, sessions, signing keys and runtime metadata.
 //! Project configuration is never persisted here. Existing project rows are ignored.
 //!
-//! The rows live in the launcher store ([`crate::store`], ADR 0239): `state/registry.redb`
+//! The rows live in the launcher store ([`crate::store`]): `state/registry.redb`
 //! for a file deployment, the launcher's schema of the record database for a PostgreSQL one. A
 //! PostgreSQL store that is still empty takes over an existing `registry.redb` once at boot, so a
 //! deployment moving off its volume keeps its operators, sessions and signing seed.
@@ -209,7 +209,7 @@ impl Registry {
     /// The underlying database, for sibling modules that keep their own tables in this file.
     ///
     /// `crate::admin_accounts` owns the `admin/*` tables (console accounts, credentials, sessions)
-    /// and follows the same rules this module does — module-prefixed table names (ADR 0014), JSON
+    /// and follows the same rules this module does — module-prefixed table names, JSON
     /// values, reads that tolerate a table never created. Handing out the database rather than
     /// growing this module keeps the registry about the project map.
     pub(crate) fn database(&self) -> &Store {

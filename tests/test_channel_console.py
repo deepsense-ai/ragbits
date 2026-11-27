@@ -1,4 +1,4 @@
-"""The console's channel list (ADR 0181): ``GET /api/console/channels`` lists every channel the
+"""The console's channel list: ``GET /api/console/channels`` lists every channel the
 application added, each as it describes itself, and only to a launcher call carrying ``channels-read``."""
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def test_only_a_launcher_call_for_channels_read_is_served(tmp_path: Path, launch
             assert client.get(CHANNELS, headers=launcher.headers(scope)).status_code == 401
 
 
-# --- channel actions (ADR 0198) -------------------------------------------------------------------
+# --- channel actions -------------------------------------------------------------------
 
 
 async def administer_bot(runtime: AgentRuntime, action: ChannelAction) -> dict:

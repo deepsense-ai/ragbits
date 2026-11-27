@@ -12,10 +12,6 @@ conversation whichever way you reach it; a reply with more than text opens the a
 | The pet in the corner | `rb2-pets`, installed in the workspace — each person's pick from the web chat |
 | The agent — short, plain answers for a small card and a speaker | `agent.py` |
 
-See [ADR 0263](../../docs/adr/0263-the-desktop-channel-is-a-native-app-over-its-own-agui-route.md),
-[ADR 0264](../../docs/adr/0264-voice-is-an-extension-with-transcriber-and-synthesizer-providers.md)
-and [ADR 0273](../../docs/adr/0273-the-desktop-app-starts-hidden-signs-in-itself-and-opens-a-sidebar-for-rich-replies.md).
-
 ## Run it
 
 ```bash

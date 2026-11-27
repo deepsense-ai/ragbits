@@ -1,4 +1,4 @@
-"""The fenced SDK checkpoint lifecycle (ADR 0127 §0.8, T10).
+"""The fenced SDK checkpoint lifecycle.
 
 What these assert, in the order the acceptance criteria state them:
 
@@ -380,7 +380,7 @@ class TestPromotion:
 
 
 class TestCleanup:
-    def test_the_shipped_policies_are_what_the_adr_declares(self):
+    def test_the_shipped_policies_are_as_declared(self):
         claude = DEFAULT_POLICIES[CLAUDE_SESSION_KIND]
         assert (claude.on_commit, claude.on_cancelled) == (PROMOTE, PROMOTE)
         assert (claude.on_failed, claude.on_abandoned) == (DISCARD, DISCARD)

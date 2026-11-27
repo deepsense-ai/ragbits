@@ -1,5 +1,5 @@
 /**
- * The `connections.required` event's face (ADR 0176): the agent tried a tool of a connection this
+ * The `connections.required` event's face: the agent tried a tool of a connection this
  * user has not connected, so the conversation asks them to connect it, right where it happened.
  *
  * The button runs the same popup flow as the Connections panel (`useConnections`), so it opens
@@ -8,7 +8,7 @@
  * that renders already connected (a replay, or a connection made elsewhere before it mounted) only
  * says so: there is nothing left to click.
  *
- * With `autoContinue` (ADR 0229), connecting from *this* card continues by itself: the follow-up
+ * With `autoContinue`, connecting from *this* card continues by itself: the follow-up
  * goes once, as soon as the store takes a message (`ChatStore.sendMessage` says whether it did),
  * and the card settles once that reply is complete. A connection made elsewhere still offers
  * Continue, and a consent from the card that ends without connecting sends nothing later.
@@ -59,7 +59,7 @@ export interface ConnectionRequiredCardProps {
     className?: string
 }
 
-/** Remembers, across a same-tab consent's reload (ADR 0225), that Connect was pressed on this card. */
+/** Remembers, across a same-tab consent's reload, that Connect was pressed on this card. */
 const PRESSED_MARK = 'ragbits.connections.card.'
 
 function pressedHere(key: string): boolean {
@@ -111,7 +111,7 @@ export function ConnectionRequiredCard({ item, ctx: suppliedCtx, autoContinue = 
     const connected = row?.connected === true
     // Continue is for a connection made while this card was up — the user's answer to it. One that
     // was already connected when the card first read the listing is history, not a question.
-    // A same-tab consent (ADR 0225) reloads the page, so a card it returns to reads the connection
+    // A same-tab consent reloads the page, so a card it returns to reads the connection
     // as already connected; the mark it left says the connection is the answer to this card.
     const [askedHere, setAskedHere] = useState(() => (request ? returnedFromConsent(request.connectionId) : false))
     const [continued, setContinued] = useState(false)

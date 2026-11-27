@@ -1,4 +1,4 @@
-//! Access: one person, one row, across the launcher's accounts and a project's (ADR 0222).
+//! Access: one person, one row, across the launcher's accounts and a project's.
 //!
 //! The console's Users and Service accounts pages read and write here. Two stores stay behind it,
 //! each the authority for what it evaluates: `admin/accounts` for console permissions, and the
@@ -284,7 +284,7 @@ async fn project_listing(
     listing
 }
 
-/// 404 for a path naming a project this launcher does not run (ADR 0240). The permission gates no
+/// 404 for a path naming a project this launcher does not run. The permission gates no
 /// longer look at the project in the path, so the handlers that do not relay say so themselves.
 async fn not_this_project(state: &AppState, name: &str) -> Option<Response> {
     (!state.config.read().await.serves(name))
@@ -775,7 +775,7 @@ pub async fn bulk_accounts(
 }
 
 /// `DELETE /api/agents/{name}/access/accounts` — remove a person from the planes named. Their
-/// history is not touched (ADR 0147); erasing it is a separate operation.
+/// history is not touched; erasing it is a separate operation.
 pub async fn remove_account(
     State(state): State<AppState>,
     Path(name): Path<String>,

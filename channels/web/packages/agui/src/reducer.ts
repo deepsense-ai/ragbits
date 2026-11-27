@@ -76,7 +76,7 @@ export interface UserMessageEntry {
     content: string
     attachments?: UserAttachment[]
     /** Who wrote this turn, when it wasn't the conversation's owner — a conversation shared with
-     *  write access has more than one possible author (ADR 0017). Absent means the owner, which
+     *  write access has more than one possible author. Absent means the owner, which
      *  is also how every turn recorded before write sharing reads. */
     authorName?: string
     /** `false` when `id` was made up on the client because the replay carried none, so the server
@@ -88,9 +88,9 @@ export interface ConfirmationResponseEntry {
     type: 'CONFIRMATION_RESPONSE'
     confirmationId: string
     confirmed: boolean
-    /** The answer waits for the run's other cards before it is sent (ADR 0217). */
+    /** The answer waits for the run's other cards before it is sent. */
     queued?: boolean
-    /** The approval changed the call's arguments (ADR 0217). */
+    /** The approval changed the call's arguments. */
     edited?: boolean
     /** A questionnaire's answers: the card is `answered`, neither approved nor declined. */
     answer?: QuestionnaireAnswer
@@ -118,7 +118,7 @@ export interface UserItem {
     id: string
     text: string
     attachments?: UserAttachment[]
-    /** Who wrote this turn, when it wasn't the conversation's owner (ADR 0017). Absent means
+    /** Who wrote this turn, when it wasn't the conversation's owner. Absent means
      *  the owner — which is also how every turn recorded before write sharing reads. */
     authorName?: string
     /** `false` when `id` was made up on the client (a replay or a snapshot that carried none), so
@@ -266,8 +266,7 @@ export interface AnnotationsItem {
 /** `answered`: the interrupt asked a question and got an answer — not an approval, not a decline. */
 /**
  * `skipped`: the user sent a message past the card without answering it. A resume answers only the
- * latest run's interrupts (ADR 0005), so nothing can answer it any more, and the call did not run
- * (ADR 0217).
+ * latest run's interrupts, so nothing can answer it any more, and the call did not run.
  */
 export type ConfirmationDecision = 'pending' | 'confirmed' | 'declined' | 'answered' | 'skipped'
 
@@ -285,11 +284,11 @@ export interface ConfirmationItem {
     decision: ConfirmationDecision
     /**
      * Answered here, but not sent yet: the run raised other cards still pending, and the answers go
-     * out together in one resume once none is (ADR 0217). Cleared when the last of them is answered
+     * out together in one resume once none is. Cleared when the last of them is answered
      * and the answers go out.
      */
     queued?: boolean
-    /** Approved with the user's edits to the arguments (ADR 0217); `args` still holds the proposed ones. */
+    /** Approved with the user's edits to the arguments; `args` still holds the proposed ones. */
     edited?: boolean
     /** Set when the interrupt asks questions (reason `"questionnaire"`) rather than to run a tool. */
     questionnaire?: Questionnaire
@@ -317,7 +316,7 @@ export interface ErrorItem {
 export type CompactionPhase = 'running' | 'done' | 'interrupted'
 
 /**
- * A compaction of the conversation's history (ADR 0157), at the place in the timeline it ran.
+ * A compaction of the conversation's history, at the place in the timeline it ran.
  *
  * One item for the pair of `ragbits.compaction` events: `running` from `phase: "started"`, `done`
  * once `phase: "done"` lands on the same item. A run that ends before the compaction reports back
@@ -392,7 +391,7 @@ export type TimelineItem =
  * `RUN_ERROR` codes the turn notice renders itself, so the fold appends no timeline block for them.
  *
  * Both mean "nothing was recorded": the turn was refused before it started, or it ran and its
- * persist was dropped (ADR 0056). Every other code keeps the generic error block — `not_found`,
+ * persist was dropped. Every other code keeps the generic error block — `not_found`,
  * `unknown_agent`, the attachment refusals and the provider failures are all things a writer reads
  * once, in place, with no action attached.
  */
@@ -409,7 +408,7 @@ export const NOTICE_OWNED_ERROR_CODES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * The context gauge's reading, from the last `ragbits.context_usage` in the log (ADR 0157).
+ * The context gauge's reading, from the last `ragbits.context_usage` in the log.
  * `budgetTokens` is 100% and the auto-compact point; `resolved` is false when the window is a guess.
  */
 export interface ContextUsage {
@@ -460,7 +459,7 @@ export interface Conversation {
      * (`conversation_busy`) and a dropped turn (`turn_not_saved`) apart from an
      * ordinary transport failure, and the wording alone cannot carry that — the
      * divergence heuristic fires on any transition into `'error'`, which is
-     * exactly what those two produce (ADR 0056).
+     * exactly what those two produce.
      */
     errorCode: string | null
 }
@@ -687,7 +686,7 @@ export function reduceEntry(
         case 'USER_MESSAGE':
             // A send retires the previous turn's error whole — code included — or the
             // notice would keep claiming the in-flight message "wasn't sent" until
-            // RUN_STARTED clears it (ADR 0056).
+            // RUN_STARTED clears it.
             return appendItem(
                 {
                     ...withPendingSkipped(conv),
@@ -714,7 +713,7 @@ export function reduceEntry(
 
         case 'CONFIRMATION_RESPONSE':
             return decideConfirmation(
-                // The answer that is not held sends the held ones with it (ADR 0217).
+                // The answer that is not held sends the held ones with it.
                 entry.queued ? conv : withQueuedAnswersSent(conv),
                 entry.confirmationId,
                 isRecord(entry.answer) ? 'answered' : entry.confirmed ? 'confirmed' : 'declined',
@@ -762,7 +761,7 @@ export function reduceEntry(
             return {
                 // The turn notice speaks for these two codes, so the timeline stays quiet: one
                 // event gets one rendering, rather than a red block and a banner saying different
-                // words about the same refusal (ADR 0056). The error is still recorded — only the
+                // words about the same refusal. The error is still recorded — only the
                 // block is withheld.
                 ...(NOTICE_OWNED_ERROR_CODES.has(code as string)
                     ? next
@@ -1408,7 +1407,7 @@ function applyCustom(
                               next,
                               decision.interrupt_id,
                               // An answered question approves nothing, so `approved` is false — and
-                              // it is not a decline (ADR 0205).
+                              // it is not a decline.
                               decision.answered === true ? 'answered' : decision.approved ? 'confirmed' : 'declined',
                               { edited: decision.edited === true && decision.approved }
                           )
@@ -1650,7 +1649,7 @@ function openCompaction(conv: Conversation, reason: CompactionReason): Compactio
 /**
  * A user message's wire `content`: plain text, or multimodal parts when files are attached. The
  * inline base64 `data` (just-sent) or `/blobs/{id}` `url` (replayed) rides along so the trailing
- * message carries the bytes/reference the backend needs (ADR 0011, ADR 0005).
+ * message carries the bytes/reference the backend needs.
  */
 function userContent(
     text: string,
@@ -1671,7 +1670,7 @@ function userContent(
 /** Chat history for the next RunAgentInput, derived from the conversation. */
 export function messagesOfConversation(conv: Conversation): AguiMessage[] {
     // Attachment bytes ride only the trailing user message: the backend consumes uploads from that
-    // message alone (ADR 0005), so carrying the (base64) data on earlier messages would resend
+    // message alone, so carrying the (base64) data on earlier messages would resend
     // every prior upload on every turn for nothing. Send earlier user messages as plain text.
     let lastUserIndex = -1
     for (let i = 0; i < conv.items.length; i++) {
@@ -1698,7 +1697,7 @@ export function messagesOfConversation(conv: Conversation): AguiMessage[] {
     return messages
 }
 
-/** The held answers go out with the one that completes the batch (ADR 0217): no card waits any more. */
+/** The held answers go out with the one that completes the batch: no card waits any more. */
 function withQueuedAnswersSent(conv: Conversation): Conversation {
     if (!conv.items.some((item) => item.kind === 'confirmation' && item.queued)) return conv
     return {
@@ -1709,7 +1708,7 @@ function withQueuedAnswersSent(conv: Conversation): Conversation {
     }
 }
 
-/** A message sent past the pending cards leaves them unanswerable: they are skipped (ADR 0217). */
+/** A message sent past the pending cards leaves them unanswerable: they are skipped. */
 function withPendingSkipped(conv: Conversation): Conversation {
     if (!hasPendingConfirmation(conv)) return conv
     return {

@@ -125,7 +125,7 @@ pub fn calculate(operation: &str, data: Value) -> Result<Value> {
             out
         }
         // The Access tab's per-user usage over host records: conversation rows for ownership and
-        // turn fact rows for attribution (ADR 0127 §2; T12).
+        // turn fact rows for attribution.
         "users" => {
             let mut result = ScanResult::empty();
             result.truncated = data["stats"]["truncated"].as_bool().unwrap_or(false);

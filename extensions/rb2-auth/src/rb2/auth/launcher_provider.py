@@ -1,6 +1,6 @@
-"""An issuer the launcher signs people in with, declared without a client (ADR 0172).
+"""An issuer the launcher signs people in with, declared without a client.
 
-Behind the launcher (ADR 0144) the application never runs a redirect flow: the launcher holds the
+Behind the launcher the application never runs a redirect flow: the launcher holds the
 issuer's client, verifies the person and calls the login hook. What the hook needs from the
 application is only its half — the issuer's name, the ``user_factory``, the tenant rule — so this
 provider takes the issuer constant and no client id, secret or redirect URI.
@@ -54,7 +54,7 @@ class LauncherSignInProvider(Generic[TUser]):
 
     @property
     def group_roles(self) -> GroupRoleMapping | None:
-        """The issuer's group-to-role mapping (ADR 0237), checked against the project's roles at boot."""
+        """The issuer's group-to-role mapping, checked against the project's roles at boot."""
         return self._provider.group_roles
 
     async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from rb2.db import ModuleHandle, Schema
 
-#: The extension id — its database module id and the id its state is published under (ADR 0256).
+#: The extension id — its database module id and the id its state is published under.
 EXTENSION_ID = "experiments"
 MODULE = ModuleHandle(EXTENSION_ID)
 EXPERIMENTS = MODULE.table("experiments", key=("id",))

@@ -1,4 +1,4 @@
-"""[ADR 0186] rb2-auth's half of the request-free identity seam: who a linked subject is, and what
+"""rb2-auth's half of the request-free identity seam: who a linked subject is, and what
 this project will record as a link.
 
 ``LinkedIdentityDirectory`` reads ``auth/identities`` — the table a sign-in links through — and ends
@@ -76,8 +76,8 @@ async def test_a_linked_subject_resolves_to_its_account_with_tenant_and_roles(db
     assert principal.user_id == user_id
     assert principal.tenant_key == tenant
     assert (principal.email, principal.email_verified) == (email, True)
-    # The project's own record, and nothing else: roles land on `roles` and copy into `groups`
-    # (ADR 0073); there is no identity provider here to contribute a group of its own.
+    # The project's own record, and nothing else: roles land on `roles` and copy into `groups`;
+    # there is no identity provider here to contribute a group of its own.
     assert principal.roles == ["reviewer", "slack"]
     assert principal.groups == ["reviewer", "slack"]
     assert not principal.anonymous
@@ -162,7 +162,7 @@ async def test_link_refuses_an_address_that_is_not_the_accounts_own(db_conn, acc
 
 async def test_link_refuses_a_subject_that_proves_someone_else(db_conn, accounts):
     alice, alice_email, tenant = await accounts("alice")
-    bob, bob_email, bob_tenant = await accounts("bob")  # a personal account is a tenant of one (ADR 0045)
+    bob, bob_email, bob_tenant = await accounts("bob")  # a personal account is a tenant of one
     directory = LinkedIdentityDirectory(db_conn)
     subject = _subject()
     await directory.link(

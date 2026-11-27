@@ -24,7 +24,7 @@ ragbits-ui = "rb2.ui_build:main"
 ragbits-conform = "rb2.conform:main"
 ragbits-extension = "rb2.ext.scaffold:main"
 
-# The web channel is installed with ragbits (ADR 0168, ADR 0259): available, off until added.
+# The web channel is installed with ragbits: available, off until added.
 [project.entry-points."rb2.channels"]
 web = "rb2.web:WebChannel"
 

@@ -1,14 +1,14 @@
-"""Mapping what an identity provider says about a person's groups onto this project's roles (ADR 0237).
+"""Mapping what an identity provider says about a person's groups onto this project's roles.
 
 A *group* is the identity provider's statement — whoever administers the IdP chose its names — and
 never, on its own, grounds for a decision. A *role* is this project's word, and the thing scopes hang
-off (ADR 0073, ADR 0103). This module is the one deliberate bridge between them: an operator declares,
+off. This module is the one deliberate bridge between them: an operator declares,
 per sign-in provider, which group grants which role, and each sign-in through that provider derives
 the roles its groups map to.
 
 What it never does is touch the roles an operator assigned. The derived roles are kept beside them
 (``auth/users.group_roles``), read as a union with them, and replaced wholesale by the provider's next
-sign-in. An operator's record in ``permissions/account_access`` (ADR 0222) still replaces the lot —
+sign-in. An operator's record in ``permissions/account_access`` still replaces the lot —
 that is the administrator override, and a sign-in never writes it.
 
 Semantics, stated once because every caller depends on them:

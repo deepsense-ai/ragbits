@@ -1,4 +1,4 @@
-"""A native Stop that reaches a process other than the one running the turn (ADR 0203).
+"""A native Stop that reaches a process other than the one running the turn.
 
 Slack delivers ``agent_session_stopped`` to whichever instance its request reaches. The channel's
 registry of active turns (``sessions.py``) is in memory, so on a record store several processes share

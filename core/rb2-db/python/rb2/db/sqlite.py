@@ -397,7 +397,7 @@ class SqliteBackend:
         with self._claims_guard:
             if key in self._claims:
                 # A conversation already running a turn — never a capacity fact, which is why it
-                # is counted apart from the budget exhaustion PostgreSQL can also report (T20).
+                # is counted apart from the budget exhaustion PostgreSQL can also report.
                 observe.emit(observe.CLAIM_ATTEMPT, outcome="busy", wait_s=time.monotonic() - started, backend="sqlite")
                 return None
             self._claims[key] = token
@@ -458,7 +458,7 @@ class SqliteTransaction:
         self._started = time.monotonic()
         self._open = False  # flipped once the connection and its BEGIN are in place
         if write:
-            # T20: this process-wide lock is SQLite's equivalent of PostgreSQL's writer guard, and
+            # This process-wide lock is SQLite's equivalent of PostgreSQL's writer guard, and
             # the wait for it is reported under the same name so an operator comparing the two
             # backends across the cutover reads one series, not two.
             waited = time.monotonic()

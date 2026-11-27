@@ -1,6 +1,6 @@
 """Turn epilogue + async/cancellable classification.
 
-Covers the seam added on top of write-time annotations (ADR 0018):
+Covers the seam added on top of write-time annotations:
 
 * an ``Annotator.classify`` may be **async** (awaited on the loop) or a **sync callable that returns
   a coroutine** (awaited via the ``isawaitable`` fallback) — both land labels;
@@ -8,9 +8,9 @@ Covers the seam added on top of write-time annotations (ADR 0018):
   (``annotations_card`` → a ``rb2.annotations`` CUSTOM frame; arbitrary producers too), and a
   producer that raises is dropped best-effort;
 * an **errored** turn skips after-phase classification and emits no card, but still persists its
-  already-computed ``before``-phase labels (ADR 0018);
+  already-computed ``before``-phase labels;
 * a client disconnect **during the inline classify** no longer cancels it: the commit finishes and
-  the labels are stored (ADR 0164).
+  the labels are stored.
 
 Runs on the shared embedded database (``db_conn`` fixture). The agent is a stub adapter and the
 classifiers are plain callables — no SDK, no network, no API keys.
@@ -217,7 +217,7 @@ def test_epilogue_emits_no_card_when_no_labels(db_conn, tenant, monkeypatch):
     assert _cards(_sse_events(response.text)) == []
 
 
-# --- errored turn (documented skip, ADR 0018) --------------------------------------------------
+# --- errored turn (documented skip) --------------------------------------------------
 
 
 def test_errored_turn_skips_after_phase_and_emits_no_card(db_conn, tenant, monkeypatch):
@@ -244,7 +244,7 @@ def test_errored_turn_skips_after_phase_and_emits_no_card(db_conn, tenant, monke
 def test_errored_turn_still_stores_before_phase_labels(db_conn, tenant, monkeypatch):
     """An errored turn keeps its ``before``-phase labels — they were classified pre-response and
     describe the user's message (a `sensitive` policy flag must survive a failed reply) — while still
-    skipping the after phase and emitting no card (ADR 0018)."""
+    skipping the after phase and emitting no card."""
     annotators = {
         "sensitive": Annotator(
             labels=("sensitive", "other"),
@@ -321,8 +321,8 @@ async def _post_agui_disconnect_when(app, payload: dict, ready: asyncio.Event, *
 
 
 async def test_disconnect_during_inline_classify_lets_it_finish_and_store(db_conn, tenant, monkeypatch):
-    """A client disconnect once the reply is delivered no longer cancels the after-commit work
-    (ADR 0164): the inline classify the disconnect lands on runs to completion and its labels are
+    """A client disconnect once the reply is delivered no longer cancels the after-commit work:
+    the inline classify the disconnect lands on runs to completion and its labels are
     stored — the commit finishes whether anyone is listening or not."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
@@ -361,7 +361,7 @@ async def test_disconnect_during_inline_classify_lets_it_finish_and_store(db_con
     assert _annotations(db_conn, tenant, "c1")["topic"]["main"] == "compensation"
 
 
-# --- classify_inline decoupling (ADR 0018) ------------------------------
+# --- classify_inline decoupling ------------------------------
 
 
 def test_epilogue_without_classify_inline_keeps_background_and_empty_labels(db_conn, tenant, monkeypatch):
@@ -399,7 +399,7 @@ def test_forgot_classify_inline_warns_once(db_conn, tenant, monkeypatch, caplog)
     assert len(hints) == 1  # once per app, not once per turn
 
 
-# --- per-turn budget (ADR 0018) -----------------------------------------
+# --- per-turn budget -----------------------------------------
 
 
 def test_epilogue_budget_drops_a_slow_producer_and_closes_the_stream(db_conn, tenant, monkeypatch, caplog):
@@ -422,7 +422,7 @@ def test_epilogue_budget_drops_a_slow_producer_and_closes_the_stream(db_conn, te
     assert _turn_statuses(db_conn, tenant, "c1") == ["ok"]
 
 
-# --- normalized previous_annotations (ADR 0018) --------------------------
+# --- normalized previous_annotations --------------------------
 
 
 def _topic(text: TurnText) -> str:

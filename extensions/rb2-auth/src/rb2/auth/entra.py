@@ -1,7 +1,7 @@
-"""Microsoft Entra ID (Microsoft 365) as a sign-in provider, for one organisation's tenant (ADR 0237).
+"""Microsoft Entra ID (Microsoft 365) as a sign-in provider, for one organisation's tenant.
 
 Entra is an OpenID Connect issuer, so most of it is the generic path: the launcher discovers the
-tenant's endpoints, verifies the ID token and calls the login hook (ADR 0144). What this module adds
+tenant's endpoints, verifies the ID token and calls the login hook. What this module adds
 is the part Entra answers differently from the OIDC default, each of which would otherwise make a
 working configuration fail or, worse, quietly mean something else:
 
@@ -112,7 +112,7 @@ def entra_user_factory(
     Refuses a token from another tenant (``tid``, or ``iss`` when ``tid`` was not forwarded) — the
     issuer check upstream already should, and this is the second gate. The subject is ``oid`` when
     present. ``User.groups`` carries the ``group_claim`` values, with ``metadata["groups_known"]``
-    saying whether they are complete (ADR 0237).
+    saying whether they are complete.
     """
     tenant = entra_tenant(tenant_id)
     issuer = entra_issuer(tenant)
@@ -165,7 +165,7 @@ def entra_id_provider(
     user_factory: Callable[[dict[str, Any]], TUser | Awaitable[TUser]] | None = None,
     session_expiry_hours: int = 24,
 ) -> LauncherSignInProvider[Any]:
-    """One Entra tenant as a launcher-verified sign-in provider (ADR 0144), ready for ``auth(...)``.
+    """One Entra tenant as a launcher-verified sign-in provider, ready for ``auth(...)``.
 
     ``name`` must match the launcher's provider entry. ``group_roles`` maps app roles (or group ids,
     with ``group_claim="groups"``) to this project's roles; without it, a sign-in derives none.

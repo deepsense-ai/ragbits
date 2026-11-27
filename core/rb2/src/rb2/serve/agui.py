@@ -1,4 +1,4 @@
-"""``POST /agui`` — the AG-UI run endpoint over the runtime, served by every deployment (ADR 0168).
+"""``POST /agui`` — the AG-UI run endpoint over the runtime, served by every deployment.
 
 AG-UI is the common interface: any client that speaks it — the web channel's host app, a widget on
 a host page, a channel's own bridge, a script — starts a turn here. It is not a channel's route:
@@ -36,7 +36,7 @@ logger = logging.getLogger("serve")
 
 #: The channel id a turn started over ``/agui`` is stamped with (``TurnContext.channel_id``,
 #: persisted on the usage row). Still ``"web"``, the id this endpoint was stamped with while the
-#: web channel served it: renaming the stamp would change what recorded turns mean (ADR 0168).
+#: web channel served it: renaming the stamp would change what recorded turns mean.
 AGUI_TURN_CHANNEL = "web"
 
 
@@ -46,7 +46,7 @@ AGUI_TURN_CHANNEL = "web"
 #: reads any bytes at all as "this response is alive".
 SSE_KEEP_ALIVE = ": keep-alive\n\n"
 #: The CUSTOM event a turn's stream opens with while it waits for the previous turn of its
-#: conversation to finish committing (ADR 0164): ``{"reason": "previous_turn_saving"}``.
+#: conversation to finish committing: ``{"reason": "previous_turn_saving"}``.
 TURN_WAITING_EVENT = "ragbits.turn_waiting"
 
 
@@ -54,7 +54,7 @@ class ClosingStreamingResponse(StreamingResponse):
     """A ``StreamingResponse`` that closes its body iterator once the response ends, however it ends.
 
     Starlette leaves the iterator to the garbage collector when the client disconnects, so the
-    generator's ``finally`` (which cancels the turn, ADR 0013) runs whenever it is finalized —
+    generator's ``finally`` (which cancels the turn) runs whenever it is finalized —
     soon on some Python versions, much later on others. Closing it here stops the turn at once.
     """
 
@@ -71,10 +71,10 @@ async def relay_turn(
     runtime: AgentRuntime, payload: RunAgentInput, principal: Principal, *, channel: str = AGUI_TURN_CHANNEL
 ) -> AsyncIterator[str]:
     """Encode one turn's typed events as SSE frames for the client — the HTTP half of
-    the seam (ADR 0034, ADR 0168): AG-UI→SSE is this endpoint's business, the turn is the runtime's.
+    the seam: AG-UI→SSE is this endpoint's business, the turn is the runtime's.
 
     The agent run lives on the runtime's producer task and reaches this generator only through
-    the handle. That decoupling is what makes "stop" actually stop the agent (ADR 0013):
+    the handle. That decoupling is what makes "stop" actually stop the agent:
     the UI's stop just aborts the browser fetch, so the *only* backend signal is the disconnect,
     on which Starlette cancels *this* generator inside an anyio cancel scope that re-delivers
     cancellation on every ``await``. An SDK's own teardown ``await`` (e.g. terminating the Claude
@@ -84,7 +84,7 @@ async def relay_turn(
     """
     encoder = EventEncoder()
     interval = sse_heartbeat_s()
-    # Admission may wait for the conversation's previous turn to finish committing (ADR 0164). The
+    # Admission may wait for the conversation's previous turn to finish committing. The
     # runtime says so once the caller is authorized — never before, which would tell anyone that a
     # save is in flight — and the writer sees "saving the previous reply" while the stream keeps
     # its heartbeat. A disconnect while waiting cancels the admission like any other turn.
@@ -134,7 +134,7 @@ async def relay_turn(
     # The heartbeat (RAGBITS_SSE_HEARTBEAT_S, 0 = off): while the turn writes nothing — a model
     # call, a tool in flight — emit SSE_KEEP_ALIVE so no idle hop on the path (ingress, CDN,
     # Cloudflare's 100 s) closes a healthy stream; a hop closing is a disconnect, and a disconnect
-    # cancels the run (ADR 0013). The pull is one task kept across timeouts and never cancelled by
+    # cancels the run. The pull is one task kept across timeouts and never cancelled by
     # them: TurnHandle.__anext__ advances the delivered-prefix counter before its await, so
     # cancelling a pull mid-flight would make "delivered" a matter of heartbeat timing rather than
     # of the consumer coming back (see _Delivery in rb2.core.runtime).
@@ -192,8 +192,8 @@ async def read_run_input(request: Request) -> RunAgentInput:
 def agui_router(runtime: AgentRuntime) -> APIRouter:
     """``POST /agui`` over ``runtime`` — mounted by ``build_fastapi_app`` on every server."""
     router = APIRouter()
-    # One window per set of routes, held for as long as they are mounted (ADR 0058). It lives
-    # in the closure rather than on `app.state` for the reason ADR 0049 gives about the login
+    # One window per set of routes, held for as long as they are mounted. It lives
+    # in the closure rather than on `app.state` for the same reason as the login
     # throttle: a counter belongs to the thing it protects, and two apps built in one process
     # (every test that does) must not share one.
     turn_cap = FixedWindowLimit(turns_per_hour)
@@ -203,7 +203,7 @@ def agui_router(runtime: AgentRuntime) -> APIRouter:
         # Ahead of reading the body: a turn is the priciest thing an authenticated caller can
         # ask for — a provider call the tenant pays for — and a refusal should cost neither the
         # upload nor the run. The cap counts *requests*; token-spend accounting over the turn
-        # record is the more accurate shape and is deferred, not forgotten (ADR 0058).
+        # record is the more accurate shape and is deferred, not forgotten.
         enforce_cap(turn_cap, principal_key(principal), detail="too many turns started recently; try again later")
         payload = await read_run_input(request)
         return ClosingStreamingResponse(relay_turn(runtime, payload, principal), media_type="text/event-stream")

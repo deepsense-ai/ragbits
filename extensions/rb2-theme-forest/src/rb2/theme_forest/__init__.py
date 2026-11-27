@@ -1,4 +1,4 @@
-"""Forest: a deep-green look for the ragbits chat and the admin console (ADR 0272).
+"""Forest: a deep-green look for the ragbits chat and the admin console.
 
 The reference theme distribution — everything a theme is, in one factory. The palettes state the
 roles that make the look and leave the rest to the ``ragbits`` look it extends; ``forest.css`` holds

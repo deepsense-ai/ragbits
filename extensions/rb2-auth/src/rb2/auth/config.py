@@ -3,12 +3,12 @@
 Everything general — ``load_env``, ``base_url``, ``cookie_path``, ``cookies_secure``,
 ``allowed_origins``, ``validate_return_to``, the tenancy defaults — used to be duplicated here,
 by hand, because this package could not import ``ragbits`` without creating a cycle. Auth is a serve
-extension now (ADR 0039) and the dependency points one way, so those live in
+extension now and the dependency points one way, so those live in
 :mod:`rb2.config` and are re-exported below for the routes that read them.
 
 What is left is genuinely auth's own: the generic OIDC issuer, the secret that signs embed tokens,
 and the project-local roles an operator may hand out. A named issuer's variables (``GOOGLE_*``,
-``SLACK_*``, ``GITHUB_*``) belong to its own distribution (ADR 0165).
+``SLACK_*``, ``GITHUB_*``) belong to its own distribution.
 """
 
 from __future__ import annotations
@@ -209,7 +209,7 @@ def oidc_sign_out_return_param() -> str:
 
 
 def oidc_audience() -> str | None:
-    """``OIDC_AUDIENCE`` — what this deployment's ID tokens name as their ``aud`` (ADR 0072).
+    """``OIDC_AUDIENCE`` — what this deployment's ID tokens name as their ``aud``.
 
     Usually unset, and usually should be: ``aud`` is the client id for the overwhelming majority of
     issuers, which is what an unset value resolves to. Worth setting when an issuer is configured to

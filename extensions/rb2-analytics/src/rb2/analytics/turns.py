@@ -77,7 +77,7 @@ class SubagentFact:
 
 @dataclass(frozen=True)
 class SubagentRunFact:
-    """One declared sub-agent run in a turn: how it ended and how long it took (ADR 0251).
+    """One declared sub-agent run in a turn: how it ended and how long it took.
 
     A grain of its own beside :class:`SubagentFact`, which stays one row per distinct sub-agent per
     turn. ``subagent`` is spelled as there — the label people see, else the declared name — and
@@ -195,7 +195,7 @@ def subagent_run_facts(
     event_rows: RawRows,
 ) -> list[SubagentRunFact]:
     """One conversation's declared sub-agent runs, through the same projection and calculation as
-    :func:`turn_facts` — the turn and call rows date the turns the runs belong to (ADR 0251)."""
+    :func:`turn_facts` — the turn and call rows date the turns the runs belong to."""
     result = _calculate_turns(
         tenant_id=tenant_id,
         conversation_id=conversation_id,

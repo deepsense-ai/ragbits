@@ -136,7 +136,7 @@ def test_undocumented_method_has_empty_description():
 
 
 def test_json_schema_primitives_and_required_vs_default():
-    """The schema is `declare_tool`'s (ADR 0242): the same Pydantic derivation an application's own
+    """The schema is `declare_tool`'s: the same Pydantic derivation an application's own
     tools take, closed to undeclared arguments."""
     assert _spec("create_event").parameters == {
         "type": "object",

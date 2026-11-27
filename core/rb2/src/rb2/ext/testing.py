@@ -1,4 +1,4 @@
-"""Conformance: what every extension must satisfy, checked from its factory (ADR 0257).
+"""Conformance: what every extension must satisfy, checked from its factory.
 
     from rb2.ext.testing import conformance
 
@@ -46,7 +46,7 @@ def conformance(
     if entry_point is not None and entry_point != ext_id:
         found.append(f"{ext_id}: discovered as {entry_point!r}; the entry-point name and the id must match")
 
-    # The record: a table that does not follow a tenant erase is kept by accident (ADR 0257).
+    # The record: a table that does not follow a tenant erase is kept by accident.
     erasure = extension.data.erasure
     if extension.data.schema is not None and (erasure is None or (erasure.tenant is None and not erasure.retains)):
         found.append(

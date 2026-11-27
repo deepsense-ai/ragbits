@@ -1,5 +1,5 @@
 /**
- * The onboarding extension's widget (ADR 0149): the tour for someone who has not finished it, and
+ * The onboarding extension's widget: the tour for someone who has not finished it, and
  * the release notes for someone coming back after a release — never to a newcomer, whose first
  * visit only records the current note as seen, and never both at once.
  *

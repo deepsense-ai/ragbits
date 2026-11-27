@@ -1,6 +1,6 @@
 # rb2-onboarding
 
-First-run guidance for the chat widget, as a serve extension (ADR 0149):
+First-run guidance for the chat widget, as a serve extension:
 
 - **Take a tour** — a guided walk over the widget's controls, started unprompted for a person who has
   not finished it; finishing is a per-person milestone the server keeps.

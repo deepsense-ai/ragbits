@@ -53,7 +53,7 @@ export interface FactsPayload {
     turns: Record<string, unknown>[]
     annotations: Record<string, unknown>[]
     subagents: Record<string, unknown>[]
-    /** One row per declared sub-agent run, with its outcome and duration (ADR 0251). Absent from a
+    /** One row per declared sub-agent run, with its outcome and duration. Absent from a
      *  host that predates the table. */
     subagent_runs?: Record<string, unknown>[]
     /** Absent from a host that predates the table. */

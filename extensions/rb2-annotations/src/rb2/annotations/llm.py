@@ -10,7 +10,7 @@ The whole module is data-in, ``Annotator``-out. It opens no database, reads no c
 fetches nothing: :class:`AnnotationsDocument` is handed to it by whoever holds the record.
 
 **Validation is the trust boundary here, not at classification time.** A stored label is only ever a
-value from the declared set (ADR 0010), so the set has to be well-formed before anything runs — and
+value from the declared set, so the set has to be well-formed before anything runs — and
 these bounds are re-implemented on both sides of the wire: in the launcher, which is what actually
 refuses a bad write, and in the console, which names the field for the operator. Change one, change
 all three:
@@ -97,7 +97,7 @@ class DimensionSpec(BaseModel):
     #: What the classifier reads: this turn's message, or the conversation so far. A dimension that
     #: judges a shift ("did the user change goal?") needs the conversation; most do not.
     input: Literal["message", "conversation"] = "message"
-    #: The taxonomy revision (ADR 0010) — bumped by whoever owns the record whenever the meaning
+    #: The taxonomy revision — bumped by whoever owns the record whenever the meaning
     #: changes, a rewritten prompt included. Never invented here: a spec arrives already stamped.
     version: str = "1"
     enabled: bool = True

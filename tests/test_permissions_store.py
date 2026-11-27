@@ -1,4 +1,4 @@
-"""[ADR 0103] The permissions store: the combination rule, the catalog, and the writes.
+"""The permissions store: the combination rule, the catalog, and the writes.
 
 The rule is one pure function and most of these tests are about it; the rest pin what the store
 does around it — a deleted scope leaves no dangling reference, a stored mapping replaces the

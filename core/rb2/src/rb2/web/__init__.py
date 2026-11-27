@@ -1,4 +1,4 @@
-"""``rb2.web`` — the web channel: the host app and the ``/api/config`` it boots on (ADR 0034, ADR 0168).
+"""``rb2.web`` — the web channel: the host app and the ``/api/config`` it boots on.
 
 The :class:`~rb2.core.channel.Channel` the wheel ships. Installed with ``ragbits`` but **off until
 an application adds it** — ``app.add_channel(WebChannel()...)``; nothing discovers it, and no
@@ -8,7 +8,7 @@ environment variable configures it. It owns what a browser needs beyond the AG-U
   upload policy, the ``features`` map (:meth:`~rb2.core.runtime.AgentRuntime.feature_config`),
   the derived ``ui.plugins``, the added themes (``ui.themes.custom``), and the ``authentication``
   block.
-- ``GET /api/themes/{id}.css`` — each added theme's generated stylesheet (ADR 0272).
+- ``GET /api/themes/{id}.css`` — each added theme's generated stylesheet.
 - the SPA mount — the dist the channel names, served same-origin behind every API route. No dist
   is what *headless* means: the same channel, ``/api/config`` still served.
 - the host app itself: the stock chat SPA source ``ragbits-ui build`` composes extension UIs into,
@@ -125,7 +125,7 @@ def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:
 
 @dataclass
 class WebChannel:
-    """The web channel's configuration: what the application serves to a browser (ADR 0168).
+    """The web channel's configuration: what the application serves to a browser.
 
     ``frontend_dir`` is the dist — a built host app (a Vite ``dist/``) to serve as the SPA; ``None``
     is *headless*. Nothing fills it in from the environment: a launcher or an agent image that has
@@ -139,13 +139,13 @@ class WebChannel:
 
     Sign-in is **not** here. The ``authentication`` block this channel serves is published by
     whichever extension contributes identity and read through
-    :func:`rb2.core.identity.sign_in_description` (ADR 0039) — the channel renders it without
+    :func:`rb2.core.identity.sign_in_description` — the channel renders it without
     knowing what an ``AuthConfig`` is, which is what lets a deployment swap sign-in without the web
     channel hearing about it. Uploads are not here either: whether the application takes
-    attachments, and under which caps, is the application's (``RagbitsApp.set_uploads``, ADR 0102),
+    attachments, and under which caps, is the application's (``RagbitsApp.set_uploads``),
     because the request gate judges every turn against it; this channel publishes it. Neither is
     the admin console: it is the launcher's, a surface beside every channel, and where it lives is
-    the application's (``RagbitsApp.set_console_url``, ADR 0196); this channel publishes the link.
+    the application's (``RagbitsApp.set_console_url``); this channel publishes the link.
     """
 
     frontend_dir: Path | None = None
@@ -237,7 +237,7 @@ class WebChannel:
     def ui_payload(self) -> dict[str, Any]:
         """``/api/config["ui"]`` before the derived ``plugins``: this channel's UI payload plus the
         application's upload policy (uploads off for a channel no application configured) and,
-        when the application named one, its admin console (ADR 0142)."""
+        when the application named one, its admin console."""
         payload = self.ui.to_payload()
         enabled, limits = self._uploads if self._uploads is not None else (False, None)
         payload["supports_upload"] = enabled
@@ -257,11 +257,11 @@ class WebChannel:
 
     def channel(self) -> Channel:
         # app_dir: the host SPA source `ragbits-ui build` composes extension UIs into — declared
-        # here, resolved by the build (ADR 0034); see host_app.py for where it can be.
+        # here, resolved by the build; see host_app.py for where it can be.
         return Channel(mount=self.mount, app_dir=host_app_dir(), describe=self.describe)
 
     async def describe(self, runtime: AgentRuntime) -> ChannelDescription:
-        """This channel on the console's Channels page (ADR 0181)."""
+        """This channel on the console's Channels page."""
         root = base_url().rstrip("/")
         ui = self.ui
         enabled, limits = self._uploads if self._uploads is not None else (False, None)

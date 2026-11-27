@@ -1,4 +1,4 @@
-"""[ADR 0203] A native Stop relayed between processes that share one record store.
+"""A native Stop relayed between processes that share one record store.
 
 Two channel registries over one database stand in for two instances behind one PostgreSQL schema:
 the one Slack delivered the Stop to runs nothing of the thread and relays it; the one running the

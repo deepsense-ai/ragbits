@@ -1,4 +1,4 @@
-"""The host's operational surface: metrics, readiness, and a baseline to compare against (T20).
+"""The host's operational surface: metrics, readiness, and a baseline to compare against.
 
 Three routes under ``/api/host``, mounted beside the console reads when this process is the record
 authority (``[storage] authority = host``):
@@ -15,8 +15,8 @@ authority (``[storage] authority = host``):
     would drop live turns and fix nothing.
 
 ``GET /api/host/metrics/snapshot``
-    the same numbers as JSON, for the pre-cutover baseline and the post-cutover comparison T29
-    reads (:func:`rb2.host.observability.compare_snapshots`).
+    the same numbers as JSON, for the pre-cutover baseline and the post-cutover comparison
+    (:func:`rb2.host.observability.compare_snapshots`).
 
 **Who may call.** Readiness is open, because a probe has no credential to present and the answer
 is three component names and three statuses — nothing an unauthenticated caller can learn a user

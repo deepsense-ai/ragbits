@@ -16,7 +16,7 @@ export interface BugReportsConfig {
      *  excerpt is shared (a `ReviewerShare`). Without it a selection goes to the deliveries as the
      *  selected turns' text, and there is no server excerpt to preview. */
     excerptPreview: boolean
-    /** *Report this answer* under each answer; the application can turn it off (ADR 0248). */
+    /** *Report this answer* under each answer; the application can turn it off. */
     messageAction: boolean
 }
 

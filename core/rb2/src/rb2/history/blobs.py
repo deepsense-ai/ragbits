@@ -3,7 +3,7 @@
 The append-only message log stores only a small content-addressed reference; the bytes live here —
 the ``core/blobs`` table, dedup by sha256 per tenant. :class:`RecordBlobStore` is the one
 implementation over the record backend — redb, SQLite or PostgreSQL alike.
-``BlobStore`` is the seam a bucket-backed store would enter through, and none is built (ADR 0011).
+``BlobStore`` is the seam a bucket-backed store would enter through, and none is built.
 The reference is OURS — the model never sees it; we hydrate it to real bytes right before a call
 and dehydrate new bytes back to a reference before appending to the log.
 
@@ -271,7 +271,7 @@ class RecordBlobStore:
         )
 
     async def aget(self, ref: str, *, tenant_id: str) -> tuple[bytes, str]:
-        """Local-first: the local row's bytes, else the aggregate's blob store (ADR 0031) —
+        """Local-first: the local row's bytes, else the aggregate's blob store —
         an attachment of a conversation that arrived here through a cohort move or a handover
         has its bytes there, uploaded ahead of the turn that referenced it."""
         try:
@@ -304,7 +304,7 @@ class RecordBlobStore:
         The row is read once, inside the view, and the view is closed before a single chunk is
         yielded: a record store's unit is the row, and a generator that held a ``ReadView`` open
         while its consumer wrote a socket would hold a read transaction across an await — exactly
-        what ADR 0014 forbids. So what the chunking buys here is the caller's side of the copy,
+        what the storage rules forbid. So what the chunking buys here is the caller's side of the copy,
         not the store's; a bucket-backed store implementing this same method streams for real.
         """
         data, media_type = self.get(ref, tenant_id=tenant_id)

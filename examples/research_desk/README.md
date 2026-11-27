@@ -1,6 +1,6 @@
 # Research desk
 
-One orchestrator delegating to **sub-agents** written in two SDKs (ADR 0244).
+One orchestrator delegating to **sub-agents** written in two SDKs.
 
 | Agent | SDK | Takes | Returns |
 | --- | --- | --- | --- |

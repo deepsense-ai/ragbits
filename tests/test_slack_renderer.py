@@ -1,4 +1,4 @@
-"""The Slack renderer on its own: typed AG-UI events in, the Slack calls it makes out (ADR 0178).
+"""The Slack renderer on its own: typed AG-UI events in, the Slack calls it makes out.
 
 What is pinned: text streams as before and falls back to Block Kit; where the client streams chunks,
 tool calls and subagents are Slack task cards beside the text — a task's title and status, never a

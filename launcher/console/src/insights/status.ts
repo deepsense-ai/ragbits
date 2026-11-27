@@ -1,5 +1,5 @@
 /**
- * The Insights area as the shell presents it (contract §4–§5, ADR 0287): which features an operator
+ * The Insights area as the shell presents it (contract §4–§5): which features an operator
  * may open, which describe calls the shell makes for them, the state and the actionable words each
  * feature gets, and the links from a quality signal to the page that owns it.
  *

@@ -1,4 +1,4 @@
-"""File storage an extension may keep bytes in (ADR 0255)."""
+"""File storage an extension may keep bytes in."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-//! A declared sub-agent's run is sub-agent activity (ADR 0246): `subagent_run_label` and the
+//! A declared sub-agent's run is sub-agent activity: `subagent_run_label` and the
 //! `ragbits.subagent` arm of `turn_facts`. Its own module, so the turn-facts tests beside it can
 //! grow without the two colliding.
 

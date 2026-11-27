@@ -426,7 +426,7 @@ fn read_stream(body: impl Read, on: &mut impl FnMut(TurnEvent)) -> Result<(), St
     Ok(())
 }
 
-/// The reserved custom events (ADR 0244) that are something to look at rather than bookkeeping.
+/// The reserved custom events that are something to look at rather than bookkeeping.
 const RICH_CUSTOM: [&str; 5] = [
     "ragbits.image",
     "ragbits.artifact",

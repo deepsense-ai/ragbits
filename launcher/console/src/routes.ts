@@ -26,7 +26,7 @@ export const ROUTE_EXTENSIONS: Partial<Record<Route, readonly string[]>> = {
     simulations: ['simulations'],
     pets: ['pets'],
     annotations: ['annotations'],
-    // Served by the extension `app.set_app_config(...)` adds (ADR 0279).
+    // Served by the extension `app.set_app_config(...)` adds.
     'app-config': ['app_config'],
 }
 

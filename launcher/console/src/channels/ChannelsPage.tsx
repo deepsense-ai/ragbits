@@ -1,11 +1,11 @@
 /**
- * The channels a project added (ADR 0181): which ways a user reaches its agents, and how each is set up.
+ * The channels a project added: which ways a user reaches its agents, and how each is set up.
  *
  * Reading needs `channels.read` for the project. Each channel describes itself — its configuration
  * (credentials only as set or not set), the URLs another system must be told, the files it
  * generates for that system (a Slack app manifest) with links to where they go, and its problems.
  *
- * A channel with shared locations (ADR 0198) lists them too (`locations.tsx`): the Slack channels and group
+ * A channel with shared locations lists them too (`locations.tsx`): the Slack channels and group
  * DMs the agent is enabled in — each running as a service account — and where someone asked and nobody
  * enabled it, with each location's access, connections, conversations and memory behind the permissions
  * each needs.

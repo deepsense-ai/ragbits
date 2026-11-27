@@ -24,8 +24,6 @@ answer is unacceptable — a 401's worth of fact. :class:`JwksUnavailable` means
 obtain any key at all and does not know whether the token is good — a 502's worth. Callers map them;
 this module never conflates them, because "we could not check" answering the same as "we checked and
 it failed" is how a validation step becomes optional under load.
-
-See ADR 0072.
 """
 
 from __future__ import annotations
@@ -65,7 +63,7 @@ _ASYMMETRIC_ALGS: tuple[str, ...] = (
 )
 
 #: Claims OIDC Core §2 makes REQUIRED in an ID token, and which this package genuinely needs. ``sub``
-#: is the identity a linked row is keyed on (ADR 0056); the other four are what make the token this
+#: is the identity a linked row is keyed on; the other four are what make the token this
 #: issuer's, for this client, right now.
 _REQUIRED_CLAIMS: tuple[str, ...] = ("iss", "sub", "aud", "exp", "iat")
 

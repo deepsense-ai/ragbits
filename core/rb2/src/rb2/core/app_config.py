@@ -1,4 +1,4 @@
-"""A project's app config (ADR 0279): every value the application reads, declared once in code with
+"""A project's app config: every value the application reads, declared once in code with
 its default, and which of them an operator may change from the console while the project runs.
 
     from typing import Annotated
@@ -77,7 +77,7 @@ from rb2.db import Database, ModuleHandle, ReadView, Schema, WriteView
 
 logger = logging.getLogger(__name__)
 
-#: The id the app config's table and extension are spelled under (ADR 0020).
+#: The id the app config's table and extension are spelled under.
 APP_CONFIG_ID = "app_config"
 APP_CONFIG_MODULE = ModuleHandle(APP_CONFIG_ID)
 #: ``(name,)`` -> ``{value, updated_at, updated_by}``: an operator's value for one editable field.

@@ -1,8 +1,8 @@
 """Carry the stock chat app inside this distribution, at build time.
 
-`ragbits-ui build` composes a project's frontend from the extensions *that project* installs
-(ADR 0021), and an agent image is where that has to happen — the launcher's copy of a bundle
-lives in the launcher's filesystem, which across workloads does not exist (ADR 0026). So the
+`ragbits-ui build` composes a project's frontend from the extensions *that project* installs,
+and an agent image is where that has to happen — the launcher's copy of a bundle
+lives in the launcher's filesystem, which across workloads does not exist. So the
 distribution carries the app source and the three packages it compiles, and an image build needs no
 ragbits checkout: one `ragbits-ui build --out /ui` line, `node`, and the public npm registry.
 
@@ -42,7 +42,7 @@ SOURCES = (
 SKIP = shutil.ignore_patterns("node_modules", "dist", "__pycache__", "__tests__", ".env.example")
 
 #: Where the copy lands, relative to each target's root: under the web channel, which declares it
-#: as the host app (`rb2.web.host_app`, ADR 0034).
+#: as the host app (`rb2.web.host_app`).
 TARGET_PREFIX = {"wheel": "rb2/web/_app", "sdist": "src/rb2/web/_app"}
 
 

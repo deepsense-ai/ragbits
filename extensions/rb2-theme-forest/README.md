@@ -1,7 +1,7 @@
 # rb2-theme-forest
 
 A deep-green theme for the ragbits chat and the admin console — and the reference for writing a
-theme distribution. See [Themes](../../docs/concepts/themes.md).
+theme distribution. See [Themes](../../website/pages/themes.md).
 
 ```python
 import rb2

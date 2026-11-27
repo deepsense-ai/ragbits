@@ -1,8 +1,8 @@
 """Shipped skills: bundles on disk, discovered and parsed at boot.
 
-The **shipped** namespace (ADR 0118) is the deployment's own: every directory under the skills
+The **shipped** namespace is the deployment's own: every directory under the skills
 root is one bundle — a ``SKILL.md`` and whatever sits beside it — reviewed like code because it
-is a behaviour change like code (ADR 0075). Everything here is pure: a directory in, a
+is a behaviour change like code. Everything here is pure: a directory in, a
 :class:`SkillSet` out. A malformed bundle never raises past :func:`load_skills` — it lands in
 :attr:`SkillSet.errors`, which the extension turns into a boot failure naming every problem at
 once, rather than a turn that quietly serves a menu one entry short.
@@ -39,7 +39,7 @@ _MAX_SKILL_FILE_BYTES = MAX_BODY_BYTES + MAX_LISTING_CHARS * 4 + 16 * 1024
 
 
 def skill_scope(skill_name: str) -> str:
-    """The scope gating one restricted shipped skill (ADR 0143): ``skills:{name}``.
+    """The scope gating one restricted shipped skill: ``skills:{name}``.
 
     Derived from the skill's own name — its identity, which is the directory name — so the name the
     gate reads and the name an operator grants cannot drift apart. Every name
@@ -75,7 +75,7 @@ class Skill:
 
     @property
     def restricted(self) -> bool:
-        """Declared by ``metadata: {restricted: true}`` (ADR 0143): offered — and readable — only to
+        """Declared by ``metadata: {restricted: true}``: offered — and readable — only to
         a caller holding ``skills:{name}``. Every other skill is offered to anyone the agent already
         serves, which is what every skill was before."""
         return self.bundle.manifest.restricted

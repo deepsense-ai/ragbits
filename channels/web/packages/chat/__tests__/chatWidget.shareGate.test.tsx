@@ -1,7 +1,7 @@
 /**
  * The share affordance is gated on the server actually serving share routes.
  *
- * Sharing is an extension (`rb2-shares`, ADR 0059), so a deployment can be built without it —
+ * Sharing is an extension (`rb2-shares`), so a deployment can be built without it —
  * and then every `/api/conversations/{id}/…` share route 404s. Key presence in `/api/config`'s
  * `features` map is how a surface learns an extension is on, so the sidebar's Share button hangs
  * off `'shares' in features` as well as off having a real principal. Without this the widget

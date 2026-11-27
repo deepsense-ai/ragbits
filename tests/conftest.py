@@ -39,7 +39,7 @@ def db_conn(tmp_path_factory):
     else:
         pytest.fail(f"unknown RAGBITS_TEST_BACKEND: {backend}")
     # The same schema set the server's lifespan applies: core plus every installed extension's
-    # declared tables — auth among them, since it is an extension like any other (ADR 0039).
+    # declared tables — auth among them, since it is an extension like any other.
     # Asked for by name rather than assembled here, so the fixture cannot drift from the boot path
     # it is meant to reproduce, and so the shared fixture needs no import of a specific extension.
     try:

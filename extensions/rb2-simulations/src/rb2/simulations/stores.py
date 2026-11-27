@@ -31,8 +31,7 @@ DEFAULT_RETAIN = 200
 
 
 #: The durable extension id: the disable key (`app.disable("simulations")`,
-#: `RAGBITS_DISABLE_EXTENSIONS`), its database module id and the id its state is published under
-#: (ADR 0256).
+#: `RAGBITS_DISABLE_EXTENSIONS`), its database module id and the id its state is published under:.
 EXTENSION_ID = "simulations"
 
 

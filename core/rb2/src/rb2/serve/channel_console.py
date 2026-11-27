@@ -1,4 +1,4 @@
-"""The channels an application added, for the launcher console's Channels page (ADR 0181).
+"""The channels an application added, for the launcher console's Channels page.
 
 Core's, not a channel's: served on every server, listing every extension with a channel part in
 id order — each with the :class:`~rb2.core.channel.ChannelDescription` it gives of itself, or
@@ -9,11 +9,11 @@ the operator's ``channels.read``:
                                  endpoints, files, links, problems, locations, actions, options}]}``
     POST /api/console/channels/{id}/actions   ``{name, by, location?, arguments?}`` → ``{"result": …}``
 
-The action route (ADR 0198) is relayed under ``channels.manage`` with the operator's subject stamped
+The action route is relayed under ``channels.manage`` with the operator's subject stamped
 by the launcher; a channel that does not administer anything is a 404, an action it refuses is a 422
 carrying its sentence.
 
-Three location reads (ADR 0209), each its own launcher scope so no other console permission opens it:
+Three location reads, each its own launcher scope so no other console permission opens it:
 
     GET  /api/console/channels/{id}/locations/{location}/conversations   ``channels-conversations``
     GET  /api/console/channels/{id}/locations/{location}/memory          ``channels-memory-read``
@@ -56,9 +56,9 @@ PREFIX = "/api/console/channels"
 
 #: Launcher token scope: reading the channels an application added (``channels.read``).
 SCOPE_CHANNELS_READ = "channels-read"
-#: Launcher token scope: changing a channel's administration (``channels.manage``, ADR 0198).
+#: Launcher token scope: changing a channel's administration (``channels.manage``).
 SCOPE_CHANNELS_MANAGE = "channels-manage"
-#: Launcher token scopes of the location reads (ADR 0209): a location's conversation index, its memory, and
+#: Launcher token scopes of the location reads: a location's conversation index, its memory, and
 #: forgetting one memory entry — three console permissions, three credentials.
 SCOPE_CHANNELS_CONVERSATIONS = "channels-conversations"
 SCOPE_CHANNELS_MEMORY_READ = "channels-memory-read"
@@ -109,7 +109,7 @@ async def describe_channel(runtime: AgentRuntime, extension: Extension) -> dict[
 def channel_console_router(*, withhold_conversations: bool = False) -> APIRouter:
     """The console's channel list, launcher-only.
 
-    ``withhold_conversations`` (``RagbitsApp.withhold_conversations()``, ADR 0231) leaves a location's
+    ``withhold_conversations`` (``RagbitsApp.withhold_conversations()``) leaves a location's
     conversation index unmounted, so it 404s whatever token arrives."""
     router = APIRouter(prefix=PREFIX, tags=["console"])
 

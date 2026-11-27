@@ -1,4 +1,4 @@
-"""The HTTP API over the runtime (ADR 0037): any adapter-wrapped agent behind one API, plus
+"""The HTTP API over the runtime: any adapter-wrapped agent behind one API, plus
 whatever channels the application adds.
 
 Endpoints this layer serves itself, reachable by any deployment:
@@ -23,14 +23,14 @@ Endpoints this layer serves itself, reachable by any deployment:
     POST /api/bug-reports             file a bug report — with or without a conversation attached.
     GET  /health                      liveness probe; reports which instance answered.
     POST /agui                        the AG-UI run endpoint — the common interface every client
-                                      and channel consumes (``rb2.serve.agui``, ADR 0168).
+                                      and channel consumes (``rb2.serve.agui``).
 
-Client-supplied ids stay out of path segments (ADR 0054): requests without a JSON body carry them
+Client-supplied ids stay out of path segments: requests without a JSON body carry them
 in the query, and requests with one carry them in that body.
 
-``GET /api/config`` and the chat SPA are the **web channel's** (``rb2.web``, ADR 0034) — an
-extension part mounted here like any other channel's, and only when the application adds it
-(ADR 0168). A server with no channel at all serves a welcome screen at ``/`` instead
+``GET /api/config`` and the chat SPA are the **web channel's** (``rb2.web``) — an
+extension part mounted here like any other channel's, and only when the application adds it.
+A server with no channel at all serves a welcome screen at ``/`` instead
 (``rb2.serve.welcome``).
 
 Per-turn persistence keeps the history layer's guarantees: everything commits in one transaction
@@ -126,7 +126,7 @@ def _configure_observability() -> None:
 
 
 def _host_authority() -> bool:
-    """Whether this process owns the record — ``[storage] authority = host`` (ADR 0127).
+    """Whether this process owns the record — ``[storage] authority = host``.
 
     Read from the environment rather than from an argument because it is a deployment fact, not an
     application choice: the same ``create_app()`` call serves both authorities, and which one it is
@@ -192,7 +192,7 @@ def _attach_extra_routers(app: FastAPI, extra_routers: list[tuple[APIRouter, str
 
 
 def _mount_channels(app: FastAPI, runtime: AgentRuntime, extensions: dict[str, Extension]) -> None:
-    """Mount every enabled channel (ADR 0034) — last of all, in extension-id order.
+    """Mount every enabled channel — last of all, in extension-id order.
 
     A channel's routes come after the application's own routers, so a catch-all it mounts (the
     web channel's SPA) cannot shadow them; the collision guard still applies in the other
@@ -252,28 +252,28 @@ def build_fastapi_app(
     """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
     ``rb2.history.db.resolve_db_path``). The chat UI's payload and the frontend dist
-    are the web channel's (``rb2.web``): add it to a ``RagbitsApp`` (``add_channel(WebChannel()...)``,
-    ADR 0168) or pass its extension here (``extensions={"web": WebChannel()...extension()}``).
+    are the web channel's (``rb2.web``): add it to a ``RagbitsApp`` (``add_channel(WebChannel()...)``)
+    or pass its extension here (``extensions={"web": WebChannel()...extension()}``).
     ``POST /agui`` belongs to ``rb2.serve`` and is served independently of channels.
     ``erase_usage`` is the consumer's policy for a deleted conversation's billing rows —
     ``"tombstone"`` (anonymize, keep sums stable) or ``"delete"``
     (see ``rb2.history.retention.erase_conversation``). Write-time annotation is a serve
     extension now (``rb2.annotations.serve.annotations``), riding the generic ``TurnHooks``
     phases like any other installed feature. ``memory_cipher`` is the at-rest encryption seam
-    for memory-journal payloads (ADR 0015, the journal ADR) — ``None`` stores them as
+    for memory-journal payloads — ``None`` stores them as
     plain bytes. ``extra_routers`` is the application's own HTTP surface (``RagbitsApp.use_router``)
     as ``(router, prefix)`` pairs — included after every ragbits route, so a path ragbits already owns
     is refused rather than silently shadowed. ``extensions`` pins the extension set (tests,
     ``RagbitsApp``); ``None`` discovers every installed one — no channel among them, since a channel
-    is only there when an application adds it (ADR 0168). ``rosters``
-    is each agent's declared extension roster (``{agent name: ExtensionRoster}``, ADR 0038);
+    is only there when an application adds it. ``rosters``
+    is each agent's declared extension roster (``{agent name: ExtensionRoster}``);
     an agent without one gets every installed extension in id order. ``persistence_policy`` prepares
-    buffered turn content before the write (ADR 0083); ``defer_title`` moves the first-turn
+    buffered turn content before the write; ``defer_title`` moves the first-turn
     title from first contact into the final turn transaction — set it alongside a policy
     that transforms titles, since a policy alone does not change when the title lands.
 
     ``mounts`` is the application's ASGI
-    sub-applications and static sites (``RagbitsApp.mount`` / ``mount_static``, ADR 0111), registered
+    sub-applications and static sites (``RagbitsApp.mount`` / ``mount_static``), registered
     after every route and ahead of the SPA catch-all, their lifespans entered inside this server in
     declaration order."""
 
@@ -295,12 +295,12 @@ def build_fastapi_app(
         if isinstance(web, WebChannel) and web.frontend_dir is not None:
             feature_plan = feature_plan.validate_frontend(web.frontend_dir / "ragbits-ui.json")
     no_auth = config.no_auth
-    # The runtime (ADR 0034): the whole turn lifecycle and the reads over it. Constructed
+    # The runtime: the whole turn lifecycle and the reads over it. Constructed
     # here so the channels can mount against it; opened in the lifespan, once the server owns
     # its database. Extension config() is snapshotted by the constructor — at build, where a
     # raise fails the boot that can fix it. The user directory it needs for display names comes
     # from whichever extension contributes identity, handed in as a callable because core imports
-    # no feature distribution (ADR 0037, ADR 0039).
+    # no feature distribution.
     runtime = AgentRuntime(
         extensions=resolved_extensions,
         identity=IdentityContribution(config.identity_providers, config.user_directory, config.linked_identities),
@@ -340,7 +340,7 @@ def build_fastapi_app(
             "AGUI_ALLOWED_ORIGINS cannot include '*' — wildcard origins are incompatible with "
             "credentialed CORS (cookies). List explicit origins instead."
         )
-    # The other half of that misconfiguration, and the quieter one (ADR 0052): the allowlist left at
+    # The other half of that misconfiguration, and the quieter one: the allowlist left at
     # its default on a deployment. The default names this repo's Vite dev origins with credentials
     # allowed, so any process holding :5173/:5175 on a signed-in user's machine — another project's
     # dev server, anything that can bind a loopback port — can make credentialed cross-origin calls
@@ -366,7 +366,7 @@ def build_fastapi_app(
         allow_headers=["*"],
     )
     for _ext in resolved_extensions.values():
-        # A flagged extension's routes answer 404 while it is switched off (ADR 0166).
+        # A flagged extension's routes answer 404 while it is switched off.
         _gate = [Depends(route_gate(_ext.id))] if _ext.id in runtime.feature_flags.flagged else []
         for _router in _ext.routers:
             app.include_router(_router, dependencies=_gate)
@@ -376,27 +376,27 @@ def build_fastapi_app(
     app.include_router(client_config_router(runtime))
     app.include_router(feature_flags_router())
     # What the flags resulted in, for the launcher: core's, so it is served whatever channels the
-    # application added — the web channel's `/api/config` is not the only way to read it (ADR 0173).
-    # An application that withholds conversation content serves the launcher none of it (ADR 0231).
+    # application added — the web channel's `/api/config` is not the only way to read it.
+    # An application that withholds conversation content serves the launcher none of it.
     withheld = _application is not None and _application.conversations_withheld()
-    # The theme the console wears for this project rides the same read (ADR 0272).
+    # The theme the console wears for this project rides the same read.
     console_theme = _application.console_theme() if _application is not None else None
     app.include_router(feature_config_router(withhold_conversations=withheld, console_theme=console_theme))
-    # The channels the application added, as each describes itself, for the console (ADR 0181).
+    # The channels the application added, as each describes itself, for the console.
     app.include_router(channel_console_router(withhold_conversations=withheld))
-    # The sub-agents the application registered, listed and run from the console (ADR 0244).
+    # The sub-agents the application registered, listed and run from the console.
     app.include_router(subagent_console_router(_application.subagents() if _application is not None else []))
     # The AG-UI run endpoint: the common interface every client and channel consumes, served
-    # whether or not any channel was added (ADR 0168).
+    # whether or not any channel was added.
     app.include_router(agui_router(runtime))
 
-    # The host's console-read surface (ADR 0127, T12), served only where this process *is* the
+    # The host's console-read surface, served only where this process *is* the
     # record authority. Under the legacy instance authority the console still reads the launcher's
     # aggregate copy, and mounting these routes there would offer an answer this process is not
     # the source of.
     if _host_authority():
         app.include_router(console_reads_router(withhold_conversations=withheld))
-        # The operational surface beside it (T20): metrics, readiness and the baseline snapshot,
+        # The operational surface beside it: metrics, readiness and the baseline snapshot,
         # plus the two subscriptions that let the record store's own events reach them. Mounted
         # under the same condition for the same reason — under the legacy authority these numbers
         # would describe a store this process is not the source of.
@@ -508,7 +508,7 @@ def build_fastapi_app(
         """Erase an owned conversation — see ``AgentRuntime.erase_conversation``. ``dependents=true``
         with the listing's ``fingerprint`` is the owner's opt-in to erase what extensions derived
         from it too; ids are never sent, the server finds them inside the erase transaction and
-        refuses (409) unless they are what the owner was shown (ADR 0184). The two come together
+        refuses (409) unless they are what the owner was shown. The two come together
         or not at all (422): an opt-in without a fingerprint would take along what nobody saw, and a
         fingerprint without the opt-in would silently do a plain erase."""
         if dependents != (fingerprint is not None):
@@ -555,8 +555,8 @@ def build_fastapi_app(
 
         ``ragbits_version`` is the installed ``rb2`` distribution's version — a live fact about
         this image, which is what the console compares against the launcher's own version to
-        flag a project built on a stale base (ADR 0028). Nobody rebuilds it for you since
-        the build left the cluster (ADR 0028); the hint is all the launcher can offer.
+        flag a project built on a stale base. Nobody rebuilds it for you since
+        the build left the cluster; the hint is all the launcher can offer.
         """
         return {
             "status": "ok",
@@ -569,10 +569,10 @@ def build_fastapi_app(
     if extra_routers:
         _attach_extra_routers(app, extra_routers)
 
-    # The channels (ADR 0034), last of all: the web channel's SPA catch-all must come after
+    # The channels, last of all: the web channel's SPA catch-all must come after
     # every API route, the application's own included.
     _mount_channels(app, runtime, resolved_extensions)
-    # No channel at all is allowed (ADR 0168) — an app serving AG-UI to clients of its own, or one
+    # No channel at all is allowed — an app serving AG-UI to clients of its own, or one
     # not wired up yet — and `/` then says so instead of 404ing: what is running, the console, the
     # docs and how to add a channel. Unless the application's own routes already answer `/`.
     if not any(ext.channel is not None for ext in resolved_extensions.values()) and not any(
@@ -580,7 +580,7 @@ def build_fastapi_app(
     ):
         app.include_router(welcome_router())
 
-    # The application's mounts (ADR 0111), placed by the framework: after every HTTP route the
+    # The application's mounts, placed by the framework: after every HTTP route the
     # server has — so the shadowing check sees all of them — and ahead of the SPA catch-all.
     attach_mounts(app, mounts or ())
 

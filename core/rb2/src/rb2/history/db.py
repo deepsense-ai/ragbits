@@ -1,6 +1,6 @@
 """Explicit storage selection — backend selection over :class:`rb2.config.StorageConfig`.
 
-redb is the default backend; SQLite and PostgreSQL are the others (ADR 0239). The ``[storage]`` table
+redb is the default backend; SQLite and PostgreSQL are the others. The ``[storage]`` table
 (``RAGBITS_DB_BACKEND``, ``RAGBITS_STORAGE_AUTHORITY``, ``RAGBITS_DB_PATH``, the DSN and the budget)
 is read and refused in :mod:`rb2.config`; this module only turns a validated configuration into
 an open :class:`rb2.db.Database`, so every caller — the serve lifecycle, the history CLI, a

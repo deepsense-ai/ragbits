@@ -1,7 +1,7 @@
 """The application object: ``rb2.create_app()`` — agents plus the channels users reach them by.
 
 This is the primary way to build a ragbits server. The app owns its own agent registry (no
-process-global state), its channels (ADR 0168) and the application-wide policies every turn is
+process-global state), its channels and the application-wide policies every turn is
 judged by — uploads, the epilogue. A channel is only there when the app adds it: the web channel
 (``rb2.web``: the chat SPA and ``/api/config``) is one channel among others, and its dist and the
 UI payload it serves are its own configuration, not the app's. ``POST /agui`` is not a channel's —
@@ -53,7 +53,7 @@ from rb2.core.registration import (
 )
 from rb2.core.subagents import SubagentDeclaration, SubagentDriver, declare_subagent
 
-# The web channel's UI payload, defined beside it and re-exported here (ADR 0168).
+# The web channel's UI payload, defined beside it and re-exported here.
 from rb2.web.ui import UIConfig as UIConfig
 from rb2.web.ui import display_name as display_name
 
@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
 #: Where the admin console is unless the application says otherwise: the launcher's console path,
 #: relative, because the launcher serves the console and the app it proxies at its root on one
-#: server — a link resolved against the app's API origin lands on the console (ADR 0196).
+#: server — a link resolved against the app's API origin lands on the console.
 DEFAULT_CONSOLE_URL = "/admin/"
 
 
@@ -87,7 +87,7 @@ class Disabled:
 
 @dataclass(frozen=True)
 class FeatureFlagged:
-    """A ``configure`` entry that uses ``extension`` behind a runtime feature flag (ADR 0166)."""
+    """A ``configure`` entry that uses ``extension`` behind a runtime feature flag."""
 
     extension: Extension
     default: bool = True
@@ -112,7 +112,7 @@ def disabled(extension_id: str) -> Disabled:
 
 def behind_feature_flag(extension: Extension | ExtensionSource, *, default: bool = True) -> FeatureFlagged:
     """Use ``extension`` from a ``configure`` list behind a feature flag an operator can switch from
-    the launcher console at runtime (ADR 0166); ``default`` is its state until someone does.
+    the launcher console at runtime; ``default`` is its state until someone does.
 
     Switched off, its routes answer 404, its hooks and capability sit out every turn, and
     ``/api/config`` publishes ``features[id]`` as ``{"enabled": false}``. Its schema, erase hooks,
@@ -181,7 +181,7 @@ class RagbitsApp:
     def routers(self) -> list[tuple[Any, str]]:
         return list(self._routers)
 
-    # --- the application's mounts (ADR 0111) -----------------------------------------------
+    # --- the application's mounts -----------------------------------------------
 
     def mount(
         self, path: str, app: Any, *, name: str | None = None, lifespan: LifespanFactory | bool = True
@@ -263,7 +263,7 @@ class RagbitsApp:
         rest: RestPlacement = "after",
         channel: str | None = None,
     ) -> Any:
-        """Register an agent function on this app with an optional extension roster (ADR 0038).
+        """Register an agent function on this app with an optional extension roster.
 
         Usable bare (``@app.agent``) or with arguments (``@app.agent(name=..., framework=...)``).
         Without a decorator, ``handler=`` registers the function and returns the app, so it chains
@@ -272,7 +272,7 @@ class RagbitsApp:
             rb2.create_app().agent(name="travel", handler=travel).add_channel(WebChannel())
 
         ``channel=`` adds a handler to an agent already registered, serving only the turns that
-        channel admits — its channel id, ``"web"`` for ``/agui`` (ADR 0171). The agent's first
+        channel admits — its channel id, ``"web"`` for ``/agui``. The agent's first
         registration serves every other channel, and the handler shares the agent's framework,
         roster and conversations; ``user_context.channel_id`` says which channel a turn came by::
 
@@ -289,7 +289,7 @@ class RagbitsApp:
     def agents(self) -> dict[str, AgentRegistration]:
         return dict(self._registry)
 
-    # --- sub-agents (ADR 0244) ---------------------------------------------------------------
+    # --- sub-agents ---------------------------------------------------------------
 
     def subagent(
         self,
@@ -337,7 +337,7 @@ class RagbitsApp:
         """Every registered sub-agent, in registration order."""
         return list(self._subagents.values())
 
-    # --- background tasks (ADR 0170) ----------------------------------------------------------
+    # --- background tasks ----------------------------------------------------------
 
     def background(self, name: str, work: TaskWork) -> RagbitsApp:
         """Run ``work`` alongside the server without holding up its startup.
@@ -368,10 +368,10 @@ class RagbitsApp:
     def tasks(self) -> dict[str, BackgroundTask]:
         return dict(self._background)
 
-    # --- channels (ADR 0168) -----------------------------------------------------------------
+    # --- channels -----------------------------------------------------------------
 
     def add_channel(self, channel: WebChannel | Extension | str) -> RagbitsApp:
-        """Serve one more way for a user to reach the agents: a **channel** (ADR 0034, ADR 0168).
+        """Serve one more way for a user to reach the agents: a **channel**.
 
         ``channel`` is the web channel's configuration (:class:`rb2.web.WebChannel` — the host
         app, its dist and the UI payload it serves), or any :class:`Extension` that contributes a
@@ -387,7 +387,7 @@ class RagbitsApp:
                 .add_channel(chat_bot_channel(token=token))
             )
 
-        ``channel`` may also be an installed channel's id (ADR 0259): ``add_channel("slack")`` adds
+        ``channel`` may also be an installed channel's id: ``add_channel("slack")`` adds
         that channel as its ``rb2.channels`` entry point builds it, configured from the
         environment.
 
@@ -449,7 +449,7 @@ class RagbitsApp:
         """The channels added to this app by id, in the order they were added."""
         return dict(self._channels)
 
-    # --- uploads: the application's, judged on every channel's turns (ADR 0102, ADR 0168) ------
+    # --- uploads: the application's, judged on every channel's turns ------
 
     def set_uploads(
         self,
@@ -466,9 +466,9 @@ class RagbitsApp:
         against these caps whichever channel or client started it, and each channel publishes them its own
         way — the web channel reports ``supports_upload: true`` in ``GET /api/config`` and its
         composer shows the attach button; uploaded files ride the trailing user message as native
-        AG-UI multimodal content (ADR 0011, ADR 0005).
+        AG-UI multimodal content.
 
-        The keyword arguments are the application's attachment caps (ADR 0102): the request gate
+        The keyword arguments are the application's attachment caps: the request gate
         refuses what exceeds them and ``ui.upload_limits`` publishes them so the composer refuses
         the same thing first. Each one falls back to core's default; passing none of them leaves
         limits set earlier untouched, so an adapter that merely turns uploads on
@@ -497,10 +497,10 @@ class RagbitsApp:
         """The caps ``set_uploads`` named; ``None`` leaves core's defaults to the gate."""
         return self._upload_limits
 
-    # --- themes (ADR 0272) ------------------------------------------------------------------
+    # --- themes ------------------------------------------------------------------
 
     def add_theme(self, theme: Extension | str) -> RagbitsApp:
-        """Make one more look wearable: a **theme** (ADR 0272).
+        """Make one more look wearable: a **theme**.
 
         ``theme`` is an installed theme's id — ``add_theme("ocean")`` builds it from its
         ``rb2.themes`` entry point — or a theme extension configured in code,
@@ -526,7 +526,7 @@ class RagbitsApp:
         return dict(self._themes)
 
     def set_console_theme(self, name: str | None) -> RagbitsApp:
-        """Which theme the admin console wears for this project (ADR 0272): an added theme's name,
+        """Which theme the admin console wears for this project: an added theme's name,
         with the switcher's suffixes — ``"acme"``, ``"acme-dark"``, ``"acme-system"`` (follows the
         operator's OS). Unset, the console wears the web channel's default theme when that is an
         added one, and its own look otherwise; ``None`` restores that."""
@@ -550,7 +550,7 @@ class RagbitsApp:
         web = self._channels.get("web")
         return web.ui.default_theme if isinstance(web, WebChannel) else None
 
-    # --- the admin console: the launcher's, linked from a channel (ADR 0142, ADR 0196) ---------
+    # --- the admin console: the launcher's, linked from a channel ---------
 
     def set_console_url(self, url: str | None) -> RagbitsApp:
         """Where the deployment's admin console lives, for a channel to link to.
@@ -563,7 +563,7 @@ class RagbitsApp:
         workspace entry, offered only to a signed-in user the permissions extension reports as
         holding the admin scope).
 
-        ``None`` publishes no link. Never read from the environment (ADR 0168).
+        ``None`` publishes no link. Never read from the environment.
         """
         self._console_url = url or None
         return self
@@ -574,7 +574,7 @@ class RagbitsApp:
         return self._console_url
 
     def withhold_conversations(self) -> RagbitsApp:
-        """Keep conversation content from the launcher console, for good (ADR 0231).
+        """Keep conversation content from the launcher console, for good.
 
         The host then serves the launcher no transcript, blob, conversation index — a shared
         location's included — or history-table row: those routes are not mounted, so they answer
@@ -630,7 +630,7 @@ class RagbitsApp:
 
         Each is awaited with the completed reply as soon as the run ends, *beside* the turn's
         commit rather than after it, and the events it returns go on the still-open stream —
-        suggested replies being the use it was made for (ADR 0164). They are the turn's optional
+        suggested replies being the use it was made for. They are the turn's optional
         part: the writer's next message, or leaving, stops them. They share the epilogue budget.
         """
         self._after_reply = list(producers)
@@ -640,7 +640,7 @@ class RagbitsApp:
 
     def use(self, extension: Extension | ExtensionSource) -> RagbitsApp:
         """Register (or override) one configured extension — the primitive :meth:`configure` is
-        built on; an application states its features with :meth:`configure` (ADR 0258).
+        built on; an application states its features with :meth:`configure`.
 
         ``extension`` is an :class:`~rb2.core.extension.Extension` or an
         :class:`~rb2.core.extension.ExtensionSource` (a catalog such as ``connections()``), whose
@@ -651,7 +651,7 @@ class RagbitsApp:
         except TypeError:
             raise TypeError(f"use() takes a serve Extension, got {type(extension).__name__}") from None
         self._extension_overrides[extension.id] = extension
-        # An extension with a channel part is a channel of this app (ADR 0168): `channel(id)`
+        # An extension with a channel part is a channel of this app: `channel(id)`
         # reads back what will be served, whichever of `use` and `add_channel` installed it.
         if extension.channel is not None:
             self._channels[extension.id] = extension
@@ -700,7 +700,7 @@ class RagbitsApp:
     # --- the app config ----------------------------------------------------------------------
 
     def set_app_config(self, config: AppConfig) -> RagbitsApp:
-        """Serve the project's app config (ADR 0279): its editable fields become the console's App
+        """Serve the project's app config: its editable fields become the console's App
         config page, and the fields it binds to ragbits's own settings are what ragbits reads for them.
 
             class Config(rb2.AppConfig):

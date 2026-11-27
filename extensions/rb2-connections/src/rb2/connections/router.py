@@ -17,7 +17,7 @@ about Google, Slack, or any other provider — that lives in each connection's r
   authorize time) as the authorization check, never a client-supplied value — the state row is also
   how this route learns which connection (and thus which resolver) a given callback belongs to,
   since the provider's redirect carries neither. Renders a tiny page that posts the result to the
-  opener and closes — or, when the app names a result page (ADR 0224), keeps the outcome under a
+  opener and closes — or, when the app names a result page, keeps the outcome under a
   one-time id and redirects there.
 * ``GET  /api/connections/connecting`` — the popup's first page: the app's result page in its
   connecting state, else a plain placeholder. No principal; it shows nothing of anyone's.
@@ -90,7 +90,7 @@ router = APIRouter(
 
 
 def _state(request: Request) -> Any:
-    """The connections catalog — this extension's state (ADR 0256); ``None`` before it starts."""
+    """The connections catalog — this extension's state; ``None`` before it starts."""
     return extension_state(request, EXTENSION_ID, required=False)
 
 
@@ -168,7 +168,7 @@ class ConnectionAuthorizeResponse(BaseModel):
 
 
 class PopupResultResponse(BaseModel):
-    """A callback's outcome as the app's result page reads it (ADR 0224)."""
+    """A callback's outcome as the app's result page reads it."""
 
     ok: bool
     connection_id: str | None
@@ -176,7 +176,7 @@ class PopupResultResponse(BaseModel):
     #: The opener's origin to post ``ragbits:connection-result`` to; ``None`` when none is known.
     origin: str | None
     #: The page the consent started from, checked at authorize time — where a page with no opener
-    #: sends the person back (ADR 0225). ``None`` when none is known.
+    #: sends the person back. ``None`` when none is known.
     return_to: str | None = None
 
 
@@ -194,7 +194,7 @@ _CONNECTING_PAGE = (
 @router.get("/connecting")
 async def connecting_page(request: Request) -> Response:
     """The consent popup's first page, shown while the panel fetches the authorize URL: the app's
-    result page in its connecting state when it has one (ADR 0224), else a plain placeholder."""
+    result page in its connecting state when it has one, else a plain placeholder."""
     if page := _result_page(request):
         return RedirectResponse(f"{page}?state=connecting", status_code=303)
     return HTMLResponse(content=_CONNECTING_PAGE)
@@ -202,7 +202,7 @@ async def connecting_page(request: Request) -> Response:
 
 @router.get("/results/{result_id}", response_model=PopupResultResponse)
 async def read_popup_result(request: Request, response: Response, result_id: str) -> PopupResultResponse:
-    """A callback's outcome for the app's result page, once (ADR 0224). No principal, like the
+    """A callback's outcome for the app's result page, once. No principal, like the
     callback it follows: the random, short-lived id is the authorization. Readable until it expires,
     so a reload or a second read by the page shows the same outcome. Never cached: the reason can
     name an email address. :data:`UNVERIFIED_RESULT` is never stored: it reads as an expired link."""
@@ -251,7 +251,7 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
     the latency is one round trip instead of N.
     """
     catalog = _catalog(request)
-    # Refresh-only: a status read may rotate a token, never write back one revoked meanwhile (ADR 0202).
+    # Refresh-only: a status read may rotate a token, never write back one revoked meanwhile.
     store = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key, refresh_only=True)
     # Raised, not gathered: an unidentified caller is a 401 for the whole request, not a per-
     # connection degradation — and it must not be swallowed by the per-connection guard below.
@@ -348,7 +348,7 @@ async def authorize_connection(
             detail=f"Connection {connection_id!r} requires the {spec.required_scope!r} scope — ask an administrator.",
         )
     scope_key = _scope_key(spec, principal)
-    # Fenced on the generation read before the provider's URL is built (ADR 0202): a Disconnect landing
+    # Fenced on the generation read before the provider's URL is built: a Disconnect landing
     # while this authorize runs refuses the state instead of minting it at the new generation.
     reader = ConnectionGrantStore(database(request), tenant_id=principal.tenant_key)
     fence = {(scope_key, connection_id): await reader.generation(scope_key, connection_id)}
@@ -441,8 +441,8 @@ async def connection_callback(
 
 async def _callback(request: Request, *, code: str | None, state: str | None, error: str | None) -> Response:
     """The shared OAuth2 redirect target for every ``Connectable`` connection. Renders a page that
-    posts the result to the opener window and closes, or sends the popup to the app's result page
-    (ADR 0224). Authorization comes from the single-use
+    posts the result to the opener window and closes, or sends the popup to the app's result page.
+    Authorization comes from the single-use
     ``state`` row, never a client-supplied value.
 
     The role is checked at ``authorize`` and not re-checked here. This route is a browser redirect
@@ -465,7 +465,7 @@ async def _callback(request: Request, *, code: str | None, state: str | None, er
     try:
         # Tenant-less on purpose for the state read: this route has no principal, and the state row
         # is what says which tenant the round trip belongs to. The store that writes the grant is
-        # rebuilt from it below, so the write can name its scope (ADR 0033).
+        # rebuilt from it below, so the write can name its scope.
         consumed = await ConnectionGrantStore(database(request)).consume_oauth_state(state)
         if consumed is None:
             # Single-use and short-lived: already consumed, or the consent screen took longer than
@@ -475,7 +475,7 @@ async def _callback(request: Request, *, code: str | None, state: str | None, er
         scope_key, connection_id = consumed.scope_key, consumed.connection_id
         origin = _safe_post_origin(consumed.return_to)
         return_to = consumed.return_to
-        # Fenced on the generation the state was minted at (ADR 0202): a Disconnect, or an operator
+        # Fenced on the generation the state was minted at: a Disconnect, or an operator
         # unbinding a place, since then means this consent is not kept, whatever the provider says.
         store = ConnectionGrantStore(database(request), tenant_id=consumed.tenant_id, fence=consumed.fence())
 
@@ -609,14 +609,14 @@ async def disconnect_connection(
     ``authorize`` does: a connection with no consent flow has no grant to forget either, and the same
     question ("is this connection interactive?") must not get two different answers.
 
-    Deliberately **not** gated on ``required_scope`` (ADR 0074), unlike ``authorize``. The two are not
+    Deliberately **not** gated on ``required_scope``, unlike ``authorize``. The two are not
     symmetric: the role decides whether an administrator lets this person *use* the connection, and
     withdrawing your own third-party credential is not a use of it. Gating this would strand a user
     whose role was revoked with a live grant at the provider and no way to take it back — the
     opposite of what revoking the role was for.
 
     A ``Disconnectable`` resolver is told afterwards, grant or no grant: its grant may have stood for
-    something the store does not hold (an identity link, ADR 0186), and that something must go too.
+    something the store does not hold (an identity link), and that something must go too.
     Its failure is logged and does not undo a disconnect that has already happened.
     """
     spec = _connection_or_404(request, connection_id)
@@ -709,7 +709,7 @@ async def _popup_result(
     reason: str | None = None,
     return_to: str | None = None,
 ) -> Response:
-    """End the popup's round trip: on the app's result page when it has one (ADR 0224), the
+    """End the popup's round trip: on the app's result page when it has one, the
     outcome kept under a one-time id so no reason text reaches a URL; else on the plain page."""
     if page := _result_page(request):
         try:
@@ -745,7 +745,7 @@ def _popup_result_response(
     left out — also stays open: the note is the only place the user learns which ones, and a
     window that closed on it would have said nothing.
 
-    With no opener — a consent run in the tab itself (ADR 0225) — there is no window to close: a
+    With no opener — a consent run in the tab itself — there is no window to close: a
     clean success goes straight back to ``return_to``, and any other outcome offers a link back.
     ``return_to`` was checked against the allowed origins when the consent began.
     """

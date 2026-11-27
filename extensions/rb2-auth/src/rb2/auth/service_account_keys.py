@@ -1,6 +1,6 @@
-"""Service account keys (ADR 0266): the one HTTP credential a service account has.
+"""Service account keys: the one HTTP credential a service account has.
 
-ADR 0220 gave a service account no credential at all: it was reached only through a location's identity,
+A service account originally had no credential at all: it was reached only through a location's identity,
 and every HTTP credential naming one was refused. A machine client of an MCP channel — a CI job, another
 agent, a scheduled workflow — is exactly a caller that is not a person and has no transport vouching for
 it, so it needs one. A key is minted by an operator from the console for a named account, shown once,
@@ -177,7 +177,7 @@ def bearer_of(request: Request) -> str | None:
 
 
 class ServiceAccountKeyProvider:
-    """``Authorization: Bearer ragbits_sk_…`` — a service account key (ADR 0266).
+    """``Authorization: Bearer ragbits_sk_…`` — a service account key.
 
     Answers only for its own prefix, so an embed token still reaches its provider; a key of this kind
     that is malformed, unknown, revoked, presented outside its resource, or naming an account that is

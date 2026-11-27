@@ -1,4 +1,4 @@
-"""``ragbits history reprice``: stamp the cost a row would have been given at write time (ADR 0124)."""
+"""``ragbits history reprice``: stamp the cost a row would have been given at write time."""
 
 from __future__ import annotations
 

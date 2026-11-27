@@ -1,4 +1,4 @@
-"""The conversation-scoped storage service (ADR 0127 §3, T08).
+"""The conversation-scoped storage service.
 
 What these assert, in the order the acceptance criteria state them: a capability is bound to one
 project, tenant, principal, conversation, run and generation and cannot be widened; a forged or

@@ -22,7 +22,7 @@ from .langfuse import langfuse_configured, setup_langfuse
 
 logger = logging.getLogger(__name__)
 
-#: The extension id — durable, spelled once (ADR 0020). It is also the ``ctx.extras`` slot
+#: The extension id — durable, spelled once. It is also the ``ctx.extras`` slot
 #: holding the live turn span.
 EXTENSION_ID = "otel"
 _EXTRAS_KEY = EXTENSION_ID

@@ -224,7 +224,7 @@ fn seed_prices_keep_the_demo_models_and_their_cache_fallback() {
     assert!(prices.len() > 1000);
 }
 
-/// The stamp-time rule (ADR 0124): a registry row is the operator's word and wins; a call the
+/// The stamp-time rule: a registry row is the operator's word and wins; a call the
 /// registry cannot price answers what the framework itself reported; a call with neither is
 /// unpriced — and the ref says which it was.
 #[test]

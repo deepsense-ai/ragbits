@@ -1,6 +1,6 @@
 """The ``/api/permissions`` routes: the caller's own scopes, and the administration of the catalog,
 the role mappings and the user assignments — and the ``/api/console/permissions`` routes, the same
-administration reached by the launcher console (ADR 0107).
+administration reached by the launcher console.
 
 Every ``/api/permissions`` route resolves its tenant from the caller's :class:`Principal` and
 **never** from the payload: an administrator administers the tenant they are signed into, and
@@ -19,7 +19,7 @@ never reaches these routes directly: the launcher gates them on its own ``projec
 console shows is what a signed-in administrator would see.
 
 Identifiers of the operated-on record travel in the query string or the JSON body, never a path
-segment (ADR 0054): a scope id, a role name and a user id are all externally supplied strings.
+segment: a scope id, a role name and a user id are all externally supplied strings.
 """
 
 from __future__ import annotations
@@ -357,7 +357,7 @@ def _account_out(
     grants: Iterable[str] = (),
     denies: Iterable[str] = (),
 ) -> dict:
-    """One account as the console's Users and Service accounts lists read it (ADR 0222, ADR 0223)."""
+    """One account as the console's Users and Service accounts lists read it."""
     recorded = access.provisioned and record.kind == PERSON
     return {
         "user_id": record.user_id,
@@ -514,7 +514,7 @@ async def console_account_effective(
 @console_router.put("/accounts", dependencies=[Depends(_console_manage)])
 async def console_set_account(body: AccountAccessIn, request: Request, tenant: str | None = _TENANT_QUERY) -> dict:
     """The console's one write to an account. A person's goes to ``account_access``; a service
-    account's roles and disabled bit stay its identity contributor's (ADR 0220), so its write goes
+    account's roles and disabled bit stay its identity contributor's, so its write goes
     there. Which it is comes from the inventory's ``kind`` and nowhere else."""
     evaluator = permissions_of_request(request)
     resolved = _console_tenant(request, tenant)
@@ -566,6 +566,6 @@ async def console_forget_account(
     user_id: str = Query(min_length=1, max_length=USER_ID_MAX_CHARS),
     tenant: str | None = _TENANT_QUERY,
 ) -> Response:
-    """Forget what is recorded about an account removed from the directory (ADR 0147). Idempotent."""
+    """Forget what is recorded about an account removed from the directory. Idempotent."""
     await permissions_of_request(request).store.aforget_account(_console_tenant(request, tenant), user_id)
     return Response(status_code=204)

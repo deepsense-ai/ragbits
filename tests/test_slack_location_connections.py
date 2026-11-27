@@ -1,4 +1,4 @@
-"""[ADR 0202] What a shared location holds, end to end with the shipped resolvers: ``OAuth2Resolver`` per
+"""What a shared location holds, end to end with the shipped resolvers: ``OAuth2Resolver`` per
 user and per tenant (its token endpoint faked with respx — nothing else), and ``StaticApiKeyResolver``.
 
 Pinned, each one a regression of the review that found them:
@@ -352,7 +352,7 @@ async def test_the_listing_says_whose_credential_each_is_and_whether_it_is_in_re
         "authorized": True,
     }
     assert listed["drive"]["available"] and listed["drive"]["effective"]
-    # Present is not healthy: nothing here asked the provider (ADR 0210).
+    # Present is not healthy: nothing here asked the provider.
     assert listed["drive"]["state"] == "connected" and listed["drive"]["provider_health"] == "unknown"
     assert listed["drive"]["last_event"]["event"] == "bound" and listed["drive"]["last_call"] is None
     assert listed["weather"]["credential"] == "shared" and listed["weather"]["effective"]

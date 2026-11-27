@@ -1,10 +1,10 @@
-"""The desktop channel (ADR 0263): a project's agent one hotkey away on a person's desktop.
+"""The desktop channel: a project's agent one hotkey away on a person's desktop.
 
 The channel has two halves. The **desktop app** (``channels/rb2-desktop/app``, Rust) runs on the
 person's machine: it starts hidden, registers a global hotkey and, on it, shows the **pad** — the
 desktop figure and a card — in the bottom-right corner of the screen: held, the hotkey records and
 sends what was said where the server offers voice; tapped, it opens the box to type into. A reply the
-card cannot show opens the app's sidebar on the web channel's ``/conversation/<id>`` (ADR 0273). The
+card cannot show opens the app's sidebar on the web channel's ``/conversation/<id>``. The
 app's first start is its setup screen, which signs the person in through the project's OAuth
 authorization server where it serves one. The figure is the person's **pet** where the ``pets``
 extension is installed and they have not hidden it — the pet they chose, read from ``/api/pets`` —
@@ -16,9 +16,9 @@ package is the **server half**: what the app talks to.
   it is not configured). The app's own settings win over the suggestions; the capabilities are the
   server's.
 - ``POST /api/desktop/agui`` — the AG-UI run endpoint, as ``POST /agui`` serves it, except that the
-  turn is stamped ``desktop``, so a channel handler can serve it (ADR 0171) and analytics can count it.
+  turn is stamped ``desktop``, so a channel handler can serve it and analytics can count it.
 - ``GET /api/desktop/download/<platform>`` — the app for ``linux``, ``macos`` or ``windows``, zipped
-  with settings that name this server (ADR 0275), where the deployment says where that binary is
+  with settings that name this server, where the deployment says where that binary is
   (``downloads``). The platforms offered are public in ``/api/config``'s ``features["desktop"]``, so
   the web channel's chat links to the download and the console's Channels page lists it.
 
@@ -88,7 +88,7 @@ class DesktopChannel:
     #: Whether the app should read replies aloud by default, where the server can speak.
     speak_replies: bool = True
     #: Where each platform's app binary is — ``linux``, ``macos``, ``windows`` to a path on this
-    #: server or an ``http(s)`` URL (ADR 0275). A platform left out is not offered for download.
+    #: server or an ``http(s)`` URL. A platform left out is not offered for download.
     downloads: Mapping[str, str | os.PathLike[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -139,7 +139,7 @@ class DesktopChannel:
         }
 
     async def describe(self, runtime: AgentRuntime) -> ChannelDescription:
-        """The channel on the console's Channels page (ADR 0181): the suggestions it hands the app,
+        """The channel on the console's Channels page: the suggestions it hands the app,
         whether voice is on, the URLs the app calls, and a starter ``config.toml`` for it."""
         from rb2.ext.config import base_url
 
@@ -224,7 +224,7 @@ def desktop(
     """The desktop channel, for ``app.add_channel(desktop(...))``. Every argument but ``downloads`` is
     a suggestion the app boots on; ``hotkey`` is modifiers and a key joined by ``+``. ``downloads``
     maps ``linux`` / ``macos`` / ``windows`` to that platform's app binary — a path or an ``http(s)``
-    URL — and offers each one zipped with settings that name this server (ADR 0275)."""
+    URL — and offers each one zipped with settings that name this server."""
     return DesktopChannel(
         title=title, hotkey=hotkey, agent=agent, speak_replies=speak_replies, downloads=downloads or {}
     ).extension()

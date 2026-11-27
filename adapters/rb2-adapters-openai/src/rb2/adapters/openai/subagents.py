@@ -1,4 +1,4 @@
-"""An OpenAI Agents SDK ``Agent`` as a ragbits sub-agent (ADR 0244).
+"""An OpenAI Agents SDK ``Agent`` as a ragbits sub-agent.
 
 :class:`OpenAISubagentDriver` is this adapter's ``subagent_driver``: core finds it through the
 ``rb2.adapters`` entry point and runs a declared sub-agent with it. The run is the SDK's own
@@ -26,7 +26,7 @@ from .runner import _llm_calls
 
 
 class OpenAISubagentDriver:
-    """Runs an OpenAI Agents ``Agent`` as a sub-agent (the ``SubagentDriver`` seam, ADR 0244)."""
+    """Runs an OpenAI Agents ``Agent`` as a sub-agent (the ``SubagentDriver`` seam)."""
 
     framework = "openai_agents"
 
@@ -83,7 +83,7 @@ def subagent_tool(subagent: SubagentDeclaration) -> FunctionTool:
         description=spec.description,
         params_json_schema=spec.parameters,
         on_invoke_tool=invoke,
-        # The declaration's schema passed the cross-adapter gate (ADR 0242) but may keep defaults,
+        # The declaration's schema passed the cross-adapter gate but may keep defaults,
         # which strict mode refuses; the bound handler validates the arguments itself.
         strict_json_schema=False,
     )

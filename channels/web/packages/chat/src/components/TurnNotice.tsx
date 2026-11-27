@@ -5,13 +5,12 @@
  *
  * - **diverged** — a transport error killed the run mid-stream. The client kept every delta it
  *   folded, but the server only persisted the frames it delivered before the disconnect
- *   (cancel-on-disconnect, ADR 0013). The two sides now disagree about how long the conversation is
+ *   (cancel-on-disconnect). The two sides now disagree about how long the conversation is
  *   and nothing else says so; the next open from the sidebar silently comes back shorter.
  * - **refused** — `conversation_busy`: someone else was replying, so this turn never started and
  *   nothing was stored. The message is retracted from the timeline and the text handed back.
  * - **dropped** — `turn_not_saved`: the turn ran, the reply is on screen and was read, and then the
- *   persist was refused because the conversation was erased or the write grant revoked mid-run
- *   (ADR 0056).
+ *   persist was refused because the conversation was erased or the write grant revoked mid-run.
  *
  * A fourth notice is not a failure of the turn on screen: **unsaved** — `ragbits.turn_not_saved` — is
  * the server saying, at the start of this turn, that the *previous* one was dropped at commit after
@@ -160,7 +159,7 @@ export function useTurnNotice(
         // costs one lookup and turns a silent wrong-message bug into a silent no-message one.
         if (errorCode !== null && NOTICE_OWNED_ERROR_CODES.has(errorCode)) return null
         // A conversation over its context limit is the server's verdict on a turn it saved, error
-        // and all (ADR 0157), not a stream cut short — the error block in the timeline says what
+        // and all, not a stream cut short — the error block in the timeline says what
         // to do, and "the connection dropped" would be the wrong story.
         if (errorCode === 'context_limit') return null
         return divergedFor === null

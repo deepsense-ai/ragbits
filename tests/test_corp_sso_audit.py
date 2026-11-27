@@ -2,7 +2,7 @@
 
 The feature under test, stated as the model these tests hold it to:
 
-**The grant state machine** (retired record 0069; current contract: ADR 0237). An operator writes a grant
+**The grant state machine**. An operator writes a grant
 against an *address* before its owner has ever signed in. It is `pending`, carries roles, and is the very row
 that address will
 own — one person is one account, whichever provider they arrive through.
@@ -125,7 +125,7 @@ CLIENT_IDS = {ISSUER: "corp-client", GOOGLE_ISSUER: "other-client"}
 def mock_token(
     claims: dict, *, issuer: str = ISSUER, token_status: int = 200, nonce: str = "", **grant: object
 ) -> None:
-    """The token endpoint's answer: a *signed* ID token carrying `claims` (ADR 0072).
+    """The token endpoint's answer: a *signed* ID token carrying `claims`.
 
     `grant` overrides what the response body holds — a test that wants no `id_token` at all, or one
     signed by a key the issuer never published, says so here.
@@ -175,7 +175,7 @@ def sign_in(client: TestClient, provider: str, claims: dict, *, issuer: str = IS
 async def directory(store: AuthSessionStore) -> dict[str, dict]:
     """The directory keyed by **address**, which is what these tests are about.
 
-    Keyed on the address rather than the account id because an id is allocated under ADR 0071 and
+    Keyed on the address rather than the account id because an id is allocated and
     carries no meaning a test can assert on; every question here — did a second row appear, did
     this grant get claimed, did two issuers land on one account — is a question about addresses.
     """
@@ -190,7 +190,7 @@ async def directory(store: AuthSessionStore) -> dict[str, dict]:
 
 @pytest.mark.asyncio
 async def test_a1_verified_sign_in_claims_the_grant(client, store):
-    """The grant row *is* the account row now (retired record 0069; current contract: ADR 0237), so claiming
+    """The grant row *is* the account row now, so claiming
     it is clearing `pending`.
     """
     grant = await store.create_pending_user(email="a1-carol@corp.example", name="Carol", roles=["admin"])
@@ -256,7 +256,7 @@ async def test_a4_a_later_verified_sign_in_still_claims_the_grant(client, store)
 
 @pytest.mark.asyncio
 async def test_a5_a_second_provider_links_to_the_same_account(client, store):
-    """The requirement retired record 0069; current contract: ADR 0237 exists for: one person, one row,
+    """The requirement this exists for: one person, one row,
     several ways in.
     """
     sign_in(client, "corp", {"sub": "a5-corp", "email": "a5@corp.example", "email_verified": True})
@@ -338,7 +338,7 @@ async def test_c2_a_linked_identity_survives_the_address_changing(client, store)
     """A person whose address changes at the IdP keeps the account they had.
 
     The identity is looked up first, so the linked `(corp, h-1)` row still points at the original
-    account and the rename does not fork it. Under ADR 0071 the account also *records* the new
+    account and the rename does not fork it. The account also *records* the new
     address, so it is listed under the address the person actually uses now — and the abandoned
     one stays theirs rather than becoming free for the next holder.
     """
@@ -396,7 +396,7 @@ async def test_c4_a_homoglyph_domain_is_a_different_address(client, store):
 
 @pytest.mark.asyncio
 async def test_d1_any_provider_that_verifies_the_address_claims_the_grant(client, store):
-    """The inversion (retired record 0069; current contract: ADR 0237 superseding ADR 0048's `(address,
+    """The inversion (superseding the earlier `(address,
     provider)` pairing).
 
     A grant names a person, and any issuer that verifies the address proves that person — so an
@@ -476,7 +476,7 @@ async def test_e5_concurrent_first_sign_ins_land_on_one_account(store, db_conn):
     """Two racing first sign-ins for one address, from two different subjects at one issuer.
 
     Whatever the interleaving, exactly one claims the grant and the other is refused — the grant is
-    one account for one identity, and once claimed its address joins nobody else (ADR 0237). There
+    one account for one identity, and once claimed its address joins nobody else. There
     is no "half-claimed" state to reach, because the grant row *is* the account row and both writers
     key on it.
     """

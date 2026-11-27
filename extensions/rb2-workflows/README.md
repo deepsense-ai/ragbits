@@ -28,7 +28,7 @@ app.use(
 ```
 
 The distribution declares a `rb2.extensions` entry point, but installed alone it is inert
-(ADR 0104):
+:
 no routes and no lifespan, only `features.workflows` announced as `{"enabled": false}`, until the
 application hands over `workflows(...)`. See
 Configurable workflows and

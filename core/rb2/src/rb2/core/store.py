@@ -1,7 +1,7 @@
 """Persistence for the serving layer: the AG-UI event log and agent-memory pointers.
 
 Sharing is **not** here: its rows, its store and the access decision over them are the
-``rb2-shares`` extension's (ADR 0059). What core keeps is the permission *vocabulary*
+``rb2-shares`` extension's. What core keeps is the permission *vocabulary*
 (:class:`Permission`, :func:`parse_permission`, :func:`highest`), which the runtime types its
 own return values with and so cannot live in a distribution that may not be installed.
 
@@ -63,7 +63,7 @@ def owned_by(row_user_id: str | None, caller_user_id: str, *, allow_null_owner: 
     conversations created while auth was off — but only for a caller who is *itself* anonymous;
     per-user isolation is meaningless without real auth in play. Read off the principal rather
     than a process-global flag, so a server handing out real principals never relaxes the check
-    for them (ADR 0039)."""
+    for them."""
     if row_user_id is None:
         return allow_null_owner
     return row_user_id == caller_user_id
@@ -72,14 +72,14 @@ def owned_by(row_user_id: str | None, caller_user_id: str, *, allow_null_owner: 
 logger = logging.getLogger("serve.store")
 
 #: ``conversations.metadata`` key of the marker a commit that failed after its writer moved on leaves
-#: for the conversation's next turn (ADR 0164): ``{"at": <iso timestamp>, "user_id": <writer>}``.
+#: for the conversation's next turn: ``{"at": <iso timestamp>, "user_id": <writer>}``.
 UNSAVED_TURN_KEY = "unsaved_turn"
 
 
 def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
     """One turn's wire events with every credential in them replaced by a labelled placeholder.
 
-    The second of ADR 0057's two interventions, and the one that covers what the first cannot: a
+    The second of the two redaction interventions, and the one that covers what the first cannot: a
     tool result is screened before the model ever sees it (``rb2.core.tools.screened``), but a
     secret a user pasted straight into the composer was never tool-mediated and reaches the log
     unscreened. This is where that is taken out.
@@ -161,7 +161,7 @@ class AguiStore(HistoryStore):
         transaction. Also records a ``mention`` blob-ref entry for every ref that appears in the
         payloads, so erase-time GC never has to scan transcripts (mentions grant nothing).
 
-        Every event is **redacted of credentials on the way in** (ADR 0057). This is the one write
+        Every event is **redacted of credentials on the way in**. This is the one write
         point for the log — and the outbox envelope is built from the rows this transaction writes,
         so redacting here is also what the aggregate receives, with no second transform to keep in
         step. The turn path already ran ``redacted_events`` before opening its transaction (the
@@ -273,11 +273,11 @@ class AguiStore(HistoryStore):
             "title": row.get("title"),
             "provider_session_id": row.get("provider_session_id"),
             "user_id": row.get("user_id"),
-            # The conversation it was started from (ADR 0261); may name one erased since.
+            # The conversation it was started from; may name one erased since.
             "parent_conversation_id": row.get("parent_conversation_id"),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
-            # Content-free: when, and for whom, the last turn's commit failed unwatched (ADR 0164).
+            # Content-free: when, and for whom, the last turn's commit failed unwatched.
             UNSAVED_TURN_KEY: (row.get("metadata") or {}).get(UNSAVED_TURN_KEY),
         }
 
@@ -306,7 +306,7 @@ class AguiStore(HistoryStore):
         into ``conversations.metadata.annotations``. No-op when ``applied`` is empty. The merge
         semantics (sticky ``seen``, stamps) are the contract package's
         (:func:`rb2.annotations.merge_annotations`) and arrive as ``merge`` — core imports no
-        extension (ADR 0037); this method owns only the storage: our table, our
+        extension; this method owns only the storage: our table, our
         transaction, our gravestone rule. Inside the turn transaction (``in_commit``)
         it shares the turn's atomicity; the background path runs it as its own transaction —
         either way the exclusive writer makes the read-merge-write race-free.
@@ -328,8 +328,8 @@ class AguiStore(HistoryStore):
 
     def mark_unsaved_turn(self, tenant_id: str, conversation_id: str, marker: dict | None) -> None:
         """Set (``marker``) or clear (``None``) the content-free :data:`UNSAVED_TURN_KEY` marker a
-        commit that failed after its writer moved on leaves for the conversation's next turn
-        (ADR 0164). A gone or erased conversation is left alone: there is no next turn to tell."""
+        commit that failed after its writer moved on leaves for the conversation's next turn.
+        A gone or erased conversation is left alone: there is no next turn to tell."""
         with self._write(tenant_id, conversation_id) as txn:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
             if row is None or row["status"] == "deleted":
@@ -466,7 +466,7 @@ class AguiStore(HistoryStore):
 
     #
     # The three conversation reads are **local-first, supplemented from the aggregate**
-    # (ADR 0027, ``rb2.history.local_first``): a row this instance never held — written on
+    # (``rb2.history.local_first``): a row this instance never held — written on
     # another instance before a cohort move, or before a lease handover — is fetched from the
     # aggregate and merged by id, the local row winning. With no aggregate configured nothing is
     # installed and each read is the plain local scan.
@@ -542,10 +542,10 @@ _PERMISSION_RANK = {Permission.NONE: 0, Permission.READ: 1, Permission.WRITE: 2}
 
 def highest(*permissions: Permission) -> Permission:
     """The strongest of several capability sources — how ownership, a per-person grant and a live
-    org link combine into one answer (ADR 0017).
+    org link combine into one answer.
 
     Public because merging sources is part of the permission *vocabulary*, which stays in core even
-    though the sources themselves belong to whichever extension implements sharing (ADR 0059). The
+    though the sources themselves belong to whichever extension implements sharing. The
     alternative — the extension reaching for the private rank table — would put core's internals in
     another distribution's import list to save a three-line function.
     """

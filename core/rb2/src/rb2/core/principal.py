@@ -3,7 +3,7 @@
 A plain value object, so that a channel — or a test — can construct one with no login flow in
 sight. Who *produces* one is the identity seam's business (:mod:`rb2.core.identity`): an
 installed extension contributes the providers, and core walks them without knowing what a session
-cookie or a bearer token is (ADR 0039).
+cookie or a bearer token is.
 
 Core trusts the resolved principal and enforces tenant isolation below that line — nothing crosses
 the tenant boundary regardless of who let the turn in.
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from .console_permissions import permits
 
-#: The two kinds of account a principal can be for (ADR 0197). A *person* is one human — what an
+#: The two kinds of account a principal can be for. A *person* is one human — what an
 #: account always meant, and still the default. A *service account* is a named account that is not a
 #: human: the locations assigned to it — shared spaces in a channel's medium, such as Slack channels —
 #: execute their turns as it, under its roles, grants, connections and memory, and nothing signs in as it.
@@ -33,7 +33,7 @@ class Principal:
 
     ``email_verified`` says whether the identity provider vouched for ``email``. Sharing only lets
     a *verified* email widen access — a *pending share* is claimed by the first verified sign-in
-    asserting its address (ADR 0017) — so an unverified principal, or an embed token carrying no
+    asserting its address — so an unverified principal, or an embed token carrying no
     address at all, can never take a share addressed to somebody else's address.
 
     ``anonymous`` marks the synthetic principal the no-auth escape hatch hands out
@@ -43,14 +43,14 @@ class Principal:
     Anything that needs a real person — sharing, claiming a pending share — refuses an anonymous
     principal.
 
-    ``kind`` says whether the account behind ``user_id`` is a :data:`PERSON` or a :data:`SERVICE_ACCOUNT`
-    (ADR 0197). A location principal carries no ``email``, can hold no session and is never a grantee:
+    ``kind`` says whether the account behind ``user_id`` is a :data:`PERSON` or a :data:`SERVICE_ACCOUNT`.
+    A location principal carries no ``email``, can hold no session and is never a grantee:
     whoever *spoke* a location's turn is a :class:`Speaker` handed to the turn beside it, never folded
     into the principal — the location's roles, grants, connections and memory are the location's, and a
     person's are unreachable from it.
 
     ``groups`` and ``roles`` are two different provenances and only one of them is trustworthy for
-    a decision (ADR 0073).
+    a decision.
 
     - ``groups`` is what the *identity provider* said about this person — an OIDC ``groups`` claim,
       a Google Groups lookup. Useful, and entirely outside this deployment's control: whoever
@@ -79,7 +79,7 @@ class Principal:
     #: account, like ``roles``. Defaulted so every principal built before locations existed is a person.
     kind: str = PERSON
 
-    #: Validated application session, supplied only by the identity provider (ADR 0084).
+    #: Validated application session, supplied only by the identity provider.
     #: Distinct from the agent SDK session on TurnContext. Never put in public metadata.
     application_session_id: str | None = field(default=None, repr=False, compare=False)
 
@@ -94,7 +94,7 @@ class Principal:
 
     @property
     def is_service_account(self) -> bool:
-        """Whether this principal is a service account rather than a person (ADR 0220)."""
+        """Whether this principal is a service account rather than a person."""
         return self.kind == SERVICE_ACCOUNT
 
     def has_console_permission(self, permission: str) -> bool:
@@ -105,7 +105,7 @@ class Principal:
 @dataclass(frozen=True)
 class Speaker:
     """Who spoke a turn, as the channel that carried it names them — kept apart from the principal
-    the turn executes as (ADR 0197).
+    the turn executes as.
 
     A location's turn runs as the location; the human who wrote the message is recorded here, on the turn,
     so replay can say who said it and an agent can address them — and nothing about access is ever

@@ -64,7 +64,7 @@ describe('ImageBlock distinguishes a failed authenticated fetch from "no image"'
     })
 })
 
-describe('UserBlock attributes a write-shared turn to its author (ADR 0017)', () => {
+describe('UserBlock attributes a write-shared turn to its author', () => {
     const turn = (authorName?: string): UserItem => ({
         kind: 'user',
         key: 'k',

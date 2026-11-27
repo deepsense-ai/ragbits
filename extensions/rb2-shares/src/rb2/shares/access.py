@@ -1,15 +1,15 @@
 """The access policy this extension contributes, and the conversation-list enrichment beside it.
 
 Core asks two questions about a conversation whose caller does not own it — may they reach it, and
-may they download its artifacts — and this is what answers them (ADR 0059). The answer itself is
+may they download its artifacts — and this is what answers them. The answer itself is
 unchanged from when it lived in core: the highest of ownership, a per-person grant and the
-conversation's live org link (ADR 0017). Only *who owns the question* moved.
+conversation's live org link. Only *who owns the question* moved.
 
 Two things ride here rather than in the policy's own methods, because they are not access
 decisions:
 
 * **The "Shared with you" section** is an ``augment_conversation_list`` read hook
-  (``Server.conversation_reads``, ADR 0257). Core lists what the
+  (``Server.conversation_reads``). Core lists what the
   caller owns; this appends what was shared with them. It is enrichment, not authorization — and
   an additive, ordered hook is the right shape for enrichment in a way it is emphatically not for an
   access decision.
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 
 def _claim_pending(db: Database, principal: Principal) -> None:
-    """Turn any share addressed to this principal's verified address into a real grant (ADR 0017).
+    """Turn any share addressed to this principal's verified address into a real grant.
 
     Stated once, called from both enrichment hooks a recipient can arrive through: the first open
     of the conversation (a deep link opened before the sidebar ever loaded) and the conversation
@@ -76,7 +76,7 @@ class SharesAccess:
         self.options = options or SharingOptions()
 
     def permission(self, db: Database, principal: Principal, conversation_id: str, *, is_owner: bool) -> Permission:
-        """Owner ∪ per-person grant ∪ live org link ∪ pending email invite, highest wins (ADR 0017).
+        """Owner ∪ per-person grant ∪ live org link ∪ pending email invite, highest wins.
         Capped at ``read`` for everyone but the owner unless the host enabled ``allow_reply_grants``.
 
         Read-only, as the contract above demands. A pending share addressed to this caller's
@@ -101,7 +101,7 @@ class SharesAccess:
 
 
 class SharesReads(ConversationReads):
-    """The conversation-list and replay enrichment — the extension's read hooks (ADR 0257), run on
+    """The conversation-list and replay enrichment — the extension's read hooks, run on
     the conversation read paths and never in a turn.
 
     ``directory`` is resolved by the extension's own lifespan, not handed in by core: shares
@@ -151,7 +151,7 @@ class SharesReads(ConversationReads):
         # statement sits: whose reach a caller may see is not the sort of thing that should quietly
         # change when a block moves, or when another extension's hook runs before this one and
         # appends rows of its own. For the same reason it covers the rows an earlier hook moved into
-        # a sidebar section (ADR 0183): they are still the owner's, and still reach whoever they reach.
+        # a sidebar section: they are still the owner's, and still reach whoever they reach.
         rows = [
             *payload.get("conversations", ()),
             *(row for section in payload.get("sections", ()) for row in section.get("conversations", ())),

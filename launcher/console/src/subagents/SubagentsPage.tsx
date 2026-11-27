@@ -4,8 +4,8 @@
  * Listing needs `subagents.read` for the project; running needs `subagents.run`. A run drives the
  * sub-agent for real, as the operator: it spends the project's model budget and reaches the tools the
  * sub-agent calls. The input is typed in a form drawn from the sub-agent's input schema, or as JSON
- * for shapes a form draws poorly; the project validates it again either way. The run streams
- * (ADR 0252): its trace — its AG-UI events folded and drawn by the same `ConversationView` the chat
+ * for shapes a form draws poorly; the project validates it again either way. The run streams:
+ * its trace — its AG-UI events folded and drawn by the same `ConversationView` the chat
  * and the conversation page use, so a nested sub-agent shows as it does there — fills in while it
  * runs, and the structured output follows when it ends. Stop, leaving the page or picking another
  * sub-agent cancels the run.

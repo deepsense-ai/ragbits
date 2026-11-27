@@ -1,6 +1,6 @@
 """The launcher-only project user directory and access administration.
 
-Browser sign-in, sign-out and password changes are served by the launcher (ADR 0195).
+Browser sign-in, sign-out and password changes are served by the launcher.
 """
 
 from __future__ import annotations
@@ -115,12 +115,12 @@ class AdminUserResponse(BaseModel):
     disabled: bool = False
     #: True while this row is a pre-created grant nobody has signed in against yet.
     pending: bool = False
-    #: ``person``, or ``service_account`` for a service account (ADR 0220) — nobody's sign-in.
+    #: ``person``, or ``service_account`` for a service account — nobody's sign-in.
     kind: str = "person"
-    #: How a service account came to exist (ADR 0223); ``None`` on a person.
+    #: How a service account came to exist; ``None`` on a person.
     origin: str | None = None
     origin_source: str | None = None
-    #: Roles a sign-in provider's group mapping derived and that have not lapsed (ADR 0237) — held on
+    #: Roles a sign-in provider's group mapping derived and that have not lapsed — held on
     #: top of ``roles``, never written into it.
     group_roles: list[str] = []
 
@@ -260,11 +260,11 @@ async def delete_admin_user(user_id: str, request: Request) -> dict:
     "This project no longer admits them": the account, its addresses, the identities that proved
     it, the password and every live session. A revocation an operator can also express by disabling
     the account — the difference is that a disabled account is still theirs to re-enable, while a
-    deleted one is gone and its addresses are free again (ADR 0147).
+    deleted one is gone and its addresses are free again.
 
     **Their history is not touched.** Conversations, turns and spend are the project's operational
     record and name the account by an id that outlives it; erasing what somebody did is a separate
-    operation under its own contract (ADR 0063). Deleting from a user list must not imply it.
+    operation under its own contract. Deleting from a user list must not imply it.
     """
     _require_launcher(request)
     deleted = await AuthSessionStore(database(request)).delete_user(user_id)
@@ -276,7 +276,7 @@ async def delete_admin_user(user_id: str, request: Request) -> dict:
 
 @admin_router.delete("/addresses/{address}", status_code=200)
 async def release_admin_address(address: str, request: Request) -> dict:
-    """Detach an address from the account holding it — the recycled-address answer (ADR 0071).
+    """Detach an address from the account holding it — the recycled-address answer.
 
     A release, never a transfer. The address becomes free, so the next verified sign-in under it
     opens an account of its own; the previous holder keeps their history, their other addresses and
@@ -340,7 +340,7 @@ async def set_admin_user_password(user_id: str, body: SetPasswordRequest, reques
             must_change_password=body.must_change_password,
         )
     except AddressSuperseded as exc:
-        # The address was left behind by another account and still belongs to it (ADR 0071):
+        # The address was left behind by another account and still belongs to it:
         # provisioning onto it would hand a new holder the old one. Release it first.
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     # Masked, like every other address this package logs: the agent's log file is served by the
@@ -383,7 +383,7 @@ async def create_admin_user(body: AdminUserCreate, request: Request) -> dict:
 async def _create_local_user(store: AuthSessionStore, body: AdminUserCreate, roles: list[str]) -> dict:
     """A complete local account: address, secret and roles, usable the moment this returns.
 
-    The login is an email under retired record 0069; current contract: ADR 0237, so this account is the same
+    The login is an email, so this account is the same
     row a later Google or OIDC sign-in for that address will resolve to. A row an operator already pre-created
     for the address
     is adopted rather than refused — it is the same person, now being given a password.
@@ -414,7 +414,7 @@ async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, r
     """A grant held against an address until its owner first signs in."""
     name = (body.name or "").strip()
     # The same validation a credential address goes through, not a looser one. A pending row is
-    # keyed by the normalized address (retired record 0069; current contract: ADR 0237), so anything this
+    # keyed by the normalized address, so anything this
     # accepts that a sign-in would normalize differently — or reject outright — is a grant nobody can ever
     # claim: `ada@localhost`
     # and `Ada@Example.com ` both wrote rows no first sign-in matched.
@@ -432,7 +432,7 @@ async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, r
 
 
 # ------------------------------------------------------------------
-# Linked identities — the explicit operations (ADR 0237)
+# Linked identities — the explicit operations
 # ------------------------------------------------------------------
 
 

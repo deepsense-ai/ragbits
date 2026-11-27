@@ -20,7 +20,7 @@ export interface Report {
   kind: string | null;
   /**
    * Where the report stands: the launcher's triage record where an operator has moved it, the
-   * project's own column where nobody has (ADR 0146). `null` for a rating, which has no lifecycle.
+   * project's own column where nobody has. `null` for a rating, which has no lifecycle.
    */
   status: string | null;
   description: string | null;
@@ -34,13 +34,13 @@ export interface Report {
    */
   include_conversation: boolean | null;
   /**
-   * How many messages the filer chose to share instead of the whole conversation (ADR 0180); 0 or
+   * How many messages the filer chose to share instead of the whole conversation; 0 or
    * absent is no selection. A project on an older revision does not send it.
    */
   selected_message_count?: number;
   /**
-   * The conversation the reviewers were given in place of the source when messages were selected
-   * (ADR 0185); `null` or absent once it was taken back or when nothing was selected.
+   * The conversation the reviewers were given in place of the source when messages were selected;
+   * `null` or absent once it was taken back or when nothing was selected.
    */
   excerpt_conversation_id?: string | null;
   diagnostics: Record<string, unknown> | null;
@@ -76,7 +76,7 @@ export function statusLabel(status: string | null): string {
   return STATUSES.find((option) => option.value === status)?.label ?? status ?? "—";
 }
 
-/** Where a triage decision is written. The launcher's own record — never the project's (ADR 0146). */
+/** Where a triage decision is written. The launcher's own record — never the project's. */
 export const TRIAGE_ROUTE = "/ragbits/api/console/reports/triage";
 
 /** The body that moves one report. All three parts of its address travel, because a report id is
@@ -145,12 +145,12 @@ export function reportsEndpoint(
  *
  * `include_conversation` is the filer's own "let the team read this", and an erasure forces it
  * false while nulling the id — so a scrubbed report links nowhere. It is a hint about what the
- * filer wanted, not the authorization: the operator's role is that (ADR 0231). Showing a link
+ * filer wanted, not the authorization: the operator's role is that. Showing a link
  * against a report whose filer declined would put the console at odds with what they were asked.
  *
  * A filer who selected messages shared part of the conversation, and a link to the source would
- * present that as the whole of it, so a selection offers none (ADR 0180). An administrator can
- * still find the conversation in the index (ADR 0231).
+ * present that as the whole of it, so a selection offers none. An administrator can
+ * still find the conversation in the index.
  */
 export function reportOpensConversation(report: ReportRow): boolean {
   if (!report.conversation_id || !report.tenant_id) return false;
@@ -166,8 +166,8 @@ export function reportOpensConversation(report: ReportRow): boolean {
  * The excerpt of a selection, as a link target: what the filer shared in place of the conversation.
  * The id is only ever set when the filer consented to share a selection, and cleared when they take
  * the excerpt back, so it is its own gate. It does not also ask for the selection and the consent:
- * erasing the source clears both from the row (ADR 0180) while the excerpt, and the reviewers'
- * access to it, outlive the source (ADR 0185).
+ * erasing the source clears both from the row while the excerpt, and the reviewers'
+ * access to it, outlive the source.
  */
 export function reportExcerptId(report: ReportRow): string | null {
   if (!report.tenant_id) return null;
@@ -180,7 +180,7 @@ export function selectedMessages(report: ReportRow): number {
 }
 
 /** What a row's link says, for a row that has one: the conversation, or the excerpt of a selection
- *  — whose count is gone once erasing the source scrubbed it from the row (ADR 0185). */
+ *  — whose count is gone once erasing the source scrubbed it from the row. */
 export function reportLinkLabel(report: ReportRow): string {
   if (reportOpensConversation(report)) return "open the conversation →";
   const selected = selectedMessages(report);

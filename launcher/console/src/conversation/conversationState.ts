@@ -46,7 +46,7 @@ export const CONVERSATION_ROUTE = '/admin/conversation'
  * The console URL for one conversation.
  *
  * Query parameters rather than path segments: a conversation id is whatever the client sent as its
- * thread id and may contain a slash (#236), which a path segment cannot carry — and the tenant is
+ * thread id and may contain a slash, which a path segment cannot carry — and the tenant is
  * part of the address, since the launcher's record is cross-tenant.
  */
 export function conversationHref(target: ConversationTarget): string {

@@ -6,7 +6,7 @@ write transaction. redb's process-wide exclusive writer replaces the old
 ``pg_advisory_xact_lock``: no two inserts can interleave between the count and the write, so the
 check-then-insert guard actually holds under a concurrent flood.
 
-An insert names its scope — ``Context(tenant_id, conversation_id)`` (ADR 0033); the conversation is
+An insert names its scope — ``Context(tenant_id, conversation_id)``; the conversation is
 ``None`` for a report filed about the app rather than about one conversation, which is exactly what
 the context allows.
 """
@@ -29,7 +29,7 @@ from rb2.db import (
 )
 from rb2.ext.record import CONVERSATIONS, DependentConversation, Erased, now_utc, owned_by, to_us
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
+#: The extension id — durable, spelled once: the entry point, ``Extension.id``
 #: and the storage module handle all read it.
 EXTENSION_ID = "bugreports"
 BUGREPORTS_MODULE = ModuleHandle(EXTENSION_ID)
@@ -38,9 +38,9 @@ BUGREPORTS_MODULE = ModuleHandle(EXTENSION_ID)
 #     include_conversation, diagnostics, status, external_ref, created_at, updated_at}
 # report_id replaces the SQL identity column: last key in the tenant prefix + 1, allocated inside
 # the insert's write transaction. `message_id` is the one message the report is about; it is
-# written with a conversation (ADR 0115) and read back by the console. `message_ids` is the
+# written with a conversation and read back by the console. `message_ids` is the
 # selection the filer chose to share — empty is no selection, so consent covers the whole
-# conversation; non-empty, only those messages' turns (ADR 0180). A row filed before the field
+# conversation; non-empty, only those messages' turns. A row filed before the field
 # existed has no key: read it with `.get("message_ids")`. `category` is legacy (always `None`,
 # kept for shape parity with shipped rows); `status` is the triage lifecycle (new | triaged |
 # closed, open set); `external_ref` is the tracker handle the first delivery produced.
@@ -65,7 +65,7 @@ BY_CONV = BUGREPORTS_MODULE.table(
     replicate=False,
 )
 
-# (index) -> {report_id, created_at} — "which excerpts were made of this source conversation" (ADR 0185):
+# (index) -> {report_id, created_at} — "which excerpts were made of this source conversation":
 # the discovery behind the delete-time question "also delete the excerpts?". Rows outlive the source's
 # erasure on purpose (an excerpt survives its source unless its owner chooses otherwise), and go when the
 # excerpt is erased. Neither index replicates: the report row carries `excerpt_conversation_id`, and the
@@ -95,12 +95,12 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
     *excerpt* made for one, or neither; the two roles are handled separately and their counts added.
 
     **Source** (:func:`scrub_source_reports`): a bug report is an operational record with its own
-    triage lifecycle, filed *to* the team, so it is SCRUBBED and kept — and, unlike a rating
-    (ADR 0064), it keeps the filer's own words. Every conversation-linking/identifying field is
+    triage lifecycle, filed *to* the team, so it is SCRUBBED and kept — and, unlike a rating,
+    it keeps the filer's own words. Every conversation-linking/identifying field is
     cleared (``conversation_id``, ``message_id``, ``message_ids``, ``include_conversation`` and
     ``user_id``), same as the old retention pass: the reviewer's consent, whole or partial, dies with
     the transcript. The report keeps ``excerpt_conversation_id``: an excerpt is a separate conversation
-    that outlives its source unless its owner erases it too (ADR 0185).
+    that outlives its source unless its owner erases it too.
 
     **Excerpt** (:func:`unlink_excerpt`): the filer took the share back, so the index rows go and the
     report forgets the conversation it pointed at."""
@@ -117,7 +117,7 @@ def scrub_source_reports(view: WriteView, tenant_id: str, conversation_id: str) 
     now = now_utc()
     scrubbed = 0
     # The scrubbed rows travel with the erase command: the aggregate clears the whole scope, so a
-    # report kept here and not named there is a report the two copies disagree about (ADR 0063).
+    # report kept here and not named there is a report the two copies disagree about.
     survivors: list[dict] = []
     for key, _ in index_rows:
         report_id = key[2]
@@ -165,7 +165,7 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     deleted outright.
 
     Not the scrub :func:`erase_conversation` does. A report survives its source conversation
-    because it was filed *to* the tenant's team (ADR 0064); a tenant erase removes that team's
+    because it was filed *to* the tenant's team; a tenant erase removes that team's
     tenant, so there is nobody left to triage it. The excerpt conversations themselves are core
     conversations of the tenant and go with core's sweep. Every table is led by tenant — one prefix
     sweep each."""
@@ -180,7 +180,7 @@ EXCERPT_KIND = "report_excerpt"
 
 
 def excerpt_dependents(view: ReadView, tenant_id: str, conversation_id: str) -> list[DependentConversation]:
-    """The extension's ``dependents`` hook (ADR 0184): the excerpts made of ``conversation_id`` that
+    """The extension's ``dependents`` hook: the excerpts made of ``conversation_id`` that
     still exist, oldest first. Answered from the index and writes nothing; core checks that each one
     has the source's owner before it erases anything."""
     found: list[tuple[object, DependentConversation]] = []

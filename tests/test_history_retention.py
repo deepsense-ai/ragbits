@@ -115,7 +115,7 @@ def test_purge_classes_are_independent_and_usage_survives(db_conn, tenant):
 
 def test_purge_records_that_it_took_the_replay(db_conn, tenant):
     """A purged conversation and one nobody spoke in leave the same empty event range; only the
-    row can tell a reader which it is looking at (ADR 0061). Written when the replay class goes,
+    row can tell a reader which it is looking at. Written when the replay class goes,
     with the reason, and never on the memory-only purge — the transcript is untouched by that."""
     _seed_conversation(db_conn, tenant, "c1")
 
@@ -133,7 +133,7 @@ def test_purge_records_that_it_took_the_replay(db_conn, tenant):
 
 
 def test_eviction_leaves_no_removal_marker(db_conn, tenant):
-    """Eviction drops the local rows while the aggregate keeps them (ADR 0027), so nothing was
+    """Eviction drops the local rows while the aggregate keeps them, so nothing was
     removed in the sense a reader cares about. Marking it would make the launcher's own copy
     report itself as purged."""
     _seed_conversation(db_conn, tenant, "c1")
@@ -229,7 +229,7 @@ def test_purge_is_tenant_scoped(db_conn, tenant, tenant2):
     assert _counts(db_conn, tenant2, "old")["events"] == 2  # untouched
 
 
-# --- journal pruning (ADR 0109) ---------------------------------------------------------------
+# --- journal pruning ---------------------------------------------------------------
 
 
 def _seed_journal(db_conn, tenant: str, cid: str, pattern: str) -> list[dict]:
@@ -406,7 +406,7 @@ def test_purge_takes_the_whole_journal_when_the_memory_class_is_due_too(db_conn,
 
 
 def test_prune_deletes_reach_the_replication_outbox(db_conn, tenant):
-    """A prune is an ordinary replicating write (ADR 0033) — every row it removes is named on the
+    """A prune is an ordinary replicating write — every row it removes is named on the
     envelope, or the aggregate keeps a copy this instance deliberately dropped."""
     _seed_conversation(db_conn, tenant, "j-repl")
     _seed_journal(db_conn, tenant, "j-repl", "eecee")

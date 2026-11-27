@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 # Installing it makes the theme available; an application wears it with app.add_theme("forest")
-# and names it in the web channel's switcher (ADR 0272).
+# and names it in the web channel's switcher.
 [project.entry-points."rb2.themes"]
 forest = "rb2.theme_forest:extension"
 

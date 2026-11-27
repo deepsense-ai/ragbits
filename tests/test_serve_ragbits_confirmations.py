@@ -1,4 +1,4 @@
-"""Tool confirmation: ragbits v1's approval protocol ↔ AG-UI run interrupts (#274).
+"""Tool confirmation: ragbits v1's approval protocol ↔ AG-UI run interrupts.
 
 The round-trip spans three things that can each be individually right and still not work together:
 the interrupt the client renders, the approvals fed back into v1's run context, and the memory rule
@@ -98,7 +98,7 @@ def test_no_resume_entries_means_no_answers():
 
 
 def test_the_unanswered_question_is_read_off_the_replayed_messages():
-    """``last_user_message`` refuses this on a resume (ADR 0005); it is safe here only because
+    """``last_user_message`` refuses this on a resume; it is safe here only because
     the interrupted turn stored no memory, so the replay is the only copy left."""
     assert unanswered_user_text(_run_input(text="book it")) == "book it"
     assert unanswered_user_text(_run_input(text=None)) == ""
@@ -370,7 +370,7 @@ async def test_a_chat_confirmation_resume_keeps_the_uploaded_file():
 
 @pytest.mark.parametrize("in_context", [False, True])
 async def test_a_confirmation_resume_offers_the_replayed_file_to_the_upload_handler(in_context):
-    """The gate of ADR 0097 is on every file the rerun answers about, not only on fresh tails: a
+    """The handler gate is on every file the rerun answers about, not only on fresh tails: a
     resume's file comes out of the replayed user message, and the handler sees it there too."""
     import base64
 

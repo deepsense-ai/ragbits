@@ -1,4 +1,4 @@
-"""How many tokens a conversation may hold before it is compacted (ADR 0157)."""
+"""How many tokens a conversation may hold before it is compacted."""
 
 from __future__ import annotations
 

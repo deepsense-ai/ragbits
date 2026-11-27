@@ -1,10 +1,10 @@
 /**
- * A project's scopes as the console sees them (ADR 0107): the catalog the application declared,
+ * A project's scopes as the console sees them: the catalog the application declared,
  * what each project role confers, and which users hold a scope directly.
  *
  * These are the *project's* permissions — what `rb2-permissions` gates the project's own routes
- * and tools on (ADR 0103) — and nothing to do with the console permissions a launcher role holds
- * (`../permissions.ts`, ADR 0067). The two never cross: the page is gated by launcher permissions,
+ * and tools on — and nothing to do with the console permissions a launcher role holds
+ * (`../permissions.ts`). The two never cross: the page is gated by launcher permissions,
  * and what it edits is a project's record, read and written through the launcher's signed relay
  * (`/api/agents/{name}/permissions/*`), never the project's API directly.
  *
@@ -50,7 +50,7 @@ export interface TenantsPayload {
 }
 
 /** The relay routes, one per project resource. Identifiers ride the query, never a path segment
- *  (ADR 0054) — the launcher forwards the query whole to the project. */
+ *  — the launcher forwards the query whole to the project. */
 export function permissionsUrl(
     project: string,
     resource: 'tenants' | 'scopes' | 'roles' | 'users',

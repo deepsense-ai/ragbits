@@ -1,4 +1,4 @@
-"""The welcome screen an app with no channel serves at ``/`` (ADR 0168).
+"""The welcome screen an app with no channel serves at ``/``.
 
 A channel is only there when the main file adds one, so a fresh app — or one that serves only the
 AG-UI endpoint to clients of its own — would otherwise answer ``/`` with a bare 404. This page says

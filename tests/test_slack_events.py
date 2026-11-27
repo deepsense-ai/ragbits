@@ -222,6 +222,6 @@ def test_a_rename_and_the_messages_tab_opening_are_read() -> None:
     )
     assert isinstance(opened, MessagesTabOpened) and opened.channel_id == "D1"
     home = {"type": "app_home_opened", "channel": "D1", "user": "U1", "tab": "home"}
-    # The Home tab is published for whoever opened it (ADR 0213).
+    # The Home tab is published for whoever opened it.
     opened_home = session_event(_envelope(home), team_id=TEAM)
     assert isinstance(opened_home, HomeTabOpened) and opened_home.user.user_id == "U1"

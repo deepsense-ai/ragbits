@@ -1,4 +1,4 @@
-"""The server's environment configuration, as an extension reads it (ADR 0255)."""
+"""The server's environment configuration, as an extension reads it."""
 
 from __future__ import annotations
 

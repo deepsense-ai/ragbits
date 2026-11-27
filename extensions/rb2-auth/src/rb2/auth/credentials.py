@@ -1,6 +1,6 @@
 """The `password` provider's credential: what a local username is, and how its secret is stored.
 
-Hashing is **argon2id**, via ``argon2-cffi`` (ADR 0047). It was picked over ``pwdlib`` because it
+Hashing is **argon2id**, via ``argon2-cffi``. It was picked over ``pwdlib`` because it
 is the smaller dependency for what is needed here — one algorithm, no scheme registry to
 configure — and because ``argon2-cffi``'s ``check_needs_rehash`` gives the parameter-upgrade path
 for free: raising the cost factors later re-hashes each user's secret on their next successful
@@ -31,8 +31,8 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 #: the stored row and the wire contract cannot drift apart.
 PASSWORD_PROVIDER = "password"
 
-#: A local account's login is an email address, resolved to an opaque account id (ADR 0071).
-#: An address alone does not authorize linking a redirect identity (ADR 0237).
+#: A local account's login is an email address, resolved to an opaque account id.
+#: An address alone does not authorize linking a redirect identity.
 #:
 #: Deliberately permissive rather than an RFC 5322 parser: this is a *normalization and sanity*
 #: check, not a decision about whether mail would be delivered. It refuses whitespace, a missing
@@ -49,7 +49,7 @@ EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9
 MAX_EMAIL_LENGTH = 320
 
 #: Floor on a password's length. Above NIST SP 800-63B's 8, because a local account here has no
-#: second factor, no email-based recovery, and — throttling being per-instance (ADR 0025) —
+#: second factor, no email-based recovery, and — throttling being per-instance —
 #: a rate limit an attacker can widen by spreading attempts across a project's instances.
 MIN_PASSWORD_LENGTH = 12
 
@@ -90,8 +90,7 @@ def normalize_email(raw: str) -> str:
     """The canonical form of an address: surrounding space dropped, lowercased.
 
     Address lookup uses one spelling so differently cased inputs resolve consistently. The
-    normalized address is lookup data, not the account key or authorization to link identities
-    (ADR 0071, ADR 0237).
+    normalized address is lookup data, not the account key or authorization to link identities.
     """
     return raw.strip().lower()
 

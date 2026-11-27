@@ -1,7 +1,7 @@
 """Uploaded files → ragbits v1 message content.
 
-An upload rides native AG-UI multimodal content on the trailing user message (ADR 0011,
-ADR 0005); ``rb2.core.artifacts.attachment_parts`` is the shared seam that pulls those parts
+An upload rides native AG-UI multimodal content on the trailing user message;
+``rb2.core.artifacts.attachment_parts`` is the shared seam that pulls those parts
 off the run input, and every adapter renders them into whatever its SDK reads.
 
 v1's shape is the OpenAI one — ``{"type": "image_url", "image_url": {"url": ...}}`` parts inside a
@@ -16,7 +16,7 @@ Providers accept that ordering, and it keeps the text on the path v1 actually su
 
 **The other delivery.** An interface mounted with ``attachments_in_context=True`` reads its files
 off ``ChatContext.attachments`` — the list v1's own browser put there, ``{"filename", "mime_type",
-"base64"}`` per file (:func:`context_attachments`, ADR 0101) — and gets no synthesized history
+"base64"}`` per file (:func:`context_attachments`) — and gets no synthesized history
 message before the turn: it renders a document as a document itself. After the turn the accepted
 files are retained in memory as provider-native parts (:func:`context_attachments_message`), so a
 later turn still sees them, exactly once.
@@ -214,7 +214,7 @@ def upload_files(run_input: RunAgentInput, *, resuming: bool = False) -> list[An
 
 
 def context_attachments(run_input: RunAgentInput, *, resuming: bool = False) -> list[dict[str, str]]:
-    """The turn's uploads in the shape v1's browser put on ``ChatContext.attachments`` (ADR 0101).
+    """The turn's uploads in the shape v1's browser put on ``ChatContext.attachments``.
 
     One ``{"filename", "mime_type", "base64"}`` entry per part, in order, for an interface mounted
     with ``attachments_in_context=True``. ``resuming`` selects the newest replayed user message
@@ -247,7 +247,7 @@ def context_attachments(run_input: RunAgentInput, *, resuming: bool = False) -> 
 
 
 def context_attachments_message(attachments: list[dict[str, str]]) -> dict[str, Any] | None:
-    """The accepted context files as one v1 user message, for the memory journal (ADR 0101).
+    """The accepted context files as one v1 user message, for the memory journal.
 
     Written after the turn, not fed to it: the interface already had the files on the context.
     Images ride ``image_url``, everything else ``file`` — the provider-native shapes — so a later

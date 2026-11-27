@@ -1,5 +1,5 @@
 /**
- * The Access lists' read model: one person, one row, whichever planes they exist on (ADR 0222) —
+ * The Access lists' read model: one person, one row, whichever planes they exist on —
  * pure, so the rules that are easy to get quietly wrong are testable without a DOM or a server.
  *
  * Three rules drive the code here. **Kind and origin are read, never derived**: `kind` is what the

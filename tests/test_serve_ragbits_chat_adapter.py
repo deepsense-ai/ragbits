@@ -320,7 +320,7 @@ class Interrupted(ChatInterface):
 
 async def test_a_cancelled_turn_keeps_the_users_message_but_not_the_reply():
     """A stop or a reload mid-reply must not make the next turn deny a message the replay shows
-    (ADR 0013, amended). The interrupted reply is not stored: the exchange did not complete."""
+    (amended). The interrupted reply is not stored: the exchange did not complete."""
     prior = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "sure"}]
     ctx = _ctx(memory=json.dumps(prior).encode(), text="guide me")
     adapter = RagbitsChatAdapter(interface=Interrupted())
@@ -350,7 +350,7 @@ class SettlesThenStalls(ChatInterface):
 
 async def test_a_cancelled_turn_keeps_the_state_the_interface_already_streamed():
     """A resume that settles which confirmations it decided before running them must not have that
-    undone by a reload mid-reply, or a stale card could run an executed call again (ADR 0150)."""
+    undone by a reload mid-reply, or a stale card could run an executed call again."""
     ctx = _ctx(state={"settled": False}, text="book it")
     adapter = RagbitsChatAdapter(interface=SettlesThenStalls())
 
@@ -414,7 +414,7 @@ async def test_serve_chat_interface_registers_the_agent_and_mirrors_the_v1_ui_co
 
 
 async def test_without_a_web_channel_the_v1_ui_config_is_not_served_and_says_so(caplog):
-    """A channel is only there when the main file adds it (ADR 0168): the adapter adds none, and
+    """A channel is only there when the main file adds it: the adapter adds none, and
     warns rather than drop the interface's ui_customization silently."""
     import rb2
 
@@ -751,7 +751,7 @@ async def test_an_upload_handler_with_an_async_call_still_runs():
 
 
 def _upload_run_input() -> RunAgentInput:
-    """A run whose trailing user message carries one inline document (ADR 0005)."""
+    """A run whose trailing user message carries one inline document."""
     return RunAgentInput.model_validate(
         {
             "threadId": "t1",
@@ -806,7 +806,7 @@ async def test_an_upload_handler_turns_the_composers_attach_button_on():
 
 class ContextReader(ChatInterface):
     """A v1 app that reads its uploads off ``context.attachments`` — the list v1's own browser put
-    there — and renders them itself (ADR 0101)."""
+    there — and renders them itself."""
 
     def __init__(self) -> None:
         self.upload_handler = self.upload
@@ -841,7 +841,7 @@ async def test_context_delivery_hands_the_uploads_to_the_interface_off_the_conte
     assert events[-1].type == EventType.RUN_FINISHED
     assert interface.context_seen.attachments == [_NOTES_TXT]
     assert interface.history_seen == prior
-    assert interface.uploads_seen == ["notes.txt"]  # ADR 0097's handler gate is unchanged
+    assert interface.uploads_seen == ["notes.txt"]  # the handler gate is unchanged
     assert json.loads(memory_full(ctx)) == [
         *prior,
         {"role": "user", "content": [{"type": "file", "file": {"file_data": "data:text/plain;base64,aGVsbG8="}}]},

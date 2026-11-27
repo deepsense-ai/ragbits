@@ -41,7 +41,7 @@
 .gateProvider{width:100%;height:44px;border-radius:999px;font-size:15px;font-weight:600;justify-content:center}
 .gateProvider.disabled{color:var(--ink-mute);background:var(--wash);border-style:dashed;cursor:not-allowed}
 .gateOr{display:flex;align-items:center;gap:12px;margin:0;color:#707070;font-size:12px}.gateOr::before,.gateOr::after{content:'';flex:1;height:1px;background:#e6e6e6}
-/* The developer sign-in (ADR 0167): remembered users as one-click rows above the form. */
+/* The developer sign-in: remembered users as one-click rows above the form. */
 .developerPanel{width:min(520px,94vw)}
 .developerUsers{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .developerUsers li{display:flex;gap:4px;align-items:stretch}
@@ -156,8 +156,7 @@
 .usersTable tr.isDisabled .accessName b{color:var(--ink-dim)}
 
 /* One person's exceptions, opened under their row: three blocks, each with a heading and one sentence
-   on what it is for, because "revoke", "deny" and "expires" all look alike to somebody who has not
-   read the ADR. */
+   on what it is for, because "revoke", "deny" and "expires" all look alike. */
 .overrides{display:grid;gap:var(--gap-3);padding:6px 2px 4px}
 /* `display:block`: the page-level `header` rule is a flex row, which put each sentence beside its heading. */
 .overridesBlock>header{display:block;margin-bottom:var(--gap-2)}
@@ -381,7 +380,7 @@
 .dimBump{margin:var(--gap-2) 0 0;padding:10px 14px;border-radius:9px;background:var(--warn-bg);color:var(--warn);font-size:12px;line-height:1.5}
 .dimFormActions{justify-content:flex-end;border-top:1px solid var(--line-soft);padding-top:var(--gap-2)}
 .accessScreen .accessActions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);margin-top:var(--gap-2)}
-/* --- a project's scopes and permissions (ADR 0107) ------------------------------------------- */
+/* --- a project's scopes and permissions ------------------------------------------- */
 .scopeScreen{margin-top:var(--gap-3)}
 .scopeHead{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:var(--gap-2)}
 .scopeHead h2{margin:0;font-size:16px;font-weight:600;color:var(--ink)}

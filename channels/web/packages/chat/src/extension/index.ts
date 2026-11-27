@@ -1,7 +1,7 @@
 /**
  * The shell an extension UI builds on — what `@ragbits/chat` hands a plugin beyond the
  * `ChatPluginUiContext` itself: the authed fetch, feature availability, workspace entries and
- * the drawer/panel/modal surfaces. See docs/features/extensions/plugin-ui.md.
+ * the drawer/panel/modal surfaces. See website/pages/chat-plugins.md.
  */
 export {
     apiBase,

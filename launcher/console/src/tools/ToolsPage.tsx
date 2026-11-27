@@ -1,5 +1,5 @@
 /**
- * A project's declared tools (ADR 0169): what each one does and takes, and a way to call it.
+ * A project's declared tools: what each one does and takes, and a way to call it.
  *
  * Listing needs `tools.read` for the project; calling needs `tools.run`. A call runs the tool for
  * real, as the operator: a tool that sends, writes or buys does so. Those the application marks

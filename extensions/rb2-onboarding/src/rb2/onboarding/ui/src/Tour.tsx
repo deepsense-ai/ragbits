@@ -1,5 +1,5 @@
 /**
- * The guided tour (ADR 0149): a spotlight on one control at a time and a card that says what it
+ * The guided tour: a spotlight on one control at a time and a card that says what it
  * is for. The steps come from `buildTourSteps` when the tour starts; this component only walks
  * them, inside one widget (`scope`) — the veil, the card and the keys never reach the host page.
  *

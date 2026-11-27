@@ -1,4 +1,4 @@
-"""Conversation ratings on the Analytics page, a provided dataset (ADR 0270, ADR 0287).
+"""Conversation ratings on the Analytics page, a provided dataset.
 
 Declared under ``rb2.analytics.datasets`` as ``feedback``; imported only by ``rb2-analytics``'s
 discovery, so ``rb2-feedback`` itself never needs the analytics package (the ``analytics`` extra).
@@ -7,7 +7,7 @@ discovery, so ``rb2-feedback`` itself never needs the analytics package (the ``a
 rating. An unrated conversation has no row (0 is a rating, unrated is not), so every count and mean
 the console draws over the rows excludes the unrated by construction; how many live conversations
 are unrated is a population metric the provider counts itself. A rating kept after its conversation
-was erased (ADR 0064) is ``retained`` and names no tenant, conversation or agent: it is counted,
+was erased is ``retained`` and names no tenant, conversation or agent: it is counted,
 never linked.
 """
 

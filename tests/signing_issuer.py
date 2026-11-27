@@ -1,4 +1,4 @@
-"""A stand-in issuer that actually signs, for every test of a redirect sign-in (ADR 0072).
+"""A stand-in issuer that actually signs, for every test of a redirect sign-in.
 
 Since the ID token is the identity, a test double that hands back ``{"access_token": "at-1"}`` no
 longer stands in for an issuer at all — the flow refuses it, correctly, and the test fails for a

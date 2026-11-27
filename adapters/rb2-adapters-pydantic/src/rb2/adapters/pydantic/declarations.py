@@ -1,8 +1,8 @@
-"""Declare a Pydantic AI ``Tool`` as a Ragbits ``ToolDeclaration``, and bind it for one call (ADR 0243).
+"""Declare a Pydantic AI ``Tool`` as a Ragbits ``ToolDeclaration``, and bind it for one call.
 
 An application on Pydantic AI already has its tools as ``pydantic_ai.Tool`` objects — a function, a
 name, a description, perhaps a ``RunContext`` first argument and a ``ToolReturn`` envelope. The
-console (ADR 0169) and every other reader of ``ToolDeclaration`` want the same tool's typed contract.
+console and every other reader of ``ToolDeclaration`` want the same tool's typed contract.
 :func:`declare_pydantic_tool` is that translation, done once here instead of by hand in each
 application; :func:`bind_pydantic_tool` runs the tool outside an agent run through the declaration,
 so the arguments are validated exactly as the declaration says.

@@ -1,6 +1,6 @@
 """Personal skills: one row per ``(tenant, user, name)``, the bundle's bytes in file storage.
 
-This extension owns ``skills/personal_skills`` (ADR 0118). The row is the **record** — what the
+This extension owns ``skills/personal_skills``. The row is the **record** — what the
 menu, the slash pick and the invocation read: the ``SKILL.md`` text, the derived description,
 mode and unavailable behaviours, a listing of the other files, and the revision they all belong
 to. The **bytes** — ``SKILL.md`` verbatim and every file beside it — live in the app's
@@ -12,8 +12,8 @@ record carrying it.
 id, writes its files under that id *first*, and only then replaces the row in one transaction
 pointing at it. A turn that read the row sees one revision's files or the other's, never a mix;
 the previous revision is retired after the row moves. Execution pins protect it until the last
-reader finishes; collection retries failed deletion (ADR 0278). A turn pins a revision on its
-first read of that skill's files, not when it selects the skills (ADR 0284).
+reader finishes; collection retries failed deletion. A turn pins a revision on its
+first read of that skill's files, not when it selects the skills.
 
 There is deliberately no ``on_erase``: a skill is the user's, per tenant, not a conversation's.
 """
@@ -51,7 +51,7 @@ class SkillAlreadyExists(SkillError):
     """A create-only import found a skill stored under the same owner and name."""
 
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the
+#: The extension id — durable, spelled once: the entry point, ``Extension.id``, the
 #: storage module handle and the tool qualifier all read it from here.
 EXTENSION_ID = "skills"
 SKILLS_MODULE = ModuleHandle(EXTENSION_ID)
@@ -202,7 +202,7 @@ class SkillStore:
         self._executions: dict[str, _Execution] = {}
 
     async def pin(self, tenant_id: str, user_id: str) -> tuple[str, list[SkillRecord]]:
-        """Open an execution over the user's current revisions: a read, no write (ADR 0284).
+        """Open an execution over the user's current revisions: a read, no write.
 
         A revision is pinned lazily, on the execution's first file read of that skill
         (:meth:`read_pinned`), so a turn that never opens a personal skill's file costs no write

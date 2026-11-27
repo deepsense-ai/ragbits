@@ -7,7 +7,7 @@ OAuth2 and static-key resolvers, the grant store and its table schema, the ``/ap
 routes, and the SDK-neutral tool builder (``tools.py``) every adapter shares.
 
 The app declares its catalog on the extension's config object; the extension is then the turn's
-**capability provider** (ADR 0038) — every turn, it resolves the current user's grants into
+**capability provider** — every turn, it resolves the current user's grants into
 :class:`rb2.core.tools.ToolSpec`\ s on ``TurnContext.capabilities``, and each adapter renders
 them into its SDK's native tools with no wiring in the app::
 
@@ -34,8 +34,8 @@ framework) skips ``tools`` and reads the credential directly instead::
 ``credential_only=True`` is what tells the boot check that connection *is* consumed; without it, a
 connection with no tools is reported at startup as a Connect button that unlocks nothing.
 
-Until the user connects, a connection's tools still reach the model as *placeholder tools*
-(ADR 0176): same names and schemas, but a call emits ``connections.required`` into the turn, which
+Until the user connects, a connection's tools still reach the model as *placeholder tools*:
+same names and schemas, but a call emits ``connections.required`` into the turn, which
 the chat renders as a Connect card, and tells the model to wait. ``add(..., prompt_to_connect=False)``
 keeps them hidden instead.
 
@@ -109,7 +109,7 @@ from .tools import (
 
 logger = logging.getLogger(__name__)
 
-#: A named shared credential's id (ADR 0211): what a service account binding records, never a secret.
+#: A named shared credential's id: what a service account binding records, never a secret.
 _CHOICE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 
 
@@ -135,7 +135,7 @@ class _ConnectionsCapability:
         self._catalog = catalog
 
     async def for_turn(self, ctx: TurnContext, db: Database) -> Capability:
-        # Placeholder tools (ADR 0176) only for a real person: under the no-auth escape hatch
+        # Placeholder tools only for a real person: under the no-auth escape hatch
         # every connections route answers 503, so a Connect card could only fail.
         prompting = ctx.principal is not None and not ctx.principal.anonymous
         resolved = await resolve_connected_tools(self._catalog, user_context_from(ctx), placeholders=prompting)
@@ -143,7 +143,7 @@ class _ConnectionsCapability:
 
 
 class Connections:
-    """The app's connection catalog — an :class:`~rb2.ext.ExtensionSource` (ADR 0257): the app
+    """The app's connection catalog — an :class:`~rb2.ext.ExtensionSource`: the app
     declares on it, hands it to ``app.configure([...])``, and the extension it produces resolves
     each turn's tools from it. The tool builder only ever calls :meth:`connections` and
     :meth:`connection_tool_classes`; the extension's state is this object, so a route or a channel
@@ -157,11 +157,11 @@ class Connections:
         #: :func:`resolve_connected_tools` reads through :meth:`database` on the turn path, where no
         #: request object is in scope.
         self._db: Any = None
-        #: The app's own page for the consent popup (ADR 0224): the callback sends the popup there
+        #: The app's own page for the consent popup: the callback sends the popup there
         #: with a one-time result id, and the connecting step opens it first. ``None`` keeps the
         #: plain page.
         self.result_page = result_page
-        #: The Connections workspace entry and its panel (ADR 0248). Off, the app offers the list
+        #: The Connections workspace entry and its panel. Off, the app offers the list
         #: itself and answers ``requestOpen('connections.panel')``; the connection card stays.
         self.workspace_entry = workspace_entry
         self._extension: Extension | None = None
@@ -197,8 +197,8 @@ class Connections:
         :func:`connection_credential` instead of registering tools — otherwise :meth:`_configure`
         warns at boot that connecting this does nothing, which is the whole point of that check.
 
-        ``restricted=True`` puts an administrator's decision in front of the user's own (ADR 0074,
-        as amended by ADR 0143): the connection gates on the scope ``connections:{connection_id}``,
+        ``restricted=True`` puts an administrator's decision in front of the user's own:
+        the connection gates on the scope ``connections:{connection_id}``,
         and only a caller holding it may authorize the connection or have its tools built. Leave it
         off and the connection behaves as every connection did before — offered to anyone signed in.
         The scope is *derived* from the id rather than spelled beside it, so the name the gate reads
@@ -207,7 +207,7 @@ class Connections:
         of.
 
         ``prompt_to_connect`` (default on) keeps the connection's tools in front of the model while
-        this user has not connected it yet, as *placeholder tools* (ADR 0176): calling one runs
+        this user has not connected it yet, as *placeholder tools*: calling one runs
         nothing, puts a ``connections.required`` event in the turn so the chat shows a Connect
         card, and tells the model the user has to connect first. It applies only where connecting
         would help: the user may use the connection (``restricted``) and its resolver runs a
@@ -215,8 +215,8 @@ class Connections:
 
         ``shared_credentials`` names several shared credentials a *service_account* may be bound to — a
         production key and a sandbox one, ``{"production": SharedCredential("Hotelbeds · production
-        key", StaticApiKeyResolver(env_var=...)), ...}`` — of which an operator picks one per service_account
-        (ADR 0211). Only for a shared ``resolver``, and each must be a shared, non-interactive
+        key", StaticApiKeyResolver(env_var=...)), ...}`` — of which an operator picks one per service_account.
+        Only for a shared ``resolver``, and each must be a shared, non-interactive
         resolver itself; ``resolver`` still serves every person's turn, unchanged.
         """
         if connection_id in self._specs:
@@ -310,7 +310,7 @@ class Connections:
     def connection_tool_classes(self) -> dict[str, type]:
         return dict(self._tool_classes)
 
-    # --- what a service account holds (ADR 0202) — reached by a channel through the extension set ------
+    # --- what a service account holds — reached by a channel through the extension set ------
 
     async def service_account_connections(
         self,
@@ -342,7 +342,7 @@ class Connections:
     ) -> dict[str, Any]:
         """Bind a connection to a service account (:func:`service_accounts.bind`); refusals are ``ValueError``s.
         ``admitted`` re-reads whether the service account is enabled, after the binding's generations are read.
-        ``credential`` picks one of the connection's named shared credentials (ADR 0211)."""
+        ``credential`` picks one of the connection's named shared credentials."""
         return await service_accounts.bind(
             self._specs,
             db,
@@ -457,7 +457,7 @@ class Connections:
     def _config(self) -> dict:
         """The catalog (id/name/description, no per-user status) as this extension's public
         feature payload — what the web channel mirrors to ``/api/config``'s ``connections``
-        key and any other channel reads in-process (ADR 0020)."""
+        key and any other channel reads in-process."""
         return {
             "available": [
                 {"id": spec.id, "display_name": spec.display_name, "description": spec.description}
@@ -500,12 +500,12 @@ def connections(*, result_page: str | None = None, workspace_entry: bool = True)
     """An empty connection catalog — declare on it, then hand it to ``app.configure([...])``.
 
     ``result_page`` is a path on this server, such as ``"/connections/result"``, where the app
-    renders the consent popup itself (ADR 0224). It must be a plain path: the popup is sent there
+    renders the consent popup itself. It must be a plain path: the popup is sent there
     after a provider redirect, so anything that could point elsewhere is refused at declaration.
 
     ``workspace_entry=False`` drops the Connections entry, its panel, ``?open=connections`` and the
     answer to ``requestOpen('connections.panel')``, for an app that offers the list itself; the
-    connection card stays (ADR 0248).
+    connection card stays.
     """
     _check_result_page(result_page)
     return Connections(result_page=result_page, workspace_entry=bool(workspace_entry))

@@ -1,4 +1,4 @@
-"""The per-run sub-agent grain (ADR 0251): what crosses the projection seam, the run facts the shared
+"""The per-run sub-agent grain: what crosses the projection seam, the run facts the shared
 calculation folds from it, the scan and route that carry them, and the core stamp they are timed by."""
 
 from __future__ import annotations

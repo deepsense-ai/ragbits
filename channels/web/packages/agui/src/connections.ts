@@ -135,7 +135,7 @@ export class ConnectionsClient {
 
     /**
      * The consent popup's first page, opened before the authorize URL is known: the app's own
-     * result page in its connecting state when the server has one (ADR 0224), else a plain page.
+     * result page in its connecting state when the server has one, else a plain page.
      */
     get connectingUrl(): string {
         return `${this.baseUrl}/api/connections/connecting`

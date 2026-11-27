@@ -1,8 +1,8 @@
 //! The launcher's own surface: authenticated `/api/*` JSON for the CLI and React console.
-//! Every route here is guarded by `admin_auth`, from anywhere — a connection is never a credential
-//! (ADR 0067), so a loopback peer is refused like any other unauthenticated caller. The one
+//! Every route here is guarded by `admin_auth`, from anywhere — a connection is never a credential,
+//! so a loopback peer is refused like any other unauthenticated caller. The one
 //! exception is break-glass revocation, which admits a bare loopback caller and grants nothing
-//! else (ADR 0036).
+//! else.
 
 use axum::extract::{Extension, Path, Query, RawQuery, State};
 use axum::http::{Method, StatusCode};
@@ -126,11 +126,11 @@ pub async fn cli_auth(State(state): State<AppState>) -> Response {
 /// `GET /api/registry`: the project map exactly as the launcher holds it.
 ///
 /// The CLI's read path. While a launcher runs it is the *only* read path, because the registry admits
-/// one process at a time (ADR 0014) — so `ragbits status` and the home menu ask here instead of
+/// one process at a time — so `ragbits status` and the home menu ask here instead of
 /// opening the file. Deliberately raw records, unlike `list_agents`, which enriches them with health
 /// and activity for the console — with one exception: `env` is stripped, because it legitimately
 /// holds credentials and this route answers every console role, a viewer included. (The reason it
-/// was first written was that loopback admitted anyone without a token; ADR 0067 withdrew that,
+/// was first written was that loopback admitted anyone without a token; that was withdrawn,
 /// and the strip outlived it.) No caller of this route reads env values; `known()` deserializes
 /// records with `#[serde(default)]` on the field.
 /// The project, when `principal` holds `projects.read`.
@@ -166,7 +166,7 @@ fn registry_view(project: Option<&crate::config::Project>) -> serde_json::Value 
 /// `get_registration_schema` of `contract/execution-provider/v1.md`, in one response because a
 /// registration form needs all three to render itself for this deployment. `registry` is the
 /// provider's own, relayed verbatim from `get_info` when it reports one: where a project's image
-/// is pushed for the provider to pull (ADR 0028).
+/// is pushed for the provider to pull.
 pub async fn provider(State(state): State<AppState>) -> Json<serde_json::Value> {
     let info = state.provider.info();
     let mut view = serde_json::json!({
@@ -214,8 +214,8 @@ pub async fn overview(
             "config_path": config_path,
         },
         "docs_url": brand::DOCS_URL,
-        // The project this launcher fronts at `/` — its one configured project (ADR 0130), which
-        // the console presents itself as the console of (ADR 0108).
+        // The project this launcher fronts at `/` — its one configured project, which
+        // the console presents itself as the console of.
         "root_project": state.config.read().await.project_name(),
     }))
 }
@@ -288,7 +288,7 @@ pub async fn list_agents(
 /// The installed `ragbits` version of the project's first healthy instance, read off its `/health`
 /// (`contract/agent-image/v1.md`), so the console can flag a project built on a base older than
 /// this launcher's `CARGO_PKG_VERSION` — the one thing the launcher can still do about a stale
-/// base now that it never builds (ADR 0028). `None` when the project is not
+/// base now that it never builds. `None` when the project is not
 /// running or its image predates the field; both read as "unknown" in the console.
 async fn project_ragbits_version(
     state: &AppState,
@@ -349,9 +349,9 @@ pub async fn plugins(
 ///
 /// `live` says whether the list is the project's answer at all: an empty list from a project that
 /// answered is "nothing installed", one from a stopped project is "unknown", and the console hides
-/// an extension's pages only on the first. `enabled` is the availability rule of ADR 0104 — present
+/// an extension's pages only on the first. `enabled` is the availability rule — present
 /// in `features` and not `{"enabled": false}`, which is also how a feature flag that switched it
-/// off reads (ADR 0166).
+/// off reads.
 fn plugins_listing(live: Option<(&str, &serde_json::Value)>) -> serde_json::Value {
     // id -> (projects, ui_enabled, enabled)
     let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool, bool)> =
@@ -386,14 +386,14 @@ fn plugins_listing(live: Option<(&str, &serde_json::Value)>) -> serde_json::Valu
             serde_json::json!({ "id": id, "projects": projects, "ui_enabled": ui_enabled, "enabled": enabled })
         })
         .collect::<Vec<_>>();
-    // The look the console wears for this project (ADR 0272): the project's own answer, passed on
+    // The look the console wears for this project: the project's own answer, passed on
     // as data. The console applies only its tokens, each value checked again there.
     let theme = live
         .and_then(|(_, config)| config.get(CONSOLE_THEME_KEY))
         .filter(|theme| theme.is_object())
         .cloned()
         .unwrap_or(serde_json::Value::Null);
-    // Every theme the project added, for the console's theme menu (ADR 0274): the same data, one
+    // Every theme the project added, for the console's theme menu: the same data, one
     // per theme, picked by the operator in place of the project's own pick.
     let themes = live
         .and_then(|(_, config)| config.get(CONSOLE_THEMES_KEY))
@@ -437,7 +437,7 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
         _ => None,
     };
     // One row per instance, probed now: a revisioned project is several processes, each with its
-    // own user directory (ADR 0025), and the console's instance picker chooses among them.
+    // own user directory, and the console's instance picker chooses among them.
     // The version is per instance too: a rollout in flight has replicas on two bases at once.
     let mut instances = Vec::new();
     for instance in state.provider.list_instances(&name, record).await {
@@ -489,8 +489,8 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
 /// Who can use this project, and what they have used — the Access tab's one request.
 ///
 /// The launcher is the only place this join can happen: identity is the project's own record, behind
-/// its launcher-only directory route, while usage is the host's fold over the project's own record
-/// (ADR 0127). Neither side grows a copy of the other's fields; they meet here, on `user_id`.
+/// its launcher-only directory route, while usage is the host's fold over the project's own record.
+/// Neither side grows a copy of the other's fields; they meet here, on `user_id`.
 ///
 /// Two asymmetries are reported rather than smoothed over. A directory row with no usage has
 /// `usage: null` — the user signed in and has done nothing yet, or the project's record could not
@@ -559,7 +559,7 @@ pub async fn agent_users(
         "usage": {
             "available": usage.payload.is_some(),
             // Why the column is blank when it is blank: an operator reading blanks would
-            // otherwise take them for "nobody has spent anything" (T13).
+            // otherwise take them for "nobody has spent anything".
             "reason": usage.reason,
             "source": usage.payload.as_ref().and_then(|u| u.get("source")).cloned(),
             "exact": usage.payload.as_ref().and_then(|u| u.get("exact")).cloned(),
@@ -629,7 +629,7 @@ pub(crate) fn join_directory_to_usage(
     out
 }
 
-/// The project's analytics read model, folded by the project's host over its own record (ADR 0127).
+/// The project's analytics read model, folded by the project's host over its own record.
 ///
 /// The console reads it here rather than through `/{project}/api/analytics/...`, which is a public
 /// proxy path: the proxy serves it to anyone who can reach the launcher, while everything under
@@ -752,7 +752,7 @@ pub async fn agent_analytics_dataset_query(
 ///
 /// Both ride in the query string rather than the path. A host's reads are cross-tenant, so a
 /// conversation id names nothing without its tenant; and an id is whatever the client sent as its
-/// thread id (#236), which a path segment cannot carry once it contains a slash.
+/// thread id, which a path segment cannot carry once it contains a slash.
 #[derive(Debug, serde::Deserialize)]
 pub struct ConversationQuery {
     pub tenant_id: String,
@@ -764,7 +764,7 @@ pub struct ConversationQuery {
 /// **No second reader.** A transcript the host cannot answer for is a status and a sentence, never
 /// a relay to the project's own routes: that would need a launcher scope for conversation reads
 /// that does not exist, and inventing one here would decide, in a route, the access question the
-/// record has not settled (#173).
+/// record has not settled.
 pub async fn agent_conversation(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
@@ -784,7 +784,7 @@ pub async fn agent_conversation(
 /// Whether this caller may have the directory's names put beside the ids on a page.
 ///
 /// The route is gated on `conversations.read`; the names come from the project's own directory,
-/// which is `project_users.read`'s to give (ADR 0145). Checked in the handler rather than by a
+/// which is `project_users.read`'s to give. Checked in the handler rather than by a
 /// second `need(...)` layer because holding only the first permission must still answer the page —
 /// with ids — rather than 403: the transcripts are theirs to read, and who the people are is not.
 pub(crate) fn may_name_owners(principal: &AdminPrincipal) -> bool {
@@ -935,7 +935,7 @@ pub struct TriageBody {
 
 /// Move one filed report through the triage lifecycle.
 ///
-/// The launcher's own record, never the project's (ADR 0146): what is written here decorates the
+/// The launcher's own record, never the project's: what is written here decorates the
 /// copy the console is reading and touches nothing a project stores. So a stopped project's reports
 /// are still triageable — which is the point, since a report about a project somebody turned off is
 /// exactly the one that needs answering.
@@ -945,7 +945,7 @@ pub struct TriageBody {
 /// still runs, and answers "does this principal hold `reports.triage` anywhere at all".
 ///
 /// **No existence check.** The launcher keeps no copy of a project's reports to check against — a
-/// report is the host's (ADR 0127) — and asking the host per click would put a scan behind a button
+/// report is the host's — and asking the host per click would put a scan behind a button
 /// an operator presses while reading the row it is about. A row naming a report nothing has is
 /// simply never joined onto anything: it decorates the listing or it decorates nothing.
 pub async fn set_report_triage(
@@ -1039,7 +1039,7 @@ pub async fn agent_conversation_blob(
 /// Pre-provision a user on the project's directory, before they have ever signed in.
 ///
 /// Deliberately not fanned out across the project's instances. A revisioned project keeps a
-/// separate directory per instance (ADR 0025), and this reaches exactly one of them — the named
+/// separate directory per instance, and this reaches exactly one of them — the named
 /// instance, or the first healthy one. Creating on each in turn
 /// would be a multi-write with no transaction across it, half-applied the moment one instance is
 /// unreachable; the console says which instance answered instead.
@@ -1070,12 +1070,12 @@ pub async fn create_agent_user(
 /// record and decides what removing an account means (`ragbits_auth.router`'s `delete_admin_user` —
 /// the account, its addresses, its identities, its password and its live sessions). What the
 /// project deliberately does *not* touch is the conversations and turns that name the account:
-/// those are the record's, they outlive the account id (ADR 0071), and erasing them is a separate
-/// operation with its own contract (ADR 0063).
+/// those are the record's, they outlive the account id, and erasing them is a separate
+/// operation with its own contract.
 ///
 /// Like every relayed admin call this lands on **one** instance (`?instance=`, else whichever
 /// answers), because a revisioned project runs several and they
-/// do not share a database (ADR 0025).
+/// do not share a database.
 pub async fn delete_agent_user(
     State(state): State<AppState>,
     Path((name, user_id)): Path<(String, String)>,
@@ -1106,7 +1106,7 @@ pub async fn delete_agent_user(
 /// policy when reached any other way.
 ///
 /// Like every relayed admin call this lands on **one** instance (`?instance=`, else whichever
-/// answers). A revisioned project runs several and they do not share a database (ADR 0025), so a
+/// answers). A revisioned project runs several and they do not share a database, so a
 /// password set here is a password set there — the same fragmentation the `roles`/`disabled` write
 /// above already has, and the same one the Access tab reports around.
 pub async fn set_agent_user_password(
@@ -1139,8 +1139,8 @@ pub async fn set_agent_user_password(
 /// would resolve away. Either would aim a launcher-signed, admin-scoped call at a route the caller
 /// chose rather than the one written above.
 ///
-/// `.`, `@` and `+` stay legal *inside* an id: a project's account key is an email address under
-/// retired record 0069; current contract: ADR 0233 (plus-addressing included), and none of them can steer a request. The charset here and
+/// `.`, `@` and `+` stay legal *inside* an id: a project's account key is an email address
+/// (plus-addressing included), and none of them can steer a request. The charset here and
 /// the project's `EMAIL_PATTERN` are the same set on purpose — anything the project can create,
 /// the console can address. Only a segment that is nothing but dots is refused.
 pub(crate) fn is_relayable_user_id(user_id: &str) -> bool {
@@ -1316,8 +1316,8 @@ async fn relay_request(
         return Err(relay_error(StatusCode::NOT_FOUND, "unknown project\n"));
     };
     // A reachable instance's upstream, not the record's: a revisioned project has several. Its user
-    // directory and its analytics live in that instance's own database — the fragmentation caveat is
-    // the revisions ADR's, not this handler's.
+    // directory and its analytics live in that instance's own database — the fragmentation caveat belongs
+    // to revisions, not to this handler.
     let instance = match instance {
         Some(id) => {
             let candidates = state.provider.list_instances(name, &record).await;
@@ -1363,7 +1363,7 @@ async fn relay_request(
     Ok((request, instance.id))
 }
 
-/// A relayed call whose answer is an SSE stream (ADR 0252): passed through frame by frame as the
+/// A relayed call whose answer is an SSE stream: passed through frame by frame as the
 /// project writes it, never collected.
 ///
 /// `answer` bounds the wait for the project's response head. A refusal — any answer that is not a
@@ -1371,7 +1371,7 @@ async fn relay_request(
 /// A stream is relayed for at most `limit`; one the launcher ends there, or that breaks off, gets a
 /// last `{"interrupted": {...}}` frame of the launcher's own, so the console can say why the run's
 /// result never came. Dropping the response — the operator went away — drops the upstream request,
-/// and the project cancels the run (ADR 0013's disconnect, one hop further). The body is pulled
+/// and the project cancels the run (a disconnect, one hop further). The body is pulled
 /// only as fast as the console reads it, so a slow reader holds the project's writes back rather
 /// than filling the launcher's memory.
 pub(crate) async fn relay_stream(
@@ -1520,7 +1520,7 @@ impl hyper::body::Body for RelayedStream {
     }
 }
 
-/// The project's launcher-only feature config (ADR 0173): core's, served whatever channels the
+/// The project's launcher-only feature config: core's, served whatever channels the
 /// application added.
 const FEATURE_CONFIG_PATH: &str = "/api/console/feature-config";
 
@@ -1775,8 +1775,8 @@ impl LayoutScope {
 /// The key holding `principal`'s own layouts.
 ///
 /// `None` when the subject is the literal [`MAIN_OWNER`](crate::analytics_layout::MAIN_OWNER).
-/// ADR 0035 treats `__main__` as a key no real subject can take — but a subject is whatever the
-/// authenticating edge puts in its identity header (ADR 0024), so the invariant is enforced
+/// `__main__` is treated as a key no real subject can take — but a subject is whatever the
+/// authenticating edge puts in its identity header, so the invariant is enforced
 /// here rather than assumed. Without this, an operator the edge names `__main__` would read and
 /// overwrite the project's shared layout as their personal one.
 fn personal_owner(principal: &crate::admin_auth::AdminPrincipal) -> Option<&str> {
@@ -1945,7 +1945,7 @@ pub(crate) async fn seed_annotations(
 
 // --- annotation dimensions ------------------------------------------------------------------------
 
-/// One project's configured annotation dimensions (ADR 0010): the closed label sets an LLM picks
+/// One project's configured annotation dimensions: the closed label sets an LLM picks
 /// from as each turn persists, and the prompts it picks with.
 ///
 /// Registered projects only, the rule the layout routes keep — a document nobody can route to is a
@@ -2176,7 +2176,7 @@ mod relay_path_tests {
         assert!(is_relayable_user_id("ada.lovelace-1"));
         assert!(is_relayable_user_id("google_1234567890"));
         // The shapes the charset was widened for: an address is a user id on the project plane
-        // (retired record 0069; current contract: ADR 0233), and an allocated account id is what the console holds (ADR 0071). Asserted
+        //, and an allocated account id is what the console holds. Asserted
         // rather than assumed — the guard is only as good as the ids it does not refuse, and a
         // narrowing here would take out every address-shaped relay without failing a hostile test.
         assert!(is_relayable_user_id("ada@example.com"));
@@ -2332,10 +2332,10 @@ mod join_tests {
     }
 }
 
-// --- console accounts (`crate::admin_accounts`, proposed ADR 0067) -----------------------------
+// --- console accounts (`crate::admin_accounts`) ------------------------------------------------
 
 /// The one Set-Cookie writer, so every path that issues or clears the session agrees on its
-/// attributes. Root-scoped (ADR 0148): the console's API lives at `/api`, but it still reaches
+/// attributes. Root-scoped: the console's API lives at `/api`, but it still reaches
 /// `/ragbits/api/console/reports/triage` and the gated `/ragbits/metrics`, and no narrower path covers
 /// both. The agent proxy strips it in both directions (`crate::proxy`), so it never crosses into an
 /// agent. `Secure` follows the deployment's own statement of how browsers
@@ -2414,7 +2414,7 @@ pub struct LoginBody {
 /// `POST /api/login` — outside `require_admin`, like `/ragbits/cli-auth`: it is how a caller
 /// *becomes* authenticated.
 ///
-/// The refusal order is a security property, ported from the project side (ADR 0047): the
+/// The refusal order is a security property, ported from the project side: the
 /// throttle is checked before any hashing, so the limit also bounds the argon2 work an
 /// unauthenticated caller can demand; an absent subject is charged the same work a present one is,
 /// so the answer does not differ in timing any more than it does in the body; and "disabled" is
@@ -2550,7 +2550,7 @@ pub async fn login(
 ///
 /// redb commits fsync, so a write on a worker thread parks the whole executor — and this launcher's
 /// executor is also proxying every agent request the box serves. `submit_agent` has spelled this
-/// rule out since ADR 0014; the console-auth writes were quietly breaking it on every sign-in,
+/// rule out all along; the console-auth writes were quietly breaking it on every sign-in,
 /// sign-out and account edit. A join failure is reported as the write failing, because from the
 /// caller's side it did: nothing can say whether the transaction committed.
 pub(crate) async fn write_off_runtime<T, F>(write: F) -> anyhow::Result<T>
@@ -2652,7 +2652,7 @@ pub struct ChangePasswordBody {
 /// `require_admin` but outside every role layer, and exempt from the must-change hold: it is the
 /// route that satisfies it. Re-verifies the current password, because a session proves the browser
 /// signed in once, not that whoever is at the keyboard now knows the secret they are about to
-/// replace (ADR 0047).
+/// replace.
 pub async fn change_own_password(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
@@ -2847,7 +2847,7 @@ pub struct CreateAdminBody {
     role: String,
     #[serde(default)]
     password: Option<String>,
-    /// A password an administrator chose is one they know (ADR 0047), so the default is on.
+    /// A password an administrator chose is one they know, so the default is on.
     #[serde(default = "default_true")]
     must_change_password: bool,
     #[serde(default)]
@@ -2859,8 +2859,8 @@ fn default_true() -> bool {
 }
 
 /// `POST /api/users` — create a console account, and optionally provision the same address
-/// into the project in the same request (one form, two identities — proposed ADR 0067; the
-/// project half is ADR 0048's pending grant, claimed at first verified sign-in).
+/// into the project in the same request (one form, two identities; the
+/// project half is a pending grant, claimed at first verified sign-in).
 ///
 /// The grant is a relay with **its own outcome**: a project that is down or refuses does not
 /// fail the account creation, it is reported beside it — a two-part write with no
@@ -2919,7 +2919,7 @@ pub async fn create_admin(
         subject: subject.clone(),
         display_name: body.display_name.clone().unwrap_or_else(|| subject.clone()),
         role,
-        // Filled in as providers actually link (retired record 0069; current contract: ADR 0233): the operator no longer predicts which
+        // Filled in as providers actually link: the operator no longer predicts which
         // one the person will use — any issuer that verifies the address proves them.
         role_source: Some(admin_accounts::RoleSource::Operator),
         identities: Vec::new(),
@@ -3006,7 +3006,7 @@ fn relay_detail(bytes: &axum::body::Bytes, status: StatusCode) -> Option<String>
 /// is re-resolved per request, not trusted for its lifetime — so the operator who does it loses the
 /// screen they would undo it from, mid-gesture. Every other account is somebody else's to restore;
 /// this one is not, and on a launcher with one administrator it is unrecoverable short of the
-/// break-glass route (ADR 0036).
+/// break-glass route.
 ///
 /// Enforced here rather than only in the console because the console is one client of several: the
 /// CLI and any script hold the same session and reach the same route.
@@ -3051,7 +3051,7 @@ pub struct UpdateAdminBody {
 }
 
 /// `PATCH /api/users` — role, disabled, display name. The subject rides the body, never a
-/// path segment: it is usually an address (ADR 0036 set the precedent for subjects on this API).
+/// path segment: it is usually an address (the precedent for subjects on this API).
 pub async fn update_admin(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
@@ -3068,7 +3068,7 @@ pub async fn update_admin(
         overrides: None,
     };
     // Canonicalised the same way `create` and the password `PUT` canonicalise it. The store keys
-    // rows on the normalized address (retired record 0069; current contract: ADR 0233) and does no normalizing of its own, so a subject
+    // rows on the normalized address and does no normalizing of its own, so a subject
     // taken raw from the body meant `Ada@Example.com` 404'd on this route while the same string
     // worked on the one beside it.
     let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
@@ -3151,8 +3151,8 @@ pub struct SetAdminPasswordBody {
 }
 
 /// `PUT /api/users/password` — an admin resets someone's password. Sets
-/// `must_change_password` by default: a password an administrator chose is one they know
-/// (ADR 0047). Requires the account to exist — creating one is `POST /api/users`.
+/// `must_change_password` by default: a password an administrator chose is one they know.
+/// Requires the account to exist — creating one is `POST /api/users`.
 pub async fn set_admin_password(
     State(state): State<AppState>,
     Json(body): Json<SetAdminPasswordBody>,
@@ -3190,7 +3190,7 @@ pub async fn set_admin_password(
     }
 }
 
-// --- console roles and permissions (ADR 0067) --------------------------------------------------
+// --- console roles and permissions --------------------------------------------------
 
 /// `GET /api/permissions` — the catalogue this binary enforces.
 ///
@@ -3312,7 +3312,7 @@ pub async fn create_role(State(state): State<AppState>, Json(body): Json<RoleBod
 }
 
 /// `PATCH /api/roles/{id}` — edit a role. The id rides the path, unlike a console user's
-/// subject: it is a validated slug, not an address (ADR 0067).
+/// subject: it is a validated slug, not an address.
 pub async fn update_role(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -3474,7 +3474,7 @@ pub async fn set_admin_overrides(
     }
 }
 
-// --- redirect sign-in (`crate::console_oidc`, ADR 0068) ----------------------------------------
+// --- redirect sign-in (`crate::console_oidc`) ----------------------------------------
 
 /// Where the browser lands after a console redirect sign-in, win or lose. An application sign-in
 /// lands on `/`, or — when it succeeds — on the `return_to` it began with, which
@@ -3651,8 +3651,8 @@ pub async fn console_login(
     };
     let public_url = state.config.read().await.server.public_url.clone();
     if provider.is_developer() {
-        // No issuer to send the browser to: the developer sign-in is the launcher's own page
-        // (ADR 0167), which finishes at `POST /api/auth/developer/sign-in`.
+        // No issuer to send the browser to: the developer sign-in is the launcher's own page,
+        // which finishes at `POST /api/auth/developer/sign-in`.
         let path =
             crate::developer_sign_in::page_path(query.application, query.application_return_to());
         return axum::response::Redirect::to(&path).into_response();
@@ -3821,7 +3821,7 @@ pub async fn console_callback(
     {
         Ok(identity) => identity,
         Err(err) => {
-            // The two are told apart on the way out (ADR 0072): an issuer that would not answer is
+            // The two are told apart on the way out: an issuer that would not answer is
             // a retry, an identity that did not verify is a client id, a clock, or an attack. The
             // log carries which check failed; the query carries only which kind, because it lands
             // in browser history.
@@ -3873,7 +3873,7 @@ fn success_landing(flow: &crate::console_oidc::ResumedFlow) -> &str {
 
 /// Hand a signed-in browser its shared application/console session, clearing the one-flow
 /// state and setup cookies. One place, so the
-/// redirect callback and the developer sign-in (ADR 0167) cannot drift in what they set.
+/// redirect callback and the developer sign-in cannot drift in what they set.
 pub(crate) async fn with_session_cookies(
     state: &AppState,
     response: Response,
@@ -3890,7 +3890,7 @@ pub(crate) async fn with_session_cookies(
 
 /// Provision an account's console role from the application's hook, through the guarded update.
 ///
-/// Only while nobody has decided it (ADR 0222): the first answer is recorded and the hook is not
+/// Only while nobody has decided it: the first answer is recorded and the hook is not
 /// read again, so a console edit survives every later sign-in. `None` is no opinion yet.
 async fn apply_login_role(
     state: &AppState,
@@ -3924,11 +3924,11 @@ async fn apply_login_role(
 }
 
 /// Everything after an identity is known, for every sign-in that ends at a launcher session: the
-/// application's hook (ADR 0144), the owner setup claim, the account the identity resolves to (or
-/// is created as), the hook's console role (ADR 0151), the session and its application identity.
+/// application's hook, the owner setup claim, the account the identity resolves to (or
+/// is created as), the hook's console role, the session and its application identity.
 ///
 /// Answers the session id, or the `?signin=` refusal the console renders. Shared by the redirect
-/// callback and the developer sign-in (ADR 0167), which differ only in how they learned who this is.
+/// callback and the developer sign-in, which differ only in how they learned who this is.
 pub(crate) async fn establish_session(
     state: &AppState,
     provider: &str,
@@ -3958,7 +3958,7 @@ pub(crate) async fn establish_session(
             Err(_) => return Err("unavailable"),
         }
     }
-    // ADR 0195: an application's hook role is authoritative whenever it supplies one.
+    // An application's hook role is authoritative whenever it supplies one.
     let hook_role = application.as_ref().and_then(|profile| profile.console_role.clone());
     if let Some(previous) = identity.previous_subject.as_deref() {
         if admin_accounts::rekey_identity(&state.registry, provider, previous, &identity.subject)
@@ -4092,7 +4092,7 @@ mod cookie_tests {
     use axum::response::IntoResponse;
 
     /// The three routes that name an existing account by subject must canonicalise it the one way
-    /// the store keys rows (retired record 0069; current contract: ADR 0233), or an operator pasting `Ada@Example.com` gets a 404 from
+    /// the store keys rows, or an operator pasting `Ada@Example.com` gets a 404 from
     /// two of them and a success from the third. They take only `State` and `Json`, so this drives
     /// the real handlers rather than asserting on a helper they might stop calling.
     #[tokio::test]
@@ -4426,7 +4426,7 @@ mod cookie_tests {
         assert!(session.contains("Secure"));
     }
 
-    /// ADR 0148: the setup link is opened at `/ragbits/setup`, but every route that reads its cookie is
+    /// The setup link is opened at `/ragbits/setup`, but every route that reads its cookie is
     /// under `/api` — scoped anywhere else, the browser never sends it back and the first owner
     /// can never be created.
     #[tokio::test]
@@ -5166,11 +5166,11 @@ mod simulation_tests {
     }
 }
 
-/// A project's runtime feature flags, relayed (ADR 0166).
+/// A project's runtime feature flags, relayed.
 ///
 /// The application decides which of its extensions sit behind a flag; the console lists them and
 /// switches one, through the project's launcher-only `/api/console/features` routes. The extension
-/// id rides in the path: ragbits spells every id `[a-z][a-z0-9_]*` (ADR 0020), so it is a path
+/// id rides in the path: ragbits spells every id `[a-z][a-z0-9_]*`, so it is a path
 /// segment by its own grammar, and anything else is refused here before a token is minted. Who
 /// switched it is stamped from the operator's session — the browser's body carries only `enabled`.
 const FEATURES_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -5262,7 +5262,7 @@ mod feature_flag_tests {
     }
 }
 
-/// A project's app config, relayed (ADR 0279).
+/// A project's app config, relayed.
 ///
 /// The application declares its values in one class (`rb2.AppConfig`) and marks which an operator
 /// may change; the console lists them and sets or resets one through the project's launcher-only
@@ -5409,7 +5409,7 @@ mod app_config_tests {
     }
 }
 
-/// A project's declared tools, relayed (ADR 0169).
+/// A project's declared tools, relayed.
 ///
 /// The application declares its tools (`rb2.declare_tool`) and hands them to `rb2.tool_console`;
 /// the console lists the declarations and calls one through the project's launcher-only
@@ -5479,7 +5479,7 @@ pub async fn project_tool_call(
     .await
 }
 
-/// A project's registered sub-agents, relayed — the tools relay (ADR 0169) for sub-agents.
+/// A project's registered sub-agents, relayed — the tools relay for sub-agents.
 ///
 /// The application registers a sub-agent (`app.subagent(...)`); the console lists the
 /// registrations and runs one through the project's launcher-only `/api/console/subagents` routes.
@@ -5491,7 +5491,7 @@ const SUBAGENTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15
 /// A run drives the sub-agent's model and tools to its structured output, so it may take a while.
 const SUBAGENT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// A streamed run (ADR 0252) answers its head as soon as its input is validated.
+/// A streamed run answers its head as soon as its input is validated.
 const SUBAGENT_STREAM_ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The longest a streamed run is relayed. The operator watches it the whole time and can stop it;
@@ -5551,7 +5551,7 @@ pub async fn project_subagent_run(
     .await
 }
 
-/// Run one sub-agent and stream its run as it happens (ADR 0252): the same input, scope and stamped
+/// Run one sub-agent and stream its run as it happens: the same input, scope and stamped
 /// operator as [`project_subagent_run`], answered as the project's SSE frames — one per inner event,
 /// then the result — instead of one body at the end.
 pub async fn project_subagent_stream(
@@ -5575,7 +5575,7 @@ pub async fn project_subagent_stream(
     .await
 }
 
-/// The channels a project added, relayed (ADR 0181): each as it describes itself — what it is
+/// The channels a project added, relayed: each as it describes itself — what it is
 /// configured with, the URLs and files another system must be given, and what is wrong with it.
 pub async fn project_channels(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     relay_to_project(
@@ -5590,7 +5590,7 @@ pub async fn project_channels(State(state): State<AppState>, Path(name): Path<St
     .await
 }
 
-/// What the console sends for one channel action (ADR 0198): the action, the location it is about and
+/// What the console sends for one channel action: the action, the location it is about and
 /// its arguments. No `by` — the operator is the session's answer, stamped by [`channel_action_body`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -5618,7 +5618,7 @@ fn channel_action_body(principal: &AdminPrincipal, body: ChannelActionBody) -> s
 /// the project's Users page (`roles`) and Scopes page (`direct_scopes`, `denied_scopes`) need —
 /// `channels.manage` alone operates a channel's reach (enable, disable, connections) but never mints
 /// access. Naming a `service_account` counts as a roles change: assigning a location to an account
-/// gives everyone there what that account holds (ADR 0220). Keyed on the argument names, not on the
+/// gives everyone there what that account holds. Keyed on the argument names, not on the
 /// action's, so no channel can grant either under another name; the retired `scopes` field counts as
 /// a scope change too.
 fn channel_action_needs(body: &ChannelActionBody) -> Vec<&'static str> {
@@ -5633,7 +5633,7 @@ fn channel_action_needs(body: &ChannelActionBody) -> Vec<&'static str> {
     needs
 }
 
-/// One operator action on a channel's administration, relayed (ADR 0198) — enable a shared location,
+/// One operator action on a channel's administration, relayed — enable a shared location,
 /// change what it holds, bind a connection to it. The channel answers or refuses with a sentence.
 /// Changing a location's roles or scopes also needs the project's users or scopes permission
 /// ([`channel_action_needs`]).
@@ -5672,7 +5672,7 @@ pub async fn project_channel_action(
     .await
 }
 
-/// Which page of a location's records the console asks for (ADR 0209).
+/// Which page of a location's records the console asks for.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct LocationPageQuery {
@@ -5714,7 +5714,7 @@ fn percent_encode_query(value: &str) -> String {
 }
 
 /// A location read needs, beyond its route's own gate, `channels.read` on the same project: the location
-/// is reached through the channel's administration, which that permission opens (ADR 0209).
+/// is reached through the channel's administration, which that permission opens.
 fn location_read_refused(principal: &AdminPrincipal, project: &str) -> Option<Response> {
     (!principal.permissions.allows(admin_permissions::CHANNELS_READ)).then(|| {
         (
@@ -5737,7 +5737,7 @@ fn is_location_segment(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-/// A shared location's conversation index (ADR 0209), gated on `conversations.read` (the route's
+/// A shared location's conversation index, gated on `conversations.read` (the route's
 /// layer) and `channels.read` here. The rows link to the conversation viewer, which serves the
 /// transcript under its own gate.
 pub async fn project_location_conversations(
@@ -5767,7 +5767,7 @@ pub async fn project_location_conversations(
     .await
 }
 
-/// What a shared location remembers (ADR 0209), gated on `channels.memory.read` and `channels.read`.
+/// What a shared location remembers, gated on `channels.memory.read` and `channels.read`.
 pub async fn project_location_memory(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
@@ -5802,7 +5802,7 @@ pub struct ForgetLocationMemoryBody {
     memory_id: String,
 }
 
-/// Forget one entry of a shared location's memory (ADR 0209), gated on `channels.memory.manage` and
+/// Forget one entry of a shared location's memory, gated on `channels.memory.manage` and
 /// `channels.read`, stamped with the operator.
 pub async fn project_forget_location_memory(
     State(state): State<AppState>,
@@ -6016,13 +6016,13 @@ mod tool_console_tests {
     }
 }
 
-/// A project's permissions administration, relayed (ADR 0107).
+/// A project's permissions administration, relayed.
 ///
 /// The console reads a project's scope catalog, its role-to-scope mappings and its per-user
 /// grants and denies, and edits the last two, through `rb2-permissions`' launcher-only
 /// `/api/console/permissions/*` routes. The query string travels whole: `tenant` names which of
 /// the project's declared tenants the call administers, `role` and `user_id` name the record —
-/// identifiers in the query, never a path segment (ADR 0054), which is also why no segment guard
+/// identifiers in the query, never a path segment, which is also why no segment guard
 /// is needed here. The catalog has no write route on purpose: a scope is declared in the
 /// application's code, and the console shows it read-only.
 pub(crate) const PERMISSIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -6036,8 +6036,8 @@ pub(crate) fn permissions_path(resource: &str, query: Option<String>) -> String 
     path
 }
 
-/// The project's scope catalog and role names, for the developer sign-in page's pickers
-/// (ADR 0167). Read through the same signed relay the console uses; a project without
+/// The project's scope catalog and role names, for the developer sign-in page's pickers.
+/// Read through the same signed relay the console uses; a project without
 /// `rb2-permissions`, or one not answering yet, yields empty lists and the page takes free text.
 pub(crate) async fn developer_catalog(state: &AppState) -> serde_json::Value {
     let Some(project) = state.config.read().await.project_name().map(str::to_owned) else {
@@ -6442,7 +6442,7 @@ mod dataset_disconnect_tests {
 
 #[cfg(test)]
 mod subagent_stream_tests {
-    //! The streamed sub-agent run (ADR 0252) over real sockets: a fake project writes SSE frames on
+    //! The streamed sub-agent run over real sockets: a fake project writes SSE frames on
     //! its own schedule, and the console end reads what the relay passes on, and when.
     use axum::{extract::Extension, extract::State, routing::post, Router};
     use std::time::Duration;
@@ -6906,7 +6906,7 @@ pub async fn vector_search(
     .await
 }
 
-/// The owner-setup cookie's scope (ADR 0148): every route that reads it — `/api/session`,
+/// The owner-setup cookie's scope: every route that reads it — `/api/session`,
 /// `/api/setup` and `/api/auth/callback/{provider}` — is under `/api`, so it never rides along to
 /// the console shell, the legacy `/ragbits` routes or a non-root agent.
 const SETUP_COOKIE_PATH: &str = "/api";

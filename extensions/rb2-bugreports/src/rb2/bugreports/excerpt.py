@@ -1,6 +1,6 @@
-"""The excerpt of a report: the selected turns, copied into a conversation of their own (ADR 0185).
+"""The excerpt of a report: the selected turns, copied into a conversation of their own.
 
-A report that selects turns (ADR 0180) must not share the conversation they came from. This module
+A report that selects turns must not share the conversation they came from. This module
 copies the selected turns into a new, read-only conversation owned by the filer, and that copy is what
 the reviewers are given. What the copy holds is decided by an :class:`ExcerptPolicy`, an **allowlist**:
 an event, and each field of it, is copied only when the policy names it, so an event type an
@@ -57,7 +57,7 @@ UNTITLED = "Untitled conversation"
 SUBJECT_CHARS = 60
 #: What a failed run says in an excerpt that does not copy its error (:meth:`ExcerptPolicy.text_only`).
 FAILED_RUN = "The run failed."
-#: Who wrote a turn someone other than the owner typed (a write share, ADR 0017), in an excerpt that
+#: Who wrote a turn someone other than the owner typed (a write share), in an excerpt that
 #: does not name them. Without a name the chat reads the turn as the owner's, the filer's.
 OTHER_AUTHOR = "Another participant"
 
@@ -137,7 +137,7 @@ class ExcerptPolicy:
     def with_errors_and_tool_rows(cls) -> ExcerptPolicy:
         """:meth:`text_only` plus what helps triage: a failed run's code and its message, cut, and a tool
         call as a row without its arguments or result: the tool's name, the label the app shows for it
-        and whether it failed. Reveals which tools ran. The label is the app's own text (ADR 0162): an
+        and whether it failed. Reveals which tools ran. The label is the app's own text: an
         app that derives it from a call's arguments should not use this preset."""
         base = cls.text_only()
         return base.allowing(
@@ -205,7 +205,7 @@ class ExcerptEvents:
     ) -> list[ExcerptTurn]:
         """The selected turns, in the order of ``turn_indices``, with only what ``policy`` allows.
 
-        Credentials are scanned out of what is left (the log already is, ADR 0057; this makes the
+        Credentials are scanned out of what is left (the log already is; this makes the
         copy's safety not depend on it). This is CPU work: call it outside a write transaction.
 
         Args:

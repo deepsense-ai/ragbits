@@ -1,4 +1,4 @@
-"""The serving side of the app config (ADR 0279): the extension ``RagbitsApp.set_app_config`` adds, and
+"""The serving side of the app config: the extension ``RagbitsApp.set_app_config`` adds, and
 the console's routes over it.
 
 The console reads and changes the values through three launcher-only routes, relayed by the

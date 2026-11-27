@@ -2,7 +2,7 @@
 
 Everything else an extension contributes is declarative (:mod:`rb2.core.extension`); this is
 the one deep seam into the turn. Hooks run in the **agent's declared extension order**
-(ADR 0038: ``app.agent(extensions=[...], rest=...)``; alphabetical by id for an agent that
+(``app.agent(extensions=[...], rest=...)``; alphabetical by id for an agent that
 declares nothing) — every phase forward, ``turn_scope`` exited in reverse. An extension must not
 depend on running before another: the phase boundaries are the guarantees, the order is the app
 author's.
@@ -44,7 +44,7 @@ class TurnHooks:
       ``tests/test_write_discipline.py``.
     - ``after_commit`` — awaited post-commit for committed, non-cancelled, non-errored turns;
       ``emit(event)`` appends AG-UI events to the response while anyone still reads it. Part of the
-      turn's commit, so it runs even when the consumer left after the reply (ADR 0164). Runs under
+      turn's commit, so it runs even when the consumer left after the reply. Runs under
       the app's epilogue budget; best-effort (exceptions logged and swallowed).
     """
 
@@ -61,10 +61,10 @@ class TurnHooks:
 
     def on_turn_abandoned(self, ctx: TurnContext) -> None:
         """Called once for a turn whose ``before_turn`` hooks ran but which will not reach
-        ``after_commit`` — stopped before its reply was delivered (ADR 0013), errored, refused at
-        persist, or failed in its commit (ADR 0164) — so work a hook started for it can stop. For a
+        ``after_commit`` — stopped before its reply was delivered, errored, refused at
+        persist, or failed in its commit — so work a hook started for it can stop. For a
         turn stopped mid-reply it runs while the turn's model-call sink is still bound, so calls
-        recorded then bill the turn (ADR 0163). Best-effort: exceptions are logged and swallowed."""
+        recorded then bill the turn. Best-effort: exceptions are logged and swallowed."""
         return None
 
     async def before_turn(self, ctx: TurnContext, db: Database) -> None:

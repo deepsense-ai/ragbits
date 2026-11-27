@@ -1,4 +1,4 @@
-"""The app config (ADR 0279): a project's values declared in one class with their defaults, the
+"""The app config: a project's values declared in one class with their defaults, the
 console's routes over its editable ones, and ragbits's own settings reading through it."""
 
 from __future__ import annotations

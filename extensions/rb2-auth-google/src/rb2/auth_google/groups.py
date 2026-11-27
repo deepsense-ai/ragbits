@@ -27,7 +27,7 @@ class GoogleGroupsResolver:
         """Fetch direct group memberships for a user or group email.
 
         Returns an empty list on any error so RBAC failures never block login. IMPORTANT for any
-        future policy layer (#254): an empty list can mean "GGG was unreachable", not
+        future policy layer: an empty list can mean "GGG was unreachable", not
         "this user is in no groups" — so group membership must only ever be used *additively*
         (grant capability on a group's presence, never deny on its absence). Denying by absence
         would let a GGG outage silently escalate or lock out users at login time.

@@ -1,4 +1,4 @@
-"""Which tool call a v1 tool answers — the id v1 hands its PRE_TOOL step and not the tool (ADR 0253).
+"""Which tool call a v1 tool answers — the id v1 hands its PRE_TOOL step and not the tool.
 
 v1 runs one tool call in ``Agent._execute_tool``: it awaits
 ``self.hook_manager.execute_pre_tool(tool_call=..., context=...)`` — the one place the ``ToolCall``

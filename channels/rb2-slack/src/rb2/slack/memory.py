@@ -1,4 +1,4 @@
-"""The channel's soft edge to rb2-memory: asking before a Slack turn's memories are kept (ADR 0179).
+"""The channel's soft edge to rb2-memory: asking before a Slack turn's memories are kept.
 
 rb2-memory runs on every channel's turns; on a channel its policy *proposes on* (Slack, by
 default) it stores nothing after the turn and emits ``memory.proposed`` instead, because Slack has
@@ -36,7 +36,7 @@ SAVED_EVENT = "memory.saved"
 async def accept(runtime: AgentRuntime, pending: Pending) -> list[str] | None:
     """Store the memories ``pending`` proposed; what landed, by content — or ``None`` when memory is
     not there to store them (uninstalled, off, switched off by its flag)."""
-    # The feature object is the memory extension's state (ADR 0256): present only while it runs, on.
+    # The feature object is the memory extension's state: present only while it runs, on.
     extension: Any = _memory_feature(runtime)
     accept_proposal = getattr(extension, "accept_proposal", None)
     if not callable(accept_proposal) or not getattr(extension, "enabled", False):
@@ -58,8 +58,8 @@ __all__ = ["PROPOSED_EVENT", "SAVED_EVENT", "accept"]
 
 
 def _memory_feature(runtime: Any) -> Any:
-    """The memory feature object: the extension's state while the server runs (ADR 0256), else the
-    configured object the extension was produced from (ADR 0257)."""
+    """The memory feature object: the extension's state while the server runs, else the
+    configured object the extension was produced from."""
     state = runtime.extension_state(MEMORY_EXTENSION)
     if state is not None:
         return state

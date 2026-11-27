@@ -1,4 +1,4 @@
-"""[ADR 0197, ADR 0198, ADR 0199] Shared Slack locations, end to end: a channel or group DM an
+"""Shared Slack locations, end to end: a channel or group DM an
 administrator enabled runs as its own account — resolved by rb2-auth through the identity seam,
 holding roles mapped by rb2-permissions and connections bound in rb2-connections — and a 1:1 DM
 runs as the linked person.
@@ -55,7 +55,7 @@ ROOM_ROLE = "slack-room"
 class TokenResolver:
     """A connection whose credential is whatever token its grant holds — enough to see whose grant a
     turn reached. Interactive, so it can be bound to a location — and says its key is one account's, as
-    a resolver must for a location to hold it (ADR 0202)."""
+    a resolver must for a location to hold it."""
 
     credential_scope = "account"
 
@@ -320,7 +320,7 @@ async def test_a_location_reaches_neither_a_participants_own_connection_nor_anot
 
     in_one, in_two, in_dm = world["agent"].turns
     assert in_one["mail"] is None and in_one["principal"].is_service_account  # never alice's, never location two's
-    # Not even a "connect it" placeholder: a location connects nothing itself — an operator binds (ADR 0198).
+    # Not even a "connect it" placeholder: a location connects nothing itself — an operator binds.
     assert "gmail__whose_mail" not in in_one["tools"]
     assert in_two["mail"] == "location two's shared mailbox"
     # The linked 1:1 DM is alice's own: her connection, her roles.
@@ -481,7 +481,7 @@ async def test_an_expired_location_confirmation_is_refused(world):
     assert world["slack"].responses[-1]["text"] == CONFIRMATION_EXPIRED and len(world["agent"].turns) == 1
 
 
-# --- the transition (ADR 0199) ----------------------------------------------------------------------
+# --- the transition ----------------------------------------------------------------------
 
 
 async def test_a_persons_thread_from_before_the_location_starts_over_and_the_old_one_stays_theirs(world):
@@ -713,7 +713,7 @@ async def test_a_locations_follow_up_is_asked_in_the_thread_and_runs_as_the_loca
     slack = world["slack"]
     await _handle(world, _msg(world, bob, "mail the team", channel=channel, ts="1.0"))
     world["agent"].extra = []
-    # One control under the answer: the suggested question, then Delete answer (ADR 0228).
+    # One control under the answer: the suggested question, then Delete answer.
     (button,), (delete,) = [b["elements"] for b in slack.ephemerals[-1]["blocks"] if b["type"] == "actions"]
     assert delete["style"] == "danger"
     payload = {"user": {"id": bob}, "response_url": "https://hooks.slack.com/actions/x"}

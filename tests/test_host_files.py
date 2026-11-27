@@ -1,4 +1,4 @@
-"""Attachments and file access behind the host (ADR 0127 §3, T11).
+"""Attachments and file access behind the host.
 
 What these assert, in the order the acceptance criteria state them: a conversation reaches only
 the files the host linked to *it* (a cross-conversation read and a forged reference both fail); a

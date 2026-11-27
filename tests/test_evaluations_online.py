@@ -1,4 +1,4 @@
-"""Online evaluations (ADR 0271): metric providers, live scoring after turns, the scores dataset."""
+"""Online evaluations: metric providers, live scoring after turns, the scores dataset."""
 
 from __future__ import annotations
 

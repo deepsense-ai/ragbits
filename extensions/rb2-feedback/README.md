@@ -9,8 +9,8 @@ merges stored ratings into the owner's conversation replay.
 ## Conversation rating (opt-in)
 
 `feedback(conversation_rating=True)` also offers a conversation's owner one current **conversation
-rating** — an integer 0–5, where 0 is a rating and no row is *unrated* (ADR 0287,
-`contract/insights/v1.md` §3). It is off by default and is the application's choice, never a console
+rating** — an integer 0–5, where 0 is a rating and no row is *unrated*
+(`contract/insights/v1.md` §3). It is off by default and is the application's choice, never a console
 setting:
 
 - `/api/config` announces it at `features.feedback.conversation_rating`
@@ -22,7 +22,7 @@ setting:
 - the owner's replay carries `conversation_rating: {"rating", "rated_at"} | null`;
 - it lives in its own `feedback/conversation_ratings` table, apart from the message thumbs, and is
   never sent to a `FeedbackSink`. A conversation erase keeps it with the owner removed; a tenant erase
-  deletes it (ADR 0064).
+  deletes it.
 
 The widget offers it above the composer once an assistant has answered: an explicit 0, five stars
 and a separate "Clear rating", with a status line and a "Not now" that puts it aside.

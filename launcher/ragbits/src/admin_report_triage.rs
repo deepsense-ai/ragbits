@@ -5,7 +5,7 @@
 //! in its header that it reads and does not write. This is that slice.
 //!
 //! **It lives on the launcher, not in the project.** A report is the project's record, read through
-//! its host (ADR 0127); where that report *got to* is the operator's, and the operator's surface is
+//! its host; where that report *got to* is the operator's, and the operator's surface is
 //! the console. Writing it into the project instead would put one team's decision inside one
 //! project's database — unreachable while that project is stopped, which is the report that most
 //! often needs answering, and unreachable at all for a project the launcher can no longer start.
@@ -16,7 +16,7 @@
 //! `new`.
 //!
 //! Ratings have no row here and cannot get one. A thumb is a signal about an answer, not a piece of
-//! work anyone accepts or declines (ADR 0016), and a lifecycle nobody can advance is chrome.
+//! work anyone accepts or declines, and a lifecycle nobody can advance is chrome.
 //!
 //! The table is additive, so `SCHEMA_VERSION` stays where it is for the reason
 //! `crate::admin_accounts` records: `check_schema` refuses *any* mismatch, and a bump would strand
@@ -29,7 +29,7 @@ use anyhow::{bail, Result};
 
 use crate::registry::Registry;
 
-/// Table names carry their module, as every ragbits redb table does (ADR 0014). Values are JSON,
+/// Table names carry their module, as every ragbits redb table does. Values are JSON,
 /// keyed by [`key`] — the project, tenant and report id that name one report.
 const TRIAGE: TableDefinition<&str, &str> = TableDefinition::new("admin/report_triage");
 

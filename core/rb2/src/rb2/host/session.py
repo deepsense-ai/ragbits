@@ -1,6 +1,6 @@
 """The conversation-scoped storage service: the whole surface a runtime has, and nothing beside it.
 
-ADR 0127 §3. A runtime holds no database credential, no DSN, no encryption key and no privileged
+A runtime holds no database credential, no DSN, no encryption key and no privileged
 project token. It holds a :class:`~rb2.host.capability.SessionScope` the host signed for one
 admitted run, and it reaches the store only through the operations below — each of which is
 *bounded* (a page size, a byte cap, one conversation) and *typed* (a dataclass in, a dataclass
@@ -101,7 +101,7 @@ OPERATIONS = (
 )
 
 
-#: How a failed revalidation is named on the metric (T20). Keyed by exception class name so this
+#: How a failed revalidation is named on the metric. Keyed by exception class name so this
 #: table does not import :mod:`rb2.host.errors` in a different order than the module already
 #: does, and so an error class added later lands in ``error`` rather than inventing a series.
 _CAPABILITY_OUTCOMES = {
@@ -115,7 +115,7 @@ _CAPABILITY_OUTCOMES = {
 
 
 def _event_count(outcome: Mapping[str, Any] | None) -> int | None:
-    """How many events the commit actually wrote, if the pipeline said so (T20)."""
+    """How many events the commit actually wrote, if the pipeline said so."""
     events = (outcome or {}).get("events")
     return events if isinstance(events, int) and not isinstance(events, bool) else None
 
@@ -123,7 +123,7 @@ def _event_count(outcome: Mapping[str, Any] | None) -> int | None:
 def _commit_reason(reason: Any) -> str:
     """A refusal reason as a metric label. The pipeline's ``REFUSED_*`` strings are already a
     closed vocabulary; anything else — a reason a later task adds — lands in ``other`` rather than
-    opening the label up (T20)."""
+    opening the label up."""
     from .observability import COMMIT_REASONS
 
     return reason if reason in COMMIT_REASONS else ("none" if reason is None else "other")
@@ -201,7 +201,7 @@ class MemoryView:
     """The conversation-scoped memory the policy permits, materialised from the journal.
 
     Conversation memory only. User memory is an application capability resolved by the host
-    before dispatch (ADR 0127 §5) and is not reachable from here at any page size.
+    before dispatch and is not reachable from here at any page size.
     """
 
     entries: list
@@ -224,7 +224,7 @@ class FileBytes:
     The materialised form, for a caller that wants the file in one piece.
     :meth:`ConversationSession.files_open` is the same read without the copy, and is what the
     transport uses: an attachment is copied to its consumer a chunk at a time, never assembled
-    twice on the way out (ADR 0127 §4 step 3, "nothing is pushed whole").
+    twice on the way out (nothing is pushed whole).
     """
 
     ref: str
@@ -243,7 +243,7 @@ class CommitOutcome:
     ``status`` is one of :data:`~rb2.history.host_schema.COMMIT_UNKNOWN`, ``committed``,
     ``refused`` or ``failed``. ``unknown`` means the host has not decided — the runtime retries
     the commit with the *same* ``commit_id``; any other status is final and is answered from the
-    record without writing anything (ADR 0127 §0.7, §4 step 6).
+    record without writing anything.
     """
 
     commit_id: str
@@ -336,10 +336,10 @@ def owner_only_permission(view: ReadView, scope: SessionScope) -> Permission:
 
 
 class CommitPipeline(Protocol):
-    """The host's one-transaction commit (ADR 0127 §4 step 5), installed by whoever owns it.
+    """The host's one-transaction commit, installed by whoever owns it.
 
-    The session service does not implement this and must not: redaction (ADR 0057), encryption
-    (ADR 0082), the persistence policy (ADR 0083) and the extension ``in_commit`` hooks all run in
+    The session service does not implement this and must not: redaction, encryption,
+    the persistence policy and the extension ``in_commit`` hooks all run in
     the host, and a second implementation of them behind a capability would be a second policy.
     What the session service *does* own is everything around it — the capability is revalidated,
     the payload is digested, the id is bound, and the outcome is durable — so a pipeline
@@ -376,7 +376,7 @@ class CommitPreparer(Protocol):
 
 class CheckpointWriter(Protocol):
     """Appends SDK checkpoint entries under the run's fence, ``staged`` until a commit promotes
-    them (ADR 0127 §0.8, §4). Returns how many entries were staged.
+    them. Returns how many entries were staged.
 
     A writer that also answers ``load`` / ``subkeys`` (:class:`CheckpointReader`) serves the two
     read operations as well; one that does not leaves them :class:`UnsupportedOperation`, which is
@@ -463,7 +463,7 @@ class SessionAuthority:
     # -- minting ---------------------------------------------------------------------------------
 
     def issue(self, run: hs.RunRecord, *, ttl_seconds: int | None = None) -> str:
-        """The capability for an admitted run (ADR 0127 §4 step 1).
+        """The capability for an admitted run.
 
         The scope is read off the run record, never off an argument: a caller cannot ask for a
         capability naming a conversation other than the one it admitted, because it does not get
@@ -485,7 +485,7 @@ class SessionAuthority:
             issued_at=issued,
             expires_at=issued,
         ).renewed(ttl_seconds=ttl_seconds or self.ttl_seconds, at=issued)
-        # T20: a capability minted for a live run is what "the host admitted a turn" means on this
+        # A capability minted for a live run is what "the host admitted a turn" means on this
         # surface, and it is the correlation point between an admission, the runtime generation it
         # was fenced to, and the commit that ends it. The counter carries the *mode* and nothing
         # else — not the run, not the conversation, not the generation.
@@ -493,7 +493,7 @@ class SessionAuthority:
         return cap.mint(scope, self.secret)
 
     def renew(self, token: str, *, ttl_seconds: int | None = None) -> str:
-        """A fresh window on a still-valid capability. Host-initiated only (ADR 0127 §3): this is
+        """A fresh window on a still-valid capability. Host-initiated only: this is
         called from the host's dispatch loop when a turn's budget is extended, never from a route
         a runtime can reach, so a runtime cannot extend its own reach by asking."""
         scope, _ = self.revalidate(token, required=Permission.READ)
@@ -510,7 +510,7 @@ class SessionAuthority:
         erasure race: a conversation cannot be alive for the permission check and erased for the
         write, because both see the same instant.
         """
-        # T20: the outcome of this one gate is the host's whole capability story — a forged
+        # The outcome of this one gate is the host's whole capability story — a forged
         # token, an expired one, a revoked run and a replaced runtime are four different operator
         # facts and four different things the runtime must do next, so they are counted apart.
         # Nothing identifying is recorded: the counter's only labels are the outcome and the
@@ -541,7 +541,7 @@ class SessionAuthority:
             revocation = hs.revocation_in(view, scope.run_id)
             if revocation is not None and revocation.reason == hs.REVOKED_REPLACED:
                 # Fenced by a newer generation of the same runtime scope
-                # (:func:`~rb2.history.host_schema.revoke_replaced_generations_in`, T16). The
+                # (:func:`~rb2.history.host_schema.revoke_replaced_generations_in`). The
                 # runtime is told ``stale_generation`` rather than ``capability_revoked``, because
                 # agent-image v2 makes them different instructions: exit, versus stop and report.
                 # A claim whose generation simply disagrees with the record is answered the same
@@ -596,7 +596,7 @@ class SessionAuthority:
 
 
 class ConversationSession:
-    """The capability, as something a runtime can call. ADR 0127 §3's operation table, entire.
+    """The capability, as something a runtime can call. The whole operation table.
 
     Not a database handle and not a cached authorization: it holds a token and an authority, and
     every method below begins by re-deciding whether the token still means anything. Its methods
@@ -692,7 +692,7 @@ class ConversationSession:
 
     def commit_status(self, commit_id: str) -> CommitOutcome:
         """The durable outcome of ``(this run, commit_id)`` — how a lost acknowledgement is
-        resolved before any retry (ADR 0127 §4 step 6).
+        resolved before any retry.
 
         Keyed by the *capability's* run, so a commit id is only ever looked up under the run that
         could have made it: another run's outcome is not reachable by guessing an id.
@@ -713,7 +713,7 @@ class ConversationSession:
     def files_open(self, ref: str) -> BlobRead:
         """An authorized attachment as a stream — media type, size, and the bytes in chunks.
 
-        The streamed read is the primary one (ADR 0127 §4 step 3: attachment bytes are fetched
+        The streamed read is the primary one (attachment bytes are fetched
         *on demand*, and nothing is pushed whole). A continuation after a runtime replacement
         reaches a file this way and holds nothing durable of its own: the grant is the host's link
         row, the bytes are the host's store, and the replacement runtime brings neither.
@@ -777,7 +777,7 @@ class ConversationSession:
     # -- writes through the host's own pipelines -------------------------------------------------
 
     def checkpoint(self, entries: list) -> int:
-        """Stage SDK checkpoint data under this run's fence (ADR 0127 §4 step 4, T10).
+        """Stage SDK checkpoint data under this run's fence.
 
         Staged, not written: the entries are reachable to this run and to the commit that may
         promote them, and to nothing else. The count returned is how many rows *landed* — fewer
@@ -820,7 +820,7 @@ class ConversationSession:
         return writer  # type: ignore[return-value]
 
     def commit(self, record: dict, *, commit_id: str | None = None) -> CommitOutcome:
-        """Hand the prepared turn record to the host (ADR 0127 §4 step 5).
+        """Hand the prepared turn record to the host.
 
         The id is bound to the payload's digest here, whether the runtime minted one or not:
         an absent ``commit_id`` is derived, and a supplied one is checked against the digest by
@@ -828,7 +828,7 @@ class ConversationSession:
         id is answered from the record and writes nothing; the same id over a *different* record
         is :class:`~rb2.host.errors.CommitConflict` and is never retried.
         """
-        # T20: one commit, one observation, taken on every path out of this method — including
+        # One commit, one observation, taken on every path out of this method — including
         # the ones that write nothing. The phases are timed apart (``prepare`` may call a key
         # service, ``write`` holds the writer) and the durable outcome is the label, so "commits
         # are slow" and "commits are being refused" are never the same series.
@@ -845,7 +845,7 @@ class ConversationSession:
         identifier = commit_id or hs.derive_commit_id(scope.run_id, digest)
         if not isinstance(identifier, str) or not identifier:
             raise BadRequest
-        # Status before retry (ADR 0127 §4 step 6). A runtime that lost the acknowledgement presents
+        # Status before retry. A runtime that lost the acknowledgement presents
         # the same record again, and a decided commit is answered from its own row — before the
         # preparation below runs, so a retry never re-redacts, re-asks the persistence policy or
         # re-does whatever external work that policy involves. ``commit_once`` checks the binding
@@ -930,7 +930,7 @@ class ConversationSession:
         return outcome
 
     def emit(self, event: dict) -> None:
-        """Stream one wire event to the client through the host (T14 installs the channel)."""
+        """Stream one wire event to the client through the host (the host installs the channel)."""
         scope, _ = self._authority.revalidate(self._token, required=Permission.WRITE)
         if not isinstance(event, dict):
             raise BadRequest

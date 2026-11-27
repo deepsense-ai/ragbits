@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 # Installing the distribution offers ElevenLabs wherever ELEVENLABS_API_KEY is set and the app hands rb2-voice
-# no provider of its own (ADR 0264).
+# no provider of its own.
 [project.entry-points."rb2.voice.providers"]
 elevenlabs = "rb2.voice_elevenlabs:provider_from_env"
 

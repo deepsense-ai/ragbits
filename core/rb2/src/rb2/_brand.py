@@ -4,7 +4,7 @@ Everything user-visible or environment-shaped routes through these constants, so
 file plus package metadata — nothing else.
 
 ``EVENT_NAMESPACE`` is deliberately NOT derived from the brand: ``ragbits.*`` is the wire contract the web
-channel's fold consumes today (ADR 0001). Changing it is a wire-protocol change to be made once,
+channel's fold consumes today. Changing it is a wire-protocol change to be made once,
 on purpose, in lockstep with the fold — never as a side effect of rebranding.
 """
 

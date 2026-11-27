@@ -44,7 +44,7 @@ logger = logging.getLogger("serve")
 
 _WRITING = weakref.WeakKeyDictionary()
 
-#: The CUSTOM event a generated file rides on — extension-id prefixed (ADR 0020, ADR 0001: the
+#: The CUSTOM event a generated file rides on — extension-id prefixed (the
 #: ``ragbits.*`` names are reserved for core's own). Its ``value`` is :meth:`GeneratedFile.to_payload`.
 GENERATED_EVENT = "files.generated"
 
@@ -390,7 +390,7 @@ class FilesHooks(TurnHooks):
     async def after_commit(self, ctx: TurnContext, turn_index: int, emit: Callable[[Any], Awaitable[None]]) -> None:
         """Announce each file registered this turn as a live ``files.generated`` event — after the
         turn is on record. Registration itself happens earlier and can outlive a dropped turn; one
-        that races an erasure is refused by the erase epochs (ADR 0278). Live only, as
+        that races an erasure is refused by the erase epochs. Live only, as
         every post-commit event is: a replay lists the conversation's files through
         ``GET /api/files`` instead."""
         turn = ctx.extras.get(EXTENSION_ID)
@@ -402,7 +402,7 @@ class FilesHooks(TurnHooks):
 
 class FilesReads(ConversationReads):
     """Lists the owner's generated files on the replay payload — the extension's read hook
-    (``Server.conversation_reads``, ADR 0257). ``service`` is set by the lifespan, like
+    (``Server.conversation_reads``). ``service`` is set by the lifespan, like
     :attr:`FilesHooks.service`."""
 
     def __init__(self) -> None:

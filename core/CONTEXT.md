@@ -15,7 +15,7 @@ _Avoid_: thread (on the wire it is `thread_id`), chat, session
 
 **Parent conversation**:
 The conversation another one was started from, recorded on the child's row when its first turn
-creates it and never changed after ([ADR 0261](../docs/adr/0261-a-conversation-may-name-its-parent-and-the-sidebar-nests-it.md)).
+creates it and never changed after.
 Only the writer's own live conversation can be a parent; any other id the client names is ignored.
 Erasing a parent leaves its children unless the owner chooses to take them along.
 _Avoid_: source conversation, origin, thread parent
@@ -24,7 +24,7 @@ _Avoid_: source conversation, origin, thread parent
 A conversation that names a parent. It is an ordinary conversation in every other way, with its own
 memory, turns and shares. The sidebar lists it under its parent while both are in the same list, and
 top-level otherwise.
-_Avoid_: sub-conversation, nested conversation, sub-agent run (that is a run inside a turn, ADR 0244)
+_Avoid_: sub-conversation, nested conversation, sub-agent run (that is a run inside a turn)
 
 **Turn**:
 One user message and everything the agent does in response — its events, usage, model calls,
@@ -80,7 +80,7 @@ _Avoid_: message, frame, packet
 **Custom event**:
 A `ragbits.*` CUSTOM wire event, reserved only where AG-UI has no native shape. The reserved
 names are `reference`, `usage`, `followup_messages`, `conversation_summary`, `image`,
-`artifact`, `document_source`, `annotations` and `subagent` (ADR 0244); the namespace stays `ragbits` on the wire
+`artifact`, `document_source`, `annotations` and `subagent`; the namespace stays `ragbits` on the wire
 whatever the product is called.
 _Avoid_: app event, signal
 
@@ -88,9 +88,8 @@ _Avoid_: app event, signal
 A CUSTOM wire event agent code adds to the turn it runs in with `rb2.emit_event`, named after
 the emitting extension's id (`connections.required`), never `ragbits.*`. The runtime
 streams and logs it as soon as it is emitted — while the tool that emitted it is still running
-(ADR 0244) — and always ahead of the adapter's next event, so it lands before `RUN_FINISHED` and
-replays like any streamed event
-(ADR 0176).
+— and always ahead of the adapter's next event, so it lands before `RUN_FINISHED` and
+replays like any streamed event.
 Not a custom event (those are core's reserved names), and not an `after_commit` emit, which is
 live only.
 _Avoid_: side event, notification, artifact (that carries bytes)
@@ -98,8 +97,8 @@ _Avoid_: side event, notification, artifact (that carries bytes)
 **Log-only record**:
 A CUSTOM entry the runtime stores at the head of a turn and never streams: `ragbits.user_message`
 (what the user sent — with its `author` when a write grantee wrote it, and its `speaker` when the
-turn runs as a location, ADR 0197) and `ragbits.resume_decisions` (which interrupts a resume answered, and how —
-ADR 0150; an answered question is `answered`, never a decline, ADR 0205). Not a custom event: no adapter emits one, the runtime drops one an agent yields, and
+turn runs as a location) and `ragbits.resume_decisions` (which interrupts a resume answered, and how —
+an answered question is `answered`, never a decline). Not a custom event: no adapter emits one, the runtime drops one an agent yields, and
 replay folds them by name. A cancelled turn keeps them ahead of its delivered prefix.
 _Avoid_: hidden event, metadata event
 
@@ -116,7 +115,7 @@ _Avoid_: transcript, history (bare), message list
 **Redaction**:
 Replacing a credential in an event with a labelled placeholder as the event log is written, so
 the stored and replicated record never holds it. Applies to the event log alone — agent memory is
-what replays into the model, and is never rewritten (ADR 0057). Not erasure, which deletes a
+what replays into the model, and is never rewritten. Not erasure, which deletes a
 scope on request.
 _Avoid_: scrubbing, masking, sanitisation, anonymisation, erasure (a different decision)
 
@@ -139,7 +138,7 @@ _Avoid_: agent tree, task list
 **Sub-agent**:
 An agent written in its own SDK and declared to ragbits (`app.subagent`, `rb2.declare_subagent`)
 with a name, a description, a typed input and the SDK agent's structured output, so another agent
-can call it — usually as a tool — and the console can list and run it (ADR 0244). Not the
+can call it — usually as a tool — and the console can list and run it. Not the
 Conversation *agent*: a sub-agent has no conversation, memory or roster of its own.
 _Avoid_: child agent, worker, delegate (as a noun), subagent (in prose)
 
@@ -149,8 +148,8 @@ as `parentRunId`) to `RUN_FINISHED` with the structured output as `result`, each
 `ragbits.subagent` envelope that names the run, the sub-agent and, on its start, the input and the
 delegating tool call. Folded into a *sub-agent item* that holds the run's own conversation. Its
 model calls bill the turn as `purpose="subagent"`. A **console run** is one an operator starts from
-the console, outside any turn: its events stream to the console unwrapped, then its result
-(ADR 0252), and it bills nothing.
+the console, outside any turn: its events stream to the console unwrapped, then its result,
+and it bills nothing.
 _Avoid_: nested turn (it records nothing of its own), sub-turn, child run; test run (for a console run)
 
 **Sub-agent driver**:
@@ -209,7 +208,7 @@ _Avoid_: session store (the auth one is Identity's), Claude sessions (the table 
 **Staged checkpoint**:
 Mid-run SDK state a runtime writes through the host's `checkpoint` operation, held under that
 run's `(run_id, generation)` fence until a commit promotes it into the session mirror or the run's
-end discards it (ADR 0127). Never history, and never reachable from another run.
+end discards it. Never history, and never reachable from another run.
 _Avoid_: checkpoint (bare — that is the memory journal's), draft turn, pending write, uncommitted
 turn
 
@@ -249,7 +248,7 @@ _Avoid_: `sdk` (the column name), project, model, bot
 
 **Reserved sdk**:
 An `sdk` an extension declares (`Extension.reserved_sdks`, spelled under `ragbits.`) for conversations
-no agent may continue, such as a report excerpt (ADR 0185). The runtime refuses a turn on one
+no agent may continue, such as a report excerpt. The runtime refuses a turn on one
 (`read_only`) before any adapter is looked up and refuses to open with an agent registered under
 one; every read reports such a conversation as `read`, its owner's included.
 _Avoid_: read-only agent, disabled agent, archived conversation
@@ -328,7 +327,7 @@ _Avoid_: expiry, purge, cleanup
 **Rewind depth**:
 How far back a conversation's memory can still be reproduced — the oldest checkpoint its journal
 kept, since `materialize(up_to_seq=…)` reaches no further. Retention's journal prune trades it for
-disk and shortens it permanently (ADR 0109).
+disk and shortens it permanently.
 _Avoid_: time machine, history depth, journal retention (the knob is retention's, the depth is the
 conversation's)
 
@@ -338,8 +337,8 @@ extension state and shares — leaving a gravestone behind. An extension's own r
 through its `on_erase` (conversation) or `on_tenant_erase` (tenant) hook, inside the same
 transaction; core never deletes another namespace's rows directly. An extension may also name the
 conversations it **derived** from one (`Extension.dependents`), and core names a conversation's
-**child conversations** the same way (ADR 0261); the owner chooses per delete whether the erase
-takes them along, in the same transaction (ADR 0184).
+**child conversations** the same way; the owner chooses per delete whether the erase
+takes them along, in the same transaction.
 _Avoid_: delete (soft), purge, wipe
 
 **Access policy**:
@@ -357,31 +356,31 @@ _Avoid_: tombstone, marker row
 **Removal marker**:
 `replay_removed_at` and `replay_removal_reason` on the conversation row, saying a retention purge
 took the replay and under what reason — what tells a reader of an empty conversation apart from a
-reader of a swept one (ADR 0061). Retention's own; an eviction and an erasure write none.
+reader of a swept one. Retention's own; an eviction and an erasure write none.
 _Avoid_: purge flag, tombstone, deleted_at
 
 **Mount**:
 An ASGI sub-application or static site the application serves under a path next to its agents —
 an MCP server, a documentation site — declared on the app and placed, kept reachable and kept
-alive by the framework (ADR 0111). A mount is a namespace, never a route.
+alive by the framework. A mount is a namespace, never a route.
 _Avoid_: sub-app (bare), static route, custom endpoint (that is a router's route)
 
 **Background task**:
 Work the application declares on the app to run alongside the server — a sync, a fill, a warm-up —
-started once extensions are up and never awaited by startup (ADR 0170). Its handle reports a state
+started once extensions are up and never awaited by startup. Its handle reports a state
 and a readiness that latches for the run; a request that needs the result awaits readiness itself.
 _Avoid_: job (that is a scheduled run in workflows), worker, daemon, startup task
 
 **Hourly cap**:
 How many times one caller may do something in an hour before the route answers `429` — one
-fixed window per caller, held in this process, every cap env-driven with `0` disabling it
-(ADR 0058). A cap bounds cost; it does not decide who may do the thing.
+fixed window per caller, held in this process, every cap env-driven with `0` disabling it.
+A cap bounds cost; it does not decide who may do the thing.
 _Avoid_: rate limit (as a noun for the knob), quota (that is exact and project-wide), throttle
-(reserved for the failed-login windows in `identity/`)
+(reserved for the failed-login windows in `extensions/rb2-auth/`)
 
 ### The host and its runtimes
 
-Terms of the host-owned storage migration (ADR 0127); they describe the new
+Terms of the host-owned storage migration; they describe the new
 serving authority and coexist with the instance vocabulary until the legacy path retires.
 
 **Host**:

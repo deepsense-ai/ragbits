@@ -1,5 +1,5 @@
 /**
- * The project's theme, worn by the console (ADR 0272).
+ * The project's theme, worn by the console.
  *
  * A project that added a theme extension publishes the console's half of it in
  * `/api/console/feature-config`; the launcher passes it on as `/api/plugins`' `theme`. It is data —
@@ -139,7 +139,7 @@ export function useConsoleTheme(theme: ConsoleTheme | null | undefined): void {
     }, [key, prefersDark])
 }
 
-/** `/api/plugins`' `themes`: every theme the project added, for the theme menu (ADR 0274). */
+/** `/api/plugins`' `themes`: every theme the project added, for the theme menu. */
 export function parseConsoleThemes(value: unknown): ConsoleTheme[] {
     if (!Array.isArray(value)) return []
     const seen = new Set<string>()
@@ -152,7 +152,7 @@ export function parseConsoleThemes(value: unknown): ConsoleTheme[] {
 }
 
 /**
- * What the operator picked in the theme menu (ADR 0274): the project's own pick, the console's
+ * What the operator picked in the theme menu: the project's own pick, the console's
  * own look, or one of the project's themes worn in a scheme of their choosing.
  */
 export type ThemeChoice = { kind: 'project' } | { kind: 'console' } | { kind: 'theme'; id: string; scheme: ConsoleScheme }

@@ -1,4 +1,4 @@
-"""Conversation sharing (ADR 0017): the ``ConversationShareStore`` grant/link/pending logic and
+"""Conversation sharing: the ``ConversationShareStore`` grant/link/pending logic and
 the conversation-sharing routes plus the ``/api/share-links/{token}`` lookup.
 
 Runs against the shared embedded database (``db_conn`` fixture). Three layers of test:
@@ -67,7 +67,7 @@ _EMBED_SECRET = "test-shares-secret"
 
 # --- store-level fixtures/helpers ----------------------------------------------------------------
 
-# Reply grants are off by default (ADR 0152); this suite exercises the write path, so it opts in.
+# Reply grants are off by default; this suite exercises the write path, so it opts in.
 # The default itself is pinned in `test_shares_allow_reply_grants.py`.
 _store = functools.partial(ConversationShareStore, allow_reply_grants=True)
 
@@ -364,7 +364,7 @@ def test_list_shared_with_lists_personal_grants_not_org_links(db_conn, tenant):
     anyone in the tenant holding the URL, so listing it here would push every link-shared
     conversation at every member of the organization unasked — which is not what the share modal
     promises ("anyone in your organization *with the link*"), and under embed tokens the tenant is
-    whatever the host chose. The link still resolves for anyone who has it; see ADR 0017."""
+    whatever the host chose. The link still resolves for anyone who has it."""
     store = _store(db_conn)
     _make_conv(db_conn, tenant, "granted", owner="alice")
     _make_conv(db_conn, tenant, "linked", owner="alice")
@@ -887,7 +887,7 @@ def _revoke_share_link(client, conversation_id: str, token: str, **kwargs):
 
 
 _SEEDED_USER_IDS: set[str] = set()
-#: Addresses seeded alongside them; the address row is a separate key now (ADR 0071).
+#: Addresses seeded alongside them; the address row is a separate key now.
 _SEEDED_ADDRESSES: set[str] = set()
 
 
@@ -902,7 +902,7 @@ def _seed_user(
 ) -> str:
     """Seed a signed-in-user account so an invite-by-email can resolve it; answer its account id.
 
-    The id is *returned* rather than chosen, because an account id is allocated under ADR 0071 —
+    The id is *returned* rather than chosen, because an account id is allocated —
     a caller that could predict one would be testing a shape the directory can no longer produce.
     Tracked for teardown by the autouse fixture below: ``auth/users`` is not tenant-scoped, so the
     per-test tenant isolation does not reach it. ``email_verified`` defaults True (the common
@@ -911,8 +911,8 @@ def _seed_user(
     """
     with db_conn.write_sync("auth") as txn:
         # `provider` is named only for a verified row: a provider-named write is a *sign-in*, and a
-        # sign-in cannot reach an account with an unverified address (retired record 0069; current contract:
-        # ADR 0237). An unverified row is therefore a direct store write, which is exactly what this seeding
+        # sign-in cannot reach an account with an unverified address.
+        # An unverified row is therefore a direct store write, which is exactly what this seeding
         # helper is.
         resolved = AuthSessionStore._upsert_user_in(
             txn,
@@ -988,7 +988,7 @@ def test_sharing_is_503_under_auth_disabled(db_conn, tenant, monkeypatch, stub_a
 
 def test_invite_known_user_grants_immediately_and_recipient_can_read(share_client, db_conn, tenant):
     # The invite resolves the *account*, and its id is the one the share is written against —
-    # so the bearer has to be that account, not the address it happens to answer to (ADR 0071).
+    # so the bearer has to be that account, not the address it happens to answer to.
     bob = _seed_user(db_conn, "bob@acme.com", tenant)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice@acme.com", tenant))
 
@@ -1153,7 +1153,7 @@ def test_non_owner_cannot_invite_or_list_or_mint(share_client, tenant):
 
 
 def test_sharing_actions_are_capped_per_user(share_client, tenant, monkeypatch):
-    """Minting grants is capped per user (ADR 0058): each invite to an address with no account yet
+    """Minting grants is capped per user: each invite to an address with no account yet
     parks a row that outlives the request by RAGBITS_PENDING_SHARE_TTL_DAYS."""
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     alice = _bearer("alice", tenant)
@@ -1473,7 +1473,7 @@ def test_a_grant_revoked_during_the_run_stops_the_turn_landing(share_client, db_
 
     from rb2.history.stores.base import ConversationOwnershipError
 
-    # A drop is an exception now, not a sentinel (ADR 0056): the caller has to distinguish
+    # A drop is an exception now, not a sentinel: the caller has to distinguish
     # "dropped" from "committed" to tell the writer, and `None` could not carry that.
     with pytest.raises(ConversationOwnershipError):
         _persist_as_bob("r1")
@@ -1522,7 +1522,7 @@ class _RevokesMidStreamAdapter:
 class _ErasesMidStreamAdapter:
     """Streams a complete reply and erases the conversation on the way through.
 
-    The erase half of the drop (ADR 0041's gravestone) reaches ``_persist_turn`` through the same
+    The erase half of the drop (the gravestone) reaches ``_persist_turn`` through the same
     ``except`` as the revoke half, but only via ``store.turn()`` rather than the in-transaction
     re-check — a different raise site, on the wire for the first time here. Erases only the turn
     that asks for it by text, so the seeding turn can create the conversation first.
@@ -1743,7 +1743,7 @@ async def test_a_second_turn_on_a_fresh_thread_id_is_refused_too(share_client, t
 def test_a_revoked_drop_names_a_different_cause_than_an_erased_one(share_client, db_conn, tenant, caplog):
     """The mirror of the erase-path assertion in ``test_history_erasure.py``: without both, a
     hardcoded ``cause`` literal would satisfy either one on its own. Two causes, one neutral wire
-    code — that split is the whole reason the neutral code is affordable (ADR 0056)."""
+    code — that split is the whole reason the neutral code is affordable."""
     from rb2.core.runtime import _persist_turn
     from rb2.history.stores.base import ConversationOwnershipError
     from rb2.serve.identity import Principal
@@ -1806,7 +1806,7 @@ def test_a_real_post_is_refused_while_the_conversation_is_claimed(share_client, 
 def test_an_erase_mid_run_ends_the_stream_with_turn_not_saved(erasing_client, db_conn, tenant):
     """The erase half of the drop, end to end. Its raise site differs from the revoke's — the
     gravestone check inside ``store.turn()``, not the in-transaction permission re-check — and only
-    the revoke half had reached the wire in a test. One neutral code covers both (ADR 0056), so this
+    the revoke half had reached the wire in a test. One neutral code covers both, so this
     also pins that the erase does *not* leak a second, more specific code.
     """
     erasing_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
@@ -1827,7 +1827,7 @@ def test_an_erase_mid_run_ends_the_stream_with_turn_not_saved(erasing_client, db
 
 
 async def test_a_writer_who_left_is_told_nothing(stalling_client, db_conn, tenant, caplog):
-    """ADR 0056's last consequence, in CI rather than in prose: nothing is emitted when the consumer
+    """In CI rather than in prose: nothing is emitted when the consumer
     has already disconnected, and the turn is dropped exactly as before.
 
     The drop must be *proved*, not assumed — a test that only asserts the absence of a frame passes
@@ -1915,7 +1915,7 @@ def test_write_grantee_still_cannot_manage_sharing(share_client, db_conn, tenant
     assert _invite(share_client, "c1", {"email": "x@acme.com"}, headers=bob).status_code == 404
     assert _create_share_link(share_client, "c1", "write", headers=bob).status_code == 404
     # Nor may they re-permission or revoke an existing grant — including their own. "Write" is
-    # permission to converse, never to administer (ADR 0017), and these two verbs are the ones that
+    # permission to converse, never to administer, and these two verbs are the ones that
     # would let a grantee quietly promote themselves or lock the owner's other invitees out.
     assert _set_share_permission(share_client, "c1", "bob", "write", headers=bob).status_code == 404
     # Revoking is deliberately idempotent — a non-owner gets 204 rather than a 404 that would
@@ -1989,7 +1989,7 @@ def test_an_org_linked_conversation_does_not_appear_in_another_members_sidebar(s
     """An org-wide door is a standing affordance, not something addressed to anyone. Listing it
     would put the conversation in every tenant member's sidebar the moment any link is minted —
     including people who were never given the URL. Bob reaches it by following the link, not by
-    finding it (ADR 0017)."""
+    finding it."""
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant))
     rows = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]

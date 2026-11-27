@@ -1,4 +1,4 @@
-"""Slack's interactivity half: the buttons the channel posts, and what a click on one does (ADR 0178).
+"""Slack's interactivity half: the buttons the channel posts, and what a click on one does.
 
 Slack posts a click to the app's *Interactivity Request URL* — ``POST /slack/interactions`` — as a
 form-encoded ``payload`` field, signed like an event (``X-Slack-Signature``), and wants a ``200``
@@ -46,7 +46,7 @@ ANSWER_CHOICE = "ragbits_slack_answer"
 DECLINE_ANSWER = "ragbits_slack_decline"
 #: A suggested next question the asker picked (:func:`followup_control`).
 FOLLOW_UP = "ragbits_slack_follow_up"
-#: The asker's *Answer in a form*, which opens the combined answer form (``forms.py``, ADR 0215).
+#: The asker's *Answer in a form*, which opens the combined answer form (``forms.py``).
 OPEN_FORM = "ragbits_slack_open_form"
 BUILTIN_ACTIONS = frozenset(
     {
@@ -59,7 +59,7 @@ BUILTIN_ACTIONS = frozenset(
         DECLINE_ANSWER,
         FOLLOW_UP,
         OPEN_FORM,
-        # Ask an operator (ADR 0213) and the private follow-up (ADR 0214), spelled where they are defined.
+        # Ask an operator and the private follow-up, spelled where they are defined.
         "ragbits_slack_ask_operator",
         "ragbits_slack_home_link",
         "ragbits_slack_ask_privately",
@@ -215,7 +215,7 @@ def confirmation_summary(interrupts: list[Any]) -> str:
     return tr(CONFIRMATION_NEEDED) + "\n" + "\n".join(lines)
 
 
-#: The ``Interrupt.reason`` of a tool call waiting for approval (the ragbits adapter's, ADR 0005) —
+#: The ``Interrupt.reason`` of a tool call waiting for approval (the ragbits adapter's) —
 #: the one kind of interrupt Confirm / Cancel answers.
 TOOL_CALL_REASON = "tool_call"
 #: Block Kit caps: one message's blocks (less the header and the note), a static select's options
@@ -230,7 +230,7 @@ _SLACK_ID = re.compile(r"[CGUW][A-Z0-9]{8,}")
 
 
 def card_of(interrupt: Any) -> dict[str, Any] | None:
-    """The confirmation card an application put on an interrupt (ADR 0228): ``metadata["details"]``
+    """The confirmation card an application put on an interrupt: ``metadata["details"]``
     with at least a ``title`` — what happens, to what — and optionally ``where``, ``actor``,
     ``message`` (the text a message call sends), ``entry`` (what the call creates or removes:
     ``title``, ``lines``, ``people``), ``changes``, ``diff`` (``label``, ``before``, ``after``),
@@ -581,7 +581,7 @@ async def respond(
 
 async def dismiss(client: SlackClient, response_url: str, *, keep: str = "") -> None:
     """Remove the message a click came from — its own outcome says the rest. Best-effort. With ``keep``
-    (a :func:`delete_value`), the answer's *Delete answer* button it also carried stays (ADR 0228)."""
+    (a :func:`delete_value`), the answer's *Delete answer* button it also carried stays."""
     if not response_url:
         return
     if keep:
@@ -615,7 +615,7 @@ class Click:
 
 #: The click being answered (set by the channel per click). An answer through a ``response_url`` names
 #: the clicked message's thread: without it Slack shows an ephemeral it replaces, or adds, in the
-#: channel as well as in the thread (ADR 0228).
+#: channel as well as in the thread.
 CURRENT_CLICK: contextvars.ContextVar[Click | None] = contextvars.ContextVar("ragbits_slack_click", default=None)
 
 

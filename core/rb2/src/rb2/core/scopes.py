@@ -1,7 +1,7 @@
 """The scope seam: what a caller may reach, asked without core — or any other extension — knowing
 how it is decided.
 
-A **scope** is the unit an application gates on (ADR 0103): a name and a description in a catalog
+A **scope** is the unit an application gates on: a name and a description in a catalog
 the application declares, held by a principal through the roles and grants an administrator gave
 them. `rb2-permissions` owns that model — the catalog, the role mappings, the grants, the deny
 rule and the store behind them — and nothing here reimplements any of it.
@@ -15,17 +15,16 @@ What lives here is the **shape** the extensions meet in, and nothing else:
 - :func:`valid_scope_id` — the one spelling rule, so an extension deriving a scope id from its own
   vocabulary derives one the catalog will accept.
 - :class:`ScopeGrants` and :func:`grant_user_scopes` — the one write a sign-in may ask of the
-  source: "this person holds these scopes directly". The developer sign-in (ADR 0167) is the
+  source: "this person holds these scopes directly". The developer sign-in is the
   caller; it carries the scopes a developer picked without importing whoever stores them.
 - :class:`ScopeAdministration` and :class:`DirectScopes` — what an administrator's surface outside
   the source's own pages reads and edits for one account: its direct grants and direct denies, each
   kept apart from the other and from what the account's roles confer, and the role names the source
-  knows. A shared location's access in the console (ADR 0198) is the caller.
+  knows. A shared location's access in the console is the caller.
 - :class:`AccountAuthority` and :func:`apply_account_authority` — what Ragbits records about a
-  person's account and the step that holds every identity walk to it (ADR 0222).
+  person's account and the step that holds every identity walk to it.
 
-It exists because ADR 0074 deferred exactly this and ADR 0103 built the half it was waiting for.
-A connection knows it is gated and a skill knows it is restricted, but neither may import the
+It exists because a connection knows it is gated and a skill knows it is restricted, but neither may import the
 identity or permissions extension — an extension reaching into another's vocabulary is a
 dependency the packaging refuses (``lint-imports``), and the alternative, each of them keeping its
 own copy of the slot key and the id rule, is how two spellings of one name come to be. So core
@@ -130,7 +129,7 @@ class ScopeSource(Protocol):
 
 @runtime_checkable
 class ScopeGrants(Protocol):
-    """A scope source that can also record what one person holds directly (ADR 0167).
+    """A scope source that can also record what one person holds directly.
 
     Optional, and separate from :class:`ScopeSource` on purpose: answering "what does this caller
     hold" is every source's job, recording a grant is only the job of one that keeps grants.
@@ -145,7 +144,7 @@ class ScopeGrants(Protocol):
 
 @dataclass(frozen=True)
 class AccountAccess:
-    """What one person's account is allowed to be in a project, as Ragbits records it (ADR 0222): the
+    """What one person's account is allowed to be in a project, as Ragbits records it: the
     roles assigned to it, whether it is disabled, and until when it stands. ``provisioned`` false is
     "nothing recorded": the identity contributor's own roles still apply and the rest is defaults.
     ``source`` says who wrote the row (``console``, or what an application's provisioning named)."""
@@ -175,7 +174,7 @@ class AccountAccess:
 
 @runtime_checkable
 class AccountAuthority(Protocol):
-    """A scope source that also records who an account *is* to the project (ADR 0222) — optional.
+    """A scope source that also records who an account *is* to the project — optional.
 
     The one store every path reads: a browser, an MCP bearer, a Slack message, a scheduled run. All
     of them run in the project with no launcher in the path, so the record lives in the project's
@@ -196,14 +195,14 @@ class AccountAuthority(Protocol):
 
 
 async def apply_account_authority(source: Any, outcome: IdentityOutcome, db: Database) -> IdentityOutcome:
-    """Hold a resolved person to what Ragbits records about them (ADR 0222) — the last step of every
+    """Hold a resolved person to what Ragbits records about them — the last step of every
     identity walk, whoever contributed the identity.
 
     No record leaves the outcome as the contributor decided it, which is what keeps an application
     that never provisioned anything working as before. A disabled or expired record refuses; a live
     one's roles replace the principal's. A read that fails refuses too: the record is the authority,
     so an answer without it would be a guess. A service account's roles and disabled bit are its
-    identity contributor's, read per message already (ADR 0220), and the no-auth principal has no
+    identity contributor's, read per message already, and the no-auth principal has no
     account to record.
     """
     from .identity import Rejected, Resolved  # `principal` reaches this module first
@@ -231,8 +230,8 @@ async def apply_account_authority(source: Any, outcome: IdentityOutcome, db: Dat
 
 @dataclass(frozen=True)
 class ScopeProvenance:
-    """Where one scope an account holds — or is denied — comes from, as the source itself decided it
-    (ADR 0209): ``sources`` such as ``"role slack-location"`` or ``"direct grant"``, and whether a deny
+    """Where one scope an account holds — or is denied — comes from, as the source itself decided it:
+    ``sources`` such as ``"role slack-location"`` or ``"direct grant"``, and whether a deny
     withholds it. Reading only; never an input to a decision."""
 
     scope: str
@@ -243,7 +242,7 @@ class ScopeProvenance:
 @runtime_checkable
 class ScopeExplanation(Protocol):
     """A scope source that can say *why* an account holds what it holds — optional, like
-    :class:`ScopeAdministration` (ADR 0209). Only the source knows its own rule: a caller never
+    :class:`ScopeAdministration`. Only the source knows its own rule: a caller never
     reconstructs one from :meth:`ScopeSource.scopes_for` answers to other questions. A source without
     it leaves provenance unknown; what is held in effect is still ``scopes_for``'s answer."""
 

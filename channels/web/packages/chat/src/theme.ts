@@ -9,7 +9,7 @@
  *
  * `default` is the base palette with no `data-agui-theme` attribute at all.
  *
- * A base may also be a theme *extension* the server added (`ui.themes.custom`, ADR 0272): then
+ * A base may also be a theme *extension* the server added (`ui.themes.custom`): then
  * `data-agui-theme` is the built-in look it extends and `data-ragbits-theme` its own id, which its
  * generated stylesheet (`/api/themes/{id}.css`) keys every token on.
  */

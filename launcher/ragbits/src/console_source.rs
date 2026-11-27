@@ -1,5 +1,4 @@
-//! The console's reads, answered by the project's host
-//! ([ADR 0127](docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)).
+//! The console's reads, answered by the project's host.
 //!
 //! The console's analytics, conversation index, transcript, linked blobs, reports and per-user
 //! usage were once folds over a replica the launcher kept of every instance's turns. There is no
@@ -38,7 +37,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// Parsed on this side as well as on the host's so an operator's own mistake is a `422` from the
 /// launcher rather than a round trip that fails somewhere else. The bounds are the shared
-/// calculation's (ADR 0077), which is what the host applies.
+/// calculation's, which is what the host applies.
 pub fn parse_limit(query: Option<&str>) -> anyhow::Result<usize> {
     let Some(query) = query else { return Ok(DEFAULT_LIMIT) };
     for pair in query.split('&') {
@@ -418,11 +417,11 @@ pub async fn conversation_blob(
 // --- reports --------------------------------------------------------------------------------
 
 /// The project the console may read, as the Conversations and Reports tabs list it — the one this
-/// launcher runs (ADR 0240), or none when the operator may not read it.
+/// launcher runs, or none when the operator may not read it.
 ///
 /// A host holds its own record behind its own process, so the launcher can only name the project
 /// it has registered: an unregistered project is not merely unlisted here, it is unreachable, which
-/// is the retention question ADR 0127 leaves to the deployment rather than to this route.
+/// is the retention question left to the deployment rather than to this route.
 pub fn projects(registered: Vec<String>) -> Response {
     let rows: Vec<Value> =
         registered.into_iter().map(|name| json!({"name": name, "registered": true})).collect();
@@ -464,8 +463,8 @@ pub async fn reports(
         };
         answers.push((project.clone(), answer));
     }
-    // The launcher's own record over the project's copy, in one read for the whole page (ADR
-    // 0146). A registry that cannot be read is not a reason to refuse the listing: the reports are
+    // The launcher's own record over the project's copy, in one read for the whole page.
+    // A registry that cannot be read is not a reason to refuse the listing: the reports are
     // the answer, and every row simply reads at the status its project stored.
     let triage = crate::admin_report_triage::all(&state.registry).unwrap_or_else(|err| {
         tracing::error!("reading the triage record failed: {err:#}");
@@ -547,7 +546,7 @@ fn merge_reports(
 
 /// Put the launcher's own record over the project's copy of one row.
 ///
-/// Only a filed report: a rating has no lifecycle to carry (ADR 0016). A report the project stored
+/// Only a filed report: a rating has no lifecycle to carry. A report the project stored
 /// without a status still reads `new`, because the column is the extension's and a blank one would
 /// put the row outside the lifecycle the console filters by rather than at the start of it.
 fn decorate_with_triage(
@@ -643,7 +642,7 @@ mod tests {
     }
 
     /// The scope and audience of the launcher's token, read without verifying it: whether the
-    /// signature holds is the host's question (and T12's tests), while this one is which
+    /// signature holds is the host's question, while this one is which
     /// credential the console asked with.
     fn claims(headers: &HeaderMap) -> (String, String) {
         let token = headers
@@ -950,8 +949,8 @@ mod tests {
         Ok(json!({"reports": reports, "total": total, "installed": installed}))
     }
 
-    /// The launcher's own record over the project's copy — the whole point of triage living here
-    /// (ADR 0146). The key is all three parts, so a triage row naming another project — a stale
+    /// The launcher's own record over the project's copy — the whole point of triage living here.
+    /// The key is all three parts, so a triage row naming another project — a stale
     /// one, or a mistyped name — decorates nothing: report ids are allocated per tenant.
     #[tokio::test]
     async fn triage_decorates_the_report_it_names_and_no_other() {

@@ -1,4 +1,4 @@
-"""Context management for pydantic-ai agents (ADR 0157): budget, spill, compaction, prepared summaries.
+"""Context management for pydantic-ai agents: budget, spill, compaction, prepared summaries.
 
 Pure tests: the cache is a dict, the models are ``FunctionModel``s.
 """

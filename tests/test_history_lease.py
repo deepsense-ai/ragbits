@@ -1,4 +1,4 @@
-"""The conversation lease of ADR 0027 (:mod:`rb2.history.lease`): take, cache, renew,
+"""The conversation lease (:mod:`rb2.history.lease`): take, cache, renew,
 contest, give up, release.
 
 The aggregate is an ``httpx.MockTransport`` scripted per test, swapped in under the

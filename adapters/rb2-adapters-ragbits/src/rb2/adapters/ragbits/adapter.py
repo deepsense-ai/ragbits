@@ -146,7 +146,7 @@ def _finalize(
     A turn may span several runs — a function that fans out sequentially yields a handle per run —
     so ``llm_calls`` **accumulates** and the turn aggregate is recomputed from every row rather than
     from this handle alone; memory, provider and model are **last-wins**, because the final run is
-    the one the conversation continues from (the same rule as ADR 0008).
+    the one the conversation continues from.
 
     ``history`` is only assigned once a run yields its prompt-with-history, so a run that died early
     has none — the caller then has nothing to persist and the turn keeps its prior memory. That case
@@ -208,7 +208,7 @@ def _with_attachments(prior: list[dict], run_input: Any, *, resuming: bool = Fal
     uploaded file becomes part of the conversation the next turn continues from — the same
     treatment the OpenAI adapter gives it. The bytes ride the memory journal inline (a ``data:``
     URI) because that is what the model has to see on a later turn; the *event log* stores only the
-    ``blob://`` ref the serve layer dehydrated (ADR 0011).
+    ``blob://`` ref the serve layer dehydrated.
 
     ``resuming`` makes the lookup walk back to the last *user* message instead of reading the tail:
     on a confirmation resume the interrupted turn stored no memory and the replay ends with v1's
@@ -290,7 +290,7 @@ class RagbitsAgentAdapter:
     # which cannot take a string (see :func:`needs_structured_input`); ``None`` passes the text
     # through, which is what a ``str``-prompt agent wants.
     input_factory: Callable[[str], Any] | None = None
-    # Reactive context-window rescue (ADR 0015): when the run is rejected as too long, fold the
+    # Reactive context-window rescue: when the run is rejected as too long, fold the
     # old history into a summary and retry the run once. The summary is a model call; it uses the
     # agent's own LLM.
     autocompact: bool = True
@@ -324,7 +324,7 @@ class RagbitsAgentAdapter:
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 
         # Server-side agent memory is the sole continuation source and is deliberately NOT derived
-        # from the AG-UI event log (ADR 0002; *Agent memory* in `core/CONTEXT.md`); only the turn's newest user
+        # from the AG-UI event log (*Agent memory* in `core/CONTEXT.md`); only the turn's newest user
         # message comes off the run input, the rest of run_input.messages being the frontend
         # replaying history the stored ChatFormat already holds.
         prior: list[dict] = json.loads(ctx.memory) if ctx.memory else []
@@ -356,7 +356,7 @@ class RagbitsAgentAdapter:
                         yield event
                     break
                 except (asyncio.CancelledError, GeneratorExit):
-                    # The consumer stopped the turn (ADR 0013). The reply is not stored, but the
+                    # The consumer stopped the turn. The reply is not stored, but the
                     # user's message was delivered and replays, so the next turn must see it —
                     # same as the ChatInterface path's ``_remember_interrupted``.
                     _bill_partial_run(ctx, handle, mapper)
@@ -451,7 +451,7 @@ class RagbitsFunctionAdapter:
     fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
     sdk: str = "ragbits"
-    # Context-window rescue (ADR 0015). A consumer function cannot be safely re-run — its side
+    # Context-window rescue. A consumer function cannot be safely re-run — its side
     # effects already happened — so the rescue is memory-only: shorten the STORED history so the
     # user's next message fits, and fail this turn readably. The function owns its model, so this
     # adapter has no LLM to summarize with unless one is supplied; without it the fallback is
@@ -500,7 +500,7 @@ class RagbitsFunctionAdapter:
                     # The function terminates by yielding its AgentResultStreaming handle; harvest
                     # it (it is not displayable content) and map everything else. A function that
                     # runs several agents in sequence yields one handle per run, so each is folded
-                    # in as it arrives — usage accumulates, memory is last-wins (ADR 0008).
+                    # in as it arrives — usage accumulates, memory is last-wins.
                     if isinstance(item, AgentResultStreaming):
                         handles += 1
                         _finalize(ctx, item, mapper)

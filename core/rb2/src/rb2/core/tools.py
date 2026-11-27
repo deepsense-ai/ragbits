@@ -1,4 +1,4 @@
-"""The tool contract every agent-space producer shares — SDK-neutral tool specs (ADR 0038).
+"""The tool contract every agent-space producer shares — SDK-neutral tool specs.
 
 A tool an extension hands the model is, for core, three facts plus a callable: what it is
 *called*, what its arguments *are* (JSON Schema), what it *does* (its description), and the bound
@@ -21,7 +21,7 @@ Names are **qualified** here, not at the edges: a producer describes its class u
 so two producers exposing ``list_events`` cannot collide into one tool for the model. An adapter
 that flattens every spec into one namespace — all four do — therefore cannot forget to namespace.
 
-One schema path (ADR 0242): a class's methods are declared through :func:`rb2.declare_tool`, the
+One schema path: a class's methods are declared through :func:`rb2.declare_tool`, the
 same derivation an application's own tools take, and the one compatibility gate —
 :func:`rb2.core.tool_schema.validate_declarations` — reads the resulting JSON Schema for both.
 
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The id of the tool call the running code serves, as the model's stream names it (ADR 0244).
+#: The id of the tool call the running code serves, as the model's stream names it.
 _tool_call_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("ragbits_tool_call_id", default=None)
 
 
@@ -98,11 +98,11 @@ _ANNOTATIONS_ATTR = "__ragbits_tool_annotations__"
 
 @dataclass(frozen=True)
 class ToolAnnotations:
-    """How a tool presents itself, and what it claims about its effects (ADR 0241).
+    """How a tool presents itself, and what it claims about its effects.
 
     The vocabulary is MCP's ``ToolAnnotations`` (``title``, ``readOnlyHint``, ``destructiveHint``,
     ``idempotentHint``, ``openWorldHint``) plus two fields Ragbits's surfaces need: ``group``, the
-    heading a list shows the tool under, and ``scope``, the scope (ADR 0103) its producer gates it
+    heading a list shows the tool under, and ``scope``, the scope its producer gates it
     on. Every field defaults to *not claimed* — ``None``, never ``False`` — so a surface can tell
     "the author said it writes nothing" from "the author said nothing" and pick its own default for
     the second (MCP assumes the worst: destructive, open-world).
@@ -212,7 +212,7 @@ class ToolDescriptor:
 
     ``method_name`` is the bare Python method, kept for logs and error messages. ``parameters`` is
     JSON Schema derived from the signature; an adapter that infers schemas natively (OpenAI) ignores
-    it, the others (Claude, Pydantic AI since ADR 0243, ragbits) read it.
+    it, the others (Claude, Pydantic AI, ragbits) read it.
     """
 
     # Explicit application definitions may keep an existing unique wire name. Their
@@ -224,7 +224,7 @@ class ToolDescriptor:
     output_schema: dict[str, Any] | None = field(default=None, kw_only=True)
     """Successful return schema, when declared; None means unspecified, not JSON null."""
     annotations: ToolAnnotations = field(default_factory=ToolAnnotations, kw_only=True)
-    """Presentation and effect claims (ADR 0241), carried unchanged into every bound spec."""
+    """Presentation and effect claims, carried unchanged into every bound spec."""
 
 
 @dataclass(frozen=True)
@@ -268,7 +268,7 @@ def describe_tools(cls: type, qualifier: str) -> list[ToolDeclaration]:
     r"""Describe a tool class's tools — name, description, JSON Schema — without an instance.
 
     Public async methods become tools (``_``-prefixed skipped), each declared with
-    :func:`rb2.declare_tool` as ``{qualifier}__{method}`` (ADR 0242) — the one schema derivation
+    :func:`rb2.declare_tool` as ``{qualifier}__{method}`` — the one schema derivation
     application tools take too, so a nested model, a union or a ``Field`` constraint means the same
     thing in both. An instance (a credential, a client) is only needed to *bind* a handler, not to
     describe one, which is what lets a producer validate a tool class at boot; at turn time it
@@ -284,7 +284,7 @@ def describe_tools(cls: type, qualifier: str) -> list[ToolDeclaration]:
     ``*args``/``**kwargs`` stay out of the schema, as they always have; the model never fills them.
     A described tool's ``output_schema`` is unspecified (:data:`rb2.UNSPECIFIED`, so ``None``).
     Each tool carries the :class:`ToolAnnotations` :func:`annotate_tool` put on its method, its
-    ``group`` defaulting to ``qualifier`` (ADR 0241); :func:`bind` carries them into the spec.
+    ``group`` defaulting to ``qualifier``; :func:`bind` carries them into the spec.
 
     Raises :class:`UnsupportedAnnotation` if a method cannot be declared — a parameter without a
     type, a positional-only one, a type Pydantic cannot describe — or if its schema is one some
@@ -393,7 +393,7 @@ def validation_errors(tool_classes: Mapping[str, type], *, owner: str = "connect
     * every tool's **name** is legal for the strictest SDK we serve, and unique across qualifiers,
     * every tool can be **declared** (:func:`rb2.declare_tool`) and its schema passes the gate an
       application's declarations pass too, :func:`rb2.core.tool_schema.validate_declarations` —
-      JSON Schema *that every adapter accepts* (ADR 0242).
+      JSON Schema *that every adapter accepts*.
     """
     errors: list[str] = []
     seen: dict[str, str] = {}  # tool name -> the qualifier that claimed it
@@ -505,7 +505,7 @@ def guarded(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callab
     ``functools.wraps`` is not cosmetic: the OpenAI edge infers each tool's schema from this object
     (``function_tool(spec.handler)``), reading its name, docstring, ``inspect.signature`` and type
     hints. Without it that edge would see ``(*args, **kwargs)`` and publish a tool with no arguments.
-    (The Pydantic AI edge inferred the same way until ADR 0243; it now renders ``spec.parameters``.)
+    (The Pydantic AI edge once inferred the same way; it now renders ``spec.parameters``.)
 
     The ``__wrapped__`` link ``wraps`` leaves behind is what carries that: ``inspect.signature``
     follows it and reports the *original* method's signature, so the parameter hints reach both edges
@@ -531,7 +531,7 @@ def guarded(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callab
     the other three SDKs — so it already broke the "write it once, it runs on every SDK" promise it
     appears to serve.
 
-    One exception says more: a declaration's own argument check (ADR 0242). Its errors are about
+    One exception says more: a declaration's own argument check. Its errors are about
     the arguments the model just sent, so it is told which ones and why — location and message,
     never the input — and can call again; anything else, raised by the tool itself, stays the type.
     """
@@ -560,7 +560,7 @@ def _argument_errors(exc: ValidationError) -> str:
 
 
 def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callable[..., Awaitable[Any]]:
-    """Screen a bound tool's result for known credential patterns before it reaches the model (ADR 0057).
+    """Screen a bound tool's result for known credential patterns before it reaches the model.
 
     The motivating case: a user asks for one line out of a file and the tool hands back the whole
     file, secrets included. The model did not need them, cannot unsee them, and everything

@@ -20,31 +20,31 @@ The application, top to bottom:
     registers a plain async-generator function that yields the *native* Pydantic AI event stream
     (``Agent.run_stream_events``). The ``rb2-adapters-pydantic`` package translates it to
     AG-UI events over SSE and captures memory + usage for persistence.
-2.  **Sign-in** (ADR 0167, ADR 0195) — ``auth(...)`` declares the developer sign-in the
+2.  **Sign-in** — ``auth(...)`` declares the developer sign-in the
     launcher offers next to the installed issuers, and names the console role a developer gets.
-3.  **Connections** (ADR 0006) — the ``rb2.connections`` catalog declares an
+3.  **Connections** — the ``rb2.connections`` catalog declares an
     opt-in Google Calendar capability (``conns.add`` + ``OAuth2Resolver``); ``conns.tools`` registers
     the shared ``GoogleCalendarTools`` class and ``app.configure([conns])`` wires the extension.
     ``build_tools()`` attaches the tools per turn, only for
     users who connected — the framework does the grant lookup + token refresh.
-4.  **Multi-run turn + subagent card** (ADR 0008, ADR 0009) — when a message opens a new
+4.  **Multi-run turn + subagent card** — when a message opens a new
     trip, the function fans out one researcher per dimension, yields an ``AgentRunResultEvent``
     per sub-run (usage *accumulates* across runs), and streams a live subagent-progress card
     (``rb2.SubagentProgress``) inline with the native stream.
-5.  **Artifacts, both directions** (ADR 0011) — ``app.set_uploads(True)`` enables the
+5.  **Artifacts, both directions** — ``app.set_uploads(True)`` enables the
     composer's file picker; uploads ride the trailing user message as multimodal parts, which
     ``_uploaded_files`` hands to the agent as ``BinaryContent``. The ``save_itinerary`` tool emits
     the finished itinerary via ``rb2.emit_artifact`` — streamed as a download card, stored in
     the tenant blob store.
-6.  **Write-time annotations** (ADR 0010) — three closed-label dimensions:
+6.  **Write-time annotations** — three closed-label dimensions:
     ``intent`` runs ``phase="before"`` so the agent function reads it off
     ``before_labels()`` to decide whether to fan out; ``topic`` and ``stage`` run after
     the turn, off the latency path.
-7.  **Turn epilogue** (ADR 0018) — ``annotations_card`` renders this turn's labels, and the
+7.  **Turn epilogue** — ``annotations_card`` renders this turn's labels, and the
     custom ``booking_nudge`` producer reacts to the ``stage`` dimension flipping to "deciding" by
     suggesting the itinerary file + calendar connection. ``classify_inline=True`` lets both see
     this turn's after-phase labels.
-8.  **Console tools** (ADR 0169) — ``rb2.tool_console`` hands the concierge's own tools to the
+8.  **Console tools** — ``rb2.tool_console`` hands the concierge's own tools to the
     launcher console's **Tools** page, where an operator reads each contract and calls it.
 
 Run without a server (workspace venv), as a terminal chatbot — the first message triggers the
@@ -309,13 +309,13 @@ async def classify_stage(conversation: str) -> str:
 app = rb2.create_app()
 
 # Behind the launcher (`mise run dev`) sign-in is the launcher's, and this directory's `ragbits.toml`
-# offers a developer sign-in there (ADR 0167). Declaring `DeveloperSignInProvider` is the
+# offers a developer sign-in there. Declaring `DeveloperSignInProvider` is the
 # application's half: undeclared, the login hook refuses it. Without a launcher it offers no button,
 # and it refuses every sign-in while BASE_URL is not local. The installed issuers (Google, when its
 # variables are set) stay as installing rb2-auth alone would configure them.
 #
 # The developer page's roles are the application's; the hook automatically
-# names the launcher console role (ADR 0195), so a developer described as `admin` administers
+# names the launcher console role, so a developer described as `admin` administers
 # the console too. Everyone else gets no opinion, and the role an operator set stands.
 app.configure(
     [
@@ -353,8 +353,8 @@ else:
 def _uploaded_files(agui_history: list[Any]) -> list[BinaryContent]:
     """Uploaded files, as Pydantic AI ``BinaryContent`` the agent can read.
 
-    Uploads ride the trailing user message as AG-UI multimodal parts with inline ``data`` sources
-    (ADR 0011); only the trailing position carries new input (ADR 0005). The serving layer
+    Uploads ride the trailing user message as AG-UI multimodal parts with inline ``data`` sources;
+    only the trailing position carries new input. The serving layer
     dehydrates the event-log copy to blob refs, but hands the live run the inline bytes.
     """
     message = agui_history[-1] if agui_history else None
@@ -407,8 +407,8 @@ async def trip_concierge(
     prompt = user_input
     if intent == "plan_trip" and user_input:
         # Fan out the researchers, one per dimension, and keep the wait visible: a live subagent
-        # card (ADR 0009) plus an AgentRunResultEvent per sub-run so usage accumulates
-        # (ADR 0008). Results are consumed as they complete — no researcher waits on another.
+        # card plus an AgentRunResultEvent per sub-run so usage accumulates.
+        # Results are consumed as they complete — no researcher waits on another.
         progress = rb2.SubagentProgress()
         for dimension, label in RESEARCH_DIMENSIONS.items():
             progress.add(dimension, label, status="in_progress", summary="searching…")
@@ -433,7 +433,7 @@ async def trip_concierge(
             prompt = concierge_brief(user_input, findings)
 
     # The concierge runs last, streamed — and because it is the final run finalized, its history is
-    # the memory this conversation continues from (ADR 0008).
+    # the memory this conversation continues from.
     concierge_input = [prompt, *files] if files else prompt
     async with concierge_agent.run_stream_events(
         concierge_input, deps=deps, message_history=agent_history, toolsets=toolsets or None
@@ -447,7 +447,7 @@ async def trip_concierge(
 app.set_uploads(True)
 
 
-# --- Write-time annotations: three closed-label dimensions across both phases (ADR 0010) -----
+# --- Write-time annotations: three closed-label dimensions across both phases -----
 
 
 async def _classify_intent(turn: TurnText) -> str:
@@ -481,7 +481,7 @@ app.configure(
 async def booking_nudge(epilogue: Epilogue) -> list[BaseEvent]:
     """Nudge once, the turn the planning flips to "deciding": tie the stage label back to features.
 
-    An epilogue producer runs post-commit, best-effort, inside the epilogue budget (ADR 0018);
+    An epilogue producer runs post-commit, best-effort, inside the epilogue budget;
     firing only on the transition keeps it from nagging every turn.
     """
     current = (epilogue.annotations.get("stage") or [None])[0]
@@ -500,7 +500,7 @@ async def booking_nudge(epilogue: Epilogue) -> list[BaseEvent]:
 app.set_epilogue(annotations_card, booking_nudge, classify_inline=True)
 
 
-# --- Console tools: the concierge's own tools on the console's Tools page (ADR 0169) ------------
+# --- Console tools: the concierge's own tools on the console's Tools page ------------
 
 # `update_plan` reads its plan off the run's deps; a console call gets a fresh scratchpad.
 _DECLARATIONS = {

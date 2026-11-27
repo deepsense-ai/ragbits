@@ -44,7 +44,7 @@ from rb2.web import WebChannel
 
 
 async def _under_capability(catalog, user_context, render):
-    """The old ``(catalog, user_context)`` edge shape on top of ADR 0038: resolve the turn's
+    """The old ``(catalog, user_context)`` edge shape: resolve the turn's
     connections, install them as the turn's capability set the way the runtime does, and render
     them with the adapter package's catalog-free ``build_tools()``."""
     resolved = await resolve_connected_tools(catalog, user_context)
@@ -178,13 +178,13 @@ async def test_oauth_state_consumed_exactly_once(db_conn, conn_user):
         state, scope_key=conn_user, connection_id="google-calendar", return_to="http://localhost:5173/"
     )
     # The state row carries the minting caller's tenant: the callback route has no principal, and
-    # the grant it writes has to name its scope (#282).
+    # the grant it writes has to name its scope.
     assert await store.consume_oauth_state(state) == PendingAuthorization(
         scope_key=conn_user,
         connection_id="google-calendar",
         tenant_id="acme",
         return_to="http://localhost:5173/",
-        # The authorization generation it was minted at, which its callback is fenced on (ADR 0202).
+        # The authorization generation it was minted at, which its callback is fenced on.
         connection_ids=("google-calendar",),
         epochs={"google-calendar": 0},
     )
@@ -602,7 +602,7 @@ async def test_fake_resolver_full_roundtrip_through_store(db_conn, conn_user):
 def _with_identity(extensions: dict) -> dict:
     """Add the auth extension to a pinned extension set.
 
-    Identity is contributed by an extension now (ADR 0039), so an app built with an explicit
+    Identity is contributed by an extension now, so an app built with an explicit
     ``extensions=`` set — as these tests do, to pin one connection catalog — has no way to
     recognize a caller unless one is installed. Without it every route below would 401 on the
     embed bearer token the fixture mints, which is correct behaviour and not what is under test.
@@ -878,7 +878,7 @@ def test_authorize_callback_grants_and_lists_connected(conn_client, db_conn, con
     assert grant.credential_data["access_token"] == "granted-access-token"
     assert grant.credential_data["refresh_token"] == "granted-refresh-token"
     # The callback route has no principal: the tenant reached the grant across the single-use state
-    # row, so the write named its scope and a tenant erase can find the row (#282).
+    # row, so the write named its scope and a tenant erase can find the row.
     with db_conn.read() as view:
         assert view.get(GRANTS, (scope_key, "google-calendar"))["tenant_id"] == conn_user
 
@@ -1986,7 +1986,7 @@ async def test_connection_credential_refreshes_an_expired_grant(db_conn, conn_us
 
 async def test_a_mid_turn_refresh_records_the_turns_tenant_on_the_grant(db_conn, conn_user, google_creds, monkeypatch):
     """The turn path writes grants too, and it is the only write path with no principal behind it —
-    the tenant comes off ``UserContext`` instead (#282). Seeded here through a tenant-less store, so
+    the tenant comes off ``UserContext`` instead. Seeded here through a tenant-less store, so
     what is pinned is also the repair: a row predating the field acquires its tenant on the next
     write from a caller that knows one, which is what keeps a tenant erase able to reach it."""
     scope_key = _scope_of(conn_user)
@@ -2381,7 +2381,7 @@ async def test_the_guard_preserves_what_the_sdks_infer_schemas_from(db_conn, con
     # core's. Sever the link and both edges fall back to the wrapper's own `(*args, **kwargs)`.
     assert inspect.signature(spec.handler) == inspect.signature(raw)
     # Unwrapped all the way down, because `bind` stacks two wrappers now: the credential screen
-    # (ADR 0057) inside the guard. What matters is that the chain stays unbroken to the original
+    # inside the guard. What matters is that the chain stays unbroken to the original
     # method — a single severed `__wrapped__` anywhere in it costs both edges their schema.
     # Compared through `__func__`: `raw` is bound to a different instance than the spec's handler
     # is, so neither `is` nor `==` holds on the bound methods themselves.
@@ -2569,7 +2569,7 @@ def launcher_application_identity(application_launcher):
     return application_launcher
 
 
-# --- a revocation overtakes a consent in flight (ADR 0202) -----------------------------------------
+# --- a revocation overtakes a consent in flight -----------------------------------------
 
 
 def test_a_consent_begun_before_a_disconnect_is_not_kept_after_it(conn_client, conn_user, db_conn):

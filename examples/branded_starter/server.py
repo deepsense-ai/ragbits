@@ -40,7 +40,7 @@ app.configure(rb2.load_extensions(extensions))
 # embedded widget on another origin.
 app.mount_static("/brand", HERE / "brand")
 
-# Acme's look, written here rather than installed: a theme extension (ADR 0272). The palettes name
+# Acme's look, written here rather than installed: a theme extension. The palettes name
 # roles, not CSS; ragbits renders them as the chat's stylesheet and as the admin console's tokens, and
 # every role left out keeps the `ragbits` look's value.
 app.add_theme(

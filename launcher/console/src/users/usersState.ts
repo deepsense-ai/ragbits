@@ -3,11 +3,11 @@
  * quietly wrong (validation, the create body, the arithmetic the UI warns about) are testable
  * without a DOM or a server.
  *
- * The shapes mirror the launcher's own account API (`/api/users`, ADR 0067). One rule drives the
+ * The shapes mirror the launcher's own account API (`/api/users`). One rule drives the
  * create body: one form writes a person's console account and their project access under one
  * address. The project half is relayed verbatim to the project's `POST /api/auth/admin/users`,
- * where ADR 0048's pending grant is claimed at the person's first verified sign-in, and the Access
- * list shows both as one row (ADR 0222).
+ * where the pending grant is claimed at the person's first verified sign-in, and the Access
+ * list shows both as one row.
  */
 import { EMAIL_PATTERN } from '../access/accessState'
 import {
@@ -28,14 +28,14 @@ export interface ConsoleAccount {
     subject: string
     display_name: string
     role: ConsoleRole
-    /** Who decided the role (ADR 0222). Absent means nobody has yet. */
+    /** Who decided the role. Absent means nobody has yet. */
     role_source?: 'operator' | 'application' | 'migrated' | null
     /** Per-person exceptions on top of the role — see `../permissions`. */
     overrides?: Override[]
     /** Whether a password credential exists — sent beside the account by `list_admins`, so the
      *  listing never implies a password sign-in an account does not have. */
     has_password?: boolean
-    /** The redirect providers that have linked to this account so far (retired record 0069; current contract: ADR 0233). Informational:
+    /** The redirect providers that have linked to this account so far. Informational:
      *  any provider that verifies the address can sign this account in, listed or not. */
     identities?: string[]
     disabled: boolean
@@ -57,8 +57,8 @@ export interface SignInProvider {
     configured: boolean
     /** Which field is missing, when it is not configured. */
     missing: string | null
-    /** `developer` for the developer sign-in (ADR 0167), which opens the launcher's own page
-     *  rather than redirecting to an issuer. `github` (ADR 0276) redirects as an issuer does. */
+    /** `developer` for the developer sign-in, which opens the launcher's own page
+     *  rather than redirecting to an issuer. `github` redirects as an issuer does. */
     kind?: 'oidc' | 'developer' | 'github'
 }
 
@@ -126,7 +126,7 @@ export { allows } from '../permissions'
  * `password` — it serves the local credentials provider, so the console writes a **complete
  * account**: address, secret and roles, usable the moment it returns.
  * `redirect` — it signs people in through an issuer only, so the console writes a **pending grant**
- * claimed at that person's first verified sign-in (ADR 0048).
+ * claimed at that person's first verified sign-in.
  * `none` — it serves no sign-in at all; there is nothing to write and nothing that would ever claim
  * a grant.
  */
@@ -140,7 +140,7 @@ export const PASSWORD_PROVIDER = 'password'
  *
  * A project that serves *both* takes the password shape: it gives the person something they can use
  * today, and — because the login is their email address — a later verified sign-in through the
- * issuer resolves to that same account rather than a second one (retired record 0069; current contract: ADR 0233). Preferring the grant
+ * issuer resolves to that same account rather than a second one. Preferring the grant
  * there would hand them an invitation they cannot act on until SSO is set up for them.
  */
 export function grantShape(providers: string[] | undefined): GrantShape {
@@ -169,7 +169,7 @@ export interface NewUserDraft {
     displayName: string
     role: ConsoleRole
     /** The console password. Optional: an account with none signs in through any configured
-     *  provider that verifies its address (retired record 0069; current contract: ADR 0233). */
+     *  provider that verifies its address. */
     password: string
     mustChangePassword: boolean
     /** The marker: whether this person also works inside the project. Off, and the account is for
@@ -210,7 +210,7 @@ export function validateNewUser(draft: NewUserDraft): UserDraftErrors {
     else if (/\s/.test(subject)) errors.subject = 'A subject cannot contain spaces.'
     else if (subject === 'local-admin') errors.subject = 'That name is the loopback bootstrap principal.'
     // A password is optional: an account with none signs in through any configured provider that
-    // verifies its address (retired record 0069; current contract: ADR 0233). A typed one must meet the launcher's floor.
+    // verifies its address. A typed one must meet the launcher's floor.
     if (draft.password && draft.password.length < MIN_PASSWORD_LENGTH)
         errors.password = `At least ${MIN_PASSWORD_LENGTH} characters.`
     // A project's local account signs in with an email *address* and the project enforces that
@@ -231,7 +231,7 @@ export function validateNewUser(draft: NewUserDraft): UserDraftErrors {
 }
 
 /** The project this draft would provision into — ticked, and only while the marker is on. The
- *  launcher's JSON keeps a project-keyed list (ADR 0240), so this is a list of at most one. */
+ *  launcher's JSON keeps a project-keyed list, so this is a list of at most one. */
 export function tickedProjects(draft: NewUserDraft): [string, GrantDraft][] {
     if (!draft.intoProjects) return []
     return Object.entries(draft.grants).filter(([, grant]) => grant.enabled)
@@ -251,10 +251,10 @@ export const shapeOf = (draft: NewUserDraft, project: string): GrantShape =>
  *   the create returns, with `must_change_password` so the person replaces the operator's opening
  *   value at that project's first sign-in.
  * - a **redirect** project gets `email` and `name` under the chosen provider: a pending row claimed
- *   at first verified sign-in (ADR 0048).
+ *   at first verified sign-in.
  *
  * The address is the same either way, which is what makes them one person: a later verified sign-in
- * through any issuer resolves to the account the password created (retired record 0069; current contract: ADR 0233).
+ * through any issuer resolves to the account the password created.
  */
 export function createUserBody(draft: NewUserDraft): Record<string, unknown> {
     const subject = draft.subject.trim().toLowerCase()

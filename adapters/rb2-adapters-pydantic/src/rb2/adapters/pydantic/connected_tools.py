@@ -1,17 +1,17 @@
 """Render a turn's capability tools as a Pydantic AI toolset — the SDK edge.
 
 Which tools the turn has at all, their names and handlers, is the capability set core resolved
-(``rb2.current_capabilities()``, ADR 0038) and shared with the OpenAI, Claude and ragbits
+(``rb2.current_capabilities()``) and shared with the OpenAI, Claude and ragbits
 adapters. This edge only does the one Pydantic-AI-specific step: render each ``ToolSpec`` as a
 ``Tool`` on a ``FunctionToolset``. It renders the spec as core described it — ``spec.name``,
 ``spec.description`` and ``spec.parameters`` as the JSON schema — and infers nothing from the
-handler (ADR 0243). A ``ToolDeclaration``'s bound handler validates its own arguments; a schema
+handler. A ``ToolDeclaration``'s bound handler validates its own arguments; a schema
 Pydantic AI re-inferred from it would be a second derivation of the same contract.
 
 Two shapes read the same renderer: :func:`build_tools` for an agent function that passes
 ``toolsets=`` per run, and :class:`RagbitsTools` for an ``Agent`` built once with
 ``capabilities=[RagbitsTools()]``. The turn's context blocks are spliced in by hand with
-:func:`build_context`, or by ``RagbitsTools(context=True)`` (ADR 0282).
+:func:`build_context`, or by ``RagbitsTools(context=True)``.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def render_tool(spec: ToolSpec) -> Tool[Any]:
 
     async def call(ctx: RunContext[Any], **arguments: Any) -> Any:
         # The SDK knows which call this is; code the tool runs (a sub-agent naming the call that
-        # delegated to it, ADR 0244) can read it as `rb2.current_tool_call_id()`.
+        # delegated to it) can read it as `rb2.current_tool_call_id()`.
         with tool_call_scope(ctx.tool_call_id):
             return await handler(**arguments)
 
@@ -113,7 +113,7 @@ class RagbitsTools(AbstractCapability[AgentDepsT]):
     on one run, not both — the two would offer the same names twice.
 
     ``context=True`` also hands the model the turn's context blocks, so the agent function does not
-    splice :func:`build_context` in itself (ADR 0282): ``system`` blocks join the agent's
+    splice :func:`build_context` in itself: ``system`` blocks join the agent's
     instructions, and ``turn`` blocks ride ahead of the user's message in the run's first model
     request — which is how that message is then kept in the conversation's history. Off by
     default; with it on, do not also splice :func:`build_context`, or the model reads every block

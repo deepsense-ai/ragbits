@@ -1,4 +1,4 @@
-"""The conversation lease: the instance's side of ADR 0027's write-ownership rule.
+"""The conversation lease: the instance's side of the write-ownership rule.
 
 Exactly one instance may append to a conversation. The aggregate holds, per conversation,
 ``owner_instance``, ``lease_generation``, ``lease_until`` and ``last_replicated_seq``, and refuses
@@ -21,9 +21,9 @@ contested and given back:
   locally, so the drain keeps its row and retries; once the owner's TTL lapses the next acquire is
   the takeover and the turn ships under the new generation. The wait is bounded by
   :data:`CONTEST_GIVE_UP_S`: an owner that keeps renewing is a live concurrent writer, the case
-  ADR 0027 resolves by fencing, so after that the turn ships under the generation this instance
+  resolved by fencing, so after that the turn ships under the generation this instance
   last held (the pre-lease generation if it never held one), the aggregate answers ``stale_lease``,
-  and the drain drops and logs it — the discarded append 0032 names as the honest price.
+  and the drain drops and logs it — the discarded append that is the honest price.
 - **A planned shutdown releases every lease it holds** once the shutdown drain has run — the
   previous owner "has finished replicating" — so the instance that inherits the conversation
   need not wait out the TTL. A crash holds nothing back: the TTL expires by itself.
@@ -44,13 +44,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The generation an envelope carries before any lease exists for its conversation (ADR 0032).
+#: The generation an envelope carries before any lease exists for its conversation.
 PRE_LEASE_GENERATION = 0
 #: How long one grant lasts unless renewed — the launcher's default, asked for explicitly so both
-#: sides agree; long enough that a drain under ADR 0030's 60 s retry ceiling keeps it.
+#: sides agree; long enough that a drain under the 60 s retry ceiling keeps it.
 DEFAULT_LEASE_TTL_S = 120
 #: How long the drain waits on a lease another instance keeps renewing before it ships the turn
-#: anyway and lets the aggregate fence it (ADR 0027). A dead owner's lease lapses long before
+#: anyway and lets the aggregate fence it. A dead owner's lease lapses long before
 #: this; only a live concurrent writer reaches it.
 CONTEST_GIVE_UP_S = 300.0
 
@@ -78,7 +78,7 @@ class Contest:
 
 class NoLeases:
     """The seam's null object: no aggregate lease is ever taken, every envelope is pre-lease
-    (a backfill's shape, ADR 0032). What a drain uses without a lease keeper."""
+    (a backfill's shape). What a drain uses without a lease keeper."""
 
     async def generation_for(self, tenant: str, conversation_id: str | None) -> int | None:
         return PRE_LEASE_GENERATION
@@ -104,7 +104,7 @@ class ConversationLeases:
         """The generation to stamp on an envelope of this conversation, acquiring or renewing the
         lease as needed. ``None`` means another instance holds it and the turn must wait (the
         drain keeps the row). A conversation-less envelope has no lease and gets the pre-lease
-        generation — the aggregate skips the check for it (ADR 0032)."""
+        generation — the aggregate skips the check for it."""
         if conversation_id is None:
             return PRE_LEASE_GENERATION
         key = (tenant, conversation_id)

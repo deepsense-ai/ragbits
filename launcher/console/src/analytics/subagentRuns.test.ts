@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { nativePanels, nativeTables, type FactsPayload } from './nativeSource'
 
-/** The per-run sub-agent table (ADR 0251) as the native source serves it. */
+/** The per-run sub-agent table as the native source serves it. */
 const run = {
     tenant_id: 't', conversation_id: 'c', turn_index: 0, agent: 'orchestrator', run_id: 'r1',
     subagent: 'Researcher', depth: 0, outcome: 'failed', failed: 1, cancelled: 0, duration_ms: 25,

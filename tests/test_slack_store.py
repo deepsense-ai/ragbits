@@ -1,6 +1,6 @@
 """The Slack channel's storage: a thread is one conversation (idempotently), the retry guard is
 first-come, the erase hooks reach a thread through its index, and a thread row names its tenant
-where the replication envelope can see it (ADR 0033)."""
+where the replication envelope can see it."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ async def test_a_thread_row_names_its_tenant_on_the_envelope_and_in_the_value(tm
     """The key is Slack's, not tenant-led, so the aggregate must find the tenant in the value and the
     outbox envelope must carry the scope the writer named (``tests/test_extension_write_scope.py``)."""
     db = Database.open(tmp_path / "slack-scope.redb")
-    # The channel has no entry point (ADR 0168), so its schema is applied the way a server that added
+    # The channel has no entry point, so its schema is applied the way a server that added
     # it applies it: named, beside core's.
     apply_schemas(db, {**installed_schemas({}), EXTENSION_ID: SCHEMA})
     install(db)

@@ -1,4 +1,4 @@
-"""The console's sub-agent routes (ADR 0244): every registered sub-agent listed, and run by an operator.
+"""The console's sub-agent routes: every registered sub-agent listed, and run by an operator.
 
 A run happens outside a conversation: its events are captured and answered, not streamed. Each
 sub-agent here runs on a scripted driver, so nothing but the routes themselves is under test.

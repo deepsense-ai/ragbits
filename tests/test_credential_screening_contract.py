@@ -1,4 +1,4 @@
-"""The contract #234 actually asked for, tested clause by clause (ADR 0057).
+"""The contract #234 actually asked for, tested clause by clause.
 
 `test_secret_redaction.py` tests the units — this file tests the *task*. Every section below is one
 of the issue's scope items, and each test is written from the requirement rather than from the
@@ -107,7 +107,7 @@ def test_only_a_tool_this_framework_binds_is_screened():
 
     The event log still redacts it, so the stored copy is clean. This asserts the gap rather than
     hiding it, because the test above is named for `cat .env` and would otherwise read as covering
-    a case it does not. Recorded in ADR 0057's consequences and in `concepts/where-next.md`.
+    a case it does not.
     """
     unbound = ShellTools("cred").cat  # what an SDK-native tool amounts to: never through `bind`
     assert asyncio.run(unbound(path=".env")) == DOT_ENV
@@ -316,11 +316,11 @@ def test_the_credential_floor_holds_wherever_a_credential_appears(sample):
     ],
 )
 def test_pii_is_deliberately_not_detected(pii):
-    """Not an oversight — a recorded decision (ADR 0057), so changing it should break a test.
+    """Not an oversight — a recorded decision, so changing it should break a test.
 
     A screen that is on by default lives or dies on its false-positive rate, and an agent whose job
     is to read a contacts list must not find holes in its own tool results. PII is a named deferred
-    stretch in `where-next.md`.
+    stretch.
     """
     assert redact_value(pii) == (pii, [])
 
@@ -387,7 +387,7 @@ def test_no_adapter_package_carries_its_own_screening_logic():
 
 
 def test_the_detector_is_reachable_without_any_sdk_installed():
-    """Core is the framework-free layer (ADR 0037); a detector that dragged in a dependency would
+    """Core is the framework-free layer; a detector that dragged in a dependency would
     put the screen behind an optional install."""
     module = importlib.import_module("rb2.core.redaction")
     imported = {
@@ -407,7 +407,7 @@ def test_the_detector_is_reachable_without_any_sdk_installed():
 
 
 def test_redaction_leaves_every_field_the_fold_reads_untouched(tenant, db_conn):
-    """The browser is a pure fold of the event log (ADR 0003). Redaction changes content; if it
+    """The browser is a pure fold of the event log. Redaction changes content; if it
     changed structure, replay would break for every conversation that ever held a secret."""
     event = {
         "type": "TOOL_CALL_RESULT",

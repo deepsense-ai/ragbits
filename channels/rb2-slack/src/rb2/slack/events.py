@@ -292,7 +292,7 @@ class MessagesTabOpened:
 @dataclass(frozen=True)
 class HomeTabOpened:
     """A person opened the app's Home tab (``app_home_opened``, ``tab="home"``): where the channel
-    publishes what it can do for them (``home.py``, ADR 0213)."""
+    publishes what it can do for them (``home.py``)."""
 
     team_id: str
     user: SlackUser

@@ -49,7 +49,7 @@ class InvalidConversationTitle(ValueError):
 
 
 def _hold_read_only(row: dict, read_only_sdks: frozenset[str]) -> None:
-    """Report a conversation pinned to a reserved sdk as ``read``, whoever holds it (ADR 0185): the
+    """Report a conversation pinned to a reserved sdk as ``read``, whoever holds it: the
     runtime refuses every turn there, so ``write`` would offer a composer the server refuses. Applied
     after the extension hooks, so it holds for every row they add and whichever of them is switched off."""
     if row.get("sdk") in read_only_sdks and row.get("permission") == Permission.WRITE.value:
@@ -73,7 +73,7 @@ async def list_conversations(
             "sdk": r["sdk"],
             "channel": r.get("channel"),
             "status": r["status"],
-            # The conversation this one was started from (ADR 0261), or None. It may name a
+            # The conversation this one was started from, or None. It may name a
             # conversation erased since, or one the listing does not carry: a client lists such a
             # row top-level.
             "parent_conversation_id": r.get("parent_conversation_id"),
@@ -134,8 +134,8 @@ async def read_conversation_usage(
     db: Database, principal: Principal, conversation_id: str, *, access: AccessPolicy
 ) -> dict | None:
     """Every billed model call of one conversation, grouped by turn; ``None`` unless ``principal``
-    owns it — what a conversation cost is its owner's, not part of what a share hands over
-    (ADR 0216). A legacy compaction row (no ``purpose``, ``agent_id == "compaction"``) reports
+    owns it — what a conversation cost is its owner's, not part of what a share hands over.
+    A legacy compaction row (no ``purpose``, ``agent_id == "compaction"``) reports
     ``purpose: "compaction"``."""
     readable = await _readable(db, principal, conversation_id, access=access)
     if readable is None or not readable[1]:
@@ -269,7 +269,7 @@ _CORE_FINDER = "@core/children"
 
 
 def _dependent_finders(extensions: Mapping[str, Extension]) -> dict[str, DependentsFinder]:
-    # A conversation's children are offered like any extension's derived conversations (ADR 0261),
+    # A conversation's children are offered like any extension's derived conversations,
     # first, so a child an extension also names keeps core's kind.
     finders: dict[str, DependentsFinder] = {_CORE_FINDER: child_conversations}
     finders.update({ext.id: ext.dependents for ext in extensions.values() if ext.dependents is not None})

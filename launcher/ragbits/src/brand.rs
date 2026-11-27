@@ -23,12 +23,12 @@ pub const ENV_AGENT_UDS: &str = "AGUI_UDS";
 /// set it. What authorizes a launcher call is [`ENV_LAUNCHER_PUBLIC_KEY`].
 pub const ENV_LAUNCHER: &str = "RAGBITS_LAUNCHER";
 /// A built chat UI handed to the agent server. The server never reads it by itself: the agent's
-/// main file passes it to `WebChannel.set_frontend` (ADR 0168) — the scaffolded `server.py` does —
+/// main file passes it to `WebChannel.set_frontend` — the scaffolded `server.py` does —
 /// so the launcher's chat links answer with a UI, not a 404.
 pub const ENV_FRONTEND_DIST: &str = "RAGBITS_FRONTEND_DIST";
 /// Where this launcher's console is, as a browser reaches it. An agent with no channel shows it on
-/// its welcome screen; the widget's *Admin console* entry (`/api/config.ui.console_url`, ADR 0142)
-/// links to [`CONSOLE_PATH`] relative to the app by default (`RagbitsApp.set_console_url`, ADR 0196)
+/// its welcome screen; the widget's *Admin console* entry (`/api/config.ui.console_url`)
+/// links to [`CONSOLE_PATH`] relative to the app by default (`RagbitsApp.set_console_url`)
 /// and needs it only when an application passes it on. Set before the project's env file merges.
 pub const ENV_CONSOLE_URL: &str = "RAGBITS_CONSOLE_URL";
 /// The console's mount, one segment the launcher owns; the trailing slash is the SPA's root.

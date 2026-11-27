@@ -1,4 +1,4 @@
-"""Other listeners on the same Slack app: an application's own bots beside the assistant (ADR 0178).
+"""Other listeners on the same Slack app: an application's own bots beside the assistant.
 
 One Slack app has one Events API URL and one Interactivity URL, so a deployment that wants more than
 the assistant from its Slack app — a bot that watches a channel, reacts to an emoji, posts a

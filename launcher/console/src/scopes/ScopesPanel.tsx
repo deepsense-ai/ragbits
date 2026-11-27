@@ -1,6 +1,6 @@
 /**
  * One project's scopes and permissions: what each project role confers, on Roles & permissions, and
- * one account's direct grants and denies, on its row under Users (ADR 0107, ADR 0222).
+ * one account's direct grants and denies, on its row under Users.
  *
  * Moved here from the chat widget's header (the `permissions` plugin's panel). The page owns
  * wiring and state only. What a scope *means* is the application's; what the rule is (roles ∪
@@ -194,7 +194,7 @@ function RoleMappings({ project, tenant, catalog, mayEdit }: {
 
 /** Every direct assignment, and the form that replaces one. */
 /**
- * One account's direct grants and denies, on its row in the Access list (ADR 0222). Keyed by the id
+ * One account's direct grants and denies, on its row in the Access list. Keyed by the id
  * the account's principals carry, so what is edited here is what the evaluator reads.
  */
 export function AccountScopes({ project, tenant, userId, mayEdit, onSaved }: {

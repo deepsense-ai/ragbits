@@ -7,24 +7,24 @@ Six moments, each doing the least it can while holding the least it can:
   has user text it also starts extraction as a task: the extractor needs only that text and the
   corpus just read, so its model call overlaps the agent's reply instead of following it. A group
   turn — on a channel the policy shares, or by a guest in someone else's conversation — renders
-  only the user's shareable entries and starts no extraction (ADR 0193).
+  only the user's shareable entries and starts no extraction.
 - the capability's ``for_turn`` hands the model what ``before_turn`` rendered — no second read.
 - ``in_commit`` bumps injection telemetry for the rendered entries inside the turn transaction:
   cheap, own namespace, and atomic with the turn.
 - ``after_commit`` takes that extraction, which read the user's text as written. The policy's
-  screen then judges every candidate's own text before it is offered or written (ADR 0192), so
+  screen then judges every candidate's own text before it is offered or written, so
   memory keeps nothing the application's redaction finds, whatever its persistence policy did to
-  the record (ADR 0083). It settles the candidates by the user's consent mode — after checking
+  the record. It settles the candidates by the user's consent mode — after checking
   again that memory applies, since the user may have switched it off mid-turn. In
   ``auto`` it validates, deduplicates and stores them and emits one ``memory.saved`` event per
   stored entry, so the user sees what landed and can undo it; in ``ask`` it stores them as
-  proposals and emits one ``memory.proposed`` event each, so the user can save or dismiss them
-  (ADR 0191). Whatever either screen kept nowhere is announced too, one ``memory.withheld`` event
+  proposals and emits one ``memory.proposed`` event each, so the user can save or dismiss them.
+  Whatever either screen kept nowhere is announced too, one ``memory.withheld`` event
   per reason, so the person learns the memory was not saved. A channel the policy names as proposing
   skips the consent mode: what the turn
-  would remember goes out as one ``memory.proposed`` event for the channel to ask about (ADR 0179).
+  would remember goes out as one ``memory.proposed`` event for the channel to ask about.
   All of it runs under the epilogue budget, and the extraction's model calls are billed however it
-  ends (ADR 0163).
+  ends.
 - ``on_turn_abandoned`` — a turn that will not reach ``after_commit`` — cancels the extraction
   and bills what it already spent. Extraction writes nothing, so such a turn stores nothing.
 
@@ -57,11 +57,11 @@ if TYPE_CHECKING:
 MEMORY_SAVED_EVENT = "memory.saved"
 #: The CUSTOM event for what waits on the person's answer. In ``ask`` mode a turn emits one per
 #: stored proposal, ``{"proposal_id", "summary", "action", "type", "expires_at", "previous"}``, where
-#: ``previous`` is the text an ``update`` would replace (ADR 0191). A turn on a proposing channel
-#: emits one in all, ``{"candidates": [MemoryCandidate.to_payload(), ...]}`` (ADR 0179). Live only,
+#: ``previous`` is the text an ``update`` would replace. A turn on a proposing channel
+#: emits one in all, ``{"candidates": [MemoryCandidate.to_payload(), ...]}``. Live only,
 #: like every after-commit event.
 MEMORY_PROPOSED_EVENT = "memory.proposed"
-#: The CUSTOM event for what a turn kept nowhere because a screen refused it (ADR 0192):
+#: The CUSTOM event for what a turn kept nowhere because a screen refused it:
 #: ``{"reason"}``, one per reason, written for the person. It names no text, since a widget that
 #: keeps its own transcripts stores it. Live only, like every after-commit event.
 MEMORY_WITHHELD_EVENT = "memory.withheld"
@@ -170,7 +170,7 @@ class MemoryHooks(TurnHooks):
             finally:
                 record_llm_calls(extraction.calls)
         if self.extension.policy.proposes_on(ctx.channel_id):
-            # A channel with no panel to undo a write asks first (ADR 0179): the channel turns the
+            # A channel with no panel to undo a write asks first: the channel turns the
             # proposal into a question and accepts it through `MemoryService.accept`.
             proposals = await service.propose(turn, prepared.entries, candidates)
             if proposals:
@@ -199,9 +199,9 @@ class MemoryHooks(TurnHooks):
 
     def _group_turn(self, ctx: Any, scope: tuple[str, str]) -> bool:
         """Whether people besides the user see this turn: a channel the policy shares, or a guest
-        writing in a conversation someone else owns (ADR 0017).
+        writing in a conversation someone else owns.
 
-        A shared location's own turn is neither (ADR 0197): the corpus is the location's — every entry in
+        A shared location's own turn is neither: the corpus is the location's — every entry in
         it was accepted into the location, by someone in it — and everyone who reads the turn is the
         location. No person's memory is in that corpus to withhold, so the policy's shared channels do
         not narrow it; a guest writing in another account's conversation still does."""

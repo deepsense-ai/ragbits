@@ -1,11 +1,11 @@
 /**
  * One project's annotation dimensions: the closed label sets an LLM picks from as each turn
- * persists (ADR 0010, ADR 0078).
+ * persists.
  *
  * Two lists, and the difference between them is the whole shape of the page. Dimensions **declared**
  * in the agent's code are read-only here — the agent function may read their labels, so the console
  * must not be able to redefine them — and are listed first, greyed, from the project's live feature
- * config (ADR 0173). Dimensions **configured** here are the launcher's record, and every instance of the
+ * config. Dimensions **configured** here are the launcher's record, and every instance of the
  * project picks a change up within half a minute.
  *
  * The document saves whole: leaving a dimension out is how one is deleted, and merging two

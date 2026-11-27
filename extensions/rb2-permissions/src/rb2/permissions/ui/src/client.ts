@@ -2,7 +2,7 @@ import { createApiTransport, apiErrorDetail } from '@ragbits/agui'
 
 /**
  * The `/api/permissions` client: one method per route, the wire shapes as the server sends them.
- * Identifiers travel in the query string or the body, never a path segment (ADR 0054).
+ * Identifiers travel in the query string or the body, never a path segment.
  */
 
 export interface Scope {

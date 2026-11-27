@@ -1,8 +1,8 @@
 /**
- * The connections plugin's wiring (ADR 0142): a workspace entry — reachable wherever the workspace
+ * The connections plugin's wiring: a workspace entry — reachable wherever the workspace
  * list is — that opens the connections list as a shell panel, instead of a whole panel portalled
  * into a rail that only exists at ≥1024px. It counts what the user could still connect, and its
- * panel opens on `shell.requestOpen('connections.panel')` too (ADR 0176).
+ * panel opens on `shell.requestOpen('connections.panel')` too.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -204,7 +204,7 @@ describe('the connect card', () => {
         expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
     })
 
-    it('offers to continue on the page a same-tab consent returned to (ADR 0225)', async () => {
+    it('offers to continue on the page a same-tab consent returned to', async () => {
         window.sessionStorage.setItem('ragbits.connections.same-tab.google-calendar', '1')
         vi.stubGlobal('fetch', vi.fn(async () => json({ connections: [{ ...STATUS[0], connected: true }] })))
         const { ctx } = context()

@@ -7,7 +7,7 @@ decides *what* an answer is — that is the host module's job, and a route that 
 its own would be a second read model to keep in step.
 
 **Who may call.** Only the launcher, and only with a token minted for this instance and this
-surface (:mod:`rb2.serve.launcher`, ADR 0026). Four scopes rather than one, because the console
+surface (:mod:`rb2.serve.launcher`). Four scopes rather than one, because the console
 tabs behind them are four different operator permissions and a token is a credential for exactly
 one route family:
 
@@ -19,12 +19,12 @@ one route family:
 ``host-reports``
     what users filed and rated.
 ``host-inspect``
-    the operator's history-table browser (inventory §8 open item 2, resolved here as a privileged
-    host inspection route rather than a dropped one). Rows carry content, and it is the one
-    surface that reads a table by name, so it is deliberately not a widening of the other three.
+    the operator's history-table browser (kept as a privileged host inspection route). Rows
+    carry content, and it is the one surface that reads a table by name, so it is deliberately not
+    a widening of the other three.
 
 **End-user identity is ignored on purpose**, exactly as the analytics routes ignore it: these
-reads span every tenant of the project (ADR 0022), and the operator authorization that gates them
+reads span every tenant of the project, and the operator authorization that gates them
 is the launcher's, enforced before it mints a token at all.
 
 **Only under the host authority.** :func:`console_reads_router` is mounted by
@@ -100,7 +100,7 @@ def _database(request: Request) -> Any:
 
 
 async def _name_owners(directory: UserDirectory, rows: list[dict]) -> None:
-    """Put the directory's name and address beside each row's owner id, in place (ADR 0236).
+    """Put the directory's name and address beside each row's owner id, in place.
 
     Asked of the identity contributor's own directory, never of a table read by name: an owner id
     is whatever that contributor issues — rb2-auth's `acct_…`, an application's own key — and
@@ -132,7 +132,7 @@ async def _read(operation: Callable[[], T], *, what: str) -> T:
     CPU-bound decodes over every row the project has, and running one on the event loop would
     stall every other request on this process for its whole duration.
     """
-    # T20: one observation per console read — how long the scan took and how many rows it
+    # One observation per console read — how long the scan took and how many rows it
     # answered with, on the bounded family label the route's own description names. No tenant,
     # project or conversation reaches the series.
     started = time.perf_counter()
@@ -163,7 +163,7 @@ async def _scanned(request: Request, operation: Callable[[Callable[[], bool]], T
     """A read that scans the whole project, cancelled when the caller hangs up.
 
     A console tab the operator navigated away from must not keep a worker thread reading every row
-    in the store to its end (the constitution's deterministic-teardown rule, which is also why the
+    in the store to its end (the deterministic-teardown rule, which is also why the
     scan carries its own deadline).
     """
     cancelled = threading.Event()
@@ -201,7 +201,7 @@ def _window(from_day: str, to_day: str, from_hour: str, to_hour: str, tz_offset_
 def console_reads_router(*, withhold_conversations: bool = False) -> APIRouter:
     """Every host console-read route, each behind the one scope it accepts.
 
-    ``withhold_conversations`` (``RagbitsApp.withhold_conversations()``, ADR 0231) leaves out every
+    ``withhold_conversations`` (``RagbitsApp.withhold_conversations()``) leaves out every
     route that serves content — the conversations family and the table browser — so they 404
     whatever token arrives. Analytics, reports and the capability probe stay."""
     router = APIRouter(prefix=PREFIX)
@@ -305,7 +305,7 @@ def console_reads_router(*, withhold_conversations: bool = False) -> APIRouter:
 
 def _mount_content_reads(router: APIRouter) -> None:
     """The routes that serve conversation content: the operator's table browser and the
-    conversations family. Mounted unless the application withholds conversations (ADR 0231)."""
+    conversations family. Mounted unless the application withholds conversations."""
 
     # --- the operator's table browser -------------------------------------------------------
 
@@ -348,11 +348,11 @@ def _mount_content_reads(router: APIRouter) -> None:
         """The conversation index: filtered over the whole record, then cut to one page.
 
         ``owners=1`` asks for the directory's name beside each owner id. The *launcher* decides
-        whether to ask (ADR 0145): this token proves the call came from it, not which operator is
+        whether to ask: this token proves the call came from it, not which operator is
         behind it, so the question "may this person be told who these people are" is answered where
         that person's permissions are known. Left off, a row carries the id it always carried."""
         db = _database(request)
-        # A contributed directory names owners (ADR 0236); without one the host's own fallback
+        # A contributed directory names owners; without one the host's own fallback
         # reads `auth/users` by name, as before.
         directory = user_directory(request.app) if owners else None
         query = ListQuery(

@@ -1,9 +1,9 @@
 //! The launcher's durable state store: string tables under one transaction model, on either of the
-//! deployment's two engines (ADR 0239).
+//! deployment's two engines.
 //!
 //! Every launcher table — operator accounts, sessions, roles, annotations, report triage, the
 //! scheduler's ownership, the signing seed in `registry/meta` — is a `&str -> &str` map with a
-//! module-prefixed name and JSON values (ADR 0014's conventions). This module is that shape and
+//! module-prefixed name and JSON values. This module is that shape and
 //! nothing more, with the subset of redb's API the launcher uses, so a module's code reads the same
 //! whichever engine holds its rows:
 //!

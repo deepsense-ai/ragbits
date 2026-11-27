@@ -1,7 +1,7 @@
 /**
  * Feature availability, read from `/api/config`'s `features` map.
  *
- * The rule (ADR 0104): a feature is *available* when its extension is enabled on the server —
+ * The rule: a feature is *available* when its extension is enabled on the server —
  * `features[id]` is present — and the payload does not say `enabled: false`. An installed but
  * undeclared extension (one the main file never registered through `use(...)` / `register(...)`)
  * publishes `enabled: false` or an empty payload, and its UI renders nothing. A plugin gates its

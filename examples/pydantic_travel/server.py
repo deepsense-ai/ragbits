@@ -167,10 +167,10 @@ else:
 
 # --- Slack -------------------------------------------------------------------------------------
 #
-# The Slack channel (rb2-slack, docs/how-to/channels/answer_in_slack.md): one Slack app answers for
+# The Slack channel (rb2-slack, website/pages/channel-slack.md): one Slack app answers for
 # this project — a DM to the bot, or an @mention in a channel, is a turn of this agent, and each
 # Slack thread is one conversation, the same one the web UI lists. Like every channel it is off until
-# the main file adds it (ADR 0168), and the library reads none of its settings from the environment:
+# the main file adds it, and the library reads none of its settings from the environment:
 # this file does, and passes them on. Off unless one of the three is set; a partial set fails the
 # boot naming what is missing, rather than serving a webhook that can verify a request and not answer
 # it.
@@ -179,12 +179,12 @@ else:
 # links the person's Slack account, so the channel knows whom a message is from, and stores their
 # Slack user token, which unlocks the read-only `slack__*` tools (search, channel history, threads,
 # message links, people, text files) for this agent on every turn of that person, web or Slack
-# (ADR 0177) — `build_tools()` below renders them with the rest. The Slack app lists the user scopes
-# (docs/how-to/channels/slack-app-manifest.yaml). Restricted by default, so it gates on
-# `connections:slack` (ADR 0143) — which reaches the role builder through `conns.scopes()` below —
+# — `build_tools()` below renders them with the rest. The Slack app lists the user scopes
+# (channels/rb2-slack/slack-app-manifest.yaml). Restricted by default, so it gates on
+# `connections:slack` — which reaches the role builder through `conns.scopes()` below —
 # and the channel holds every message to the same scope: one administrator grant opens all three.
 load_env()
-# The role an enabled Slack channel starts with (ADR 0197): offered in the console and mapped to no
+# The role an enabled Slack channel starts with: offered in the console and mapped to no
 # scope — not even `ui:preview` below — so a channel reaches nothing gated until an operator says so.
 SLACK_SERVICE_ACCOUNT_ROLE = "slack-location"
 SLACK = {
@@ -198,7 +198,7 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
             bot_token=SLACK["SLACK_BOT_TOKEN"] or "",
             team_id=SLACK["SLACK_TEAM_ID"] or "",
             # Channels and group DMs run as their own account once enabled in the console, bound to
-            # this tenant (ADR 0197); unset, only 1:1 DMs are answered.
+            # this tenant; unset, only 1:1 DMs are answered.
             tenant=configured(os.environ.get("SLACK_TENANT")),
             service_account_role=SLACK_SERVICE_ACCOUNT_ROLE,
         )
@@ -211,7 +211,7 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     )
 
 # Sign-in: who the caller is. What they may *reach* is the scope catalog registered below — two
-# questions, two extensions, and this one no longer carries a vocabulary for the other (ADR 0143).
+# questions, two extensions, and this one no longer carries a vocabulary for the other.
 app.configure([auth(sign_in_providers(declared_roles()))])
 
 
@@ -219,7 +219,7 @@ app.configure([auth(sign_in_providers(declared_roles()))])
 # SYSTEM_PROMPT. Shared with the other travel examples the same way the connected tool classes above
 # are: one procedure, one file, read by whichever SDK is serving it. Only the names and descriptions
 # reach the prompt; the model calls `skills__read_skill` for a body on the turns where it decided the
-# procedure applies, so the prompt does not grow by a procedure per skill (ADR 0075). Adding a skill
+# procedure applies, so the prompt does not grow by a procedure per skill. Adding a skill
 # is a new directory and no code.
 procedures = skills(Path(__file__).resolve().parent.parent / "_shared" / "skills")
 app.configure([procedures])
@@ -237,13 +237,13 @@ class Preferences(BaseModel):
 app.configure([rb2.settings.settings(form=Preferences.model_json_schema())])
 
 # What an operator may grant, and therefore what a role can be built out of: every gated connection
-# and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
+# and every restricted procedure, each naming the scope it derives from its own id.
 # Assembled here, from the catalogs that already name them, so adding a gated connection does not
 # also mean typing its name into a second place — and so a role builder cannot offer a tick no gate
 # reads. Composed by the app rather than discovered: an extension reaching into another's catalog
 # would be a dependency the packaging refuses, and two method calls are the smaller thing.
 #
-# What the widget shows only to some people. `ui:preview` gates the prototype controls (ADR 0142):
+# What the widget shows only to some people. `ui:preview` gates the prototype controls:
 # conferred by every declared role by default, and revocable per user from the console's
 # permissions page — a deny there hides them for that person alone.
 app.configure(
@@ -310,8 +310,8 @@ app.add_channel(
     )
     .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
 )
-app.set_uploads(True)  # the composer's Attach — uploads ride the trailing user message (ADR 0011)
-# First-run guidance (ADR 0149): the tour for a newcomer, and *What's new* — the newest note in this
+app.set_uploads(True)  # the composer's Attach — uploads ride the trailing user message
+# First-run guidance: the tour for a newcomer, and *What's new* — the newest note in this
 # directory, one Markdown file per release — for a reader coming back after a release.
 app.configure([rb2.onboarding.onboarding(tour=True, release_notes=Path(__file__).resolve().parent / "release_notes")])
 

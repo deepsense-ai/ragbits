@@ -5,7 +5,7 @@
 //!
 //! - **Guidance**: a managed block in `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex, pi).
 //! - **Skills**: every `ragbits-*` skill in this repository's `skills/`, and nothing else — the same
-//!   set the website shows (ADR 0286). Embedded at build time, so the bundle a binary installs is
+//!   set the website shows. Embedded at build time, so the bundle a binary installs is
 //!   the one it was built with. Claude Code reads `.claude/skills/`, Codex `.agents/skills/`, pi
 //!   `.pi/skills/`.
 //! - **Claude Code's project settings** (`.claude/settings.json`), when the project has none: edits
@@ -233,9 +233,9 @@ mod tests {
 
     #[test]
     fn the_website_shows_exactly_the_skills_the_binary_installs() {
-        // skills.html loads each SKILL.md from the site's /skills/, which is this same folder; a
-        // skill missing from the page is one a user gets and cannot read about (ADR 0286).
-        let page = include_str!("../../../website/skills.html");
+        // The skills page loads each SKILL.md from the site's /skills/, which is this same folder; a
+        // skill missing from the page is one a user gets and cannot read about.
+        let page = include_str!("../../../website/pages/skills.md");
         let mut shown: Vec<&str> = page
             .split("data-skill=\"skills/")
             .skip(1)

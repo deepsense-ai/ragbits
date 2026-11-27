@@ -1,4 +1,4 @@
-"""One compatibility gate over the final input schema, shared by both tool producers (ADR 0242).
+"""One compatibility gate over the final input schema, shared by both tool producers.
 
 The gate reads what ``declare_tool`` (and so ``describe_tools``) emits and accepts what every adapter
 can serve. Its strict-mode rules are anchored here against the OpenAI Agents SDK itself: whatever

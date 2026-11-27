@@ -1,4 +1,4 @@
-"""Analytics counts a declared sub-agent's run as sub-agent activity (ADR 0246, projection per ADR 0251).
+"""Analytics counts a declared sub-agent's run as sub-agent activity.
 
 Two halves: the Python projection (``rb2.db.analytics.calculation_row``) that cuts a
 ``ragbits.subagent`` envelope down to the start it carries before anything crosses into the Rust
@@ -93,7 +93,7 @@ def test_a_start_envelope_is_cut_to_its_run_label_name_and_event_type() -> None:
     ],
 )
 def test_a_runs_end_crosses_as_its_run_and_event_type_alone(inner: dict) -> None:
-    # ADR 0251: the end crosses to time the run and say how it ended — never its result or message.
+    # The end crosses to time the run and say how it ended — never its result or message.
     projected = _projected(envelope("run-1", inner))
 
     assert projected == {"name": "ragbits.subagent", "value": {"runId": "run-1", "event": {"type": inner["type"]}}}

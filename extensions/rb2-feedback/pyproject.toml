@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The conversation-ratings dataset is a provider of rb2-analytics (ADR 0270), loaded only by it.
+# The conversation-ratings dataset is a provider of rb2-analytics, loaded only by it.
 analytics = ["rb2-analytics"]
 
 [project.entry-points."rb2.extensions"]

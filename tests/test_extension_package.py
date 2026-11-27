@@ -1,4 +1,4 @@
-"""A project's extensions package (ADR 0279): one file per configured extension, every file loaded
+"""A project's extensions package: one file per configured extension, every file loaded
 by ``rb2.load_extensions`` into ``app.configure``."""
 
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 A file the agent *produces* for the user — a report it wrote, a spreadsheet it filled — that
 outlives the reply, is downloaded by its owner, previewed page by page in the chat, and revised
-into a new version. Not an artifact: an artifact (ADR 0011) is a blob linked to a transcript and
+into a new version. Not an artifact: an artifact is a blob linked to a transcript and
 reachable by everyone the transcript reaches; a generated file is **owned**, by the person who
 asked for it, and reachable by them alone — the access model the migration record preserves
 (decision 17). The bytes live behind :class:`rb2.core.files.FileStorage`, the framework's
@@ -61,7 +61,7 @@ def files(
     cleanup_interval_hours: float = 6.0,
     conversation_action: bool = True,
 ) -> Extension:
-    """The generated-files extension, configured — what a host hands to ``app.use()`` (ADR 0098).
+    """The generated-files extension, configured — what a host hands to ``app.use()``.
 
     ``storage`` is where the bytes go: any :class:`rb2.core.files.FileStorage`; ``None`` is the
     built-in table on the server's embedded database. ``render_pages`` turns a stored document
@@ -70,7 +70,7 @@ def files(
     on a sweep every ``cleanup_interval_hours`` (``None`` keeps them until their conversation is
     erased); the sweep also frees the bytes of every erased file, so it runs whether or not
     retention is set. ``conversation_action=False`` drops the header's Files action and its panel;
-    the file card in the timeline stays (ADR 0248).
+    the file card in the timeline stays.
     """
     if retention_days is not None and (
         isinstance(retention_days, bool) or not isinstance(retention_days, int) or retention_days < 1
@@ -114,7 +114,7 @@ def files(
 
         task = asyncio.create_task(_loop(), name="generated-files-cleanup")
         try:
-            # The service is the extension's state (ADR 0256): what the routes and `service_of` read.
+            # The service is the extension's state: what the routes and `service_of` read.
             yield service
         finally:
             task.cancel()
@@ -150,8 +150,8 @@ def extension() -> Extension:
 
 def service_of(app: Any) -> FilesService | None:
     """This app's :class:`FilesService`, once its lifespan has run — for an application route or
-    a test that registers a file outside a turn. Read from the app's extension-state registry
-    (ADR 0256); a route reaches it as ``ExtensionState("files")``."""
+    a test that registers a file outside a turn. Read from the app's extension-state registry;
+    a route reaches it as ``ExtensionState("files")``."""
     return (getattr(app.state, "extension_states", None) or {}).get(EXTENSION_ID)
 
 

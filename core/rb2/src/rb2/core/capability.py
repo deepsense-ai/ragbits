@@ -1,4 +1,4 @@
-"""The capability seam: what an extension hands the model for one turn (ADR 0038).
+"""The capability seam: what an extension hands the model for one turn.
 
 An extension that wants the model to *use* it — call its tools, read its facts — declares one
 agent-space part, :attr:`~rb2.core.extension.Extension.capability`, a :class:`CapabilityProvider`
@@ -6,7 +6,7 @@ whose ``for_turn`` answers a :class:`Capability` for the turn in hand: a list of
 :class:`~rb2.core.tools.ToolSpec` (rendered into the SDK's native tool by the adapter package)
 and a list of :class:`ContextBlock` (rendered into prose and spliced into the system prompt or
 ahead of this turn's user message). The runtime resolves every provider once per turn, after
-``before_turn``, in the agent's extension order (ADR 0038), and merges the answers into
+``before_turn``, in the agent's extension order, and merges the answers into
 ``TurnContext.capabilities`` — the one field every adapter reads, never ``ctx.extras``, never a
 catalog argument threaded through the app.
 
@@ -120,7 +120,7 @@ def merge_capabilities(parts: Iterable[tuple[str, Capability]]) -> Capability:
     Tool names are unique across the merged set by construction when every producer qualifies
     its names (:mod:`rb2.core.tools`); a collision that slips through anyway is the later
     extension's tool dropped with an error line, never two tools the model cannot tell apart and
-    never a failed turn — so the agent's roster decides the winner (ADR 0038). Each producer's
+    never a failed turn — so the agent's roster decides the winner. Each producer's
     own boot-time ``validation_errors`` is where a collision is meant to be caught.
     """
     merged = Capability()

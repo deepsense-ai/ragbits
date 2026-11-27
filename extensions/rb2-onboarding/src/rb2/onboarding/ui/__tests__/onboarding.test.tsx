@@ -1,5 +1,5 @@
 /**
- * The onboarding extension's widget (ADR 0149): the tour for a first-time reader, and the release
+ * The onboarding extension's widget: the tour for a first-time reader, and the release
  * notes for a reader coming back after a release — never to a newcomer, never both at once.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'

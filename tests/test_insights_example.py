@@ -1,4 +1,4 @@
-"""The Insights quality workflow end to end (#512), on ``examples/insights_quality``.
+"""The Insights quality workflow end to end, on ``examples/insights_quality``.
 
 One application, every Insights extension configured the way the example ships them, driven only
 through public routes: conversations are classified, scored online and in a queued batch run by a

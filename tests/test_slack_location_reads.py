@@ -1,4 +1,4 @@
-"""[ADR 0209] The console's reads about one Slack location — its conversation index, its memory, and
+"""The console's reads about one Slack location — its conversation index, its memory, and
 forgetting one memory entry — end to end with real rb2-auth, rb2-memory and the Slack store, and
 the launcher-only routes that serve them, each under its own token scope.
 

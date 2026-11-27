@@ -1,4 +1,4 @@
-"""Explicit, inspectable declarations of application-owned tools (ADR 0128, ADR 0169, ADR 0243).
+"""Explicit, inspectable declarations of application-owned tools.
 
 :func:`declare_tool` needs only a function or unbound method. Binding happens after the
 application has resolved dependencies and access. No SDK types or application policy live here.
@@ -32,7 +32,7 @@ class _Unspecified:
 
 
 UNSPECIFIED: Final = _Unspecified()
-"""``declare_tool(..., output_type=UNSPECIFIED)``: the tool declares no output schema (ADR 0243).
+"""``declare_tool(..., output_type=UNSPECIFIED)``: the tool declares no output schema.
 
 For a handler whose return annotation is an SDK envelope (Pydantic AI's bare ``ToolReturn``)
 rather than the value the model sees: the declaration's ``output_schema`` is ``None``, "not
@@ -96,7 +96,7 @@ def declare_tool(
     arguments are rejected because invocation uses a JSON object. An explicit ``output_type``
     describes the model-visible value when the handler returns an SDK-specific result envelope;
     :data:`UNSPECIFIED` declares none, and ``output_schema`` is then ``None``.
-    ``annotations`` (ADR 0241) default to those ``rb2.annotate_tool`` put on ``handler``.
+    ``annotations`` default to those ``rb2.annotate_tool`` put on ``handler``.
     """
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
         raise ValueError(f"Invalid tool name: {name!r}")

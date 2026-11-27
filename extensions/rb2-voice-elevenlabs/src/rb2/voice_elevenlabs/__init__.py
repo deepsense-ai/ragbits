@@ -1,4 +1,4 @@
-"""ElevenLabs as a voice provider for ``rb2-voice`` (ADR 0264): Scribe transcribes, ElevenLabs TTS
+"""ElevenLabs as a voice provider for ``rb2-voice``: Scribe transcribes, ElevenLabs TTS
 speaks.
 
     from rb2.voice import voice

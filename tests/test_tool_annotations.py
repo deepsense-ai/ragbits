@@ -1,4 +1,4 @@
-"""Tool annotations (ADR 0241): claimed once on the tool, carried by every descriptor and spec."""
+"""Tool annotations: claimed once on the tool, carried by every descriptor and spec."""
 
 from __future__ import annotations
 

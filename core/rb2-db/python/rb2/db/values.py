@@ -32,7 +32,7 @@ class ValueCodec(Protocol):
     authenticated ciphertext to that row identity. Every value passes through this seam,
     including schema metadata, extension state, binary blobs and outbox envelopes.
     Keys remain ordered plaintext. No network I/O: called within short transactions.
-    Decode errors propagate; the database never retries as plaintext. See ADR 0082.
+    Decode errors propagate; the database never retries as plaintext.
     """
 
     def encode(self, table: str, key: bytes, value: bytes) -> bytes:

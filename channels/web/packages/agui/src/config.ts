@@ -23,7 +23,7 @@ export interface UiConfig {
     /** Theme switcher cycle order; empty → keep the app's own defaults. */
     themes: string[]
     defaultTheme: string | null
-    /** The theme extensions the server added (`ui.themes.custom`, ADR 0272), by id: a switcher
+    /** The theme extensions the server added (`ui.themes.custom`), by id: a switcher
      *  name whose base is one of these wears that theme's generated stylesheet over its `extends`. */
     customThemes: Record<string, CustomTheme>
     /** Enabled frontend plugins — the ids of the server's installed extensions that ship UI,
@@ -31,11 +31,11 @@ export interface UiConfig {
     plugins: string[]
     /** Whether the composer offers a file picker for uploading artifacts to the agent. */
     supportsUpload: boolean
-    /** The request gate's attachment caps (`ui.upload_limits`, ADR 0102), for the composer to
+    /** The request gate's attachment caps (`ui.upload_limits`), for the composer to
      *  refuse the same files first. `null` when uploads are off or the payload is missing or
      *  malformed — the widget then offers no uploads rather than guessing limits. */
     uploadLimits: UploadLimits | null
-    /** Where the deployment's admin console lives (`ui.console_url`, ADR 0142) — relative to the
+    /** Where the deployment's admin console lives (`ui.console_url`) — relative to the
      *  page (`/admin/`) or absolute. `null` when the application published none; the widget
      *  then offers no console link. */
     consoleUrl: string | null

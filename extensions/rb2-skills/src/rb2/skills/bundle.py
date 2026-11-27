@@ -1,4 +1,4 @@
-"""The skill bundle: the Claude Code ``SKILL.md`` format, parsed but never rewritten (ADR 0118).
+"""The skill bundle: the Claude Code ``SKILL.md`` format, parsed but never rewritten.
 
 A bundle is a directory — one ``SKILL.md`` plus whatever sits beside it (``references/``,
 ``templates/``, ``scripts/``, a stray ``examples.md``) — handed around here as a mapping of
@@ -257,7 +257,7 @@ class SkillManifest:
 
     @property
     def restricted(self) -> bool:
-        """Whether this skill is offered only to a caller holding its scope (ADR 0143).
+        """Whether this skill is offered only to a caller holding its scope.
 
         Spelled ``metadata: {restricted: true}`` rather than as a top-level key: the format's field
         table is closed (:data:`KNOWN_FIELDS`) and belongs to the format's authors, while
@@ -598,7 +598,7 @@ def parse_bundle(name: str, files: Mapping[str, bytes], *, source: str | None = 
             "paths",
             "metadata",
             "background",
-            # Deployment-side, not the format's (ADR 0143) — read here for the reason the rest are:
+            # Deployment-side, not the format's — read here for the reason the rest are:
             # a malformed marker must be refused at boot, and never mid-turn by the gate reading it.
             "restricted",
         ):

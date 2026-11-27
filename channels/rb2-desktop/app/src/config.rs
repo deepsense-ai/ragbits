@@ -3,7 +3,7 @@
 //! (`GET /api/desktop/config`) where it has one. The setup screen writes `config.toml`; a sign-in is
 //! kept apart from it, in `credentials.json` (see `auth`).
 //!
-//! A download from a server's desktop channel (ADR 0275) carries `ragbits-desktop.toml` beside the
+//! A download from a server's desktop channel carries `ragbits-desktop.toml` beside the
 //! binary: until `config.toml` exists, it stands in for it — the setup screen opens on its server,
 //! and saving writes `config.toml` in the config directory as usual.
 
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SERVER: &str = "http://localhost:8000";
 
-/// The settings a server's download puts beside the binary (ADR 0275).
+/// The settings a server's download puts beside the binary.
 pub const DOWNLOAD_FILE: &str = "ragbits-desktop.toml";
 
 /// `config.toml` as written; every key optional.

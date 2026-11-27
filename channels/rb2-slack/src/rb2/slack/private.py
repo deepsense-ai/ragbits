@@ -1,4 +1,4 @@
-"""The asker's own access from a shared thread (ADR 0214, ADR 0227): the asker, and only the asker, has
+"""The asker's own access from a shared thread: the asker, and only the asker, has
 their question answered as *them*, sees the answer alone, and decides whether exactly that is posted.
 
 The offer is made only when the location's turn needed the asker's own access: it emitted
@@ -30,7 +30,7 @@ from .i18n import tr
 #: The asker's offer after a location's answer, and its refusal.
 ASK_PRIVATELY = "ragbits_slack_ask_privately"
 NOT_PRIVATELY = "ragbits_slack_not_privately"
-#: *Always allow with review* on the offer, and *Ask me every time* in the Home tab (ADR 0227).
+#: *Always allow with review* on the offer, and *Ask me every time* in the Home tab.
 ALWAYS_PRIVATELY = "ragbits_slack_always_privately"
 ASK_EVERY_TIME = "ragbits_slack_ask_every_time"
 #: The person's decision about the private answer.
@@ -38,7 +38,7 @@ SHARE_PRIVATE = "ragbits_slack_share_private"
 KEEP_PRIVATE = "ragbits_slack_keep_private"
 
 #: The CUSTOM event a location's turn emits when answering its asker needs their own access — a person's
-#: data, or a tool only a person holds — with ``{"reason": "..."}``: what is needed, for the asker (ADR 0227).
+#: data, or a tool only a person holds — with ``{"reason": "..."}``: what is needed, for the asker.
 PERSONAL_ACCESS_EVENT = "access.personal_required"
 
 #: The ``kind`` of a pending row behind the offer, and behind the share decision.

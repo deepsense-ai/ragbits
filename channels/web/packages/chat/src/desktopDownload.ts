@@ -1,5 +1,5 @@
 /**
- * The desktop app's download (ADR 0275): where the server runs the desktop channel and offers the
+ * The desktop app's download: where the server runs the desktop channel and offers the
  * app for the reader's own platform, the account row opens installation instructions for it — an app with settings
  * that name this server, so the person starts it and signs in.
  *

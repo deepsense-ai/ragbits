@@ -6,15 +6,15 @@ from rb2.ext.record import CONVERSATIONS
 from .model import TERMINAL
 from .selection import readable
 
-#: The extension id — its database module id and the id its state is published under (ADR 0256).
+#: The extension id — its database module id and the id its state is published under.
 EXTENSION_ID = "evaluations"
 MODULE = ModuleHandle(EXTENSION_ID)
 DEFINITIONS = MODULE.table("definitions", key=("id",), replicate=False)
 RUNS = MODULE.table("runs", key=("id",), replicate=False)
 RESULTS = MODULE.table("results", key=("tenant", "conversation_id", "run_id"), replicate=False)
-# Online definitions' latest scores (ADR 0271): `{definition, scores: [{metric_id, metric, value,
+# Online definitions' latest scores: `{definition, scores: [{metric_id, metric, value,
 # passed, error}], scored_at, metric_versions, metric_scales, snapshot_at, definition_revision}` — the
-# last four added by ADR 0287 (rows written before them lack them and read as unknown). Its key
+# last four added later (rows written before them lack them and read as unknown). Its key
 # layout is read by other extensions' analytics (`rb2-experiments`), so it is a contract:
 # (tenant, conversation_id, definition_id).
 ONLINE = MODULE.table("online_scores", key=("tenant", "conversation_id", "definition_id"), replicate=False)

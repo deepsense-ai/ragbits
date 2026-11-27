@@ -1,4 +1,4 @@
-"""Online evaluation: score live conversations after their turns, for Analytics (ADR 0271).
+"""Online evaluation: score live conversations after their turns, for Analytics.
 
 A definition saved with ``online: true`` is applied to production traffic as it happens, not only to
 an operator's queued run. After every committed turn the conversation is *offered* to the scorer —
@@ -14,7 +14,7 @@ apply here; ``sample_percent`` does, so a costly judge can watch a share of traf
 process-local: an offer pending when the process stops is lost, and ``dropped`` counts only this
 process's drops.
 
-**Freshness** (ADR 0287, amending ADR 0271): a stored row names the snapshot it measured —
+**Freshness**: a stored row names the snapshot it measured —
 ``snapshot_at`` (the conversation's ``updated_at`` when read) and ``definition_revision`` (the
 definition's ``updated_at``). The judge runs outside any transaction; the write transaction then
 rereads both and drops the result when the conversation is gone, deleted or replay-removed, when the
@@ -75,7 +75,7 @@ class OnlineScorer:
         self.stopping = False
 
     def coverage(self) -> dict:
-        """This process's delivery counters since it started (process-local, ADR 0271)."""
+        """This process's delivery counters since it started (process-local)."""
         return {
             "pending": len(self.pending),
             "dropped": self.dropped,

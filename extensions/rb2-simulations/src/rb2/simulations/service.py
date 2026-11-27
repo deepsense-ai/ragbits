@@ -1,7 +1,7 @@
 """The simulation service: accepting runs, playing them in the background, and ending them once.
 
 The router is a thin HTTP face over :class:`SimulationService`; an application may also hold the
-service (the extension's state, ADR 0256) and call :meth:`SimulationService.submit` itself.
+service (the extension's state) and call :meth:`SimulationService.submit` itself.
 
 Execution model:
 
@@ -73,7 +73,7 @@ ERROR_RESTART = "Simulation interrupted by server restart"
 ERROR_RUN_TIMEOUT = "Simulation timed out"
 ERROR_INTERNAL = "Simulation failed unexpectedly"
 
-#: The Insights contract the readiness block reports under (``ragbits.insights.v1``, ADR 0287).
+#: The Insights contract the readiness block reports under (``ragbits.insights.v1``).
 INSIGHTS_CONTRACT = "ragbits.insights.v1"
 #: A store without ``count()`` is asked for at most this many runs to tell readiness how many exist.
 _READINESS_SCAN = 1_000

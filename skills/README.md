@@ -33,10 +33,10 @@ ragbits skills                       # all coding agents; or --tool claude|codex
 That writes each skill folder to `.claude/skills/` (Claude Code), `.agents/skills/` (Codex) and
 `.pi/skills/` (pi), and a managed block into `CLAUDE.md` / `AGENTS.md`. Rerun it to refresh: it
 rewrites its own folders and the fenced block and nothing else. `ragbits init` ends with it, so a new
-project already has them ([ADR 0277](../docs/adr/0277-one-installer-from-the-site-ragbits-init-and-ragbits-skills.md)).
+project already has them.
 
 From an empty directory, one command does all of it and opens Claude Code, which asks what you want
-to build ([ADR 0286](../docs/adr/0286-one-command-from-an-empty-directory-to-a-coding-agent-that-asks-what-to-build.md)):
+to build:
 
 ```sh
 curl -fsSL <website>/init | bash

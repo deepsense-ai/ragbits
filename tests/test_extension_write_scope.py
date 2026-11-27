@@ -1,4 +1,4 @@
-"""Extension writers name the scope of every write (ADR 0033, issue #282).
+"""Extension writers name the scope of every write.
 
 ``HistoryStore`` has always passed ``Context(tenant, conversation)``; the four extensions that own
 replicating tables passed nothing, so the change journal was left to guess. It guesses well for a
@@ -225,7 +225,7 @@ async def test_a_tenant_erase_drops_the_grants_queued_envelope(installed, tenant
 
 
 async def test_a_tenant_less_writer_leaves_the_grant_outside_every_tenant(installed):
-    """The declared exception (#220 C12): a caller with no tenant writes a grant that no tenant
+    """The declared exception: a caller with no tenant writes a grant that no tenant
     erase reaches. It must stay that way, not acquire a guessed tenant. No route reaches this
     today — every one of them has a ``Principal.tenant_key`` — so what is pinned here is the
     store's contract, for a caller that genuinely has none."""

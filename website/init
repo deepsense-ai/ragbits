@@ -6,8 +6,8 @@
 # In order: checks what the session needs (preflight), runs this site's install.sh (the `ragbits`
 # CLI, the chat UI, uv), creates a project with the skills in the current directory, and hands the
 # terminal to an interactive coding-agent session there. Its first question is "What do you want to
-# build?". Everything comes from the site this script was served from, exactly as install.sh does it
-# (ADR 0277, ADR 0286): bin/serve_website.py writes its own origin into this file.
+# build?". Everything comes from the site this script was served from, exactly as install.sh does it:
+# bin/serve_website.py writes its own origin into this file.
 #
 # In a terminal it draws itself: the rabbit from the pets extension, the steps beside it, and a menu
 # for each choice the machine leaves open (which coding agent, which model the app calls). Piped

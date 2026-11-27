@@ -1,4 +1,4 @@
-"""PostgreSQL connection pooling and leased claim sessions (T06 of the storage migration).
+"""PostgreSQL connection pooling and leased claim sessions.
 
 Tests using the ``pooled`` fixture need a disposable PostgreSQL database in
 ``RAGBITS_TEST_POSTGRES_DSN`` and are skipped without one; the budgets are deliberately tiny so

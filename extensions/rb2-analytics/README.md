@@ -7,8 +7,8 @@ dashboard the launcher serves. **Per project** — a scan covers a project's who
 agent it registers included.
 
 The distribution ships one extension, `analytics`. Write-time annotation is a distribution of its
-own, [`rb2-annotations`](../rb2-annotations/README.md)
-([ADR 0260](../../docs/adr/0260-five-integration-kinds.md)). Install it explicitly to enable write-time annotations. The `annotations(...)` factory is
+own, [`rb2-annotations`](../rb2-annotations/README.md).
+Install it explicitly to enable write-time annotations. The `annotations(...)` factory is
 `rb2.annotations.serve.annotations`, and nothing here exports it.
 
 ```bash
@@ -73,19 +73,16 @@ repeated per row: filter and group by them, never sum them.
 
 Both readers use `ragbits-analytics-core`, shipped through the existing `rb2-db` wheel
 (`rb2.db.analytics`): this extension's scan in the project's own process, and the project host's
-console reads (`rb2.host.console_reads`), which is what the console is answered from
-(ADR 0127).
+console reads (`rb2.host.console_reads`), which is what the console is answered from.
 The launcher keeps no aggregate copy of its own any more; it takes only the shared row limits from
 the crate. Neither reader prices a call: spend is the `cost_usd` the store
 stamped on each `llm_calls` row when it was written, from the registry (seed plus the application's
 `register_pricing`) in force at that instant, so the two readers sum the same figure by construction.
-See ADR 0077 and
-ADR 0124.
 
 ## Cost and bounds
 
 Every request is a **full project scan** across all tenants — four scans with a msgpack decode per row, and no
-index, because the labels are opaque bytes inside a value field. ADR 0014 is explicit that new access
+index, because the labels are opaque bytes inside a value field. New access
 patterns pay for their own index tables, and none exists yet.
 
 So the scan merge-reads the keyspaces in bounded chunks. A 10-second deadline and client
@@ -112,7 +109,7 @@ and a page of its own, which the launcher's hand-written admin HTML has no build
 
 It reads its data through the launcher's own route (`/api/agents/<name>/analytics/facts`), which
 authenticates the operator and asks the project's host under the launcher's signature
-(`/api/host/analytics/facts`, ADR 0127) — it does not relay to this extension's `/api/analytics/*`
+(`/api/host/analytics/facts`) — it does not relay to this extension's `/api/analytics/*`
 routes — and discovers what it can chart from the launcher's registry: a project announcing `features.analytics.panel` gets the dashboard. Install
 this extension in a project and its launcher shows it — no configuration.
 
@@ -135,7 +132,7 @@ mise run analytics:dashboard    # seed, build, serve, and print the URL
 The default twelve panels — spend by purpose and sub-agent failure rate and latency among them — are only a starting point. GridStack makes them movable and resizable; a
 panel can be removed, and `Add panel` creates a fresh Perspective datagrid from any fact table or
 dataset the load brought. The **Layout** menu stores the list, geometry and viewer configs on the
-launcher (ADR 0035):
+launcher:
 `save as mine` keeps one layout per operator, `save for the project` publishes the starting point
 for every operator without one of their own, and `reset mine` / `reset the project's` delete them,
 falling back to the project's layout and then the shipped one. The writes go to the launcher's
@@ -143,8 +140,7 @@ falling back to the project's layout and then the shipped one. The writes go to 
 of this adds a write path to the project or to this extension.
 
 Layout authorization does not replace the separate
-cross-tenant analytics access boundary in
-ADR 0022.
+cross-tenant analytics access boundary.
 
 The demo seeds rows under `trip_concierge`, the agent the project it serves
 (`examples/trip_concierge`) registers. It gives the launcher the seeded file as `[storage] path`
@@ -188,7 +184,7 @@ Application analytics datasets and
 Discovery is served whenever the feature is on, even with no dataset, because it also answers the
 module's Insights readiness block — `insights: {contract, state, summary, checks, next_action}`,
 one check per quality dataset being served
-([`contract/insights/v1.md`](../../contract/insights/v1.md) §4, ADR 0287). Analytics reports
+([`contract/insights/v1.md`](../../contract/insights/v1.md) §4). Analytics reports
 `ready`, or `unconfigured` when it serves neither the native read model nor a dataset; it never
 scans to decide.
 

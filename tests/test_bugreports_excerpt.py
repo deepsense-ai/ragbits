@@ -1,4 +1,4 @@
-"""The report excerpt (ADR 0185): the selected turns copied into a conversation of their own, under an
+"""The report excerpt: the selected turns copied into a conversation of their own, under an
 allowlist, shared with the reviewers instead of the source, and listed in the filer's Reports section.
 
 The policy is exercised on a fixture holding every event an application is known to persist; the share,
@@ -170,7 +170,7 @@ def test_text_only_copies_the_allowlist_and_nothing_else():
 
 
 def test_only_a_co_authors_turn_is_marked_as_someone_elses():
-    # Core names an author only on a turn the owner did not write (ADR 0017), and the chat reads a turn
+    # Core names an author only on a turn the owner did not write, and the chat reads a turn
     # with none as the owner's: the owner's own turn stays unmarked, a co-author's never becomes theirs.
     owners = _custom("ragbits.user_message", {"message_id": "u1", "content": "mine"})
     co_authors = _custom(
@@ -778,7 +778,7 @@ def test_the_reports_section_holds_the_filers_excerpts_and_the_owned_list_does_n
     assert section["placement"] == "after_shared"
     assert section["collapsible"] is True and section["collapsed"] is True
     assert section["delete_hint"]
-    # Core, not the section hook, says it is read-only (a reserved sdk, ADR 0185).
+    # Core, not the section hook, says it is read-only (a reserved sdk).
     assert [row["permission"] for row in section["conversations"]] == ["read"]
     assert [row["permission"] for row in listing["conversations"]] == ["write"]
 

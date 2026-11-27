@@ -112,7 +112,7 @@ class _SettingsHooks(TurnHooks):
 
 
 def settings(*, form: dict[str, Any] | None) -> Extension:
-    """The settings feature serving ``form`` — hand it to ``app.configure([...])`` (ADR 0131, ADR 0258).
+    """The settings feature serving ``form`` — hand it to ``app.configure([...])``.
     ``form=None`` leaves the feature installed but off."""
     if form is not None and not isinstance(form, dict):
         raise TypeError("settings form must be a JSON Schema object")

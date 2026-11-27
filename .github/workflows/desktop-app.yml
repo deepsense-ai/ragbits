@@ -1,4 +1,4 @@
-# The desktop app's binaries (ADR 0275): built for Linux, macOS and Windows and attached to a
+# The desktop app's binaries: built for Linux, macOS and Windows and attached to a
 # GitHub release, where a deployment's desktop(downloads={...}) can point at them (or copy them
 # into its image). A tag `desktop-v<version>` publishes a release; a manual run only uploads the
 # binaries as workflow artifacts.

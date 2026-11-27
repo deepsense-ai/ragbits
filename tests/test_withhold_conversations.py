@@ -1,4 +1,4 @@
-"""An application that withholds conversation content from the console (ADR 0231):
+"""An application that withholds conversation content from the console:
 ``RagbitsApp.withhold_conversations()`` leaves every content route the launcher reads unmounted, and
 the launcher-only feature config says so."""
 

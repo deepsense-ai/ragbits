@@ -64,7 +64,7 @@ class PermissionEvaluator:
         return scope in await self.scopes_for(principal)
 
     async def account_access(self, tenant_key: str, user_id: str) -> AccountAccess:
-        """What is recorded for an account right now (ADR 0222), uncached: for a path with no identity
+        """What is recorded for an account right now, uncached: for a path with no identity
         walk to do this for it — an MCP bearer, a scheduled run."""
         return await self.store.aaccount_access(tenant_key, user_id)
 
@@ -120,7 +120,7 @@ class DeclaredScopeSource:
 
     async def set_user_grants(self, tenant_key: str, user_id: str, scopes: Sequence[str], db: Database) -> None:
         """Core's :class:`rb2.core.scopes.ScopeGrants`: one person's direct grants, replaced whole
-        and with no deny left over — what the developer sign-in records (ADR 0167). An unknown
+        and with no deny left over — what the developer sign-in records. An unknown
         scope is the store's :class:`~rb2.permissions.store.PermissionsError`."""
         await PermissionStore(db, self._declared()).aset_user_scopes(tenant_key, user_id, scopes, [])
 
@@ -160,7 +160,7 @@ class DeclaredScopeSource:
         return await PermissionStore(db, self._declared()).aprovision_account(tenant_key, user_id, roles, source)
 
     async def explain_scopes(self, principal: Principal, db: Database) -> list[ScopeProvenance]:
-        """Core's :class:`rb2.core.scopes.ScopeExplanation` (ADR 0209): this extension's own rule
+        """Core's :class:`rb2.core.scopes.ScopeExplanation`: this extension's own rule
         — :func:`~rb2.permissions.store.combine` over the role mappings in force and the stored
         grants and denies — taken apart, read from one snapshot, so each entry says which role or
         grant confers the scope and whether a deny withholds it."""
@@ -201,7 +201,7 @@ def permissions_of(app: Any) -> PermissionEvaluator:
 
 
 def permissions_of_request(request: Request) -> PermissionEvaluator:
-    """The evaluator for the server a request reached — what a route asks (ADR 0256: the database
+    """The evaluator for the server a request reached — what a route asks (the database
     and the resolved extensions through ``rb2.ext.http``, not ``app.state``)."""
     from rb2.ext.http import database, runtime
 

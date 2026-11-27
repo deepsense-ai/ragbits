@@ -1,6 +1,6 @@
-"""The developer sign-in (ADR 0167): whoever the launcher's developer page describes.
+"""The developer sign-in: whoever the launcher's developer page describes.
 
-The launcher owns browser sign-in (ADR 0144) and may declare a ``kind = "developer"`` provider,
+The launcher owns browser sign-in and may declare a ``kind = "developer"`` provider,
 which it serves only on loopback. A developer picks or describes a person there — address, name,
 groups, roles, scopes, attributes — and the launcher calls the login hook with ``provider`` set to
 that entry's name, ``email_verified`` true and the description as ``developer``. This provider is
@@ -86,7 +86,7 @@ def address_domain(user: User) -> str:
 
 
 class DeveloperSignInProvider(LauncherSignInProvider[TUser]):
-    """The application's half of the launcher's developer sign-in (ADR 0167).
+    """The application's half of the launcher's developer sign-in.
 
     Declare it only where development happens — the launcher refuses the entry off loopback, and
     this provider refuses every sign-in when ``BASE_URL`` is not local, so a debug build that
@@ -105,7 +105,7 @@ class DeveloperSignInProvider(LauncherSignInProvider[TUser]):
         tenant_from: Callable[[User], str] = address_domain,
         session_expiry_hours: int = 24,
     ) -> None:
-        # The issuer shape with no endpoints and no ID token (ADR 0165): nothing here is redirected
+        # The issuer shape with no endpoints and no ID token: nothing here is redirected
         # to or verified against — the launcher vouched for the address, on loopback.
         issuer: OAuth2Provider[Any] = OAuth2Provider(
             name=name,

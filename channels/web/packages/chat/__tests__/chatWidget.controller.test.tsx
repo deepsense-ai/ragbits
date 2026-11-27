@@ -158,7 +158,7 @@ describe('widget controller lifecycle', () => {
 
     /**
      * The turn survives being navigated away from. Aborting here would reach the server as the
-     * writer's stop (ADR 0013) and truncate a reply they only clicked away from, so New chat must
+     * writer's stop and truncate a reply they only clicked away from, so New chat must
      * leave the fetch running even though its conversation is no longer on screen.
      */
     it('New chat leaves the running turn alone and reports it as still live', async () => {

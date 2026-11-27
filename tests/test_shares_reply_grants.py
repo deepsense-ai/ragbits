@@ -1,4 +1,4 @@
-"""Reply grants are an application option, off by default (ADR 0152).
+"""Reply grants are an application option, off by default.
 
 Off, no recipient can continue a shared conversation: ``write`` is refused where an owner would
 grant it, and every non-owner is capped at ``read`` wherever access is decided — including rows
@@ -153,7 +153,7 @@ def test_a_write_grant_stored_before_the_cap_cannot_land_a_turn_after_it(db_conn
     before = _events_count(db_conn, tenant)
     assert persist(on, "r1") is not None and _events_count(db_conn, tenant) > before  # positive control
     landed = _events_count(db_conn, tenant)
-    with pytest.raises(ConversationOwnershipError):  # a drop is an exception (ADR 0056)
+    with pytest.raises(ConversationOwnershipError):  # a drop is an exception
         persist(off, "r2")
     assert _events_count(db_conn, tenant) == landed
     assert persist(on, "r3") is not None  # restored from the same rows

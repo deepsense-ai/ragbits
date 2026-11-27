@@ -1,8 +1,8 @@
 """Failed-login throttling for the local `password` provider: a fixed window, in this process.
 
-**What this is not.** It is per-instance by decision, not by oversight (ADR 0047), and a project can
+**What this is not.** It is per-instance by decision, not by oversight, and a project can
 be running several at once — a deployment revision keeps the previous cohort serving while the new
-one comes up (ADR 0025) — so an attacker who can reach more than one instance gets the limit once
+one comes up — so an attacker who can reach more than one instance gets the limit once
 per instance. It is also lost on restart. Both are accepted here rather than papered over: the
 durable, project-wide version of this counter is a write on every failed login, which is a far
 better denial-of-service lever than the one it closes. What this *does* buy is the thing that

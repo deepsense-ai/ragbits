@@ -1,7 +1,7 @@
-"""``rb2.adapter`` — the one SDK an agent-SDK adapter builds against (ADR 0255).
+"""``rb2.adapter`` — the one SDK an agent-SDK adapter builds against.
 
 An adapter translates one agent SDK to the turn: its events to AG-UI, its memory to and from the
-record, its usage to the turn's calls (ADR 0007). It imports ``rb2.adapter`` (and
+record, its usage to the turn's calls. It imports ``rb2.adapter`` (and
 :mod:`rb2.adapter.demo` for the demo agents it ships) and nothing else from ``ragbits``; an
 adapter that also ships an extension (``ragbits_chat``) builds that half against ``rb2.ext``.
 """

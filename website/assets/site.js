@@ -341,7 +341,7 @@
   /* ---------------- article helpers ---------------- */
   function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
 
-  /* The installer is served by this website (bin/serve_website.py, ADR 0277), so a command that
+  /* The installer is served by this website (bin/serve_website.py), so a command that
      fetches it names the origin this page came from. Pages write the origin as `<site>`; opened
      from disk there is no origin to name, and the placeholder stays. */
   function siteOrigin() {

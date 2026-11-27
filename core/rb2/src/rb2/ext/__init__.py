@@ -1,4 +1,4 @@
-"""``rb2.ext`` — the one SDK an extension builds against (ADR 0255).
+"""``rb2.ext`` — the one SDK an extension builds against.
 
 An extension distribution imports ``rb2.ext`` (and its submodules), ``rb2.db`` and its own
 declared dependencies — nothing else from ``ragbits``. Import-linter holds that line; the modules

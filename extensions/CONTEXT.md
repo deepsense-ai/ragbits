@@ -30,16 +30,14 @@ _Avoid_: capability (that is what reaches the model), console role
 What a piece of code plugging into ragbits is, by what it plugs into — an *adapter* (the turn, from
 below), an *extension* (the core), a *channel* (the core, as a transport), a *theme* (the look of
 the chat and the console), a *provider* (one extension) or an *app hook* (the application) — each
-with one contract, one discovery and one home
-([ADR 0260](../docs/adr/0260-five-integration-kinds.md), [ADR 0272](../docs/adr/0272-themes-are-extensions-worn-by-the-chat-and-the-console.md)).
+with one contract, one discovery and one home.
 _Avoid_: plugin (bare), integration type, extension (for an adapter or a provider)
 
 **Theme**:
 An extension whose `theme` part is a look — a light and optionally a dark palette of semantic roles,
 a face and a radius — declared under `rb2.themes`, available once installed and worn only once an
 application adds it (`app.add_theme`) and names it; ragbits maps it to the chat's tokens (a generated
-stylesheet) and to the admin console's (tokens only, never CSS)
-([ADR 0272](../docs/adr/0272-themes-are-extensions-worn-by-the-chat-and-the-console.md)).
+stylesheet) and to the admin console's (tokens only, never CSS).
 _Avoid_: skin, brand (for the extension), style plugin
 
 **Palette**:
@@ -63,13 +61,12 @@ _Avoid_: app extension, local plugin
 **Extension SDK**:
 `rb2.ext` and its submodules (`http`, `record`, `tools`, `turn`, `identity`, `files`, `config`,
 `channel`, `theme`) — the only part of ragbits an extension, channel or provider imports; `rb2.adapter` is
-the adapters' ([ADR 0255](../docs/adr/0255-extensions-and-adapters-build-against-one-sdk.md)).
+the adapters'.
 _Avoid_: ragbits internals, core API (for what an extension may import)
 
 **Part group**:
 One of `Turn`, `Data`, `Server`, `Console`, `Policy` — the frozen values an `Extension` is built
-from, each with one consumer, one ordering rule and one failure contract
-([ADR 0257](../docs/adr/0257-extension-parts-are-grouped-by-who-consumes-them.md)).
+from, each with one consumer, one ordering rule and one failure contract.
 _Avoid_: flat parts, extension fields
 
 **Erasure**:
@@ -85,8 +82,7 @@ _Avoid_: extension subclass, configured extension (for the object)
 
 **Extension state**:
 What an extension's lifespan yields — its service object — reached by routes as
-`ExtensionState(id)`, elsewhere as `runtime.extension_state(id)`
-([ADR 0256](../docs/adr/0256-an-extensions-state-comes-from-its-lifespan.md)).
+`ExtensionState(id)`, elsewhere as `runtime.extension_state(id)`.
 _Avoid_: app.state slot, service locator, global
 
 **Server context**:
@@ -126,36 +122,33 @@ _Avoid_: function, tool (bare, for the spec), skill
 What a tool's author claims about it for the surfaces that show it — a title, a group, whether it
 only reads, is destructive, idempotent or reaches an open world (MCP's vocabulary), and the scope
 it is gated on — each unclaimed unless said; claims a surface presents and confirms on, never
-enforced (ADR 0241).
+enforced.
 _Avoid_: annotations (bare — that is Analytics' word for a turn's labels), metadata, hints, tool display
 
 **Unspecified output**:
 A tool declaration that declares no output schema (`output_type=rb2.UNSPECIFIED`, so
 `output_schema` is `None`) — for a handler whose return annotation is an SDK envelope, such as
 Pydantic AI's bare `ToolReturn`, rather than the value the model sees, and for a tool class's
-methods, whose return was never part of their contract
-(ADR 0243).
+methods, whose return was never part of their contract.
 _Avoid_: null output (that is a declared `None` return), untyped tool
 
 **Schema gate**:
 The one check, in core, that a tool's final input schema is one every adapter can serve —
 `rb2.validate_declarations`, run at boot on an application's declarations, by
 `rb2.tool_console` at server start on every console tool catalog, and, through
-`validation_errors`, on a producer's tool classes
-(ADR 0242).
+`validation_errors`, on a producer's tool classes.
 _Avoid_: annotation check (it reads the schema, not the annotations), compatibility check (bare)
 
 **Console tool catalog**:
 The tools an application or an extension (`Extension.console_tools`) lets an operator list and call
 from the console's Tools page, each bound by its owner for that operator; the application's catalog
 lists first and owns a name it shares. `rb2.DeclaredToolCatalog` is the common one: fixed
-declarations and one bind function
-(ADR 0241).
+declarations and one bind function.
 _Avoid_: tool registry, tool list, console tools (bare, for the catalog)
 
 **Tool-result screen**:
 The pass over a tool's return value, taken in core when the handler is bound, that replaces a
-credential with a labelled placeholder before the result reaches the model (ADR 0057). Both
+credential with a labelled placeholder before the result reaches the model. Both
 handler forms are screened, so it is not an adapter's decision.
 _Avoid_: filter, guard (that is the error boundary), redaction (that is the event log's)
 
@@ -167,7 +160,7 @@ _Avoid_: prompt fragment, system message, injection
 **Agent assignment**:
 The `Policy` slot that may pick which registered agent a new conversation is pinned to at first
 contact — one contributor, advisory, never on a continuation, and the one policy slot that follows
-its extension's feature flag (ADR 0268).
+its extension's feature flag.
 _Avoid_: agent routing, agent override, re-pinning
 
 **Slot**:
@@ -194,13 +187,13 @@ _Avoid_: API surface, HTTP surface, UI (bare)
 The runtime's map of `features[id]` payloads (`AgentRuntime.current_feature_config`) — static but
 for a feature flag's on/off: it names where a feature's data lives, never the data. Served to the
 launcher by core at `/api/console/feature-config` whatever channels the app has, and published
-publicly by the web channel in `/api/config` (ADR 0173), so nothing per-user goes in it.
+publicly by the web channel in `/api/config`, so nothing per-user goes in it.
 _Avoid_: config (bare), extension config
 
 **Feature flag**:
 The runtime switch an application puts one extension behind (`behind_feature_flag(ext,
 default=...)` in `configure`) and an operator turns on or off from the console; off, the extension's
-routes, hooks and capability are gone and `features[id]` reads `{"enabled": false}` (ADR 0166). Never
+routes, hooks and capability are gone and `features[id]` reads `{"enabled": false}`. Never
 a security slot or a channel, and never a per-user or per-tenant answer.
 _Avoid_: toggle, kill switch, feature config (that is the payload), declaration (that is boot-time)
 
@@ -212,21 +205,19 @@ _Avoid_: plugin dependency, requirement
 **Configure**:
 `app.configure([...])` — the application's one place to state its features: typed factory results
 or extension sources, `disabled(id)`, `behind_feature_flag(...)`, `in_debug(...)`. `use()` and
-`disable()` are the primitives under it ([ADR 0258](../docs/adr/0258-an-application-configures-its-features-in-one-place.md)).
+`disable()` are the primitives under it.
 _Avoid_: install (that is pip), enable (installed is available; configuring or a flag switches),
 register and declare (removed configuration methods)
 
 **Extensions package**:
 A project's `extensions/` package, one file per configured extension, each binding `extension` to
-one `configure` entry; `rb2.load_extensions(package)` loads every file into `app.configure`
-([ADR 0279](../docs/adr/0279-a-project-declares-its-values-in-an-app-config-class-and-its-extensions-one-file-each.md)).
+one `configure` entry; `rb2.load_extensions(package)` loads every file into `app.configure`.
 A file whose name starts with an underscore is a helper, not an entry.
 _Avoid_: plugins directory, extension registry
 
 **Inert**:
 Installed but not configured: the entry point answers `rb2.ext.inert(id)` or its own off state —
-no routes, no hooks, `features[id]` as `{"enabled": false}` — until the application configures it
-(ADR 0104).
+no routes, no hooks, `features[id]` as `{"enabled": false}` — until the application configures it.
 _Avoid_: disabled (that is the application's or the operator's switch), off (bare)
 
 ### connections
@@ -247,7 +238,7 @@ router.
 _Avoid_: provider, strategy, client
 
 **Credential scope**:
-Whose credential a connection holds, as its resolver declares it (`credential_scope`, ADR 0202):
+Whose credential a connection holds, as its resolver declares it (`credential_scope`):
 *account* — every account a grant of its own under a key of its own (a per-user OAuth grant) — or
 *shared* — one credential for many accounts (a tenant-wide grant, a static project key). A resolver
 that declares neither is held by no location.
@@ -255,38 +246,38 @@ _Avoid_: scope (bare — that is a gate's name), scope kind (OAuth2Resolver's ow
 
 **Location binding**:
 A shared location's deliberate use of a shared credential — a row of the location's own an operator wrote,
-deleted by an unbind without touching the credential (ADR 0202). A per-account credential needs
+deleted by an unbind without touching the credential. A per-account credential needs
 none: the location's own grant is its binding.
 _Avoid_: shared grant, delegation, copy of a grant
 
 **Authorization generation**:
 A counter per grant (and per location, and per location binding) that every revocation — a Disconnect, an
 unbind, a disabled location — bumps in the same transaction; a consent's state, a binding, a callback's
-grant and a refresh each land only on the generation they read first (ADR 0202).
+grant and a refresh each land only on the generation they read first.
 _Avoid_: version (bare), epoch (the table's name), nonce
 
 **Named shared credential**:
 One of several shared credentials a connection declares for locations — a production key, a sandbox —
-chosen by label per location and resolved for that location alone (`SharedCredential`, ADR 0211). A person's
+chosen by label per location and resolved for that location alone (`SharedCredential`). A person's
 turn never uses one; it uses the connection's own resolver.
 _Avoid_: credential profile, account (a location's own grant is per account), environment
 
 **Passive presence**:
 Whether a credential is configured, told without resolving it — a stored grant, or a static key's
-variable (`PassivePresence`, ADR 0211). What a console listing reads; a resolver that cannot say is
+variable (`PassivePresence`). What a console listing reads; a resolver that cannot say is
 *unknown*, never called.
 _Avoid_: health check, ping, available (bare)
 
 **Grant revision**:
 Which credential a grant row is: kept by a refresh, new on any other write — a consent replacing a
-live grant, with or without a revocation first (ADR 0210). A refresh lands only on the revision it
+live grant, with or without a revocation first. A refresh lands only on the revision it
 read, and a location's observation is read only while the revision it saw still holds.
 _Avoid_: version (bare), generation (that is the revocation counter)
 
 **Connection lifecycle** (a location's):
 The one state a location's connection is listed in — missing permission, not configured, unavailable,
 connected, pending, revoked, unbound — with the operator's last decision and what the location's own
-turns last observed beside it, fenced to the credential they observed (ADR 0210). *Connected* is a
+turns last observed beside it, fenced to the credential they observed. *Connected* is a
 credential present; the provider's health is unknown, and a tool call's outcome is not it.
 _Avoid_: health (bare), status, available (that is presence)
 
@@ -312,8 +303,7 @@ deliberately does not use)
 **Placeholder tool**:
 A tool of a connection this user may use but has not connected, offered to the model under the
 real tool's name and schema: calling it runs nothing, puts a *connection prompt* in the turn and
-tells the model the user must connect first
-(ADR 0176).
+tells the model the user must connect first.
 _Avoid_: stub tool, fake tool, disabled tool
 
 **Connection prompt**:
@@ -326,16 +316,16 @@ _Avoid_: connect popup (the popup is the consent window), connection error
 
 **Result page**:
 The app's own page the consent popup is sent to, named by `connections(result_page=...)`: it shows
-the connecting step and then the outcome, which it reads once under a one-time id
-(ADR 0224). Without
+the connecting step and then the outcome, which it reads once under a one-time id.
+Without
 one, the connections router renders a plain page.
 _Avoid_: callback page (the callback is the provider's redirect target), error page
 
 **Restricted**:
 Declared by `restricted=True` on a connection, or `metadata: {restricted: true}` in a skill's
 `SKILL.md`: the thing is offered only to a caller holding the scope it derives from its own id
-(`connections:{id}`, `skills:{name}`), and to nobody at all where no extension decides scopes
-(ADR 0143). The app
+(`connections:{id}`, `skills:{name}`), and to nobody at all where no extension decides scopes.
+The app
 unions those scopes into the catalog it registers.
 _Avoid_: private, gated on a role, required_role (the retired spelling), hidden
 
@@ -421,7 +411,7 @@ _Avoid_: excerpt (that is the copy a selection is shared as), partial transcript
 (the single message a report is *about*)
 
 **Excerpt**:
-The conversation a selected report is shared as (ADR 0185): the selected turns copied, under an
+The conversation a selected report is shared as: the selected turns copied, under an
 **excerpt policy** (an allowlist of events and fields), into a new conversation the filer owns and
 the reviewers are invited to, never the source. It is read-only for everyone, because its sdk is
 reserved; it is listed in the filer's "Reports by you" section, outlives its source unless the
@@ -450,7 +440,7 @@ _Avoid_: orphan, pending delete, garbage
 
 **Tour**:
 The widget's guided walk over its controls, built when it starts from the ones on screen — found by
-their labels and the workspace entries' test ids (ADR 0149). Offered unprompted to a person whose *onboarding milestone*
+their labels and the workspace entries' test ids. Offered unprompted to a person whose *onboarding milestone*
 is unset; finishing or dismissing it sets the milestone.
 _Avoid_: onboarding (the extension, not the walk), walkthrough, joyride
 
@@ -547,7 +537,7 @@ _Avoid_: extractor (bare — one step of it), memory agent, writer
 **Memory cipher**:
 The seam a memory's text passes through on the way to and from the database; configuring one is
 what turns the feature on, and enabling without one refuses to boot.
-_Avoid_: encryption key (bare), codec (that is ADR 0082's whole-record seam)
+_Avoid_: encryption key (bare), codec (that is the whole-record seam)
 
 **Memory switch**:
 The user's own setting — on or off, with a consent mode kept beside it — and a per-conversation
@@ -563,9 +553,8 @@ _Avoid_: opt-in, opt-out (user-facing words for the two modes, not names in code
 **Memory proposal**:
 A candidate waiting for the person's answer before it is stored. In `ask` mode it is stored itself:
 owner-keyed, its text encrypted, expiring after a week, dropped with the conversation that produced
-it (ADR 0191). On a channel the policy *proposes on* (Slack) it is live only: one `memory.proposed`
-event carries the turn's candidates, and what the person accepts is validated again and stored
-(ADR 0179).
+it. On a channel the policy *proposes on* (Slack) it is live only: one `memory.proposed`
+event carries the turn's candidates, and what the person accepts is validated again and stored.
 _Avoid_: pending memory, suggestion, draft, candidate (one entry of a proposal is a candidate)
 
 **Shareable memory**:
@@ -581,7 +570,7 @@ _Avoid_: shared turn (bare), channel turn, public turn
 
 **Withheld text**:
 A text Ragbits's own checks keep out of memory: blank, a credential the core screen recognizes, a
-text that names a password, PIN or key, or the core's redaction placeholder (ADR 0192). The service
+text that names a password, PIN or key, or the core's redaction placeholder. The service
 drops a withheld candidate, and the store refuses every write of it.
 _Avoid_: secret (bare — blank text and placeholders are withheld too), blocked memory, filtered
 
@@ -589,7 +578,7 @@ _Avoid_: secret (bare — blank text and placeholders are withheld too), blocked
 `MemoryPolicy.screen`, the application's redaction of one memory text before it is offered or
 written: a turn's candidate, text typed in the panel, or a proposal being saved. It returns a
 message naming the kinds of thing it found, quoting none of the text, or nothing to keep the text, and a text it cannot judge is kept
-nowhere (ADR 0192). It runs after Ragbits's withheld-text checks.
+nowhere. It runs after Ragbits's withheld-text checks.
 _Avoid_: typed-text screen, withheld markers, content filter
 
 ### search
@@ -639,7 +628,7 @@ _Avoid_: memory, conversation, embedding job
 
 **Voice**:
 The extension that turns a recording into text (`/api/voice/transcriptions`) and text into audio
-(`/api/voice/speech`) through a voice provider (ADR 0264). Neither route starts a turn and nothing
+(`/api/voice/speech`) through a voice provider. Neither route starts a turn and nothing
 is stored; a channel transcribes, then sends the text as any other message. Inert until a provider
 is configured.
 _Avoid_: speech mode, voice channel (it is no transport), audio extension
@@ -725,7 +714,7 @@ _Avoid_: typed section, form, card (that is the transcript's change card)
 A child conversation of the home, bound to one section by its first message, `/deep-dive <id>`, in
 that turn's commit; served from then on with the section's brief, shape, content and specialist, and
 nested under the home in the sidebar.
-_Avoid_: workstream conversation, sub-conversation, sub-agent (that is ADR 0244's nested run), fork
+_Avoid_: workstream conversation, sub-conversation, sub-agent (that is a nested run), fork
 (that copies a conversation)
 
 **Specialist**:

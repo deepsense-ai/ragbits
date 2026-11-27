@@ -1,10 +1,10 @@
-"""What an MCP channel exposes: the application's tools and resources, per caller (ADR 0265).
+"""What an MCP channel exposes: the application's tools and resources, per caller.
 
 A tool is the application's own — a function, or a :func:`rb2.declare_tool` declaration — and runs
 through the declaration exactly as it does for an agent and for the console: its input model validates
-the arguments, its result is credential-screened (ADR 0057), a failure reaches the caller as the
+the arguments, its result is credential-screened, a failure reaches the caller as the
 exception's type only. The channel adds one thing an agent's roster does not need: **who is calling**.
-A tool whose annotations name a ``scope`` (ADR 0241) is listed and callable only for a caller holding it,
+A tool whose annotations name a ``scope`` is listed and callable only for a caller holding it,
 and a parameter typed :class:`~rb2.ext.Principal` is filled with the caller and never shown to the
 client.
 """
@@ -200,7 +200,7 @@ def _with_caller(func: Callable[..., Any], parameter: str, principal: Principal)
 
 def failure_text(name: str, exc: Exception) -> str:
     """A tool failure as the caller is told it — the argument errors for a bad call (never the input),
-    the exception's type for anything else, as core's guard words it for a model (ADR 0242)."""
+    the exception's type for anything else, as core's guard words it for a model."""
     if isinstance(exc, ValidationError) and exc.title == f"{name}Input":
         errors = exc.errors(include_url=False, include_input=False, include_context=False)
         listed = "; ".join(f"{'.'.join(map(str, error['loc'])) or 'arguments'}: {error['msg']}" for error in errors)

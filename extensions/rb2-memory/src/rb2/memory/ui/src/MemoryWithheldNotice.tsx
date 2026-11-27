@@ -1,5 +1,5 @@
 /**
- * The `memory.withheld` CUSTOM event's face: why a turn kept a memory nowhere (ADR 0192), so the
+ * The `memory.withheld` CUSTOM event's face: why a turn kept a memory nowhere, so the
  * person learns the reply did not save it. It shows the reason the server wrote for the person,
  * and never the memory's text, which the event leaves out. It wears the alert colors of a refused
  * save in the panel, so it reads apart from the "Saved to your memory" notice.

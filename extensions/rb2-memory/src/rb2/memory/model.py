@@ -73,7 +73,7 @@ CandidateAction = Literal["create", "update", "reinforce"]
 
 
 class ConsentMode(str, Enum):
-    """What happens to a turn's candidates while memory is on (ADR 0191): ``ask`` holds them as
+    """What happens to a turn's candidates while memory is on: ``ask`` holds them as
     proposals the user saves or dismisses, ``auto`` saves them at once."""
 
     ASK = "ask"
@@ -84,7 +84,7 @@ class ConsentMode(str, Enum):
 class MemoryConsent:
     """The deployment's consent modes: the one a user starts in, and the ones they may pick.
 
-    ``auto`` alone is the behaviour ADR 0112 shipped. Turning memory off is the user's switch,
+    ``auto`` alone is the original behaviour. Turning memory off is the user's switch,
     available whatever the deployment allows.
     """
 
@@ -138,7 +138,7 @@ def candidate_identity(action: str, target_id: str | None, content: str) -> tupl
 class MemoryEntry:
     """One remembered fact, decrypted, exactly as the policy and the routes see it. A
     ``shareable`` entry is also used in group turns; every other entry is private to its owner's
-    own conversations (ADR 0193)."""
+    own conversations."""
 
     id: str
     tenant_id: str
@@ -204,7 +204,7 @@ class MemoryCandidate:
     trigger: str = ""
 
     def to_payload(self) -> dict:
-        """The candidate as plain JSON — what a ``memory.proposed`` event carries (ADR 0179)."""
+        """The candidate as plain JSON — what a ``memory.proposed`` event carries."""
         return {
             "content": self.content,
             "type": self.type.value,
@@ -240,7 +240,7 @@ class SavedMemory:
 
 @dataclass(frozen=True)
 class MemoryProposal:
-    """A candidate waiting for its owner's answer in ``ask`` mode, decrypted (ADR 0191)."""
+    """A candidate waiting for its owner's answer in ``ask`` mode, decrypted."""
 
     id: str
     tenant_id: str
@@ -258,7 +258,7 @@ class MemoryProposal:
 @dataclass(frozen=True)
 class TurnMemories:
     """What one turn did to memory: the entries it stored, the proposals it left waiting, and why it
-    kept the rest nowhere, one message per reason, written for the person (ADR 0192)."""
+    kept the rest nowhere, one message per reason, written for the person."""
 
     saved: list[SavedMemory] = field(default_factory=list)
     proposed: list[MemoryProposal] = field(default_factory=list)
@@ -286,7 +286,7 @@ class MemoryRefused(Exception):
 
 
 class WithheldReason(str, Enum):
-    """Why memory never keeps a text (ADR 0192)."""
+    """Why memory never keeps a text."""
 
     BLANK = "blank"
     CREDENTIAL = "credential"
@@ -315,7 +315,7 @@ _WITHHELD_MESSAGES: Final[dict[WithheldReason, str]] = {
 
 
 class MemoryWithheld(MemoryRefused):
-    """A text memory never keeps (ADR 0192). The message is written for the user; ``withheld`` says
+    """A text memory never keeps. The message is written for the user; ``withheld`` says
     why, for a log line."""
 
     def __init__(self, withheld: Withheld) -> None:
@@ -334,7 +334,7 @@ class Screened:
 
 class MemoryScreenUnavailable(Exception):
     """The policy's screen could not judge a memory text, such as when its model timed out; the
-    text is then neither offered nor written (ADR 0192)."""
+    text is then neither offered nor written."""
 
 
 class MemoryProposalBusy(Exception):

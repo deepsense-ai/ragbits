@@ -1,4 +1,4 @@
-"""Evaluation scores on the Analytics page: two provided datasets (ADR 0270, ADR 0271, ADR 0287).
+"""Evaluation scores on the Analytics page: two provided datasets.
 
 Declared under ``rb2.analytics.datasets`` as ``evaluations``; imported only by ``rb2-analytics``'s
 discovery. Both are built from the ``ragbits.insights.v1`` contract (``rb2.analytics.insights``), so

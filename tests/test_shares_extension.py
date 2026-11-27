@@ -1,4 +1,4 @@
-"""The ``shares`` extension's own seams (ADR 0059): the ``AccessPolicy`` it contributes, the
+"""The ``shares`` extension's own seams: the ``AccessPolicy`` it contributes, the
 ``augment_conversation_list`` enrichment that carries "Shared with you", the lazy pending-share
 claim, and the ``on_erase`` sweep that replaced core's inline one.
 
@@ -86,7 +86,7 @@ def _grant(db_conn, tenant, conversation_id="c1", grantee="bob", owner="alice", 
 def share_client(db_conn, tenant, monkeypatch, stub_adapter):
     monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    # Reply grants are off by default (ADR 0152); this suite's write grants need it on.
+    # Reply grants are off by default; this suite's write grants need it on.
     extensions = resolve_extensions(overrides={"shares": rb2.shares.shares(allow_reply_grants=True)})
     app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn, extensions=extensions)
     with TestClient(app) as client:

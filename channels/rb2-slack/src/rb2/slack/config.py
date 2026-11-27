@@ -1,5 +1,5 @@
 """What the Slack channel is configured with — passed in by the main file, never read from the
-environment (ADR 0168, ADR 0175).
+environment.
 
 Two things are configured, by two calls. The **channel** — signing secret, bot token, workspace —
 is what receives and answers messages: :func:`rb2.slack.slack` takes them and builds
@@ -9,7 +9,7 @@ is what lets a signed-in person prove which Slack user they are: ``declare_conne
 passes them on; the library reads none of them.
 
 Slack delivery URLs default to ``BASE_URL``. An explicit ``public_url`` may name a tunnel for
-webhooks and the account-link callback while browser sign-in stays local (ADR 0206). Neither
+webhooks and the account-link callback while browser sign-in stays local. Neither
 address comes from request headers.
 """
 
@@ -63,7 +63,7 @@ class SlackSettings:
     to (``forwardedProps.agent``); ``None`` takes the server's default.
 
     ``required_scope`` is not configured here: it is the account link's connection scope
-    (``connections:slack`` when the link is declared ``restricted``, ADR 0143), which the channel
+    (``connections:slack`` when the link is declared ``restricted``), which the channel
     reads off the connection catalog when it mounts, so the gate in front of linking and the gate in
     front of every message are one administrator decision.
 
@@ -73,13 +73,13 @@ class SlackSettings:
     """
 
     signing_secret: str
-    #: A ``xoxb-…`` string, or a :class:`~rb2.slack.tokens.TokenProvider` asked on every call —
-    #: :class:`~rb2.slack.tokens.RotatingBotToken` for an app with token rotation (ADR 0178).
+    #: A ``xoxb-…`` string, or a :class:`~rb2.slack.tokens.TokenProvider` asked on every call —:
+    #:class:`~rb2.slack.tokens.RotatingBotToken` for an app with token rotation.
     bot_token: str | TokenProvider
     team_id: str
     agent: str | None = None
     #: Over this many characters an answer is posted as a lead plus the whole as a ``.md`` file in
-    #: the thread (ADR 0178). At most 12,000 — what one streamed or ``markdown`` block carries.
+    #: the thread. At most 12,000 — what one streamed or ``markdown`` block carries.
     long_answer_chars: int = DEFAULT_LONG_ANSWER_CHARS
     #: Whether an answer in a shared channel is followed by a delete button, for the asker only.
     offer_delete: bool = True
@@ -93,23 +93,23 @@ class SlackSettings:
     #: Every webhook is acknowledged at once and its work runs after, so this is what keeps a burst
     #: of signed requests from starting unbounded work together.
     max_concurrent_work: int = DEFAULT_MAX_CONCURRENT_WORK
-    #: The one tenant this workspace's shared locations are bound to (ADR 0197) — the organisation the
+    #: The one tenant this workspace's shared locations are bound to — the organisation the
     #: workspace *is*, in the tenant vocabulary the project's sign-in uses (a Workspace domain, an
     #: OIDC issuer's membership). Every service account of the workspace's locations lives in it; none
     #: gets a tenant of its own. ``None`` keeps the channel to 1:1 DMs: no location can be enabled.
     tenant: str | None = None
-    #: The project role a newly created service account starts with (ADR 0220) — a name from this
+    #: The project role a newly created service account starts with — a name from this
     #: project's own role vocabulary, mapped to scopes by the project like anyone's, never a builtin
     #: with privileges of its own. ``None`` starts it with no role; an administrator assigns one.
     service_account_role: str | None = None
-    #: The service account a location is assigned to when nobody names one (ADR 0220): an operator
+    #: The service account a location is assigned to when nobody names one: an operator
     #: enabling it without a choice, and every location the automatic policy creates. A name, or a
     #: factory answering one for each :class:`NewLocation`, sync or async. Locations on one account
     #: share its memory, conversations and connections, so a factory answering per channel keeps them
     #: apart.
     default_service_account: DefaultServiceAccount = "slack"
     #: Whether the first message addressed to the bot in a public or private channel that is no location
-    #: yet creates it, with ``service_account_role`` alone, and is answered as it (ADR 0207). Off by default;
+    #: yet creates it, with ``service_account_role`` alone, and is answered as it. Off by default;
     #: needs ``tenant`` and ``service_account_role``. Never a group DM, never a location that already has a row
     #: (enabled, disabled or removed), and switching it off changes no location it made.
     auto_enable_channels: bool = False
@@ -117,8 +117,8 @@ class SlackSettings:
     #: a location on ``default_service_account``. Off by default, and independent of ``auto_enable_channels``.
     auto_enable_group_dms: bool = False
     #: Whether a location's answer that needed the asker's own access offers them *Allow with review* —
-    #: the question run as them, its answer shown to them alone in the thread to share or keep (ADR 0214,
-    #: ADR 0227). Off by default.
+    #: the question run as them, its answer shown to them alone in the thread to share or keep.
+    #: Off by default.
     private_follow_ups: bool = False
     #: How a reply shows the agent's steps (``chat.startStream``): ``timeline``, a card per step between
     #: the text (Slack's default), or ``plan``, every step in one plan block above the answer.
@@ -129,7 +129,7 @@ class SlackSettings:
     uploads: bool = field(default=False, compare=False)
     #: What every Slack call takes its token from — ``bot_token``, as a provider.
     tokens: TokenProvider = field(init=False, compare=False, repr=False)
-    #: Optional public route to this server's Slack webhooks (ADR 0206).
+    #: Optional public route to this server's Slack webhooks.
     public_url: str | None = None
     #: Whether the account-link callback is on ``public_url`` too. Off by default: the callback is a
     #: browser redirect, so it stays on ``BASE_URL`` and nothing but the two webhooks need be public.
@@ -142,7 +142,7 @@ class SlackSettings:
 
     @property
     def creates_locations(self) -> bool:
-        """Whether a first message may create its location (ADR 0207) — in a channel, a group DM, or both."""
+        """Whether a first message may create its location — in a channel, a group DM, or both."""
         return self.auto_enable_channels or self.auto_enable_group_dms
 
     def __post_init__(self) -> None:

@@ -1,4 +1,4 @@
-"""The web channel's UI payload: what the host app renders around the conversation (ADR 0168).
+"""The web channel's UI payload: what the host app renders around the conversation.
 
 Served under ``/api/config["ui"]`` by :class:`rb2.web.WebChannel`. Kept free of FastAPI and of
 ``rb2.serve`` so the application object can name it without importing the HTTP layer.
@@ -44,7 +44,7 @@ class UIConfig:
     validates it beyond ``default_theme`` being one of ``themes``.
 
     Uploads are not here: whether the application takes attachments, and under which caps, is the
-    application's (``RagbitsApp.set_uploads``, ADR 0102) — the request gate judges every channel's
+    application's (``RagbitsApp.set_uploads``) — the request gate judges every channel's
     turns against it. The web channel publishes it beside this payload.
     """
 

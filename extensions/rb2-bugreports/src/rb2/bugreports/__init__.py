@@ -61,7 +61,7 @@ BugKind = Literal["bug", "feedback"]
 DESCRIPTION_MAX_CHARS = 10_000
 _ID_MAX_CHARS = 200
 #: How many messages one report may select. The cap bounds what a selection can share, because an
-#: explicit selection is not truncated to ``max_transcript_turns`` (ADR 0180).
+#: explicit selection is not truncated to ``max_transcript_turns``.
 MESSAGE_IDS_MAX = 100
 
 #: Bug reports are append-only and user-triggered, so an authenticated client can spam the table.
@@ -122,15 +122,15 @@ class BugReportRequest(BaseModel):
     description: str = Field(min_length=1, max_length=DESCRIPTION_MAX_CHARS)
     conversation_id: str | None = Field(default=None, max_length=_ID_MAX_CHARS)
     #: The message the report is about, when it is about one. Stored as given and not checked
-    #: against the log — a rating takes the same stance (ADR 0016): a thumb can reach the server
+    #: against the log — a rating takes the same stance: a thumb can reach the server
     #: before its turn commits, and the blast radius of an unknown id is one string on the
     #: filer's own report. Meaningless without a conversation, and coerced away like consent.
     message_id: str | None = Field(default=None, max_length=_ID_MAX_CHARS)
     include_conversation: bool = False
-    #: The messages whose turns the report shares, instead of the whole conversation (ADR 0180):
+    #: The messages whose turns the report shares, instead of the whole conversation:
     #: user or assistant message ids, resolved server-side to turns. Empty means no selection.
     #: Unknown ids are not rejected here — they select nothing; the route refuses a selection no saved
-    #: turn holds (ADR 0185). Meaningless without a conversation and consent, and coerced away like them.
+    #: turn holds. Meaningless without a conversation and consent, and coerced away like them.
     message_ids: list[Annotated[str, Field(min_length=1, max_length=_ID_MAX_CHARS)]] = Field(
         default_factory=list, max_length=MESSAGE_IDS_MAX
     )
@@ -174,7 +174,7 @@ def bugreports(
     reports_searchable: bool = False,
     message_action: bool = True,
 ) -> Extension:
-    """The bug-reports extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
+    """The bug-reports extension, configured — what a host hands to ``app.use()``::
 
         from rb2.bugreports import bugreports, deliveries as d
         app.use(bugreports(deliveries=[
@@ -186,11 +186,11 @@ def bugreports(
     ``deliveries`` are the outlets a stored report is handed to, in this order, each best-effort
     and none retried (:mod:`rb2.bugreports.delivery`) — except a ``ReviewerShare``, which runs first
     so the deliveries after it can link what it shared; at most one may be configured, since a report
-    is shared as one excerpt (ADR 0185). The store is not one of them and cannot
+    is shared as one excerpt. The store is not one of them and cannot
     be removed: the row is the record, the deliveries are copies. ``max_transcript_turns`` bounds
     what a delivery sees of a consented conversation; ``max_transcript_chars`` bounds the text of a
-    *selected* excerpt, which that cut does not reach — a larger selection is refused with a 422
-    (ADR 0180). ``consent_label`` and
+    *selected* excerpt, which that cut does not reach — a larger selection is refused with a 422.
+    ``consent_label`` and
     ``default_include_conversation`` shape the modal's consent line and are published under
     ``features.bugreports`` — the application's wording, never a fork of the dialog.
     ``policy.validate(db, principal, report)`` can reject a submission before any row,
@@ -200,18 +200,18 @@ def bugreports(
 
     ``excerpt_delete_hint`` words the confirmation for deleting an excerpt from the filer's Reports
     section. ``reports_searchable`` lets conversation search reach that section's excerpts, by title
-    and by content (ADR 0183); it is off by default, since an excerpt copies turns its source still
+    and by content; it is off by default, since an excerpt copies turns its source still
     holds and a search would match both.
 
     ``message_action=False`` drops *Report this answer* under each answer; the header's Report and
-    its turn selection stay (ADR 0248).
+    its turn selection stay.
     """
     for delivery in deliveries:
         if not callable(delivery):
             raise TypeError(f"a delivery must be an async callable (see rb2.bugreports.delivery), got {delivery!r}")
     shares = [delivery for delivery in deliveries if isinstance(delivery, ReviewerShare)]
     if len(shares) > 1:
-        # A report holds one excerpt and the preview answers for one policy (ADR 0185).
+        # A report holds one excerpt and the preview answers for one policy.
         raise ValueError("configure one ReviewerShare and list every reviewer address in it")
     if not isinstance(max_transcript_turns, int) or isinstance(max_transcript_turns, bool) or max_transcript_turns < 1:
         raise ValueError("max_transcript_turns must be a positive integer")
@@ -238,13 +238,13 @@ def bugreports(
             "max_chars": max_chars,
             "default_include_conversation": options.default_include_conversation,
             # The route takes `message_ids`; an older server answers 422 to the unknown field, so a
-            # client offers a selection only where this is true (ADR 0180). Every shipped delivery can
-            # deliver one — `ReviewerShare` as an excerpt (ADR 0185) — so it is true whatever is configured.
+            # client offers a selection only where this is true. Every shipped delivery can
+            # deliver one — `ReviewerShare` as an excerpt — so it is true whatever is configured.
             "selection": True,
             "message_action": bool(message_action),
         }
         if any(isinstance(delivery, ReviewerShare) for delivery in options.deliveries):
-            # `POST /api/bug-reports/excerpt-preview` exists only where an excerpt is shared (ADR 0185).
+            # `POST /api/bug-reports/excerpt-preview` exists only where an excerpt is shared.
             payload["excerpt_preview"] = True
         if options.consent_label is not None:
             payload["consent_label"] = options.consent_label

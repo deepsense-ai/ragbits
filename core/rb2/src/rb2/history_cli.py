@@ -181,8 +181,8 @@ def main(argv: list[str] | None = None) -> None:
         report = reprice(db, args.tenant or default_tenant(), all_rows=args.all)
         print(f"visited {report.visited} llm_calls rows: {report.stamped} priced, {report.unpriced} left unpriced")
     elif args.command == "purge":
-        # With an aggregate configured the purge is eviction (ADR 0033): nothing is queued,
-        # and only acknowledged conversations go (ADR 0027).
+        # With an aggregate configured the purge is eviction: nothing is queued,
+        # and only acknowledged conversations go.
         local_only = aggregate_target() is not None
         report = purge(db, policy, tenant_id=args.tenant, dry_run=args.dry_run, local_only=local_only)
         verb = "evict" if local_only else "purge"
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> None:
         if not converged:
             print(f"stopped at the {MAX_COMPACT_PASSES}-pass cap while still shrinking — run it again for more")
     elif args.command == "restamp-owner":
-        # The one-shot a SchemaOwnerError names (ADR 0020): the installed set says who owns
+        # The one-shot a SchemaOwnerError names: the installed set says who owns
         # the id now; the stamp is rewritten to agree. Same upward edge as backfill — the owner of
         # a module id is a fact about the server's installed distributions.
         from rb2.core.schemas import schema_owners

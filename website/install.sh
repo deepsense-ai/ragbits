@@ -4,7 +4,7 @@
 #   curl -LsSf @DIST_URL@/install.sh | sh
 #
 # Then `ragbits init` creates a sample project, and `ragbits skills` adds the coding-agent skills to
-# one you already have. Everything comes from the site this script was served from (ADR 0277):
+# one you already have. Everything comes from the site this script was served from:
 # bin/serve_website.py writes its own origin into this file when it serves it.
 #
 # Settings (environment):

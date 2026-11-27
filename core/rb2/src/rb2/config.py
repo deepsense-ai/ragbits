@@ -1,7 +1,7 @@
 """Process-wide configuration every layer shares: env loading, tenancy defaults, and this
 server's own origin.
 
-Before the identity seam (ADR 0039) each of ``rb2.history.config``, ``rb2.serve.config``
+Before the identity seam each of ``rb2.history.config``, ``rb2.serve.config``
 and ``rb2.auth.config`` carried its own hand-maintained copy of ``load_env``/``default_tenant``/
 ``allowed_origins``/``base_url``, with comments explaining the duplication as cycle-avoidance:
 ``rb2.auth`` could not import ``ragbits``, because ``ragbits`` depended on ``rb2.auth``. Auth is a
@@ -46,7 +46,7 @@ def load_env() -> None:
 
 # --- the application's app config, ahead of the environment ------------------------------------
 
-#: What the running application's app config answers for a ragbits setting (ADR 0279): a field bound
+#: What the running application's app config answers for a ragbits setting: a field bound
 #: to ``RAGBITS_TURNS_PER_HOUR`` with ``rb2.Env`` is what ragbits reads for that setting while the
 #: server runs — its console value, else the environment, else the field's default. ``None`` when
 #: no app config is installed, or it binds no field to the name asked about.
@@ -249,8 +249,8 @@ def cors_origins_defaulted() -> bool:
 
     A deployment that leaves it unset credential-allows the dev origins, so any process holding one
     of those ports on a signed-in user's machine can make credentialed cross-origin calls to it.
-    ``rb2.serve.app`` refuses the boot on that combination when ``BASE_URL`` is not local
-    (ADR 0052)."""
+    ``rb2.serve.app`` refuses the boot on that combination when ``BASE_URL`` is not local.
+    """
     load_env()
     return os.getenv("AGUI_ALLOWED_ORIGINS") is None
 
@@ -316,7 +316,7 @@ def validate_return_to(return_to: str | None) -> str | None:
     return None
 
 
-# --- Credential screening (ADR 0057) ----------------------------------------------------------
+# --- Credential screening ----------------------------------------------------------
 #: An operator disables a screen by setting its variable to one of these; unset leaves it on.
 #: Off-switches rather than opt-ins: a deployment that never heard of these variables is the one
 #: that most needs them.
@@ -328,7 +328,7 @@ _WARNED: set[str] = set()
 
 
 def _enabled(name: str) -> bool:
-    """A credential screen's on/off switch (ADR 0057), defaulting to on.
+    """A credential screen's on/off switch, defaulting to on.
 
     An unrecognised value keeps the screen **on** — the fail-safe direction — but says so at
     WARNING rather than swallowing it. Silence here would be its own small version of the failure
@@ -365,14 +365,13 @@ def tool_result_screen_enabled() -> bool:
 
 def event_log_redaction_enabled() -> bool:
     """Whether credentials are redacted out of the persisted AG-UI event log
-    (``RAGBITS_EVENT_LOG_REDACTION=off`` to disable). Never touches agent memory — ADR 0057."""
+    (``RAGBITS_EVENT_LOG_REDACTION=off`` to disable). Never touches agent memory."""
     return _enabled("RAGBITS_EVENT_LOG_REDACTION")
 
 
-# --- Host storage and execution policy (migration plan T04) ------------------------------------
+# --- Host storage and execution policy ----------------------------------------------------------
 #
-# The two tables the storage / runtime migration adds to a deployment's configuration, as the
-# design records them (`analysis/storage-runtime-migration.html`, "Proposed configuration"):
+# The two tables the storage / runtime migration adds to a deployment's configuration:
 #
 #     [storage]   backend = "postgres" | "sqlite" | "redb"     (+ authority, path, DSN, budget)
 #     [execution] mode = "pooled" | "conversation" | "user"    (+ idle timeout, budgets)
@@ -382,10 +381,10 @@ def event_log_redaction_enabled() -> bool:
 # (`contract/execution-provider/v3.md`). Both sides refuse the same combinations, so a
 # deployment fails at the first process to boot rather than at the first turn.
 #
-# redb is the embedded default and may be the host authority, like SQLite (ADR 0239): the launcher
+# redb is the embedded default and may be the host authority, like SQLite: the launcher
 # hands its host `RAGBITS_DB_BACKEND=redb` with `RAGBITS_STORAGE_AUTHORITY=host`. A bare run with no
 # authority stated is still `authority = "instance"` — one embedded file per instance with optional
-# aggregate replication — until the plan's T31 retires it. What is refused is *mixing* the two
+# aggregate replication — until it is retired. What is refused is *mixing* the two
 # worlds in one deployment: authoritative host storage with the legacy replication switched on, or a
 # file one engine wrote offered to the other as if it could be converted in place.
 

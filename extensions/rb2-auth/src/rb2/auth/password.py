@@ -2,7 +2,7 @@
 
 The whole reason this exists is a deployment with no IdP behind it — a demo, an air-gapped install,
 a project on its first day — where the OAuth2 flow has nowhere to redirect to and the admin console
-can only ever report that nobody has signed in (ADR 0047).
+can only ever report that nobody has signed in.
 
 What it deliberately is *not* is a second kind of session. A local login ends at the same
 :func:`~rb2.auth.backends.new_session` the OAuth2 callback uses, writes the same ``auth/sessions``
@@ -96,7 +96,7 @@ class PasswordAuthenticationBackend:
             logger.warning("Local login throttled for %s", mask_email(normalized))
             return LoginRefused("throttled")
 
-        # The address names the account; it is no longer the account's id (ADR 0071). One point
+        # The address names the account; it is no longer the account's id. One point
         # read, and the same read a redirect sign-in makes — which is what keeps "a password on
         # Monday, Google on Tuesday" one account.
         user_id = await self.session_store.account_for_address(normalized)

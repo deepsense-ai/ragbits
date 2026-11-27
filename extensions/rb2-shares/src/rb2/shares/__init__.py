@@ -1,4 +1,4 @@
-"""Conversation sharing for the ragbits serving layer — a serve extension (ADR 0059).
+"""Conversation sharing for the ragbits serving layer — a serve extension.
 
 A conversation reaches someone who does not own it in exactly three ways — a per-person grant, the
 conversation's org link, or a pending invite claimed on first verified sign-in — and all three live
@@ -39,7 +39,7 @@ def shares(
     recipient_domains: tuple[str, ...] | None = None,
     recipient_note: str | None = None,
 ) -> Extension:
-    """The sharing extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
+    """The sharing extension, configured — what a host hands to ``app.use()``::
 
         from rb2.shares import shares
         app.use(shares(org_links=False, suggest_users=directory.search, notify=slack.share_dm))
@@ -114,8 +114,8 @@ def shares(
         EXTENSION_ID,
         data=Data(schema=SCHEMA, erasure=Erasure(conversation=erase_conversation, tenant=erase_tenant)),
         server=Server(
-            # Called here, not at module scope: the caps live in the router's closure (ADR 0049 /
-            # ADR 0058), so each app build — each `extension()` call — gets its own counters.
+            # Called here, not at module scope: the caps live in the router's closure,
+            # so each app build — each `extension()` call — gets its own counters.
             routers=[shares_router(options)],
             config=lambda: {
                 "org_links": options.org_links,

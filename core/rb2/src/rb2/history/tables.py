@@ -4,7 +4,7 @@ One place to see the whole data model. Keys are order-preserving tuples (see ``r
 each table declares its key columns in key order (``key=``), and the comments give the value shape
 and what the table replaces. Secondary-index tables are marked ``(index)`` — each has exactly ONE
 maintaining store method, named here, and callers never write them directly. Every table
-replicates to the aggregate store (ADR 0031) except the derived indexes, which opt out with
+replicates to the aggregate store except the derived indexes, which opt out with
 ``replicate=False`` — the aggregate builds its own — and the replication outbox, which is the
 queue replication runs through rather than data to replicate.
 
@@ -24,7 +24,7 @@ CORE = ModuleHandle("core")
 
 # -> {sdk, user_id, agent_id, status, title, provider_session_id, metadata, created_at, updated_at,
 #     parent_conversation_id}
-# ``parent_conversation_id`` is the conversation this one was started from (ADR 0261): set once, on
+# ``parent_conversation_id`` is the conversation this one was started from: set once, on
 # the insert, and absent on rows written before the field existed — readers use ``row.get``.
 CONVERSATIONS = CORE.table("conversations", key=("tenant", "conversation_id"))
 # (index) -> {} — the list_conversations ordering. Maintained ONLY by HistoryStore._touch_row.
@@ -33,7 +33,7 @@ CONVERSATIONS_BY_UPDATED = CORE.table(
     key=("tenant", KeyColumn("updated_at_us", "int"), "conversation_id"),
     replicate=False,
 )
-# (index) -> {} — a parent conversation's children (ADR 0261), what core offers as the parent's
+# (index) -> {} — a parent conversation's children, what core offers as the parent's
 # dependents on erase. Written ONLY by HistoryStore._ensure_conversation_in, on the insert that names
 # a parent; an erased child's entry goes with it (retention._erase_one_in). A parent's erase leaves
 # its children's entries: they name a gravestone, which nothing resolves.
@@ -72,7 +72,7 @@ TURNS = CORE.table(
 # -> {sdk, provider, model, agent_id, provider_response_id, input_tokens, output_tokens,
 #     cached_tokens, cache_write_tokens, reported_cost_usd, raw, purpose, at, duration_ms,
 #     created_at, cost_usd, price_ref}
-# The last two are stamped at write time (ADR 0124); rows from before the stamp have neither key.
+# The last two are stamped at write time; rows from before the stamp have neither key.
 LLM_CALLS = CORE.table(
     "llm_calls",
     key=(
@@ -84,7 +84,7 @@ LLM_CALLS = CORE.table(
 )
 
 # -> {media_type, byte_size, storage, uri, data, created_at}
-# Replicates as metadata; the bytes travel through the blob store, not the row (ADR 0031).
+# Replicates as metadata; the bytes travel through the blob store, not the row.
 BLOBS = CORE.table("blobs", key=("tenant", "blob_ref"))
 # -> {link: bool, mention: bool, created_at}
 # ``link`` = the server materialized this blob for this conversation (grants download access);
@@ -115,7 +115,7 @@ CLAUDE_SESSIONS_BY_CONV = CORE.table(
 
 # -> {content_type, size, data: bytes, created_at}
 # Owner-scoped file bytes behind ``rb2.core.files.DatabaseFileStorage`` — the database-backed
-# ``FileStorage`` (ADR 0117). Distinct from BLOBS on purpose: a blob is content-addressed and
+# ``FileStorage``. Distinct from BLOBS on purpose: a blob is content-addressed and
 # entitled through a conversation; a file is *named* by its owner and reachable through whichever
 # feature keyed it (a skill bundle, a generated report). Maintained ONLY by DatabaseFileStorage.
 FILES = CORE.table("files", key=("tenant", "owner_id", "key"))
@@ -124,10 +124,10 @@ FILES = CORE.table("files", key=("tenant", "owner_id", "key"))
 MEMORY_JOURNAL = CORE.table("memory_journal", key=("tenant", "conversation_id", KeyColumn("seq", "int")))
 
 # -> {turn_id, tenant, conversation_id, rows: [{table, key, value|None}], blob_refs, created_at}
-# The replication outbox (ADR 0027): one row per committed turn, written in the turn's own
+# The replication outbox: one row per committed turn, written in the turn's own
 # transaction with every replicating row the turn wrote (the turn envelope), deleted when the
-# aggregate acknowledges it. ``id`` is monotonic so a drain ships turns in commit order
-# (ADR 0030). Not keyed by tenant — the drain reads it whole — and not itself replicating:
+# aggregate acknowledges it. ``id`` is monotonic so a drain ships turns in commit order.
+# Not keyed by tenant — the drain reads it whole — and not itself replicating:
 # it is the mechanism, not a primary table. Maintained ONLY by ``history.replication``.
 REPLICATION_OUTBOX = CORE.table("replication_outbox", key=(KeyColumn("id", "int"),), replicate=False)
 

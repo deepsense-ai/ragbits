@@ -26,7 +26,7 @@ BLOCKED_PREFIXES = (
     # ragbits v1: core is the v2 serving layer and must never reach back into v1
     "ragbits",
     # the auth capability: core resolves identity through rb2.serve.identity and the Extension
-    # seam, never by importing a sign-in provider (ADR 0039)
+    # seam, never by importing a sign-in provider
     "rb2.auth",
     # adapter distributions — core must resolve them only through entry points, on demand
     "rb2.adapters.pydantic",
@@ -115,7 +115,7 @@ def test_ragbits_adapter_boot_does_not_import_ragbits():
 
 
 #: Every feature distribution that plugs into core. None of them authenticates anyone, so none of
-#: them has any business importing the auth package (ADR 0039).
+#: them has any business importing the auth package.
 EXTENSION_DISTRIBUTIONS = (
     "rb2.analytics",
     "rb2.annotations",
@@ -202,7 +202,7 @@ def test_a_server_boots_with_no_identity_extension_installed():
             # Without an identity extension the launcher still authenticates requests.
             assert client.get("/api/conversations").status_code == 401
             # The sharing routes are not here at all: they belong to rb2-shares, which this
-            # pinned extension set does not install (ADR 0059). They used to 401 from core.
+            # pinned extension set does not install. They used to 401 from core.
             assert client.get("/api/conversations/shares", params={"conversation_id": "x"}).status_code == 404
             # The auth routes are gone with the package that contributed them.
             assert client.get("/api/auth/user").status_code == 404

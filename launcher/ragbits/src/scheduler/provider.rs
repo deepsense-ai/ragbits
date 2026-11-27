@@ -4,8 +4,8 @@
 //!
 //! A trait rather than an arm on [`crate::provider::Provider`], because the scheduler's tests need
 //! a provider that can be told to be slow, to fail once, or to have forgotten a scope, and because
-//! the two real implementations land in later tasks (the local provider's child processes in T17,
-//! the Kubernetes provider's server side in T18). [`Provider`] implements it today by forwarding
+//! the real implementations land later (the local provider's child processes, a remote
+//! provider's server side). [`Provider`] implements it today by forwarding
 //! the remote client's `/v3/` calls and by refusing on the local provider, so the wiring point is
 //! fixed before either exists.
 
@@ -133,7 +133,7 @@ pub trait RuntimeProvider: Send + Sync {
 
 /// The active provider as the scheduler's client. The remote client already speaks HTTP to a
 /// service that may serve `/v3/` beside `/v1/` (the contract's rollout order: providers first);
-/// the local provider answers in-process and does not run scoped runtimes until T17, so it
+/// the local provider answers in-process and does not run scoped runtimes yet, so it
 /// refuses every call as [`RuntimeError::Unsupported`] rather than pretending.
 impl RuntimeProvider for Provider {
     fn ensure_runtime<'a>(
@@ -220,6 +220,6 @@ impl RuntimeProvider for Provider {
 
 fn local_unsupported() -> RuntimeError {
     RuntimeError::Unsupported(
-        "the local execution provider does not run scoped runtimes yet (migration plan T17)".into(),
+        "the local execution provider does not run scoped runtimes yet".into(),
     )
 }

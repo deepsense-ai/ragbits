@@ -1,8 +1,8 @@
-"""Shared locations: a Slack channel or group DM that executes as a service account (ADR 0197, ADR 0220).
+"""Shared locations: a Slack channel or group DM that executes as a service account.
 
 Where a message is decides whose turn it is. A **1:1 DM** is one person: the Slack user is resolved
-through their account link, and the turn runs as them — their connections, their memory, their roles
-(ADR 0186). Anywhere else is a **location**: more than one person reads the thread, so nobody's own
+through their account link, and the turn runs as them — their connections, their memory, their roles.
+Anywhere else is a **location**: more than one person reads the thread, so nobody's own
 resources may be reached from it. A location is admitted only when an administrator enabled it
 (``admin.py``), which assigned it to a service account through the identity seam — no address, no
 sign-in, roles and grants of its own, in the one tenant the workspace is bound to
@@ -69,7 +69,7 @@ def speaker_of(team_id: str, slack_user: str) -> Speaker:
 
 @dataclass(frozen=True)
 class LocationRefused:
-    """Why a location's message gets no turn — each said differently in the thread (ADR 0207):
+    """Why a location's message gets no turn — each said differently in the thread:
 
     - ``never_enabled`` — no operator enabled it (and the automatic policy did not, or may not);
     - ``disabled`` — it was enabled, and an operator disabled it or its service account since;
@@ -124,11 +124,11 @@ async def location_principal(runtime, store: ThreadStore, team_id: str, channel_
     return principal
 
 
-# --- the automatic policy (ADR 0207) ------------------------------------------------------------------
+# --- the automatic policy ------------------------------------------------------------------
 
 #: Who the location row says enabled an automatically created location — never an operator's subject.
 AUTO_ACTOR = "slack:auto-enable"
-#: What a service account this channel creates records as its creator (ADR 0223): the policy on an
+#: What a service account this channel creates records as its creator: the policy on an
 #: incoming message, or an operator's action in the console.
 AUTOMATIC_ORIGIN_SOURCE = "slack-location-auto-create"
 MANUAL_ORIGIN_SOURCE = "slack-location-console"
@@ -197,7 +197,7 @@ def _field(response, key: str):
 async def auto_enable(
     runtime, store: ThreadStore, settings, client, msg: InboundMessage
 ) -> Principal | LocationRefused:
-    """Create the location a message was addressed in, once, and answer its principal (ADR 0207) — or
+    """Create the location a message was addressed in, once, and answer its principal — or
     why not. Called only for a message in a conversation with no location row, so nothing here ever
     re-enables, re-roles or resets a location: an operator's decision is a row, and a row ends the policy.
 

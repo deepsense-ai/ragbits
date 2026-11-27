@@ -43,7 +43,7 @@ export function connectionState(
 /** The tooltip on a Connect button this user may not use.
  *
  *  Deliberately says nothing about which scope grants access: the required scope is not
- *  published to the client at all (ADR 0074 — naming it would tell any visitor how a deployment
+ *  published to the client at all (naming it would tell any visitor how a deployment
  *  carves up its access), so the panel can only report that access is missing. One string for every
  *  connection, gated or not, which is what keeps a newly declared gated connection from needing a
  *  line of UI of its own. */
@@ -206,7 +206,7 @@ export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPen
                                     </button>
                                 ) : popupOpen && pending === connection.id ? (
                                     /* The consent window is open somewhere — often behind this one.
-                                       Bring it back, or give up on it (ADR 0225). */
+                                       Bring it back, or give up on it. */
                                     <WaitingActions onShow={showWindow} onCancel={cancel} />
                                 ) : connection.connectable ? (
                                     <button
@@ -254,7 +254,7 @@ export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPen
     )
 }
 
-/** Bring an open consent popup back, or stop waiting for it (ADR 0225). */
+/** Bring an open consent popup back, or stop waiting for it. */
 export function WaitingActions({ onShow, onCancel }: { onShow: () => void; onCancel: () => void }) {
     return (
         <span className="agui-connections-waiting-actions">

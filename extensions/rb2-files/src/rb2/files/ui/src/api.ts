@@ -20,7 +20,7 @@ export interface GeneratedFile {
     metadata: Record<string, unknown>
 }
 
-/** The `files.generated` CUSTOM event name — the extension id, prefixed (ADR 0020). */
+/** The `files.generated` CUSTOM event name — the extension id, prefixed. */
 export const GENERATED_EVENT = 'files.generated'
 
 /** Parse one payload row defensively; `null` for anything that is not a file. */

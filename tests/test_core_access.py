@@ -1,8 +1,8 @@
-"""The ``AccessPolicy`` seam (ADR 0059): how core asks who may reach a conversation once the
+"""The ``AccessPolicy`` seam: how core asks who may reach a conversation once the
 sharing implementation lives in an extension.
 
 Core resolves **one** policy from the installed extensions — at most one contributor, exactly like
-``identity`` (ADR 0039) — and falls back to owner-only when nothing contributes. These tests are
+``identity`` — and falls back to owner-only when nothing contributes. These tests are
 the core half of the shares extraction: they must hold with ``rb2-shares`` uninstalled, which is
 the configuration every deployment that does not want sharing runs.
 
@@ -215,7 +215,7 @@ def test_a_policy_that_raises_never_degrades_to_a_grant(db_conn, tenant, monkeyp
         assert len(AguiStore(db_conn).load_events(tenant, "c1")) == before
 
 
-# --- tenant erase reaches extension namespaces (ADR 0059) -----------------------------------------
+# --- tenant erase reaches extension namespaces -----------------------------------------
 
 
 def test_deleting_a_tenant_sweeps_every_extension_namespace(db_conn, tenant, tenant2):

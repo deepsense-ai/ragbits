@@ -1,4 +1,4 @@
-"""First-run guidance for the chat widget — a serve extension (ADR 0149).
+"""First-run guidance for the chat widget — a serve extension.
 
 Two features, each off until the application declares it:
 
@@ -39,7 +39,7 @@ def _declare(*, tour: bool, release_notes: str | Path | None) -> Declared | None
 
 
 def onboarding(*, tour: bool = False, release_notes: str | Path | None = None) -> Extension:
-    """The onboarding feature, configured — hand it to ``app.configure([...])`` (ADR 0258).
+    """The onboarding feature, configured — hand it to ``app.configure([...])``.
 
     ``tour`` offers the guided tour; ``release_notes`` names the directory of notes, every file of
     which is checked here, so a misnamed file or an impossible date fails the app at startup rather

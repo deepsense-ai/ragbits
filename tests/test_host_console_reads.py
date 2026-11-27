@@ -1,4 +1,4 @@
-"""The host's console reads (ADR 0127, T12): every console read answered from the host's record.
+"""The host's console reads: every console read answered from the host's record.
 
 Three layers, separated the way ``test_analytics.py`` separates its three:
 
@@ -132,7 +132,7 @@ def _seed(db: Database) -> None:
                 {"media_type": "image/png", "byte_size": 3, "data": b"abc", "created_at": NOW},
             )
 
-        # A gravestone (ADR 0041) and a purged conversation (ADR 0061), both still listed.
+        # A gravestone and a purged conversation, both still listed.
         txn.put(
             CONVERSATIONS,
             (TENANT, "c2"),
@@ -202,7 +202,7 @@ def db(storage_db: Database) -> Database:
 
 
 def test_every_inventoried_console_read_has_a_host_operation(db) -> None:
-    """Inventory §4: five console consumers of the aggregate read side, each with an equivalent."""
+    """Five console consumers of the aggregate read side, each with an equivalent."""
     answered = reads.capabilities(db)
     assert set(answered["operations"]) == {
         # analytics.rs — facts and pulse (and `knows_project`, which this probe itself answers)
@@ -210,7 +210,7 @@ def test_every_inventoried_console_read_has_a_host_operation(db) -> None:
         "analytics.pulse",
         # admin.rs — the Access tab's per-user usage
         "analytics.users",
-        # admin.rs — the operator's generic table read (inventory §8 item 2, kept as a
+        # admin.rs — the operator's generic table read (kept as a
         # privileged host inspection route)
         "analytics.tables",
         # conversation.rs — the listing, the transcript, and the link-gated blob
@@ -256,7 +256,7 @@ def test_naming_no_agent_reads_every_agent(db) -> None:
 def test_the_pulse_and_per_user_usage_fold_the_same_scan(db) -> None:
     pulse = reads.analytics_pulse(db, now=NOW)
     assert pulse["source"] == "host"
-    # Three, not two: the shared scan (ADR 0077) counts a turn index that only the event log
+    # Three, not two: the shared scan counts a turn index that only the event log
     # reached — c1's second turn — exactly as the launcher's aggregate did. Parity means keeping
     # that, not tidying it away here.
     assert pulse["totals"]["turns"] == 3
@@ -310,7 +310,7 @@ def test_the_listing_searches_id_title_and_owner_and_narrows_by_tenant(db) -> No
 
 def test_a_row_says_what_became_of_its_own_content(db) -> None:
     listed = {row["conversation_id"]: row for row in reads.list_conversations(db, reads.ListQuery())["conversations"]}
-    # An erased conversation is listed rather than hidden (ADR 0063); a purged one is marked.
+    # An erased conversation is listed rather than hidden; a purged one is marked.
     assert listed["c1"]["content"] == reads.STATE_READABLE
     assert listed["c2"]["content"] == reads.STATE_ERASED
     assert listed["c3"]["content"] == reads.STATE_PURGED
@@ -634,7 +634,7 @@ def test_a_server_with_no_open_store_says_so(launcher) -> None:
     assert answer.status_code == 503
 
 
-# --- naming a conversation's owner (ADR 0145) ----------------------------------------------------
+# --- naming a conversation's owner ----------------------------------------------------
 
 
 def _with_directory(db: Database) -> None:
@@ -716,7 +716,7 @@ def test_the_transcript_names_its_owner_on_the_same_terms(db) -> None:
     assert named is not None and named["user_name"] == "Ada Lovelace"
 
 
-# --- an application that withholds conversation content (ADR 0231) -------------------------------
+# --- an application that withholds conversation content -------------------------------
 
 #: The routes that serve content — every other route of the surface stays.
 CONTENT_SCOPES = {routes.SCOPE_CONVERSATIONS, routes.SCOPE_INSPECT}

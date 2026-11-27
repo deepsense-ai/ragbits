@@ -1,7 +1,7 @@
 """``ragbits-conform`` — judge an agent image against ``contract/agent-image/v1.md``.
 
 An execution provider will run images this repo never saw, built by teams that do not run its test
-suite (ADR 0026). What those images owe is written down; this is the part that checks it, meant to
+suite. What those images owe is written down; this is the part that checks it, meant to
 run as a gate in *their* build pipeline:
 
     ragbits-conform --image travel-agent:1.4.2

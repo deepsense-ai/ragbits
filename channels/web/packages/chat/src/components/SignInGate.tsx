@@ -261,7 +261,7 @@ function Deactivated({
             const signOutUrl = await signOut(apiUrl)
             if (signOutUrl) {
                 // A navigation, not a fetch: ending the session at the issuer means the browser
-                // presenting its cookie there (ADR 0051).
+                // presenting its cookie there.
                 window.location.assign(signOutUrl)
                 return
             }
@@ -400,7 +400,7 @@ function SignedOut({
  *  secret. The server resolves an omitted name only while exactly one credentials provider is
  *  registered, so sending it is what keeps this form working the day a project serves two — and it
  *  is also what stops the same order-dependence the server fix removed from reappearing here, as
- *  "whatever `providers` listed first" (retired record 0053; current contract: ADR 0195).
+ *  "whatever `providers` listed first".
  *
  *  The picker below is rendered off `providers.length`, deliberately, rather than off a flag: the
  *  gate already reads `authentication.providers`, so the condition cannot drift from what the
@@ -457,7 +457,7 @@ function PasswordForm({
             }
             // 429 is the one remaining refusal worth spelling out — "wrong password" is actively
             // misleading when the window is spent, and the user's only useful action is to wait.
-            // 400/404 are the provider this request named being unusable (retired record 0053; current contract: ADR 0195), which is this
+            // 400/404 are the provider this request named being unusable, which is this
             // client's fault rather than the typist's — see MISCONFIGURED.
             onError(
                 res.status === 429

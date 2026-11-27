@@ -4,10 +4,10 @@ A provider holds the endpoints, the shape of the claims its ID token carries, an
 things issuers genuinely disagree about: how the token endpoint wants the client authenticated,
 what tenant its users belong to, and where a session is ended upstream. Each of those was Google's
 answer written into shared code until a second issuer arrived; each is now the provider's, so a
-third is a value rather than a branch (ADR 0051).
+third is a value rather than a branch.
 
 The issuers themselves live in their own distributions — ``rb2-auth-google``,
-``rb2-auth-slack``, ``rb2-auth-github`` — and this module is the shape they fill (ADR 0165).
+``rb2-auth-slack``, ``rb2-auth-github`` — and this module is the shape they fill.
 """
 
 import inspect
@@ -33,7 +33,7 @@ def claim_is_true(value: object) -> bool:
     ``bool()`` is the wrong tool and the reason this exists: every non-empty string is truthy in
     Python, so ``bool("false")`` is ``True``. An issuer that spells ``email_verified`` as the JSON
     *string* ``"false"`` — some do, and a SAML-to-OIDC bridge is the usual culprit — would then have
-    its unverified users adopt pre-created grants (ADR 0048), which is the one thing that check
+    its unverified users adopt pre-created grants, which is the one thing that check
     exists to prevent.
 
     Deliberately an allowlist, not a denylist: a value nobody anticipated reads as *unverified*.
@@ -61,7 +61,7 @@ DEFAULT_AUTHORIZE_PARAMS: dict[str, str] = {"prompt": "select_account"}
 #: body form the one it MAY, and OIDC Discovery §3 makes Basic the meaning of an issuer that says
 #: nothing. Issuers differ in what they actually accept, and a wrong guess fails the exchange with
 #: an ``invalid_client`` no caller can act on — so it is read from the issuer's own metadata rather
-#: than assumed (ADR 0051).
+#: than assumed.
 TokenAuth = Literal["basic", "body"]
 
 #: What an upstream sign-out endpoint calls the URL to come back to. ``post_logout_redirect_uri`` is
@@ -86,7 +86,7 @@ class OAuth2Provider(Generic[TUser]):
 
     An issuer that mints no ID token at all — GitHub is the one that matters — names neither
     ``issuers`` nor ``jwks_url``; its sign-in provider establishes identity some other way, and
-    :class:`~rb2.auth.registry.OAuth2SignInProvider` refuses it (ADR 0165).
+    :class:`~rb2.auth.registry.OAuth2SignInProvider` refuses it.
     """
 
     def __init__(
@@ -109,8 +109,8 @@ class OAuth2Provider(Generic[TUser]):
         group_roles: GroupRoleMapping | None = None,
     ) -> None:
         # Refused here, at construction, rather than at the first sign-in: a provider that names an
-        # issuer but no key set (or the reverse) is one no ID token could ever be verified against
-        # (ADR 0072), and that is a misconfiguration to fail the boot on, not a user's sign-in an
+        # issuer but no key set (or the reverse) is one no ID token could ever be verified against,
+        # and that is a misconfiguration to fail the boot on, not a user's sign-in an
         # hour later. Naming neither is the other coherent shape: an issuer with no ID token.
         if (issuers or jwks_url) and (not issuers or not all(issuers)):
             raise ValueError(f"provider {name!r} names no issuer, so no ID token from it could be verified")
@@ -159,7 +159,7 @@ class OAuth2Provider(Generic[TUser]):
 
     @property
     def jwks_url(self) -> str | None:
-        """Where this issuer publishes the keys its ID tokens are signed with (ADR 0072), or ``None``
+        """Where this issuer publishes the keys its ID tokens are signed with, or ``None``
         for an issuer that mints no ID token."""
         return self._jwks_url
 
@@ -229,19 +229,19 @@ class OAuth2Provider(Generic[TUser]):
         """This issuer, producing the user model ``user_factory`` returns.
 
         An app's user model is that app's business alone. The issuer facts (endpoints, keys, token
-        auth, tenant rule, admission, sign-out) are the issuer's and are carried over unchanged
-        (ADR 0051); only who turns claims into a user changes.
+        auth, tenant rule, admission, sign-out) are the issuer's and are carried over unchanged;
+        only who turns claims into a user changes.
         """
         return self.replace(user_factory=user_factory)
 
     @property
     def group_roles(self) -> GroupRoleMapping | None:
-        """Which of this issuer's groups grant which project roles (ADR 0237), or ``None`` — in which
+        """Which of this issuer's groups grant which project roles, or ``None`` — in which
         case a sign-in through it derives no roles and leaves what an earlier one derived alone."""
         return self._group_roles
 
     def tenant_key_for(self, user: User) -> str:
-        """The tenant this user belongs to, decided once at sign-in and never re-derived (ADR 0045).
+        """The tenant this user belongs to, decided once at sign-in and never re-derived.
 
         The rule is the provider's because the claim under it is: ``hd`` is Google's and means
         nothing anywhere else, so an issuer without it needs a different answer rather than Google's

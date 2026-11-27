@@ -1,8 +1,8 @@
-"""The console's reads, answered by the host over the authoritative record store (ADR 0127 §2).
+"""The console's reads, answered by the host over the authoritative record store.
 
 Every console read the launcher used to answer from its aggregate copy — the analytics facts and
-pulse (ADR 0022), the per-user usage behind the Access tab, the conversation index and transcript
-(ADR 0231), the blobs a transcript links, the reports listing, and the operator's history-table
+pulse, the per-user usage behind the Access tab, the conversation index and transcript,
+the blobs a transcript links, the reports listing, and the operator's history-table
 browser — has one operation here with the same answer shape, computed over the host's own record
 instead of a replica. There is no second source of truth to keep fresh: a read is a snapshot of the
 store the turn just committed to.
@@ -10,13 +10,13 @@ store the turn just committed to.
 The rules the aggregate readers enforced travel with them:
 
 - **Cross-tenant by design, narrowable by tenant.** A host serves one project; its console reads
-  span every tenant of that project (ADR 0022) and take an optional exact ``tenant_id`` so a caller
+  span every tenant of that project and take an optional exact ``tenant_id`` so a caller
   that has decided to scope may.
 - **Filters run over the whole record, then the page is cut.** ``total`` describes the filtered set,
   so an operator on page three can tell whether there is a page four, and a window older than the
   newest page still finds its rows.
-- **Content leaves a conversation in ways the row records.** A gravestone (``status="deleted"``,
-  ADR 0041), a removal marker (``replay_removed_at``, ADR 0061), or nothing at all — and the
+- **Content leaves a conversation in ways the row records.** A gravestone (``status="deleted"``),
+  a removal marker (``replay_removed_at``), or nothing at all — and the
   transcript's ``content.state`` says which.
 - **Blob access follows server-written links, never transcript text.** A blob is handed out only
   where ``core/conversation_blobs`` carries ``link: true`` for this conversation.
@@ -71,7 +71,7 @@ SCAN_CHUNK_SIZE = 256
 
 #: The tables the operator's browser may page through, by the name the console uses. A closed
 #: list on purpose: the console names a history table, never an arbitrary namespace, and a table
-#: absent from here is "unknown" rather than served (inventory §8, open item 2 — kept as a
+#: absent from here is "unknown" rather than served (kept as a
 #: privileged host inspection route).
 BROWSABLE_TABLES: dict[str, Any] = {
     name: getattr(tables, name.upper())
@@ -105,11 +105,11 @@ PAGE_MAX = 500
 STATE_READABLE = "readable"
 #: Nothing to replay, and the record does not say a purge took it.
 STATE_NO_CONTENT = "no-content"
-#: A retention purge removed this conversation's replay and the row says so (ADR 0061).
+#: A retention purge removed this conversation's replay and the row says so.
 STATE_PURGED = "purged"
 #: Purged, and then spoken in again: the turns after the purge replay, the ones before are gone.
 STATE_PARTIAL = "partial"
-#: A gravestone: erased, on every copy (ADR 0041); the row stays so the id cannot be reused.
+#: A gravestone: erased, on every copy; the row stays so the id cannot be reused.
 STATE_ERASED = "erased"
 
 # --- reports -----------------------------------------------------------------------------------
@@ -121,11 +121,11 @@ BUG_REPORTS_TABLE = "bugreports/bug_reports"
 MESSAGE_FEEDBACK_TABLE = "feedback/message_feedback"
 
 #: The project's own access directory, read the same way and for the same reason: an account id is
-#: opaque by construction (ADR 0071), so a console showing `acct_2113d6…` under a column headed
+#: opaque by construction, so a console showing `acct_2113d6…` under a column headed
 #: "Owner" is showing the one thing about that person nobody can recognise. Only ever read to put a
 #: name beside an id, and only when the caller asked (``owners``). The fallback only: an app whose
 #: identity contributor publishes a ``UserDirectory`` is named through that instead, by the serve
-#: route (ADR 0236) — the contributor's account ids need not be this table's keys.
+#: route — the contributor's account ids need not be this table's keys.
 DIRECTORY_TABLE = "auth/users"
 KIND_THUMBS_UP = "thumbs-up"
 KIND_THUMBS_DOWN = "thumbs-down"
@@ -207,7 +207,7 @@ class ListQuery:
     limit: int = PAGE_DEFAULT
     #: Whether to put the directory's name beside each row's owner id. Off by default, and the
     #: launcher turns it on only for a caller who may read the project's users: reading transcripts
-    #: and knowing who the people are is two different authorities (ADR 0145). Off, a row carries
+    #: and knowing who the people are is two different authorities. Off, a row carries
     #: the id it always carried, which is the honest answer rather than a blank.
     owners: bool = False
 
@@ -335,7 +335,7 @@ def _scan(
     cancelled: Callable[[], bool] | None = None,
     deadline_seconds: float | None = DEADLINE_SECONDS,
 ) -> dict:
-    """One snapshot, in bounded pages, through the shared Rust scan (ADR 0077).
+    """One snapshot, in bounded pages, through the shared Rust scan.
 
     The same reader ``rb2.analytics.scan`` drives, restated here without the extension so the
     host serves the read model whether or not the analytics distribution is installed. The
@@ -522,7 +522,7 @@ def _summary(tenant_id: str, conversation_id: str, row: dict) -> dict:
         "tenant_id": tenant_id,
         "title": row.get("title"),
         "sdk": row.get("sdk"),
-        # The channel the conversation was started through (`web`, `slack`; ADR 0034), stamped on
+        # The channel the conversation was started through (`web`, `slack`), stamped on
         # the row by the first turn. None on rows older than the field, and on a runner's.
         "channel": row.get("channel"),
         "status": row.get("status"),
@@ -572,10 +572,10 @@ def _matches(summary: dict, row: dict, query: ListQuery) -> bool:
 
 def list_conversations(db: Database, query: ListQuery) -> dict:
     """Every conversation of the project, newest activity first, filtered over the whole record and
-    then cut to the page — the index behind the console's list (ADR 0231).
+    then cut to the page — the index behind the console's list.
 
-    An erased conversation is listed rather than hidden, marked ``erased`` with nothing behind it
-    (ADR 0063); a purged one is marked ``purged``. ``total`` is the size of the filtered set.
+    An erased conversation is listed rather than hidden, marked ``erased`` with nothing behind it;
+    a purged one is marked ``purged``. ``total`` is the size of the filtered set.
     """
     if query.offset < 0:
         raise ValueError("offset must be nonnegative")
@@ -646,7 +646,7 @@ def read_conversation(db: Database, tenant_id: str, conversation_id: str, *, own
     labelled needs no second lookup. ``agent`` and ``asset_base`` are the launcher's to add: the
     host does not know the project name it is registered under.
 
-    ``owners`` names the owner from the directory, on the same terms the listing does (ADR 0145):
+    ``owners`` names the owner from the directory, on the same terms the listing does:
     a field the index carries and the transcript withholds is the same leak wearing one more click.
     """
 
@@ -747,14 +747,14 @@ def _report_row(tenant_id: str, key: tuple, value: dict) -> dict:
         "user_id": value.get("user_id"),
         "conversation_id": value.get("conversation_id"),
         # The filer's consent for a reviewer to read the conversation — a hint for the console's
-        # link, never the gate (ADR 0231). An erasure forces it false and nulls the id with it.
+        # link, never the gate. An erasure forces it false and nulls the id with it.
         "include_conversation": value.get("include_conversation"),
-        # How many messages the filer selected to share, 0 for the whole conversation (ADR 0180).
+        # How many messages the filer selected to share, 0 for the whole conversation.
         # A count, not the ids: the console only has to say the share is partial, and a page holds
         # up to REPORTS_PAGE_MAX rows. A row filed before the field existed counts 0.
         "selected_message_count": len(value.get("message_ids") or []),
-        # The conversation the reviewers were given in place of the source when messages were selected
-        # (ADR 0185); None once the filer took it back, and for a report that never had one.
+        # The conversation the reviewers were given in place of the source when messages were selected;
+        # None once the filer took it back, and for a report that never had one.
         "excerpt_conversation_id": value.get("excerpt_conversation_id"),
         "diagnostics": jsonable(value.get("diagnostics")),
         "created_at": _iso(value.get("created_at")),

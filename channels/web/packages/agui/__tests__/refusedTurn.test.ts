@@ -1,5 +1,5 @@
 /**
- * Telling the writer when a turn was refused or dropped (#240).
+ * Telling the writer when a turn was refused or dropped.
  *
  * Two server outcomes leave a message on screen looking sent while nothing was stored:
  * `conversation_busy` (the turn never started) and `turn_not_saved` (it ran, then the persist was
@@ -123,7 +123,7 @@ describe('a refused turn hands the writer their message back', () => {
 
         // `not_found` also means nothing was stored, so retracting looks reasonable — but the
         // conversation is one this writer may not write to, and handing the text back invites a
-        // re-send that fails identically. The exclusion is deliberate (ADR 0056) and would
+        // re-send that fails identically. The exclusion is deliberate and would
         // otherwise be enforced by nothing: widening `isRefusal` breaks only this test.
         expect(store.getState().refusedDraft).toBeNull()
         expect(

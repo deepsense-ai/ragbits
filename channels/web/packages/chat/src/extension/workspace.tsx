@@ -1,5 +1,5 @@
 /**
- * The two placed homes of ADR 0142 a plugin renders into. A *workspace entry* is a row in the widget's workspace list —
+ * The two placed homes a plugin renders into. A *workspace entry* is a row in the widget's workspace list —
  * the sidebar rail's foot while the rail is up, the header's overflow menu otherwise — for what
  * acts on the person or the deployment rather than on one conversation (skills, memory,
  * settings, connections, the admin console). A *conversation action* is a labelled button in the

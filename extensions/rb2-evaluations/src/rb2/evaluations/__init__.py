@@ -1,5 +1,5 @@
 """Production evaluations: saved selection rules, metrics and a durable run queue — and, for a
-definition saved ``online``, scores of live conversations after each turn (ADR 0271).
+definition saved ``online``, scores of live conversations after each turn.
 
 Metrics come from two places: handed to the factory (``evaluations(Metric(...))``), or contributed
 by an installed **metric provider** — a distribution that declares, under the
@@ -81,7 +81,7 @@ def evaluations(
 
     @asynccontextmanager
     async def lifespan(ctx: ServerContext) -> AsyncIterator[EvaluationService]:
-        # The running service is the extension's state (ADR 0256); the routes reach it by id.
+        # The running service is the extension's state; the routes reach it by id.
         service = EvaluationService(
             ctx.db, registered, concurrency=concurrency, max_queued=max_queued, metric_timeout=metric_timeout
         )

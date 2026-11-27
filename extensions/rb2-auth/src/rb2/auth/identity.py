@@ -1,8 +1,8 @@
 """What this package contributes to :mod:`rb2.serve.identity`: three ways to recognize a caller,
-and the request-free half of the seam for a channel that has no request from the person (ADR 0186).
+and the request-free half of the seam for a channel that has no request from the person.
 
 An embedded widget presents ``Authorization: Bearer <embed-token>``; a browser signed in through a
-launcher that owns sign-in arrives with the launcher's signed ``x-ragbits-user-token`` (ADR 0144); a
+launcher that owns sign-in arrives with the launcher's signed ``x-ragbits-user-token``; a
 browser signed in here presents the ``session_id`` cookie. Bearer is checked first — the widget case
 needs no login round trip of its own, and a page that sends both means the host minted a token for a
 specific user, which is more specific than whatever session the browser happens to be carrying. A Slack message presents
@@ -73,7 +73,7 @@ logger = logging.getLogger(__name__)
 
 _BEARER_PREFIX = "bearer "
 
-#: Where the launcher's proxy names the signed-in person's application session (ADR 0144), and the
+#: Where the launcher's proxy names the signed-in person's application session, and the
 #: scope it signs that assertion for — distinct from every launcher administration credential.
 LAUNCHER_USER_HEADER = "x-ragbits-user-token"
 LAUNCHER_USER_SCOPE = "application-user"
@@ -93,7 +93,7 @@ async def _project_access(
     ``access`` is the ``(roles, disabled)`` pair when the caller already holds the user's row (the
     request-free resolver reads it in the same snapshot as the link); otherwise it is read here.
 
-    Shared by both providers on purpose, and by the request-free resolver (ADR 0186). Authenticating
+    Shared by both providers on purpose, and by the request-free resolver. Authenticating
     a caller and deciding whether this project still admits them are separate questions, and the
     second one has the same answer however the first was answered: an operator who disables someone
     means it for every credential they hold — a Slack message included. Each provider having its own
@@ -102,11 +102,11 @@ async def _project_access(
     ``disabled`` refuses outright, so a revocation lands on the next request rather than whenever
     the caller's session or token happens to expire.
 
-    This function writes ``Principal.roles`` from this project's own directory (ADR 0073), and that
+    This function writes ``Principal.roles`` from this project's own directory, and that
     is what makes the field worth trusting for a decision: whatever the caller's identity provider
     said, the roles on the resolved principal are the ones this project's administrator recorded and
     nothing else. Core's :func:`~rb2.core.scopes.apply_account_authority` has the last word after
-    it, for an account the console has recorded (ADR 0222).
+    it, for an account the console has recorded.
     Roles keep merging into ``groups`` as well, unchanged — that is where an agent has always read
     them, and the copy runs in the safe direction, since it cannot put an IdP's group name into
     ``roles``.
@@ -117,9 +117,9 @@ async def _project_access(
     else:
         roles, disabled, kind = await store.get_account_access(principal.user_id)
     if kind != principal.kind:
-        # A credential naming a service account (ADR 0220): a launcher assertion mapped onto it, an
+        # A credential naming a service account: a launcher assertion mapped onto it, an
         # embed token minted with its id. A service account is resolved through a location's identity, or
-        # over HTTP by one of its own keys (ADR 0266), which says so; a person's credential cannot become one.
+        # over HTTP by one of its own keys, which says so; a person's credential cannot become one.
         return Rejected("That account is a service account, which nobody signs in as", status_code=403)
     if disabled:
         # A real, valid credential belonging to someone an administrator switched off. 403 rather
@@ -185,7 +185,7 @@ class SessionCookieProvider:
 
 
 class LauncherSessionProvider:
-    """The browser signed in through a launcher that owns sign-in (ADR 0144).
+    """The browser signed in through a launcher that owns sign-in.
 
     The launcher keeps the browser's cookie to itself and hands this instance a short-lived Ed25519
     assertion instead, naming the application session the login hook wrote here
@@ -273,7 +273,7 @@ def _name_subject(tenant_key: str, name: str) -> str:
 
 
 class LinkedIdentityDirectory(ServiceAccountKeyStore):
-    """The request-free half of the identity seam (ADR 0186), over this project's own tables.
+    """The request-free half of the identity seam, over this project's own tables.
 
     A channel that holds no request from the person — a Slack message names the workspace and user
     that sent it, and nothing else — asks the runtime who ``(provider, subject)`` is. The answer comes
@@ -286,20 +286,20 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
     ``link`` records a subject for an account the caller has already authenticated by other means —
     a signed-in browser finishing a connection's consent round trip. The rule is this project's:
     a live, same-tenant account, and an address the provider calls verified that the account already
-    holds (retired record 0069; current contract: ADR 0237's trust statement about an issuer's verified
+    holds (the trust statement about an issuer's verified
     address, applied to a link). A refusal is :class:`~rb2.serve.identity.LinkRefused` with a reason the
     surface shows the person.
 
-    Service accounts (ADR 0220) are kept here too — :class:`~rb2.core.identity.ServiceAccounts`: an
+    Service accounts are kept here too — :class:`~rb2.core.identity.ServiceAccounts`: an
     account row with ``kind: "service_account"``, no address and no credential, its unique name held as
     a ``service-account`` / ``<tenant>:<name>`` identity, and each location assigned to it an identity of
     its own (``<channel>-location``, ``<workspace>:<location>``). A location is resolved by the same read,
     so the account's roles and disabled bit are the administrator's like anyone's, and every person
     path — a sign-in, a link, an HTTP credential naming its id — refuses it. The one HTTP credential a
-    service account has is a key an operator minted for it (:class:`~rb2.core.identity.ServiceAccountKeys`,
-    ADR 0266), inherited from :class:`~rb2.auth.service_account_keys.ServiceAccountKeyStore`.
+    service account has is a key an operator minted for it (:class:`~rb2.core.identity.ServiceAccountKeys`),
+    inherited from :class:`~rb2.auth.service_account_keys.ServiceAccountKeyStore`.
     ``create_location_if_absent`` is the create-only half an automatic location policy uses
-    (:class:`~rb2.core.identity.LocationCreation`, ADR 0207): it never moves an assigned location or
+    (:class:`~rb2.core.identity.LocationCreation`): it never moves an assigned location or
     changes the account it is on.
     """
 
@@ -310,7 +310,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
 
     async def principal_for(self, provider: str, subject: str) -> IdentityOutcome:
         # One snapshot per message: the link, the account row and its access are read together, and
-        # the access rule is still the one function every provider ends in (ADR 0073).
+        # the access rule is still the one function every provider ends in.
         found = await self._db.aread(lambda view: self._principal_in(view, provider, subject))
         if found is None:
             return Absent()
@@ -329,13 +329,13 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
             return None
         kind = account_kind(row)
         if (kind == SERVICE_ACCOUNT_KIND) != provider.endswith(LOCATION_PROVIDER_SUFFIX):
-            # A location is reached only under a location provider, and a person never is (ADR 0197): a
+            # A location is reached only under a location provider, and a person never is: a
             # mismatched row means a link written by something other than this module — nobody.
             return None
         email = row.get("email") if kind != SERVICE_ACCOUNT_KIND else None
         principal = Principal(
             user_id=user_id,
-            # The account's stored tenant, decided once at creation (ADR 0045) — the same fallback
+            # The account's stored tenant, decided once at creation — the same fallback
             # SessionCookieProvider applies to a row from before the column existed. A location's is the
             # trusted tenant it was provisioned into, never derived from whoever spoke there.
             tenant_key=str(row.get("tenant_key") or user_id),
@@ -346,7 +346,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
             groups=[],
             kind=kind,
         )
-        # The assigned roles plus any live group-derived ones, as every other admitting read (ADR 0237).
+        # The assigned roles plus any live group-derived ones, as every other admitting read.
         return principal, (effective_roles(row), bool(row.get("disabled")))
 
     # --- recording and forgetting a subject ------------------------------------------------------
@@ -396,7 +396,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
             or provider == SERVICE_ACCOUNT_PROVIDER
         ):
             # A person's link never lands on a service account, and a location's identity is assigned,
-            # never linked by somebody's consent (ADR 0220).
+            # never linked by somebody's consent.
             raise LinkRefused("A service account cannot be linked to a person's sign-in.")
         if row.get("disabled"):
             raise LinkRefused("Your access to this project has been deactivated — contact your IT team.")
@@ -434,7 +434,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
             txn.delete(IDENTITIES, key)
         return len(doomed)
 
-    # --- service accounts (ADR 0220) --------------------------------------------------------------
+    # --- service accounts --------------------------------------------------------------
 
     async def provision_location(
         self,
@@ -543,7 +543,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
         creation_key: str,
         origin_source: str | None = None,
     ) -> LocationCreated:
-        """Check and assign in one transaction (ADR 0207). A location already assigned is answered
+        """Check and assign in one transaction. A location already assigned is answered
         exactly as it is, and counts as this creation's only when its identity row carries the same
         ``creation_key`` (a retry after the caller's next write failed)."""
         if not provider.endswith(LOCATION_PROVIDER_SUFFIX) or not subject or not tenant_key or not creation_key:
@@ -610,7 +610,7 @@ class LinkedIdentityDirectory(ServiceAccountKeyStore):
         """The tenant's account of that name as it is, or a new one with ``roles`` — one transaction,
         so two administrators naming a new account at once make one. Answers whether it was made
         here. ``origin`` is recorded with a new account only: reusing one never rewrites how it came
-        to exist (ADR 0223)."""
+        to exist."""
         if not name or not tenant_key:
             raise LinkRefused("A service account has a name and a tenant.")
         existing = LinkedIdentityDirectory._named_in(txn, tenant_key, name)

@@ -1,4 +1,4 @@
-"""A ragbits v1 ``Agent`` as a ragbits sub-agent (ADR 0244, ADR 0245).
+"""A ragbits v1 ``Agent`` as a ragbits sub-agent.
 
 :class:`RagbitsSubagentDriver` is this adapter's ``subagent_driver``: core finds it through the
 ``ragbits`` entry point and runs a declared sub-agent with it. The run is v1's own
@@ -84,7 +84,7 @@ def _run_input(agent: Agent[Any, Any, Any], prompt: str, name: str) -> Any:
 
 
 class RagbitsSubagentDriver:
-    """Runs a ragbits v1 ``Agent`` as a sub-agent (the ``SubagentDriver`` seam, ADR 0244)."""
+    """Runs a ragbits v1 ``Agent`` as a sub-agent (the ``SubagentDriver`` seam)."""
 
     framework = "ragbits"
 
@@ -145,7 +145,7 @@ def subagent_tool(subagent: SubagentDeclaration) -> Tool:
     about, not a failed turn.
 
     The sub-run names the call that delegated to it (``parentToolCallId``): v1 hands that call's id
-    only to its PRE_TOOL step, and ``to_tool`` picks it up from there (``tool_calls``, ADR 0253).
+    only to its PRE_TOOL step, and ``to_tool`` picks it up from there (``tool_calls``).
     """
     spec = subagent.tool_spec()
     handler = spec.handler

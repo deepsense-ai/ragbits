@@ -1,4 +1,4 @@
-"""What the host lets an operator see about persistence and the runtime lifecycle (T20).
+"""What the host lets an operator see about persistence and the runtime lifecycle.
 
 Three things live here, and they are three because an operator does three different things with
 them:
@@ -15,8 +15,8 @@ them:
   launcher or the execution provider, the third is a budget the deployment sized and can raise.
 
 **Every label value on every metric here is drawn from a closed set** declared beside the metric
-(:mod:`rb2.core.metrics`). That is not tidiness. ADR 0127 §7 salts conversation and principal
-identifiers so they never leave the host; a metric label is a value that leaves the host, and a
+(:mod:`rb2.core.metrics`). That is not tidiness. Conversation and principal
+identifiers are salted so they never leave the host; a metric label is a value that leaves the host, and a
 label carrying a conversation id, a tenant name, a principal, an e-mail or a capability would walk
 straight past that rule into a time series database and every dashboard built on it. So:
 
@@ -29,7 +29,7 @@ straight past that rule into a time series database and every dashboard built on
   three of the first and three of the second, and they are the axes a cutover is compared along.
 
 **Baselines.** :func:`snapshot` and :func:`rb2.core.metrics.compare` are the pre-cutover and
-post-cutover comparison (T29): take a snapshot before the maintenance window, another after the
+post-cutover comparison: take a snapshot before the maintenance window, another after the
 new authority is serving, and read the deltas.
 """
 
@@ -116,7 +116,7 @@ CAPABILITY_OUTCOMES = (
 #: the ways a turn never started, and capacity is deliberately not an error.
 ADMISSION_OUTCOMES = ("admitted", "conversation_busy", "capacity", "refused", "error")
 
-#: The connection budgets T06 keeps apart, named the same way here.
+#: The connection budgets kept apart, named the same way here.
 POOLS = ("transaction", "claim")
 
 #: How a conversation claim ended. ``busy`` is another turn in the same conversation — never a
@@ -352,7 +352,7 @@ class HostMetrics:
 
     def admitted(self, outcome: str) -> None:
         """One host admission ended. ``admitted`` also raises the live-run gauge, which
-        :meth:`admission_released` lowers — the host's dispatch loop (T14) owns the other end,
+        :meth:`admission_released` lowers — the host's dispatch loop owns the other end,
         because it is what calls ``release_run``."""
         self.admissions.inc(outcome=outcome, mode=self.mode)
         if outcome == "admitted":
@@ -366,7 +366,7 @@ class HostMetrics:
             self.runs_live.add(-1, mode=self.mode)
 
     def placement_answered(self, outcome: str) -> None:
-        """What the launcher said to a placement request (ADR 0127 §6). The host's own half of the
+        """What the launcher said to a placement request. The host's own half of the
         runtime lifecycle; the launcher's `ragbits_runtime_*` series are the authoritative ones."""
         self.placements.inc(outcome=outcome, mode=self.mode)
 
@@ -408,7 +408,7 @@ class HostMetrics:
         self.read_failures.inc(operation=operation)
 
     def snapshot(self) -> dict:
-        """This host's whole registry, plus what it is — a baseline worth keeping (T29)."""
+        """This host's whole registry, plus what it is — a baseline worth keeping."""
         from rb2.core.screening_metrics import SCREENING_METRICS
 
         result = {"mode": self.mode, "backend": self.backend, **self.registry.snapshot()}
@@ -513,7 +513,7 @@ def snapshot() -> dict:
 
 
 def compare_snapshots(baseline: Mapping, current: Mapping) -> dict:
-    """The pre-cutover/post-cutover diff (T29), with the two hosts' identities carried through."""
+    """The pre-cutover/post-cutover diff, with the two hosts' identities carried through."""
     diff = compare(baseline, current)
     diff["baseline_host"] = {"mode": baseline.get("mode"), "backend": baseline.get("backend")}
     diff["current_host"] = {"mode": current.get("mode"), "backend": current.get("backend")}

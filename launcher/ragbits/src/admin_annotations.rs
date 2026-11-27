@@ -1,6 +1,6 @@
 //! One agent's annotation dimensions, as the launcher holds them.
 //!
-//! A dimension is a closed label set an LLM picks from as a turn persists (ADR 0010). Declaring one
+//! A dimension is a closed label set an LLM picks from as a turn persists. Declaring one
 //! used to mean Python at app-assembly time; this table is the other way in — an operator edits the
 //! set in the console, every instance of the agent reads the same document, and a restarted or
 //! newly started instance reads it too. The launcher owns the record because an instance's own
@@ -8,7 +8,7 @@
 //! disagree about what a label means.
 //!
 //! **The stored `version` is computed here, never accepted from the client.** A taxonomy version is
-//! what makes a stored row re-interpretable long after it was written, and ADR 0010 is explicit that
+//! what makes a stored row re-interpretable long after it was written, and
 //! a rewritten classifier prompt is a change of meaning just as much as an edited label set. Asking
 //! an operator to remember that would make the guarantee a habit; deriving it from what actually
 //! changed makes it a property. Renaming a dimension in a list or turning it off for a week are the
@@ -31,7 +31,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::registry::Registry;
 
-/// Table names carry their module, as every ragbits redb table does (ADR 0014). Values are JSON,
+/// Table names carry their module, as every ragbits redb table does. Values are JSON,
 /// keyed by agent name.
 const ANNOTATIONS: TableDefinition<&str, &str> = TableDefinition::new("admin/annotations");
 
@@ -293,7 +293,7 @@ pub fn get(registry: &Registry, agent: &str) -> Result<AnnotationsDocument> {
 /// Without this a deleted project's taxonomy outlived it, and a project registered later under the
 /// same name inherited a stranger's prompts and revision from its first turn.
 ///
-/// No caller since project registration became configuration (ADR 0130): a launcher serves one
+/// No caller since project registration became configuration: a launcher serves one
 /// project and never deletes it. Kept, with its tests, as the table's forget path for whatever
 /// next needs one.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(document.dimensions[0].version, "1", "but the taxonomy did not change");
     }
 
-    /// ADR 0010: a rewritten prompt is a change of meaning, label set untouched. This is the case
+    /// A rewritten prompt is a change of meaning, label set untouched. This is the case
     /// an operator would never think to bump by hand.
     #[test]
     fn rewriting_only_the_prompt_moves_the_version() {

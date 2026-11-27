@@ -3,7 +3,7 @@
 The launcher signs every authenticated browser request. This extension resolves its assertion,
 checks an application session when a login hook created one, and supplies the user directory.
 Applications declare hook factories and callbacks with :func:`auth`; browser login, redirect,
-callback, logout and password changes are served by the launcher (ADR 0195).
+callback, logout and password changes are served by the launcher.
 """
 
 from __future__ import annotations
@@ -99,8 +99,8 @@ logger = logging.getLogger("serve")
 
 #: The entry-point group a provider distribution registers under: each value is a zero-argument
 #: callable returning the :class:`~rb2.auth.registry.SignInProvider` its environment configures, or
-#: ``None`` when that issuer is not configured here (ADR 0165). Named ``rb2.<extension id>.<kind>``,
-#: like every provider group (ADR 0260).
+#: ``None`` when that issuer is not configured here. Named ``rb2.<extension id>.<kind>``,
+#: like every provider group.
 PROVIDERS_ENTRY_POINT = "rb2.auth.providers"
 
 #: How often the sweep below runs. Sessions and OAuth2 states are only ever filtered at read time,
@@ -211,7 +211,7 @@ def _registry_from_env(auth_config: AuthConfig | None, password_auth: bool | Non
     providers: list[SignInProvider] = []
     if auth_config is not None:
         # The three tuning settings are the relying party's, not the issuer's, so the variables that
-        # tune the generic OIDC provider tune this one too (ADR 0072).
+        # tune the generic OIDC provider tune this one too.
         providers.append(
             OAuth2SignInProvider(
                 auth_config,
@@ -270,10 +270,10 @@ def auth(
     ``contribute_identity=False`` leaves principal resolution to the application's own identity
     extension while retaining the signed hook and launcher-only user directory.
 
-    ``authorization_server`` serves the project as an OAuth 2.1 authorization server (ADR 0267): the
+    ``authorization_server`` serves the project as an OAuth 2.1 authorization server: the
     metadata, dynamic registration, consent page and token endpoint an MCP client uses to act as a
     signed-in person on one endpoint of this project. Off unless asked for. Service account keys
-    (ADR 0266) are recognised either way.
+    are recognised either way.
     """
     if providers is not None and (auth_config is not None or password_auth is not None):
         raise ValueError("auth(): pass either an explicit `providers` list or `auth_config`/`password_auth`, not both")
@@ -298,7 +298,7 @@ def auth(
     # construction error at the call site instead of a startup failure three frames deep.
     declared = SignInRegistry(tuple(providers)) if providers is not None else None
     # A group mapping that grants a role the project does not declare is a typo nobody would see: the
-    # role would be held, listed nowhere and compared by nothing (ADR 0237). Said at the call site.
+    # role would be held, listed nowhere and compared by nothing. Said at the call site.
     vocabulary = auth_config.roles if auth_config is not None else declared_roles()
     for provider in providers or ():
         mapping = getattr(provider, "group_roles", None)
@@ -311,13 +311,13 @@ def auth(
     def _identity() -> IdentityContribution:
         return IdentityContribution(
             # The bearers this package issues come first, each answering only for its own prefix: a
-            # key (ADR 0266) or an access token (ADR 0267) presented with a browser's assertion beside
+            # key or an access token presented with a browser's assertion beside
             # it is the more specific credential.
             providers=(ServiceAccountKeyProvider(), OAuthAccessTokenProvider(), LauncherSessionProvider()),
             # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
             # methods, already returning DirectoryUser. No adapter needed.
             directory=AuthSessionStore,
-            # The request-free half (ADR 0186): who a linked subject is, for a channel with no
+            # The request-free half: who a linked subject is, for a channel with no
             # request from the person, and the recording of one for a caller who already proved
             # themselves the ordinary way.
             linked_identities=LinkedIdentityDirectory,
@@ -338,7 +338,7 @@ def auth(
         # OAuth2 configuration (the project's declared `roles`) read it, and it must name the same
         # client the OAuth2 provider in the registry actually uses.
         oauth = next((p for p in registry if isinstance(p, OAuth2SignInProvider)), None)
-        # The extension's state (ADR 0256): the registry, the type every session read on a request
+        # The extension's state: the registry, the type every session read on a request
         # path restores (`session_store(request)`) — one place answers "what is a user here?" — and
         # whether a login hook is required.
         state = AuthState(
@@ -403,7 +403,7 @@ def auth(
                 ConsolePermission("admin:auth:users:manage", "Manage project users"),
             )
         ),
-        # The launcher's assertion is the sole browser credential (ADR 0195).
+        # The launcher's assertion is the sole browser credential.
         policy=Policy(identity=_identity) if contribute_identity else None,
     )
 

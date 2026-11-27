@@ -1,4 +1,4 @@
-"""The launcher's login hook, hosted by rb2-auth (ADR 0154).
+"""The launcher's login hook, hosted by rb2-auth.
 
 The launcher verified the person; the hook maps them to an application account and session with
 the declared provider's own factory, answers with the profile the launcher expects, and refuses
@@ -184,13 +184,13 @@ def test_no_console_role_rule_means_no_opinion(_clean_env, db_conn, launcher):
 
 
 def test_the_hook_reports_the_id_the_applications_principals_carry(_clean_env, db_conn, launcher):
-    """What the launcher links its account to (ADR 0222): the application's key where it keeps its
+    """What the launcher links its account to: the application's key where it keeps its
     own, the auth store's otherwise."""
     with _client(db_conn, providers=[_google()]) as client:
         profile = client.post(HOOK_PATH, json=_login(), headers=launcher.headers(HOOK_SCOPE)).json()
     assert profile["account_id"] == profile["user_id"]
 
-    # Another person: the first sign-in recorded Ada's key, and a changed key is refused (ADR 0235).
+    # Another person: the first sign-in recorded Ada's key, and a changed key is refused.
     with _client(db_conn, providers=[_google()], account_id=lambda user: f"google_{user.subject}") as client:
         profile = client.post(HOOK_PATH, json=_login("cy@acme.example"), headers=launcher.headers(HOOK_SCOPE)).json()
     assert profile["account_id"].startswith("google_") and profile["account_id"] != profile["user_id"]
@@ -275,7 +275,7 @@ def test_a_role_callback_alone_uses_the_default_launcher_identity(_clean_env, db
 
     with _client(db_conn, console_role=lambda user: "admin", on_login=on_login) as client:
         # Its own address: another provider's identity at an address already in use is refused,
-        # not joined (ADR 0237).
+        # not joined.
         login = _login(email="bo@acme.example", provider="company")
         profile = client.post(HOOK_PATH, json=login, headers=launcher.headers(HOOK_SCOPE)).json()
         assert profile["console_role"] == "admin"

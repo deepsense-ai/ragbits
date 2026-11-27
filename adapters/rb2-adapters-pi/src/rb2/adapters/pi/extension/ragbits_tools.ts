@@ -2,7 +2,7 @@
  * ragbits tool bridge — the Pi extension `rb2-adapters-pi` loads into every `pi --mode rpc` it starts.
  *
  * Pi has no MCP and no other way to hand it a tool from outside the process, so a turn's ragbits tool
- * specs reach it as Pi custom tools registered here (ADR 0249). The adapter writes the turn's tool
+ * specs reach it as Pi custom tools registered here. The adapter writes the turn's tool
  * manifest — `[{name, description, parameters}]`, the parameters plain JSON Schema, which Pi validates
  * natively — to a file and names it in RAGBITS_PI_TOOLS.
  *

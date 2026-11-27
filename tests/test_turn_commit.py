@@ -1,4 +1,4 @@
-"""A turn's commit after a delivered reply (ADR 0164).
+"""A turn's commit after a delivered reply.
 
 Once the consumer has taken ``RUN_FINISHED`` the reply is whole: leaving no longer cancels the turn,
 the commit (persistence policy, persist, after-commit hooks) finishes unwatched, after-reply producers

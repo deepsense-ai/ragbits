@@ -1,6 +1,6 @@
 """The runtime seam: one object a channel is handed, and the whole turn lifecycle behind it.
 
-``AgentRuntime`` (ADR 0034) is the entire import surface a channel gets — ``run_turn``,
+``AgentRuntime`` is the entire import surface a channel gets — ``run_turn``,
 ``read_conversation``, ``list_conversations``, ``rename_conversation``, ``erase_conversation``,
 ``read_blob``. It holds the database, the adapters, the extension hooks and the epilogue; it never
 touches an ASGI app, a request, or ``app.state``, which is what lets a channel — or a test — hold
@@ -8,11 +8,11 @@ a runtime and nothing else.
 
 AG-UI is the seam's language in both directions, in Python. ``run_turn`` takes a
 ``RunAgentInput`` and reads **only its trailing user message** — core rebuilds agent memory from
-its own journal (ADR 0002), so a channel supplies that one message and fabricates no history.
+its own journal, so a channel supplies that one message and fabricates no history.
 It returns a :class:`TurnHandle` that async-iterates **typed AG-UI event objects** (never encoded
 frames — SSE is the web channel's business) and carries :meth:`TurnHandle.cancel`, the explicit
 stop that makes "no feature ships work that can't be cancelled" true for a surface with no socket
-to drop (ADR 0013). ``ConversationBusy`` is raised at the seam rather than emitted in-stream.
+to drop. ``ConversationBusy`` is raised at the seam rather than emitted in-stream.
 
 The turn's own machinery lives here too: the producer task that runs the adapter and records the
 turn, the one-turn-per-conversation gate, and ``_persist_turn`` — ONE write transaction per turn.
@@ -25,7 +25,7 @@ events but never corrupts prior turns.
 Which agent serves a conversation: the conversation's registered ``sdk`` wins (agent memory is
 not portable across SDKs); a new conversation takes ``forwardedProps.agent`` or the ``AGUI_AGENT``
 env default. An ``sdk`` an extension reserves (``Extension.reserved_sdks``) is served by no agent:
-its conversations are read-only (ADR 0185).
+its conversations are read-only.
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ logger = logging.getLogger("serve")
 #: Resolves user ids to display names (``name or email``) — the directory lookup the runtime
 #: needs to say "shared by Alice" and to stamp a write grantee's turn with its author. It is backed
 #: by whichever extension contributes a :class:`~rb2.core.identity.UserDirectory`; core never
-#: imports one (ADR 0037, ADR 0039), so the server hands the lookup in. Ids with no
+#: imports one, so the server hands the lookup in. Ids with no
 #: resolvable name are simply absent from the result.
 UserNames = Callable[[Sequence[str]], Awaitable[Mapping[str, str]]]
 
@@ -151,7 +151,7 @@ _STREAM_QUEUE_MAXSIZE = 256  # bounds in-memory buffering; a very slow consumer 
 # it could be garbage-collected mid-cancellation. Process-wide on purpose: a SIGTERM tears down
 # every turn in the process, whichever runtime started it.
 _inflight_runs: dict[asyncio.Task, _Delivery] = {}
-# Turns waiting on a predecessor's commit (ADR 0164), keyed to the runtime admitting them: setting the
+# Turns waiting on a predecessor's commit, keyed to the runtime admitting them: setting the
 # event refuses the waiter. Process-wide for the same reason as `_inflight_runs` — SIGTERM stops
 # every admission in the process, and only a waiter knows it is one.
 _admission_stops: dict[asyncio.Event, AgentRuntime] = {}
@@ -168,26 +168,26 @@ IN_COMMIT_BUDGET_S = 0.25
 #: so a reload right after a reply would otherwise read the conversation without that reply.
 REPLAY_PERSIST_WAIT_S = 75.0
 #: How long a turn waits for the previous turn of its conversation to finish committing — the
-#: persistence policy, persist and after-commit hooks that follow a delivered reply (ADR 0164) —
+#: persistence policy, persist and after-commit hooks that follow a delivered reply —
 #: before it is refused as ``ConversationBusy`` after all. As long as a replay waits for the same
 #: save, for the same reason: an application's persistence policy may take that long.
 ADMISSION_WAIT_S = REPLAY_PERSIST_WAIT_S
-#: How long shutdown lets turns that are only committing finish before cancelling them (ADR 0164),
+#: How long shutdown lets turns that are only committing finish before cancelling them,
 #: at most — the server clips it to what is left of ``RAGBITS_SHUTDOWN_BUDGET_S``.
 DRAIN_COMMIT_WAIT_S = 25.0
 
-#: What a writer is told when the turn ran but could not be recorded (ADR 0056). A fixed literal:
+#: What a writer is told when the turn ran but could not be recorded. A fixed literal:
 #: the exceptions behind it quote the conversation id, and a persist-path failure must never reach
 #: the client as ``str(exc)``. Deliberately silent about *why* — an erase and a revoked grant are
 #: the owner's business, not the grantee's — which is why the log keeps `cause=` and the wire
 #: does not.
 TURN_NOT_SAVED_MESSAGE = "This turn wasn't saved — the conversation changed while the agent was replying."
 #: The CUSTOM event a turn opens with when its writer's previous turn could not be recorded after
-#: they had moved on (ADR 0164): ``{"message": PREVIOUS_TURN_NOT_SAVED_MESSAGE}``. Informational —
+#: they had moved on: ``{"message": PREVIOUS_TURN_NOT_SAVED_MESSAGE}``. Informational —
 #: this turn runs. The failure is remembered in ``conversations.metadata`` (``UNSAVED_TURN_KEY``),
 #: content-free, so it survives a restart between the two turns.
 TURN_NOT_SAVED_EVENT = "ragbits.turn_not_saved"
-#: The forwarded property a client names a new conversation's parent in (ADR 0261). Read only on the
+#: The forwarded property a client names a new conversation's parent in. Read only on the
 #: turn that creates the conversation; ignored on every later one.
 PARENT_CONVERSATION_PROP = "parent_conversation_id"
 PREVIOUS_TURN_NOT_SAVED_MESSAGE = "Your previous reply wasn't saved, so it won't be in this conversation's history."
@@ -196,7 +196,7 @@ PREVIOUS_TURN_NOT_SAVED_MESSAGE = "Your previous reply wasn't saved, so it won't
 def cancel_inflight_runs() -> int:
     """Tear down every turn in flight — each producer records its interrupted turn as ``cancelled``
     on the way out (see ``AgentRuntime._produce_turn``). A turn whose reply was already delivered is
-    in its commit: it is detached instead, and the runtime's drain joins it (ADR 0164). Returns how
+    in its commit: it is detached instead, and the runtime's drain joins it. Returns how
     many turns were cancelled or detached."""
     runs = [(task, delivery) for task, delivery in _inflight_runs.items() if not task.done()]
     for task, delivery in runs:
@@ -212,7 +212,7 @@ def cancel_inflight_runs() -> int:
 
 class RuntimeClosing(RuntimeError):
     """The runtime is shutting down and admits no new turn — including one that was waiting on its
-    conversation's previous commit when shutdown began (ADR 0164). A channel renders it as a
+    conversation's previous commit when shutdown began. A channel renders it as a
     retry-later refusal; it is not a failure of the turn."""
 
     def __init__(self) -> None:
@@ -239,7 +239,7 @@ class _Delivery:
     The producer reads ``count`` when persisting a *cancelled* turn so the event log records only
     what the user saw — never events still backlogged in the bounded queue when the consumer went
     away. ``finished_at`` is the streamed position of the run's ``RUN_FINISHED``: once the consumer
-    has taken it the reply is complete and the rest of the turn is its commit (ADR 0164), which a
+    has taken it the reply is complete and the rest of the turn is its commit, which a
     departing consumer no longer cancels — it *detaches*, stopping only the after-reply work.
     """
 
@@ -297,7 +297,7 @@ class TurnHandle:
     the bookkeeping completes on the producer's own stack, which is what keeps it from being
     re-cancelled by whatever made the consumer leave. A no-op once the turn is done. Once the
     consumer has taken ``RUN_FINISHED`` there is no run left to stop: ``cancel()`` then detaches the
-    consumer — the after-reply producers stop, the commit finishes unwatched (ADR 0164).
+    consumer — the after-reply producers stop, the commit finishes unwatched.
     """
 
     def __init__(self, conversation_id: str, queue: asyncio.Queue, delivery: _Delivery) -> None:
@@ -342,7 +342,7 @@ class TurnHandle:
             return
         if self._delivery.reply_delivered:
             # The whole reply reached the consumer: what is left is the turn's commit, which must
-            # finish whether anyone listens or not (ADR 0164). Only the after-reply work stops.
+            # finish whether anyone listens or not. Only the after-reply work stops.
             self._delivery.detach(self._task)
             return
         self._task.cancel()
@@ -398,7 +398,7 @@ def _run_error_event(exc: Exception) -> RunErrorEvent:
     rate-limit/timeout exception is recognised by its HTTP status or class name, whichever SDK
     raised it (OpenAI ``RateLimitError``/``APITimeoutError``, an Anthropic/Claude status error,
     etc.). Rate-limit/timeout carry a short user-facing "retry" message rather than the raw provider
-    string. A ``RunFailure`` keeps the application's own code and message (ADR 0190). Anything
+    string. A ``RunFailure`` keeps the application's own code and message. Anything
     unrecognised keeps ``agent_error`` + the scrubbed ``error_summary``.
 
     Adapters that report a failure by *yielding* a terminal RUN_ERROR (the Pydantic path, and the
@@ -435,7 +435,7 @@ async def _no_user_names(_ids: Sequence[str]) -> Mapping[str, str]:
 
 
 class AgentSpace:
-    """One agent's agent-space resolution (ADR 0038): its ``(extension id, hooks)`` pairs and
+    """One agent's agent-space resolution: its ``(extension id, hooks)`` pairs and
     ``(extension id, provider)`` pairs, in the agent's declared extension order. The id scopes
     each in-commit write view to the extension's own table namespace."""
 
@@ -448,8 +448,8 @@ class AgentSpace:
         ]
 
     def without(self, extension_ids: frozenset[str]) -> AgentSpace:
-        """This agent space minus ``extension_ids`` — the extensions switched off by a feature flag
-        (ADR 0166). Order is kept; with nothing to drop it is this space itself."""
+        """This agent space minus ``extension_ids`` — the extensions switched off by a feature flag.
+        Order is kept; with nothing to drop it is this space itself."""
         if not extension_ids:
             return self
         narrowed = AgentSpace(())
@@ -461,7 +461,7 @@ class AgentSpace:
 
 
 class AgentRuntime:
-    """The agent behind one server, as a channel sees it (ADR 0034).
+    """The agent behind one server, as a channel sees it.
 
         Constructed once at app build with everything a turn needs, so a channel can mount against
         it before any request; the database it runs over is attached in the app lifespan through
@@ -470,19 +470,19 @@ class AgentRuntime:
         adapter and nothing else — passing ``db`` to the constructor opens it on the spot.
 
         ``extensions`` is the resolved extension set the runtime runs with (id-sorted); it is what
-        :meth:`feature_config` snapshots and what a channel reads its surfaces off (ADR 0020).
+        :meth:`feature_config` snapshots and what a channel reads its surfaces off.
         ``erase_usage`` is validated at construction and applies to every conversation erasure:
         ``"tombstone"`` (default) keeps anonymous billing; ``"delete"`` removes the billing rows.
 
     The dev escape hatch is not a runtime flag: it rides the principal
-        (``principal.anonymous``, ADR 0039), so an ownerless row is claimable, and sharing off,
+        (``principal.anonymous``), so an ownerless row is claimable, and sharing off,
         only for the caller the hatch actually produced — a real user signed in on the same server does
         not inherit either. ``user_names`` is the directory lookup described at :data:`UserNames`.
     ``rosters`` is ``{agent name: ExtensionRoster}`` — each agent's declared
-        agent space (ADR 0038), resolved here, at build, so a pin naming an id that is not
+        agent space, resolved here, at build, so a pin naming an id that is not
         installed fails the boot; an agent with no roster gets every installed extension in id order.
     ``feature_flags`` is ``{extension id: default}`` for the extensions the application put behind
-        a feature flag (ADR 0166); one switched off runs no hooks, merges no capability and
+        a feature flag; one switched off runs no hooks, merges no capability and
         publishes ``{"enabled": false}``, and :meth:`feature_enabled` is the answer an extension
         may consult itself.
     """
@@ -513,9 +513,9 @@ class AgentRuntime:
         self._erase_usage = erase_usage
         self._db: Database | None = None
         self._adapters: dict[str, AgentAdapter] | None = None
-        # A configured catalog (an ExtensionSource, ADR 0257) is produced into its extension here.
+        # A configured catalog (an ExtensionSource) is produced into its extension here.
         self.extensions: dict[str, Extension] = {key: as_extension(ext) for key, ext in (extensions or {}).items()}
-        # The extensions the application put behind a feature flag (ADR 0166), checked here so a
+        # The extensions the application put behind a feature flag, checked here so a
         # flag on an extension that is not served, or on one that cannot be switched, fails the boot.
         for ext_id in feature_flags or {}:
             if ext_id not in self.extensions:
@@ -525,21 +525,21 @@ class AgentRuntime:
                 )
             refuse_unflaggable(self.extensions[ext_id])
         self.feature_flags = FeatureFlags(feature_flags)
-        # What each extension's lifespan yielded (ADR 0256), filled while the server runs: how a
+        # What each extension's lifespan yielded, filled while the server runs: how a
         # channel or another extension reaches a feature's service without importing it.
         self.extension_states: dict[str, Any] = {}
-        # The sdks no agent may serve (`Extension.reserved_sdks`, ADR 0185): a conversation pinned to
+        # The sdks no agent may serve (`Extension.reserved_sdks`): a conversation pinned to
         # one is read-only for everyone, and no adapter may ever be registered under one.
         self._reserved_sdks: frozenset[str] = frozenset(
             sdk for ext in self.extensions.values() for sdk in ext.reserved_sdks
         )
         # Snapshotted at construction, not per call: the payload is public and an extension
         # config() that raises must fail the boot that can fix it, not every client's boot
-        # config forever after (ADR 0020 — one payload, whichever channel serves it).
+        # config forever after (one payload, whichever channel serves it).
         self._feature_config: dict[str, dict] = {
             ext.id: (ext.config() if ext.config else {}) for ext in self.extensions.values()
         }
-        # Agent space, per agent (ADR 0038): every installed extension in id order is what an
+        # Agent space, per agent: every installed extension in id order is what an
         # undeclared agent — and the read paths, which have no agent — get; a declared roster is
         # resolved once here, where a bad pin is a boot error rather than a turn-time surprise.
         self._every_extension = AgentSpace(list(self.extensions.values()))
@@ -552,17 +552,17 @@ class AgentRuntime:
         self.memory_cipher = memory_cipher
         self.persistence_policy = persistence_policy
         # Whether the first-turn title waits for the final turn transaction instead of landing
-        # with the registry row at first contact (ADR 0083). Explicit, not implied by a policy:
+        # with the registry row at first contact. Explicit, not implied by a policy:
         # an application whose policy transforms the title sets it; one that redacts events
         # only keeps the early title and the sidebar entry it gives a run killed mid-stream.
         self.defer_title = defer_title
         # The attachment caps the request gate enforces — the application's when it set them
-        # (`RagbitsApp.set_uploads`: application-wide, whichever channel admitted the turn, ADR 0168),
+        # (`RagbitsApp.set_uploads`: application-wide, whichever channel admitted the turn),
         # core's otherwise; the same values the web channel publishes as `ui.upload_limits`, so the
         # composer refuses what this gate would refuse.
         self.upload_limits: UploadLimits = upload_limits or UploadLimits()
         self._user_names: UserNames = user_names or _no_user_names
-        # The request-free half of the identity seam (ADR 0186), in precedence order — the
+        # The request-free half of the identity seam, in precedence order — the
         # contributor's resolver first, the no-auth hatch (when installed) last. Built per lifespan
         # from `identity`, like the directory, unless a caller passes the chain outright (tests).
         self._linked_override = list(linked_identities) if linked_identities is not None else None
@@ -571,7 +571,7 @@ class AgentRuntime:
         # (every test that does) should not pay for — or trip over — a seam it never asks.
         self._scope_source: ScopeSource | None = None
         self._scope_source_resolved = False
-        # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which
+        # The one access decision, resolved once at construction: which
         # extension answers "may this caller reach a conversation they do not own". Resolved from
         # the extension set unless a caller passes one outright (tests, an embedding host); with
         # no contributor installed this is `OwnerOnlyAccess` and a conversation reaches its owner
@@ -582,14 +582,14 @@ class AgentRuntime:
         self._owned_runs: set[asyncio.Task] = set()
         # Keyed like `_ActiveTurns` and the store: a conversation id is unique only within a tenant.
         self._persisting: dict[tuple[str, str], set[asyncio.Future]] = {}
-        # Each conversation's latest turn, and the conversations a turn is waiting on (ADR 0164).
+        # Each conversation's latest turn, and the conversations a turn is waiting on.
         self._turns: dict[tuple[str, str], tuple[asyncio.Task, _Delivery]] = {}
         self._waiting: set[tuple[str, str]] = set()
-        # Model calls recorded after commit, being written off the loop (ADR 0163); drain joins them.
+        # Model calls recorded after commit, being written off the loop; drain joins them.
         self._late_bills: set[asyncio.Task] = set()
         self._closing = False
         self._identity = identity if identity is not None else resolve_identity(self.extensions)
-        # The agent-assignment contributor (ADR 0268), resolved on first use like the scope source.
+        # The agent-assignment contributor, resolved on first use like the scope source.
         self._assignment: tuple[str, AgentAssignment] | None = None
         self._assignment_resolved = False
         self._directory: UserDirectory | None = None
@@ -605,7 +605,7 @@ class AgentRuntime:
         call, once the server owns its database. ``adapters`` left ``None`` keeps whatever the
         constructor was given; a runtime with neither raises at the first turn, not silently.
         ``user_names`` replaces the directory lookup when it, too, needs the database. An agent
-        registered under an extension's reserved sdk raises ``ValueError`` (ADR 0185)."""
+        registered under an extension's reserved sdk raises ``ValueError``."""
         if self.is_open:
             raise RuntimeError("AgentRuntime is already open")
         if adapters is not None:
@@ -627,7 +627,7 @@ class AgentRuntime:
         if reserved:
             raise ValueError(
                 f"agent name {', '.join(map(repr, reserved))} is reserved by an installed extension for "
-                "conversations no agent may continue (ADR 0185)"
+                "conversations no agent may continue"
             )
 
     def close(self) -> None:
@@ -657,7 +657,7 @@ class AgentRuntime:
 
     @property
     def linked_identities(self) -> list[LinkedIdentities]:
-        """The current lifespan's request-free identity chain (ADR 0186), in precedence order: the
+        """The current lifespan's request-free identity chain, in precedence order: the
         identity contributor's resolver, then the no-auth hatch when it is one of the providers —
         the same hatch object the HTTP chain ends in, so a channel with no request resolves a
         principal by exactly the rules a browser is held to."""
@@ -728,8 +728,8 @@ class AgentRuntime:
         """Refuse new turns, then cancel and join only this runtime's producers before closing.
 
         A turn whose reply was already delivered is only committing: it is detached and given up
-        to ``commit_wait_s`` to finish, so a deploy does not drop a reply the writer has read
-        (ADR 0164); the server passes what is left of its shutdown budget. Whatever is still
+        to ``commit_wait_s`` to finish, so a deploy does not drop a reply the writer has read;
+        the server passes what is left of its shutdown budget. Whatever is still
         running after that is cancelled like the rest."""
         self._closing = True
         for stop, runtime in _admission_stops.items():
@@ -779,8 +779,8 @@ class AgentRuntime:
         return self._db is not None
 
     def feature_config(self) -> dict[str, dict]:
-        """``features[id]`` for every enabled extension — one payload, snapshotted at build
-        (ADR 0020). Key presence is how a surface learns a feature is on; a channel serves
+        """``features[id]`` for every enabled extension — one payload, snapshotted at build.
+        Key presence is how a surface learns a feature is on; a channel serves
         it (the web channel under ``/api/config``) or reads it in-process. A fresh copy each
         call, so a caller editing it cannot poison the snapshot. What a channel publishes is
         :meth:`current_feature_config`, which applies the feature flags on top."""
@@ -788,14 +788,14 @@ class AgentRuntime:
 
     async def current_feature_config(self) -> dict[str, dict]:
         """:meth:`feature_config` with every extension a feature flag switched off published as
-        ``{"enabled": False}`` and nothing else (ADR 0166, the availability rule of ADR 0104): the
+        ``{"enabled": False}`` and nothing else (the availability rule): the
         payload is public, so it says on or off and never who switched it or when."""
         features = self.feature_config()
         for ext_id in await self.switched_off():
             features[ext_id] = {"enabled": False}
         return features
 
-    # --- feature flags (ADR 0166) ----------------------------------------------------------------
+    # --- feature flags ----------------------------------------------------------------
 
     async def feature_enabled(self, extension_id: str) -> bool:
         """Whether ``extension_id`` is on right now. An extension that is not behind a feature flag
@@ -820,7 +820,7 @@ class AgentRuntime:
         return await self.feature_flags.set(self.db, extension_id, enabled, by=by)
 
     def extension_state(self, extension_id: str) -> Any:
-        """What ``extension_id``'s lifespan yielded (ADR 0256) — ``None`` while the server is not
+        """What ``extension_id``'s lifespan yielded — ``None`` while the server is not
         running or that extension yields no state."""
         return self.extension_states.get(extension_id)
 
@@ -832,7 +832,7 @@ class AgentRuntime:
 
     async def _read_hooks(self) -> list[tuple[str, ConversationReads]]:
         """The read paths' hooks — every installed extension's ``Server.conversation_reads``, in id
-        order (ADR 0257) — without the extensions a feature flag switched off (ADR 0166)."""
+        order — without the extensions a feature flag switched off."""
         off = await self.switched_off()
         return [
             (ext_id, reads)
@@ -845,10 +845,10 @@ class AgentRuntime:
         every installed extension, alphabetically, for an agent that declared no roster."""
         return self._agent_spaces.get(agent_name, self._every_extension) if agent_name else self._every_extension
 
-    # --- who a message is for, when there is no request (ADR 0186) --------------------------------
+    # --- who a message is for, when there is no request --------------------------------
 
     async def held_scopes(self, principal: Principal) -> frozenset[str] | None:
-        """What ``principal`` holds, asked of the extension that decides scopes (ADR 0103, ADR 0143)
+        """What ``principal`` holds, asked of the extension that decides scopes
         — the request-free twin of :func:`rb2.core.scopes.held_scopes`, for a channel that holds
         the runtime and no app. ``None`` when no installed extension decides scopes, or when the one
         that does fails to answer; every gate reads that as holding nothing (fail closed)."""
@@ -868,7 +868,7 @@ class AgentRuntime:
         message, a webhook) learns which principal a message is for.
 
         The channel presents the transport's authenticated ``(provider, subject)`` and vouches for
-        nothing (ADR 0034); the identity contributor answers, with the same three outcomes as the HTTP
+        nothing; the identity contributor answers, with the same three outcomes as the HTTP
         chain: ``Absent`` (nobody linked this subject — offer to connect), ``Rejected`` (linked, but
         this project no longer admits the account — say so and stop), ``Resolved`` (the principal to
         hand :meth:`run_turn`, tenant and roles included).
@@ -877,7 +877,7 @@ class AgentRuntime:
         if not self._scope_source_resolved:
             self._scope_source = resolve_scopes(self.extensions)
             self._scope_source_resolved = True
-        # The same last word as `get_principal` (ADR 0222): a message is held to the record too.
+        # The same last word as `get_principal`: a message is held to the record too.
         return await apply_account_authority(self._scope_source, outcome, self.db)
 
     async def link_identity(
@@ -907,7 +907,7 @@ class AgentRuntime:
         """Forget every ``provider`` subject that proves ``user_id``; returns how many were forgotten."""
         return await self._linker().unlink(user_id=user_id, provider=provider)
 
-    # --- service accounts and the locations assigned to them (ADR 0220) ---------------------------
+    # --- service accounts and the locations assigned to them ---------------------------
 
     async def provision_location(
         self,
@@ -948,7 +948,7 @@ class AgentRuntime:
 
     @property
     def creates_locations(self) -> bool:
-        """Whether the identity contributor offers create-only location assignment (ADR 0207) — what
+        """Whether the identity contributor offers create-only location assignment — what
         an automatic location policy needs; manual administration never does."""
         chain = self.linked_identities
         return bool(chain) and isinstance(chain[0], LocationCreation)
@@ -965,7 +965,7 @@ class AgentRuntime:
         origin_source: str | None = None,
     ) -> LocationCreated:
         """Assign a location only when it has no assignment, never changing one it has
-        (:class:`~rb2.core.identity.LocationCreation`, ADR 0207). :class:`LinkRefused` when the
+        (:class:`~rb2.core.identity.LocationCreation`). :class:`LinkRefused` when the
         contributor does not offer it — the automatic policy then refuses, and manual enabling,
         which goes through :meth:`provision_location`, is untouched."""
         chain = self.linked_identities
@@ -998,7 +998,7 @@ class AgentRuntime:
         return await registry.service_accounts(tenant_key) if registry is not None else ()
 
     def service_account_keys(self) -> ServiceAccountKeys | None:
-        """The identity contributor's service account keys (ADR 0266), or ``None`` when nothing here
+        """The identity contributor's service account keys, or ``None`` when nothing here
         keeps them — a channel then says so rather than offering to mint one."""
         chain = self.linked_identities
         return chain[0] if chain and isinstance(chain[0], ServiceAccountKeys) else None
@@ -1064,7 +1064,7 @@ class AgentRuntime:
 
     async def explain_scopes(self, principal: Principal) -> list[ScopeProvenance] | None:
         """Why ``principal`` holds each scope, as the scope source itself says
-        (:class:`~rb2.core.scopes.ScopeExplanation`, ADR 0209) — ``None`` when it does not say."""
+        (:class:`~rb2.core.scopes.ScopeExplanation`) — ``None`` when it does not say."""
         if not self._scope_source_resolved:
             self._scope_source = resolve_scopes(self.extensions)
             self._scope_source_resolved = True
@@ -1127,7 +1127,7 @@ class AgentRuntime:
         self, reply: AfterReply, emit: Callable[[BaseEvent], Awaitable[None]], calls: list[dict]
     ) -> None:
         """Run every after-reply producer concurrently under the epilogue budget, emitting each
-        producer's events as it finishes (ADR 0164). Best-effort: a producer that raises is logged
+        producer's events as it finishes. Best-effort: a producer that raises is logged
         and skipped; on expiry the unfinished ones are dropped. Their model calls collect in
         ``calls``, billed to the turn once it is committed."""
         token = bind_llm_call_sink(calls.extend)
@@ -1159,7 +1159,7 @@ class AgentRuntime:
         self, db: Database, sdk: str, tenant_id: str, conversation_id: str, turn_index: int, rows: list[dict]
     ) -> None:
         """Append model calls recorded after the commit to the committed turn, in a short write of
-        their own on a task ``drain`` joins (ADR 0163)."""
+        their own on a task ``drain`` joins."""
         task = asyncio.create_task(self._write_late_calls(db, sdk, tenant_id, conversation_id, turn_index, rows))
         self._late_bills.add(task)
         task.add_done_callback(self._late_bills.discard)
@@ -1204,15 +1204,15 @@ class AgentRuntime:
     ) -> TurnHandle:
         """Authorize and start a turn, retaining admission until its task finishes.
 
-        A trusted channel may supply a turn-local adapter (ADR 0138). It is never added to
+        A trusted channel may supply a turn-local adapter. It is never added to
         the public adapter registry; access checks, hooks, persistence and cancellation remain
         the same. The registered agent name in forwarded properties still identifies the turn, and
-        it may not be an extension's reserved sdk (ADR 0185).
+        it may not be an extension's reserved sdk.
 
         ``on_wait`` is called, once, when an authorized turn starts waiting for the previous turn
-        of its conversation to finish committing (ADR 0164) — a channel may tell its writer so.
+        of its conversation to finish committing — a channel may tell its writer so.
 
-        ``speaker`` is who spoke the turn when that is not the principal it runs as (ADR 0197): the
+        ``speaker`` is who spoke the turn when that is not the principal it runs as: the
         person behind a location's message. It is recorded on the turn's user message and handed to the
         agent; nothing is authorized by it. A location principal's turn must name one — a turn nobody
         spoke is not something a location does.
@@ -1254,8 +1254,8 @@ class AgentRuntime:
         refused with a ``not_found`` RUN_ERROR on the handle (a read grantee already knows the
         conversation exists, so there is nothing to conceal, and "not found" is the code clients
         already handle). A conversation with a turn already in flight raises
-        :class:`ConversationBusy` — unless that turn is only committing, which is waited for
-        (ADR 0164). Everything past that point — the adapter stream, persistence,
+        :class:`ConversationBusy` — unless that turn is only committing, which is waited for.
+        Everything past that point — the adapter stream, persistence,
         the epilogue — runs on a task of its own, reachable only through the handle.
         """
         tenant_id = principal.tenant_key
@@ -1386,7 +1386,7 @@ class AgentRuntime:
     async def _await_previous_commit(
         self, tenant_id: str, conversation_id: str, on_wait: Callable[[], None] | None
     ) -> None:
-        """Wait for the conversation's previous turn when it is only committing (ADR 0164).
+        """Wait for the conversation's previous turn when it is only committing.
 
         A turn whose reply was delivered still holds the conversation while its persistence
         policy, persist and after-commit hooks run; the next turn of the conversation waits for
@@ -1429,7 +1429,7 @@ class AgentRuntime:
         *,
         explicit: bool,
     ) -> tuple[str, AgentAdapter]:
-        """Ask the agent-assignment contributor (ADR 0268) which agent a new conversation gets.
+        """Ask the agent-assignment contributor which agent a new conversation gets.
 
         Advisory: no contributor, a switched-off one, an unregistered answer, a failure or a late
         answer all keep ``(sdk, adapter)``. Never raises but on cancellation."""
@@ -1505,7 +1505,7 @@ class AgentRuntime:
         turn_index: int | None = None  # set once the turn is committed
         streamed = 0  # events put on the stream — the positions `delivery.count` is compared against
         # A content-free marker this writer's previous turn left when its commit failed unwatched —
-        # theirs to hear about, not a co-author's (ADR 0164, the ADR 0056 rule on whose business it is).
+        # theirs to hear about, not a co-author's (the rule on whose business it is).
         marker = (row or {}).get(UNSAVED_TURN_KEY) or {}
         unsaved_notice = bool(marker) and marker.get("user_id") in (None, principal.user_id)
         notice_sent = False
@@ -1514,7 +1514,7 @@ class AgentRuntime:
         abandoned = False
 
         def abandon() -> None:
-            """Tell the hooks, once, that this turn will not reach after_commit (ADR 0164)."""
+            """Tell the hooks, once, that this turn will not reach after_commit."""
             nonlocal abandoned
             if abandoned or not hooks_started or after_commit_reached:
                 return
@@ -1528,7 +1528,7 @@ class AgentRuntime:
         async def emit(event: BaseEvent) -> None:
             nonlocal streamed
             if delivery.detached:
-                return  # nobody reads the stream any more (ADR 0164)
+                return  # nobody reads the stream any more
             streamed += 1
             await queue.put(event)
 
@@ -1543,7 +1543,7 @@ class AgentRuntime:
                 return
             sdk = row["sdk"] if row else str(requested)
             if sdk in self._reserved_sdks:
-                # Before any adapter is looked up (ADR 0185): a reserved sdk marks a conversation no
+                # Before any adapter is looked up: a reserved sdk marks a conversation no
                 # agent may continue, whatever is registered. The caller was already authorized to
                 # write here, so the code tells them nothing they could not read.
                 await emit(RunErrorEvent(message="this conversation is read-only", code="read_only"))
@@ -1561,13 +1561,13 @@ class AgentRuntime:
                 return
             if row is None and not bound:
                 # First contact, and no channel bound the adapter itself: the one agent-assignment
-                # contributor may pin this conversation to another registered agent (ADR 0268).
+                # contributor may pin this conversation to another registered agent.
                 sdk, adapter = await self._assign_agent(
                     principal, conversation_id, channel, sdk, adapter, explicit=bool(forwarded.get("agent"))
                 )
-            # This agent's agent space (ADR 0038): which hooks run, which capabilities merge,
+            # This agent's agent space: which hooks run, which capabilities merge,
             # in the order the agent declared. `sdk` is the adapters key — the registered name.
-            # Narrowed once, here, by the feature flags (ADR 0166), so every phase of this turn —
+            # Narrowed once, here, by the feature flags, so every phase of this turn —
             # before_turn, capabilities, turn_scope, on_turn_error, in_commit, after_commit — sees
             # one decision even if an operator switches an extension mid-turn.
             space = self.agent_space(sdk).without(await self.switched_off())
@@ -1673,8 +1673,8 @@ class AgentRuntime:
             # so a hook's async work aborts mid-flight if the consumer cancels during this
             # pre-response step.
             ctx.user_text = user[1] if user else None
-            # Model calls billed to this turn from here to the persist (rb2.record_llm_calls,
-            # ADR 0163): a before_turn classify, a title generator, a sub-agent, and any task they
+            # Model calls billed to this turn from here to the persist (rb2.record_llm_calls):
+            # a before_turn classify, a title generator, a sub-agent, and any task they
             # spawn, since tasks copy the binding. Kept apart from ctx.llm_calls, which an adapter
             # may assign whole at finalize, and joined to it just before the persist.
             recorded_calls: list[dict] = []
@@ -1687,8 +1687,8 @@ class AgentRuntime:
                     logger.exception("before-turn hook failed (conversation=%s)", conversation_id)
             # Then what the model gets: every extension's capability for this turn, resolved after
             # the hooks (a provider may read what its own before_turn stashed) and merged in the
-            # agent's extension order onto the one field adapters read (ADR 0038,
-            # ADR 0038). Same rule as the hooks: a provider that raises is dropped, never the turn.
+            # agent's extension order onto the one field adapters read.
+            # Same rule as the hooks: a provider that raises is dropped, never the turn.
             ctx.capabilities = await self._resolve_capabilities(ctx, db, space)
 
             agen = adapter.stream(ctx)
@@ -1697,9 +1697,9 @@ class AgentRuntime:
             # adapter shape, so bring-your-own-agent tools get them too.
             context_token = set_turn_context(user_context_from(ctx))
             capabilities_token = set_turn_capabilities(ctx.capabilities)
-            # What agent code emits mid-turn (rb2.emit_event, ADR 0176): streamed and logged by
+            # What agent code emits mid-turn (rb2.emit_event): streamed and logged by
             # this loop as soon as it is emitted — while the tool that emitted it is still running
-            # (ADR 0244) — and always ahead of the next adapter event, so it lands before
+            # — and always ahead of the next adapter event, so it lands before
             # RUN_FINISHED on every adapter without one of them knowing.
             outbox = TurnEvents(thread_id=payload.thread_id, run_id=payload.run_id)
             outbox_token = set_turn_events(outbox)
@@ -1721,7 +1721,7 @@ class AgentRuntime:
 
             async def stream_outbox() -> None:
                 # While the adapter is busy — a tool call in flight, a sub-agent running inside it —
-                # it yields nothing, and what its tools emit must still reach the user (ADR 0244).
+                # it yields nothing, and what its tools emit must still reach the user.
                 while True:
                     await outbox_ready.wait()
                     outbox_ready.clear()
@@ -1770,10 +1770,10 @@ class AgentRuntime:
                             await emit(event)  # backpressure: a slow consumer paces the run
                             if isinstance(event, RunFinishedEvent) and error is None:
                                 # From the moment the consumer takes this, the reply is whole and the
-                                # rest of the turn is its commit (ADR 0164).
+                                # rest of the turn is its commit.
                                 delivery.finished_at = streamed
                             elif isinstance(event, RunStartedEvent) and unsaved_notice and not notice_sent:
-                                # The previous turn's commit failed after its writer had gone (ADR 0164).
+                                # The previous turn's commit failed after its writer had gone.
                                 # Logged like any streamed event, so a delivered prefix stays aligned.
                                 notice_sent = True
                                 notice = CustomEvent(
@@ -1785,7 +1785,7 @@ class AgentRuntime:
                     # The consumer cancelled us. Fall through to the aclose below (deterministic
                     # teardown — e.g. the Claude subprocess is terminated) and record the
                     # interrupted turn. Caught, not re-raised, so this task's single teardown+persist runs.
-                    # A reply the consumer already took whole is not an interrupted one (ADR 0164).
+                    # A reply the consumer already took whole is not an interrupted one.
                     cancelled = not delivery.reply_delivered
                     consumer_gone = True
                 except Exception as exc:  # surface as an AG-UI run error, then record the failed turn
@@ -1849,7 +1849,7 @@ class AgentRuntime:
                     # Unbound only after the close: a model call the SDK's teardown finalizes (a
                     # cancelled stream's usage) still bills this turn.
                     reset_llm_call_sink(calls_token)
-            # From here a detaching consumer no longer interrupts anything (ADR 0164).
+            # From here a detaching consumer no longer interrupts anything.
             delivery.committing = True
             if notice_sent:
                 # Outside the run's error handling on purpose: failing to forget the marker only
@@ -1860,7 +1860,7 @@ class AgentRuntime:
                 # The adapter's post-stream finalize never ran, so usage is only partial. Memory is
                 # whatever the adapter left on the way out: nothing, or — for adapters that record
                 # the delivered user message so the next turn can see it — that message alone; the
-                # interrupted reply itself never advances memory (ADR 0013).
+                # interrupted reply itself never advances memory.
                 usage = dict(ctx.usage)
                 usage["status"] = "cancelled"
             elif error:
@@ -1894,7 +1894,7 @@ class AgentRuntime:
             else:
                 events_to_persist = buffered
             # A task still running past this point bills nothing: its rows miss the turn's commit
-            # and no later write picks them up (ADR 0163).
+            # and no later write picks them up.
             ctx.llm_calls = ctx.llm_calls + list(recorded_calls)
 
             # Persist the turn. A cancel can land *during* this step — the stream has finished
@@ -1960,7 +1960,7 @@ class AgentRuntime:
                 )
 
             # The after-reply producers run beside the commit, not after it: they read the reply,
-            # which is final, and their output rides the stream while it is still open (ADR 0164).
+            # which is final, and their output rides the stream while it is still open.
             after_reply_calls: list[dict] = []
             if self.after_reply and not cancelled and error is None and not (delivery.detached or delivery.superseded):
                 reply = AfterReply(
@@ -2008,18 +2008,18 @@ class AgentRuntime:
             if dropped and not moved_on:
                 # After the adapter's RUN_FINISHED, on purpose: RUN_FINISHED means the reply
                 # completed, not that the turn persisted, and this terminal error supersedes that
-                # terminal status (ADR 0056). Without it the browser shows a normal successful turn
+                # terminal status. Without it the browser shows a normal successful turn
                 # that vanishes on the next reload — which reads as data loss whether or not the
                 # refusal was correct.
                 await emit(RunErrorEvent(message=TURN_NOT_SAVED_MESSAGE, code="turn_not_saved"))
             elif dropped and delivery.reply_delivered:
                 # The writer already moved on: the conversation remembers, content-free, and its
-                # next turn says so (ADR 0164).
+                # next turn says so.
                 await _remember_unsaved_turn(db, tenant_id, conversation_id, principal)
 
             # Post-commit hooks + epilogue, for a committed turn (turn_index is not None) that
-            # wasn't cancelled or errored — a stop must not kick off fresh post-turn work
-            # (ADR 0013), and an errored turn gets no follow-up (its pre-response state, e.g.
+            # wasn't cancelled or errored — a stop must not kick off fresh post-turn work,
+            # and an errored turn gets no follow-up (its pre-response state, e.g.
             # the annotations extension's `before`-phase labels, already landed atomically inside
             # the persist transaction via `in_commit`). Only "active" turns reach this block, so
             # the `Epilogue.status` handed to producers is always "active" today.
@@ -2027,15 +2027,15 @@ class AgentRuntime:
                 after_commit_reached = True
                 ctx.assistant_text = assistant_text_from_events(events_to_persist)
 
-                # After-commit hooks + epilogue, under ONE wall-clock budget (ADR 0018 amended)
-                # so a slow hook or producer can never hold the stream open indefinitely
-                # (ADR 0013). Hooks run first — an extension that computes state for producers
+                # After-commit hooks + epilogue, under ONE wall-clock budget
+                # so a slow hook or producer can never hold the stream open indefinitely.
+                # Hooks run first — an extension that computes state for producers
                 # (e.g. the annotations extension's inline classify) hands it over via `ctx.extras`
                 # — then the producers. Everything is best-effort: whatever raises is logged and
                 # skipped, on budget expiry the rest is dropped and the stream still closes; the
                 # turn stays committed. NOTE: epilogue events are emitted live only — not in
                 # `events_to_persist` (already committed), so they do not replay on history reload;
-                # durable state must live elsewhere, e.g. `metadata.annotations` (#239).
+                # durable state must live elsewhere, e.g. `metadata.annotations`.
                 if space.turn_hooks or self.epilogue:
 
                     async def _emit(wire_event: Any) -> None:
@@ -2143,7 +2143,7 @@ class AgentRuntime:
             # The commit tail failed: whatever the after-reply producers would still say is moot.
             delivery.stop_after_reply()
             if delivery.reply_delivered and turn_index is None and (consumer_gone or delivery.detached):
-                # The commit failed after the writer had moved on: the next turn says so (ADR 0164).
+                # The commit failed after the writer had moved on: the next turn says so.
                 await _remember_unsaved_turn(db, tenant_id, conversation_id, principal)
             if not (consumer_gone or delivery.detached):
                 with contextlib.suppress(asyncio.QueueFull):
@@ -2174,8 +2174,7 @@ class AgentRuntime:
         reply, ``unseen`` badging one they have not opened yet) is appended by whichever extension
         contributes sharing, through ``augment_conversation_list`` — so the section is simply
         absent on a server without one. The row shape is identical either way; owned rows come
-        first, and neither half sorts the other's. A row pinned to a reserved sdk lists as ``read``
-        (ADR 0185).
+        first, and neither half sorts the other's. A row pinned to a reserved sdk lists as ``read``.
         """
         return await _conversations.list_conversations(
             self.db, principal, hooks=await self._read_hooks(), read_only_sdks=self._reserved_sdks
@@ -2207,11 +2206,11 @@ class AgentRuntime:
         assistant side; ``user`` carries the turn's input (from the log-only user-message event).
 
         Readable by the owner, by anyone the owner shared it with, or by any member of the
-        organization while a live org link exists (ADR 0017); anyone else reads ``None``, same
+        organization while a live org link exists; anyone else reads ``None``, same
         as a wrong id. ``permission`` tells a channel how much to enable — ``write`` means the
         caller may reply, ``read`` transcript only — and ``owned`` still gates the owner-only
         affordances (rename, delete, ratings). A conversation pinned to a reserved sdk reads as
-        ``read`` for its owner too, since no turn may be posted there (ADR 0185).
+        ``read`` for its owner too, since no turn may be posted there.
 
         A turn of this conversation still being saved is waited for (up to
         ``REPLAY_PERSIST_WAIT_S``): its reply has already reached the browser, and a replay read
@@ -2244,7 +2243,7 @@ class AgentRuntime:
 
     async def read_conversation_usage(self, principal: Principal, conversation_id: str) -> dict | None:
         """Every billed model call of a conversation, grouped by turn, for a usage panel. Its
-        owner's only (a share recipient reads ``None``, ADR 0216), with the same wait as
+        owner's only (a share recipient reads ``None``), with the same wait as
         :meth:`read_conversation` for a turn still being saved, so a read fired on
         ``RUN_FINISHED`` includes that turn."""
         if not await self._await_pending_save(principal, conversation_id):
@@ -2270,7 +2269,7 @@ class AgentRuntime:
     async def conversation_dependents(self, principal: Principal, conversation_id: str) -> list | None:
         """The conversations extensions derived from an owned one (``Extension.dependents``), for
         the owner to decide whether erasing the source should take them along. ``None`` for a
-        missing, erased or non-owned conversation; read-only (ADR 0184). Raises ``ErasureRefused``
+        missing, erased or non-owned conversation; read-only. Raises ``ErasureRefused``
         when the erase would refuse this set (a dependent of another owner, too many)."""
         return await _conversations.conversation_dependents(
             self.db, principal, conversation_id, extensions=self.extensions
@@ -2292,7 +2291,7 @@ class AgentRuntime:
 
         ``dependents_fingerprint`` — the one ``conversation_dependents`` handed out with what the
         owner was shown — is the owner's opt-in to erase, in the same transaction, the
-        conversations extensions derived from this one (``Extension.dependents``, ADR 0184). The
+        conversations extensions derived from this one (``Extension.dependents``). The
         server resolves them itself, so a caller never names them, and refuses unless it resolves
         that very set: nothing the owner was not shown is ever taken along. A dependent of another
         owner, too many, or a changed set raises ``ErasureRefused`` and nothing is erased. Left
@@ -2314,7 +2313,7 @@ class AgentRuntime:
 
     async def read_blob(self, principal: Principal, blob_id: str) -> tuple[bytes, str] | None:
         """An artifact's bytes and media type. Readable by the conversation's owner OR anyone it is
-        shared with — by grant or by a live org link (ADR 0017); a ref belonging to another
+        shared with — by grant or by a live org link; a ref belonging to another
         tenant, or to a conversation the caller can neither own nor read via a share, is ``None``.
 
         ``blob_id`` is the bare sha256 hexdigest ``ragbits.artifact`` events and user-message
@@ -2335,7 +2334,7 @@ def _log_dropped_on_erasure(rows: list[dict], conversation_id: str) -> None:
 
 
 async def _remember_unsaved_turn(db: Database, tenant_id: str, conversation_id: str, writer: Principal | None) -> None:
-    """Remember that ``writer``'s last turn here was not saved, or forget it with ``None`` (ADR 0164).
+    """Remember that ``writer``'s last turn here was not saved, or forget it with ``None``.
 
     Best-effort: the marker only decides whether a notice is shown, so a failed write is logged and
     never turns into a failure of the turn that made it."""
@@ -2354,7 +2353,7 @@ async def _turn_parent(
     requested: object,
     user_id: str | None,
 ) -> str | None:
-    """The turn's ``parent_conversation_id`` (ADR 0261).
+    """The turn's ``parent_conversation_id``.
 
     A conversation that exists keeps the parent it was created with, read as ``None`` once that
     parent is erased — one extra read, and only for a conversation that names one. A new one takes
@@ -2385,7 +2384,7 @@ def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint:
     - **No journal write.** ``_persist_journal_memory`` writes a full-state checkpoint instead of
       the adapter's delta whenever the journal head moved since the turn loaded its memory. A
       turn-start append would move the head every time, silently degrading every turn to a
-      checkpoint and undoing the per-turn deltas the journal (ADR 0015) exists for. Nothing here
+      checkpoint and undoing the per-turn deltas the journal exists for. Nothing here
       touches ``memory_journal``.
     - **No ``agui_events`` or ``turns`` row.** ``next_turn_index`` allocates from the MAX over both
       tables under the persist lock; a row written here would consume index N and leave the rest of
@@ -2405,7 +2404,7 @@ def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint:
     """
     store = AguiStore(db, sdk=sdk)
     # Same derivation as ``_persist_turn`` — the owner this turn was authorized against, not the
-    # writer. A write-shared conversation (ADR 0017) is legitimately continued by someone who
+    # writer. A write-shared conversation is legitimately continued by someone who
     # does not own it; passing the writer would make store.turn() refuse the registration as an
     # ownership violation and lose the row this function exists to create.
     owner_user_id = ctx.owner_user_id or (ctx.principal.user_id if ctx.principal else None)
@@ -2446,7 +2445,7 @@ def _persist_turn(
     id + the conversation's status + extension in-commit hooks), like the runners.
 
     Returns the committed ``turn_index`` so the caller can run the post-commit hooks and epilogue
-    against it. A dropped turn **raises** rather than returning a sentinel (ADR 0056): the writer
+    against it. A dropped turn **raises** rather than returning a sentinel: the writer
     has to be told their turn was not saved, and the caller cannot act on that through a value.
 
     A conversation erased while this run was streaming (the delete landed between load and
@@ -2461,7 +2460,7 @@ def _persist_turn(
     store = AguiStore(db, sdk=sdk)
     # The owner this turn was authorized against — the conversation's existing owner when continuing
     # one, the writer themselves when this turn creates it. Not simply the writer: a write-shared
-    # conversation (ADR 0017) is legitimately continued by someone who does not own it, and
+    # conversation is legitimately continued by someone who does not own it, and
     # passing the writer here would make store.turn() drop every such turn as an ownership violation.
     owner_user_id = ctx.owner_user_id or (ctx.principal.user_id if ctx.principal else None)
     # Who to bill this turn to: the *writer*, which for a write-shared conversation
@@ -2473,7 +2472,7 @@ def _persist_turn(
     # be the same answer in both (the adapter is long done by now, so it cannot change under us).
     turn_outcome = memory_outcome_of(ctx)
     # Redact before the transaction, not inside it: store.turn() takes redb's process-wide
-    # exclusive writer, and the credential scan over a large turn must not hold it (ADR 0057).
+    # exclusive writer, and the credential scan over a large turn must not hold it.
     wire_events = redacted_events(wire_events, ctx.conversation_id)
     try:
         with store.turn(
@@ -2557,7 +2556,7 @@ def _persist_turn(
                     )
     except (ConversationErasedError, ConversationOwnershipError) as exc:
         # `cause` is the only place the erase/revoke distinction survives: the wire code is
-        # deliberately neutral (ADR 0056 — the grantee reads it, and the owner's choice of action is
+        # deliberately neutral (the grantee reads it, and the owner's choice of action is
         # not theirs to see), so without this an erase spike and a revoke spike would be one number.
         logger.info(
             "dropping the turn's persistence (conversation=%s, cause=%s): %s",
@@ -2582,8 +2581,8 @@ def _persist_turn(
             for ref in ctx.blob_refs:
                 if not cleanup.prefix(BLOB_REFS, ctx.tenant_id, ref, limit=1):
                     cleanup.delete(BLOBS, (ctx.tenant_id, ref))
-        # Re-raised, not swallowed into a `None`: the writer has to be told the turn was not saved
-        # (ADR 0056), and the caller cannot tell "dropped" from "committed" through a sentinel that
+        # Re-raised, not swallowed into a `None`: the writer has to be told the turn was not saved,
+        # and the caller cannot tell "dropped" from "committed" through a sentinel that
         # a successful turn could never return anyway. Raised *after* the cleanup commits, so the
         # compensating write is not skipped by the unwind.
         raise
@@ -2595,7 +2594,7 @@ def _persist_journal_memory(db: Database, ctx: TurnContext, cipher: PayloadCiphe
 
     The policy itself — which outcomes journal nothing, when a delta may append and when the full
     state must be checkpointed — is :func:`~rb2.core.persistence.journal_turn_memory`, shared
-    with the host's commit pipeline (ADR 0127 §4) so the two writers cannot drift apart on it.
+    with the host's commit pipeline so the two writers cannot drift apart on it.
     This is the runtime's binding of that policy to a :class:`~rb2.core.adapter.TurnContext`:
     the loaded state and the journal head the turn loaded at.
     """

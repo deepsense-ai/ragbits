@@ -3,8 +3,8 @@
  * and the URL-driven path the full/standalone app keeps.
  *
  * These drive the real widget over a stubbed `fetch`, so what's under test is the whole trigger →
- * resolve → open → read-only chain, not a mocked-out middle. Note there is no redemption step
- * (ADR 0017): the token resolves to a conversation id and the *read* is what grants access, so
+ * resolve → open → read-only chain, not a mocked-out middle. Note there is no redemption step:
+ * the token resolves to a conversation id and the *read* is what grants access, so
  * the request is an idempotent GET and opening the same link twice is ordinary, not a double-spend.
  */
 import { cleanup, render, screen, waitFor } from '@testing-library/react'

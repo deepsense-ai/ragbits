@@ -16,10 +16,10 @@ dependencies = [
 # `PydanticSimulatedUser` duck-types an injected agent and never imports pydantic_ai itself; this
 # extra only documents the version the helper is tested against.
 pydantic-ai = ["pydantic-ai-slim>=2.1.0,<3"]
-# The simulation-runs dataset is a provider of rb2-analytics (ADR 0270), loaded only by it.
+# The simulation-runs dataset is a provider of rb2-analytics, loaded only by it.
 analytics = ["rb2-analytics"]
 
-# The entry point is inert on purpose (ADR 0104): a simulation drives an agent with generated
+# The entry point is inert on purpose: a simulation drives an agent with generated
 # traffic, so nothing turns on by installation. A main file hands explicitly registered test
 # targets to `RagbitsApp.use(simulations(...))`.
 

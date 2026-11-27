@@ -3,7 +3,7 @@
  *
  * `rb2-bugreports` has shipped a `status` triage lifecycle and nothing has ever moved it; this is
  * the screen that does. Where a report *got to* is the launcher's own record beside the project's
- * copy of the report (ADR 0146): the report is the project's, the decision is the operator's, and a
+ * copy of the report: the report is the project's, the decision is the operator's, and a
  * report about a stopped project is still triageable — which is the one that most needs answering.
  *
  * The launcher answers with one page of the project's reports at a time, so the filters and the
@@ -325,8 +325,8 @@ function ReportLine({
               {statusLabel(triage?.status ?? report.status)}
             </span>
           ) : (
-            // A thumb is a signal about an answer, not a piece of work anyone accepts or declines
-            // (ADR 0016), so the column is empty for one rather than inventing a lifecycle.
+            // A thumb is a signal about an answer, not a piece of work anyone accepts or declines,
+            // so the column is empty for one rather than inventing a lifecycle.
             <span className="reportStatus isNone">—</span>
           )}
         </td>

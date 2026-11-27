@@ -144,7 +144,7 @@ export interface ChatWidgetProps {
      * widget already points back at the host page — the host only has to route its own `?share=`
      * param here. Redemption runs once per distinct token value: passing a new token later (an SPA
      * route change) opens it; a re-render with the same token does not. Nothing is consumed —
-     * the token resolves to a conversation and the read is what grants access (ADR 0017) — so
+     * the token resolves to a conversation and the read is what grants access — so
      * handing the same token twice is harmless rather than a double-spend.
      *
      * Embedded-only: the full/standalone variant owns its URL and picks `?share=` up from it, so it
@@ -203,7 +203,7 @@ export interface ChatWidgetProps {
     getForwardedProps?: (run: { resume: boolean }) => Record<string, unknown>
     /**
      * Keep the turns this browser streams, as they streamed, in its IndexedDB, and show them in
-     * place of the server's stored copy when a conversation is opened here again (ADR 0159) — for
+     * place of the server's stored copy when a conversation is opened here again — for
      * an application whose persistence policy rewrites what it saves (redaction, say), so the
      * writer keeps seeing their own answers in full on this browser while every other device sees
      * the saved record. Nothing kept is ever sent to the server.
@@ -316,7 +316,7 @@ function ChatWidgetSession({
         url, baseUrl, token, variant, hostPlugins, onAuthError, getForwardedProps, localTranscripts,
     })
     const controller = owner?.controller
-    // Whose turns this browser keeps (ADR 0159): the gate's verified user, reported straight into
+    // Whose turns this browser keeps: the gate's verified user, reported straight into
     // the controller rather than through an effect, so the open that follows admission already
     // reads the right user's copy. Remembered for a controller that is replaced afterwards.
     // Re-applied in a layout effect: those all run before any passive one, so it lands before the
@@ -421,7 +421,7 @@ function ChatWidgetSession({
                     // sign-in gate open (see fetchUiConfig's docstring). Warn on every attempt:
                     // a CORS-rejected origin looks exactly like this (the server even logs 200s,
                     // the page sees nothing), and a silent retry loop cost a debugging session
-                    // once (#37).
+                    // once.
                     if (cancelled) return
                     console.warn(
                         `[ragbits] /api/config unreachable from ${baseUrl} — retrying in 3s. ` +
@@ -486,8 +486,8 @@ function ChatWidgetSession({
         FeedbackContribution | undefined
     >(undefined)
     // The composer's slash menu, filled by plugins (rb2-skills, an app's own commands) through
-    // `ctx.setSlashCommands` (ADR 0126). Each plugin holds its own share, keyed by its name, and the
-    // menu offers them merged (ADR 0158); the widget renders the contributions and owns none.
+    // `ctx.setSlashCommands`. Each plugin holds its own share, keyed by its name, and the
+    // menu offers them merged; the widget renders the contributions and owns none.
     const [slashContributions, setSlashContributions] = useState<
         Readonly<Record<string, readonly SlashCommand[]>>
     >({})
@@ -567,7 +567,7 @@ function ChatWidgetSession({
     // redirect provider, a username/password form, or both.
     const authGate = variant === 'full' && uiConfig.authEnabled && !token
     // With sign-in off there is one user, and nothing for the gate to report; with a host token the
-    // widget never learns who it is, so it keeps nothing (ADR 0159) — nor does an embedded widget on
+    // widget never learns who it is, so it keeps nothing — nor does an embedded widget on
     // cookie sign-in, which has no gate to report the user. A layout effect, for the reason above.
     const anonymous = configReady && !token && !uiConfig.authEnabled
     useLayoutEffect(() => {
@@ -641,7 +641,7 @@ function ChatWidgetSession({
             // 503'd under the dev escape hatch), and it needs the `rb2-shares` extension to be
             // installed at all — without it every share route 404s, so offering the affordance
             // would hand the user a button that cannot work. Key presence in `features` is how a
-            // surface learns an extension is on (ADR 0059).
+            // surface learns an extension is on.
             sharingEnabled={(!!token || uiConfig.authEnabled) && 'shares' in uiConfig.features}
             shareNotice={shareNotice}
             onDismissShareNotice={controller.dismissNotice}
@@ -756,9 +756,9 @@ function Chat({
     onFeedbackContribution: (
         contribution: FeedbackContribution | undefined
     ) => void
-    /** The plugin-contributed slash menu (ADR 0126); undefined → a leading `/` is just text. */
+    /** The plugin-contributed slash menu; undefined → a leading `/` is just text. */
     slashCommands?: readonly SlashCommand[]
-    /** One plugin's share of the slash menu, by plugin name (ADR 0158). */
+    /** One plugin's share of the slash menu, by plugin name. */
     onSlashCommands: (plugin: string, commands: readonly SlashCommand[] | undefined) => void
     openedConversation: OpenedConversation | null
     /** Conversations answering off-screen — marked in the rail so a writer who started several
@@ -799,7 +799,7 @@ function Chat({
     // What a send would interrupt: a run still producing its reply. Once its RUN_FINISHED has
     // folded the server commits the turn regardless, so the composer (and the chips) are live
     // again and a send closes the old stream first (`ChatStore.sendMessage`).
-    // Also while some of the run's cards are answered and wait for the rest (ADR 0217): a send would
+    // Also while some of the run's cards are answered and wait for the rest: a send would
     // drop those answers, so the rest are answered first.
     const sendBlocked = (streaming && !replyFinished) || answersQueued
     const refreshTick = useConversationRefresh({
@@ -808,7 +808,7 @@ function Chat({
         idle: !streaming && !finishing,
         onRefresh: onRefreshConversation,
     })
-    // A host override wins; otherwise the caps the server publishes (ADR 0102), or none.
+    // A host override wins; otherwise the caps the server publishes, or none.
     const composerLimits = uploadLimits !== undefined ? uploadLimits : uiConfig.uploadLimits
     const compact = variant === 'embedded'
     // Which of the two history surfaces this width and variant get. The rail is a column beside the
@@ -817,7 +817,7 @@ function Chat({
     // conversations at all.
     const historyAsPanel = compact || !wideEnoughForRail
     // Wherever it fits, the rail is mounted: expanded it holds the conversations, collapsed it is
-    // an icon strip (ADR 0230). The header's brand, compose button and overflow menu all key off
+    // an icon strip. The header's brand, compose button and overflow menu all key off
     // whether it is mounted; only the conversation list and the labels key off whether it is open.
     const railMounted = !historyAsPanel
     const railExpanded = railMounted && showHistory
@@ -838,7 +838,7 @@ function Chat({
 
     // A refused message waiting to go back to the composer, and the writer's request to take it.
     // The nonce is the whole handshake: the notice cannot reach into the composer's state, so
-    // "Restore it" bumps a counter the composer watches (ADR 0056).
+    // "Restore it" bumps a counter the composer watches.
     const refusedDraft = useChatSelector(store, (s) => s.refusedDraft)
     const [restoreNonce, setRestoreNonce] = useState(0)
 
@@ -1259,8 +1259,8 @@ function Chat({
     }
 
     // Compacting now is a `/compact` message through the ordinary send, so the transcript shows
-    // it — offered only where an app contributed that command, i.e. its server takes it
-    // (ADR 0157). Never in a read-only share, which cannot send at all.
+    // it — offered only where an app contributed that command, i.e. its server takes it.
+    // Never in a read-only share, which cannot send at all.
     const canCompact =
         !readOnly && (slashCommands?.some((command) => command.name === 'compact') ?? false)
 
@@ -1382,7 +1382,7 @@ function Chat({
             {/* One bar, not two columns: conversations fill it and the workspace entries pin
                 to its foot, so a single toggle governs the whole thing. Collapsed, it is an icon
                 strip — brand, new conversation, search, the workspace entries, the account —
-                with the conversation list and the labels gone (ADR 0230).
+                with the conversation list and the labels gone.
                 Visibility is CSS, not a `hidden` utility — `.agui-rail` sets `display` from
                 unlayered CSS, which outranks Tailwind's layered utilities. */}
             {railMounted && (
@@ -1464,7 +1464,7 @@ function Chat({
                             />
                         )}
                     </div>
-                    {/* The workspace list (ADR 0142): the plugins' entries first, then the
+                    {/* The workspace list: the plugins' entries first, then the
                         widget's own. The header's overflow menu mirrors it where there is no
                         rail. */}
                     <div className="agui-rail-foot">
@@ -1522,7 +1522,7 @@ function Chat({
                         }
                         historyOpen={showHistory}
                         // Where there is no rail: the panel in place of the conversation. With a
-                        // rail, its own brand block carries the toggle (ADR 0230).
+                        // rail, its own brand block carries the toggle.
                         onToggleHistory={railMounted ? undefined : onToggleHistory}
                         onClose={onClose}
                         actionsSlotRef={setHeaderSlot}

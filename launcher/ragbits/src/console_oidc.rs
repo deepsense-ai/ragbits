@@ -1,13 +1,12 @@
-//! Redirect sign-in for the console: the launcher runs the OIDC dance itself (ADR 0068).
+//! Redirect sign-in for the console: the launcher runs the OIDC dance itself.
 //!
-//! [ADR 0024](../../../docs/adr/0024-remote-launcher-administration-trusts-an-edge-identity.md)
-//! gave the launcher one way to learn an external identity — believe headers an authenticating
+//! The launcher had one way to learn an external identity — believe headers an authenticating
 //! edge injected. That needs an edge in front, which many deployments do not have, and it can
 //! only ever assert "administrator", never a finer role. This module is the other way: the
 //! launcher is the OAuth2 client, so Cognito, Google and a corporate issuer are three entries in
 //! one list rather than three integrations.
 //!
-//! Shared authentication (ADR 0144) can create application accounts without console permissions.
+//! Shared authentication can create application accounts without console permissions.
 //! Installation ownership requires a valid one-time setup capability; a verified address alone
 //! never grants administration. Legacy console-only sign-in still requires a provisioned account.
 //!
@@ -16,8 +15,8 @@
 //! discovered endpoint must be https, the router owns the CSRF `state` and consumes it exactly
 //! once, and PKCE rides every exchange.
 //!
-//! **Identity comes from the ID token, verified against the issuer's published keys** (ADR 0072,
-//! amending ADR 0055's userinfo rule). See [`crate::console_id_token`] for the checks and the key
+//! **Identity comes from the ID token, verified against the issuer's published keys**.
+//! See [`crate::console_id_token`] for the checks and the key
 //! cache; what lives here is the flow that feeds it — the nonce minted at `start`, held server-side
 //! beside the PKCE verifier, and required to come back inside the token. Userinfo is not read
 //! anywhere, and there is no fallback to it: a path that reads identity from an unsigned body when
@@ -71,7 +70,7 @@ pub struct Authorization {
 
 /// One in-flight authorization, held between the redirect and the callback.
 ///
-/// The `nonce` is back (ADR 0072). It was removed when nothing verified it — "a nonce nothing
+/// The `nonce` is back. It was removed when nothing verified it — "a nonce nothing
 /// verifies is not replay protection, it is a field that reads like some" — and that objection is
 /// spent now that the ID token is checked for it. Note what it is and is not: it binds *this token*
 /// to *this authorization request* (OIDC Core §15.5.2), which the single-use state does not do,
@@ -214,7 +213,7 @@ struct DiscoveryDocument {
     issuer: Option<String>,
     authorization_endpoint: Option<String>,
     token_endpoint: Option<String>,
-    // No `userinfo_endpoint`: identity comes from the ID token (ADR 0072), so the field is not
+    // No `userinfo_endpoint`: identity comes from the ID token, so the field is not
     // read, and serde ignores a claim the struct does not name — an issuer publishing one is fine.
     jwks_uri: Option<String>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
@@ -319,9 +318,9 @@ pub struct ConsoleProvider {
     config: ConsoleProviderConfig,
     endpoints: tokio::sync::OnceCell<Endpoints>,
     /// The *cell* is once-only; the keys inside it are not. Endpoints do not rotate and keys do, so
-    /// `Jwks` owns its own TTL and refetch floor (ADR 0072).
+    /// `Jwks` owns its own TTL and refetch floor.
     jwks: tokio::sync::OnceCell<Jwks>,
-    /// Where GitHub is, for a `kind = "github"` provider (ADR 0276). Fixed, not discovered.
+    /// Where GitHub is, for a `kind = "github"` provider. Fixed, not discovered.
     github: crate::console_github::Endpoints,
 }
 
@@ -330,22 +329,22 @@ pub struct ExternalIdentity {
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
     pub expires_in: Option<u64>,
-    /// The issuer's opaque id for this person — the key of `admin/identities` (retired record 0069; current contract: ADR 0233).
+    /// The issuer's opaque id for this person — the key of `admin/identities`.
     pub subject: String,
     pub email: String,
     pub email_verified: bool,
-    /// What the developer sign-in page said about this person (ADR 0167); `None` on every other
+    /// What the developer sign-in page said about this person; `None` on every other
     /// path. Handed to the application's login hook, never stored in a launcher session.
     pub developer: Option<crate::developer_sign_in::DeveloperRecord>,
-    /// The verified token's `iss`, which the application pins the identity to (ADR 0237). `None`
+    /// The verified token's `iss`, which the application pins the identity to. `None`
     /// on a path with no issuer (the password form, the developer sign-in).
     pub issuer: Option<String>,
-    /// The verified claims the provider is configured to forward (`forward_claims`, ADR 0237);
+    /// The verified claims the provider is configured to forward (`forward_claims`);
     /// handed to the application's login hook only.
     pub forwarded_claims: serde_json::Map<String, serde_json::Value>,
     /// The token's `sub` when a configured `subject_claim` named a different id. An identity stored
     /// under it is re-keyed to `subject` at sign-in, so switching an existing provider to
-    /// `subject_claim` keeps the people who signed in before (ADR 0237). `None` everywhere else.
+    /// `subject_claim` keeps the people who signed in before. `None` everywhere else.
     pub previous_subject: Option<String>,
 }
 
@@ -356,7 +355,7 @@ struct TokenResponse {
     access_token: Option<String>,
     refresh_token: Option<String>,
     expires_in: Option<u64>,
-    /// The issuer's signed statement about who signed in — the identity (ADR 0072). OIDC Core
+    /// The issuer's signed statement about who signed in — the identity. OIDC Core
     /// §3.1.3.3 makes it REQUIRED, so a response without one is not an OIDC token response at all.
     id_token: Option<String>,
 }
@@ -412,13 +411,13 @@ impl ConsoleProvider {
         self.config.display_name.as_deref().unwrap_or(&self.config.name)
     }
 
-    /// The developer sign-in (ADR 0167): no issuer to redirect to, so `/api/auth/login/{name}`
+    /// The developer sign-in: no issuer to redirect to, so `/api/auth/login/{name}`
     /// sends the browser to the launcher's own sign-in page instead of [`Self::start`].
     pub fn is_developer(&self) -> bool {
         self.config.kind == ConsoleProviderKind::Developer
     }
 
-    /// Sign in with GitHub (ADR 0276): a redirect like an issuer's, with fixed endpoints and
+    /// Sign in with GitHub: a redirect like an issuer's, with fixed endpoints and
     /// identity read from GitHub's API instead of an ID token.
     pub fn is_github(&self) -> bool {
         self.config.kind == ConsoleProviderKind::Github
@@ -483,7 +482,7 @@ impl ConsoleProvider {
     /// returned so the router can mirror it into a cookie, which binds the flow to the browser that
     /// started it. The *verifier* never leaves the launcher and proves the redemption comes from the
     /// caller who began the flow. The *nonce* travels in the clear and comes back inside the ID
-    /// token, which is what stops a token minted for one sign-in completing another (ADR 0072).
+    /// token, which is what stops a token minted for one sign-in completing another.
     pub async fn start(
         &self,
         client: &reqwest::Client,
@@ -498,7 +497,7 @@ impl ConsoleProvider {
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(Sha256::digest(verifier.as_bytes()));
         if self.is_github() {
-            // No discovery and no nonce (ADR 0276); the state, the verifier and the per-address
+            // No discovery and no nonce; the state, the verifier and the per-address
             // cap are the same as an issuer's.
             let scopes = crate::console_github::scopes(
                 self.config.scopes.as_deref(),
@@ -597,7 +596,7 @@ impl ConsoleProvider {
         }
     }
 
-    /// Finish a sign-in: exchange the code, then verify the ID token it bought (ADR 0072).
+    /// Finish a sign-in: exchange the code, then verify the ID token it bought.
     ///
     /// The exchange is over TLS to a discovered, issuer-matched endpoint, so what comes back is the
     /// issuer's — but "came over a channel we trust" and "was signed by the party we trust" are
@@ -615,7 +614,7 @@ impl ConsoleProvider {
         let verifier = &flow.verifier;
         if self.is_github() {
             // The one provider with no ID token to verify: identity comes from GitHub's API, in
-            // `console_github` and nowhere else (ADR 0276).
+            // `console_github` and nowhere else.
             let github = crate::console_github::Client {
                 name: &self.config.name,
                 client_id: &self.config.client_id,
@@ -740,7 +739,7 @@ impl ConsoleProvider {
     }
 }
 
-/// The person's id at this issuer: `sub`, or the provider's `subject_claim` (ADR 0237). A configured
+/// The person's id at this issuer: `sub`, or the provider's `subject_claim`. A configured
 /// claim that is absent or not a non-empty string refuses the sign-in rather than falling back to
 /// `sub` — two ids for one person under one provider would be two identities.
 fn subject_for(config: &ConsoleProviderConfig, claims: &VerifiedClaims) -> Result<String> {
@@ -757,7 +756,7 @@ fn subject_for(config: &ConsoleProviderConfig, claims: &VerifiedClaims) -> Resul
 }
 
 /// Whether the address counts as verified: the token says so in any spelling issuers use, or its
-/// domain is one this provider's issuer controls (`verified_email_domains`, ADR 0237).
+/// domain is one this provider's issuer controls (`verified_email_domains`).
 fn email_is_verified(config: &ConsoleProviderConfig, claims: &VerifiedClaims, email: &str) -> bool {
     // Entra B2B guests do not inherit the tenant's authority over an email domain.
     // Apply this before forwarding a verification verdict to the application, too.
@@ -787,7 +786,7 @@ pub enum CompleteError {
     /// The exchange worked and the identity it bought did not survive checking.
     Untrusted(anyhow::Error),
     /// The person is who the provider says and this provider does not admit them: not an active
-    /// member of the organization a GitHub sign-in is restricted to (ADR 0276).
+    /// member of the organization a GitHub sign-in is restricted to.
     Refused(anyhow::Error),
 }
 
@@ -849,7 +848,7 @@ pub struct ConsoleProviders {
 impl ConsoleProviders {
     /// Build the registry, refusing two providers that claim one name: one of them would be
     /// unreachable, and finding that out from a login that silently went to the wrong issuer is
-    /// worse than not starting (the rule ADR 0049 sets on the project side).
+    /// worse than not starting (the same rule as on the project side).
     pub fn build(configs: &[ConsoleProviderConfig]) -> Result<Self> {
         let mut seen = std::collections::BTreeSet::new();
         for config in configs {
@@ -917,7 +916,7 @@ impl ConsoleProviders {
         self.providers.iter().find(|provider| provider.name() == name)
     }
 
-    /// The developer sign-in, when this launcher declares one (ADR 0167).
+    /// The developer sign-in, when this launcher declares one.
     pub fn developer(&self) -> Option<&ConsoleProvider> {
         self.providers.iter().find(|provider| provider.is_developer())
     }
@@ -1063,7 +1062,7 @@ mod tests {
         }
     }
 
-    /// GitHub has no issuer to name, and its token endpoint takes no public client (ADR 0276).
+    /// GitHub has no issuer to name, and its token endpoint takes no public client.
     #[test]
     fn a_github_provider_needs_a_client_and_its_secret_and_no_issuer() {
         let providers = ConsoleProviders::build(&[github(None)]).unwrap();
@@ -1541,7 +1540,7 @@ mod tests {
         assert!(err.to_string().contains("not https"), "{err}");
     }
 
-    // -- the nonce (ADR 0072) --------------------------------------------------------------------
+    // -- the nonce --------------------------------------------------------------------
 
     /// It binds *this token* to *this authorization request*, which the single-use state does not:
     /// the state proves only that some flow was started.

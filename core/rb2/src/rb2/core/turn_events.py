@@ -1,4 +1,4 @@
-"""Turn events: CUSTOM events agent code adds to the turn it is running in (ADR 0176).
+"""Turn events: CUSTOM events agent code adds to the turn it is running in.
 
 A tool that wants the client to show something beside its result, such as a card asking the user
 to connect a service, has no handle on the turn's stream: it runs inside an adapter, several frames
@@ -15,12 +15,12 @@ to be stored first) and is four call sites to keep in step. A plain event needs 
 one loop every adapter's events pass through carries it, and an adapter written tomorrow gets it
 without a line of its own.
 
-Names under ``ragbits.*`` are refused: they are core's (ADR 0001), and a tool
-emitting one would be speaking for the runtime. An extension names its events after its own id
-(ADR 0020), e.g. ``connections.required``. Core itself adds reserved events the same way through
-:func:`emit_core_event` — a sub-agent's run, wrapped in ``ragbits.subagent`` (ADR 0244).
+Names under ``ragbits.*`` are refused: they are core's, and a tool
+emitting one would be speaking for the runtime. An extension names its events after its own id,
+e.g. ``connections.required``. Core itself adds reserved events the same way through
+:func:`emit_core_event` — a sub-agent's run, wrapped in ``ragbits.subagent``.
 
-**The outbox is drained while a tool is still running** (ADR 0244). Draining only ahead of the
+**The outbox is drained while a tool is still running**. Draining only ahead of the
 adapter's next event meant everything a tool emitted reached the browser in one burst when the tool
 returned — fine for a connect card, useless for a sub-agent whose whole point is to be watched while
 it works. :func:`wake_on_push` hands the runtime an ``asyncio.Event`` set on every push, from any
@@ -44,7 +44,7 @@ from .._brand import EVENT_NAMESPACE
 
 logger = logging.getLogger("serve")
 
-#: CUSTOM-event namespaces only core may emit (ADR 0001): the wire's, which is also the package's.
+#: CUSTOM-event namespaces only core may emit: the wire's, which is also the package's.
 RESERVED_PREFIXES = (f"{EVENT_NAMESPACE}.",)
 
 

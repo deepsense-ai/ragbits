@@ -1,5 +1,5 @@
-"""The MCP channel (ADR 0265), service account keys (ADR 0266) and the project's OAuth authorization
-server (ADR 0267), end to end over HTTP.
+"""The MCP channel, service account keys and the project's OAuth authorization
+server, end to end over HTTP.
 
 What is worth pinning: nobody reaches a tool without a credential the identity seam resolves, and the
 challenge says where to get one; a person's token comes only from their consent, through PKCE, and opens

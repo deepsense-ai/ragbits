@@ -1,7 +1,7 @@
 """redb store for message ratings and conversation ratings. This extension owns the
 ``feedback/message_feedback`` and ``feedback/conversation_ratings`` tables;
 core never touches it — conversation erasure reaches it only through the extension's ``on_erase``
-seam (see ``__init__.extension``), which scrubs the rating rather than deleting it (ADR 0064).
+seam (see ``__init__.extension``), which scrubs the rating rather than deleting it.
 
 Every write is one short transaction scoped to the ``feedback`` module: the core conversation row
 is read inside it (reads may cross namespaces), the owner/gravestone predicate is applied in
@@ -9,7 +9,7 @@ Python, and the rating row is get-merged-put — the redb equivalent of the old 
 ``INSERT .. SELECT WHERE EXISTS .. ON CONFLICT DO UPDATE`` statement, race-free under the
 database's exclusive writer.
 
-Every write names its scope — ``Context(tenant_id, conversation_id)`` (ADR 0033). The tenant is
+Every write names its scope — ``Context(tenant_id, conversation_id)``. The tenant is
 already in the key, but the conversation reaches the change envelope only from the context, and
 without it an erase of that conversation leaves the rating's queued envelope in the outbox.
 """
@@ -19,7 +19,7 @@ from __future__ import annotations
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 from rb2.ext.record import CONVERSATIONS, Erased, now_utc, owned_by
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
+#: The extension id — durable, spelled once: the entry point, ``Extension.id``
 #: and the storage module handle all read it.
 EXTENSION_ID = "feedback"
 FEEDBACK_MODULE = ModuleHandle(EXTENSION_ID)
@@ -30,7 +30,7 @@ FEEDBACK_MODULE = ModuleHandle(EXTENSION_ID)
 FEEDBACK = FEEDBACK_MODULE.table("message_feedback", key=("tenant_id", "conversation_id", "message_id"))
 
 # -> {user_id, rating, rated_at, first_rated_at}
-# A conversation rating (ADR 0287): the owner's one current 0-5 rating of a whole conversation.
+# A conversation rating: the owner's one current 0-5 rating of a whole conversation.
 # Its own table, never a message_feedback row — the thumbs keep their shape and their sinks.
 CONVERSATION_RATINGS = FEEDBACK_MODULE.table("conversation_ratings", key=("tenant_id", "conversation_id"))
 
@@ -59,9 +59,9 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
     What is left is "somebody was happy with a message here", against a conversation that is by
     then a gravestone: no quote, no person, nothing to read. Deleting it outright — which is what
     this hook used to do — took the row out of the operator's Reports tab as well, so a thumbs-up
-    somebody left last month vanished the day its author cleared their own history
-    (ADR 0064). The scrubbed rows travel with the erase command so the aggregate keeps them
-    too (ADR 0063)."""
+    somebody left last month vanished the day its author cleared their own history.
+    The scrubbed rows travel with the erase command so the aggregate keeps them
+    too."""
     scrubbed: list[dict] = []
     for key, row in view.prefix(FEEDBACK, tenant_id, conversation_id):
         row.update(user_id=None, comment=None, updated_at=now_utc())
@@ -85,7 +85,7 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     """The extension's ``on_tenant_erase`` hook: every rating of one tenant, deleted outright.
 
     Not the scrub :func:`erase_conversation` does. A rating survives the conversation it rated so
-    the *tenant's* operator keeps stable thumbs rates (ADR 0064); a tenant erase removes that
+    the *tenant's* operator keeps stable thumbs rates; a tenant erase removes that
     operator's tenant, gravestones and all, so there is no aggregate left for a scrubbed row to
     count towards and nothing for it to point at. The table is led by tenant — one prefix sweep."""
     return {
@@ -302,7 +302,7 @@ def _iso(value) -> str | None:
 
 
 class ConversationRatingStore:
-    """The owner's one current 0-5 rating of a whole conversation (ADR 0287), one row per
+    """The owner's one current 0-5 rating of a whole conversation, one row per
     ``(tenant_id, conversation_id)`` in ``feedback/conversation_ratings``.
 
     Every write checks the live-and-owned predicate inside its own transaction (the same one the

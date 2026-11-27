@@ -267,7 +267,7 @@ def seed(
             n_annotated += 1
             n_drifted += 1 if drifted else 0
 
-        # Stamped as the store stamps a live call (ADR 0124): the seeded spend is what a real
+        # Stamped as the store stamps a live call: the seeded spend is what a real
         # deployment would have recorded, unpriced minority included.
         stamps = price_calls([row for _, _, row in calls])
         with db.write_sync() as txn:

@@ -141,7 +141,7 @@ class OAuth2AuthenticationBackend:
         if nonce:
             # OIDC Core §3.1.2.1. Unlike the verifier this one travels in the clear, because it is
             # not a secret: the issuer has to copy it into the ID token for the callback to compare,
-            # and what makes it binding is that the *stored* copy never left this server (ADR 0072).
+            # and what makes it binding is that the *stored* copy never left this server.
             params["nonce"] = nonce
         # ``&`` when the endpoint already carries a query, not always ``?``. Every value below is
         # escaped, but the base is the issuer's own: an ``authorization_endpoint`` published as
@@ -160,7 +160,7 @@ class OAuth2AuthenticationBackend:
         """Redeem ``code`` for the issuer's ID token, authenticating this client the way it asked to be.
 
         Only the ``id_token`` is read out of the response: it is the issuer's *signed* statement
-        about who signed in, and identity comes from it (ADR 0072). The ``access_token`` beside it is
+        about who signed in, and identity comes from it. The ``access_token`` beside it is
         a bearer for the issuer's own APIs, which no ID-token flow here presents — so it is not
         returned, and cannot be persisted or logged by accident. ``None`` for a failed exchange *and*
         for a response with no token in it: OIDC Core §3.1.3.3 makes ``id_token`` REQUIRED, so its
@@ -169,12 +169,12 @@ class OAuth2AuthenticationBackend:
         return self._token_field(await self._redeem(code, code_verifier), "id_token")
 
     async def exchange_code_for_access_token(self, code: str, code_verifier: str | None = None) -> str | None:
-        """Redeem ``code`` for an access token, for an issuer that mints no ID token (ADR 0165).
+        """Redeem ``code`` for an access token, for an issuer that mints no ID token.
 
         The token is the caller's to present to the issuer's own API *during this sign-in* and then
         drop — it is never handed to :meth:`authenticate_with_claims`, so it cannot reach a session
         row. Asking for this on an issuer that does mint an ID token would be reading identity off
-        an unsigned API answer when a signed one is on offer, which ADR 0072 rules out.
+        an unsigned API answer when a signed one is on offer, which is ruled out.
         """
         if self.provider.jwks_url:
             raise ValueError(f"provider {self.provider.name!r} mints ID tokens; identity must come from one")
@@ -259,7 +259,7 @@ class OAuth2AuthenticationBackend:
             user = user.model_copy(update={"groups": await self.groups_for(user)})
 
         # What this issuer's group mapping derives, decided before anything is written: a sign-in
-        # the mapping refuses must leave no trace (ADR 0237).
+        # the mapping refuses must leave no trace.
         mapping = self.provider.group_roles
         derived = None
         if mapping is not None:
@@ -286,8 +286,8 @@ class OAuth2AuthenticationBackend:
         """Resolve verified ID-token claims to an account and write the session they earn.
 
         The claims are the caller's to have verified — this method is reached only from a redirect
-        provider that has already run :func:`~rb2.auth.id_token.verify_id_token` over them
-        (ADR 0072). It was once ``authenticate_with_token``, which fetched userinfo itself; that
+        provider that has already run :func:`~rb2.auth.id_token.verify_id_token` over them.
+        It was once ``authenticate_with_token``, which fetched userinfo itself; that
         endpoint is no longer read anywhere, by anyone, on any redirect path. A fallback to it would
         make verification optional in practice, which is the one thing the decision rules out.
         """
@@ -296,7 +296,7 @@ class OAuth2AuthenticationBackend:
             mapping = self.provider.group_roles
 
             # The account this sign-in resolves to may not be the one the factory proposed: an
-            # identity linked earlier wins over the address (retired record 0069; current contract: ADR 0237).
+            # identity linked earlier wins over the address.
             # Take the id back and stamp the session with it, or ownership and the session would name an
             # account that is not
             # the one the directory actually holds.
@@ -309,7 +309,7 @@ class OAuth2AuthenticationBackend:
                 tenant_key=user.metadata.get("tenant_key"),
                 email_verified=claim_is_true(user.metadata.get("verified_email")),
                 subject=user.subject,
-                # The issuer the verified token named, which pins the identity (ADR 0237). Absent on a
+                # The issuer the verified token named, which pins the identity. Absent on a
                 # claims set that carries none — the launcher's hook before it forwarded one.
                 issuer=str(claims["iss"]) if claims.get("iss") else None,
                 group_roles=(derived.roles or ()) if derived is not None else None,
@@ -380,8 +380,8 @@ class OAuth2AuthenticationBackend:
 
         except UnverifiedIdentity as exc:
             # Not an error in this server: the issuer authenticated someone and would not vouch for
-            # the address, so there is no account this sign-in may reach (retired record 0069; current
-            # contract: ADR 0237). A refusal the person can act on — ask an administrator — rather than a 500
+            # the address, so there is no account this sign-in may reach.
+            # A refusal the person can act on — ask an administrator — rather than a 500
             # that reads like a bug.
             logger.warning("Refused a %s sign-in: %s", self.provider.name, exc)
             return AuthenticationResponse(success=False, error_message=str(exc))

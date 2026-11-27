@@ -1,4 +1,4 @@
-"""[ADR 0228] What the channel says follows the asker's language, from the application's catalog."""
+"""What the channel says follows the asker's language, from the application's catalog."""
 
 import contextvars
 import re

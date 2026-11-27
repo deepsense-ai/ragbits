@@ -1,4 +1,4 @@
-"""[ADR 0103] The ``/api/permissions`` routes: the caller's standing, the catalog, the mappings and
+"""The ``/api/permissions`` routes: the caller's standing, the catalog, the mappings and
 the assignments — and above all what they *refuse*.
 
 Identity is stubbed with a header provider (``x-test-user`` / ``x-test-roles``) so the tests can
@@ -182,7 +182,7 @@ def test_a_mapping_naming_an_unknown_scope_is_refused(client):
 
 
 def test_a_console_edit_lands_on_the_next_request(client, tenant):
-    """[ADR 0222] No session to invalidate: the row is read on the request after it was written."""
+    """No session to invalidate: the row is read on the request after it was written."""
     db = client.app.state.db
     store = PermissionStore(db, Declarations.build())
     assert client.get("/api/reports", headers=MANAGER).status_code == 200
@@ -270,7 +270,7 @@ def test_the_anonymous_dev_principal_holds_every_scope(db_conn, tenant, monkeypa
         assert client.get("/api/reports").status_code == 403
 
 
-# --- the launcher console's face (ADR 0107) ------------------------------------------------------------
+# --- the launcher console's face ------------------------------------------------------------
 
 CONSOLE = "/api/console/permissions"
 

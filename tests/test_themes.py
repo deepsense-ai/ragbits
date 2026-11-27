@@ -1,4 +1,4 @@
-"""Themes (ADR 0272): a theme is an extension with a ``theme`` part, discovered under
+"""Themes: a theme is an extension with a ``theme`` part, discovered under
 ``rb2.themes``, worn by the chat through a generated stylesheet and by the admin console through
 the tokens ``/api/console/feature-config`` carries."""
 

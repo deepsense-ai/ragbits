@@ -3,7 +3,7 @@
 The Google client id/secret are read from the same environment variables the auth extension reads
 (``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``) but are declared here rather than imported from it:
 connections uses them to mint *connection grants*, which is its own concern, and borrowing auth's
-accessor was what made this package depend on a sign-in provider it never calls (undone by the identity seam, ADR 0039).
+accessor was what made this package depend on a sign-in provider it never calls (undone by the identity seam).
 """
 
 from __future__ import annotations

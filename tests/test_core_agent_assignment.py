@@ -1,4 +1,4 @@
-"""The agent-assignment seam (ADR 0268): one contributor may pin a new conversation's agent."""
+"""The agent-assignment seam: one contributor may pin a new conversation's agent."""
 
 from __future__ import annotations
 

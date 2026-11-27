@@ -54,9 +54,8 @@ on the server, in `cwd`.
 ## Cancellation, crashes, concurrency
 
 A stopped turn sends Pi's `abort`, closes the process and keeps the user's message but not the
-reply (ADR 0013). A crash fails its own turn with the tail of Pi's stderr; the next turn starts a
+reply. A crash fails its own turn with the tail of Pi's stderr; the next turn starts a
 fresh process from the journal. Concurrent conversations are concurrent processes.
 
 `app.agent`-style function registration is not supported — serve `PiAgentAdapter` directly. See
-ADR 0249 for the design and
 `examples/pi_agent/` for a runnable server.

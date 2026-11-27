@@ -1,4 +1,4 @@
-"""A Claude Agent SDK agent as a ragbits sub-agent (ADR 0244, ADR 0245).
+"""A Claude Agent SDK agent as a ragbits sub-agent.
 
 The Claude Agent SDK has no agent object: an agent is the ``ClaudeAgentOptions`` a ``query()`` runs
 with, and its output is text unless the options carry an ``output_format`` JSON schema. So a
@@ -14,7 +14,7 @@ are the ``ResultMessage``'s per-model usage, one ``llm_calls`` row each (``runne
 
 :func:`subagent_tool` hands a declared sub-agent to an orchestrating Claude agent as a tool of an
 in-process MCP server. A Claude orchestrator served by ``ClaudeAgentAdapter`` takes the sub-agent's
-``tool_spec()`` in its ``tools`` instead (ADR 0250).
+``tool_spec()`` in its ``tools`` instead.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def _failure(result: ResultMessage) -> str:
 
 
 class ClaudeSubagentDriver:
-    """Runs a :class:`ClaudeSubagent` (or bare ``ClaudeAgentOptions``) as a sub-agent (ADR 0244)."""
+    """Runs a :class:`ClaudeSubagent` (or bare ``ClaudeAgentOptions``) as a sub-agent."""
 
     framework = "claude_agent"
 
@@ -132,9 +132,9 @@ def subagent_tool(subagent: SubagentDeclaration) -> SdkMcpTool[Any]:
     that fails is a tool result marked ``is_error``, not a failed turn.
 
     The sub-run names the call that delegated to it (``parentToolCallId``): the CLI sends that call's
-    ``tool_use_id`` with the request, and this package runs the handler under it (``tool_calls``,
-    ADR 0253). An orchestrator served by ``ClaudeAgentAdapter`` takes ``subagent.tool_spec()`` in
-    the adapter's ``tools`` rather than a server of its own (ADR 0250).
+    ``tool_use_id`` with the request, and this package runs the handler under it (``tool_calls``).
+    An orchestrator served by ``ClaudeAgentAdapter`` takes ``subagent.tool_spec()`` in
+    the adapter's ``tools`` rather than a server of its own.
     """
     sdk_tool, _ = _as_sdk_tool(subagent.tool_spec())
     return sdk_tool

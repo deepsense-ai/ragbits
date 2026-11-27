@@ -107,7 +107,7 @@ class Rated(ChatInterface):
 
 def test_a_rating_reaches_both_ragbits_feedback_and_the_v1_interface(db_conn, tenant, monkeypatch):
     """rb2-feedback stays the store of record; the v1 app is notified so its own analytics keep
-    receiving what they did on v1 (ADR 0023)."""
+    receiving what they did on v1."""
     import rb2
     from rb2.feedback.store import FEEDBACK
 

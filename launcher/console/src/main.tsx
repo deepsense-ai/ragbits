@@ -53,9 +53,9 @@ type Me = { subject:string; display_name:string; role:ConsoleRole; permissions?:
 type Instance = { id:string; revision:string; replica:number; healthy:boolean; ragbits_version:string|null }
 type Detail = Agent & { instances:Instance[]; config:{command:string[];env_file?:string;domain?:string;revisions?:unknown[]}; log_path?:string; live?:Record<string,unknown> }
 
-// The launcher's own version is the "current base" (ADR 0028): an image answers /health with the
+// The launcher's own version is the "current base": an image answers /health with the
 // ragbits it was built on, and one older than the launcher is on a stale base: its developer rebuilds
-// the image through the deployment's image pipeline (ADR 0028, ADR 0130).
+// the image through the deployment's image pipeline.
 // Images from before the field answer without it and show as "unknown", never as stale.
 type Base = { kind:'unknown' } | { kind:'current'; version:string } | { kind:'stale'; version:string; base:string }
 const versionParts = (v:string) => v.split(/[.+-]/).map(p => /^\d+$/.test(p) ? Number(p) : NaN)
@@ -77,7 +77,7 @@ const chatHref = (a:Pick<Agent,'chat_label'|'chat_url'>) => a.chat_label.startsW
 const initials = (name:string) => name.replace(/[^a-z0-9]/gi,'').slice(0,2).toUpperCase() || '··'
 
 /**
- * The project the console is about: a launcher runs one (ADR 0240). The one it was started for
+ * The project the console is about: a launcher runs one. The one it was started for
  * when it says so (`/` is that project's chat), else the one it lists.
  */
 export function currentProject(agents: {name:string}[], root: string|null|undefined): string {
@@ -163,9 +163,9 @@ function NotInstalled({route}:{route:Route}) {
 }
 
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
-    // The project's theme (ADR 0272): undefined until /api/plugins first answers, null for none.
+    // The project's theme: undefined until /api/plugins first answers, null for none.
     const [consoleTheme,setConsoleTheme]=useState<ConsoleTheme|null|undefined>(undefined)
-    // Every theme the project added — what the Plugins page's theme menu offers (ADR 0274).
+    // Every theme the project added — what the Plugins page's theme menu offers.
     const [consoleThemes,setConsoleThemes]=useState<ConsoleTheme[]>([])
     const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[pluginsLive,setPluginsLive]=useState(false),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[denied,setDenied]=useState(false),[route,setRoute]=useState<Route>(routeFromPath)
     const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))

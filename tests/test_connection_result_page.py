@@ -1,4 +1,4 @@
-"""The app-owned connection result page (ADR 0224): with ``connections(result_page=...)`` the OAuth
+"""The app-owned connection result page: with ``connections(result_page=...)`` the OAuth
 callback keeps its outcome under a one-time id and sends the popup to the app's page, which reads
 the outcome once. Without it, the callback renders its own page exactly as before."""
 

@@ -4,7 +4,7 @@
  * DOM or a server.
  *
  * A role is a *set* of permissions, and the draft holds it as one: a map from permission id to
- * `true`. Flattening to a list happens once, at submit. A launcher runs one project (ADR 0240), so
+ * `true`. Flattening to a list happens once, at submit. A launcher runs one project, so
  * a ticked permission is the whole of a grant.
  */
 import type { Grant, PermissionInfo, Role } from '../permissions'

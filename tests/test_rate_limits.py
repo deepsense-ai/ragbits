@@ -1,4 +1,4 @@
-"""The fixed-window request cap itself (ADR 0058) and the env knobs that size it.
+"""The fixed-window request cap itself and the env knobs that size it.
 
 The routes that use it are covered where they live — ``/agui`` in ``test_serve_api.py``, the
 sharing routes in ``test_serve_shares.py``, the sign-in mint in ``test_auth_providers.py``. What is
@@ -44,7 +44,7 @@ def test_the_window_resets_when_it_ages_out() -> None:
 
 
 def test_a_limit_of_zero_disables_the_cap_entirely() -> None:
-    """0 disables — the same spelling RAGBITS_BUG_REPORTS_PER_HOUR has used since ADR 0016. Nothing is
+    """0 disables — the same spelling RAGBITS_BUG_REPORTS_PER_HOUR uses. Nothing is
     counted either, so a disabled cap cannot leak memory."""
     limit = FixedWindowLimit(limit=0)
     assert [limit.check("alice") for _ in range(50)] == [0] * 50

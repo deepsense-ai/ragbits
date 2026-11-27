@@ -6,7 +6,7 @@ or a serve extension) writes only under its own prefix and may read every module
 Enforcement lives here, in :class:`WriteView` — it is a guard against accidental coupling, not
 a security boundary; extensions are in-process trusted code.
 
-The write discipline (constitutional for the serving layer):
+The write discipline (fundamental to the serving layer):
 
 - redb has ONE writer at a time. A write transaction is opened, used, and committed within a
   single synchronous call frame — usually a worker thread via ``asyncio.to_thread``. **Never
@@ -78,7 +78,7 @@ def _owner(table: TableRef | str) -> str:
 
 @dataclass(frozen=True)
 class Context:
-    """What the writer of a transaction knows about the scope of its writes (ADR 0033).
+    """What the writer of a transaction knows about the scope of its writes.
 
     Handed to :meth:`Database.write_sync` as ``replicate=Context(...)`` and passed through to the
     installed :attr:`Database.outbox_writer`, which turns the transaction's change journal into
@@ -94,12 +94,12 @@ class Context:
 
 #: ``writer(txn, journal, context)`` — installed once by the history layer; called inside every
 #: write transaction that recorded at least one replicating change, with an **unrestricted** view
-#: of the same transaction, right before commit (ADR 0033). Must not do I/O.
+#: of the same transaction, right before commit. Must not do I/O.
 OutboxWriter = Callable[["WriteView", "ChangeJournal", Context], None]
 
 
 class ChangeJournal:
-    """The rows one write transaction wrote to **replicating** tables (ADR 0027).
+    """The rows one write transaction wrote to **replicating** tables.
 
     Attached to every :class:`WriteView` once a schema is applied (and carried through
     :meth:`WriteView.scoped`, so an extension's ``in_commit`` writes are captured too), it
@@ -107,7 +107,7 @@ class ChangeJournal:
     for tables in ``replicating`` — the full names :func:`~rb2.db.apply_schemas` collected from
     every module's declarations. Writes to tables that opt out (derived indexes, nonces) are not
     recorded. The recorder is what lets a transaction's outbox row be derived from what it
-    actually wrote, rather than hand-listed per table (ADR 0033).
+    actually wrote, rather than hand-listed per table.
 
     ``replicating=None`` means no schema has been applied to the database; nothing is recorded.
     """
@@ -210,7 +210,7 @@ class WriteView(ReadView):
     ) -> None:
         super().__init__(txn, codec=codec)
         self.module_id = module_id
-        #: Records replicating writes for the outbox (ADR 0027, ADR 0033); ``None`` on a
+        #: Records replicating writes for the outbox; ``None`` on a
         #: ``replicate=False`` transaction or before any schema is applied.
         self.journal = journal
 
@@ -367,12 +367,12 @@ class Database:
         #: Every declared table's spec by full name, set alongside ``replicating`` — what an outbox
         #: writer needs to read a journaled key by column name.
         self.specs: dict[str, TableSpec] = {}
-        #: The outbox writer of ADR 0033, installed once by the history layer at boot. Until
+        #: The outbox writer, installed once by the history layer at boot. Until
         #: one is installed, journaled changes commit without an outbox row (a database opened
         #: by a tool, or before the history layer is up).
         self.outbox_writer: OutboxWriter | None = None
         #: Called after a write transaction that carried a journal with changes has committed
-        #: (ADR 0030: the commit, not a clock, triggers the replication drain). Runs on the
+        #: (the commit, not a clock, triggers the replication drain). Runs on the
         #: committing thread, so a hook must only signal — never block or write.
         self._commit_hooks: list[Callable[[ChangeJournal], None]] = []
         self._claim: ContextVar[ConversationClaim | None] = ContextVar("ragbits_conversation_claim", default=None)
@@ -570,7 +570,7 @@ class Database:
         Must be entered and exited within one synchronous call frame — never across an
         ``await``. Blocks (GIL released) until the write slot frees.
 
-        **Every transaction is journaled** once a schema is applied (ADR 0033): on clean
+        **Every transaction is journaled** once a schema is applied: on clean
         exit, if the view recorded any write to a replicating table and an
         :attr:`outbox_writer` is installed, the writer puts the outbox envelope into this same
         transaction, and only then does it commit — the rows and their envelope land together or

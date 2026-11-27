@@ -1,12 +1,12 @@
-"""Files a person attached in Slack, carried into the turn the way an upload is (ADR 0178).
+"""Files a person attached in Slack, carried into the turn the way an upload is.
 
 Whether the agent reads attachments at all is the application's decision, not the channel's:
 ``RagbitsApp.set_uploads(...)`` turns uploads on for every channel, under one set of caps the
-runtime's request gate enforces (ADR 0102, ADR 0168). Where uploads are on, each file is downloaded
+runtime's request gate enforces. Where uploads are on, each file is downloaded
 with the bot token — the token current at that moment, from the channel's token provider — and
 handed to the turn as native AG-UI multimodal content on the user message (``ImageInputContent`` …
 ``DocumentInputContent`` with a base64 ``data`` source and ``metadata.name``), exactly what the web
-composer sends (ADR 0011). The runtime then judges, dehydrates and records them like any upload.
+composer sends. The runtime then judges, dehydrates and records them like any upload.
 
 A Slack message is already sent when its files are read, so a file that cannot be taken is
 *skipped with a reason* — named in a note under the answer — rather than refusing the whole message

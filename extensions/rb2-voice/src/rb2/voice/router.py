@@ -1,4 +1,4 @@
-"""The ``/api/voice`` routes (ADR 0264). Built per app, so each server holds its own request window."""
+"""The ``/api/voice`` routes. Built per app, so each server holds its own request window."""
 
 from __future__ import annotations
 

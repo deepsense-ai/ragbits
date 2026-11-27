@@ -43,23 +43,23 @@ class TurnContext:
     session_store: Any | None = None
     principal: Principal | None = None
     # Which channel admitted this turn (the extension id of the channel — ``"web"`` for the chat
-    # frontend). Stamped by the runtime and persisted with the turn (ADR 0034): once two
+    # frontend). Stamped by the runtime and persisted with the turn: once two
     # channels can mint principals for one tenant, which surface a turn came through is not
     # derivable from anything else. ``None`` only on rows recorded before the field existed.
     channel_id: str | None = None
     # Which agent serves this turn — the registered name (``app.agent(name=...)``, the adapters
-    # key). The runtime resolves the agent's extension roster by it (ADR 0038): which hooks
+    # key). The runtime resolves the agent's extension roster by it: which hooks
     # run and in what order, which capabilities merge. ``None`` only on a context built by hand.
     agent_name: str | None = None
     # Who owns the conversation this turn was authorized against — set only when that is someone
-    # other than ``principal`` (a write-shared conversation, ADR 0017). The persist re-checks it
+    # other than ``principal`` (a write-shared conversation). The persist re-checks it
     # under the row lock, so a thread id that gets created and owned by a *different* user mid-run is
     # still refused; without it, every write grantee's turn would read as that violation.
     owner_user_id: str | None = None
-    # Who spoke this turn when that is not ``principal`` — the person behind a location's message
-    # (ADR 0197). Recorded and handed to the agent; never consulted for access.
+    # Who spoke this turn when that is not ``principal`` — the person behind a location's message.
+    # Recorded and handed to the agent; never consulted for access.
     speaker: Speaker | None = None
-    # The conversation this turn's conversation was started from — its parent (ADR 0261), or
+    # The conversation this turn's conversation was started from — its parent, or
     # ``None``. On the turn that creates the conversation it is the parent the client named in
     # ``forwardedProps.parent_conversation_id``, once core accepted it (a live conversation of the
     # same tenant and owner); on every later turn the one stored with the conversation, while that
@@ -80,8 +80,7 @@ class TurnContext:
     # without reading another extension's tables.
     tool_names: tuple[str, ...] = ()
     # what the model gets this turn — every extension's tool specs and context blocks, resolved
-    # by the runtime after the before-turn hooks and merged in the agent's extension order
-    # (ADR 0038).
+    # by the runtime after the before-turn hooks and merged in the agent's extension order.
     # The ONE field an adapter reads capabilities from: never ``extras``, never a catalog argument.
     # Declared after ``__init__`` so the dataclass needs no runtime import of the capability module.
     capabilities: Capability = field(default_factory=lambda: _empty_capability())
@@ -91,7 +90,7 @@ class TurnContext:
     #: value: which variant it is decides how (and whether) the turn is journalled. Left ``None``
     #: by an adapter with nothing to say, which :func:`memory_outcome_of` reads as ``NOTHING_RAN``.
     #: Set it after the turn's last event: a stop in between keeps this memory but not the events
-    #: still unsent, so memory would run ahead of the log (ADR 0161).
+    #: still unsent, so memory would run ahead of the log.
     memory_outcome: MemoryOutcome | None = None
     usage: dict = field(default_factory=dict)
     llm_calls: list[dict] = field(default_factory=list)

@@ -1,6 +1,6 @@
-"""Reactive context-window compaction for the Pydantic AI adapters (issue #34).
+"""Reactive context-window compaction for the Pydantic AI adapters.
 
-The rule is the journal ADR's (ADR 0015): compaction is reactive, with one retry.
+The rule: compaction is reactive, with one retry.
 
 Unlike OpenAI (server-side ``responses.compact``) and Claude (built-in autocompact), Pydantic AI
 ships only the *hook* for history processing — the summary itself is a model call someone must
@@ -12,7 +12,7 @@ single-shot "summarize all of this" call would die on the same context limit.
 The compacted history keeps the most recent messages verbatim (aligned to a user-turn boundary so
 no tool exchange is split) and replaces everything older with one summary exchange. Detection is
 deliberately narrow — only the provider's context-length rejection, never a generic 400 — and is
-typed-first: see :func:`is_context_limit` and ADR 0065.
+typed-first: see :func:`is_context_limit`.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ logger = logging.getLogger("serve")
 
 # One marker per provider wording. Every provider rides an HTTP 400 and words the rejection its own
 # way, so the set is widened to cover a provider rather than narrowed to shrink false positives —
-# the two costs are asymmetric, and ADR 0065 records why.
+# the two costs are asymmetric.
 #
 # Identical to the ragbits adapter's list, and asserted so by
 # `tests/test_ragbits_compaction.py::test_the_model_agnostic_adapters_agree_on_what_an_overflow_is`
@@ -106,7 +106,7 @@ def is_context_limit(exc: BaseException | None, message: str) -> bool:
 
     ``exc`` is ``None`` for a failure the SDK flattened before the adapter could keep it, and is
     some other exception type when consumer code wrapped the provider's error in its own; both fall
-    back to the message text, which is all that is left to go on. See ADR 0065. A ``RunFailure`` is
+    back to the message text, which is all that is left to go on. A ``RunFailure`` is
     the application's own verdict, never an overflow, whatever its message says.
     """
     if isinstance(exc, RunFailure):

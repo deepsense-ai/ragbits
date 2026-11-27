@@ -1,7 +1,7 @@
 """Pi coding agent adapter: ``pi --mode rpc``, one process per turn, Pi's session journalled.
 
 Pi (pi.dev, the ``pi`` CLI) has no Python SDK; its headless interface is RPC mode — JSON commands
-on stdin, agent events on stdout. A turn here is (ADR 0249):
+on stdin, agent events on stdout. A turn here is:
 
 1. materialise the conversation's stored Pi session as a working-copy session file
    (``session.write_session``) and write the turn's tool manifest and system-prompt files;
@@ -120,7 +120,7 @@ class PiAgentAdapter:
     #: Pi's ``--thinking`` level: ``off``, ``minimal``, ``low``, ``medium``, ``high``, ``xhigh``, ``max``.
     thinking: str | None = None
     #: Replaces Pi's default coding-assistant prompt. The turn's ``system`` context blocks are
-    #: appended either way (ADR 0038).
+    #: appended either way.
     system_prompt: str | None = None
     #: Pi's built-in tools (``read``, ``bash``, ``edit``, ``write``, ``grep``, ``find``, ``ls``).
     #: ``()`` — the default — enables none: a served agent does not get a shell on the server unless
@@ -162,14 +162,14 @@ class PiAgentAdapter:
         run_input = ctx.run_input
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 
-        # The stored session is the sole continuation source (ADR 0002): only the turn's newest user
+        # The stored session is the sole continuation source: only the turn's newest user
         # message comes off the run input, the rest of run_input.messages being the frontend
         # replaying history the session already holds.
         prior = load_entries(ctx.memory)
         user = last_user_message(run_input)
         message, images = _prompt(run_input, _with_turn_context(ctx, user[1] if user else ""))
         if not message.strip() and not images:
-            # A resume run carries no new input (ADR 0005) and Pi has no confirmation to resume.
+            # A resume run carries no new input and Pi has no confirmation to resume.
             ctx.memory_outcome = NoMemory(reason=NoMemoryReason.NOTHING_RAN)
             yield RunFinishedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
             return
@@ -202,7 +202,7 @@ class PiAgentAdapter:
                         await process.close(grace=self.shutdown_grace)
                         raise PiProcessError(process.exit_message("the Pi process exited mid-turn"))
                 except (asyncio.CancelledError, GeneratorExit):
-                    # The consumer stopped the turn (ADR 0013): stop Pi's work, keep the user's
+                    # The consumer stopped the turn: stop Pi's work, keep the user's
                     # message, never the reply.
                     await self._abort(process)
                     current = await self._finish(process, workspace)
@@ -429,7 +429,7 @@ def _write(path: Path, text: str) -> Path:
 
 
 def _with_turn_context(ctx: TurnContext, text: str) -> str:
-    """The user's text with this turn's ``turn``-placed context blocks ahead of it (ADR 0038).
+    """The user's text with this turn's ``turn``-placed context blocks ahead of it.
 
     Ahead, not behind: the blocks describe the message, so the model reads them first. A run with no
     text gets none — a block would then be the whole message, which no extension asked for."""
@@ -444,7 +444,7 @@ def _prompt(run_input: RunAgentInput, text: str) -> tuple[str, list[dict[str, An
 
     Pi takes images natively (base64 ``ImageContent``) and has no document input, so an uploaded
     text document is inlined into the message as a fenced block and anything else — a PDF, audio,
-    an image by URL — is dropped with a warning. Uploads ride the trailing user message (ADR 0005).
+    an image by URL — is dropped with a warning. Uploads ride the trailing user message.
     """
     images: list[dict[str, Any]] = []
     documents: list[str] = []

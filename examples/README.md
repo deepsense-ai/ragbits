@@ -25,6 +25,9 @@ server for the frontend.
 | [`agent_simulation/`](agent_simulation/README.md) | Console simulations against an offline fixture or an explicitly configured, tool-free LLM test agent. | see its README |
 | [`agui-components/`](agui-components/README.md) | A standalone FastAPI AG-UI mock server driving the event-browser frontend — every AG-UI event type, wire payload + rendered card. No SDK, no ragbits imports. | `mise r examples:agui-components`   |
 
+[`langfuse/`](langfuse/README.md) is not an agent either: it is the development-only self-hosted
+Langfuse stack `rb2-otel` can export to (`mise run langfuse:up`).
+
 [`_shared/`](_shared/README.md) is not an example: it holds the connected-tool classes
 (`calendar_tools`, `gmail_tools`, `drive_tools`) the travel examples share verbatim, plus the
 sign-in provider list and the dev OIDC issuer behind it.

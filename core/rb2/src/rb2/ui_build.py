@@ -7,14 +7,14 @@ at runtime. This tool is the step that crosses the language boundary instead:
 - ``ragbits-ui manifest`` prints ``{id: ui_dir}`` for every installed extension that ships UI —
   the same discovery path the server boots with, so the two cannot disagree.
 - ``ragbits-ui build`` writes the generated composition files into the **host app** — the SPA
-  source the installed channel declares (``Channel.app_dir``, ADR 0034; the web channel's is
+  source the installed channel declares (``Channel.app_dir``; the web channel's is
   the stock chat app) — (``ragbits-ui.plugins.json``, ``src/plugins.gen.ts``, ``src/plugins.gen.css``),
   runs the Vite build, and verifies the dist carries the ``ragbits-ui.json`` manifest naming every
   composed-in id — the manifest the web channel checks at boot (``verify_ui_manifest``).
 
 **This runs where the image is built, not where ragbits is developed.** A project's image serves its
 own frontend — the launcher's copy lives in the launcher's filesystem, which across workloads does
-not exist (ADR 0026) — so the wheel carries the web channel's app and the three packages it
+not exist — so the wheel carries the web channel's app and the three packages it
 compiles (``rb2.web.host_app``), and one line in an agent's Dockerfile is the whole integration::
 
     RUN ragbits-ui build --out /ui
@@ -82,9 +82,9 @@ def installed_ui_dirs() -> dict[str, Path]:
 def declared_host_apps() -> dict[str, Path]:
     """``{extension id: app_dir}`` for every installed extension whose channel declares a host app.
 
-    The host app is declared, not hardcoded (ADR 0034): the channel serving an SPA says where
+    The host app is declared, not hardcoded: the channel serving an SPA says where
     its source is, and this tool composes into it. The web channel ships in the wheel but is no
-    discovered extension — an application adds it (ADR 0168) — so its host app is read off a
+    discovered extension — an application adds it — so its host app is read off a
     default ``WebChannel``; every other channel is found by discovery, the same path as
     :func:`installed_ui_dirs`, so a build never depends on an application's main file."""
     from rb2.web import WEB_CHANNEL_ID, WebChannel
@@ -156,7 +156,7 @@ def plugin_sources(app_dir: Path, ui_dirs: dict[str, Path]) -> dict[str, tuple[s
 
     A host app that depends on an extension UI's package imports it by that name, and Tailwind reads
     the installed package's ``dist``: a second import by path would load a second copy of every
-    module the host also imports by name (ADR 0248). Otherwise the source path, which an in-repo app
+    module the host also imports by name. Otherwise the source path, which an in-repo app
     aliases to its sources."""
     src_dir = app_dir / "src"
     depends_on = host_dependencies(app_dir)

@@ -105,7 +105,7 @@ export interface ConversationViewProps {
     waitingReason?: string | null
     /**
      * Fold each run's earlier work — reasoning, tool calls, in-between text — into an "Earlier
-     * steps" node, keeping the latest work and every card, plan and error in view (ADR 0285). On by
+     * steps" node, keeping the latest work and every card, plan and error in view. On by
      * default; `false` shows every step, as an event browser wants.
      */
     foldWork?: boolean

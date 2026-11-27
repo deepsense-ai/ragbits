@@ -1,4 +1,4 @@
-"""Google sign-in for ``rb2-auth`` (ADR 0165).
+"""Google sign-in for ``rb2-auth``.
 
 Installing this distribution offers Google wherever ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``
 are set and the app states no provider list of its own; ``GGG_URL``/``GGG_TOKEN`` add group
@@ -47,7 +47,7 @@ def provider_from_env() -> OAuth2SignInProvider | None:
     """The ``rb2.auth.providers`` entry point: Google, when the environment configures it.
 
     The three tuning settings are the relying party's, not the issuer's, so the variables that tune
-    the generic OIDC provider tune Google too (ADR 0072). ``OIDC_AUDIENCE`` is not among them:
+    the generic OIDC provider tune Google too. ``OIDC_AUDIENCE`` is not among them:
     Google's ``aud`` is always the client id.
     """
     config = auth_config_from_env()

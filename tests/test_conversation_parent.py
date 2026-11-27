@@ -1,4 +1,4 @@
-"""A conversation may name its parent, and the sidebar nests it (ADR 0261).
+"""A conversation may name its parent, and the sidebar nests it.
 
 The parent is kept once, on the insert that creates the conversation, and only when it names the
 same owner's live conversation; anything else is dropped, never refused. Erasing a parent leaves its

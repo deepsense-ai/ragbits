@@ -2,16 +2,16 @@
 
 Core needs two things from whatever authenticates a deployment, and historically got both by
 importing ``rb2.auth`` directly — which is why six extension distributions ended up depending on
-a Google OAuth2 package none of them use (ADR 0039):
+a Google OAuth2 package none of them use:
 
 - **a principal** — who is calling, and which tenant they read and write under
   (:class:`~rb2.core.principal.Principal`);
 - **a directory** — who *other* people are, so a share can name them (:class:`UserDirectory`).
 
 Both arrive from an installed extension through ``Extension.identity`` (see
-:mod:`rb2.core.extension`), a **core-space** part in ADR 0020's taxonomy: it serves
+:mod:`rb2.core.extension`), a **core-space** part in the extension taxonomy: it serves
 ``/api/conversations``, ``/blobs`` and shares — ``rb2.serve`` routes over the runtime, not any one
-channel's — which is exactly what that ADR meant by calling ``rb2-auth`` the HTTP API's principal
+channel's — which is exactly what is meant by calling ``rb2-auth`` the HTTP API's principal
 producer. With no such extension installed there is no way to authenticate anyone, and every
 protected route 401s — unless the operator explicitly turned that off, which is
 :class:`NoAuthProvider` and nothing else.
@@ -54,7 +54,7 @@ from rb2.config import base_url, base_url_is_insecure, default_tenant, default_u
 
 from .principal import SERVICE_ACCOUNT, Principal, Speaker
 
-#: How a service account came to exist (ADR 0223). Unknown is an answer, not a default to be fixed:
+#: How a service account came to exist. Unknown is an answer, not a default to be fixed:
 #: it is what every account from before the field reads, and only a reliable record may change it.
 ORIGIN_AUTOMATIC = "automatic"
 ORIGIN_MANUAL = "manual"
@@ -196,12 +196,12 @@ class LinkRefused(Exception):
 
 
 class LinkedIdentities(Protocol):
-    """The identity seam's request-free half: who a *linked identity* is, and recording one (ADR 0186).
+    """The identity seam's request-free half: who a *linked identity* is, and recording one.
 
     A channel with no HTTP request from the person — a Slack message, a webhook — still holds a
     credential of a kind: the transport's signed statement that ``(provider, subject)`` said
     something. Whether that subject is an account this project admits is the identity contributor's
-    question, asked here without a ``Request``; the channel vouches for nothing (ADR 0034). The
+    question, asked here without a ``Request``; the channel vouches for nothing. The
     outcome is the same three-valued one as :meth:`IdentityProvider.resolve`, for the same reason:
     ``Absent`` (no such link — offer to connect), ``Rejected`` (a link to an account this project no
     longer admits — a disabled user is a 403 here exactly as on the HTTP chain), ``Resolved`` (the
@@ -232,7 +232,7 @@ class LinkedIdentities(Protocol):
 
 @dataclass(frozen=True)
 class ServiceAccount:
-    """A named account that is not a person (ADR 0220), as the identity contributor keeps it. Every
+    """A named account that is not a person, as the identity contributor keeps it. Every
     location assigned to it executes as it, so its ``roles``, grants, connections, memory and
     conversations are shared by all of them. ``name`` is unique within ``tenant_key``, the one trusted
     tenant it was created in, and addresses it from here on; ``disabled`` stops all of its locations.
@@ -240,7 +240,7 @@ class ServiceAccount:
     :meth:`LinkedIdentities.principal_for` with a location's identity, which answers a
     :data:`~rb2.core.principal.SERVICE_ACCOUNT` principal.
 
-    ``origin`` says how the account came to exist (ADR 0223): ``automatic`` when a policy created it,
+    ``origin`` says how the account came to exist: ``automatic`` when a policy created it,
     ``manual`` when an operator did, ``unknown`` when nothing recorded it — every account from before
     this field, which is never guessed from a name or an id. Written with the account, never changed
     by reusing it. ``origin_source`` names what created it (``slack-location-auto-create``)."""
@@ -262,7 +262,7 @@ class ServiceAccount:
 @runtime_checkable
 class ServiceAccounts(Protocol):
     """The identity contributor's record of service accounts and which locations are assigned to
-    them (ADR 0220) — the optional half of its request-free resolver that a channel's administration
+    them — the optional half of its request-free resolver that a channel's administration
     writes through. Implemented by the same object as :class:`LinkedIdentities`, because a location is
     resolved by the very read a linked person is: an identity row pointing at an account.
 
@@ -309,7 +309,7 @@ class LocationCreated:
     call, or by an earlier call that presented the same ``creation_key`` (a retry after a partial
     failure). ``created`` false is an assignment that was already there for another reason, which a
     caller must leave exactly as it is. ``account_created`` says something else: whether this call
-    made the *account*, which assigning a location to an existing one does not (ADR 0223)."""
+    made the *account*, which assigning a location to an existing one does not."""
 
     account: ServiceAccount
     created: bool
@@ -318,8 +318,8 @@ class LocationCreated:
 
 @runtime_checkable
 class LocationCreation(Protocol):
-    """The optional, create-only half of an identity contributor's location record (ADR 0207, ADR
-    0218): assign a location when it has no assignment, and never change one it has.
+    """The optional, create-only half of an identity contributor's location record:
+    assign a location when it has no assignment, and never change one it has.
 
     Kept apart from :class:`ServiceAccounts` on purpose. ``provision_location`` is an administrator's
     write — it moves a location — and a contributor without this capability keeps every manual
@@ -348,7 +348,7 @@ class LocationCreation(Protocol):
 
 @dataclass(frozen=True)
 class AccountRecord:
-    """One account as an identity contributor lists it for the console (ADR 0223): the structured
+    """One account as an identity contributor lists it for the console: the structured
     facts the Users and Service accounts lists, their filters and their bulk selection read. ``kind``
     is the only thing that says person or service account — never an id's prefix or a name. ``origin``
     is ``None`` on a person and a :class:`ServiceAccount` origin otherwise. ``roles`` and ``disabled``
@@ -384,7 +384,7 @@ SERVICE_ACCOUNT_KEY_PREFIX = "ragbits_sk_"
 
 @dataclass(frozen=True)
 class ServiceAccountKey:
-    """One key a service account is reached by over HTTP (ADR 0266), as the identity contributor lists
+    """One key a service account is reached by over HTTP, as the identity contributor lists
     it: never the secret, which exists only in what :meth:`ServiceAccountKeys.mint_key` answers once.
 
     ``resource`` is the URL the key was minted for — an MCP channel's endpoint — and the only place it
@@ -405,7 +405,7 @@ class ServiceAccountKey:
 
 @runtime_checkable
 class ServiceAccountKeys(Protocol):
-    """The identity contributor's keys for service accounts (ADR 0266) — optional, implemented by the
+    """The identity contributor's keys for service accounts — optional, implemented by the
     same object as :class:`ServiceAccounts`, because a key is a credential for an account it keeps and
     only it can say a presented one is good.
 
@@ -474,7 +474,7 @@ class IdentityContribution:
     so that an extension cannot register a principal resolver and a user table that disagree about
     who exists.
 
-    ``linked_identities`` is the request-free half (ADR 0186), a factory over the database for the
+    ``linked_identities`` is the request-free half, a factory over the database for the
     same reason, and in the same unit for the same reason again: who a linked subject *is* must be
     answered by the tables that say who exists, not by a second extension's opinion of them.
     """
@@ -532,7 +532,7 @@ class NoAuthProvider:
     async def resolve(self, request: Request) -> IdentityOutcome:
         return Resolved(dev_principal())
 
-    # The request-free half (ADR 0186), so the hatch is one object in both chains rather than a
+    # The request-free half, so the hatch is one object in both chains rather than a
     # branch in either: a channel with no request gets the same synthetic caller a browser does.
     async def principal_for(self, provider: str, subject: str) -> IdentityOutcome:
         return Resolved(dev_principal())
@@ -585,9 +585,9 @@ def sign_in_description(app: Any) -> dict[str, Any]:
     sign-in flow, exactly as the connections extension publishes its catalog on
     ``app.state.connections``. Core serves the payload without knowing what an ``AuthConfig`` is or
     that an OAuth2 provider has a ``name`` — it used to read both, which was the last place core
-    knew the Google package existed (ADR 0039).
+    knew the Google package existed.
 
-    Browser sign-in belongs to the launcher (ADR 0195). If an identity extension publishes no
+    Browser sign-in belongs to the launcher. If an identity extension publishes no
     description, the default still names launcher authority; it does not invent application-owned
     browser flows. The launcher supplies the provider offers to the auth extension.
 
@@ -620,13 +620,13 @@ def user_directory(app: Any) -> UserDirectory | None:
 
 
 def account_inventory(app: Any) -> AccountInventory | None:
-    """This app's account inventory (ADR 0223), or ``None`` when its identity contributor keeps none."""
+    """This app's account inventory, or ``None`` when its identity contributor keeps none."""
     resolver = linked_identities(app)
     return resolver if isinstance(resolver, AccountInventory) else None
 
 
 def linked_identities(app: Any) -> LinkedIdentities | None:
-    """This app's request-free identity resolver (ADR 0186), or ``None`` when no installed extension
+    """This app's request-free identity resolver, or ``None`` when no installed extension
     contributes one — the same shape as :func:`user_directory`, for the same off-request callers.
     The runtime holds the resolved chain (hatch included); this is the contributor's object alone."""
     factory = getattr(app.state, "linked_identities", None)

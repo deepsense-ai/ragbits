@@ -1,4 +1,4 @@
-//! The launcher's read-only client for a host's console-read surface (ADR 0127, `/api/host`).
+//! The launcher's read-only client for a host's console-read surface (`/api/host`).
 //!
 //! The record is the host's, not the launcher's: there is no launcher-side copy to scan, so the
 //! console's analytics, conversation index, transcript, linked blobs, reports and per-user usage are
@@ -297,7 +297,7 @@ fn detail(body: &Bytes) -> String {
 /// `PREFIX` plus percent-encoded path segments and query pairs.
 ///
 /// Every segment is encoded because a tenant is whatever the sign-in provider says it is and a
-/// conversation id is whatever the client sent (#236) — either may hold a slash, and a raw one
+/// conversation id is whatever the client sent — either may hold a slash, and a raw one
 /// would address a different route.
 fn path(segments: &[&str], query: &[(String, String)]) -> String {
     let mut url = reqwest::Url::parse("http://host/").expect("literal URL");
@@ -472,7 +472,7 @@ mod tests {
     }
 
     /// The launcher asks for names only when it has decided the operator may have them, so the
-    /// parameter is absent rather than false on the ordinary read (ADR 0145).
+    /// parameter is absent rather than false on the ordinary read.
     #[test]
     fn a_listing_asks_for_owner_names_only_when_it_was_told_to() {
         let plain = list_query(&crate::conversation::ListQuery::default());

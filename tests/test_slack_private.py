@@ -1,4 +1,4 @@
-"""[ADR 0214] Private personal work from a shared thread, end to end with real rb2-auth,
+"""Private personal work from a shared thread, end to end with real rb2-auth,
 rb2-permissions, rb2-connections (a Gmail grant of the person's own) and the Slack store.
 
 Pinned: only a linked asker is offered, and only they can start it; the private turn is a new
@@ -83,7 +83,7 @@ async def _asked_in_place(state, *, linked: bool = True, needs: bool = True):
     channel = _channel(state, "TRV")
     await _enable(state, channel)
     state["slack"].web.member_of[user] = [channel]
-    # The location's turn says it needs the asker's own access (ADR 0227) — or, with `needs=False`, doesn't.
+    # The location's turn says it needs the asker's own access — or, with `needs=False`, doesn't.
     state["agent"].extra = [CustomEvent(name=PERSONAL_ACCESS_EVENT, value={"reason": NEED})] if needs else []
     await _handle(state, _msg(state, user, "did my hotel confirmation come?", channel=channel, ts="1.0"))
     state["agent"].extra = []

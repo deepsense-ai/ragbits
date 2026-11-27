@@ -1,6 +1,6 @@
-"""Context-window rescue for the ragbits adapters (ADR 0015).
+"""Context-window rescue for the ragbits adapters.
 
-The promise ADR 0015 makes is not "compaction happens" — it is that a conversation which
+The promise is not "compaction happens" — it is that a conversation which
 outgrows the model does not dead-end. So these check both halves: the history really gets shorter,
 and the *next* turn can therefore run. Detection is checked as tightly as the rescue, because a
 false positive silently rewrites a user's history over an unrelated 400.
@@ -48,7 +48,7 @@ def _long_history(turns: int = 20) -> list[dict]:
         "context_length_exceeded",
         "This model's maximum context length is 8192 tokens",
         "prompt is too long: 250000 tokens",
-        # Verified against real provider text (2026-09-03) — see ADR 0065.
+        # Verified against real provider text (2026-09-03).
         "Input is too long for requested model",
         "input length and `max_tokens` exceed context limit",
         "The input token count (461428) exceeds the maximum number of tokens allowed (131072).",

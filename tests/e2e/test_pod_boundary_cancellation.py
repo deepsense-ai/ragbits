@@ -1,21 +1,23 @@
-"""Cancellation propagation across the pod boundary (ADR 0026, PR #95 item 28).
+"""Cancellation propagation across the pod boundary.
 
 With the local provider, cancellation is free by construction: a client disconnect unwinds the proxy's
-response future and a stop is a signal to the child's process group. Behind the Kubernetes provider
-the same two promises cross a pod boundary and become weaker guarantees that have to be proven:
+response future and a stop is a signal to the child's process group. Behind a remote provider that
+runs the image as a pod, the same two promises cross a pod boundary and become weaker guarantees that
+have to be proven:
 
 * **Disconnect** — the user stops a run; the launcher drops its upstream connection; the only thing
   that reaches the pod is a closed TCP socket. The run behind it must stop and be recorded
-  ``cancelled`` (the constitution: "user cancellation propagates to the work").
+  ``cancelled``: user cancellation propagates to the work.
 * **Termination** — a revision is removed or rolled; the kubelet sends SIGTERM to PID 1, waits
   ``terminationGracePeriodSeconds`` and then SIGKILLs. A run mid-stream must be torn down and
   recorded *inside* the grace period: a process still streaming when the SIGKILL lands loses the
   turn ("a failed or cancelled turn is still a recorded turn").
 
-Both run against the real reference agent image (``infra/docker/agent``) in a real container, which is
+Both run against the real reference agent image (``launcher/ragbits/assets/agent-image/reference``) in a
+real container, which is
 what a pod is once the API server is out of the picture: PID 1 semantics, a published port, SIGTERM
 then SIGKILL after the grace period (``docker stop --time`` is the kubelet's sequence verbatim). The
-grace period is the provider's own default, so the test moves when the mapping does.
+grace period is Kubernetes' own default.
 
 Opt-in: set ``RAGBITS_E2E_AGENT_IMAGE`` to the image to test (``mise run test:pod-boundary`` builds the
 reference image and runs this). Everything else in ``tests/`` stays service-free.
@@ -39,13 +41,12 @@ import pytest
 from rb2.conform import container_env, http_get
 from rb2.db import Database
 from rb2.history.tables import CONVERSATIONS
-from rb2.provider_kubernetes.mapping import MappingSettings
 
 IMAGE = os.environ.get("RAGBITS_E2E_AGENT_IMAGE")
 DOCKER = os.environ.get("RAGBITS_E2E_DOCKER", "docker")
 TENANT = "e2e-tenant"
 SERVER = Path(__file__).with_name("pod_boundary_server.py")
-GRACE_S = MappingSettings(namespace="e2e", instance_port=8000).termination_grace_s  # the StatefulSet's default
+GRACE_S = 30  # a pod's default `terminationGracePeriodSeconds`
 BOOT_S = 60.0
 
 pytestmark = pytest.mark.skipif(

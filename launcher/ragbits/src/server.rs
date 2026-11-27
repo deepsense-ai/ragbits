@@ -49,7 +49,7 @@ pub struct AppState {
     /// Runtime scheduling and lifecycle coordination (`crate::scheduler`): the only caller of the
     /// execution provider's scoped-runtime calls, and what a project's host asks for a placement.
     pub scheduler: Arc<crate::scheduler::Scheduler>,
-    /// The redirect sign-in providers the console offers (`crate::console_oidc`, ADR 0068), in
+    /// The redirect sign-in providers the console offers (`crate::console_oidc`), in
     /// declared order — which is the order the sign-in screen offers them.
     pub console_providers: Arc<crate::console_oidc::ConsoleProviders>,
 }
@@ -57,7 +57,7 @@ pub struct AppState {
 impl AppState {
     /// What `permissions` leaves a principal on this deployment. One deployment-wide rule applies
     /// on top of every role, override, edge assertion and break-glass grant: where `[project]`
-    /// withholds conversation content, nobody may read it (ADR 0231). Every place a principal's
+    /// withholds conversation content, nobody may read it. Every place a principal's
     /// permissions are checked or reported goes through here.
     pub async fn withhold(&self, permissions: &mut crate::admin_roles::Permissions) {
         if self.config.read().await.withholds_conversations() {
@@ -126,7 +126,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             anyhow::bail!("a non-loopback server.bind requires server.public_url");
         }
     }
-    // Fresh ownership is established with a one-time setup capability (ADR 0144).
+    // Fresh ownership is established with a one-time setup capability.
     // The roles the accounts point at, seeded unconditionally and before any account is: an
     // account whose role row is missing grants nothing (`admin_roles::resolve`), so seeding only
     // alongside the bootstrap account would leave an edge-authenticated launcher — which skips the
@@ -231,7 +231,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         provider.check_supported(name, record)?;
     }
     let instances = InstanceView::default();
-    // Mode discovery, and the boot check T04 left for the scheduler: a project configured for an
+    // Mode discovery, and the boot check left for the scheduler: a project configured for an
     // execution mode this provider does not run must fail here, not when a user's first turn is
     // silently served by a pool it was promised isolation from.
     let modes = crate::scheduler::advertised_modes(&provider).await;
@@ -270,7 +270,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     // Before anything starts: a project registered before this launcher could seed has never been
     // offered its own `annotations.json`, and an instance reads the document at boot. Every
     // project, not just the autostart ones — a stopped project is configurable too, which is half
-    // the point of the launcher owning the record (ADR 0078).
+    // the point of the launcher owning the record.
     {
         let project = state.config.read().await.project.clone();
         if let Some(crate::config::Project { name, record }) = &project {
@@ -329,7 +329,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
 
     let deployment_id = crate::deployment::id()?;
     let reported_id = deployment_id.clone();
-    // Readiness and liveness (T20), open like `/health` and beside it. `/health` stays what it
+    // Readiness and liveness, open like `/health` and beside it. `/health` stays what it
     // always was — "something is listening" — and `/ragbits/readyz` is the one that says whether to
     // send this launcher work and, when not, which of the store, the provider or a budget is the
     // reason. The metrics themselves are mounted below, behind the console permission unless the
@@ -368,12 +368,12 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
                 }
             }),
         )
-        // Open on purpose: the device-code parameters a CLI needs *before* it can authenticate
-        // (ADR 0029). Nothing secret — a public client id and an issuer — and the edge has
+        // Open on purpose: the device-code parameters a CLI needs *before* it can authenticate.
+        // Nothing secret — a public client id and an issuer — and the edge has
         // to exempt this path from browser login for `ragbits login` to work at all.
         .route(crate::remote::CLI_AUTH_PATH, get(admin::cli_auth))
-        // The console-account routes a caller needs *before* it is authenticated (proposed ADR
-        // 0067): becoming signed in, ceasing to be, and what the sign-in gate should render.
+        // The console-account routes a caller needs *before* it is authenticated:
+        // becoming signed in, ceasing to be, and what the sign-in gate should render.
         .merge(
             Router::new()
                 .route("/api/login", post(admin::login))
@@ -390,10 +390,10 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         )
         .route("/api/session", get(admin::session))
         .route("/ragbits/setup", get(admin::setup_link))
-        // Redirect sign-in (ADR 0068): the browser is sent to the issuer and comes back here.
+        // Redirect sign-in: the browser is sent to the issuer and comes back here.
         // Outside the gate for the same reason the password login is — they are how a caller
         // becomes authenticated. Claimed only while a redirect provider is configured: with none,
-        // a project served at the root keeps its own sign-in (ADR 0144), and its OAuth callback
+        // a project served at the root keeps its own sign-in, and its OAuth callback
         // at this very path must reach it rather than be answered here.
         .merge(if state.console_providers.is_empty() {
             Router::new()
@@ -408,11 +408,11 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         // What an instance reads back about its own project (`crate::project_config`): a
         // project-scoped bearer check of its own, never the operator console's.
         .merge(crate::project_config::router(state.clone()))
-        // The placement handoff a project's host calls (ADR 0127 §6, `crate::scheduler::api`):
+        // The placement handoff a project's host calls (`crate::scheduler::api`):
         // the same project credential as the two above.
         .merge(crate::scheduler::api::router(state.clone()))
         // Everything else, `/` included, is the project's: the launcher serves its one project at
-        // its own root (ADR 0130).
+        // its own root.
         .fallback(proxy::proxy_to_agent)
         .layer(middleware::from_fn_with_state(deployment_id, crate::deployment::guard))
         .layer(middleware::from_fn_with_state(state.clone(), admin::to_loopback_origin))
@@ -570,7 +570,7 @@ async fn sweep_console_sessions(state: AppState) {
 
 /// The production admin routes, shared with authorization integration tests.
 pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
-    // The permission each route needs is declared where the route is registered (ADR 0067). Every
+    // The permission each route needs is declared where the route is registered. Every
     // route carries one: under the retired role tiers an unlayered route meant "any authenticated
     // principal", which with configurable roles would mean "reachable by a role that ticks
     // nothing". On a path whose methods need different permissions, the layer rides the handler,
@@ -589,7 +589,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
     use crate::admin_access as access;
     use axum::handler::Handler;
     Router::new()
-        // One person across the launcher and the project (ADR 0222): each answer shows, and each
+        // One person across the launcher and the project: each answer shows, and each
         // write touches, only the planes its caller holds.
         .route(
             "/api/agents/{name}/access/accounts",
@@ -766,7 +766,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/simulations/runs/{run}/cancel",
             post(admin::simulation_run_cancel.layer(need(perm::SIMULATIONS_RUN))),
         )
-        // A project's runtime feature flags (ADR 0166): read under `features.read`, switched under
+        // A project's runtime feature flags: read under `features.read`, switched under
         // `features.manage`.
         .route(
             "/api/agents/{name}/features",
@@ -776,7 +776,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/features/{id}",
             axum::routing::put(admin::project_feature_switch.layer(need(perm::FEATURES_MANAGE))),
         )
-        // A project's app config (ADR 0279): read under `config.read`, an editable value set or
+        // A project's app config: read under `config.read`, an editable value set or
         // reset under `config.manage`.
         .route(
             "/api/agents/{name}/config",
@@ -788,7 +788,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
                 .delete(admin::project_config_reset.layer(need(perm::CONFIG_MANAGE)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::CONFIG_BODY_LIMIT)),
         )
-        // A project's declared tools (ADR 0169): listed under `tools.read`, called under
+        // A project's declared tools: listed under `tools.read`, called under
         // `tools.run` with the operator stamped as the caller.
         .route("/api/agents/{name}/pets", get(admin::project_pets.layer(need(perm::PETS_READ))))
         .route(
@@ -806,7 +806,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             post(admin::project_tool_call.layer(need(perm::TOOLS_RUN)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
         )
-        // A project's registered sub-agents (ADR 0244), relayed as its tools are (ADR 0169): listed under
+        // A project's registered sub-agents, relayed as its tools are: listed under
         // `subagents.read`, run under `subagents.run` with the operator stamped as the caller.
         .route(
             "/api/agents/{name}/subagents",
@@ -817,24 +817,24 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             post(admin::project_subagent_run.layer(need(perm::SUBAGENTS_RUN)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::SUBAGENT_RUN_BODY_LIMIT)),
         )
-        // The same run, streamed as it happens (ADR 0252).
+        // The same run, streamed as it happens.
         .route(
             "/api/agents/{name}/subagents/{subagent}/stream",
             post(admin::project_subagent_stream.layer(need(perm::SUBAGENTS_RUN)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::SUBAGENT_RUN_BODY_LIMIT)),
         )
-        // The channels a project added, as each describes itself (ADR 0181).
+        // The channels a project added, as each describes itself.
         .route(
             "/api/agents/{name}/channels",
             get(admin::project_channels.layer(need(perm::CHANNELS_READ))),
         )
-        // An operator's change to which shared locations a channel answers in (ADR 0198).
+        // An operator's change to which shared locations a channel answers in.
         .route(
             "/api/agents/{name}/channels/{channel}/actions",
             post(admin::project_channel_action.layer(need(perm::CHANNELS_MANAGE)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
         )
-        // A shared location's conversation index and memory (ADR 0209): each its own gate, and each also
+        // A shared location's conversation index and memory: each its own gate, and each also
         // needs `channels.read` (checked in the handler); a transcript stays behind the viewer's.
         .route(
             "/api/agents/{name}/channels/{channel}/locations/{location}/conversations",
@@ -849,7 +849,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             post(admin::project_forget_location_memory.layer(need(perm::CHANNELS_MEMORY_MANAGE)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
         )
-        // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
+        // A project's scopes, relayed to `rb2-permissions`: the catalog is read-only
         // here, the mappings and assignments are edited under the manage permission.
         .route(
             "/api/agents/{name}/permissions/tenants",
@@ -876,7 +876,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         // The console reads a project's analytics through here, not through the public proxy path:
         // see `admin::agent_analytics_facts`. The fact rows are conversation-grained but carry ids,
-        // measures and labels and never what was said, so they are analytics (ADR 0231).
+        // measures and labels and never what was said, so they are analytics.
         .route(
             "/api/agents/{name}/analytics/facts",
             get(admin::agent_analytics_facts).layer(need(perm::ANALYTICS_READ)),
@@ -955,10 +955,10 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         // Reports are filtered by the project's host and paged here, beside the triage record:
         // see `admin::console_reports`. What a user filed for the team
-        // is its own permission, apart from their conversations (ADR 0231).
+        // is its own permission, apart from their conversations.
         .route("/api/console/reports", get(admin::console_reports).layer(need(perm::REPORTS_READ)))
-        // Where a report stands with the team — the launcher's own record beside the project's copy
-        // (ADR 0146). The report is named in the body rather than the path, for
+        // Where a report stands with the team — the launcher's own record beside the project's copy.
+        // The report is named in the body rather than the path, for
         // the reason `admin::set_report_triage` gives, so the gate here asks only whether the
         // principal may triage anywhere and the handler asks about the project they named.
         .route(
@@ -1032,13 +1032,13 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
                 .layer(need(perm::ANALYTICS_LAYOUTS_WRITE)),
         )
         // No role layer: reachable by any authenticated principal, but every handler gates on
-        // `LoopbackPeer` — break-glass needs host access, not a role (ADR 0036).
+        // `LoopbackPeer` — break-glass needs host access, not a role.
         .route(
             "/api/revocations",
             get(admin::revocations).post(admin::revoke).delete(admin::restore),
         )
         // Inside `require_admin` and outside every route's own gate: a deployment that withholds
-        // conversation content denies reading it to whoever `require_admin` admitted (ADR 0231).
+        // conversation content denies reading it to whoever `require_admin` admitted.
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::admin_auth::withhold_from_principal,

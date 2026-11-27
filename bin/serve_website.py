@@ -1,6 +1,8 @@
-"""Serve the ragbits v2 website with its landing page at `/` — and the installer with it (ADR 0277).
+"""Serve the ragbits v2 website with its landing page at `/` — and the installer with it.
 
-`website/` is the web root; `/skills/...` maps to the repository's `skills/`, so the skills page can
+The web root is the built site (`dist/website`, from `bin/build_website.py`), rebuilt whenever a file
+under `website/` is newer than the last build, so an edit shows on the next reload.
+`/skills/...` maps to the repository's `skills/`, so the skills page can
 load each SKILL.md.
 
 The website is also where `curl -LsSf <site>/install.sh | sh` installs from:
@@ -9,12 +11,12 @@ The website is also where `curl -LsSf <site>/install.sh | sh` installs from:
   (its `Host`, and `X-Forwarded-Proto` behind a proxy), so the script fetches everything else from
   the same server it came from — localhost, a private network or a public host alike.
 - `/init` is `website/init`, the same way: install, create a project with the skills, and open
-  Claude Code in it (`curl -fsSL <site>/init | bash`, ADR 0286).
+  Claude Code in it (`curl -fsSL <site>/init | bash`).
 - `/cli/`, `/chat/`, `/wheels/`, `/simple/` and `/extensions.json` come from the artifacts directory
   (`dist/site/public`), which `mise run site:build` fills. Without it they answer 404, and the
   website itself still works.
 
-Usage: `python3 bin/serve_website.py [--bind ADDR] [--port PORT] [--artifacts DIR]`.
+Usage: `uv run --group website python bin/serve_website.py [--bind ADDR] [--port PORT] [--artifacts DIR]`.
 """
 
 from __future__ import annotations
@@ -22,10 +24,14 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import threading
 from pathlib import Path
+
+import build_website
 
 ROOT = Path(__file__).resolve().parent.parent
 WEBSITE = ROOT / "website"
+BUILT = build_website.OUT
 SKILLS = ROOT / "skills"
 ARTIFACTS = ROOT / "dist/site/public"
 
@@ -38,16 +44,30 @@ INSTALLERS = {"/install.sh": "install.sh", "/init": "init"}
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     artifacts: Path = ARTIFACTS
+    built_at: float = 0.0
+    build_lock = threading.Lock()
+
+    @classmethod
+    def rebuild_if_stale(cls) -> None:
+        with cls.build_lock:
+            newest = build_website.newest_source()
+            if newest <= cls.built_at:
+                return
+            try:
+                build_website.build(BUILT)
+            except SystemExit as error:  # a page the layout cannot fill: say so, keep serving the last build
+                print(f"website build failed: {error}", flush=True)
+            cls.built_at = newest
 
     def translate_path(self, path: str) -> str:
         # The base implementation normalizes the path and drops `..` segments; resolve against
-        # `website/` with it, then swap the root for the two trees mounted beside it.
+        # the built site with it, then swap the root for the two trees mounted beside it.
         url_path = path.split("?", 1)[0].split("#", 1)[0]
         if url_path == "/skills" or url_path.startswith("/skills/"):
             rel = url_path[len("/skills") :]
-            return super().translate_path(rel).replace(str(WEBSITE), str(SKILLS), 1)
+            return super().translate_path(rel).replace(str(BUILT), str(SKILLS), 1)
         if url_path.startswith(ARTIFACT_PREFIXES) or url_path in ARTIFACT_FILES:
-            return super().translate_path(url_path).replace(str(WEBSITE), str(self.artifacts), 1)
+            return super().translate_path(url_path).replace(str(BUILT), str(self.artifacts), 1)
         return super().translate_path(path)
 
     def origin(self) -> str:
@@ -64,6 +84,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if script:
             self.send_installer(script)
             return
+        self.rebuild_if_stale()
         super().do_GET()
 
     def do_HEAD(self) -> None:  # noqa: N802
@@ -92,7 +113,8 @@ def main() -> None:
     parser.add_argument("--artifacts", type=Path, default=ARTIFACTS, help="what `mise run site:build` wrote")
     args = parser.parse_args()
     Handler.artifacts = args.artifacts.resolve()
-    handler = functools.partial(Handler, directory=str(WEBSITE))
+    Handler.rebuild_if_stale()
+    handler = functools.partial(Handler, directory=str(BUILT))
     with http.server.ThreadingHTTPServer((args.bind, args.port), handler) as server:
         print(f"ragbits v2 website: http://{args.bind}:{args.port}/", flush=True)
         if not (Handler.artifacts / "cli").is_dir():

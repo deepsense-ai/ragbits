@@ -3,7 +3,7 @@
 The binding is written in the turn's own commit (``in_commit``), so a launch whose turn failed or was
 stopped leaves no conversation half-tied to a breakdown, and the next turn finds the link the canvas
 reads. The conversation's place in the sidebar — nested under the breakdown's home — is core's parent
-link (ADR 0261), which the canvas sets when it opens the child conversation.
+link, which the canvas sets when it opens the child conversation.
 """
 
 from __future__ import annotations

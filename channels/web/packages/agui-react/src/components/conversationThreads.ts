@@ -1,5 +1,5 @@
 /**
- * How the sidebar nests one list's rows: a child conversation under its parent (ADR 0261).
+ * How the sidebar nests one list's rows: a child conversation under its parent.
  *
  * Nesting is a property of one list. A row is placed under its parent only when the parent is a row
  * of the same list; a parent erased since, in another section, or not listed at all leaves the child

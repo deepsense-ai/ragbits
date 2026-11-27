@@ -9,7 +9,7 @@ this project's age.
 
 Each table is declared once, as a :class:`TableSpec` (usually via ``ModuleHandle.table(name,
 key=...)``), naming its key columns and whether it replicates to the aggregate store
-(ADR 0031, default on). :func:`apply_schemas` creates the tables; the replicator and the
+(default on). :func:`apply_schemas` creates the tables; the replicator and the
 aggregate read the same specs, so a module's declaration is the only place replication is stated;
 :func:`apply_schemas` also publishes the union of replicating table names on the
 :class:`Database`, which the change journal filters on.
@@ -83,7 +83,7 @@ class Schema:
 
     @property
     def replicating(self) -> list[TableSpec]:
-        """The tables whose rows ride turn envelopes to the aggregate (ADR 0031)."""
+        """The tables whose rows ride turn envelopes to the aggregate."""
         return [spec for spec in self.tables if spec.replicate]
 
 
@@ -154,7 +154,7 @@ def apply_schemas(
                 stamp["owner"] = effective_owner
             if row is None or row != stamp:
                 view.put(META_TABLE, ("format", module_id), stamp)
-    # What the change journal filters on (ADR 0027): the union of every module's
+    # What the change journal filters on: the union of every module's
     # declarations, so a turn's outbox row carries exactly the replicating rows it wrote.
     db.replicating = frozenset(replicating)
     db.specs = specs

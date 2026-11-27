@@ -2,7 +2,7 @@
 
 This is what a dispatched agent runtime holds instead of a database. Its methods are
 :class:`~rb2.host.session.ConversationSession`'s, argument for argument, and its constructors
-are the two transports of ADR 0127 §3 — so the *shape* of the boundary is the same whether the
+are the two transports — so the *shape* of the boundary is the same whether the
 runtime is a pooled worker on the host's own machine or a container on another node.
 
 Three things are absent on purpose, and they are the client's contribution to the security
@@ -110,8 +110,8 @@ class ConversationSessionClient:
         """A remote runtime's client over TLS.
 
         ``verify`` and ``cert`` are httpx's: a deployment pinning its own CA passes the bundle,
-        and one running mutual TLS — the stronger of the two authenticated transports the ADR
-        allows — passes the client certificate here. Certificate verification is never disabled by
+        and one running mutual TLS — the stronger of the two authenticated transports
+        allowed — passes the client certificate here. Certificate verification is never disabled by
         this constructor; a caller that wants that passes ``verify=False`` itself and owns it.
         """
         if not allow_plaintext and not base_url.lower().startswith("https://"):
@@ -151,7 +151,7 @@ class ConversationSessionClient:
     async def pages(self, *, limit: int | None = None):
         """Every page of the event log, in order — the loop a runtime would otherwise write.
 
-        Paging, not one big read: the surface is bounded on purpose (ADR 0127 §3), and a helper
+        Paging, not one big read: the surface is bounded on purpose, and a helper
         that hides the bound would put the whole log back in one response.
         """
         cursor: int | None = None
@@ -170,7 +170,7 @@ class ConversationSessionClient:
 
     async def commit_status(self, commit_id: str) -> CommitOutcome:
         """The durable outcome of a commit — what a runtime calls **before** retrying anything
-        after a lost acknowledgement (ADR 0127 §4 step 6). ``unknown`` is the only status that
+        after a lost acknowledgement. ``unknown`` is the only status that
         warrants a retry, and the retry uses the same ``commit_id``."""
         return CommitOutcome.from_wire(await self._json("commit_status", {"commit_id": commit_id}))
 

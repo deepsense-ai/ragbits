@@ -62,7 +62,7 @@ SHARED = {
 }
 
 #: The house style's annotation per framework, as `scaffold::house_style` writes it: editable only
-#: where a turn reads it (ADR 0279).
+#: where a turn reads it.
 HOUSE_STYLE = {"claude_agent": "str"}
 EDITABLE_HOUSE_STYLE = "Annotated[str, rb2.Editable()]"
 
@@ -202,7 +202,7 @@ def test_a_scaffolded_project_boots_with_no_optional_extension_and_no_model_key(
     assert result["health"] == 200
     assert result["index"] == 200, "the web channel serves the host app it was handed"
     config = result["config"]
-    # web is the channel the project adds; app_config serves the project's config.py (ADR 0279).
+    # web is the channel the project adds; app_config serves the project's config.py.
     assert set(config["features"]) == {"web", "app_config"}, "an optional extension stayed on"
     assert config["authentication"]["enabled"] is False
     ui = config["ui"]
@@ -214,7 +214,7 @@ def test_a_scaffolded_project_boots_with_no_optional_extension_and_no_model_key(
 @pytest.mark.parametrize("framework", sorted(FRAMEWORKS))
 def test_the_console_lists_the_scaffolded_app_config(framework, tmp_path):
     """config.py is served to the console: every value with its default, the limits bound to ragbits's
-    own settings, and the secrets reported only as set or not (ADR 0279)."""
+    own settings, and the secrets reported only as set or not."""
     from launcher_credential import Launcher
 
     project = render("my-agent", framework, tmp_path / "my-agent")

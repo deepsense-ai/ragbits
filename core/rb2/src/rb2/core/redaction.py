@@ -1,4 +1,4 @@
-"""Credential detection, and the two places a credential is taken out (ADR 0057).
+"""Credential detection, and the two places a credential is taken out.
 
 This module is the *detector* only — a set of high-confidence credential shapes and a walk that
 replaces every match with a labelled placeholder. The two callers decide **when**:
@@ -10,8 +10,7 @@ replaces every match with a labelled placeholder. The two callers decide **when*
 
 The SDK-native memory journal is deliberately not a caller. It is what replays into the model on
 every subsequent turn, so rewriting it would change the prompt prefix and invalidate the provider
-cache for every turn downstream of the rewrite. See ADR 0057 for why that cost is refused and
-ADR 0002 for the two histories the split rests on.
+cache for every turn downstream of the rewrite.
 
 **Credentials are the whole scope.** Every pattern below is a shape that is a secret *by
 construction* — a vendor's key prefix, a PEM header, a password inside a DSN, an assignment to a

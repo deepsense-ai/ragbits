@@ -11,8 +11,8 @@ make that the right shape rather than a stopgap:
   conversations the sidebar lists, with the same access decision, and never a conversation it
   would have to authorize itself. Uninstall sharing and shared rows simply stop appearing. Rows
   an extension moved into a sidebar section are searched only when that section says
-  ``searchable: true`` (ADR 0183); the rest are on the sidebar but out of search's reach.
-* **Encryption is orthogonal.** A database whose records are codec-encrypted (ADR 0082) is
+  ``searchable: true``; the rest are on the sidebar but out of search's reach.
+* **Encryption is orthogonal.** A database whose records are codec-encrypted is
   decrypted by the same views a replay uses; this module never sees ciphertext.
 
 A query is a set of words: a message matches when it contains every one of them, in any order,
@@ -33,7 +33,7 @@ from typing import Any
 from rb2.db import Database, ReadView
 from rb2.ext.record import AGUI_EVENTS, USER_MESSAGE_EVENT
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id`` and
+#: The extension id — durable, spelled once: the entry point, ``Extension.id`` and
 #: the ``features`` key all read it. This extension owns no tables.
 EXTENSION_ID = "search"
 

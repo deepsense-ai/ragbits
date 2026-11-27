@@ -1,4 +1,4 @@
-"""The HTTP side of runtime feature flags (ADR 0166): the route gate and the console's surface.
+"""The HTTP side of runtime feature flags: the route gate and the console's surface.
 
 A flagged extension's routers are included with :func:`route_gate` as a dependency, so a request
 to any of its routes answers ``404`` while it is switched off — the same answer as a route that was
@@ -13,7 +13,7 @@ under the operator's console permissions:
 ``updated_by`` is stamped by the launcher from the operator's session, never by the browser; the
 token check is what makes it trustworthy here.
 
-Beside them, the launcher reads what the flags resulted in (ADR 0173):
+Beside them, the launcher reads what the flags resulted in:
 
     GET  /api/console/feature-config   ``{"features": {id: payload}}`` — the feature config with
                                        the flags applied, under ``features-read``.
@@ -82,14 +82,14 @@ def feature_flags_router() -> APIRouter:
 
 
 def feature_config_router(*, withhold_conversations: bool = False, console_theme: str | None = None) -> APIRouter:
-    """The launcher's read of the feature config, launcher-only (ADR 0173).
+    """The launcher's read of the feature config, launcher-only.
 
     ``console.conversations`` says whether this host serves the console conversation content —
-    ``"served"``, or ``"withheld"`` once the application called ``withhold_conversations()``
-    (ADR 0231). ``theme`` is the look the console wears for this project (ADR 0272): present only
+    ``"served"``, or ``"withheld"`` once the application called ``withhold_conversations()``.
+    ``theme`` is the look the console wears for this project: present only
     when ``console_theme`` names a theme the server resolved (an added theme not switched off).
     ``themes`` lists every resolved theme the same way — what the console's theme menu offers an
-    operator in place of the project's pick (ADR 0274); each is offered following the OS when it
+    operator in place of the project's pick; each is offered following the OS when it
     has a dark half, light otherwise."""
     router = APIRouter(tags=["console"])
     console = {"conversations": "withheld" if withhold_conversations else "served"}

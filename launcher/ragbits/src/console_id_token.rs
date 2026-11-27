@@ -1,4 +1,4 @@
-//! Verifying a console sign-in's ID token against the keys its issuer publishes (ADR 0072).
+//! Verifying a console sign-in's ID token against the keys its issuer publishes.
 //!
 //! The Rust twin of `ragbits_auth.id_token`, deliberately: the same checks in the same order against
 //! the same spec sections, so that a person reading one can predict the other. They cannot share
@@ -101,7 +101,7 @@ impl std::fmt::Display for VerifyError {
 
 /// What a verified token asserted: the three claims the console acts on, the issuer that said so, and
 /// the rest of the claim set — which is read only through a provider's configured `subject_claim`
-/// and `forward_claims` (ADR 0237), never by a caller deciding on its own which claim to trust.
+/// and `forward_claims`, never by a caller deciding on its own which claim to trust.
 #[derive(Debug)]
 pub struct VerifiedClaims {
     pub subject: String,

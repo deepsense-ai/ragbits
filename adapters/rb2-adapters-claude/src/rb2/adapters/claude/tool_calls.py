@@ -1,4 +1,4 @@
-"""Which tool call an in-process MCP handler answers — the id the CLI sends and the SDK drops (ADR 0253).
+"""Which tool call an in-process MCP handler answers — the id the CLI sends and the SDK drops.
 
 The Claude Code CLI names the tool use every MCP ``tools/call`` request serves, in the request's
 own ``_meta``::

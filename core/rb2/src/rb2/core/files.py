@@ -1,4 +1,4 @@
-"""The file-storage seam: owner-scoped bytes under a key, behind one protocol (ADR 0117).
+"""The file-storage seam: owner-scoped bytes under a key, behind one protocol.
 
 The database (:class:`rb2.db.Database`) holds *structured* rows: a skill's manifest, a report's
 metadata, who owns what. The bytes those rows point at — a bundle's reference files, a generated
@@ -19,7 +19,7 @@ for a personal skill, a conversation id for a generated file. The protocol is de
 delete,
 list) and has no notion of access: *who may read a file* is the feature's decision, taken on its
 own rows before it asks for bytes, exactly as blob downloads are authorized through conversation
-links and never through the blob store (ADR 0011).
+links and never through the blob store.
 
 Not the blob store. ``rb2.history.blobs`` is content-addressed (``blob://<sha256>``) and
 conversation-entitled; a file here is *named* — the same bytes under two keys are two files, and

@@ -255,7 +255,7 @@ async def test_cancelling_aborts_pi_and_keeps_only_the_user_message(tmp_path):
     assert "abort" in commands
     kept = json.loads(ctx.memory_outcome.entries[0])
     assert [e["type"] for e in kept] == ["session", "message"]
-    assert kept[-1]["message"]["role"] == "user"  # the reply is never stored (ADR 0013)
+    assert kept[-1]["message"]["role"] == "user"  # the reply is never stored
 
 
 async def test_closing_the_stream_early_also_aborts(tmp_path):

@@ -69,7 +69,7 @@ describe('SettingsModal', () => {
 
 describe('settings plugin', () => {
     const context = (): ChatPluginUiContext => {
-        // The entry is a workspace entry (ADR 0142): the rail foot here, never the header row.
+        // The entry is a workspace entry: the rail foot here, never the header row.
         const rail = document.createElement('div')
         document.body.appendChild(rail)
         return {

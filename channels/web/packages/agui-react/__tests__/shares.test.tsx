@@ -48,7 +48,7 @@ const SHARED_UNSEEN_WRITABLE: ConversationSummary = {
 }
 
 /** Reachable only because the org link is open — nobody addressed it to this person, so it must
- *  never badge, however new it is to them (ADR 0017). */
+ *  never badge, however new it is to them. */
 const ORG_LINKED: ConversationSummary = {
     ...SHARED,
     conversationId: 'org',

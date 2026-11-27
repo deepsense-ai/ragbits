@@ -1,4 +1,4 @@
-"""Mistral as a voice provider for ``rb2-voice`` (ADR 0264): Voxtral transcribes, Voxtral TTS speaks.
+"""Mistral as a voice provider for ``rb2-voice``: Voxtral transcribes, Voxtral TTS speaks.
 
     from rb2.voice import voice
     from rb2.voice_mistral import mistral

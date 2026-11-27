@@ -1,4 +1,4 @@
-"""Per-adapter mapping of uploaded multimodal input to each SDK's native shape (ADR 0011).
+"""Per-adapter mapping of uploaded multimodal input to each SDK's native shape.
 
 These are the hand-rolled builders the OpenAI and Claude adapters use (Pydantic AI maps multimodal
 input natively, so it has no equivalent). Pure functions — no SDK run, no DB — exercising exactly the

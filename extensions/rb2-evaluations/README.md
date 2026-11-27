@@ -109,7 +109,7 @@ definition revision measured, and whether it is `stale`), and — with `rb2-expe
 `experiments.scores`, split by experiment variant. Queued runs' scores are the separate
 `evaluations.batch_scores` dataset (one row per run, conversation and check, with the run's
 selected and skipped counts). Both follow `ragbits.insights.v1`
-(ADR 0287) and are erased with their conversation.
+and are erased with their conversation.
 
 A stored online score names its snapshot. After the judge answers, the write rereads the
 conversation and the definition and drops the result when the conversation is gone, the definition

@@ -86,7 +86,7 @@ describe('ConnectionsPanel connect flow', () => {
         // The authorize round-trip has NOT resolved yet — if window.open waited on it, Safari would
         // have consumed the click's user activation and blocked the popup outright.
         expect(open).toHaveBeenCalledOnce()
-        // Opened on the server's connecting page (the app's own, when it has one — ADR 0224),
+        // Opened on the server's connecting page (the app's own, when it has one),
         // navigated once the URL lands.
         expect(open.mock.calls[0][0]).toBe(`${API_ORIGIN}/api/connections/connecting`)
         expect(popup.location.href).toBe('')
@@ -116,7 +116,7 @@ describe('ConnectionsPanel connect flow', () => {
         vi.unstubAllGlobals()
     })
 
-    it('runs a blocked consent in this tab (ADR 0225)', async () => {
+    it('runs a blocked consent in this tab', async () => {
         vi.stubGlobal('open', vi.fn().mockReturnValue(null))
         const assign = vi.fn()
         vi.stubGlobal('location', { href: 'http://localhost:5173/chat', assign })

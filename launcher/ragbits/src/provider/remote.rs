@@ -1,6 +1,6 @@
 //! The **remote execution provider**: one HTTP client speaking `contract/execution-provider/v1.md`
-//! to a service that brings a project's instances into existence somewhere other than this machine
-//! (ADR 0026). It serves every remote environment — Kubernetes first — and it is the only
+//! to a service that brings a project's instances into existence somewhere other than this machine.
+//! It serves every remote environment — Kubernetes first — and it is the only
 //! code in the launcher that knows the contract's URLs.
 //!
 //! Three things are settled at boot, once, in [`RemoteProvider::connect`]: who the provider is and

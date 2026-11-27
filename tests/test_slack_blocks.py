@@ -1,4 +1,4 @@
-"""Markdown → Slack (ADR 0178): tables become native ``markdown`` blocks, prose becomes ``section``
+"""Markdown → Slack: tables become native ``markdown`` blocks, prose becomes ``section``
 blocks under Slack's 3,000-character limit with code fences balanced, the per-message caps hold
 with a note when something is cut, and a long answer splits into a valid-Markdown lead and the whole."""
 

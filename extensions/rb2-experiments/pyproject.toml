@@ -8,7 +8,7 @@ license = "MIT"
 dependencies = ["rb2", "fastapi>=0.115", "pydantic>=2.7"]
 
 [project.optional-dependencies]
-# The Analytics datasets are a provider of rb2-analytics (ADR 0270), loaded only by it.
+# The Analytics datasets are a provider of rb2-analytics, loaded only by it.
 analytics = ["rb2-analytics"]
 
 [project.entry-points."rb2.extensions"]

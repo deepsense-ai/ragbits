@@ -1,8 +1,8 @@
 """The Slack connection: the panel's Connect runs Slack's OAuth v2 consent for a user token through
-the connections extension (ADR 0177), who consented is read from ``oauth.v2.access`` and their
+the connections extension, who consented is read from ``oauth.v2.access`` and their
 address from ``users.info``, the identity seam records the link (and owns the refusals), the user
 token is stored for the agent's Slack tools, and Disconnect forgets the link too. The connection is
-restricted: only a caller holding ``connections:slack`` (ADR 0143) reaches Slack's consent.
+restricted: only a caller holding ``connections:slack`` reaches Slack's consent.
 
 End to end through the real connections router and the real rb2-auth directory, so what is pinned
 is the whole path a person clicks through — with Slack's Web API mocked."""
@@ -39,7 +39,7 @@ CLIENT = {"client_id": "slack-client-id", "client_secret": "slack-client-secret"
 
 
 def _declarations() -> Declarations:
-    """The scope catalog the app registers — the link's derived scope among it (ADR 0143)."""
+    """The scope catalog the app registers — the link's derived scope among it."""
     conns = connections()
     declare_connection(conns, **CLIENT)
     return Declarations.build(scopes=conns.scopes())
@@ -273,7 +273,7 @@ def test_another_workspace_is_refused_with_the_reason_and_nothing_is_recorded(li
 
 
 def test_the_identity_seams_refusal_reaches_the_popup_verbatim(link_app, account, db_conn):
-    """The e-mail rule is rb2-auth's (ADR 0186); the connector only relays what it was told."""
+    """The e-mail rule is rb2-auth's; the connector only relays what it was told."""
     client, app, link = link_app
     callback = _consent(client, account["headers"], slack=_slack(email="someone.else@example.com"))
     assert "not one of the addresses on your account" in callback.text

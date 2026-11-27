@@ -1,7 +1,7 @@
 """Render a turn's capability tools as ragbits v1 tools — the SDK edge.
 
 Which tools the turn has at all, their names and handlers, is the capability set core resolved
-(``rb2.current_capabilities()``, ADR 0038) and shared with the Pydantic, OpenAI and Claude
+(``rb2.current_capabilities()``) and shared with the Pydantic, OpenAI and Claude
 adapters. This edge only does the one v1-specific step: build a ``ragbits.agents.tool.Tool`` per
 bound handler.
 
@@ -21,7 +21,7 @@ from ragbits.agents.tool import Tool
 from .tool_calls import install, take
 
 # Installed with the edge that reads it: every v1 tool ragbits renders comes from `to_tool` below,
-# and `to_tool` takes the id the wrapped PRE_TOOL step records (ADR 0253).
+# and `to_tool` takes the id the wrapped PRE_TOOL step records.
 install()
 
 
@@ -67,7 +67,7 @@ def build_context(placement: Placement | None = None) -> str:
 def to_tool(spec: ToolSpec) -> Tool:
     """Render an application or capability spec without re-deriving its contract.
 
-    The handler runs under the id of the call v1 hands it (``tool_call_scope``, ADR 0253), so a
+    The handler runs under the id of the call v1 hands it (``tool_call_scope``), so a
     sub-agent it starts names the call that delegated to it.
     """
     name, handler = spec.name, spec.handler

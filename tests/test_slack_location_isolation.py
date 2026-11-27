@@ -1,4 +1,4 @@
-"""[ADR 0197] What a location and a person each keep is theirs alone, end to end with real rb2-memory,
+"""What a location and a person each keep is theirs alone, end to end with real rb2-memory,
 rb2-auth, rb2-permissions and the runtime's blob store.
 
 Pinned: a person's memory never reaches a location's turn, and what a location remembers is the location's —

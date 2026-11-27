@@ -1,11 +1,11 @@
 //! Console roles: named, operator-built sets of permissions, and the per-user overrides that sit
-//! on top of one (ADR 0067).
+//! on top of one.
 //!
 //! The launcher used to compare three ordered roles — `viewer < manager < admin` — and a route
 //! gate was one `>=`. That could not say "the logs, nothing else", and it could not say "for one
 //! week". This module replaces the ordering with **containment**: a role is a set of [`Grant`]s,
 //! each naming a permission from `crate::admin_permissions`, and a gate asks whether the resolved
-//! set contains what the route needs. A launcher runs one project (ADR 0240), so a grant reaches
+//! set contains what the route needs. A launcher runs one project, so a grant reaches
 //! that project or nothing — it is never narrowed to a list of projects.
 //!
 //! Three rules the rest of the launcher leans on:
@@ -30,7 +30,7 @@ use anyhow::{bail, Context, Result};
 use crate::admin_permissions;
 use crate::registry::Registry;
 
-/// Table names carry their module, as every ragbits redb table does (ADR 0014). Values are JSON.
+/// Table names carry their module, as every ragbits redb table does. Values are JSON.
 const ROLES: TableDefinition<&str, &str> = TableDefinition::new("admin/roles");
 
 /// The same tolerance `crate::admin_accounts` keeps: a registry written before this table existed
@@ -47,7 +47,7 @@ macro_rules! read_table {
 }
 
 /// A role id is a slug: it rides the URL path, unlike a console user's subject, which is usually
-/// an address and rides the body (ADR 0067).
+/// an address and rides the body.
 const MAX_ID_LENGTH: usize = 64;
 const MAX_NAME_LENGTH: usize = 120;
 const MAX_DESCRIPTION_LENGTH: usize = 500;
@@ -147,14 +147,14 @@ pub struct Permissions {
 
 impl Permissions {
     /// Every permission. The edge-asserted administrator and the loopback break-glass principal
-    /// hold this: ADR 0024 leaves who may administer to the deployment's edge, and break-glass is a
+    /// hold this: who may administer is left to the deployment's edge, and break-glass is a
     /// question about host access rather than about a role.
     pub fn all() -> Self {
         Self { allow: vec![Grant { permission: "admin:*".into() }], deny: Vec::new() }
     }
 
     /// Take `permission` away whatever any allow says — how a deployment that withholds
-    /// conversation content reaches every principal, `admin:*` included (ADR 0231).
+    /// conversation content reaches every principal, `admin:*` included.
     pub fn deny_everywhere(&mut self, permission: &str) {
         if !self.deny.iter().any(|grant| grant.permission == permission) {
             self.deny.push(Grant { permission: permission.into() });
@@ -504,16 +504,16 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::PROJECTS_READ,
         p::LOGS_READ,
         // What users filed for the team, never their conversations: reading what someone said to
-        // the agent is granted deliberately, by a role an operator builds (ADR 0231).
+        // the agent is granted deliberately, by a role an operator builds.
         p::REPORTS_READ,
         p::ANALYTICS_READ,
         p::PROJECT_USERS_READ,
         p::PROJECT_SCOPES_READ,
         p::ANNOTATIONS_READ,
         p::FEATURES_READ,
-        // A project's app config, secrets withheld by the project itself (ADR 0279).
+        // A project's app config, secrets withheld by the project itself.
         p::CONFIG_READ,
-        // A channel's description says whether a credential is set, never what it is (ADR 0181).
+        // A channel's description says whether a credential is set, never what it is.
         p::CHANNELS_READ,
     ]);
     let mut manager = viewer.clone();
@@ -525,9 +525,9 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::ANNOTATIONS_MANAGE,
         // Switching a flagged extension is operating the project, the same tier as stopping it.
         p::FEATURES_MANAGE,
-        // Changing an editable value is operating the project too (ADR 0279).
+        // Changing an editable value is operating the project too.
         p::CONFIG_MANAGE,
-        // Enabling the agent in a shared location is operating the project's reach (ADR 0198).
+        // Enabling the agent in a shared location is operating the project's reach.
         p::CHANNELS_MANAGE,
         // Deciding what the team accepted is a manager's job, not a reader's: a Viewer reads what
         // users filed, a Manager answers it. Seeding reaches new launchers only — the table is
@@ -902,7 +902,7 @@ mod tests {
         assert!(!manager.allows(p::TOOLS_READ));
         // Reading a channel's description is reading the console: no credential is in it.
         assert!(viewer.allows(p::CHANNELS_READ));
-        // Reports and analytics are a reader's; what users said is not (ADR 0231).
+        // Reports and analytics are a reader's; what users said is not.
         assert!(viewer.allows(p::REPORTS_READ) && viewer.allows(p::ANALYTICS_READ));
         assert!(!viewer.allows(p::CONVERSATIONS_READ));
         assert!(!manager.allows(p::CONVERSATIONS_READ));
@@ -930,7 +930,7 @@ mod tests {
     }
 
     /// Reading a project's app config is a viewer's, changing an editable value a manager's — the
-    /// tier that may already switch its feature flags (ADR 0279).
+    /// tier that may already switch its feature flags.
     #[test]
     fn app_config_is_read_by_viewers_and_changed_by_managers() {
         let roles = built_in_roles("2026-11-13T00:00:00Z");
@@ -1215,7 +1215,7 @@ mod tests {
 
     /// A launcher that never had a governing console user is not made worse by a role edit, and
     /// refusing one there would wedge two legitimate deployments: a fresh registry, and an
-    /// edge-authenticated launcher (ADR 0024) whose operators sign in through the edge.
+    /// edge-authenticated launcher whose operators sign in through the edge.
     #[test]
     fn a_launcher_with_no_governing_console_user_may_still_edit_its_roles() {
         let (_dir, registry) = store();

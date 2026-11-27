@@ -6,7 +6,7 @@
 :root{
   font-family:var(--font-sans);color:var(--body);background:var(--ground);font-synthesis:none;-webkit-font-smoothing:antialiased;
   --font-sans:'Outfit','Segoe UI',system-ui,sans-serif;--font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
-  /* Text on an accent fill. A theme (ADR 0272) whose accent is light sets it dark. */
+  /* Text on an accent fill. A theme whose accent is light sets it dark. */
   --on-accent:#fff;
   --accent:#1b54ff;--accent-hover:#1546d6;--accent-soft:#e8eeff;--accent-line:#b9c9ff;--accent-wash:#eef2ff;
   --ink:#0f1b3d;--body:#243051;--ink-dim:#5b6785;--ink-faint:#8a93a9;--ink-mute:#9aa3b8;

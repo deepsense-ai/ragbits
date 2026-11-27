@@ -1,4 +1,4 @@
-//! Shared analytics calculations for embedded-history and aggregate readers (ADR 0077).
+//! Shared analytics calculations for embedded-history and aggregate readers.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -50,15 +50,15 @@ pub const DEADLINE: Duration = Duration::from_secs(10);
 
 pub const USER_MESSAGE_EVENT: &str = "ragbits.user_message";
 const SUBAGENTS_ACTIVITY: &str = "SUBAGENTS";
-/// A display naming the call it runs under is a sub-agent's call (ADR 0174).
+/// A display naming the call it runs under is a sub-agent's call.
 const TOOL_DISPLAY_EVENT: &str = "ragbits.tool_display";
-/// A declared sub-agent's run, each of its events wrapped in one envelope (ADR 0244, ADR 0246).
+/// A declared sub-agent's run, each of its events wrapped in one envelope.
 const SUBAGENT_EVENT: &str = "ragbits.subagent";
 const LABEL_COLUMN_PREFIX: &str = "ann_";
 
 // ---------------------------------------------------------------------------------------------
 // Pricing — `rb2.history.pricing`, the same seed under the same versioning rule. Used when a
-// call's row is written (ADR 0124); the readers below only sum what was stamped.
+// call's row is written; the readers below only sum what was stamped.
 // ---------------------------------------------------------------------------------------------
 
 /// One price version for one (provider, model): USD per million tokens. `None` cache rates bill
@@ -140,7 +140,7 @@ impl<'a> PriceBook<'a> {
         )
     }
 
-    /// The stamp-time rule (ADR 0124): a call's cost and what priced it, as the row will carry
+    /// The stamp-time rule: a call's cost and what priced it, as the row will carry
     /// them. A registry row in force at the call's instant is the operator's word and wins; a call
     /// the registry cannot price — no row for the model, or no usable instant — answers the cost
     /// the framework itself reported; a call with neither is `(None, None)`, visibly unpriced.
@@ -177,7 +177,7 @@ pub fn resolve_price<'a>(
 }
 
 /// What a stored `llm_calls` row says it cost — the one rule every reader sums by. Pricing
-/// happened when the row was written (ADR 0124); a null, or a row from before the stamp with no
+/// happened when the row was written; a null, or a row from before the stamp with no
 /// key at all, is an unpriced call, never re-priced here and never zero.
 pub fn stored_cost_usd(call: &Value) -> Option<f64> {
     call.get("cost_usd").and_then(Value::as_f64)
@@ -511,7 +511,7 @@ fn call_purpose(call: &Value) -> &str {
     )
 }
 
-/// The sub-agent a `ragbits.subagent` envelope starts, if it starts one (ADR 0246): the label people
+/// The sub-agent a `ragbits.subagent` envelope starts, if it starts one: the label people
 /// see, else the declared name. Only the `RUN_STARTED` envelope names a run, so a run counts once
 /// however many events it streams. A sub-agent called by a sub-agent rides inside its parent's
 /// inner stream — an envelope whose event is itself an envelope — and is a use of its own.
@@ -1072,7 +1072,7 @@ pub struct ScanResult {
     turn_points: Vec<TurnPoint>,
     annotations: Vec<Value>,
     subagents: Vec<Value>,
-    /// One row per declared sub-agent run, with its outcome and duration (ADR 0251).
+    /// One row per declared sub-agent run, with its outcome and duration.
     subagent_runs: Vec<Value>,
     spend: Vec<Value>,
     dimensions: Vec<String>,

@@ -5,7 +5,7 @@
  * An issuer that keeps its own session (a Cognito Hosted UI, an Okta org) answers `/logout` with
  * the URL that ends it there too. Deleting the local row without following it leaves the issuer's
  * cookie in place, so the next sign-in is answered with no prompt and the user lands straight back
- * in — a sign-out button that visibly does nothing (ADR 0051).
+ * in — a sign-out button that visibly does nothing.
  *
  * Returns `undefined` when there is nothing further to do, which is the common case: Google and the
  * local password provider keep no session for this to end. A logout that fails, or answers with a

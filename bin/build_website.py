@@ -1,0 +1,170 @@
+"""Build the ragbits v2 website: `website/pages/` + `website/layouts/` -> `dist/website`.
+
+A page is one file in `website/pages/`: a front-matter block, then the body.
+
+- `<name>.md` — Markdown (tables, `{#id}` / `{: .class}` attribute lists, raw HTML wherever Markdown
+  has no word for the markup). A fenced block becomes the `<pre data-lang data-file><code>` that
+  `assets/site.js` decorates: ```` ```python title="server.py" ````.
+- `<name>.html` — the body as HTML, for a page that is all bespoke markup (the landing page).
+
+Front matter is `key: value` lines between two `---` lines; a key with no value followed by
+`  - item` lines is a list. `layout` names a file in `website/layouts/` (default `doc`); every
+other key fills that layout's `{{ key }}` placeholder. `title` is the page's `<h1>`; the browser
+title is `head_title`, or `<title> · ragbits v2` without one.
+
+Everything else in `website/` (`assets/`, `samples/`, `install.sh`, `init`) is copied as it is.
+
+Usage: `uv run --group website python bin/build_website.py [--out DIR]` (or `mise run website:build`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import re
+import shutil
+import xml.etree.ElementTree as etree
+from pathlib import Path
+
+import markdown
+from markdown.extensions import Extension
+from markdown.preprocessors import Preprocessor
+from markdown.treeprocessors import Treeprocessor
+
+ROOT = Path(__file__).resolve().parent.parent
+WEBSITE = ROOT / "website"
+PAGES = WEBSITE / "pages"
+LAYOUTS = WEBSITE / "layouts"
+OUT = ROOT / "dist/website"
+
+#: What is source rather than something to serve.
+NOT_STATIC = {"pages", "layouts", "README.md"}
+
+FENCE = re.compile(
+    r'^```(?P<lang>[\w+-]*)(?:[ \t]+title="(?P<file>[^"]*)")?[ \t]*\n(?P<code>.*?)^```[ \t]*$', re.M | re.S
+)
+PLACEHOLDER = re.compile(r"\{\{ *(\w+) *\}\}")
+
+
+class _Fences(Preprocessor):
+    """Top-level fenced blocks, rendered to the markup the site's code blocks are written in."""
+
+    def run(self, lines: list[str]) -> list[str]:
+        def block(match: re.Match[str]) -> str:
+            attrs = f' data-lang="{match["lang"]}"' if match["lang"] else ""
+            if match["file"]:
+                attrs += f' data-file="{html.escape(match["file"])}"'
+            code = html.escape(match["code"].removesuffix("\n"), quote=False)
+            return self.md.htmlStash.store(f"<pre{attrs}><code>{code}</code></pre>")
+
+        return FENCE.sub(block, "\n".join(lines)).split("\n")
+
+
+class _Tables(Treeprocessor):
+    """A Markdown table gets the scrolling `<div class="table">` the stylesheet expects around it."""
+
+    def run(self, root: etree.Element) -> None:
+        for parent in list(root.iter()):
+            for index, child in enumerate(list(parent)):
+                if child.tag == "table":
+                    wrapper = etree.Element("div", {"class": "table"})
+                    wrapper.tail, child.tail = child.tail, None
+                    parent[index] = wrapper
+                    wrapper.append(child)
+
+
+class _SiteExtension(Extension):
+    def extendMarkdown(self, md: markdown.Markdown) -> None:  # noqa: N802 - the library's naming
+        md.preprocessors.register(_Fences(md), "site_fences", 26)  # before raw HTML is stashed (20)
+        md.treeprocessors.register(_Tables(md), "site_tables", 1)
+
+
+def render_markdown(text: str) -> str:
+    md = markdown.Markdown(extensions=["tables", "attr_list", "md_in_html", _SiteExtension()], output_format="html")
+    return md.convert(text)
+
+
+def read_page(path: Path) -> tuple[dict[str, str | list[str]], str]:
+    """Split a page into its front matter and its body."""
+    text = path.read_text()
+    meta: dict[str, str | list[str]] = {}
+    if not text.startswith("---\n"):
+        return meta, text
+    head, _, body = text[4:].partition("\n---\n")
+    key = ""
+    for line in head.splitlines():
+        if line.startswith("  - ") and isinstance(meta.get(key), list):
+            meta[key].append(line[4:].strip())  # type: ignore[union-attr]
+        elif line.strip():
+            key, sep, value = line.partition(":")
+            if not sep:
+                raise SystemExit(f"{path}: front matter line is not `key: value`: {line!r}")
+            key = key.strip()
+            meta[key] = value.strip() or []
+    return {k: ("" if v == [] else v) for k, v in meta.items()}, body.lstrip("\n")
+
+
+def fill(template: str, values: dict[str, str], source: Path) -> str:
+    def value(match: re.Match[str]) -> str:
+        if match[1] not in values:
+            raise SystemExit(f"{source}: the layout needs `{match[1]}` and the page does not set it")
+        return values[match[1]]
+
+    return PLACEHOLDER.sub(value, template)
+
+
+def build_page(path: Path) -> str:
+    meta, body = read_page(path)
+    layout = LAYOUTS / f"{meta.pop('layout', 'doc')}.html"
+    values = {k: v for k, v in meta.items() if isinstance(v, str)}
+    values["content"] = render_markdown(body) if path.suffix == ".md" else body.rstrip("\n")
+    values.setdefault("head_title", f"{values.get('title', path.stem)} · ragbits v2")
+    # The two optional lines: a description in the head, the facts under a doc page's lede.
+    description = values.pop("description", "")
+    values["description"] = f'<meta name="description" content="{html.escape(description)}">\n' if description else ""
+    facts = meta.get("meta") or []
+    values["meta"] = f'  <div class="meta">{"".join(f"<span>{fact}</span>" for fact in facts)}</div>\n' if facts else ""
+    values["head"] = fill((LAYOUTS / "head.html").read_text().rstrip("\n"), values, path)
+    return fill(layout.read_text(), values, path)
+
+
+def sources() -> list[Path]:
+    return sorted([*PAGES.glob("*.md"), *PAGES.glob("*.html")])
+
+
+def build(out: Path = OUT) -> int:
+    """Write the whole site to `out`; returns how many pages were built."""
+    out.mkdir(parents=True, exist_ok=True)
+    pages = sources()
+    names = [page.stem for page in pages]
+    if len(set(names)) != len(names):
+        raise SystemExit(f"two pages share a name: {sorted(n for n in set(names) if names.count(n) > 1)}")
+    for stale in out.glob("*.html"):
+        if stale.stem not in names:
+            stale.unlink()
+    for page in pages:
+        (out / f"{page.stem}.html").write_text(build_page(page))
+    for entry in WEBSITE.iterdir():
+        if entry.name in NOT_STATIC or entry.name.startswith("."):
+            continue
+        if entry.is_dir():
+            shutil.copytree(entry, out / entry.name, dirs_exist_ok=True)
+        else:
+            shutil.copy2(entry, out / entry.name)
+    return len(pages)
+
+
+def newest_source() -> float:
+    """The latest modification time under `website/`, to tell whether a build is stale."""
+    return max(path.stat().st_mtime for path in WEBSITE.rglob("*") if path.is_file())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", type=Path, default=OUT)
+    args = parser.parse_args()
+    print(f"{build(args.out.resolve())} pages -> {args.out}")
+
+
+if __name__ == "__main__":
+    main()

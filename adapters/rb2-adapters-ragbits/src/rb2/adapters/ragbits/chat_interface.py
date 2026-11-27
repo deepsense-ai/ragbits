@@ -501,7 +501,7 @@ class RagbitsChatAdapter:
 
     interface: ChatInterface
     sdk: str = "ragbits_chat"
-    # Context-window rescue (ADR 0015), memory-only: the interface owns its agent, so a failed
+    # Context-window rescue, memory-only: the interface owns its agent, so a failed
     # turn cannot be retried here — only the stored history can be shortened so the next one fits.
     autocompact: bool = True
     # The interface's v1 ``history_persistence``, moved here by ``serve_chat_interface`` so v1's own
@@ -509,7 +509,7 @@ class RagbitsChatAdapter:
     history_persistence: Any = None
     # Private input to an application-owned transactional compatibility exporter.
     capture_legacy_record: bool = False
-    # How this turn's uploads reach the interface (ADR 0101). Off: appended to the v1 history as one
+    # How this turn's uploads reach the interface. Off: appended to the v1 history as one
     # ``image_url``-shaped user message — the only shape a bare v1 app can read. On: put on
     # ``ChatContext.attachments`` in the shape v1's own browser used, for an interface whose ``chat``
     # reads them there and renders a document as a document itself; the accepted files are then
@@ -529,7 +529,7 @@ class RagbitsChatAdapter:
 
         v1 receives uploads on a separate multipart endpoint, so the handler expects a FastAPI
         ``UploadFile``; ragbits carries them inline on the run, so one is synthesized per attachment.
-        Handler acceptance is required before the interface sees the file (ADR 0097) — on a
+        Handler acceptance is required before the interface sees the file — on a
         confirmation resume as well, where the file sits on the replayed user message rather than
         the tail. An upload handler may validate content or permissions, so failure must stop the
         turn. The files are synthesized even without a handler: that decode is what refuses a data
@@ -593,7 +593,7 @@ class RagbitsChatAdapter:
             # Translated first: a linked or unsupported file refuses the turn here, before the
             # upload handler could act on a sibling file. How many files a message may carry is the
             # request gate's to refuse, before anything streams, against the application's
-            # upload limits (ADR 0102) — not re-counted here.
+            # upload limits — not re-counted here.
             attachments = context_attachments(run_input, resuming=resuming)
             uploads = None
         else:
@@ -601,7 +601,7 @@ class RagbitsChatAdapter:
         history = [*prior, uploads] if uploads else prior
         # v1's upload contract is a separate endpoint calling upload_handler (the app indexes the
         # file, then the user asks about it); ragbits carries uploads inline on the run, so the
-        # handler is invoked here instead, whichever way the files are then delivered (ADR 0097).
+        # handler is invoked here instead, whichever way the files are then delivered.
         await self._handle_uploads(run_input, ctx, resuming=resuming)
 
         scratch = ctx.extras.setdefault(EXTENSION_ID, {})
@@ -626,7 +626,7 @@ class RagbitsChatAdapter:
         native_event_count = 1
         native_complete = False
         # This turn's capability tools reach the interface through ``connected_tools()`` /
-        # ``build_context()``, off the ambient set the runtime installed (ADR 0038) — the
+        # ``build_context()``, off the ambient set the runtime installed — the
         # ChatInterface owns its agent and its prompt, so there is no argument to pass them through.
         token = set_artifact_sink(ArtifactSink())
         try:
@@ -662,8 +662,8 @@ class RagbitsChatAdapter:
                         if mapper.error is not None:
                             break  # RUN_ERROR is terminal — see ChatResponseMapper._on_error
             except (asyncio.CancelledError, GeneratorExit):
-                # The consumer stopped the turn mid-reply (a browser "stop", a reload, a closed tab
-                # — ADR 0013). The reply never completed, so it is not stored; the user's message
+                # The consumer stopped the turn mid-reply (a browser "stop", a reload, a closed tab).
+                # The reply never completed, so it is not stored; the user's message
                 # *was* delivered and the replay shows it, so the next turn has to see it too —
                 # otherwise the model denies a message the user is looking at. Same rule as an
                 # empty reply in ``_finalize``.
@@ -677,7 +677,7 @@ class RagbitsChatAdapter:
             except Exception as exc:
                 if not self.autocompact or not is_context_limit_error(exc):
                     raise
-                # Memory-only rescue (ADR 0015): the interface owns its agent, so this adapter
+                # Memory-only rescue: the interface owns its agent, so this adapter
                 # cannot re-run it. Shorten the stored history so the user's NEXT message fits, and
                 # fail this turn readably. Trimming rather than summarizing for the same reason —
                 # there is no LLM in reach here.
@@ -865,7 +865,7 @@ def _llm_calls_from_usage(usage: dict[str, dict[str, Any]]) -> list[dict]:
     :func:`~.usage.model_of` / :func:`~.usage.provider_of` split them into the provider and model
     the pricing registry and the cost aggregates key on. Same normalisation as the agent path —
     the two must not disagree about what a model is called, nor about carrying v1's own cost
-    figure as ``reported_cost_usd`` (ADR 0124).
+    figure as ``reported_cost_usd``.
     """
     return [
         {
@@ -952,7 +952,7 @@ def _user_of(ctx: TurnContext) -> User | None:
 
     ``roles`` contains only the project's administrator-assigned roles. Identity-provider groups
     remain available in ``metadata["groups"]``, but never become authorization roles through this
-    compatibility boundary (ADR 0073). A ported app that used ``roles`` for group segmentation must
+    compatibility boundary. A ported app that used ``roles`` for group segmentation must
     read that metadata field instead.
 
     ``metadata["groups"]`` is set even when empty, so an app can tell "ragbits filled this in and the
@@ -989,7 +989,7 @@ def serve_chat_interface(
     Accepts the class (instantiated here, as v1's own server does) or a ready instance. Returns the
     adapter so a caller can hold on to the interface.
 
-    ``attachments_in_context`` says how uploads reach the interface (ADR 0101): appended to the
+    ``attachments_in_context`` says how uploads reach the interface: appended to the
     history as an ``image_url``-shaped user message (the default, readable by any v1 app), or put on
     ``ChatContext.attachments`` in v1's browser shape for an app whose ``chat`` reads them there.
 
@@ -997,7 +997,7 @@ def serve_chat_interface(
     and feedback factories. The default keeps the v1 form, rating configuration and rating sink.
 
     What carries over: ``ui_customization``'s welcome message, starter questions and header title,
-    onto the web channel the main file added before this call (ADR 0168 — without one they are not
+    onto the web channel the main file added before this call (without one they are not
     served, and a warning says so); ``feedback_config`` and ``save_feedback``, bridged onto the
     ``rb2-feedback`` extension; and
     ``history_persistence``, run as a post-commit **export** rather than a second source of truth
@@ -1028,7 +1028,7 @@ def serve_chat_interface(
     customization = instance.ui_customization
     web = app.channels().get("web")
     if customization is not None and not isinstance(web, WebChannel):
-        # The web channel's UI payload (ADR 0168) is what v1's `ui_customization` described, and a
+        # The web channel's UI payload is what v1's `ui_customization` described, and a
         # channel is only there when the main file adds it — before this call, so it is configured.
         logger.warning(
             "serve_chat_interface(%r): the interface's ui_customization is not served — no web channel "
@@ -1171,7 +1171,7 @@ def _bridge_user_settings(app: Any, instance: ChatInterface) -> None:
         return
 
     try:
-        # The non-warning registration, as for the feedback bridge above (ADR 0258).
+        # The non-warning registration, as for the feedback bridge above.
         from rb2.settings import _register
     except ImportError:
         logger.info(

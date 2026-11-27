@@ -4,8 +4,7 @@ It intentionally ignores end-user identity and reads every tenant in this projec
 scope is safe only behind :data:`~rb2.analytics.access.require_launcher_read`, which admits nothing
 the launcher did not sign for this instance.
 
-**Who reads these.** Not the operator console: under
-`ADR 0127 <../../../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md>`_
+**Who reads these.** Not the operator console:
 the console's facts and pulse are answered by the project's *host* over ``/api/host/analytics/*``
 (:mod:`rb2.host.console_reads`), which reads the record where it is written, covers every runtime
 of the project, and answers while nothing is serving traffic. What stays here is the project's own
@@ -62,8 +61,8 @@ DEFAULT_LIMIT = 10_000
 #: The most any one request may ask for across all six returned tables.
 MAX_LIMIT = 100_000
 
-#: Wall-clock bound on the scan. redb has no ``statement_timeout``, and the constitution requires a
-#: batch or aggregation job to have a deterministic teardown path, so the job carries its own.
+#: Wall-clock bound on the scan. redb has no ``statement_timeout``, and a batch or
+#: aggregation job must have a deterministic teardown path, so the job carries its own.
 DEADLINE_SECONDS = 10.0
 
 
@@ -105,7 +104,7 @@ def _payload(result: ScanResult, agents: list[str], limit: int) -> dict[str, Any
         "annotations": [fact.as_row() for fact in result.annotations],
         # One row per sub-agent active in a turn: that it worked, not how often or how it ended.
         "subagents": [fact.as_row() for fact in result.subagents],
-        # One row per declared sub-agent run: its outcome and duration (ADR 0251).
+        # One row per declared sub-agent run: its outcome and duration.
         "subagent_runs": [fact.as_row() for fact in result.subagent_runs],
         # One row per (conversation, turn, purpose): model spend split by what each call was for.
         "spend": [fact.as_row() for fact in result.spend],

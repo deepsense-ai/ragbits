@@ -1,5 +1,5 @@
 /**
- * One notice for every way a turn can fail to land (#240).
+ * One notice for every way a turn can fail to land.
  *
  * Three outcomes look identical to a writer today — the run died mid-stream (the view is ahead of
  * the log), the turn was refused before it started (`conversation_busy`), and the turn ran but was

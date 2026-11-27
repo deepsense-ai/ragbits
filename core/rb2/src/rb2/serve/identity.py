@@ -70,8 +70,8 @@ async def get_principal(request: Request) -> Principal:
     for provider in getattr(request.app.state, "identity_providers", ()):
         match await provider.resolve(request):
             case Resolved() as resolved:
-                # Whoever recognised the caller, Ragbits's record of the account has the last word
-                # (ADR 0222): one store for every contributor and every path.
+                # Whoever recognised the caller, Ragbits's record of the account has the last word:
+                # one store for every contributor and every path.
                 state = request.app.state
                 held = await apply_account_authority(
                     getattr(state, "scope_source", None), resolved, getattr(state, "db", None)

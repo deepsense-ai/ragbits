@@ -1,4 +1,4 @@
-"""The console's tool routes (ADR 0169): an application's declarations listed, and called by an operator."""
+"""The console's tool routes: an application's declarations listed, and called by an operator."""
 
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ def test_each_route_takes_only_its_own_launcher_scope(client: TestClient, launch
     assert client.post(f"{TOOLS}/explode/call", json={}, headers=launcher.headers("tools-read")).status_code == 401
 
 
-# --- tool annotations and extension catalogs (ADR 0241) --------------------------------------------
+# --- tool annotations and extension catalogs --------------------------------------------
 
 
 @annotate_tool(title="Erase all", destructive=True, scope="admin:erase")
@@ -223,7 +223,7 @@ async def test_a_declared_catalog_binds_through_the_declaration_and_may_refuse()
         DeclaredToolCatalog([declaration, declaration], binder)
 
 
-# --- the schema gate at server start (ADR 0242) -----------------------------------------------------
+# --- the schema gate at server start -----------------------------------------------------
 
 
 async def tag(labels: dict[str, str]) -> str:
@@ -265,7 +265,7 @@ def test_include_extensions_false_leaves_the_extensions_unchecked(db) -> None:
         pass
 
 
-# --- a tool class's annotations reach the console (ADR 0241 through ADR 0242's describe_tools) -------
+# --- a tool class's annotations reach the console (through describe_tools) -------
 
 
 class _Calendar:

@@ -268,11 +268,11 @@ class DatasetContext:
     _state_of: Callable[[str], Any] = field(default=lambda _extension: None, repr=False)
 
     def state_of(self, extension_id: str) -> Any:
-        """The running state an enabled extension's lifespan yielded (ADR 0256), or ``None``.
+        """The running state an enabled extension's lifespan yielded, or ``None``.
 
         How a provided dataset reads its own extension's configuration — whether conversation
         ratings are offered, how many online offers were dropped — without a module global two
-        apps in one process would share (ADR 0287). ``None`` outside a server, or while the
+        apps in one process would share. ``None`` outside a server, or while the
         extension is not running.
         """
         return self._state_of(extension_id)

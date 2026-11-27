@@ -2,7 +2,7 @@
 //!
 //! Two extensions record it. `rb2-bugreports` writes one row per filed report; `rb2-feedback`
 //! writes one row per rated message — a thumb, optionally a reason and a note — and its ratings are
-//! owner-private on replay (ADR 0016), so nobody operating a deployment could answer "which
+//! owner-private on replay, so nobody operating a deployment could answer "which
 //! conversations got a thumbs down this week". The project's host reads both tables back and merges
 //! them into one listing (`rb2.host.console_reads`), because they answer one question: what did
 //! users say about this project, and which conversation were they saying it about.
@@ -14,10 +14,10 @@
 //!
 //! **`include_conversation` is a hint, not a gate.** It records that the filer wanted the team to
 //! read the conversation, which is why the console shows a link only where it is set. It is not what
-//! authorizes the read: the operator's own role is (ADR 0231), and that decision does not belong to
+//! authorizes the read: the operator's own role is, and that decision does not belong to
 //! a checkbox on somebody's bug report.
 //!
-//! A filer may share only some messages (ADR 0180). The host's row then carries
+//! A filer may share only some messages. The host's row then carries
 //! `selected_message_count`, and the console shows "N messages selected" where it would have linked
 //! the conversation, so a partial share is never presented as a whole one. The launcher passes a
 //! row through as JSON and reads none of these fields, so nothing here changes with them.

@@ -1,4 +1,4 @@
-"""Credentials are kept out of the model's context and out of the persisted event log (ADR 0057).
+"""Credentials are kept out of the model's context and out of the persisted event log.
 
 Three things are under test, and they are separable on purpose:
 
@@ -355,7 +355,7 @@ def test_agent_memory_is_never_redacted(db_conn, tenant):
     """The prompt-cache guarantee, asserted rather than claimed.
 
     Memory is what replays into the model on every later turn. If redaction reached it, the prefix
-    would move and every downstream turn's provider cache would miss — the cost ADR 0057 refuses to
+    would move and every downstream turn's provider cache would miss — the cost redaction refuses to
     pay. Same secret, same turn, two histories, two different answers.
     """
     payload = json.dumps([{"role": "user", "content": _PASTED["delta"]}]).encode()

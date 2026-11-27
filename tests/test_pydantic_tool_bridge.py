@@ -1,4 +1,4 @@
-"""The Pydantic AI bridge: declare and bind a ``pydantic_ai.Tool``, render specs from their schema (ADR 0243)."""
+"""The Pydantic AI bridge: declare and bind a ``pydantic_ai.Tool``, render specs from their schema."""
 
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ async def test_bind_supplies_the_run_context_and_validates_through_the_declarati
     assert result.return_value == "ada:q:docs"  # the nested model arrived converted
     with pytest.raises(ValidationError):
         await spec.raw_handler(query="q", ctx="spoofed")
-    # The declaration's argument check answers the model which arguments and why (ADR 0242).
+    # The declaration's argument check answers the model which arguments and why.
     assert await spec.handler(query=3) == (
         "Tool search was called with invalid arguments: query: Input should be a valid string"
     )

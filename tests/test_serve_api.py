@@ -102,7 +102,7 @@ def client(db_conn, tenant, monkeypatch):
     app = build_fastapi_app(
         adapters={"stub": StubAdapter(), "boom": StubAdapter(fail=True), "eraser": EraseMidStreamAdapter(db_conn)},
         db=db_conn,
-        # Every installed extension plus the web channel, which nothing discovers (ADR 0168).
+        # Every installed extension plus the web channel, which nothing discovers.
         extensions={**resolve_extensions(), "web": WebChannel().extension()},
     )
     with TestClient(app) as test_client:
@@ -177,7 +177,7 @@ def test_agui_streams_sse_and_records_everything(client, db_conn, tenant):
     # the log-only user-message event is stored but never streamed
     assert not any(e.get("name") == "ragbits.user_message" for e in events)
 
-    # conversation list — a conversation you started is your own (ADR 0017)
+    # conversation list — a conversation you started is your own
     listed = client.get("/api/conversations").json()["conversations"]
     assert [c["conversation_id"] for c in listed] == ["conv-1"]
     assert listed[0]["title"] == "What's the weather in Warsaw?"
@@ -269,7 +269,7 @@ def test_failed_run_emits_run_error_and_records_error_turn(client, db_conn, tena
 
 def test_rerun_without_new_user_input_does_not_duplicate_history(client, db_conn, tenant):
     """A re-post whose trailing entry is the assistant's reply carries no new input — the old
-    user message must not be logged again (nor re-fed to the agent). See ADR 0005."""
+    user message must not be logged again (nor re-fed to the agent)."""
     client.post("/agui", json=_run_payload("conv-d", "hello"))
 
     replayed = _run_payload("conv-d", "hello", run_id="run-2")
@@ -293,7 +293,7 @@ _CONFIRMATION_RESUME = [{"interruptId": "conf-1", "status": "resolved", "payload
 
 @pytest.mark.parametrize("preamble", [None, "This action needs your approval:"])
 def test_resume_after_a_confirmation_carries_no_new_user_input(client, preamble):
-    """Both real interrupt-resume wire shapes (ADR 0005, verified against `ChatStore`).
+    """Both real interrupt-resume wire shapes (verified against `ChatStore`).
 
     The widget answers a confirmation by re-posting the conversation plus a `resume` entry; the
     user typed nothing new. `messagesOfConversation` emits only user and assistant-text items —
@@ -320,7 +320,7 @@ def test_resume_after_a_confirmation_carries_no_new_user_input(client, preamble)
 
 def test_resume_still_records_the_turn_and_advances_memory(client):
     """A resume run carries no new input but is still a real turn: it runs on stored memory and
-    persists its own events and memory (ADR 0005 — no-new-input is not an error)."""
+    persists its own events and memory (no-new-input is not an error)."""
     client.post("/agui", json=_run_payload("conv-resume-turn", "delete the file"))
     resumed = _run_payload("conv-resume-turn", "delete the file", run_id="run-2")
     resumed["resume"] = _CONFIRMATION_RESUME
@@ -384,7 +384,7 @@ def test_retry_after_cancelling_a_run_is_new_input(client):
     """Cancel-then-retry: the widget's stop() appends only a local RUN_CANCELLED entry (no
     message), so a retry re-posts with the user's message trailing and no `resume`. That is new
     input by both halves of the rule — a cancelled turn never stores its reply, and this stub
-    adapter leaves memory untouched on cancel (ADR 0013), so the message must reach the agent
+    adapter leaves memory untouched on cancel, so the message must reach the agent
     again rather than be dropped as replay."""
     client.post("/agui", json=_run_payload("conv-cancel", "first"))
 
@@ -400,7 +400,7 @@ def test_retry_after_cancelling_a_run_is_new_input(client):
 
 
 def test_context_limit_failure_reports_readably_and_persists_compacted_memory(db_conn, tenant, monkeypatch):
-    """The autocompact floor (ADR 0015): when an adapter gives up on a context-window
+    """The autocompact floor: when an adapter gives up on a context-window
     rejection, the client gets a user-facing RUN_ERROR with code=context_limit — and the
     compacted memory the adapter left in its MemoryOutcome is persisted despite the error turn,
     so the user's next message runs against the shortened history."""
@@ -906,7 +906,7 @@ def test_bug_report_rejects_empty_text_and_throttles_floods(client, monkeypatch)
 
 
 def test_agui_caps_turns_per_user_and_the_cap_is_live(client, monkeypatch):
-    """The route that spends provider tokens (ADR 0058). Counted per user, not per tenant: one
+    """The route that spends provider tokens. Counted per user, not per tenant: one
     person looping must not lock their colleagues out of the app they share."""
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     monkeypatch.setenv("RAGBITS_TURNS_PER_HOUR", "2")
@@ -934,7 +934,7 @@ def test_agui_cap_admits_ordinary_use_and_zero_turns_it_off(client, monkeypatch)
         assert client.post("/agui", json=_run_payload(f"uncapped-{i}", "hi")).status_code == 200
 
 
-# --- cancel propagation: client disconnect tears the agent down (ADR 0013) ---------------------
+# --- cancel propagation: client disconnect tears the agent down ---------------------
 
 
 class ForeverAdapter:
@@ -942,7 +942,7 @@ class ForeverAdapter:
 
     ``teardown_completed`` only flips true if the generator's ``finally`` await runs to completion —
     the exact await Starlette's anyio cancellation would otherwise interrupt, leaving a real SDK's
-    subprocess alive. See ADR 0013.
+    subprocess alive.
     """
 
     sdk = "forever"
@@ -1027,7 +1027,7 @@ async def _wait_for(predicate, *, deadline: float = 5.0) -> bool:
 
 async def test_client_disconnect_cancels_run_and_records_cancelled(db_conn, tenant, monkeypatch):
     """Stop → disconnect must tear the agent down (its awaiting teardown completes) and record the
-    interrupted turn as ``cancelled`` — not run to completion server-side. See ADR 0013."""
+    interrupted turn as ``cancelled`` — not run to completion server-side."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     adapter = ForeverAdapter()
@@ -1045,7 +1045,7 @@ async def test_client_disconnect_cancels_run_and_records_cancelled(db_conn, tena
         assert await _wait_for(lambda: _status() is not None and _status()["status"] == "cancelled")
 
     assert _status()["status"] == "cancelled"
-    # the stub adapter leaves no memory on cancel, and the runtime adds none of its own (ADR 0013)
+    # the stub adapter leaves no memory on cancel, and the runtime adds none of its own
     assert _journal_rows(db_conn, tenant, "conv-x") == []
 
     assert [r["status"] for r in _turn_rows(db_conn, tenant, "conv-x")] == ["cancelled"]
@@ -1819,9 +1819,9 @@ def test_agui_rejects_an_undecodable_attachment_before_the_run(client, db_conn, 
 
 
 def test_config_publishes_the_console_url_the_application_passes(db_conn, tenant, monkeypatch):
-    """`ui.console_url` is the widget's *Admin console* link (ADR 0142): absent unless the main
-    file passes one — the launcher's `RAGBITS_CONSOLE_URL` never reaches the channel on its own
-    (ADR 0168)."""
+    """`ui.console_url` is the widget's *Admin console* link: absent unless the main
+    file passes one — the launcher's `RAGBITS_CONSOLE_URL` never reaches the channel on its own.
+    """
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
@@ -1838,7 +1838,7 @@ def test_config_publishes_the_console_url_the_application_passes(db_conn, tenant
 
 
 def test_agui_enforces_the_applications_upload_limits_and_publishes_them(db_conn, tenant, monkeypatch):
-    """What `/api/config` tells the composer and what the gate refuses are one object (ADR 0102)."""
+    """What `/api/config` tells the composer and what the gate refuses are one object."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     application = (
@@ -1884,7 +1884,7 @@ def _resume_payload(thread_id: str, parts: list[dict], run_id: str = "run-2") ->
 def test_agui_judges_a_resumes_replayed_attachments_with_the_applications_limits(db_conn, tenant, monkeypatch):
     """A resume carries no new trailing message, so the gate used to skip it — and the replayed
     history is client-supplied, so a fabricated resume was the one path around the application's
-    limits (ADR 0102). Same limits, same refusal, before anything streams."""
+    limits. Same limits, same refusal, before anything streams."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     application = rb2.create_app().set_uploads(True, max_count=1, allowed_mime_types=["image/png"])
@@ -1966,7 +1966,7 @@ class BlockingCloseAdapter:
 async def test_disconnect_during_adapter_teardown_still_records_the_turn(db_conn, tenant, monkeypatch):
     """The stream ran to completion (RUN_FINISHED delivered); the client disconnects while the SDK
     is still tearing down in ``aclose``. The reply was delivered whole, so the disconnect only
-    detaches the consumer (ADR 0164): the turn is recorded as an ordinary completed turn, never
+    detaches the consumer: the turn is recorded as an ordinary completed turn, never
     unwound past persistence."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")

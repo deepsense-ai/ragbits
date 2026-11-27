@@ -1,5 +1,5 @@
 /**
- * One memory waiting for the user's answer, with Save and Dismiss (ADR 0191), under the reply that
+ * One memory waiting for the user's answer, with Save and Dismiss, under the reply that
  * produced it and above the composer; the panel lists the same proposals as rows. Answers go through
  * the widget's pending-proposals store (`useProposalAnswer`), so every card and row showing the same
  * proposal settles together; a proposal the server no longer holds settles as "no longer waiting",

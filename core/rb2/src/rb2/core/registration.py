@@ -27,7 +27,7 @@ Core therefore never imports an SDK; it only carries the registry and this contr
     user_context   UserContext               tenant/conversation/run ids, the channel, raw forwardedProps
     settings       dict                      user settings sent by the UI (forwardedProps), {} if none
 
-An agent may serve one channel differently from the rest (ADR 0171): a second registration under
+An agent may serve one channel differently from the rest: a second registration under
 the same name with ``channel=`` adds a handler that serves only the turns that channel admits, and
 the agent's first registration serves every other channel::
 
@@ -60,14 +60,14 @@ class UserContext:
     settings.
 
     ``groups`` and ``roles`` differ in who gets to write them, and an agent deciding anything should
-    read ``roles`` (ADR 0073): ``groups`` carries the identity provider's names, which whoever
+    read ``roles``: ``groups`` carries the identity provider's names, which whoever
     administers that IdP chooses, while ``roles`` carries only what this project's own administrator
     assigned in the access panel. Roles also still appear *within* ``groups``, unchanged, because
     that is where they have always arrived.
 
     What extensions hand the model this turn — tool specs and context blocks, the ``before``-phase
-    annotation labels among them — is not here: it is ``rb2.current_capabilities()``
-    (ADR 0038), the same set every adapter reads off ``TurnContext.capabilities``.
+    annotation labels among them — is not here: it is ``rb2.current_capabilities()``,
+    the same set every adapter reads off ``TurnContext.capabilities``.
     """
 
     tenant_id: str
@@ -79,19 +79,19 @@ class UserContext:
     #: Administrator-assigned, project-local — the half of the identity a gate may trust.
     roles: list[str] = field(default_factory=list)
     #: What those roles and this user's own grants actually let them reach, as the permissions
-    #: extension resolved it for this turn (ADR 0103). A gate reads this: ``roles`` is the
+    #: extension resolved it for this turn. A gate reads this: ``roles`` is the
     #: operator's vocabulary and says nothing on its own, while a scope is the name of a gate in
     #: code. Empty when nothing published any — an agent without the extension in its roster, and
-    #: the reason a gate reading it withholds rather than allows (ADR 0143).
+    #: the reason a gate reading it withholds rather than allows.
     scopes: list[str] = field(default_factory=list)
     forwarded_props: dict[str, Any] = field(default_factory=dict)
     #: Which channel admitted this turn — the channel's extension id, ``"web"`` for a turn over
-    #: ``/agui`` (``TurnContext.channel_id``, ADR 0171). ``None`` only on a context built by hand.
+    #: ``/agui`` (``TurnContext.channel_id``). ``None`` only on a context built by hand.
     channel_id: str | None = None
-    #: ``"person"``, or ``"service_account"`` when the turn runs as a location's service account (ADR 0220):
+    #: ``"person"``, or ``"service_account"`` when the turn runs as a location's service account:
     #: ``user_id`` is then that account, everyone there reads the reply, and ``speaker`` says who wrote.
     principal_kind: str = "person"
-    #: Who spoke this turn when that is not ``user_id`` — ``{provider, subject, name?}`` (ADR 0197).
+    #: Who spoke this turn when that is not ``user_id`` — ``{provider, subject, name?}``.
     #: For addressing the person; never grounds for an access decision.
     speaker: dict[str, str] | None = None
 
@@ -109,11 +109,11 @@ class UserContext:
 @dataclass(frozen=True)
 class AgentRegistration:
     """One agent of an app: the function, which adapter package can serve it, and the agent's
-    extension roster (ADR 0038) — which installed extensions are in *this* agent's agent space and
+    extension roster — which installed extensions are in *this* agent's agent space and
     in what order. An undeclared roster is every installed extension, alphabetically.
 
     ``channel_handlers`` are the functions that serve one channel's turns instead of ``fn``, keyed
-    by channel id (ADR 0171); ``fn`` serves every channel without one."""
+    by channel id; ``fn`` serves every channel without one."""
 
     name: str
     framework: str
@@ -146,7 +146,7 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     """The shared decorator implementation; the caller owns the registry.
 
     ``framework`` unset is ``"pydantic_ai"`` for an agent's first registration. A ``channel``
-    registration adds a handler to an agent registered before it (ADR 0171): it takes the agent's
+    registration adds a handler to an agent registered before it: it takes the agent's
     framework and roster, so it refuses a different ``framework`` and any roster of its own."""
 
     def register(func: AgentFunction) -> AgentFunction:
@@ -276,7 +276,7 @@ def build_adapters_for(registry: dict[str, AgentRegistration]) -> dict[str, Agen
 
 
 class ChannelRoutedAdapter:
-    """One agent's adapters, picked per turn by the channel that admitted it (ADR 0171).
+    """One agent's adapters, picked per turn by the channel that admitted it.
 
     Every adapter is built by the agent's one framework, so they share the ``sdk`` a conversation
     pins to and the memory policy its stored memory was written under — a conversation that moves

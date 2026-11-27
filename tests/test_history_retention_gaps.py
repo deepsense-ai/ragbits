@@ -152,7 +152,7 @@ def test_unacknowledged_sees_only_this_conversations_envelopes(db, tenant, tenan
 
 
 def test_unacknowledged_matches_a_conversationless_change_by_its_row_keys(db, tenant, outbox_ids):
-    """A ``change`` written outside a turn carries no conversation_id (ADR 0033); it still
+    """A ``change`` written outside a turn carries no conversation_id; it still
     pins the conversation when one of its rows is keyed under it."""
     outbox_ids.append(
         _queue(db, tenant, None, kind="change", rows=[{"table": "core/agui_events", "key": [tenant, "c-other", 0, 0]}])
@@ -259,7 +259,7 @@ def test_purge_refuses_a_memory_ttl_as_eviction(db, tenant):
 
 def test_purge_refuses_journal_pruning_as_eviction(db, tenant):
     """Pruning under an aggregate deletes rows the local-first read supplements straight back
-    (ADR 0027) — a write that buys nothing, so it is refused rather than quietly wasted."""
+    — a write that buys nothing, so it is refused rather than quietly wasted."""
     with pytest.raises(ValueError, match="journal_idle_days"):
         purge(db, RetentionPolicy(replay_ttl_days=30, journal_idle_days=30), tenant_id=tenant, local_only=True)
 
@@ -304,7 +304,7 @@ def test_delete_tenant_sweeps_every_core_table_of_that_tenant_only(db, tenant, t
     outbox_ids.append(_queue(db, tenant, "c1"))
     outbox_ids.append(_queue(db, tenant2, "c1"))
 
-    # Sharing is an extension's now (ADR 0059), so its tables are swept through on_tenant_erase —
+    # Sharing is an extension's now, so its tables are swept through on_tenant_erase —
     # in this same transaction — rather than from core's TENANT_KEYED list. The org link is the
     # reason this matters: it is token-keyed, so only a sweep that walks the by-conversation index
     # reaches it, and a link left behind stays redeemable by anyone holding the URL.

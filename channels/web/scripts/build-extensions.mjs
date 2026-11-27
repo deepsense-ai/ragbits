@@ -1,5 +1,5 @@
 // Build every extension's web surface — each `@ragbits-ext/*` workspace under ../../extensions — so a
-// new extension's UI is built without editing a list (ADR 0257: the parts table, not a script, is
+// new extension's UI is built without editing a list (the parts table, not a script, is
 // where the set of extensions is written down).
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, existsSync } from "node:fs";

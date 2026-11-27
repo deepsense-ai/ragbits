@@ -1,7 +1,7 @@
 """Render a turn's capability tools as OpenAI Agents SDK function tools — the ~3-line SDK edge.
 
 Which tools the turn has at all, their names and handlers, is the capability set core resolved
-(``rb2.current_capabilities()``, ADR 0038) and shared with the Pydantic, Claude and ragbits
+(``rb2.current_capabilities()``) and shared with the Pydantic, Claude and ragbits
 adapters. This edge only does the one OpenAI-specific step: wrap each bound handler as a
 ``function_tool``. Like Pydantic AI, the SDK infers each tool's schema from the handler (``inspect`` +
 ``griffe`` + pydantic), so ``ToolSpec.parameters`` is unused here.

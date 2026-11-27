@@ -1,5 +1,5 @@
 """The issuer distributions — rb2-auth-google, -slack, -github — and how rb2-auth
-finds them (ADR 0165).
+finds them.
 
 Google's own flow is pinned in `test_auth_providers.py`; what is new here is that an issuer is found
 through an entry point rather than named by `rb2.auth`, that Slack's workspace is both its tenant
@@ -217,7 +217,7 @@ def test_a_github_account_with_no_primary_address_is_not_signed_in(_clean_env, d
         assert landed.status_code == 401  # noqa: PLR2004
 
 
-# -- GitHub behind the launcher (ADR 0276) --------------------------------------------------------
+# -- GitHub behind the launcher --------------------------------------------------------
 
 
 def _launcher_github_login(email: str, *, verified: bool = True, **forwarded) -> dict:

@@ -1,7 +1,7 @@
-"""The Insights quality datasets: frozen column contracts every provider builds from (ADR 0287).
+"""The Insights quality datasets: frozen column contracts every provider builds from.
 
 Four provided datasets carry the quality signals the Insights area presents next to the native
-read model. Each is owned and answered by its own extension (ADR 0270); this module only fixes
+read model. Each is owned and answered by its own extension; this module only fixes
 *what crosses the wire*, so the Analytics page, the console shell and the providers can be built
 in parallel against one declaration. The wire specification and its normative fixtures live in
 ``contract/insights/v1.md``.
@@ -95,7 +95,7 @@ EVALUATION_SCORES = DatasetContract(
     owner="evaluations",
     grain="latest online score of one (conversation, evaluation definition, check)",
     columns=(
-        # The columns ADR 0271 shipped, unchanged in name, type and role.
+        # The original columns, unchanged in name, type and role.
         Column("definition_id", "string", title="Evaluation id", role="identifier", filters=("eq", "in")),
         Column("definition", "string", title="Evaluation", role="category"),
         Column("metric_id", "string", title="Check", role="category", filters=("eq", "in")),
@@ -177,7 +177,7 @@ CONVERSATION_RATINGS = DatasetContract(
             "retained",
             "boolean",
             title="Retained after erasure",
-            description="The conversation was erased; its scrubbed rating is kept and links nowhere (ADR 0064).",
+            description="The conversation was erased; its scrubbed rating is kept and links nowhere.",
         ),
     ),
     metrics=(

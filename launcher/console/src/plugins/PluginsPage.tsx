@@ -1,6 +1,6 @@
 /**
  * The extensions a project announces from its live configuration, and — for the ones its
- * application put behind a feature flag (ADR 0166) — the switch that turns one on or off while the
+ * application put behind a feature flag — the switch that turns one on or off while the
  * project runs.
  *
  * The list comes from the launcher's `/api/plugins`; the flags from the project itself, through the
@@ -11,7 +11,7 @@
  * A switch applies to the project's server at once: routes, turn hooks and tools. The chat UI reads
  * its configuration when it loads, so an open chat shows the change on its next reload.
  *
- * Below them, the theme menu (ADR 0274): the themes the project added, any of which the operator
+ * Below them, the theme menu: the themes the project added, any of which the operator
  * may wear in the console in place of the project's own pick — in this browser only.
  */
 import { useCallback, useEffect, useState } from 'react'
@@ -21,7 +21,7 @@ import { PROJECT_CHOICE, schemeFor } from '../console/theme'
 import { FEATURES_MANAGE, FEATURES_READ, allows, type Permissions } from '../permissions'
 import './plugins.css'
 
-/** One extension the project announces; `enabled` is the availability rule of ADR 0104 (present and not switched off). */
+/** One extension the project announces; `enabled` is the availability rule (present and not switched off). */
 export type Plugin = { id: string; projects: string[]; ui_enabled: boolean; enabled?: boolean }
 
 /** One flagged extension as the project's `/api/console/features` lists it. */

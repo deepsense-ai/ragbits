@@ -1,4 +1,4 @@
-"""A project's extensions package (ADR 0279): one file per configured extension, every file loaded.
+"""A project's extensions package: one file per configured extension, every file loaded.
 
     # extensions/search.py — the search extension, configured
     from rb2.search import search

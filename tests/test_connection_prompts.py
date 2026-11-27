@@ -1,4 +1,4 @@
-"""Connection prompts (ADR 0176): placeholder tools for a connection the user has not connected yet,
+"""Connection prompts: placeholder tools for a connection the user has not connected yet,
 the ``connections.required`` event they emit, and the turn-event outbox that carries it.
 
 A placeholder must be indistinguishable from the real tool to the model (name, description,
@@ -360,7 +360,7 @@ def launcher_application_identity(application_launcher):
 
 
 def test_a_connections_tools_are_grouped_under_its_name_and_carry_its_scope():
-    """Tool annotations (ADR 0241): a placeholder carries the same ones the connected tool would."""
+    """Tool annotations: a placeholder carries the same ones the connected tool would."""
     gated = _spec(required_scope="chat:use")
 
     placeholders = placeholder_tools(_Tools, gated)

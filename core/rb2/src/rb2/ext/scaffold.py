@@ -1,4 +1,4 @@
-"""``ragbits-extension new <id>`` — start an extension from the canonical layout (ADR 0257).
+"""``ragbits-extension new <id>`` — start an extension from the canonical layout.
 
     ragbits-extension new notes --dir extensions            # a feature with a table, routes and erasure
     ragbits-extension new notes --dir extensions --ui       # … and a web surface for the chat
@@ -8,7 +8,7 @@ What it writes is a working extension, not a template to fill: an id constant, a
 is also the entry point, a table under the extension's namespace with its conversation and tenant
 erasure, a router that reads the database and the extension's state through ``rb2.ext.http``,
 and — with ``--ui`` — a ``ChatPlugin`` that adds a workspace entry. Every file builds against
-``rb2.ext`` only (ADR 0255), so the import contract holds from the first commit.
+``rb2.ext`` only, so the import contract holds from the first commit.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ from .store import EXTENSION_ID, SCHEMA, erase_conversation, erase_tenant
 
 @dataclass(frozen=True)
 class {cls}:
-    """The extension's state (ADR 0256): what its lifespan yields and its routes read."""
+    """The extension's state: what its lifespan yields and its routes read."""
 
     greeting: str
 
@@ -103,7 +103,7 @@ from __future__ import annotations
 
 from rb2.db import ModuleHandle, Schema, WriteView
 
-#: The durable extension id — spelled once (ADR 0020): the entry point, ``Extension`` and the
+#: The durable extension id — spelled once: the entry point, ``Extension`` and the
 #: storage namespace all read it from here. Never rename it: it names tables on disk.
 EXTENSION_ID = "{id}"
 
@@ -246,7 +246,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["rb2-{host_dash}"]
 
-# A provider plugs into one extension, never into core (ADR 0260).
+# A provider plugs into one extension, never into core.
 [project.entry-points."rb2.{host}.providers"]
 {id} = "rb2_{host}_{id}:provider"
 
@@ -262,7 +262,7 @@ rb2-{host_dash} = {{ workspace = true }}
 """
 
 _PROVIDER_INIT = '''\
-"""{title} — a provider for the ``{host}`` extension (ADR 0260).
+"""{title} — a provider for the ``{host}`` extension.
 
 Its contract is the host's: read ``rb2.{host}``'s provider protocol and implement it here. The
 host discovers this factory under the ``rb2.{host}.providers`` entry-point group.

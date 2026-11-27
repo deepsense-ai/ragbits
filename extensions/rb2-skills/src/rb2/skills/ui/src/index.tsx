@@ -54,7 +54,7 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         }
     }, [config, client])
 
-    // The composer's slash menu (ADR 0124): typing `/` offers the same skills the picker lists.
+    // The composer's slash menu: typing `/` offers the same skills the picker lists.
     const { setSlashCommands } = ctx
     useEffect(() => {
         if (!listing) return

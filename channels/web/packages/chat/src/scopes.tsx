@@ -2,7 +2,7 @@
  * What this caller may see: the scopes the permissions extension reports for them
  * (`GET /api/permissions/me`), read once per session and handed to the widget's own controls and
  * to every plugin (`ctx.scopes`). An affordance the server would refuse is not offered — and,
- * for the prototype controls of ADR 0142, an affordance an administrator revoked is not shown.
+ * for the prototype controls, an affordance an administrator revoked is not shown.
  *
  * `null` means "unknown": the permissions feature is off, nobody is signed in yet, or the read
  * failed. A gate reads `null` as "not held", never as "everything".

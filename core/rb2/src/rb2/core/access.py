@@ -2,8 +2,8 @@
 
 Core owns the *vocabulary* of access — :class:`~rb2.core.store.Permission`, the owner stamp, the
 tenant boundary — but not the answer. A conversation reaches someone who does not own it through
-grants, org links and pending invites, and those live in the ``shares`` extension's own namespace
-(ADR 0059). :class:`AccessPolicy` is the one thing core asks; ``rb2-shares`` is the one thing
+grants, org links and pending invites, and those live in the ``shares`` extension's own namespace.
+:class:`AccessPolicy` is the one thing core asks; ``rb2-shares`` is the one thing
 that answers it.
 
 **Single slot, not a chain.** At most one installed extension may contribute a policy
@@ -80,7 +80,7 @@ class OwnerOnlyAccess:
 
     What a deployment with no sharing extension installed gets, and what the anonymous principal
     has always been given. Deliberately not configurable — a knob here would be a second access
-    model competing with ADR 0017's.
+    model competing with the existing one.
     """
 
     def permission(self, db: Database, principal: Principal, conversation_id: str, *, is_owner: bool) -> Permission:

@@ -1,4 +1,4 @@
-"""Per-channel agent handlers (ADR 0171): a channel's turns go to its own handler, every other
+"""Per-channel agent handlers: a channel's turns go to its own handler, every other
 channel's to the agent's default, and every handler is told which channel admitted the turn."""
 
 from __future__ import annotations

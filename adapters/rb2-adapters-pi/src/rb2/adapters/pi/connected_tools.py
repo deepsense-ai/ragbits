@@ -1,7 +1,7 @@
 """Render a turn's capability tools as Pi custom tools — the SDK edge, and the bridge that runs them.
 
 Pi has no MCP and no Python tool API: a tool is something a Pi *extension* registers inside the
-``pi`` process. So the edge has two halves (ADR 0249):
+``pi`` process. So the edge has two halves:
 
 - the extension, ``extension/ragbits_tools.ts``, shipped in this package and loaded with ``-e`` into
   every Pi the adapter starts. It reads the turn's **tool manifest** — :func:`tool_manifest`, written
@@ -15,7 +15,7 @@ Pi has no MCP and no Python tool API: a tool is something a Pi *extension* regis
   credential, and only the process that started Pi can answer it.
 
 Which tools a turn has, their names and their handlers, is the capability set core resolved
-(``TurnContext.capabilities``, ADR 0038); nothing here decides that.
+(``TurnContext.capabilities``); nothing here decides that.
 """
 
 from __future__ import annotations

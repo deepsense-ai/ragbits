@@ -1,4 +1,4 @@
-"""Every installed extension and channel conforms to the mechanism's rules (ADR 0257).
+"""Every installed extension and channel conforms to the mechanism's rules.
 
 One parametrised case per entry point, so a new extension is checked the moment it is installed —
 the rules themselves live in ``rb2.ext.testing.conformance``.

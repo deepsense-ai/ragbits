@@ -1,4 +1,4 @@
-"""[ADR 0210] A location's connection lifecycle as the console reads it — missing permission, never bound,
+"""A location's connection lifecycle as the console reads it — missing permission, never bound,
 consent pending, connected, unavailable, revoked — and the evidence beside it, observed only by the
 location's own turns and fenced to the credential they observed.
 

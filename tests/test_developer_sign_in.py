@@ -1,4 +1,4 @@
-"""The developer sign-in's application half (ADR 0167).
+"""The developer sign-in's application half.
 
 The launcher serves the developer page on loopback and calls the login hook with
 ``provider="developer"`` and the described person. A project that declares

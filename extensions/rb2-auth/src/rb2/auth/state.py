@@ -1,4 +1,4 @@
-"""The auth extension's state (ADR 0256): what its lifespan yields and its routes read back.
+"""The auth extension's state: what its lifespan yields and its routes read back.
 
 One object answers the questions six call sites used to answer from ``app.state`` slots of their
 own — which providers this project serves, what a user is here, whether a login hook is required,

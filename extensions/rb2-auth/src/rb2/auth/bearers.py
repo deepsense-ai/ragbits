@@ -1,5 +1,5 @@
-"""The opaque bearers this package issues itself — service account keys (ADR 0266) and the OAuth
-authorization server's tokens (ADR 0267) — and the rules every one of them shares.
+"""The opaque bearers this package issues itself — service account keys and the OAuth
+authorization server's tokens — and the rules every one of them shares.
 
 A bearer is ``<prefix><id>_<secret>``: the prefix says which kind it is before anything is looked up
 (so the identity chain can hand it to the one provider that owns it, and a secret scanner can find one

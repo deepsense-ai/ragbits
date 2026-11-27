@@ -1,12 +1,12 @@
 """Desk Buddy — a ragbits agent one hotkey away on your desktop, that you can talk to.
 
 The same agent on two channels: the web channel's chat UI and the **desktop channel**, whose app
-shows your pet in the bottom-right corner of the screen when you press the hotkey (ADR 0263). Three
+shows your pet in the bottom-right corner of the screen when you press the hotkey. Three
 features make the desktop one what it is, and each is one line below:
 
 - ``app.add_channel(desktop(...))`` — the desktop channel's server half: what the app boots on,
   and the route its turns run through, stamped ``desktop``.
-- ``voice(...)`` — speech in and out (ADR 0264), through whichever providers have a key here:
+- ``voice(...)`` — speech in and out, through whichever providers have a key here:
   Mistral's Voxtral, ElevenLabs, or both — Voxtral's ears with ElevenLabs' voice. With no key the
   app is text-only.
 - ``rb2-pets``, installed in the workspace, is on by itself: the figure in the corner is the

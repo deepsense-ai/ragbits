@@ -4,7 +4,7 @@ The epilogue (``rb2.core.epilogue``) speaks after the turn has *committed*; an a
 speaks as soon as the *reply* is complete. The runtime starts every app-registered producer
 (``RagbitsApp.set_after_reply``) the moment the adapter's run ends cleanly, concurrently with the turn's
 persistence policy, persist and after-commit hooks, and appends the AG-UI events they return to the
-still-open response stream (ADR 0164). Suggested replies are the shipped use: they read the reply and
+still-open response stream. Suggested replies are the shipped use: they read the reply and
 the question, nothing the commit produces, so waiting for the commit would only delay them.
 
 They are the one part of a turn that nobody has to wait for. A consumer that leaves after the reply

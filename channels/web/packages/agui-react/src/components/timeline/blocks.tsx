@@ -94,7 +94,7 @@ export function UserBlock({ item, children }: { item: UserItem; children?: React
     return (
         <div className="agui-user">
             {/* Only present when someone other than the owner wrote the turn — a conversation
-                shared with write access has more than one possible author (ADR 0017). Without
+                shared with write access has more than one possible author. Without
                 it a write-shared transcript reads as if every message were the reader's own. */}
             {item.authorName && (
                 <Eyebrow text={item.authorName} category="author" />
@@ -1126,7 +1126,7 @@ function questionnaireVerdict(item: ConfirmationItem): string {
     return '✓ Answered — the agent continued with your answers.'
 }
 
-/** What became of an answered card, including one held for the run's other cards (ADR 0217). */
+/** What became of an answered card, including one held for the run's other cards. */
 function confirmationVerdict(item: ConfirmationItem): string {
     if (item.queued)
         return item.decision === 'confirmed'
@@ -1169,7 +1169,7 @@ export function EscalationBlock({ item }: { item: EscalationItem }) {
 }
 
 export function ErrorBlock({ item }: { item: ErrorItem }) {
-    // `context_limit` (ADR 0157): the server's message already tells the writer what to do.
+    // `context_limit`: the server's message already tells the writer what to do.
     const contextLimit = item.code === 'context_limit'
     return (
         <div className="agui-error" data-code={item.code ?? undefined}>
@@ -1200,7 +1200,7 @@ const COMPACTION_LABEL: Record<CompactionItem['reason'], string> = {
 }
 
 /**
- * A compaction of the history (ADR 0157), at the place it ran: a live status while it runs, then a
+ * A compaction of the history, at the place it ran: a live status while it runs, then a
  * divider between the turns the model now sees only as a summary and the ones after. The transcript
  * above stays as it was — compaction changes what the model reads, not what the writer sees.
  *
@@ -1351,7 +1351,7 @@ export function FollowupChips({
 const CONTEXT_WARN_PERCENT = 80
 
 /**
- * The context gauge (ADR 0157): how much of the conversation's token budget the model's context
+ * The context gauge: how much of the conversation's token budget the model's context
  * fills. 100% is the budget, which is also where the conversation is compacted on its own, so the
  * track ends at a mark rather than at the model's window. The token counts, the window and whether
  * it is only an estimate are in the tooltip — the percentage is what a reader acts on.

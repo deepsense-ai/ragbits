@@ -1,9 +1,9 @@
-"""What the console reads about one Slack location, and the one memory write it makes (ADR 0209).
+"""What the console reads about one Slack location, and the one memory write it makes.
 
 Each answer is for the location's service account, resolved from the channel's records — the location
 row this channel wrote when the location was enabled, and the account the identity seam names for it —
 and never from anything the request says. That account's conversations and memory are shared by every
-location assigned to it (ADR 0220), so these are all of them, not this channel's alone. A row and an
+location assigned to it, so these are all of them, not this channel's alone. A row and an
 account that disagree (another account, another
 tenant, a person's) answer nothing, so no read here can be steered at a person's conversations or
 memory. A location that was only ever requested has none.
@@ -173,8 +173,8 @@ __all__ = ["conversations", "forget_memory", "memory"]
 
 
 def _memory_feature(runtime: Any) -> Any:
-    """The memory feature object: the extension's state while the server runs (ADR 0256), else the
-    configured object the extension was produced from (ADR 0257)."""
+    """The memory feature object: the extension's state while the server runs, else the
+    configured object the extension was produced from."""
     state = runtime.extension_state(MEMORY_EXTENSION)
     if state is not None:
         return state

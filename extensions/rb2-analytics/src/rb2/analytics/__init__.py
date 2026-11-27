@@ -18,7 +18,7 @@ The response keeps each natural grain separate:
 - :class:`.turns.SubagentFact` — one row per sub-agent active in a turn, without duplicating that
   turn's usage.
 - :class:`.turns.SubagentRunFact` — one row per declared sub-agent run: how it ended and how long it
-  took (ADR 0251).
+  took.
 - :class:`.turns.SpendFact` — one row per ``(turn, purpose)``: the turn's model calls split by what
   each was for (the agent's own answer, compaction, a title, ...).
 
@@ -108,7 +108,7 @@ def analytics(
     any dataset, the feature is on but exposes no data operation.
 
     ``providers`` adds the datasets other installed extensions declare under
-    ``rb2.analytics.datasets`` (:mod:`.providers`, ADR 0270) after the application's own; each is
+    ``rb2.analytics.datasets`` (:mod:`.providers`) after the application's own; each is
     served only while its extension is enabled. ``providers=False`` serves the application's alone.
 
     ``insights`` is the shipped Insights layout (:class:`InsightsLayout`): which default panels a

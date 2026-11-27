@@ -2,26 +2,26 @@
 //!
 //! Two ways through [`require_admin`], tried in an order that is a security property:
 //!
-//! 1. **A console session cookie** — the launcher's own accounts (`crate::admin_accounts`,
-//!    ADR 0067), resolved fresh on every request.
-//! 2. **Edge-injected identity headers** ([`AdminAuthPlugin`], the `proxy_headers` provider of
-//!    ADR 0024): an authenticating reverse proxy performs login and asserts subject, name and
+//! 1. **A console session cookie** — the launcher's own accounts (`crate::admin_accounts`),
+//!    resolved fresh on every request.
+//! 2. **Edge-injected identity headers** ([`AdminAuthPlugin`], the `proxy_headers` provider):
+//!    an authenticating reverse proxy performs login and asserts subject, name and
 //!    roles, trusted only from `trusted_proxies`.
 //!
-//! **A connection is never a credential.** ADR 0024 admitted any loopback peer as a full
-//! administrator; ADR 0067 removed that, because a shell, a container exec or a
+//! **A connection is never a credential.** The launcher once admitted any loopback peer as a full
+//! administrator; that was removed, because a shell, a container exec or a
 //! `kubectl port-forward` is not a statement about who is at the keyboard, and the console let
 //! every such caller in with no sign-in screen at all. The launcher seeds one bounded account
 //! instead (`admin`/`admin`, forced change on first use) so a fresh install still has a way in.
 //!
 //! One narrow exception survives, and it is about *host access*, not identity: the break-glass
-//! revocation routes still admit a bare loopback caller (ADR 0036). A running launcher holds the
+//! revocation routes still admit a bare loopback caller. A running launcher holds the
 //! registry's exclusive lock, so demanding a password there would make a lost one unrecoverable
 //! without killing the launcher mid-incident.
 //!
 //! Every admitted principal carries a [`crate::admin_accounts::Role`]; [`require_manager`] and
 //! [`require_admin_role`] are the per-route gates the router composes with (`crate::server`).
-//! The revocation denylist (ADR 0036) applies to console subjects and edge subjects alike.
+//! The revocation denylist applies to console subjects and edge subjects alike.
 
 use std::net::IpAddr;
 
@@ -109,8 +109,7 @@ impl AdminAuthPlugin for ProxyHeadersPlugin<'_> {
             // resolved through the `admin` role row: this principal has no account here, so an
             // operator editing that role would silently narrow an identity the *edge* vouched for
             // — and could lock out the deployment's own administrators, who have no console
-            // account to be rescued through. How an edge asserts a finer role stays open
-            // (`docs/concepts/where-next.md`, "Finer launcher-side roles").
+            // account to be rescued through. How an edge asserts a finer role stays open.
             role: "edge".into(),
             permissions: Permissions::all(),
         })
@@ -120,21 +119,21 @@ impl AdminAuthPlugin for ProxyHeadersPlugin<'_> {
 /// Refuse a browser-originated cross-site call to a state-changing console route.
 ///
 /// The credential is an ambient cookie on an origin every agent shares, so "the cookie was sent"
-/// proves nothing about *which page* made the request (ADR 0070). Browsers always stamp
+/// proves nothing about *which page* made the request. Browsers always stamp
 /// `Sec-Fetch-Site` (and usually `Origin`) on scripted requests; a value naming another site is a
 /// forgery whatever cookie rides along. **Absent headers pass** — that is what keeps `curl` and
 /// `ragbits login --local` working, and it is sound because a browser never omits them.
 ///
 /// What this cannot close: a *same-origin* agent page's fetch, which carries
 /// `Sec-Fetch-Site: same-origin` honestly. That residue is the recorded trust assumption on
-/// agents (ADR 0067); the full fix is the parked console-origin split.
+/// agents; the full fix is the parked console-origin split.
 pub fn cross_site_forgery(headers: &HeaderMap, public_url: Option<&str>) -> bool {
     // A browser's own verdict is authoritative and ends the check either way. The first cut let
     // an honest `same-origin` fall through to the Origin-vs-Host compare below — which fails
     // behind any Host-rewriting edge (nginx's default `proxy_set_header Host $proxy_host`, most
     // ingresses), i.e. exactly the topology a remote bind requires. That 403'd every console
     // write, login included, on the mainline remote deployment — the topology a remote bind
-    // requires (ADR 0070).
+    // requires.
     if let Some(site) = headers.get("sec-fetch-site").and_then(|value| value.to_str().ok()) {
         return !matches!(site, "same-origin" | "none");
     }
@@ -203,7 +202,7 @@ pub fn throttled_address(
 fn open_under_forced_change(path: &str) -> bool {
     // `/revocations` included: the handlers gate on `LoopbackPeer` themselves, and without the
     // exemption a stored must-change CLI session turned `ragbits revoke` into a 409 — the
-    // convenience credential disabling the break-glass path it must never outrank (ADR 0036).
+    // convenience credential disabling the break-glass path it must never outrank.
     matches!(path, "/api/password" | "/api/auth/password" | "/api/me" | "/api/revocations")
 }
 
@@ -300,12 +299,12 @@ pub async fn require_admin(
         }
     }
 
-    // 2. Break-glass only: the revocation routes admit a bare loopback caller with no identity
-    //    (ADR 0036). This is a statement about host access, not about who is asking — it grants
+    // 2. Break-glass only: the revocation routes admit a bare loopback caller with no identity.
+    //    This is a statement about host access, not about who is asking — it grants
     //    nothing else, and the handlers gate on `LoopbackPeer` themselves.
     // ...and only for a caller that is not a browser. `Sec-Fetch-Site` is stamped by browsers on
     // every scripted request, so its presence means an agent page — same-origin, loopback, and
-    // needing no cookie — was about to reach a control ADR 0036 argues from "a shell on the host".
+    // needing no cookie — was about to reach a control that is argued from "a shell on the host".
     // curl and the CLI send no such header and are unaffected.
     let from_browser = request.headers().contains_key("sec-fetch-site");
     if loopback && !from_browser && request.uri().path() == "/api/revocations" {
@@ -324,7 +323,7 @@ pub async fn require_admin(
     // 3. Edge-injected identity headers, from a trusted proxy only. A loopback peer reaches the
     //    plugin exactly when a deployment configured one — the same-host edge (oauth2-proxy on
     //    the launcher's own box) proxies from 127.0.0.1, and refusing loopback before the plugin
-    //    locked that topology out entirely: no seed either, so no way in (ADR 0070).
+    //    locked that topology out entirely: no seed either, so no way in.
     //    The plugin still requires the peer inside `trusted_proxies`, so a loopback deployment
     //    that has NOT named the loopback range keeps refusing header assertions from it.
     if loopback && state.admin_auth.is_none() {
@@ -363,7 +362,7 @@ pub async fn require_admin(
 
 /// Route layer just inside [`require_admin`]: whatever principal it admitted — a console account,
 /// an edge-asserted administrator, break-glass — leaves here with the deployment's withholdings
-/// applied ([`AppState::withhold`], ADR 0231), so every gate, handler and `/api/me` sees them.
+/// applied ([`AppState::withhold`]), so every gate, handler and `/api/me` sees them.
 pub async fn withhold_from_principal(
     State(state): State<AppState>,
     mut request: Request<Body>,
@@ -409,8 +408,8 @@ fn deny_revoked(state: &AppState, subject: &str) -> Option<Response> {
 /// principal is always present; a missing one is a wiring bug answered with 500, never an open
 /// door.
 ///
-/// The question is whether the principal holds `permission` at all: a launcher runs one project
-/// (ADR 0240), so a route naming it in its path asks nothing a route without one does not.
+/// The question is whether the principal holds `permission` at all: a launcher runs one project,
+/// so a route naming it in its path asks nothing a route without one does not.
 pub async fn require_permission(
     State(permission): State<&'static str>,
     request: Request<Body>,
@@ -441,7 +440,7 @@ pub async fn require_permission(
 }
 
 /// Route layer for a route with one gate per plane: refuse a principal holding none of
-/// `permissions` here. The handler then answers for each plane by what the caller holds (ADR 0222).
+/// `permissions` here. The handler then answers for each plane by what the caller holds.
 pub async fn require_any_permission(
     State(permissions): State<&'static [&'static str]>,
     request: Request<Body>,
@@ -725,7 +724,7 @@ mod gate {
         assert_eq!(call_as(state, "alice@example.com").await, StatusCode::SERVICE_UNAVAILABLE);
     }
 
-    // --- a connection is never a credential (ADR 0067) -----------------------------------------
+    // --- a connection is never a credential -----------------------------------------
 
     /// The console *shell* is served unauthenticated — it is the sign-in screen, and a browser
     /// with no session must be able to load it (`crate::server`'s `console_router`). What it
@@ -797,7 +796,7 @@ mod gate {
         );
     }
 
-    /// A password an administrator chose is one they know (ADR 0047): until the holder sets
+    /// A password an administrator chose is one they know: until the holder sets
     /// their own, the session opens nothing but the change itself and the read the gate renders
     /// from.
     #[tokio::test]
@@ -868,7 +867,7 @@ mod gate {
     /// The hold is on the *door*, not on the account. An account provisioned with a password who
     /// arrives through a redirect provider instead never saw that password, so holding them at a
     /// form that asks for it — with every other route 409ing behind it — locks them out for good.
-    /// retired record 0069; current contract: ADR 0233 makes this the ordinary case: one account, a credential and an issuer both.
+    /// This is the ordinary case: one account, a credential and an issuer both.
     #[tokio::test]
     async fn a_redirect_sign_in_is_not_held_by_a_password_it_never_used() {
         let state = state();
@@ -1132,7 +1131,7 @@ mod gate {
         }
     }
 
-    /// Reading a project's app config is a viewer's; setting or resetting a value is not (ADR 0279).
+    /// Reading a project's app config is a viewer's; setting or resetting a value is not.
     #[tokio::test]
     async fn changing_app_config_refuses_a_role_that_only_reads() {
         let state = state();
@@ -1197,7 +1196,7 @@ mod gate {
         }
     }
 
-    /// Application datasets are analytics (ADR 0231): discovery and a dataset's rows both need
+    /// Application datasets are analytics: discovery and a dataset's rows both need
     /// `analytics.read` for the project in the path, and conversation access opens neither. A passed
     /// gate reads as 404 here — the test registry holds no project to relay to.
     #[tokio::test]
@@ -1591,7 +1590,7 @@ mod gate {
                 .await
                 .unwrap();
             if path.contains("/secret/") {
-                // A project this launcher does not run serves nothing (ADR 0240).
+                // A project this launcher does not run serves nothing.
                 assert!(!response.status().is_success(), "{path}: {}", response.status());
             } else {
                 assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -1812,7 +1811,7 @@ mod gate {
         );
     }
 
-    /// ADR 0070: the credential is an ambient cookie on an origin agents share, so a
+    /// The credential is an ambient cookie on an origin agents share, so a
     /// browser-stamped cross-site write is a forgery whatever cookie rides along. Absent headers
     /// pass — that is the CLI and curl.
     #[tokio::test]
@@ -1962,7 +1961,7 @@ mod gate {
         );
     }
 
-    // --- the break-glass routes, unchanged (ADR 0036) ------------------------------------------
+    // --- the break-glass routes, unchanged ------------------------------------------
 
     /// The real revocation route behind the real middleware, called from `peer`.
     async fn call_revocations(
@@ -2005,7 +2004,7 @@ mod gate {
     }
 
     /// The one place a connection still speaks: break-glass. An ordinary loopback request is
-    /// refused, but the revocation routes admit a bare loopback caller — ADR 0036 gates them on
+    /// refused, but the revocation routes admit a bare loopback caller — they are gated on
     /// host access, and a running launcher holds the registry's exclusive lock, so a password
     /// demand here would strand a lost credential mid-incident.
     #[tokio::test]
@@ -2529,7 +2528,7 @@ mod gate {
         }
     }
 
-    /// Tools (ADR 0169): listing passes `tools.read`, calling passes `tools.run`, neither implies
+    /// Tools: listing passes `tools.read`, calling passes `tools.run`, neither implies
     /// the other, both are narrowed to the project in the path, and a call is shape-checked — its
     /// tool name, and a body carrying only arguments — before anything is signed.
     #[tokio::test]
@@ -2597,7 +2596,7 @@ mod gate {
         }
     }
 
-    /// Channels (ADR 0181): listing passes `channels.read`, narrowed to the project in the path.
+    /// Channels: listing passes `channels.read`, narrowed to the project in the path.
     #[tokio::test]
     async fn the_channel_route_enforces_read_and_project() {
         let state = state();
@@ -2629,7 +2628,7 @@ mod gate {
         }
     }
 
-    // --- a deployment that withholds conversation content (ADR 0231) ---------------------------
+    // --- a deployment that withholds conversation content ---------------------------
 
     async fn withholding_state(withhold: bool) -> AppState {
         let state = state();

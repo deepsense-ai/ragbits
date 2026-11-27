@@ -1,4 +1,4 @@
-"""A shared location's access, as the console edits it (ADR 0198): roles, the scopes granted to it
+"""A shared location's access, as the console edits it: roles, the scopes granted to it
 directly and the scopes denied to it directly are three stored things, listed apart from what they
 come to in effect, and an edit changes only what it names.
 

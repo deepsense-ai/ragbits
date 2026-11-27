@@ -1,5 +1,5 @@
 /**
- * The chat's side of context management (ADR 0157): the gauge, the compaction status that becomes
+ * The chat's side of context management: the gauge, the compaction status that becomes
  * a divider in place, and the error a conversation past its limit ends with.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'

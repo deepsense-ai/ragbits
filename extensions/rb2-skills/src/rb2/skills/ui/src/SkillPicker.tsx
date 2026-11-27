@@ -1,8 +1,8 @@
 /**
  * The slash pick: the composer's way into a user-invocable skill. A `/` button — above the
  * composer, or inside its bar beside the text box (`placement="composer"`) — opens the list;
- * picking one shows its argument hint and a box for the arguments; `/name args` as the user's message — the server expands it into the turn
- * (ADR 0118), so the transcript shows what the user chose and the model gets the skill.
+ * picking one shows its argument hint and a box for the arguments; `/name args` as the user's message — the server expands it into the turn,
+ * so the transcript shows what the user chose and the model gets the skill.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { SlashCommand } from '@ragbits/chat'
@@ -24,7 +24,7 @@ export function invocationText(skill: SkillSummary, args: string): string {
     return trimmed ? `/${name} ${trimmed}` : `/${name}`
 }
 
-/** The composer's slash menu entries (ADR 0126): every user-invocable skill, under the name a pick sends. */
+/** The composer's slash menu entries: every user-invocable skill, under the name a pick sends. */
 export function slashCommandsOf(skills: readonly SkillSummary[]): SlashCommand[] {
     return skills
         .filter((skill) => skill.user_invocable)

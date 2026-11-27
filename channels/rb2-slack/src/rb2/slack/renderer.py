@@ -1,4 +1,4 @@
-"""Typed AG-UI events → one Slack reply in the thread (ADR 0178).
+"""Typed AG-UI events → one Slack reply in the thread.
 
 The renderer is handed a turn's events and a location in Slack — the thread, and the person whose
 message it answers — and leaves one reply there. It knows nothing of who the turn ran as: whether
@@ -13,8 +13,8 @@ whole uploaded as a ``.md`` file, or is cut with a note when the upload is refus
 
 **Progress** — tool calls (``TOOL_CALL_START`` / ``TOOL_CALL_RESULT``, the readable label and failure
 flag of ``ragbits.tool_display``), a multi-agent turn's subagents (the native ``SUBAGENTS``
-``ACTIVITY_*`` card) and the runs of its declared sub-agents (``ragbits.subagent``, ADR 0244: one card
-per top-level run, taking over the card of the tool call that delegated to it, ADR 0247) — is shown
+``ACTIVITY_*`` card) and the runs of its declared sub-agents (``ragbits.subagent``: one card
+per top-level run, taking over the card of the tool call that delegated to it) — is shown
 as Slack's own task cards when the client can stream *chunks*
 (:class:`ChunkStream`): ``task_update`` chunks beside ``markdown_text`` ones in the same message.
 A stream cannot mix the two modes, so a reply is chunked from its first call or not at all; without
@@ -25,9 +25,9 @@ sub-agent's input, its text, its own calls and the sub-agents it calls in turn �
 where a call is inspected.
 
 **What follows the answer**, in the same message: a connection the turn needed and does not have
-(``connections.required``, ADR 0176) — in a person's DM, where to connect it; in a shared space,
+(``connections.required``) — in a person's DM, where to connect it; in a shared space,
 that the channel's administrator has to add it, since nobody's personal connection is borrowed there
-unless the asker allows it afterwards (ADR 0227) — a file the turn produced (``files.generated``,
+unless the asker allows it afterwards — a file the turn produced (``files.generated``,
 ``ragbits.artifact``), named but never linked (its URL is the server's authenticated download, not a
 link for a Slack audience), and the runtime's word that the previous reply was not saved.
 Those notes go as Block Kit under the answer — a
@@ -41,7 +41,7 @@ alone after the answer, or delivers the files (``delivery.py``) — :attr:`Slack
 :attr:`~SlackRenderer.interrupts`, :attr:`~SlackRenderer.follow_ups`, :attr:`~SlackRenderer.files`.
 
 Whatever happens, the turn handle is cancelled on the way out — a reply nobody can deliver must not
-keep the agent running (ADR 0013). A turn stops early only through :meth:`SlackRenderer.stop` — a
+keep the agent running. A turn stops early only through :meth:`SlackRenderer.stop` — a
 Stop the channel accepted. A stream Slack finalises on its own (its ten-minute limit, a Stop pressed
 by someone the channel refused) is not one: the reply continues as a posted message, so nothing the
 agent goes on to say is lost.
@@ -112,9 +112,9 @@ WAITING_FOR_YOU = "Waiting for your confirmation."
 CONNECT_PERSONAL = "*{name}* isn't connected yet — <{url}|connect it>."
 CONNECT_PERSONAL_NO_URL = "*{name}* isn't connected yet — connect it in the Connections panel."
 CONNECT_SHARED = "*{name}* isn't set up for {location} — ask an administrator."
-#: The same where the asker may let the agent use their own access instead (ADR 0227).
+#: The same where the asker may let the agent use their own access instead.
 CONNECT_SHARED_OFFERED = "*{name}* isn't set up for {location}."
-#: The quiet line under a location's first reply in a thread: whose access the answer used (ADR 0201).
+#: The quiet line under a location's first reply in a thread: whose access the answer used.
 LOCATION_CONTEXT = "Using {location}'s access."
 #: How much of one ``access.personal_required`` reason the asker's offer quotes.
 _MAX_NEED_CHARS = 300
@@ -154,7 +154,7 @@ FILE_GENERATED_EVENT = "files.generated"
 ARTIFACT_EVENT = "ragbits.artifact"
 IMAGE_EVENT = "ragbits.image"
 TOOL_DISPLAY_EVENT = "ragbits.tool_display"
-#: One event of a declared sub-agent's run, wrapped (ADR 0244): ``{runId, name, event}``, and on its
+#: One event of a declared sub-agent's run, wrapped: ``{runId, name, event}``, and on its
 #: ``RUN_STARTED`` also ``label``, ``framework``, ``parentToolCallId`` and ``input``.
 SUBAGENT_EVENT = "ragbits.subagent"
 TURN_NOT_SAVED_EVENT = "ragbits.turn_not_saved"
@@ -364,11 +364,11 @@ class _Task:
     details: str | None = None
     output: str | None = None
     failed: bool = False
-    #: How many calls of one tool this card stands for (ADR 0228): repeated calls are one card.
+    #: How many calls of one tool this card stands for: repeated calls are one card.
     count: int = 1
     #: How many of them are still running: the card is complete once none is.
     running: int = 1
-    #: The card stands for a declared sub-agent's run (ADR 0247): its status is the run's.
+    #: The card stands for a declared sub-agent's run: its status is the run's.
     run: bool = False
 
     @property
@@ -422,7 +422,7 @@ class SlackRenderer:
         personal_access: bool = False,
     ) -> None:
         self._client, self._target = client, target
-        # The asker may be offered their own access after this reply (ADR 0227), so it doesn't say that
+        # The asker may be offered their own access after this reply, so it doesn't say that
         # personal accounts are never used here.
         self._personal_access = personal_access
         # In a plan the tasks share one block, titled while the turn works and when it is done.
@@ -749,7 +749,7 @@ class SlackRenderer:
         await self._maybe_flush()
 
     async def _subagent_run(self, value: dict) -> None:
-        """A declared sub-agent's run (ADR 0244): one card from its ``RUN_STARTED`` to its
+        """A declared sub-agent's run: one card from its ``RUN_STARTED`` to its
         ``RUN_FINISHED`` or ``RUN_ERROR``. Only those three of its events change what Slack shows —
         its text, its own tool calls and the sub-agents it calls in turn (nested inside its stream)
         are its card's to stand for, so a run streaming its text sends nothing."""
@@ -789,8 +789,8 @@ class SlackRenderer:
     def _run_card(self, run_id: str, call: str | None) -> _Task | None:
         """The card a run is shown on. The tool call that delegated to it (``parentToolCallId``)
         already has one — Slack cannot take a card back — so the run takes that card over: one
-        thing, shown one way (ADR 0174). A call counted with other calls of its tool on one card
-        (ADR 0228) leaves it for a card of its own first. With no such call, the run opens a card."""
+        thing, shown one way. A call counted with other calls of its tool on one card
+        leaves it for a card of its own first. With no such call, the run opens a card."""
         card = self._tasks.get(self._aliases.get(call, call)) if call else None
         if call is None or card is None or card.run:
             if len(self._tasks) >= _MAX_TASKS:

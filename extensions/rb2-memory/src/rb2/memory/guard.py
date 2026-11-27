@@ -19,8 +19,8 @@ _PIN: Final = re.compile(r"\bPINs?\b")
 
 
 def withheld(content: str) -> Withheld | None:
-    """Why Ragbits never keeps ``content`` as a memory, or ``None`` (ADR 0192): blank text, a
-    credential its screen recognizes (ADR 0057), a text that names a password, PIN or key, or a
+    """Why Ragbits never keeps ``content`` as a memory, or ``None``: blank text, a
+    credential its screen recognizes, a text that names a password, PIN or key, or a
     placeholder its screen left in a value's place, which would make the memory say nothing."""
     if not content.strip():
         return Withheld(WithheldReason.BLANK, ())

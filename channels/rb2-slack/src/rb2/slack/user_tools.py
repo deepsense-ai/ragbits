@@ -1,4 +1,4 @@
-"""The agent's Slack tools: Slack searched and read as the person who connected it (ADR 0177).
+"""The agent's Slack tools: Slack searched and read as the person who connected it.
 
 Registered on the Slack connection (``conns.tools("slack")`` — ``declare_connection`` does it), so
 the connections extension builds them per turn from the person's own user token: a person who has
@@ -66,7 +66,7 @@ _TEXT_MIME_EXACT = frozenset(
 _PERMALINK_MICROS = 6
 
 
-#: Every Slack tool reads, as the person, from a third party: tool annotations (ADR 0241).
+#: Every Slack tool reads, as the person, from a third party: tool annotations.
 _READS = functools.partial(annotate_tool, read_only=True, destructive=False, open_world=True)
 
 

@@ -1,5 +1,5 @@
 /**
- * The channels a project added (ADR 0181), through the launcher's relay at `/api/agents/{name}/channels`.
+ * The channels a project added, through the launcher's relay at `/api/agents/{name}/channels`.
  *
  * Each channel describes itself: what it is configured with (a credential only as set or not set),
  * the URLs and files another system must be given, and what keeps it from working.
@@ -36,7 +36,7 @@ export interface ChannelLink {
 }
 
 /**
- * A shared location a channel administers (ADR 0198) — a Slack channel or group DM. `status` is
+ * A shared location a channel administers — a Slack channel or group DM. `status` is
  * `enabled`, `disabled`, or `requested` (someone asked there and nobody enabled it).
  *
  * What its service account may reach comes in parts an editor keeps apart: `roles`, the scopes
@@ -56,15 +56,15 @@ export interface ChannelLocation {
   direct_scopes?: string[] | null
   denied_scopes?: string[] | null
   assignable_roles?: string[]
-  /** The service account it runs as (ADR 0220), and whether that account is stopped. */
+  /** The service account it runs as, and whether that account is stopped. */
   service_account?: string | null
   service_account_disabled?: boolean
   /** The names an operator may assign it to, and the other locations on the same account. */
   service_accounts?: string[]
   shared_with?: string[]
-  /** How the location holds each connection (ADR 0202); absent from a project older than this console. */
+  /** How the location holds each connection; absent from a project older than this console. */
   bindings?: LocationBinding[]
-  /** Where each scope comes from, as the scope source explains it (ADR 0209); `sources: null` is unknown. */
+  /** Where each scope comes from, as the scope source explains it; `sources: null` is unknown. */
   provenance?: ScopeProvenance[]
 }
 
@@ -77,7 +77,7 @@ export interface ScopeProvenance {
   effective: boolean
 }
 
-/** A location connection's lifecycle state (ADR 0210). */
+/** A location connection's lifecycle state. */
 export type ConnectionState =
   | 'missing_permission'
   | 'not_configured'
@@ -115,12 +115,12 @@ export interface LocationBinding {
   /** A credential is present — never that the provider answers; `null` when it cannot be told passively. */
   available: boolean | null
   effective: boolean
-  /** Absent from a project older than ADR 0210. */
+  /** Absent from an older project. */
   state?: ConnectionState
   required_scope?: string | null
   connectable?: boolean
   pending_until?: string | null
-  /** The named shared credentials to choose from (ADR 0211), labels only; empty for one credential. */
+  /** The named shared credentials to choose from, labels only; empty for one credential. */
   choices?: SharedCredentialChoice[]
   /** The named credential this location's binding chose. */
   choice?: string | null
@@ -138,7 +138,7 @@ export interface SharedCredentialChoice {
   configured: boolean | null
 }
 
-/** The state of a binding, derived for a project older than ADR 0210 from what it did say. */
+/** The state of a binding, derived for an older project from what it did say. */
 export function connectionState(binding: LocationBinding): ConnectionState {
   if (binding.state) return binding.state
   if (!binding.authorized) return 'missing_permission'
@@ -193,7 +193,7 @@ export interface ConsoleChannel {
   files: ChannelFile[]
   links: ChannelLink[]
   problems: string[]
-  /** Absent on a project from before channel administration (ADR 0198). */
+  /** Absent on a project from before channel administration. */
   locations?: ChannelLocation[]
   actions?: string[]
   options?: Record<string, string[]>
@@ -235,7 +235,7 @@ export interface ChannelActionRequest {
   arguments?: Record<string, unknown>
 }
 
-/** Ask a channel to change its administration (ADR 0198); answers its result or throws its sentence. */
+/** Ask a channel to change its administration; answers its result or throws its sentence. */
 export async function channelAction(
   project: string,
   channel: string,
@@ -258,7 +258,7 @@ export async function channelAction(
   return ((await response.json()) as { result: Record<string, unknown> }).result
 }
 
-// --- location reads (ADR 0209) ----------------------------------------------------------------------
+// --- location reads ----------------------------------------------------------------------
 
 /** One conversation of a location, as its index says it — never a transcript. */
 export interface LocationConversation {

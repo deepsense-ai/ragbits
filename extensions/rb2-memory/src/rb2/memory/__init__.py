@@ -12,15 +12,14 @@ the turn hooks that inject and extract, the ``memory.saved`` marker event and th
 
     app.use(memory(cipher=FernetMemoryCipher(KEY), policy=MemoryPolicy(extractor=my_extractor)))
 
-A deployment that wants people to agree to each memory first declares its consent modes
-(ADR 0191)::
+A deployment that wants people to agree to each memory first declares its consent modes::
 
     app.use(memory(cipher=..., consent_default=ConsentMode.ASK, consent_allowed=(ConsentMode.ASK, ConsentMode.AUTO)))
 
 or, zero-config, ``RAGBITS_MEMORY_KEY=<fernet key>`` in the environment. ``RAGBITS_MEMORY_ENABLED=1``
 with no key is a boot error: an entry is plaintext that lives indefinitely, so the framework
 refuses to run a configuration that would write it that way. A database whose every record is
-already codec-encrypted (ADR 0082) names :class:`NoMemoryCipher` explicitly.
+already codec-encrypted names :class:`NoMemoryCipher` explicitly.
 
 Uninstalled or off: no hooks run, the capability hands the model nothing, the routes 404 and
 the announcement is empty, so the panel never mounts.
@@ -96,7 +95,7 @@ ENABLED_ENV = "RAGBITS_MEMORY_ENABLED"
 
 class Memory:
     """The memory feature's live object: the cipher and policy its routes, hooks and channels
-    share, and the extension's state (ADR 0256) — what a route reaches as
+    share, and the extension's state — what a route reaches as
     ``ExtensionState("memory")`` and a channel as ``runtime.extension_state("memory")``.
 
     The service is built lazily from whichever database a hook or a route is handed, because this
@@ -118,7 +117,7 @@ class Memory:
         self._extension: Extension | None = None
 
     def as_extension(self) -> Extension:
-        """The extension this feature produces — built once (ADR 0257)."""
+        """The extension this feature produces — built once."""
         if self._extension is None:
             from .router import router
 
@@ -177,7 +176,7 @@ class Memory:
         candidates: list[dict],
     ) -> list[str]:
         """Store what a person accepted from a ``memory.proposed`` event, by its payload — the seam a
-        channel reaches this extension through without importing it (ADR 0179). Returns what landed,
+        channel reaches this extension through without importing it. Returns what landed,
         by content; validated and capped again inside :meth:`MemoryService.accept`."""
         turn = MemoryTurn(
             tenant_id=tenant_id,
@@ -192,7 +191,7 @@ class Memory:
     async def account_entries(
         self, db: Any, *, tenant_id: str, user_id: str, offset: int = 0, limit: int = 25, search: str = ""
     ) -> dict[str, Any]:
-        """One account's corpus, newest first, as an operator's console reads it (ADR 0209) — the seam
+        """One account's corpus, newest first, as an operator's console reads it — the seam
         a channel reaches this extension through for a *place* it administers, having established
         from its own records that ``(tenant_id, user_id)`` is that place's account. Never asked for a
         person's: this extension cannot tell the two apart, and the caller is the one that can.
@@ -213,7 +212,7 @@ class Memory:
         }
 
     async def forget_account_entry(self, db: Any, *, tenant_id: str, user_id: str, memory_id: str) -> bool:
-        """Forget one entry of an account's corpus for an operator (ADR 0209) — the same write the
+        """Forget one entry of an account's corpus for an operator — the same write the
         owner's own *Forget* makes; ``False`` when there is no such entry."""
         return await self.service_for(db).store.adelete(tenant_id, user_id, memory_id)
 
@@ -254,13 +253,13 @@ def memory(
 
     ``consent_default`` is the consent mode a user starts in and ``consent_allowed`` the modes
     they may pick (just the default when omitted); the panel offers the choice only when there is
-    more than one (ADR 0191). Raises :class:`ValueError` when the default is not allowed.
+    more than one. Raises :class:`ValueError` when the default is not allowed.
     """
     if not isinstance(cipher, MemoryCipher):
         raise ValueError(
             "memory needs a MemoryCipher — entries are plaintext that lives indefinitely, and the "
             "framework refuses to store them unencrypted. Pass FernetMemoryCipher(key), or "
-            "NoMemoryCipher() only when the database itself encrypts every record (ADR 0082)."
+            "NoMemoryCipher() only when the database itself encrypts every record."
         )
     allowed = tuple(consent_allowed) if consent_allowed is not None else (consent_default,)
     return _build(cipher=cipher, policy=policy, consent=MemoryConsent(default=consent_default, allowed=allowed))

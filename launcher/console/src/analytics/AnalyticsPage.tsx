@@ -45,7 +45,7 @@ export function AnalyticsPage({
     project?: string
     /** Where a clicked row's conversation opens. The dashboard decides which rows name one. */
     openConversation?: (target: ConversationTarget) => void
-    /** Whether the raw history records may be browsed: they are conversation content (ADR 0231). */
+    /** Whether the raw history records may be browsed: they are conversation content. */
     browseHistory?: boolean
 }) {
     const root = useRef<HTMLElement>(null)

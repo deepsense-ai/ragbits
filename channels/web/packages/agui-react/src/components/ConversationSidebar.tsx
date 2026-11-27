@@ -124,7 +124,7 @@ function storedFolds(sections: ConversationSection[]): Record<string, boolean> {
     return stored
 }
 
-/** Where a reader's choice to fold the conversations nested under a parent is remembered (ADR 0261),
+/** Where a reader's choice to fold the conversations nested under a parent is remembered,
  *  per parent id; guarded like a section's. Unremembered, a parent shows its children. */
 const threadKey = (id: string): string => `agui.sidebarThread.${id}.collapsed`
 
@@ -289,7 +289,7 @@ export function ConversationSidebar({
     // listing loads rather than on every render, overlaid by what they choose in this mount
     // (`writeSectionChoice` makes that outlive it).
     const [folds, setFolds] = useState<Record<string, boolean>>(builtInFolds)
-    // The same for each parent's nested rows (ADR 0261): remembered choices, read when the listing
+    // The same for each parent's nested rows: remembered choices, read when the listing
     // loads, under the ones made in this mount.
     const [threadFolds, setThreadFolds] = useState<Record<string, boolean>>({})
     // Section and conversation ids are the server's and the client's strings, so DOM ids for
@@ -601,7 +601,7 @@ export function ConversationSidebar({
     // Split what the caller owns from what's shared with them: the two get different affordances —
     // owned rows can be renamed/deleted/shared, shared rows cannot (any management action on them
     // would 404 server-side, so the UI must not offer it). Note that a shared row may still be
-    // *writable* — ADR 0017 separated "can reply" from "owns"; only management follows ownership.
+    // *writable* — "can reply" is separate from "owns"; only management follows ownership.
     const owned = conversations.filter((c) => c.owned)
     const shared = conversations.filter((c) => !c.owned)
     // Shares addressed to this person that they have never opened. Conversations merely reachable
@@ -626,7 +626,7 @@ export function ConversationSidebar({
 
     const busy = (id: string): boolean => busyIds?.includes(id) ?? false
 
-    // A list's rows in thread order (ADR 0261): each child directly under its parent, indented by
+    // A list's rows in thread order: each child directly under its parent, indented by
     // depth, the rows under a folded parent left out. A parent the open conversation is nested under
     // stays open — its fold does nothing meanwhile, as a section holding it does — so the open
     // conversation is never hidden.

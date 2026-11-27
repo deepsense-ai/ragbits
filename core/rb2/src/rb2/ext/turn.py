@@ -1,4 +1,4 @@
-"""What an extension reads off, or records against, one turn (ADR 0255)."""
+"""What an extension reads off, or records against, one turn."""
 
 from __future__ import annotations
 

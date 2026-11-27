@@ -1,4 +1,4 @@
-"""rb2.serve — the HTTP API over the runtime (ADR 0037).
+"""rb2.serve — the HTTP API over the runtime.
 
 The FastAPI app factory, its lifespan, the :class:`RagbitsApp` application object and the HTTP
 endpoints any deployment serves (``/api/conversations``, ``/blobs``, ``/health``). Features that

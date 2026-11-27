@@ -52,8 +52,8 @@ describe('the plugin', () => {
     }
     const Ui = plugin.Ui!
 
-    /** Administration itself lives in the launcher console (ADR 0107): the chat surface folds
-     *  nothing and renders no event — the one thing it draws is the way there (ADR 0142). */
+    /** Administration itself lives in the launcher console: the chat surface folds
+     *  nothing and renders no event — the one thing it draws is the way there. */
     it('registers the extension id with no fold and no renderers', () => {
         expect(plugin.name).toBe('permissions')
         expect(plugin.events).toBeUndefined()

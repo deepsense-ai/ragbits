@@ -1,7 +1,7 @@
 """AG-UI event helpers shared by the adapters and the app.
 
-The ``ragbits.*`` CUSTOM-event names emitted here are the reserved namespace of ADR 0001; the web
-channel's fold (``channels/web/packages/agui/src/reducer.ts``, ADR 0003) is the spec for what the
+The ``ragbits.*`` CUSTOM-event names emitted here are the reserved namespace; the web
+channel's fold (``channels/web/packages/agui/src/reducer.ts``) is the spec for what the
 backend may emit. ``ragbits.user_message`` is ours: it is never streamed to the client (the client
 already displays its own input); it exists only in the stored event log so replay knows each turn's
 user message.
@@ -31,23 +31,23 @@ USER_MESSAGE_EVENT = "ragbits.user_message"
 #: Log-only record of the interrupts a resume run answered — replay marks those cards decided.
 RESUME_DECISIONS_EVENT = "ragbits.resume_decisions"
 # Outbound produced file. AG-UI multimodal is input-only, so a file the agent hands back has no
-# native protocol shape — it earns a ``ragbits.*`` name (ADR 0001, ADR 0011), generalizing the
+# native protocol shape — it earns a ``ragbits.*`` name, generalizing the
 # image-only ``ragbits.image`` precedent to any mime type.
 ARTIFACT_EVENT = "ragbits.artifact"
 DOCUMENT_SOURCE_EVENT = "ragbits.document_source"
 
 # The ``activityType`` a multi-agent turn uses to render its subagents as a live, expandable card.
-# ACTIVITY is a *native* AG-UI shape (no new ``ragbits.*`` name needed — ADR 0001), and the
+# ACTIVITY is a *native* AG-UI shape (no new ``ragbits.*`` name needed), and the
 # frontend already folds ACTIVITY_SNAPSHOT/ACTIVITY_DELTA into one item patched in place.
 SUBAGENTS_ACTIVITY = "SUBAGENTS"
 
-# How full the conversation's context is, against its budget (ADR 0157). Sent after every run and
+# How full the conversation's context is, against its budget. Sent after every run and
 # every compaction between runs, so the last one in the log is the gauge after a reload.
 CONTEXT_USAGE_EVENT = "ragbits.context_usage"
-# A compaction of the conversation's memory (ADR 0157): ``phase="started"`` while it runs, then
+# A compaction of the conversation's memory: ``phase="started"`` while it runs, then
 # ``phase="done"`` with the summary, which the chat shows as a divider above the next answer.
 COMPACTION_EVENT = "ragbits.compaction"
-# How to show a tool call (ADR 0162): a readable label, what the call was asked, whether it failed.
+# How to show a tool call: a readable label, what the call was asked, whether it failed.
 # AG-UI names a call by its function and carries its result as a bare string, with no failure flag.
 TOOL_DISPLAY_EVENT = "ragbits.tool_display"
 
@@ -99,12 +99,12 @@ def user_message_event(
     replay can re-render the user's attachment chips.
 
     ``author`` is ``(user_id, display_name)`` — who typed this turn. A conversation shared with write
-    access has more than one possible author (ADR 0017), so the record has to say which, or a
+    access has more than one possible author, so the record has to say which, or a
     replay would attribute everyone's turns to whoever is reading. Written only when known, and
     absent on every row predating write sharing, where "the owner" is the only possible answer — so
     the frontend treats a missing author as the owner rather than as unknown.
 
-    ``speaker`` is who spoke a location's turn (ADR 0197) — ``{provider, subject, name?}``, the
+    ``speaker`` is who spoke a location's turn — ``{provider, subject, name?}``, the
     channel's names for a person who need not be anybody's account. Distinct from ``author``, which
     is always an account: a location's turns are all the location's, and the speaker says who said each.
     """
@@ -153,13 +153,13 @@ def document_source_event(
 def text_message(text: str, message_id: str | None = None) -> list[BaseEvent]:
     """A ready-made assistant text block as AG-UI events: START → one CONTENT → END.
 
-    The companion to :class:`SubagentProgress` for the other half of ADR 0009: a served function
+    The companion to :class:`SubagentProgress`: a served function
     that has a finished string to show (e.g. a structured result rendered to Markdown) yields these
     inline and the adapter forwards them verbatim. The whole text ships as one CONTENT delta — it
     renders as a normal assistant message, not token-by-token.
 
     Only the Pydantic adapter forwards function-yielded events today; on the Claude/OpenAI adapters
-    these are silently dropped (ADR 0009).
+    these are silently dropped.
     """
     mid = message_id or new_id()
     return [
@@ -193,7 +193,7 @@ def tool_display_event(
     """``ragbits.tool_display`` for a call that has started; the parts left out keep what an earlier one said.
 
     ``parent_tool_call_id`` names the call this one runs under — a sub-agent's call under its
-    delegation (ADR 0174).
+    delegation.
     """
     value: dict[str, Any] = {"toolCallId": tool_call_id}
     if label is not None:
@@ -293,7 +293,7 @@ class SubagentProgress:
     """Tracks a fan-out's subagents and emits native ACTIVITY events that render as a live card.
 
     A multi-agent ``@app.agent`` function yields these events inline with its native stream; the
-    Pydantic adapter forwards them verbatim (ADR 0009). Emit :meth:`snapshot` after adding rows
+    Pydantic adapter forwards them verbatim. Emit :meth:`snapshot` after adding rows
     (structural changes), then :meth:`mark` as each subagent progresses — rows update in place
     because every event shares the same ``message_id``. Example::
 
@@ -304,7 +304,7 @@ class SubagentProgress:
         yield progress.mark("planner", "completed", summary="expert, customer, forums")
 
     Only the Pydantic adapter forwards these function-yielded events today; on the Claude/OpenAI
-    adapters they are silently dropped (ADR 0009).
+    adapters they are silently dropped.
     """
 
     def __init__(self, message_id: str | None = None) -> None:
@@ -411,7 +411,7 @@ def _decision(entry: ResumeEntry) -> dict[str, Any]:
     approval = isinstance(entry.payload, dict) and "approved" in entry.payload
     if entry.status == "resolved" and entry.payload is not None and not approval:
         decision["answered"] = True
-    # An approval that changed the call's arguments says so; the arguments are not kept (ADR 0217).
+    # An approval that changed the call's arguments says so; the arguments are not kept.
     if decision["approved"] and isinstance(entry.payload, dict) and isinstance(entry.payload.get("editedArgs"), dict):
         decision["edited"] = True
     return decision
@@ -425,7 +425,7 @@ def is_resume(run_input: RunAgentInput) -> bool:
     (``ChatStore.respondToConfirmation`` in ``channels/web/packages/agui/src/store.ts``). Position
     alone cannot decide this: an interrupt raised *before* the agent streamed any assistant text
     (a tool-first confirmation) leaves the turn's already-answered user message trailing, and the
-    trailing-only rule would then read it as new input and duplicate it (ADR 0005).
+    trailing-only rule would then read it as new input and duplicate it.
     """
     return bool(run_input.resume)
 
@@ -434,7 +434,7 @@ def last_user_message(run_input: RunAgentInput) -> tuple[str, str] | None:
     """(message_id, text) of the turn's NEW user message; None when the run carries none.
 
     Only a user message in the *trailing* position counts, and only on a run that is not a
-    resume — both halves of ADR 0005. ``run_input.messages`` is the frontend replaying the whole
+    resume — both halves of the new-input rule. ``run_input.messages`` is the frontend replaying the whole
     conversation, so a user message followed by assistant/tool content is an old, already-answered
     one — demonstrated for a reconnect-style re-post. Treating it as new would duplicate it — into
     the event log (the user shows twice on replay) and, worse, into agent memory, where snapshot
@@ -462,14 +462,14 @@ def newest_user_messages(run_input: RunAgentInput) -> list:
     When server-side memory is the source of truth, everything else in ``run_input.messages`` is
     history the frontend replays back at us — already contained in the stored memory — and must be
     dropped to avoid feeding the agent duplicated history. A run whose trailing entry is not a
-    user message carries no new input at all (ADR 0005; demonstrated for a reconnect-style
-    re-post), and neither does a resume run, whatever sits trailing (ADR 0005): return nothing
+    user message carries no new input at all (demonstrated for a reconnect-style
+    re-post), and neither does a resume run, whatever sits trailing: return nothing
     rather than resurface an old, already-answered message. (A trailing user message left by a
     failed earlier turn was never answered, so returning just it stays the correct retry
     semantics.)
 
     Takes the whole run input, not just the messages: the resume half of the rule is not readable
-    from the message list alone, and ADR 0005 makes this and :func:`last_user_message` the one
+    from the message list alone, and this and :func:`last_user_message` are the one
     seam every adapter reduces through — they must not be able to disagree.
     """
     if is_resume(run_input):
@@ -499,7 +499,7 @@ def tool_names_from_events(wire_events: list[dict]) -> tuple[str, ...]:
 def read_turn(turn_index: int, events: Iterable[dict]) -> dict:
     """One log turn as a conversation read answers it: ``{turn_index, user, events}``, the turn's
     log-only ``ragbits.user_message`` value set apart as ``user`` and every other wire event kept in
-    stream order. The one fold of the replay read, so a copy of turns (a report excerpt, ADR 0185)
+    stream order. The one fold of the replay read, so a copy of turns (a report excerpt)
     reads back exactly as core would serve it."""
     user: Any = None
     others: list[dict] = []

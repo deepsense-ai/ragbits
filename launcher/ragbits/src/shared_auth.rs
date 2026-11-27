@@ -28,13 +28,13 @@ pub struct ApplicationIdentity {
     #[serde(default)]
     pub email_verified: bool,
     pub full_name: String,
-    /// The console role the application asserts for this sign-in (ADR 0195).
+    /// The console role the application asserts for this sign-in.
     /// Absent, the application has no opinion and the account's role stands;
     /// empty, the person holds no console role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub console_role: Option<String>,
     /// The id this application's own principals carry for this person, where that is not `user_id`
-    /// — what the launcher links its account to (ADR 0222).
+    /// — what the launcher links its account to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     /// Resolved fresh from launcher accounts; a hook cannot supply these grants.
@@ -161,7 +161,7 @@ pub async fn prepare(
     Ok(Some(profile))
 }
 
-/// The hook's body. The developer record (ADR 0167) rides along only on that sign-in, so every
+/// The hook's body. The developer record rides along only on that sign-in, so every
 /// other provider's payload is byte-for-byte what it was.
 pub(crate) fn hook_payload(
     provider: &str,
@@ -179,7 +179,7 @@ pub(crate) fn hook_payload(
     if let Some(record) = &identity.developer {
         payload["developer"] = serde_json::json!(record);
     }
-    // Additive and optional (ADR 0237): an application that predates them ignores both, and a
+    // Additive and optional: an application that predates them ignores both, and a
     // provider that forwards nothing sends a payload byte-for-byte what it was.
     if let Some(issuer) = &identity.issuer {
         payload["issuer"] = serde_json::json!(issuer);
@@ -677,7 +677,7 @@ mod automatic_hook_tests {
         crate::admin::establish_session(state, "company", &ada(), &HeaderMap::new()).await.unwrap()
     }
 
-    /// ADR 0222: the hook provisions once. The console's edit survives every later sign-in.
+    /// The hook provisions once. The console's edit survives every later sign-in.
     #[tokio::test]
     async fn an_operators_edit_survives_the_hook_at_the_next_sign_in() {
         let (state, task) = hook_answering("admin").await;
@@ -706,7 +706,7 @@ mod automatic_hook_tests {
         task.abort();
     }
 
-    /// ADR 0222: the sign-in records which project account this launcher account is, by the id the
+    /// The sign-in records which project account this launcher account is, by the id the
     /// application's principals carry, and removing the account forgets the link with it.
     #[tokio::test]
     async fn a_sign_in_links_the_project_account_and_a_delete_forgets_it() {

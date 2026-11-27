@@ -5,7 +5,7 @@
  * plugin portalled a second `<aside>` — with both open the app showed two 16rem bordered columns
  * side by side. What's guarded here is that there is exactly one, that the conversation list and
  * the plugin section land in their respective halves of it, and that one toggle at the rail's head
- * collapses the whole thing to an icon strip (ADR 0230).
+ * collapses the whole thing to an icon strip.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createPortal } from 'react-dom'
@@ -222,8 +222,8 @@ describe('sidebar rail', () => {
         )
         expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
     })
-    describe('the three homes (ADR 0142)', () => {
-        it("keeps the session chrome in the account row at the rail's foot, out of the header (ADR 0230)", async () => {
+    describe('the three homes', () => {
+        it("keeps the session chrome in the account row at the rail's foot, out of the header", async () => {
             const { container } = renderWidget()
             await screen.findByText('a plugin section')
 

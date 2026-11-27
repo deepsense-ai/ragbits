@@ -267,7 +267,7 @@ export type AguiContentPart = AguiTextPart | AguiFilePart
 export interface AguiMessage {
     id?: string
     role?: 'user' | 'assistant' | 'system' | 'tool' | 'developer' | string
-    /** Plain text, or multimodal parts when the user attached files (ADR 0011). */
+    /** Plain text, or multimodal parts when the user attached files. */
     content?: string | AguiContentPart[] | null
     name?: string
     toolCalls?: Array<{
@@ -416,7 +416,7 @@ export const RAGBITS_CUSTOM_NAMES = Object.values(
 
 /**
  * Log-only record of the interrupts a resume run answered, stored first in its turn and never
- * streamed (ADR 0150). The run's `resume` input itself is not stored, so replay folds this to keep
+ * streamed. The run's `resume` input itself is not stored, so replay folds this to keep
  * answered confirmation cards decided.
  */
 export const RESUME_DECISIONS_EVENT = 'ragbits.resume_decisions'
@@ -424,9 +424,9 @@ export const RESUME_DECISIONS_EVENT = 'ragbits.resume_decisions'
 export interface ResumeDecisionsPayload {
     /**
      * `answered` marks a resolved interrupt whose payload answered its question rather than approved a
-     * tool — a choice from its `response_schema` (ADR 0205). Its `approved` is `false` only because
+     * tool — a choice from its `response_schema`. Its `approved` is `false` only because
      * it approves nothing; the fold reads it as answered, never as declined. `edited` marks an
-     * approval that changed the call's arguments (`editedArgs`, ADR 0217); the arguments are not kept.
+     * approval that changed the call's arguments (`editedArgs`); the arguments are not kept.
      */
     decisions?: { interrupt_id: string; approved: boolean; answered?: boolean; edited?: boolean }[]
 }
@@ -545,7 +545,7 @@ export interface AnnotationsPayload {
 }
 
 /**
- * `ragbits.context_usage` — the conversation against its token budget (ADR 0157), sent before
+ * `ragbits.context_usage` — the conversation against its token budget, sent before
  * every model request and after every run, so the last one in the log is the current reading.
  * `budget_tokens` is the gauge's 100% and the point where compaction starts; `resolved` is false
  * when the model's window was a guess.

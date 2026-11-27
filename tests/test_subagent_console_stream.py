@@ -1,4 +1,4 @@
-"""The console's streamed sub-agent run (ADR 0252): the run's events as SSE frames while it runs.
+"""The console's streamed sub-agent run: the run's events as SSE frames while it runs.
 
 ``POST /api/console/subagents/{name}/stream`` answers the same envelope as ``/run``, but streams it: a
 frame per inner AG-UI event as the sub-run emits it, then one ``result`` frame. Refusals (401, 413,

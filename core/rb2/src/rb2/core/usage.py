@@ -1,4 +1,4 @@
-"""Bill a model call to the turn that caused it, whichever phase of the turn is running (ADR 0163).
+"""Bill a model call to the turn that caused it, whichever phase of the turn is running.
 
 A product's own model calls — a title generator, a sub-agent, PII redaction in the persistence
 policy, memory extraction in an ``after_commit`` hook — are spend the agent's run never reports.

@@ -1,4 +1,4 @@
-"""Context management for pydantic-ai agents served by ragbits: budget, tool-output spill, compaction (ADR 0157)."""
+"""Context management for pydantic-ai agents served by ragbits: budget, tool-output spill, compaction."""
 
 from .budget import ContextBudget, ContextSettings
 from .cache import CacheOverflowStore, TtlCache, conversation_key

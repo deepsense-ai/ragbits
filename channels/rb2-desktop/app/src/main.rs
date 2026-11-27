@@ -1,4 +1,4 @@
-//! `ragbits-desktop` — the desktop channel's app (ADR 0263, ADR 0273). It starts hidden; a global
+//! `ragbits-desktop` — the desktop channel's app. It starts hidden; a global
 //! hotkey shows the person's pet (or a symbol) in the bottom-right corner of the screen — hold it to
 //! talk where the server offers voice, tap it to type — and the project's agent answers over
 //! `POST /api/desktop/agui`. What the reply cannot say in text opens the sidebar on the

@@ -1,4 +1,4 @@
-"""Skills: what loads, what is refused at boot, and what the model is handed (ADR 0075, ADR 0118).
+"""Skills: what loads, what is refused at boot, and what the model is handed.
 
 A skill is a bundle: a directory holding one ``SKILL.md``. This file covers the **shipped**
 namespace end to end — loading from disk, the boot refusal, the per-turn capability — and the
@@ -67,7 +67,7 @@ def turn_context(
         thread_id="t", run_id="r", messages=[], tools=[], context=[], state=None, forwarded_props=None
     )
     ctx = TurnContext(tenant_id="t", conversation_id="c", run_input=run_input, user_text=user_text, principal=principal)
-    # What the permissions extension's hook publishes for a turn (ADR 0103). Left alone, nothing
+    # What the permissions extension's hook publishes for a turn. Left alone, nothing
     # published any — the state an agent whose roster skips that extension is in, and the one a
     # restricted skill has to fail closed against.
     if scopes is not None:
@@ -464,7 +464,7 @@ async def test_each_turn_gets_its_own_tool_list(tmp_path: Path) -> None:
     assert len(second.tools) == 2
 
 
-# --- restricted skills: the per-turn gate (ADR 0143) --------------------------------------------
+# --- restricted skills: the per-turn gate --------------------------------------------
 
 
 def gated_skills(root: Path) -> Path:
@@ -643,7 +643,7 @@ def test_a_malformed_skill_is_logged_even_where_nothing_calls_configure(
     assert any("never closed" in record.getMessage() for record in caplog.records)
 
 
-# --- the console's tools and the tools' annotations (ADR 0241) ---------------------------------
+# --- the console's tools and the tools' annotations ---------------------------------
 
 
 def test_the_skill_tools_are_titled_read_only_and_grouped(tmp_path: Path) -> None:

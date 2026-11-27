@@ -51,7 +51,7 @@ def extension(
     in the web catalog, ``addPets``). ``achievements`` maps a pet id to how this application lets
     people earn it in a turn; a pet with no rule at all is unlocked by an admin grant.
     ``workspace_entry=False`` drops the Pets entry and its collection dialog, for an application
-    that offers the collection itself; the pets still visit (ADR 0248)."""
+    that offers the collection itself; the pets still visit."""
     catalog = collection(pets)
     rules = checked(achievements or {}, catalog)
     return Extension(

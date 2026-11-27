@@ -5,7 +5,7 @@
 //! within the revision, a replica by rendezvous hashing over the replica set. Both choices are
 //! deterministic functions of (cohort key, agent, config), so the same user lands on the same
 //! process for as long as it is reachable. That stickiness is *correctness*, not affinity for
-//! its own sake: each instance owns a private embedded database (ADR 0014), so a user's
+//! its own sake: each instance owns a private embedded database, so a user's
 //! conversations, sessions, and OAuth state exist only on the instance that recorded them.
 //!
 //! The cohort key is deliberately resolved *without* authentication — the proxy sits upstream of
@@ -113,8 +113,8 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 /// — serving a user from a sibling instance beats refusing them. The proxy dials the first
 /// reachable entry.
 ///
-/// `all` is supplied rather than derived: which instances exist is the execution provider's answer
-/// (ADR 0026), while the weights steering a cohort between revisions stay the launcher's
+/// `all` is supplied rather than derived: which instances exist is the execution provider's answer,
+/// while the weights steering a cohort between revisions stay the launcher's
 /// registry. This function is where the two meet.
 pub fn candidates(
     name: &str,

@@ -1,5 +1,5 @@
 /**
- * The console's mirror of the launcher's permission model (ADR 0067).
+ * The console's mirror of the launcher's permission model.
  *
  * The launcher is the gate — `admin_auth::require_permission` decides every request, and nothing
  * here is enforcement. This exists so the console can *offer* the right things: hide a nav item
@@ -9,7 +9,7 @@
  * The resolution below is a faithful copy of `admin_roles::resolve` and `Permissions::allows`, and
  * is tested against the same cases in both languages. The rule that is easy to get subtly wrong,
  * and that the tests pin: **a deny wins wherever it sits in the list** — overrides are not applied
- * in sequence. A launcher runs one project (ADR 0240), so a grant names a permission and nothing
+ * in sequence. A launcher runs one project, so a grant names a permission and nothing
  * narrower.
  *
  * The catalogue itself is *not* mirrored: it arrives from `GET /api/permissions`, so a
@@ -22,7 +22,7 @@
 // rather than a control that silently never appears. The *catalogue* is still server-driven: the
 // role builder renders whatever `GET /api/permissions` returns, never this list.
 export const PROJECTS_OPERATE = 'admin:projects:operate'
-// What users said is apart from what they filed for the team (ADR 0231): a report's link to its
+// What users said is apart from what they filed for the team: a report's link to its
 // conversation is offered only with the first, and a deployment may withhold it from everyone.
 export const CONVERSATIONS_READ = 'admin:conversations:read'
 export const REPORTS_READ = 'admin:reports:read'
@@ -31,7 +31,7 @@ export const CONSOLE_USERS_MANAGE = 'admin:console:users:manage'
 export const CONSOLE_ROLES_MANAGE = 'admin:console:roles:manage'
 export const ANNOTATIONS_READ = 'admin:annotations:read'
 export const ANNOTATIONS_MANAGE = 'admin:annotations:manage'
-// A project's *scopes* (rb2-permissions, ADR 0103) as the console administers them (ADR 0107).
+// A project's *scopes* (rb2-permissions) as the console administers them.
 // These gate the console page; what the page edits are the project's own permissions, which are
 // a different plane from anything in this file.
 export const PROJECT_SCOPES_READ = 'admin:permissions:read'
@@ -39,10 +39,10 @@ export const PROJECT_SCOPES_MANAGE = 'admin:permissions:manage'
 // A project's user directory (rb2-auth): the roles an account holds — a shared location's included.
 export const PROJECT_USERS_READ = 'admin:auth:users:read'
 export const PROJECT_USERS_MANAGE = 'admin:auth:users:manage'
-// A project's runtime feature flags (ADR 0166): the switch on the Plugins page.
+// A project's runtime feature flags: the switch on the Plugins page.
 export const FEATURES_READ = 'admin:features:read'
 export const FEATURES_MANAGE = 'admin:features:manage'
-// A project's app config (ADR 0279): the App config page, and changing an editable value on it.
+// A project's app config: the App config page, and changing an editable value on it.
 export const CONFIG_READ = 'admin:config:read'
 export const CONFIG_MANAGE = 'admin:config:manage'
 
@@ -203,18 +203,18 @@ export const WORKFLOWS_RUN = 'admin:workflows:run'
 // without read offers nothing, since the page cannot be opened.
 export const SIMULATIONS_READ = 'admin:simulations:read'
 export const SIMULATIONS_RUN = 'admin:simulations:run'
-// Tools (ADR 0169): read lists a project's declared tools; run calls one for real, as the operator.
+// Tools: read lists a project's declared tools; run calls one for real, as the operator.
 export const TOOLS_READ = 'admin:tools:read'
 export const TOOLS_RUN = 'admin:tools:run'
 // Sub-agents: read lists a project's registered sub-agents; run drives one for real, as the operator —
 // its model and the tools it reaches — mirroring tools.
 export const SUBAGENTS_READ = 'admin:subagents:read'
 export const SUBAGENTS_RUN = 'admin:subagents:run'
-// Channels (ADR 0181): read lists the channels a project added, as each describes itself; manage
-// changes which shared locations a channel answers in, as whom and with what (ADR 0198).
+// Channels: read lists the channels a project added, as each describes itself; manage
+// changes which shared locations a channel answers in, as whom and with what.
 export const CHANNELS_READ = 'admin:channels:read'
 export const CHANNELS_MANAGE = 'admin:channels:manage'
-// A location's memory (ADR 0209): reading it and forgetting an entry are their own gates, never part of
+// A location's memory: reading it and forgetting an entry are their own gates, never part of
 // managing the location.
 export const CHANNELS_MEMORY_READ = 'admin:channels:memory:read'
 export const CHANNELS_MEMORY_MANAGE = 'admin:channels:memory:manage'

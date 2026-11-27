@@ -1,15 +1,15 @@
-"""The host's own commit pipeline: one transaction, one durable outcome (ADR 0127 §4 step 5).
+"""The host's own commit pipeline: one transaction, one durable outcome.
 
 A runtime prepares a turn; it does not persist one. Everything between "the agent stopped
 speaking" and "the turn is durable" is host policy and runs here, on the host's side of the
 capability boundary:
 
-* **redaction** of the event log on the way in (ADR 0057), outside the transaction because the
+* **redaction** of the event log on the way in, outside the transaction because the
   credential scan must not hold redb's process-wide exclusive writer;
-* the **persistence policy** (ADR 0083) — the application's chance to transform the turn's content
+* the **persistence policy** — the application's chance to transform the turn's content
   before it is written — also outside the transaction, because it may do bounded external work;
 * **encryption** of the memory payload through the journal's
-  :class:`~rb2.history.memory_journal.PayloadCipher` (ADR 0082), which a runtime holds no key
+  :class:`~rb2.history.memory_journal.PayloadCipher`, which a runtime holds no key
   for and never sees;
 * the **history and continuation writes** and the extension ``in_commit`` hooks, all inside the
   single transaction :func:`~rb2.history.host_schema.commit_once` opens, so the turn, the
@@ -363,7 +363,7 @@ class PreparedTurn:
 
 
 class TurnPolicy(Protocol):
-    """The persistence policy (ADR 0083), as the host calls it for a runtime-prepared turn.
+    """The persistence policy, as the host calls it for a runtime-prepared turn.
 
     Identical in shape to :class:`~rb2.core.persistence.PersistencePolicy`, and an
     ``async def prepare`` is accepted too — it is awaited on the worker thread that serves the
@@ -443,7 +443,7 @@ class HostCommitPipeline:
         events = turn.events
         redacted = False
         if self.redact and events:
-            # ADR 0057, and deliberately here: the scan must not hold the process-wide exclusive
+            # Redaction, and deliberately here: the scan must not hold the process-wide exclusive
             # writer, and the redacted events are what both the log and the outbox envelope carry.
             events = redacted_events(events, scope.conversation_id)
             redacted = True
@@ -489,7 +489,7 @@ class HostCommitPipeline:
         The commit is served on a worker thread (the transport hands every operation to
         ``asyncio.to_thread``), so an ``async def prepare`` is run on a loop of its own here. A
         policy that raises — for any reason, including a key service being down — refuses the turn:
-        ADR 0083's rule is that there is no plaintext fallback, and a refusal recorded as
+        the rule is that there is no plaintext fallback, and a refusal recorded as
         ``refused`` is the honest answer to "was my turn saved".
         """
         assert self.policy is not None
@@ -516,7 +516,7 @@ class HostCommitPipeline:
     # -- phase two: inside commit_once's transaction ---------------------------------------------
 
     def __call__(self, txn: WriteView, scope: SessionScope, record: Any) -> dict:
-        """Write the turn through the caller's open transaction. ADR 0127 §4 step 5.
+        """Write the turn through the caller's open transaction.
 
         The :class:`~rb2.host.session.CommitPipeline` seam. Takes the :class:`PreparedTurn` from
         :meth:`prepare`; given a raw wire dict it will prepare it here, which is only safe when no
@@ -585,7 +585,7 @@ class HostCommitPipeline:
     def _owner(self, txn: WriteView, scope: SessionScope) -> str | None:
         """Whose conversation this turn was authorized against.
 
-        On an existing row, the row's own owner — a write-shared conversation (ADR 0017) is
+        On an existing row, the row's own owner — a write-shared conversation is
         legitimately continued by someone who does not own it, and passing the writer would make
         the store's ownership guard refuse the very turn the permission resolver just allowed. On a
         row that does not exist yet, the capability's principal, which is who the first turn of a
@@ -672,7 +672,7 @@ class HostCommitPipeline:
             held = time.monotonic() - started
             ran.append(ext_id)
             if held > IN_COMMIT_BUDGET_S:
-                host_metrics().in_commit_over_budget.inc()  # T20
+                host_metrics().in_commit_over_budget.inc()
                 logger.warning(
                     "extension %r held the commit transaction for %.2fs in in_commit "
                     "(conversation=%s, budget=%.2fs) — every other write in the process waited on it",

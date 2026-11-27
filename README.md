@@ -12,7 +12,7 @@ Three layers:
 | Layer | Where | What it is |
 | --- | --- | --- |
 | **Launcher** | `launcher/ragbits` | A Rust CLI that runs one project per deployment, supervises its server processes, reverse-proxies them at the launcher's root (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
-| **Serving core + extensions** | `core/rb2`, `extensions/`, `identity/`, `analytics/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
+| **Serving core + extensions** | `core/rb2`, `extensions/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
 | **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
 
 (Brand strings centralize in `rb2/_brand.py` and `launcher/ragbits/src/brand.rs`.)
@@ -40,7 +40,7 @@ ragbits up
 
 Anything else — another `command`, a socket, console sign-in — goes in a checked-in `ragbits.toml`
 beside the code, found without `RAGBITS_CONFIG`
-(ADR 0194):
+:
 
 ```toml
 [project]
@@ -98,12 +98,12 @@ console, with its user and role management.
 
 If an operator's credentials are stolen, you do not have to wait for the identity provider. From a
 shell on the launcher's own host, `ragbits revoke <subject>` denies that subject immediately —
-every session they hold, on every device (ADR 0036). Deliberately unavailable through the
+every session they hold, on every device. Deliberately unavailable through the
 remote API, because a remote administrator is exactly who might be holding the stolen credential.
 
 Projects run through one **execution provider** (`contract/execution-provider/v1.md`). The default
 runs each project as a child process of the launcher; a `[provider]` section points the launcher at
-a provider service instead — Kubernetes, or anything else speaking the contract:
+a provider service instead — anything speaking the contract:
 
 ```toml
 [provider]
@@ -129,22 +129,21 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 
 | Path | What it is |
 | --- | --- |
-| `launcher/ragbits/` | The launcher (Rust). `launcher/console/` is its operator console (own npm workspace, compiled into the binary); `launcher/provider-kubernetes/` the Kubernetes execution provider. |
+| `launcher/ragbits/` | The launcher (Rust). `launcher/console/` is its operator console (own npm workspace, compiled into the binary). |
 | `core/rb2/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `ragbits.identity` (who a request is for, behind a provider seam). |
 | `core/rb2-db/` | The core's storage seam: the `rb2-db` wheel (redb behind PyO3). |
 | `adapters/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`, `ragbits`, `pi`, `langgraph`). |
-| `extensions/rb2-*/` | Installable extensions, one per distribution, and the providers that plug into them (`rb2-auth-github` beside `rb2-auth`). UI-shipping ones carry their frontend plugin under `src/rb2/*/ui/`. See [Integration kinds](docs/concepts/integration-kinds.md). |
+| `extensions/rb2-*/` | Installable extensions, one per distribution, and the providers that plug into them (`rb2-auth-github` beside `rb2-auth`). UI-shipping ones carry their frontend plugin under `src/rb2/*/ui/`. See [Integration kinds](website/pages/docs.md). |
 | `channels/` | Channels: `channels/web/` is the web channel's frontend workspace ([channels/web/README.md](channels/web/README.md)), `channels/rb2-slack/` the Slack channel. |
 | `examples/` | Runnable agents: the travel agent on several SDKs, classification demos, a multi-agent concierge. |
-| `docs/` | **The documentation** — integration kinds, extensions, channels, the how-tos for writing each, and the decision records (0255 onward). |
+| `website/` | **The documentation** — the public site: one Markdown page per topic in `website/pages/`, built by `bin/build_website.py`. |
 | `CONTEXT-MAP.md`, `*/CONTEXT.md` | **Vocabulary** — the six bounded contexts and one glossary per context, next to its code. |
 
 ## Documentation
 
-- **[docs/](docs/index.md)** — the documentation: integration kinds, extensions, the how-tos for
-  writing each, and the tutorials (`mise run docs:serve`).
-- **[docs/adr/README.md](docs/adr/README.md)** — why things are the way they are: the decision
-  record, indexed by bounded context.
+- **[website/](website/README.md)** — the documentation: the overview and its integration kinds,
+  guides, channels, one page per extension, tutorials and the operator's pages
+  (`mise run website`, then http://localhost:8400/).
 - **[CONTEXT-MAP.md](CONTEXT-MAP.md)** — the bounded contexts and the words that change meaning
   across a line; each context's `CONTEXT.md` is its glossary.
 

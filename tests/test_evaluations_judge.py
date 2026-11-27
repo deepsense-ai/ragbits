@@ -1,4 +1,4 @@
-"""LLM judges, batch/online analytics rows and online freshness (ADR 0271, ADR 0287).
+"""LLM judges, batch/online analytics rows and online freshness.
 
 Every judge here is a fake ``client=`` (or pydantic-ai's offline ``test`` model); no provider is
 called. The live-provider smoke test is separate and opt-in (``RAGBITS_JUDGE_SMOKE_MODEL``).

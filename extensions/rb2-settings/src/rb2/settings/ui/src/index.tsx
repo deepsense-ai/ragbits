@@ -2,7 +2,7 @@
  * The settings extension's frontend plugin: a *Settings* workspace entry and its modal.
  *
  * Settings apply to every conversation, so the entry is a workspace entry (the rail foot, or the
- * header's overflow menu while the rail is down), not a conversation action (ADR 0142).
+ * header's overflow menu while the rail is down), not a conversation action.
  *
  * Lives with the extension that owns the `/api/settings` routes; `ragbits-ui build` compiles it into
  * the app bundle, and the server enables it by listing `settings` in `ui.plugins`.

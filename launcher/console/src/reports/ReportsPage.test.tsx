@@ -161,7 +161,7 @@ describe("whether a report opens its conversation", () => {
   });
 
   it("still opens the excerpt after the source was erased and its selection scrubbed", () => {
-    // Erasing the source clears the selection and the consent; the excerpt outlives it (ADR 0185).
+    // Erasing the source clears the selection and the consent; the excerpt outlives it.
     const scrubbed = report({
       conversation_id: null,
       include_conversation: false,
@@ -479,8 +479,8 @@ describe("moving a report through triage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/is not one of/);
   });
 
-  /** A thumb is a signal about an answer, not a piece of work anyone accepts or declines
-   *  (ADR 0016), so a rating is offered no lifecycle rather than one nobody can advance. */
+  /** A thumb is a signal about an answer, not a piece of work anyone accepts or declines,
+   *  so a rating is offered no lifecycle rather than one nobody can advance. */
   it("offers no triage for a rating", async () => {
     const { fetcher } = serveWithTriage(
       listing([report({ source: "rating", kind: "thumbs-down", status: null, id: "c1/m1" })]),

@@ -8,7 +8,7 @@ live server-side too.
 It cannot ride the memory journal: that stores one JSON **array** per conversation (chunks are
 concatenated on read — ``rb2.history.memory_journal``), which is exactly the v1 ``ChatFormat``
 and has no room for a side-car object. So this extension owns one small table under its own module
-namespace, the sanctioned way for a feature to keep its own rows (ADR 0014):
+namespace, the sanctioned way for a feature to keep its own rows:
 
 - ``before_turn`` loads the state onto ``ctx.extras["ragbits_chat"]`` for the adapter to read;
 - the adapter writes back whatever the interface's last ``StateUpdateResponse`` carried;

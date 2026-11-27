@@ -45,7 +45,7 @@ afterEach(() => {
 })
 
 describe('addressing a conversation', () => {
-    /** An id may contain a slash (#236), which is exactly why it is not a path segment. */
+    /** An id may contain a slash, which is exactly why it is not a path segment. */
     it('round-trips a target whose id would break a path', () => {
         const target = { ...TARGET, conversationId: 'tenant/acme/session-7' }
 

@@ -1,4 +1,4 @@
-"""[ADR 0073] A role is administrator-assigned and separate from a group.
+"""A role is administrator-assigned and separate from a group.
 
 The point of separating the two fields is that exactly one of them may be trusted for a decision,
 so these tests are mostly about *provenance*: what can and cannot put a name into

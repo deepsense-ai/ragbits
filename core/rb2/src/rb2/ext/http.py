@@ -1,4 +1,4 @@
-"""FastAPI dependencies for an extension's routes (ADR 0255, ADR 0256).
+"""FastAPI dependencies for an extension's routes.
 
     from rb2.ext.http import Db, ExtensionState, get_principal
 
@@ -12,7 +12,7 @@ embedded database. Neither reads ``app.state`` by name in extension code any mor
 A channel that speaks AG-UI over a route of its own — so its turns are stamped with its id rather
 than ``web`` — reads the body with ``read_run_input`` and answers with
 ``ClosingStreamingResponse(relay_turn(runtime, payload, principal, channel=<id>))``: the relay
-``POST /agui`` uses, with its heartbeat, cancel-on-disconnect and typed refusals (ADR 0263).
+``POST /agui`` uses, with its heartbeat, cancel-on-disconnect and typed refusals.
 """
 
 from __future__ import annotations

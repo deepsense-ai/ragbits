@@ -1,4 +1,4 @@
-"""The host schema (ADR 0127, T07): runs, commits, revocations, revisions and the canary salt on
+"""The host schema: runs, commits, revocations, revisions and the canary salt on
 every record backend — redb, SQLite and PostgreSQL through the shared ``storage_db`` fixture."""
 
 from __future__ import annotations

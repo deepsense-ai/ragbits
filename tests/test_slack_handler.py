@@ -1,12 +1,12 @@
 """The Slack channel's handler, on a bare ``AgentRuntime`` and a fake Slack — no FastAPI anywhere,
-which is what ADR 0034 promises a channel can be tested with.
+which is what a channel is promised it can be tested with.
 
 What is pinned: who a message is for is the identity seam's answer and every refusal is said *in the
-thread*; the account link's connection scope gates every message (ADR 0143); a DM thread is one
+thread*; the account link's connection scope gates every message; a DM thread is one
 conversation owned by whoever started it and nobody else continues it; the reply streams and falls back
 to one message; a busy thread and a turn the runtime refuses are both told to the person; and the
 thread mapping is the turn's identity in the history the web UI reads. Shared locations — channels and
-group DMs, which run as their own account (ADR 0197) — are ``test_slack_locations.py``.
+group DMs, which run as their own account — are ``test_slack_locations.py``.
 """
 
 from __future__ import annotations
@@ -291,7 +291,7 @@ def world(db_conn):
         adapters={"stub": StubAdapter()},
         extensions={
             "scopes": SCOPES,
-            # A thread participant's write share is a reply grant, which the app must allow (ADR 0152).
+            # A thread participant's write share is a reply grant, which the app must allow.
             "shares": shares(allow_reply_grants=True),
             "slack": slack(
                 signing_secret="sig", bot_token="xoxb", team_id=TEAM, client_factory=lambda t: RecordingSlack()
@@ -402,7 +402,7 @@ async def test_without_the_scope_an_administrator_grants_there_is_no_turn(world)
 
 
 async def test_with_no_scope_source_the_gate_holds_everyone_out(db_conn, world):
-    """ADR 0143 fails closed: a server that installs nothing deciding scopes answers nobody's
+    """The scope gate fails closed: a server that installs nothing deciding scopes answers nobody's
     message through a restricted link, rather than everybody's."""
     world["runtime"] = AgentRuntime(
         db=db_conn, adapters={"stub": StubAdapter()}, extensions={}, linked_identities=[world["linked"]]
@@ -585,7 +585,7 @@ async def test_a_message_with_attachments_is_answered_for_its_text_and_says_so(w
     assert len(world["slack"].streams) == 1  # nothing to run
 
 
-# --- Block Kit and long answers (ADR 0178) ------------------------------------------------------------
+# --- Block Kit and long answers ------------------------------------------------------------
 
 LONG_REPLY = "\n".join(f"Step {i}: " + "do the thing carefully " * 4 for i in range(120))
 
@@ -655,7 +655,7 @@ def test_long_answer_chars_is_bounded():
         SlackSettings(signing_secret="s", bot_token="x", team_id=TEAM, long_answer_chars=20_000)
 
 
-# --- attachments (ADR 0178) -----------------------------------------------------------------------
+# --- attachments -----------------------------------------------------------------------
 
 
 def _file(name: str, *, mimetype: str = "text/plain", size: int | None = 5, mode: str | None = "hosted") -> SlackFile:
@@ -739,7 +739,7 @@ async def test_the_file_count_cap_is_the_applications(db_conn, world):
     assert "`b` (a message carries at most 1 files)" in slack.streamed_text()
 
 
-# --- the delete button (ADR 0178) -----------------------------------------------------------------
+# --- the delete button -----------------------------------------------------------------
 
 
 async def test_an_answer_in_a_shared_channel_offers_the_asker_a_delete_button(world):
@@ -778,7 +778,7 @@ async def test_only_the_asker_deletes_and_only_with_a_value_the_channel_signed(w
     assert [r["text"] for r in slack.responses] == [said]
 
 
-# --- tool confirmation (ADR 0178) ---------------------------------------------------------------------
+# --- tool confirmation ---------------------------------------------------------------------
 
 
 class ConfirmingAdapter(StubAdapter):
@@ -950,7 +950,7 @@ async def test_an_expired_confirmation_is_refused(world, confirming):
     assert await world["store"].sweep_pending() >= 0
 
 
-# --- memory, asked first (ADR 0179) ---------------------------------------------------------------
+# --- memory, asked first ---------------------------------------------------------------
 
 
 @pytest.fixture

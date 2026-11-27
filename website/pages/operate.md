@@ -1,0 +1,191 @@
+---
+title: Run a project
+eyebrow: Operate
+lede: Install the <code>ragbits</code> launcher, start a project behind it, open the chat and the operator console, and keep it running in the background.
+---
+
+## What the launcher is
+
+The launcher is the `ragbits` CLI, one Rust binary. It runs one **project** (the directory that holds your `server.py`) per deployment. It starts the project's Python server as a child process, proxies it at the root of one port, and serves the operator console at `/admin/` on the same port. A second project is a second deployment, started from its own directory.
+
+Everything the launcher writes lands in the **deployment home**: `.ragbits/` in the project directory, or the directory `RAGBITS_HOME` names. It holds logs, pid files, the database and your CLI sessions. It is state, not configuration, so keep it out of version control.
+
+## Install
+
+```bash
+curl -LsSf <site>/install.sh | sh
+```
+
+The installer puts the `ragbits` binary in `~/.local/bin` (`RAGBITS_INSTALL_DIR` names another directory), unpacks the prebuilt chat UI into `~/.local/share/ragbits/chat`, and installs `uv` when it is missing. It supports Linux and macOS on x86\_64 and arm64.
+
+## Start a project
+
+```bash
+cd helpdesk
+ragbits up
+```
+
+`ragbits` with no subcommand does the same. This is what happens, in order:
+
+1. **It finds the project.** The project directory is the working directory or its nearest ancestor that holds `.ragbits/`, `ragbits.toml`, `pyproject.toml`, `server.py`, `Cargo.toml` or `.git`, so every command works from a subdirectory.
+2. **It reads the configuration.** A directory with a `server.py` needs none: every setting has a default. An unnamed project is named after `pyproject.toml`'s `[project] name`, else after the directory, folded into lowercase letters, digits and hyphens (`internal_rag` becomes `internal-rag`). See [Configure a deployment](operate-configure.html).
+3. **It claims its port.** The launcher binds `127.0.0.1:8000` before it starts anything, so a port clash fails with no process left behind.
+4. **It starts the server.** It runs `uv run server.py` in the project directory, in a process group of its own, with stdout and stderr appended to `.ragbits/state/agents/<name>.log`. The server is told to listen on port 8101.
+5. **It waits for an answer.** It polls the server's `/health` for up to 30 seconds. A server that exits or never answers is reported with the path of its log. The launcher keeps running either way, so the console stays reachable.
+6. **It prints the links** and echoes the project's log into the terminal from then on.
+
+```text
+  chat      http://localhost:8000/
+  console   http://localhost:8000/admin/
+  log       /home/you/helpdesk/.ragbits/state/agents/helpdesk.log
+```
+
+In a directory with no `server.py` and no `[project]` configuration there is nothing to start, and `ragbits up` refuses with a message that says so.
+
+### The project's .env
+
+When the project directory has a `.env`, the launcher reads it on every start and adds each `KEY=VALUE` line to the server's environment. Blank lines and `#` comments are skipped, surrounding quotes are removed, and nothing is interpolated. Three names are refused in the file because the launcher decides where the server listens: `PORT`, `AGUI_PORT` and `AGUI_UDS`.
+
+A project made with `ragbits init` names `.env` explicitly in its configuration, and a named file that is missing fails the start. Copy `.env.example` to `.env` before the first `ragbits up`.
+
+### Ports
+
+| Port | What listens | Change it with |
+| --- | --- | --- |
+| `8000` | The launcher: the chat, the console and every API. The only port a browser uses. | `[server] port`, or `RAGBITS_PORT` in the shell |
+| `8101` | The project's server, reached only through the proxy. | `[project] port`, or `RAGBITS_PROJECT_PORT` in the shell |
+
+Give each deployment on a shared machine its own pair. On loopback the launcher publishes `http://localhost:8000`; a browser that opens `127.0.0.1` is redirected there, so its cookies live under one host name.
+
+## First run: create the owner
+
+A fresh deployment has no console account. Until the first one is created, every start logs a one-time link:
+
+```text
+Create the application owner (expires in 30 minutes): http://localhost:8000/ragbits/setup?token=...
+```
+
+Open it to create the first account, the owner. Each start issues a new link and invalidates the previous unused one. A link that expired or was already used answers `410`. Under `ragbits up -d` the line is in `.ragbits/state/server.log`. Accounts, roles and other ways to sign in are on [Operator access](operate-access.html).
+
+## The console
+
+The console at `/admin/` is this one project's console. Its sidebar lists a page when the project has the extension behind it turned on and your console role holds the page's permission.
+
+| Group | Pages |
+| --- | --- |
+| **Project** | Overview, Conversations, Reports, Vector store, Workflows, Tools, Sub-agents |
+| **Insights** | Analytics, Evaluations, Experiments, Simulations |
+| **Configuration** | Channels, Annotation dimensions, Pets, App config, Plugins |
+| **Access** | Users, Service accounts, Roles &amp; permissions |
+
+## Operate it from a second terminal
+
+Commands that act through the running launcher need a console session, like the browser does. Run them in the project directory:
+
+```bash
+ragbits login --local     # sign in with a console account; the session goes to .ragbits/credentials.toml
+ragbits status            # name, framework, port, state, URL and path
+ragbits logs -f           # the project's log, read from the file; works with the launcher stopped
+ragbits stop              # stop the server, keep the launcher and the console up
+ragbits start
+```
+
+The state is `healthy` (the process the launcher started answers `/health`), `starting` (running, not answering yet) or `stopped`. With no launcher running, `ragbits status` prints `unknown`. A server that somebody else started on the same port is never adopted and reads as `stopped`. Every command and flag is in the [CLI reference](cli.html).
+
+<div class="note warn"><span class="glyph">!</span><p>The launcher does not restart a crashed server. It shows as <code>stopped</code>, and its log says why. Bring it back with <code>ragbits start</code>.</p></div>
+
+## Stop it
+
+Press ctrl-c in the terminal that runs `ragbits up`. The launcher shuts its listener down, sends SIGTERM to the server's process group, and sends SIGKILL to whatever is still alive after 5 seconds. The same teardown runs when the launcher receives SIGTERM, so a service manager can run plain `ragbits up` and stop it the usual way.
+
+## Run it in the background
+
+```bash
+ragbits up -d      # or --daemon
+ragbits status
+ragbits down
+```
+
+`ragbits up -d` starts the same launcher detached from the terminal. It returns once the background process answers, and prints its pid, its address and its log path. It gives up after 15 seconds, and it refuses to start when a launcher for this deployment already answers on the port. A daemon does not echo the project's log. Read it with `ragbits logs`.
+
+| File under `.ragbits/` | What it holds |
+| --- | --- |
+| `state/server.pid` | The daemon's pid, which `ragbits down` signals. A stale file from a crashed daemon does not block the next start. |
+| `state/server.log` | The launcher's own output when it runs as a daemon. |
+| `state/agents/<name>.log` | The project server's stdout and stderr, appended across restarts. |
+| `state/agents/<name>.pid` | The server's process group, removed on a clean stop. |
+| `credentials.toml` | Your CLI sessions, readable by the owner only. |
+
+`ragbits down` sends SIGTERM to the daemon and waits up to 30 seconds for it to exit, because the daemon stops the project before it ends. If the daemon ignores SIGTERM that long, `down` kills it and says that the project may still be running. On Linux the next `ragbits up` finds the leftover process group through its pid file and stops it before starting a new one.
+
+## What the server process receives
+
+The server inherits the launcher's environment, then receives these, later rows over earlier ones:
+
+| Order | Variables | Meaning |
+| --- | --- | --- |
+| 1 | `PORT`, `AGUI_PORT`, or `AGUI_UDS` for a socket | Where to listen. Neither `.env` nor `[project] env` may set them. |
+| 1 | `BASE_URL` | The address a browser reaches the project at: `[server] public_url`, else `http://localhost:8000`. |
+| 1 | `RAGBITS_CONSOLE_URL` | The console's address, for the chat's *Admin console* link. |
+| 1 | `RAGBITS_STATE_DIR` | A private directory for this instance, `.ragbits/state/agents/<name>/`. |
+| 1 | `RAGBITS_FRONTEND_DIST` | The built chat UI, when one is installed. The server does not read it by itself: a scaffolded `server.py` passes it to `WebChannel().set_frontend(...)`. |
+| 1 | `AGUI_ALLOWED_ORIGINS` | Set to the launcher's own origin, and only when the project is reached at a non-local address. |
+| 1 | `RAGBITS_DB_BACKEND` and the other storage variables | Which database the server opens. See [storage](operate-configure.html#storage). |
+| 2 | The lines of `.env` | Your overrides and secrets. They may replace any row above except the first. |
+| 3 | `[project] env` | Variables the deployment declares in its configuration. |
+| 4 | `RAGBITS_LAUNCHER`, `RAGBITS_INSTANCE_ID`, `RAGBITS_REVISION`, `RAGBITS_REPLICA`, `RAGBITS_LAUNCHER_PUBLIC_KEY`, `RAGBITS_LAUNCHER_URL`, `RAGBITS_PROJECT_TOKEN` | Facts about the deployment, set last so nothing can replace them: a launcher supervises this process, which instance it is, the key it verifies launcher calls against, and where it reads its own configuration from the launcher. |
+
+## What the proxy guarantees
+
+- Every path the launcher does not own reaches the project at the same path. The launcher keeps `/admin/`, `/ragbits/*` and its own console API paths under `/api/` (such as `/api/agents`, `/api/login` and `/api/session`). Those never fall through to the project.
+- Request and response bodies stream in both directions and are never buffered. Server-sent events arrive as the server writes them, and a file download does not pass through the launcher's memory.
+- A client that disconnects cancels the turn: the proxy drops the upstream connection and the server's cancellation runs.
+- Hop-by-hop headers are removed and the rest pass through. The console's cookies are stripped from requests to the project, and a project response cannot set them.
+- Browser sign-in is the launcher's. It attaches a signed statement of who is signed in to each proxied request and removes any copy the client sent. See [Sign-in providers](sign-in.html).
+- Every proxied response carries `x-ragbits-revision` and `x-ragbits-instance`, naming what served it. While the server is stopped, project paths answer `404`. A running server that cannot be reached answers `502`.
+
+## Loopback and public binds {#loopback-and-public-binds}
+
+The launcher binds `127.0.0.1` by default. Even there a connection is not a credential: the console and the CLI sign in with an account. To bind any other address, the configuration must state the following, and the launcher refuses to start until it does:
+
+```toml title="ragbits.toml"
+[server]
+bind = "0.0.0.0"
+public_url = "https://helpdesk.acme.dev"   # the address browsers use
+
+[server.admin_auth]                         # the authenticating proxy in front of the launcher
+plugin = "proxy_headers"
+trusted_proxies = ["10.0.0.0/8"]
+
+[execution]                                 # budgets, required off loopback
+max_runtimes = 4
+max_active_turns = 8
+```
+
+- `public_url` becomes the project's `BASE_URL`, so links and OAuth callbacks stop pointing at loopback.
+- `[server.admin_auth]` names the proxy whose identity headers the launcher accepts. [Operator access](operate-access.html) covers it.
+- `max_runtimes` and `max_active_turns` bound how much runs at once. [Revisions, rollouts and execution providers](operate-rollouts.html) covers the `[execution]` table.
+- With PostgreSQL storage, `[storage] pool_size` must be stated too.
+
+The launcher speaks plain HTTP. Terminate TLS at the proxy in front of it.
+
+<div class="note warn"><span class="glyph">!</span><p>A scaffolded <code>.env.example</code> sets <code>RAGBITS_AUTH_DISABLED=1</code>, which answers every request as one synthetic user. Remove the line before a public deployment. With a non-localhost <code>http://</code> <code>BASE_URL</code> the server refuses to boot while it is set.</p></div>
+
+## Without the launcher
+
+```bash
+uv run server.py
+```
+
+`app.run()` serves the same app on `AGUI_HOST` and `AGUI_PORT` (`127.0.0.1:8100` by default), with its database in `./.ragbits/ragbits.redb`, created on first run. This is enough to develop an agent or call `POST /agui` from a script. What it leaves out is what the launcher adds:
+
+- There is no console and no supervision.
+- Nothing signs a browser in. Protected routes answer `401` unless you set `RAGBITS_AUTH_DISABLED=1` for local development, or the app installs an identity extension such as [auth](ext-auth.html).
+- The chat UI is served only when `RAGBITS_FRONTEND_DIST` points at a built one and the main file passes it to the web channel. Otherwise the server is headless.
+
+Every variable the server reads is listed in [Configure a deployment](operate-configure.html#server-environment).
+
+<div class="next">
+  <a href="write-an-adapter.html"><small>Previous</small>Write an adapter</a>
+  <a class="fwd" href="operate-configure.html"><small>Next</small>Configure a deployment →</a>
+</div>

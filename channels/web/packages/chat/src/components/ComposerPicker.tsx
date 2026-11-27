@@ -1,5 +1,5 @@
 /**
- * The composer's pickers — a turn control (ADR 0142) that chooses one of a few values for the next
+ * The composer's pickers — a turn control that chooses one of a few values for the next
  * run: which model, how much reasoning. A native `<details>` popover, like the header's overflow
  * menu, so it needs no open state of its own; the panel opens upward, since the bar sits at the
  * foot of the widget.

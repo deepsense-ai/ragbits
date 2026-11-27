@@ -5,7 +5,7 @@ import { COPY } from './copy'
 
 /**
  * The "Settings" section: the user's own switch and, when the deployment offers both, the choice
- * between being asked first and saving at once (ADR 0191). The choice stays in place while memory
+ * between being asked first and saving at once. The choice stays in place while memory
  * is off, since it is the mode that applies once memory is back on.
  */
 export function MemorySettings({

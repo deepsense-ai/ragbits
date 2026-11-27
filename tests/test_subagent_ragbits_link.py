@@ -1,4 +1,4 @@
-"""A ragbits v1 tool call names itself to the sub-agent it starts (ADR 0253).
+"""A ragbits v1 tool call names itself to the sub-agent it starts.
 
 v1 hands a call's id only to its PRE_TOOL step (``HookManager.execute_pre_tool``); the adapter
 wraps that step and a tool it renders (``to_tool``) runs under the id. These tests run a real v1

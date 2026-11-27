@@ -47,7 +47,7 @@ export class HistoryApiError extends Error {
 }
 
 /** What the caller may do with a conversation: view it, or view and reply. Mirrors the server's
- *  `Permission` (ADR 0017); the owner is always `write`. */
+ *  `Permission`; the owner is always `write`. */
 export type SharePermission = 'read' | 'write'
 
 export interface ConversationSummary {
@@ -75,7 +75,7 @@ export interface ConversationSummary {
     /** On the caller's OWN rows: whether the org link is open, which reaches everyone in the tenant
      *  who has the URL — a wider door than any count of people. */
     orgLink: boolean
-    /** The conversation this one was started from — its parent (ADR 0261) — or `null`. It may name a
+    /** The conversation this one was started from — its parent — or `null`. It may name a
      *  conversation the listing does not carry (erased since, or in another list); the sidebar then
      *  lists this one as if it had none. */
     parentConversationId: string | null
@@ -87,7 +87,7 @@ export type SectionAction = (typeof SECTION_ACTIONS)[number]
 
 /** Where a section sits in the scrolling list: right after the caller's own conversations
  *  (`after_owned`) or after those sections (`after_shared`). "Shared with you" is a block of its own
- *  below the list (ADR 0216). */
+ *  below the list. */
 export type SectionPlacement = 'after_owned' | 'after_shared'
 
 /** A named group of conversations a server extension lifted out of the owned list (the
@@ -188,7 +188,7 @@ export interface MessageFeedback {
     comment: string | null
 }
 
-/** The owner's 0–5 rating of the whole conversation (ADR 0287) as the replay carries it; 0 is a
+/** The owner's 0–5 rating of the whole conversation as the replay carries it; 0 is a
  *  rating — an unrated conversation has none (`null`). */
 export interface ConversationRating {
     rating: number
@@ -210,7 +210,7 @@ export interface BugReportFiled {
 }
 
 /** What `POST /api/bug-reports/excerpt-preview` answers, ready for the replay fold: the turns an
- *  excerpt of the selection would hold (ADR 0185) and the log entries `replayEntries` flattens them to. */
+ *  excerpt of the selection would hold and the log entries `replayEntries` flattens them to. */
 export interface ReportExcerptPreview {
     turns: readonly ReplayTurn[]
     entries: LogEntry[]
@@ -224,7 +224,7 @@ export interface BugReport {
     /** Consent for a reviewer to read this conversation's log — NOT a copy of it. */
     includeConversation?: boolean
     /** The messages (user or assistant ids) whose turns the filer chose to share instead of the
-     *  whole conversation (ADR 0180). Only meaningful with a conversation and consent. */
+     *  whole conversation. Only meaningful with a conversation and consent. */
     messageIds?: string[]
     diagnostics?: Record<string, string | undefined>
 }
@@ -236,7 +236,7 @@ export interface BugReport {
 export interface ConversationReplay {
     entries: LogEntry[]
     /** The turns `entries` was flattened from, in order — for a caller that substitutes whole turns
-     *  (the widget's local transcripts, ADR 0159). Absent on a replay built by hand. */
+     *  (the widget's local transcripts). Absent on a replay built by hand. */
     turns?: readonly ReplayTurn[]
     feedback: Map<string, MessageFeedback>
     /** The conversation rating, when the feedback extension offers one and the caller owns the
@@ -341,7 +341,7 @@ function toSummary(row: ConversationRow): ConversationSummary {
         // Absent on a private conversation, and on a server without the shares extension.
         sharedWith: row.shared_with ?? 0,
         orgLink: row.org_link ?? false,
-        // Absent from a server that predates parents (ADR 0261): every row is top-level there.
+        // Absent from a server that predates parents: every row is top-level there.
         parentConversationId:
             typeof row.parent_conversation_id === 'string' && row.parent_conversation_id !== ''
                 ? row.parent_conversation_id
@@ -602,7 +602,7 @@ export class HistoryClient {
 
     /**
      * What reviewers would receive for a selection, computed by the server from the same code the
-     * share uses (ADR 0185). Writes nothing. Throws `HistoryApiError` (404) when the conversation is
+     * share uses. Writes nothing. Throws `HistoryApiError` (404) when the conversation is
      * not the caller's or the server shares no excerpts; an id the log does not hold selects nothing.
      * `signal` cancels the request, for a selection that changed while it was in flight.
      */
@@ -690,7 +690,7 @@ export class HistoryClient {
         return (await this.get(path)) as DependentsListing
     }
 
-    // --- sharing (ADR 0017): owner management + opening a shared link ----------
+    // --- sharing: owner management + opening a shared link ----------
 
     /** Who and what can reach this conversation (owner only): grantees, addresses still waiting for
      *  a first sign-in, and the org link if one is live. */

@@ -56,8 +56,8 @@ def scan_pages(page, cancelled, *, options: dict) -> dict:
 SUBAGENT_EVENT = "ragbits.subagent"
 
 
-#: A sub-run's lifecycle: the start names it (ADR 0246); the start and its end time it and say how it
-#: ended (ADR 0251). Every other event of the run stays on this side of the seam.
+#: A sub-run's lifecycle: the start names it; the start and its end time it and say how it
+#: ended. Every other event of the run stays on this side of the seam.
 _LIFECYCLE = ("RUN_STARTED", "RUN_FINISHED", "RUN_ERROR")
 
 
@@ -66,7 +66,7 @@ def _subagent_lifecycle(envelope: Any) -> dict | None:
 
     What crosses is the run's id, the start's ``label``/``name``, the event type and its own
     ``timestamp`` — never the input, the text, tool arguments, the structured ``result`` or an
-    error's ``message`` (ADR 0246, ADR 0251).
+    error's ``message``.
     """
     depth = 0
     while isinstance(envelope, dict) and isinstance(inner := envelope.get("event"), dict):
@@ -140,9 +140,9 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
     event = row.get("event")
     if table == "agui_events" and isinstance(event, dict):
         # The fact counts only the start marker, custom-event name, or subagent labels: a SUBAGENTS
-        # card's rows, a tool display that names the call it runs under (ADR 0174), or a declared
-        # sub-agent's run start, nested ones included (ADR 0246) — and, for the per-run grain, that
-        # run's end and the lifecycle events' own times (ADR 0251).
+        # card's rows, a tool display that names the call it runs under, or a declared
+        # sub-agent's run start, nested ones included — and, for the per-run grain, that
+        # run's end and the lifecycle events' own times.
         projected = {}
         if row.get("event_type") == "CUSTOM":
             projected = {"name": event.get("name")}

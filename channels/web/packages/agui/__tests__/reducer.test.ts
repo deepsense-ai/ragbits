@@ -356,8 +356,8 @@ describe('foldLog', () => {
         })
 
         it('replays an answered question as answered, not declined', () => {
-            // A choice resumes with a payload that approves nothing: approved is false, answered true
-            // (ADR 0205). Read as a decline, a replay would say the user refused what they answered.
+            // A choice resumes with a payload that approves nothing: approved is false, answered true.
+            // Read as a decline, a replay would say the user refused what they answered.
             const answered: LogEntry = {
                 type: 'CUSTOM',
                 name: 'ragbits.resume_decisions',
@@ -561,7 +561,7 @@ describe('foldLog', () => {
         ])
         const messages = messagesOfConversation(conv)
         // Earlier upload is dropped to plain text — the backend only reads the trailing message's
-        // attachments (ADR 0005), so resending its base64 every turn is pure waste.
+        // attachments, so resending its base64 every turn is pure waste.
         expect(messages[0].content).toBe('first')
         expect(Array.isArray(messages[1].content)).toBe(true)
         const parts = messages[1].content as { type: string }[]
@@ -591,7 +591,7 @@ describe('foldLog', () => {
     })
 })
 
-describe('context management (ADR 0157)', () => {
+describe('context management', () => {
     const usage = (used: number, resolved = true): LogEntry => ({
         type: 'CUSTOM',
         name: 'ragbits.context_usage',

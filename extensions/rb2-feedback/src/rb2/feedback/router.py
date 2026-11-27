@@ -75,7 +75,7 @@ async def api_clear_feedback(
     )
 
 
-# --- conversation rating (ADR 0287) ---------------------------------------------------------------
+# --- conversation rating ---------------------------------------------------------------
 
 _RATINGS_OFF = "Conversation ratings are not enabled"
 _NOT_FOUND = "Conversation not found"

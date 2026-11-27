@@ -5,7 +5,7 @@ little larger than the Pydantic/OpenAI one-liner: it wraps each :class:`ToolSpec
 assembles one server per turn, closing over whatever each spec's handler closed over (a freshly
 resolved credential, typically). Everything SDK-agnostic — which tools the turn has at all, their
 names and the JSON Schema ``@tool`` requires — is the capability set core resolved
-(``TurnContext.capabilities`` / ``rb2.current_capabilities()``, ADR 0038); this file only does
+(``TurnContext.capabilities`` / ``rb2.current_capabilities()``); this file only does
 the MCP-wrapping Claude alone needs.
 """
 
@@ -113,8 +113,8 @@ def build_tools(
     explicitly. Built per turn so each tool closes over that turn's state; construction is just
     in-process object assembly (no process, no startup), so the per-turn cost is negligible.
 
-    ``tools`` are the ones the application hands its agent itself — a sub-agent's ``tool_spec()``
-    (ADR 0250). They come first; a capability tool with the same name is refused, not shadowed.
+    ``tools`` are the ones the application hands its agent itself — a sub-agent's ``tool_spec()``.
+    They come first; a capability tool with the same name is refused, not shadowed.
     """
     specs = [*tools, *(capability if capability is not None else current_capabilities()).tools]
     names = [spec.name for spec in specs]

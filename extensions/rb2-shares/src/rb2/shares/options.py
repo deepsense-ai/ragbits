@@ -1,4 +1,4 @@
-"""Per-application sharing capabilities, configured before serving (ADR 0098)."""
+"""Per-application sharing capabilities, configured before serving."""
 
 from __future__ import annotations
 

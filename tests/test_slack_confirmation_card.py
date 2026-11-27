@@ -1,4 +1,4 @@
-"""[ADR 0228] A confirmation in Slack reads as the application's own card does."""
+"""A confirmation in Slack reads as the application's own card does."""
 
 from types import SimpleNamespace
 

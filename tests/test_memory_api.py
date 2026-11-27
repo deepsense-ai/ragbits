@@ -151,7 +151,7 @@ def screening_policy():
 
 @pytest.fixture
 def screened_client(db_conn, tenant, monkeypatch, adapter, screening_policy):
-    """A deployment whose policy screens what a person types in the panel (ADR 0192)."""
+    """A deployment whose policy screens what a person types in the panel."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
@@ -166,7 +166,7 @@ def screened_client(db_conn, tenant, monkeypatch, adapter, screening_policy):
 
 @pytest.fixture
 def screened_ask_client(db_conn, tenant, monkeypatch, adapter, screening_policy):
-    """A deployment that asks first and screens every memory text (ADR 0192)."""
+    """A deployment that asks first and screens every memory text."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
@@ -579,7 +579,7 @@ def test_a_custom_policy_owns_persistence(db_conn, tenant, monkeypatch):
     assert marker["value"] == {"memory_id": "audit-1", "summary": "said: hi there", "action": "create"}
 
 
-# --- consent modes (ADR 0191) ------------------------------------------------------------------------------
+# --- consent modes ------------------------------------------------------------------------------
 
 
 def _proposed(response) -> list[dict]:

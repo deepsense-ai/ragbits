@@ -13,7 +13,7 @@ Workflows page reads, through the launcher's authenticated relay::
         configs=MyConfigStore(db), history=MyRunHistory(db),
     ))
 
-See ``docs/how-to/console/expose_workflows.md``.
+See ``website/pages/ext-workflows.md``.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def workflows(
 
     Registrations are validated here, at build: a duplicate id, a malformed id, a schema that is
     not a pydantic model or an executor of neither shape fails the app before it serves.
-    The built :class:`WorkflowCatalog` is the extension's state (ADR 0256): the application's
+    The built :class:`WorkflowCatalog` is the extension's state: the application's
     own triggers reach it with ``ExtensionState("workflows")`` in a route or
     ``runtime.extension_state("workflows")``.
     """
@@ -84,7 +84,7 @@ def workflows(
 
 def extension() -> Extension:
     """The entry point: installed, ``workflows`` is inert until the application configures it with
-    ``workflows(...)`` (ADR 0104) — it serves nothing without that configuration."""
+    ``workflows(...)`` — it serves nothing without that configuration."""
     return inert(EXTENSION_ID)
 
 

@@ -106,7 +106,7 @@ describe('runAgent transport failures reach the handlers', () => {
     })
 })
 
-describe('a run that cannot reach the server is visible in the conversation (#37)', () => {
+describe('a run that cannot reach the server is visible in the conversation', () => {
     it('renders an error item instead of an agent that never replies', async () => {
         vi.stubGlobal(
             'fetch',

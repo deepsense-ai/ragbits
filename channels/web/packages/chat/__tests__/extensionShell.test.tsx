@@ -1,5 +1,5 @@
 /**
- * The extension shell (docs/features/extensions/plugin-ui.md): the authed fetch conventions, the
+ * The extension shell (website/pages/chat-plugins.md): the authed fetch conventions, the
  * feature-availability rule, workspace entries landing in the right slot, and the surface
  * registry arbitrating one panel / drawer / modal at a time across plugins.
  */

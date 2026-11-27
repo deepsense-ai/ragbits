@@ -1,5 +1,4 @@
-"""*Ask an operator*: a person in a location nobody enabled asks for it, once, and is told when it is on
-(ADR 0213).
+"""*Ask an operator*: a person in a location nobody enabled asks for it, once, and is told when it is on.
 
 The refusal in a never-enabled location carries the button. Its value is signed — the workspace and the
 location, nothing else — so a click is the clicker's own request, registered durably in

@@ -1,4 +1,4 @@
-"""What the breakdown hands the model each turn (ADR 0038): tools to keep a breakdown, and the breakdown itself.
+"""What the breakdown hands the model each turn: tools to keep a breakdown, and the breakdown itself.
 
 What the model gets depends on what the conversation is to a breakdown:
 
@@ -54,14 +54,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("serve")
 
-#: The CUSTOM event every change to a breakdown emits (named after the extension, ADR 0020).
+#: The CUSTOM event every change to a breakdown emits (named after the extension).
 BREAKDOWN_EVENT = f"{EXTENSION_ID}.changed"
-#: The context blocks, by role (extension-qualified, ADR 0038).
+#: The context blocks, by role (extension-qualified).
 OFFER_BLOCK = f"{EXTENSION_ID}.offer"
 REQUEST_BLOCK = f"{EXTENSION_ID}.request"
 HOME_BLOCK = f"{EXTENSION_ID}.home"
 DEEP_DIVE_BLOCK = f"{EXTENSION_ID}.deep_dive"
-#: The heading the tools are listed under (their tool annotations, ADR 0241).
+#: The heading the tools are listed under (their tool annotations).
 TOOL_GROUP = "Breakdown"
 #: How much of each section's content the home conversation sees every turn, as written.
 HOME_CONTENT_CHARS = 3_000
@@ -96,7 +96,7 @@ def parse_command(text: str | None) -> CommandCall | None:
 
 
 def slash_command(catalog: Catalog) -> dict[str, str] | None:
-    """The ``/breakdown`` entry the web plugin offers in the composer's menu (ADR 0126), or ``None``
+    """The ``/breakdown`` entry the web plugin offers in the composer's menu, or ``None``
     when no mode is user-startable. The deep-dive launch is never listed: only the canvas sends it."""
     if not catalog.offered_by_user:
         return None
@@ -464,7 +464,7 @@ def _render_deep_dive(data: tuple[dict[str, Any], str, Catalog]) -> str:
 
 
 class BreakdownCapability:
-    """The extension's agent-space part (ADR 0038): role-dependent tools and one context block."""
+    """The extension's agent-space part: role-dependent tools and one context block."""
 
     def __init__(self, catalog: Catalog, *, channels: frozenset[str] | None) -> None:
         self._catalog = catalog

@@ -1,7 +1,7 @@
 # Serving & Ops
 
 The launcher, execution providers and deployment, and the served instance's operational face.
-Home of `launcher/`; also speaks for `contract/`, `infra/` and `docker/`.
+Home of `launcher/`; also speaks for `contract/`.
 
 ## Language
 
@@ -15,11 +15,11 @@ independent server addresses and centrally manages them through authenticated re
 _Avoid_: server, orchestrator, control plane, daemon (bare)
 
 **Site**:
-Where the product is installed from (ADR 0277): for now the website, served by
+Where the product is installed from: for now the website, served by
 `bin/serve_website.py` with `install.sh`, the launcher binaries, the wheel index, the prebuilt chat
 UI and the extension catalog beside its pages. The installer records its URL; `RAGBITS_DIST_URL`
 overrides it. A project made outside a checkout resolves its packages from it.
-_Avoid_: CDN, registry, distribution server, docs site (that is `docs/`)
+_Avoid_: CDN, registry, distribution server, docs site (that is `website/`)
 
 **Installer**:
 `install.sh` on the site: puts `ragbits` on the PATH and the chat UI beside it, and installs uv.
@@ -38,19 +38,19 @@ _Avoid_: template project, starter (bare)
 **Project directory**:
 The nearest ancestor of the working directory holding `ragbits.toml`, `pyproject.toml`, `server.py`,
 `.ragbits/`, `Cargo.toml` or `.git`. Its `ragbits.toml` is the configuration file when `RAGBITS_CONFIG`
-names none; one with a `server.py` is a project with no configuration at all (ADR 0194).
+names none; one with a `server.py` is a project with no configuration at all.
 _Avoid_: project root, workspace
 
 **Project configuration**:
 The single `[project]` table in the launcher's configuration file. Read on every start, never
 consumed or copied into durable operator state. It names the project, its command, environment
 file and provider settings; every field has a default for a local project, and the table itself
-may be absent (ADR 0194). The project's stable name still scopes its history and permissions.
+may be absent. The project's stable name still scopes its history and permissions.
 _Avoid_: registration, declaration, submission, project registry
 
 **App config**:
 The application's own values, declared once in a `rb2.AppConfig` class with their defaults in code
-and served by `app.set_app_config(config)` ([ADR 0279](../docs/adr/0279-a-project-declares-its-values-in-an-app-config-class-and-its-extensions-one-file-each.md)).
+and served by `app.set_app_config(config)`.
 A field reads the environment only through `rb2.Env`; one bound to a `RAGBITS_*` setting is what
 ragbits reads for it while the server runs. Not the project configuration, which is the launcher's.
 A **config group** (`rb2.ConfigGroup`) is a named section of it: a field annotated with one
@@ -72,7 +72,7 @@ _Avoid_: registration image
 
 **Operator state store**:
 The launcher's accounts, sessions, signing keys and runtime metadata, kept in the deployment's
-store (ADR 0239): `state/registry.redb` for a file backend, the `<schema>_launcher` schema for
+store: `state/registry.redb` for a file backend, the `<schema>_launcher` schema for
 PostgreSQL. Historical project rows are ignored; retaining it preserves operator identity.
 _Avoid_: project registry
 
@@ -124,7 +124,7 @@ _Avoid_: remote execution provider, remote server
 **Console**:
 The launcher's operator UI — one project's standing, analytics, conversations, reports and
 workflows, its configuration, and the launcher's own users and roles — served by the launcher and
-gated by the administrator. It presents the one configured project (ADR 0130).
+gated by the administrator. It presents the one configured project.
 _Avoid_: admin panel, dashboard (Analytics' word for a layout), admin UI, fleet view
 
 **Console relay**:
@@ -132,13 +132,12 @@ The launcher's call into the project on the console's behalf: a fixed project ro
 for one scope, the operator stamped into the body where the route takes one. **Collected** by
 default — the project's answer is read whole and passed on (`relay_raw`); **streamed** for a
 sub-agent run — passed on frame by frame for at most its limit, ending with an `interrupted` frame
-when the launcher cuts it (`relay_stream`, ADR 0252).
+when the launcher cuts it (`relay_stream`).
 _Avoid_: proxy (that one forwards the browser's own request untouched), passthrough, tunnel
 
 **Triage status**:
 Where a filed report stands with the team — `new`, `accepted`, `in-progress`, `done` or `declined`.
-The launcher's own record beside its copy of the report
-(ADR 0146),
+The launcher's own record beside its copy of the report,
 moved by an operator holding `reports.triage`; a rated message has none, because a thumb is nothing
 to accept or decline.
 _Avoid_: report state, ticket status, workflow state
@@ -171,10 +170,6 @@ An execution provider reached over the execution-provider contract; `kubernetes`
 reports about itself, never a launcher-side kind.
 _Avoid_: remote (a named launcher), kubernetes provider (as a kind)
 
-**Kubernetes provider**:
-The shipped remote execution provider, which materialises instances as StatefulSets.
-_Avoid_: k8s backend, cluster provider
-
 **Contract**:
 A versioned, fixture-backed document both sides test against — the execution-provider contract
 and the agent-image contract; a behaviour outside it is not promised.
@@ -188,7 +183,7 @@ _Avoid_: grace period (the granting side of the same duration), timeout, shutdow
 
 ### Runtime scheduling
 
-The vocabulary of execution-provider contract version 3 and ADR 0127,
+The vocabulary of execution-provider contract version 3,
 as `launcher/ragbits/src/scheduler` uses it.
 
 **Host**:

@@ -2,7 +2,7 @@
 
 Identity comes from the ``Principal`` dependency and **never** from the payload — a personal skill
 is keyed by who is asking, so nothing a client sends can reach another user's. Names ride the
-query string or the JSON body, never a path segment (ADR 0054). A missing personal skill and
+query string or the JSON body, never a path segment. A missing personal skill and
 someone else's read the same: 404, without saying which.
 
 Uploads ride the JSON body as base64 — the same shape chat attachments take — so a browser sends a
@@ -113,7 +113,7 @@ async def _catalog(request: Request, principal: Principal) -> tuple[SkillCatalog
     service = _service(request)
     user_id = _identified(principal)
     records = await service.list(principal.tenant_key, user_id)
-    # The same gate the turn applies (ADR 0143): a restricted shipped skill this caller does not
+    # The same gate the turn applies: a restricted shipped skill this caller does not
     # hold is not listed, read or exported here either. A name and a description on a settings page
     # is the procedure's existence leaking past the gate that hides it from the model.
     shipped = _extension(request).skill_set.permitted(await held_scopes(request.app, principal))

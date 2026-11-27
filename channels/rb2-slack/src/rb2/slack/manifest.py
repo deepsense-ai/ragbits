@@ -1,7 +1,7 @@
-"""The Slack app manifest for this deployment (ADR 0182): what *Create New App → From a manifest*
+"""The Slack app manifest for this deployment: what *Create New App → From a manifest*
 takes, with this server's URLs and the account link's user scopes filled in.
 
-URLs come from the explicit Slack ``public_url`` or ``BASE_URL`` (``config.py``, ADR 0206),
+URLs come from the explicit Slack ``public_url`` or ``BASE_URL`` (``config.py``),
 so the manifest describes the delivery address configured for this server.
 
 The app is declared an agent in Slack's **agent messaging experience** (``features.agent_view``) —
@@ -27,9 +27,9 @@ from .config import connections_callback_url, validate_public_url
 
 #: Post replies; hear DMs and mentions; hear replies inside the bot's threads in public channels,
 #: private channels and group DMs without a second mention; the assistant status line; read files
-#: attached to a message and attach a long answer as one (ADR 0178); and tell what kind of
+#: attached to a message and attach a long answer as one; and tell what kind of
 #: conversation a message came from (``conversations.info`` needs the ``*:read`` scope of its type —
-#: an enabled location's name and type, the automatic policy's check that it is a channel, ADR 0207).
+#: an enabled location's name and type, the automatic policy's check that it is a channel).
 BOT_SCOPES = (
     "app_mentions:read",
     "channels:history",
@@ -44,7 +44,7 @@ BOT_SCOPES = (
     "groups:read",
     "mpim:read",
     "im:read",
-    # Open the DM that tells someone who asked an operator that a channel is on (ADR 0213).
+    # Open the DM that tells someone who asked an operator that a channel is on.
     "im:write",
 )
 
@@ -77,7 +77,7 @@ def events_url(public_url: str | None = None) -> str:
 
 
 def interactions_url(public_url: str | None = None) -> str:
-    """The Interactivity Request URL: where Slack posts a button click (ADR 0178)."""
+    """The Interactivity Request URL: where Slack posts a button click."""
     return (public_url or base_url()).rstrip("/") + "/slack/interactions"
 
 

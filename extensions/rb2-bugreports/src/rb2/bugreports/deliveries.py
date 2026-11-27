@@ -66,10 +66,10 @@ class ReviewerShare:
     the invites go through ``rb2.shares`` exactly as an owner's own invite would — parked as a
     pending share per address, claimed on that address's first verified sign-in, tenant-scoped.
 
-    **What is shared depends on the selection (ADR 0180).** With no ``message_ids`` the reviewers are
+    **What is shared depends on the selection.** With no ``message_ids`` the reviewers are
     invited to the whole conversation. With a selection an invite to the conversation would share
     more than the filer consented to, so the selected turns are copied into an *excerpt*
-    conversation (:mod:`rb2.bugreports.excerpt`, ADR 0185) that the filer owns, and the reviewers
+    conversation (:mod:`rb2.bugreports.excerpt`) that the filer owns, and the reviewers
     are invited to that. ``excerpt`` says what the copy may hold (default
     :meth:`ExcerptPolicy.text_only`). It **fails closed**: if the excerpt cannot be made nothing is
     shared, the result says so, and the whole conversation is never the fallback.
@@ -125,7 +125,7 @@ class ReviewerShare:
             return None
         recipients = [email for email in self.emails if email != (filer.email or "").lower()]
         if not recipients:
-            # The filer is the only reviewer: nobody would receive an excerpt, so none is made (ADR 0185).
+            # The filer is the only reviewer: nobody would receive an excerpt, so none is made.
             logger.warning("report %s: not shared — the filer is the only reviewer address", report.report_id)
             return DeliveryResult(summary="no reviewer other than the filer; nothing was shared", extra={"shared": 0})
         target = report.conversation_id
@@ -198,7 +198,7 @@ def template_draft(
     """The deterministic draft: the filer's own words, the metadata, and the link if consented. A
     report that selected messages states a partial share and links the conversation a delivery shared
     in its place (the excerpt, from ``prior``), never the source: that link opens the whole
-    conversation (ADR 0180, ADR 0185)."""
+    conversation."""
     title = textwrap.shorten(f"{_label(report)}: {' '.join(report.description.split())}", width=100, placeholder="...")
     sections = [
         "## Report metadata",
@@ -267,7 +267,7 @@ class GitHubIssue:
                 excerpt = shared_conversation_id(prior) if report.message_ids else None
                 if transcript is not None and excerpt and self._conversation_url is not None:
                     # A drafter sees the report, not what the deliveries before this one made of it, so
-                    # the excerpt it was shared as is linked here, as the template links it (ADR 0185).
+                    # the excerpt it was shared as is linked here, as the template links it.
                     body += f"\n\n## Shared conversation\n- {self._conversation_url(excerpt)}"
                 return IssueDraft(
                     title=textwrap.shorten(" ".join(draft.title.split()), width=100, placeholder="..."), body=body
@@ -359,7 +359,7 @@ class SlackMessage:
         excerpt = shared_conversation_id(prior) if report.message_ids else None
         if report.include_conversation and report.conversation_id and report.message_ids:
             # The source's link opens the whole conversation; the filer shared only some of it, so the
-            # link, when there is one, is the excerpt a delivery made of it (ADR 0180, ADR 0185).
+            # link, when there is one, is the excerpt a delivery made of it.
             partly = f"partly shared: {len(report.message_ids)} selected message(s)"
             if excerpt and self._conversation_url is not None:
                 conversation = f"<{self._conversation_url(excerpt)}|View excerpt> ({partly})"

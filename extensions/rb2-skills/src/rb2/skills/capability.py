@@ -4,8 +4,8 @@ invoked one — the skill itself.
 The menu — every model-invocable skill's name and description, nothing else — rides the system
 prompt as a :class:`~rb2.core.capability.ContextBlock`; a body reaches the model only when
 ``skills__read_skill`` is called, or when the user picked the skill (``/name args``), in which
-case it rides ahead of the user message as a ``turn`` block. That split is the design (ADR 0075,
-ADR 0118): the context cost is a line per skill, and the transcript says which skill drove an
+case it rides ahead of the user message as a ``turn`` block. That split is the design:
+the context cost is a line per skill, and the transcript says which skill drove an
 answer.
 
 Per turn, the provider snapshots the caller's personal skills once (one read) and builds the
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("serve")
 
-#: The blocks a consumer looks for on ``TurnContext.capabilities`` (extension-qualified, ADR 0038).
+#: The blocks a consumer looks for on ``TurnContext.capabilities`` (extension-qualified).
 BLOCK_KIND = "skills.available"
 INVOKED_BLOCK_KIND = "skills.invoked"
 
@@ -49,7 +49,7 @@ _ECHO_CHARS = 80
 #: A bundle file the read tool returns whole; past this it is described rather than inlined.
 MAX_FILE_INLINE_BYTES = 64 * 1024
 
-#: The heading the skills tools are listed under (their tool annotations, ADR 0241).
+#: The heading the skills tools are listed under (their tool annotations).
 TOOL_GROUP = "Skills"
 
 
@@ -172,7 +172,7 @@ class InvokedSkill:
 
 
 class SkillsCapability:
-    """The extension's agent-space part: the menu block, the two tools, the invoked block (ADR 0038).
+    """The extension's agent-space part: the menu block, the two tools, the invoked block.
 
     ``qualifier`` is the extension's id, passed in rather than imported so this module stays a
     leaf. ``files_for`` turns the turn's database into the file storage personal bundles live in.
@@ -200,7 +200,7 @@ class SkillsCapability:
         return self._read_tool
 
     def console_catalog(self) -> DeclaredToolCatalog:
-        """The two tools for the launcher console's Tools page (``Extension.console_tools``, ADR 0241).
+        """The two tools for the launcher console's Tools page (``Extension.console_tools``).
 
         Bound for an operator over the **open** shipped skills only: the operator is a launcher
         subject, not an account here, so it holds no ``skills:{name}`` scope and has no personal
@@ -225,14 +225,14 @@ class SkillsCapability:
     async def catalog_for(self, ctx: TurnContext, db: Database) -> SkillCatalog:
         """This turn's snapshot: the shipped skills this caller may see, plus their own, read once.
 
-        A restricted shipped skill (ADR 0143) is offered only to a caller holding ``skills:{name}``.
+        A restricted shipped skill is offered only to a caller holding ``skills:{name}``.
         The menu and the read tool are built from the same filtered catalog, because a gate applied
         to one but not the other is a restricted procedure the model can still fetch by guessing its
         name. Personal skills are the caller's own and are never gated — an import is not a grant
         anybody made.
 
         The scopes come off the turn (:func:`rb2.core.scopes.scopes_of`), published by whichever
-        extension decides them, and never off ``groups``, for the reason ADR 0073 records.
+        extension decides them, and never off ``groups``.
         """
         shipped = self._shipped.permitted(scopes_of(ctx))
         if len(shipped.skills) != len(self._shipped.skills):

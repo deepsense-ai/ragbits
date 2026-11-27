@@ -1,0 +1,302 @@
+---
+title: Embed the chat
+eyebrow: Guide
+lede: Host the chat inside your own React product: as a whole page, as a panel sized by your layout, or as a launcher button in a corner. This page covers installing the packages, every prop, sign-in across origins and what a client of your own reads from the server.
+---
+
+## The packages
+
+The web chat is three packages in [`channels/web/packages`](https://github.com/deepsense-ai/ragbits/tree/main/channels/web/packages). The chat app the web channel serves is `ChatWidget` from `@ragbits/chat` in its full-page variant, so what you embed is the same component.
+
+| Package | What it is |
+| --- | --- |
+| `@ragbits/chat` | `ChatWidget`, `ChatPopup`, the plugin types and the extension UI shell. The one you import. |
+| `@ragbits/agui-react` | The React components that render a conversation, and the stylesheets. |
+| `@ragbits/agui` | The protocol core with no framework in it: event types, the streaming transport, the conversation store. |
+
+To see every AG-UI event type as it travels and as these components draw it, run [`examples/agui-components`](https://github.com/deepsense-ai/ragbits/tree/main/examples/agui-components): a mock server with no SDK behind it, driving an event browser.
+
+<div class="note warn"><span class="glyph">!</span><p>The packages are not on the npm registry. Until they are, a host takes them from a checkout of the repository, as npm workspace members, and builds them itself.</p></div>
+
+Add the repository to your project, as a git submodule or a clone under `vendor/ragbits`, and list the packages as workspaces:
+
+```json title="package.json"
+{
+  "workspaces": ["vendor/ragbits/channels/web/packages/*"],
+  "dependencies": { "@ragbits/chat": "*", "@ragbits/agui": "*", "@ragbits/agui-react": "*" }
+}
+```
+
+```bash
+npm install
+npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat
+```
+
+Each build writes a `dist/` of ES modules, type declarations and, for `@ragbits/agui-react`, the stylesheets. React 18 or 19 is a peer dependency. Nothing else is bundled in: your bundler resolves the rest.
+
+## Styling
+
+The components are styled with Tailwind utility classes and the packages ship no compiled utility CSS. Your app needs Tailwind v4, the two `dist` directories among its sources, and the theme stylesheets:
+
+```text title="src/index.css"
+@import 'tailwindcss';
+@import '@ragbits/agui-react/theme.css';
+@import '@ragbits/agui-react/themes/deepsense.css';
+@source '../node_modules/@ragbits/agui-react/dist';
+@source '../node_modules/@ragbits/chat/dist';
+```
+
+- `theme.css` carries the component styles, the base palette (the theme named `default`) and the colour tokens as Tailwind theme variables.
+- `themes/deepsense.css` adds the `ragbits` theme and its dark half. `themes/ragbits.css` is a third look; import it only if you offer it.
+- The `@source` paths are relative to the stylesheet.
+- The library loads no fonts. The `ragbits` theme asks for Outfit and falls back to the system sans, so load the font in your page if you want it.
+
+To change colours, corners and fonts, see [Themes](themes.html).
+
+## Three shapes
+
+```tsx title="App.tsx"
+import { ChatPopup, ChatWidget } from "@ragbits/chat";
+
+const AGUI_URL = "https://helpdesk.acme.dev/agui";
+
+// The whole page.
+<ChatWidget url={AGUI_URL} variant="full" />
+
+// A panel: the widget fills the box you give it.
+<aside className="h-full w-96 border-l">
+  <ChatWidget url={AGUI_URL} variant="embedded" title="Acme Helpdesk" />
+</aside>
+
+// A launcher button in a corner that opens the embedded widget in a card.
+<ChatPopup url={AGUI_URL} position="bottom-right" />
+```
+
+<div class="table"><table>
+<thead><tr><th></th><th><code>variant="full"</code></th><th><code>variant="embedded"</code></th><th><code>ChatPopup</code></th></tr></thead>
+<tbody>
+<tr><td>Size</td><td>Fills the viewport.</td><td>Fills its container. Give the container a height.</td><td>A fixed card above the button: at most 24rem wide and 37.5rem tall, smaller on a small screen.</td></tr>
+<tr><td>Conversation list</td><td>A sidebar rail from 1024px wide, collapsible to an icon strip. Narrower, a panel that takes the conversation's place.</td><td colspan="2">A panel that takes the conversation's place.</td></tr>
+<tr><td>Sign-in screen</td><td>Shown when the server reports sign-in on.</td><td colspan="2">Never. See <a href="#authentication">Authentication</a>.</td></tr>
+<tr><td>Theme switcher</td><td>On by default.</td><td colspan="2">Off by default.</td></tr>
+<tr><td>Remembered in the browser</td><td>The reader's theme and whether the sidebar is open.</td><td colspan="2">Nothing.</td></tr>
+<tr><td>Share links</td><td>Reads <code>?share=</code> from its own address.</td><td colspan="2">Never reads the page address. The host passes <code>shareToken</code>.</td></tr>
+<tr><td>Endpoint line in the footer</td><td>Shown unless <code>showProtocol={false}</code>.</td><td colspan="2">Never.</td></tr>
+</tbody></table></div>
+
+The popup keeps its widget mounted while closed, so a conversation survives closing and reopening it, including a reply that is still streaming.
+
+## ChatWidget props
+
+Only `url` is required.
+
+| Prop | Type | Meaning |
+| --- | --- | --- |
+| `url` | `string` | The AG-UI run endpoint, the address the widget posts each turn to and streams the reply from. |
+| `apiUrl` | `string` | Root of the history and config API. Default: `url` without its trailing `/agui`. |
+| `variant` | <code>"full" &#124; "embedded"</code> | Default `"full"`. |
+| `title`, `subtitle` | `string` | The header's name and second line. Unset, the title the server publishes. |
+| `showHeader` | `boolean` | Default `true`. `false` removes the header, and with it the header's buttons and menu. |
+| `logoUrl` | `string` | A square image for the sidebar rail's brand block. Unset, the server's logo (`WebChannel.set_logo`). |
+| `theme` | `string` | Force a theme, such as `deepsense-dark`. Unset, the server's default, or in the full variant the theme the reader picked last. |
+| `themeSwitcher` | `boolean` | Offer the theme button. Default: only in the full variant. It appears only when more than one theme is offered. |
+| `className` | `string` | Extra classes on the widget's root element. |
+| `onClose` | `() => void` | Puts a close button in the header and calls this when it is pressed. |
+| `conversationId` | <code>string &#124; null</code> | Your router's request. An id opens that conversation from history; `null` starts a new one. Each change navigates once. Omit it to leave navigation to the widget. |
+| `onConversationChange` | <code>(id: string &#124; null) =&gt; void</code> | Called when a conversation is opened, a new one is started, or the server assigns the first id. A conversation that fails to load does not call it. |
+| `conversationHref` | `(id: string) => string` | Your product's address for a conversation, handed to plugins such as the share dialog. Omit it where conversations have no address. |
+| `shareToken` | `string` | A share token to open. Embedded variant only. See [below](#open-a-shared-conversation). |
+| `onAuthError` | `() => void` | Called once when the server answers 401. |
+| `plugins` | `ChatPlugin[]` | Your own plugins. Pass a stable array, a module constant or a memo, never an inline literal. See [Extend the chat UI](chat-plugins.html). |
+| `getForwardedProps` | `(run: { resume: boolean }) => Record<string, unknown>` | Client metadata sent as `forwardedProps` with each send and resume. |
+| `uploadLimits` | <code>UploadLimits &#124; null</code> | Replaces the attachment limits the server publishes: `{ maxSizeBytes, maxAttachments, maxTotalBytes?, allowedMimeTypes }`. `null` offers no uploads. The server must still accept uploads (`app.set_uploads`). |
+| `showProtocol` | `boolean` | Default `true`. Shows the run endpoint in the full variant's footer. |
+| `localTranscripts` | `boolean` | Default `false`. See the note below. |
+| `renderDocumentSource` | `DocumentSourceRenderer` | Loads and displays a cited document. See [Document sources](#document-sources-under-an-answer). |
+
+Changing `url`, `apiUrl` or `variant` on a mounted widget starts a fresh session with an empty conversation. There is no `readOnly` prop: whether a conversation can be continued is the server's answer when it is opened.
+
+<div class="note"><span class="pet" data-pet="head"></span><p><code>localTranscripts</code> is for an app whose server rewrites what it stores, by redaction for example. The widget keeps the turns this browser streamed, as they streamed, in the browser's IndexedDB and shows them in place of the stored copy when the conversation is opened here again. Nothing kept is sent to the server. Copies are kept per user and per server, dropped after 30 days, beyond the 200 most recent conversations or about 50 MB, and deleted on sign-out. An embedded widget on a server with sign-in on keeps nothing, because it has no sign-in screen to tell it who the user is.</p></div>
+
+## ChatPopup props
+
+`ChatPopup` takes every `ChatWidget` prop except `variant`, `onClose` and `className`, and adds three:
+
+| Prop | Type | Meaning |
+| --- | --- | --- |
+| `position` | <code>"bottom-right" &#124; "bottom-left"</code> | The viewport corner. Default `"bottom-right"`. |
+| `defaultOpen` | `boolean` | Open on mount. Default `false`. |
+| `label` | `string` | The button's accessible label. Default `"Chat with the agent"`. |
+
+## Open a shared conversation {#open-a-shared-conversation}
+
+With the [shares](ext-shares.html) extension on, a share link is the current page's address plus `?share=<token>`. A link copied from an embedded widget therefore points at your page, and your page decides which widget gets it. Read the parameter, strip it from the address, and pass it down:
+
+```tsx title="App.tsx"
+function takeShareToken(): string | undefined {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("share");
+  if (!token) return undefined;
+  params.delete("share");
+  const query = params.toString();
+  window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+  return token;
+}
+
+const SHARE_TOKEN = takeShareToken();   // once, at module scope: the read strips the parameter
+
+<ChatWidget url={AGUI_URL} variant="embedded" shareToken={SHARE_TOKEN} />
+```
+
+- The widget opens a token once per distinct value. A re-render with the same token does nothing; a new token opens the new conversation.
+- The full variant ignores `shareToken` and reads `?share=` from its own address.
+- A link that is revoked, unknown or from another organisation shows the server's reason in a notice at the top of the widget.
+- A closed popup still loads the conversation. Pass `defaultOpen` with `shareToken`, or the shared conversation sits behind the button.
+
+## Authentication {#authentication}
+
+Browser sign-in belongs to the launcher, the process that serves your project and signs people in. The launcher serves the project at the root of its address, so `url` is that address plus `/agui`, for example `https://helpdesk.acme.dev/agui`. Never point the widget at an application instance behind it. Every request the widget makes carries the browser's cookies for that address, so the launcher's session is what identifies the user. [Sign-in providers](sign-in.html) covers how people get that session.
+
+- **Full variant.** When the server reports sign-in on, the widget shows a sign-in screen with the providers the server lists, and the chat after it.
+- **Embedded variant and popup.** There is no sign-in screen. If the server answers 401, the widget shows *Your session has expired. Refresh the page to continue.* and calls `onAuthError` once. It cannot recover by itself: send the person through sign-in, then mount the widget again.
+
+### Across origins
+
+A widget on `app.acme.dev` talking to `helpdesk.acme.dev` is a cross-origin caller. Two things have to hold:
+
+1. **The server must allow your origin.** `AGUI_ALLOWED_ORIGINS` in the project's environment is the comma-separated list of origins allowed to call it with credentials. Add your product's origin to it.
+2. **The browser must send the session cookie.** The launcher's session cookie is `SameSite=Lax`, so the browser attaches it only when your page and the launcher are on the same site, such as two subdomains of one domain.
+
+| `AGUI_ALLOWED_ORIGINS` | Result |
+| --- | --- |
+| Unset, on a local address | `http://localhost:5173,http://localhost:5175`, the repository's own development servers. |
+| Unset, with a `BASE_URL` that is not local | The server refuses to boot. Under the launcher this does not happen: it sets the variable to its own origin. A value in the project's `.env` or `[project] env` replaces that, so list both origins there. |
+| Empty string | Same-origin only. |
+| Contains `*` | The server refuses to boot. Browsers reject a wildcard together with credentials. |
+
+[Configure a deployment](operate-configure.html) covers where a project's environment is set.
+
+## When the server is unreachable
+
+On mount the widget fetches `GET /api/config` from `apiUrl`. What happens next depends on the answer:
+
+| Answer | The widget |
+| --- | --- |
+| 200 | Applies the title, welcome text, starters, themes and plugins, and in the full variant decides whether to show the sign-in screen. |
+| 404 or 410 | Boots with an empty configuration: no starters, no plugins, sign-in off. |
+| Anything else: no connection, a rejected cross-origin request, a 5xx | Retries every 3 seconds and logs a warning to the browser console on each attempt. |
+
+Until the configuration arrives the full variant shows a loading dot and nothing else, because it does not yet know whether to ask for sign-in. The embedded variant renders at once without the server's configuration and fills it in when the fetch succeeds.
+
+<div class="note warn"><span class="glyph">!</span><p>A cross-origin request the server does not allow looks, from the page, exactly like a server that is down, and the server still logs a 200. If the widget retries forever against a healthy server, check <code>AGUI_ALLOWED_ORIGINS</code> first.</p></div>
+
+## Several widgets on one page
+
+Each mounted widget owns its conversation, its store, its theme and its scroll position. Any number can share a page.
+
+- A widget scrolls its own container, never the window.
+- A widget themes its own root element, never the document. Panels, drawers and dialogs open inside that root and cover the widget, not your page.
+- Only the full variant writes preferences to browser storage, so an embedded widget never changes how the full-page app opens next time.
+- Widgets pointed at different servers keep separate local transcripts.
+
+## Document sources under an answer {#document-sources-under-an-answer}
+
+An agent can name the documents an answer drew on. Each appears as a label directly under that answer, live and when the conversation is opened again.
+
+On the server, emit one event per document with `rb2.document_source_event(document_id, message_id, title, metadata=None)`. `message_id` is the id of the assistant message the document belongs to. The agent function below yields ready-made AG-UI events, which the Pydantic AI adapter forwards as they are:
+
+```python title="server.py"
+from rb2 import document_source_event, text_message
+
+
+@app.agent(name="helpdesk")
+async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
+    for event in text_message("Refunds are paid within fourteen days.", message_id="answer-1"):
+        yield event
+    yield document_source_event("refund-policy", "answer-1", "Refund policy", metadata={"page": 3})
+```
+
+- Use a different message id for each answer in a conversation.
+- Emitting the same document id for the same message again replaces its label.
+- `metadata` is stored in the conversation. Keep it to locators such as a page or a revision; never put credentials or the document's content in it.
+
+In the widget, pass `renderDocumentSource` to make the labels open the document in a panel on the right:
+
+```tsx title="App.tsx"
+import { ChatWidget, type DocumentSourceRenderer } from "@ragbits/chat";
+
+const renderDocumentSource: DocumentSourceRenderer = async (source, context) => {
+  const response = await fetch(`${context.apiUrl}/api/documents/${encodeURIComponent(source.id)}`, {
+    signal: context.signal,
+    headers: context.authHeaders,
+    credentials: "include",
+  });
+  if (!response.ok) throw new Error("Document unavailable");
+  const body = await response.json();
+  return <article style={{ whiteSpace: "pre-wrap" }}>{body.text}</article>;
+};
+
+<ChatWidget url={AGUI_URL} renderDocumentSource={renderDocumentSource} />
+```
+
+- `source` has `id`, `messageId`, `title` and `metadata`. `context` has `signal`, `apiUrl` and `authHeaders`.
+- Return any React content, or a promise of it. The panel shows a loading state, and on a thrown error a message with *Retry*.
+- `context.signal` aborts when the panel closes or the conversation changes. Pass it to your fetches.
+- `/api/documents/…` is an endpoint of your own in this example. The widget has no document store.
+- Without the prop, sources are plain labels.
+
+If you render the transcript yourself with `ConversationView` from `@ragbits/agui-react`, handle the click with `<AguiProvider onOpenDocumentSource={...}>` and show the document in your own viewer.
+
+## Writing your own client
+
+A client that is not the widget talks to the same server. It posts turns to `/agui` and learns how to present itself from one public, unauthenticated endpoint. That is also how one built chat serves every project: the server, not the build, decides the title, the themes and which features exist.
+
+```json title="GET /api/config"
+{
+  "authentication": { "enabled": true, "authority": "launcher", "providers": [] },
+  "features": { "<extension id>": {} },
+  "connections": { "available": [] },
+  "supports_upload": false,
+  "ui": {
+    "title": null,
+    "logo_url": null,
+    "welcome": { "title": null, "message": null },
+    "conversation_starters": [],
+    "themes": { "available": [], "default": "deepsense", "custom": {} },
+    "supports_upload": false,
+    "upload_limits": { "max_bytes": 0, "max_count": 0, "max_total_bytes": 0, "allowed_mime_types": null },
+    "console_url": "/admin/",
+    "plugins": []
+  }
+}
+```
+
+The values above are placeholders; the keys are what the server sends.
+
+| Key | Meaning |
+| --- | --- |
+| `authentication` | Whether anything can sign a person in, and how. Each entry of `providers` has `name`, `display_name` and `kind` (`redirect` or `credentials`). The extension that owns identity may add keys. |
+| `features` | One entry per enabled extension, keyed by its id, holding that extension's public settings. A missing key means the extension is not there. `{"enabled": false}` means it is installed but not configured, or switched off. |
+| `connections.available` | The catalogue of declared connections. Per-user status is not here. |
+| `ui.title` … `ui.themes` | What the [web channel's setters](channels.html) configured. `themes.custom` lists added themes by id, each with `label`, `extends`, `dark` and `stylesheet`. |
+| `ui.supports_upload`, `ui.upload_limits` | The app's upload policy. `upload_limits` is present only when uploads are on. The top-level `supports_upload` mirrors the one under `ui`. |
+| `ui.console_url` | Where the admin console lives. Present only when the app names one. |
+| `ui.plugins` | The ids of enabled extensions that ship a web surface. Derived, never configured by hand. |
+
+The response also carries five constant keys the widget does not read: `customization`, `user_settings`, `debug_mode`, `conversation_history` and `show_usage`.
+
+`/api/config` exists only when the app adds the web channel. Every server also answers `GET /api/client-config` with the two keys that do not depend on a channel:
+
+```json title="GET /api/client-config"
+{
+  "authentication": { "enabled": true, "authority": "launcher", "providers": [] },
+  "features": { "<extension id>": {} }
+}
+```
+
+Both endpoints carry public settings only. Anything about one user, such as which connections they have linked, comes from an authenticated route.
+
+<div class="next">
+  <a href="channel-desktop.html"><small>Previous</small>Desktop app</a>
+  <a class="fwd" href="extensions.html"><small>Next</small>Extensions →</a>
+</div>

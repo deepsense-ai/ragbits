@@ -34,7 +34,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     the module global, so a real ``.env`` at the repo root would otherwise leak values into the defaults.
 
     The global lives in :mod:`rb2.config` now: env loading and the tenancy defaults are shared by
-    every layer, and `history.config` re-exports them (ADR 0039)."""
+    every layer, and `history.config` re-exports them."""
     for name in HISTORY_VARS + SERVE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(ragbits_config, "_ENV_LOADED", True)
@@ -317,7 +317,7 @@ def test_allowed_origins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", " https://a.example ,, https://b.example ")
     assert serve_config.allowed_origins() == ["https://a.example", "https://b.example"]
     assert serve_config.cors_origins_defaulted() is False
-    # An empty value is an answer — "nothing calls me cross-origin" — not the default (ADR 0052).
+    # An empty value is an answer — "nothing calls me cross-origin" — not the default.
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")
     assert serve_config.allowed_origins() == []
     assert serve_config.cors_origins_defaulted() is False
@@ -352,8 +352,8 @@ def test_allowed_origins(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_base_url_locality_and_cookie_safety_are_two_questions(
     monkeypatch: pytest.MonkeyPatch, base_url: str | None, is_local: bool, is_insecure: bool
 ) -> None:
-    """``base_url_is_local`` asks who can reach the server (the CORS guard's question, ADR 0052);
-    ``base_url_is_insecure`` asks whether a cookie is safe here (the no-auth hatch's, ADR 0039).
+    """``base_url_is_local`` asks who can reach the server (the CORS guard's question);
+    ``base_url_is_insecure`` asks whether a cookie is safe here (the no-auth hatch's).
     An ``https://`` deployment separates them: reachable by anyone, but fine for a cookie."""
     for var in ("BASE_URL", "AGUI_HOST", "AGUI_PORT"):
         monkeypatch.delenv(var, raising=False)

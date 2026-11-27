@@ -1,7 +1,7 @@
 # `ragbits` — conversation history + unified AG-UI serving layer (ragbits v2 PoC)
 
 One package, two subpackages sharing a single persistence layer — an embedded redb database file
-per agent server, accessed through the `rb2-db` wheel (see ADR 0014):
+per agent server, accessed through the `rb2-db` wheel:
 
 - **`rb2.history`** — wraps three agent SDKs (OpenAI Agents SDK, Claude Agent SDK, Pydantic AI)
   and persists every SDK's native message format losslessly into one shared hybrid schema.
@@ -130,7 +130,7 @@ report` prints the per-model cost rollup.
 Bytes never go inline in the log. Each runner replaces image/file bytes with a content-addressed
 `blob://<sha256>` reference (dedup for free) and stores the bytes via `BlobStore`; they are rehydrated
 right before a model call. `RecordBlobStore` is the one implementation of the core `BlobStore`
-seam. It stores blobs in the configured record backend (ADR 0127). Behind the host, a
+seam. It stores blobs in the configured record backend. Behind the host, a
 conversation's files are reached through `rb2.host.files` and the session's `files.*`
 operations, in chunks, and a runtime never learns where the bytes are.
 
@@ -230,7 +230,7 @@ store = OpenAIAgentsStore(db)
    the producing agent yet (SDKs don't expose it directly). Next: correlate `RunItem.agent` spans with
    `raw_responses` order for OpenAI Agents.
 6. **Deployment** — the Cloud SQL plans this section used to carry are superseded by the embedded
-   model (ADR 0014): one server process per database file, the launcher exports the state dir,
+   model: one server process per database file, the launcher exports the state dir,
    backup = copy the file while the server is down. What remains cloud-shaped: API keys → Secret
    Manager (not env); metrics API/UI as a separate service; access via least-privilege service
    accounts. Tiering blobs to a bucket is direction, not a decision taken here — it is recorded in
@@ -259,7 +259,7 @@ Data ages in independent classes:
 |-------|--------|-------------------|
 | replay | `agui_events` (+ the PoC path's `messages`), clears `conversations.title` | conversation no longer replayable in the sidebar; the title goes too, since it is derived from the user's opening message |
 | memory | `memory_journal` + the mirrored `claude_sessions` + the session pointer on the conversation row | conversation no longer resumable, still viewable |
-| superseded journal rows | the `memory_journal` rows behind the K-th newest checkpoint | conversation stays resumable and loads byte-identical memory; what goes is rewind depth, permanently (ADR 0109) |
+| superseded journal rows | the `memory_journal` rows behind the K-th newest checkpoint | conversation stays resumable and loads byte-identical memory; what goes is rewind depth, permanently |
 | usage  | `turns`, `llm_calls` | **exempt from retention** (decided 2026-07-06): billing/audit data is kept; the `conversations` row also always stays, so the conversation-stats rollup keeps working over purged conversations |
 
 Apply a policy with the CLI — schedule it yourself (cron / k8s CronJob); the framework never runs
@@ -279,10 +279,10 @@ conversation is purged in one transaction under the same row lock the write path
 never interleaves with a concurrent turn. Programmatic use: `rb2.history.retention`
 (`RetentionPolicy`, `purge`, `purge_conversation_data`).
 
-**With an aggregate configured** (`RAGBITS_AGGREGATE_URL`, ADR 0031) the aggregate is the system of
-record and keeps its own retention, so a `purge` on the instance is **eviction** (ADR 0033): the
+**With an aggregate configured** (`RAGBITS_AGGREGATE_URL`) the aggregate is the system of
+record and keeps its own retention, so a `purge` on the instance is **eviction**: the
 journal is off, nothing replicates, only the replay class goes, and a conversation goes only once
-every envelope of it has been acknowledged by the aggregate (ADR 0027 — a local miss must mean the
+every envelope of it has been acknowledged by the aggregate (a local miss must mean the
 aggregate has it complete). `--memory-idle-days` is refused then: the memory journal numbers from
 the local head, so evicting it would restart numbering under the aggregate's rows. The same
 eviction runs in-process when `RAGBITS_EVICTION_IDLE_DAYS` is set (`rb2.history.eviction`), every
@@ -296,8 +296,8 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   `memory_journal` as per-turn deltas (full-state checkpoints only on compaction or a rewritten
   history), so the old O(turns²) write amplification of whole-blob snapshots is gone by
   construction. Rows behind the newest checkpoint are deliberately kept — they are the
-  rewind/audit trail — and go only when an operator asks, through `--journal-idle-days`
-  (ADR 0109); under an aggregate that is refused, because the local-first read would supplement
+  rewind/audit trail — and go only when an operator asks, through `--journal-idle-days`;
+  under an aggregate that is refused, because the local-first read would supplement
   them straight back.
 - **Archive-before-purge (planned, not implemented):** an optional `archive_to=` destination that
   dumps a conversation (event log + metadata, one JSONL per conversation) to blob storage before
@@ -305,8 +305,8 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   someone needs it; the purge engine is the hook point.
 - **Blob tiering is not built:** the blob store as built is `core/blobs` — content-addressed by
   sha256 per tenant (`RecordBlobStore`, insert-only, get-before-put). No object-store backend sits
-  behind it; tiering the bytes to a bucket is direction, not a decision
-  (ADR 0011), and it is recorded in
+  behind it; tiering the bytes to a bucket is direction, not a decision,
+  and it is recorded in
   where next.
 - **Per-conversation erasure is implemented** (`erase_conversation` +
   `DELETE /api/conversations?conversation_id=…`): everything retention spares goes too — annotations, the
@@ -349,8 +349,8 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   persist time — so the label survives content purges and raw transcripts never need to be kept
   for analytics. A sensitive-topic label (e.g. compensation) can also drive a shorter TTL.
 - **Redaction granularity is the whole conversation (per class), not single messages.** Agent
-  memory is deliberately opaque (a serialized SDK blob / pass-through session entries — see the
-  two-histories ADR), so "mask one word in turn 14" would mean rewriting payloads the SDKs own.
+  memory is deliberately opaque (a serialized SDK blob / pass-through session entries),
+  so "mask one word in turn 14" would mean rewriting payloads the SDKs own.
   The supported operation is "forget this conversation's content classes", which the purge engine
   provides. Anything finer belongs at the source (agent/tool-level access control), not in the
   history layer.
@@ -392,7 +392,7 @@ persistence layer (`rb2.history`, this same package).
                     agui_events  +  turns / llm_calls  +  memory  +  title/status
 ```
 
-Two records per conversation — see ADR 0002:
+Two records per conversation:
 
 - **`agui_events`** — every AG-UI event streamed to the client (wire format), plus a log-only
   `ragbits.user_message` CUSTOM event per turn. This is what the user saw; the
@@ -426,7 +426,7 @@ shared `turns`/`llm_calls` tables, so `python -m rb2.history report` covers serv
 #### Your own endpoints
 
 An app that needs a route of its own — a webhook, an export, an ops status page — mounts a plain
-FastAPI `APIRouter` alongside the table above (ADR 0019):
+FastAPI `APIRouter` alongside the table above:
 
 ```python
 from fastapi import APIRouter, Depends
@@ -525,8 +525,7 @@ pipeline with a stub adapter).
 
 ### Context-window autocompact
 
-Unbounded agent memory dies at the model's context ceiling, not in storage (measured —
-`benchmarks/memory_snapshot_bench.py`, ADR 0015): every turn re-sends the whole history, so a
+Unbounded agent memory dies at the model's context ceiling, not in storage (measured): every turn re-sends the whole history, so a
 long-lived conversation eventually gets rejected by the provider and would stay broken forever.
 The adapters rescue that turn **reactively, via each SDK's native mechanism** — no home-grown
 summarizer where the SDK ships one:

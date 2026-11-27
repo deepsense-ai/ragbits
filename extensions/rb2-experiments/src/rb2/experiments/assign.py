@@ -1,4 +1,4 @@
-"""Which variant a user is in, and the agent-assignment contributor that acts on it (ADR 0268/0269).
+"""Which variant a user is in, and the agent-assignment contributor that acts on it.
 
 **Enrolment is decided live, the variant is remembered.** Each first contact re-reads the running
 experiment and re-checks the segment, so removing someone from a segment or stopping the experiment

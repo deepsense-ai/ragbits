@@ -2,10 +2,10 @@
 
 The shape is deliberately the one ``rb2.auth.throttle`` already uses for failed logins, and it
 carries the same caveats by decision rather than by oversight. The counters are **per instance**
-(ADR 0025 gives every instance its own OS-locked database and cohort-sticky routing, and a
+(every instance has its own OS-locked database and cohort-sticky routing, and a
 deployment revision keeps the previous cohort serving), so a caller reaching two instances gets the
-limit twice; they are lost on restart. Both are accepted, for the reason ADR 0047 already records
-about login throttling: the durable, project-wide version of this counter is a database write on
+limit twice; they are lost on restart. Both are accepted, for the same reason as
+login throttling: the durable, project-wide version of this counter is a database write on
 every request, and on the routes this guards — one of which exists to stop *write amplification* —
 that cure is the disease.
 
@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 #: The window every cap in the app is expressed over. One hour, because that is the unit the
-#: existing bug-report cap is written in (``RAGBITS_BUG_REPORTS_PER_HOUR``, ADR 0016) and a second
+#: existing bug-report cap is written in (``RAGBITS_BUG_REPORTS_PER_HOUR``) and a second
 #: unit would mean every knob's name had to carry its own period.
 HOUR_SECONDS = 3600
 

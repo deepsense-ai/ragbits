@@ -11,7 +11,7 @@ features:
     display_name: Ragbits agent
     always_online: true
   app_home:
-    # The Home tab says where the agent works for the person opening it (ADR 0213).
+    # The Home tab says where the agent works for the person opening it.
     home_tab_enabled: true
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
@@ -34,12 +34,12 @@ oauth_config:
       - files:read
       - files:write
       # What kind of conversation a message came from (conversations.info needs the read scope of
-      # its type): an enabled location's name and type, and the automatic policy's check (ADR 0207).
+      # its type): an enabled location's name and type, and the automatic policy's check.
       - channels:read
       - groups:read
       - mpim:read
       - im:read
-      # Open the DM telling someone who asked an operator that a channel is on (ADR 0213).
+      # Open the DM telling someone who asked an operator that a channel is on.
       - im:write
     # The Slack connection's user token (rb2.slack.DEFAULT_USER_SCOPES): read-only. users:read and
     # users:read.email are what the account link itself needs; drop the rest only together with
@@ -79,5 +79,5 @@ settings:
   # Off: a static bot token would expire 12 hours after rotation is turned on, and once on Slack
   # does not let it be turned off again. Turn it on only together with rb2.slack.RotatingBotToken
   # in the main file (and reinstall the app). The console's Channels page generates this file with
-  # the URLs filled in (ADR 0182).
+  # the URLs filled in.
   token_rotation_enabled: false

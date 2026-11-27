@@ -1,6 +1,6 @@
 """Write-time annotation as a ragbits serve extension.
 
-The ``rb2-annotations`` distribution carries this extension and its read API (ADR 0260). The
+The ``rb2-annotations`` distribution carries this extension and its read API. The
 ``rb2.annotations`` contract module retains its standard-library-only implementation::
 
     from rb2.annotations import Annotator
@@ -29,7 +29,7 @@ nothing about annotation anymore:
 - ``before_turn`` — ``phase="before"`` annotators classify the user's message pre-response;
   results are stashed in the extension's ``ctx.extras`` scratch, and the capability provider
   (``_AnnotationsCapability``) hands the agent their **labels** as a content-free
-  ``ContextBlock(kind="annotations.before")`` (ADR 0038) — read with :func:`before_labels`
+  ``ContextBlock(kind="annotations.before")`` — read with :func:`before_labels`
   to shape the reply. Best-effort (core swallows a raise).
 - ``in_commit`` — the already-classified before-labels are written INSIDE the turn's persist
   transaction, so they commit atomically with the turn they describe — including a turn that
@@ -37,11 +37,11 @@ nothing about annotation anymore:
 - ``after_commit`` — the after phase, classifying the whole conversation. Inline (awaited on
   the stream, under the app's epilogue budget) when an epilogue is registered and
   ``annotations(classify_inline=True)`` asked for it — or, when the factory leaves it unset, the
-  epilogue's own ``set_epilogue(classify_inline=...)`` did (ADR 0258); the labels are handed to
+  epilogue's own ``set_epilogue(classify_inline=...)`` did; the labels are handed to
   epilogue producers via ``ctx.extras["annotations"]`` — otherwise fire-and-forget off the request
   path, tracked in the server's background tasks so shutdown gives it a bounded grace.
 
-The lifespan yields the live :class:`DimensionProvider` as the extension's state (ADR 0256).
+The lifespan yields the live :class:`DimensionProvider` as the extension's state.
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("annotations")
 
-#: The extension id — durable, spelled once, and **owned here** (ADR 0020: an extension names
+#: The extension id — durable, spelled once, and **owned here** (an extension names
 #: itself, core names the slots it reads). It is also this extension's ``ctx.extras`` scratch key,
 #: and the key the after phase hands its results to the epilogue under (``{"applied": {dimension:
 #: [label, ...]}, "previous": ... | None}``) — core spells that slot as
@@ -335,7 +335,7 @@ class DimensionProvider:
 class _AnnotationHooks(TurnHooks):
     def __init__(self, provider: DimensionProvider, *, classify_inline: bool | None = None) -> None:
         self.provider = provider
-        #: The factory's own switch (ADR 0258); ``None`` defers to the epilogue's flag.
+        #: The factory's own switch; ``None`` defers to the epilogue's flag.
         self.classify_inline = classify_inline
         self._ctx: ServerContext | None = None  # the server's resources, captured by the lifespan
         # The dimension set the classify_inline hint was last logged for. Not a bare flag: a
@@ -355,7 +355,7 @@ class _AnnotationHooks(TurnHooks):
     def _classify_inline(self) -> bool:
         """Whether the after phase runs inline when an epilogue is registered: the factory's
         ``classify_inline`` when it gave one, else the ``set_epilogue(classify_inline=...)`` flag —
-        the fallback for an app that does not configure annotations (ADR 0258). That flag is a slot
+        the fallback for an app that does not configure annotations. That flag is a slot
         core publishes on the host app; there is no other place to read it."""
         if self.classify_inline is not None:
             return self.classify_inline
@@ -367,7 +367,7 @@ class _AnnotationHooks(TurnHooks):
         # Capturing the context is half the job — it carries the database, the runtime (and its
         # epilogue) and the background-task registry. The other half is the poller, when this
         # instance was started by a launcher that hands out the pair. The live provider is the
-        # extension's state (ADR 0256): what the status route reports on.
+        # extension's state: what the status route reports on.
         self._ctx = ctx
         target = launcher_target()
         if target is None:
@@ -437,9 +437,9 @@ class _AnnotationHooks(TurnHooks):
         server = self._ctx
         epilogue = getattr(server.runtime, "epilogue", None)
         # Inline classification is an explicit opt-in — `annotations(classify_inline=True)`, or
-        # `set_epilogue(classify_inline=True)` as the fallback (ADR 0018 amended, ADR 0258) — NOT
+        # `set_epilogue(classify_inline=True)` as the fallback — NOT
         # implied by registering an epilogue: a follow-up that never reads labels must not
-        # silently move annotation onto the stream-holding path (ADR 0010 #2).
+        # silently move annotation onto the stream-holding path.
         if epilogue and self._classify_inline():
             previous_raw, applied = await self._annotate_turn(ctx, turn_index)
             # Same scratch dict the before phase uses — updated, not replaced, so the runtime's
@@ -564,7 +564,7 @@ def annotations(*, classify_inline: bool | None = None, **annotators: Annotator)
     ``classify_inline`` says where the after phase runs when an epilogue is registered: ``True``
     awaits it on the stream so producers that render labels (``annotations_card``) get them,
     ``False`` keeps it off the request path. Left ``None``, the ``set_epilogue(classify_inline=...)``
-    flag decides, as it did before the feature took its own switch (ADR 0258).
+    flag decides, as it did before the feature took its own switch.
 
     Values must be :class:`Annotator` instances — a bare classify callable is a natural mistake
     with this ``**kwargs`` API, so reject it here at registration rather than letting the

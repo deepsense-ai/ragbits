@@ -17,7 +17,7 @@ seq; reads start at the newest checkpoint, but earlier rows are deliberately kep
 rewind/audit trail (``materialize(up_to_seq=...)`` reaches past a checkpoint), pruned only by
 retention/erasure. ``prune_superseded`` below is retention's intra-conversation grain: it drops
 the rows behind the K-th newest checkpoint, which shortens that rewind trail permanently — the
-whole trade-off of the knob (ADR 0109).
+whole trade-off of the knob.
 
 The cipher seam is the E2EE-readiness surface: payloads are opaque bytes, so at-rest encryption
 with per-conversation keys plugs in as a ``PayloadCipher`` without touching the schema or this
@@ -58,7 +58,7 @@ def fold_chunks(chunks: Iterable[bytes]) -> bytes:
     """Concatenate serialized JSON-array chunks into one array, the way a journal read folds rows.
 
     Extracted from :meth:`MemoryJournalStore._fold` because the same fold is owed to chunks that
-    are *not* journal rows: a run's staged journal checkpoints (ADR 0127 §0.8, T10) are the same
+    are *not* journal rows: a run's staged journal checkpoints are the same
     wire-format arrays, and a resume of that run reads its committed journal and its staged tail
     as one history. Doing it here keeps "a conversation's memory is the concatenation of its
     chunks, uninterpreted beyond that" one statement rather than two that could drift.
@@ -96,7 +96,7 @@ def _kth_newest_checkpoint(view: ReadView, tenant_id: str, conversation_id: str,
 def prune_superseded(txn: WriteView, tenant_id: str, conversation_id: str, *, keep_checkpoints: int = 1) -> int:
     """Delete the rows behind the ``keep_checkpoints``-th newest checkpoint; returns the count.
 
-    Retention's intra-conversation grain (ADR 0109), the counterpart of
+    Retention's intra-conversation grain, the counterpart of
     :meth:`MemoryJournalStore.delete_conversation`'s whole-journal wipe. ``keep_checkpoints=1``
     keeps exactly the rows a head read folds; a larger K keeps that many restart points, so a
     rewind can still reach the state before the last K-1 compactions. Nothing at or after the kept
@@ -106,7 +106,7 @@ def prune_superseded(txn: WriteView, tenant_id: str, conversation_id: str, *, ke
     A free function rather than a store method: finding a checkpoint reads ``kind``, which is
     plaintext by design, so this needs neither the cipher nor the database — only the caller's
     open transaction, which is also the rule that keeps it callable from inside ``purge``'s
-    per-conversation write (ADR 0014: never open a nested one).
+    per-conversation write (never open a nested one).
 
     Returns ``0`` when the journal holds fewer than K checkpoints — nothing is superseded yet.
     """
@@ -122,7 +122,7 @@ def prune_superseded(txn: WriteView, tenant_id: str, conversation_id: str, *, ke
     # touches no value, so pruning a journal of fat checkpoints never decodes the payloads it is
     # throwing away. Per-key rather than `delete_prefix` because this is a range in the MIDDLE of
     # the conversation's prefix, and only a per-key delete names each removed row on the
-    # replication envelope (ADR 0033). A seq the range does not cover is a no-op that returns
+    # replication envelope. A seq the range does not cover is a no-op that returns
     # False, so the count stays exact even if the run is not contiguous.
     return sum(txn.delete(MEMORY_JOURNAL, (tenant_id, conversation_id, seq)) for seq in range(oldest[0][0][2], cut_seq))
 
@@ -267,7 +267,7 @@ class MemoryJournalStore:
         self, tenant_id: str, conversation_id: str, up_to_seq: int | None = None
     ) -> tuple[bytes, int] | None:
         """Async ``materialize`` for the serving layer — local-first, supplemented from the
-        aggregate (ADR 0027): after a lease handover the journal's earlier rows live only
+        aggregate: after a lease handover the journal's earlier rows live only
         there, and without them the agent would start the conversation with no memory. The write
         methods stay sync-only: they run inside ``_persist_turn``'s worker thread, which owns the
         turn transaction."""
@@ -278,9 +278,9 @@ class MemoryJournalStore:
         """Wipe the conversation's journal — the erasure/retention hook.
 
         Given a ``txn`` the caller owns the scope (erasure and retention run theirs unjournaled).
-        Opening its own, this names the scope like every other writer (ADR 0033): the journal reads
+        Opening its own, this names the scope like every other writer: the journal reads
         the tenant off the key but never the conversation, and an unnamed one leaves the deletes'
-        envelope behind when that conversation is erased (#282).
+        envelope behind when that conversation is erased.
         """
         if txn is not None:
             return txn.delete_prefix(MEMORY_JOURNAL, tenant_id, conversation_id)

@@ -84,7 +84,7 @@ def _clean_env(monkeypatch, tenant):
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("BASE_URL", "https://app.example.com")
-    # A deployment-shaped BASE_URL has to name its own CORS origins (ADR 0052) — the localhost dev
+    # A deployment-shaped BASE_URL has to name its own CORS origins — the localhost dev
     # default is a boot error off a local origin, and these tests build real apps.
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "https://app.example.com")
 
@@ -147,7 +147,7 @@ async def test_discovery_keeps_the_issuers_own_spelling_of_its_name():
 
 @pytest.mark.asyncio
 async def test_a_document_without_a_userinfo_endpoint_is_still_usable():
-    """Nothing reads it any more (ADR 0072); requiring it would refuse a conformant issuer for
+    """Nothing reads it any more; requiring it would refuse a conformant issuer for
     nothing."""
     document = _document()
     del document["userinfo_endpoint"]
@@ -319,12 +319,10 @@ async def test_a_providers_extra_params_cannot_displace_the_request_itself():
 
 
 def test_the_user_factory_keys_the_account_on_the_address(_clean_env):
-    """The account is the address; the subject is the identity that links to it (retired record 0069; current
-    contract: ADR 0237).
-    """
+    """The account is the address; the subject is the identity that links to it."""
     user = oidc_user_factory("corp")({"sub": "abc", "email": "Ada@Corp.example", "name": "Ada", "email_verified": True})
     # The factory still proposes the normalized address; the store ignores it and allocates an
-    # account id (ADR 0071). Kept because it is what `oidc_user_factory` puts on the User model
+    # account id. Kept because it is what `oidc_user_factory` puts on the User model
     # before resolution, and the normalization is the part under test.
     assert user.user_id == "ada@corp.example", "normalized"
     assert user.subject == "abc", "the issuer's opaque handle, kept for auth/identities"
@@ -333,7 +331,7 @@ def test_the_user_factory_keys_the_account_on_the_address(_clean_env):
     assert user.full_name == "Ada"
     assert user.metadata["provider"] == "corp"
     # Spelled the way the rest of the package already reads it, so tenant derivation and the
-    # pending-grant rule (ADR 0048) work here without a second spelling to check.
+    # pending-grant rule work here without a second spelling to check.
     assert user.metadata["verified_email"] is True
 
 
@@ -351,8 +349,7 @@ def test_a_userinfo_without_a_subject_is_an_error():
 
 
 def test_a_subject_without_an_email_is_refused(_clean_env):
-    """There is nothing to key an account on, and nothing to link against (retired record 0069; current
-    contract: ADR 0237).
+    """There is nothing to key an account on, and nothing to link against.
 
     This used to mint ``corp_abc`` with no address — an account no other provider could ever be
     recognised as, which is exactly the duplicate this decision removes.
@@ -373,7 +370,7 @@ async def test_a_completed_sign_in_writes_a_session_and_a_directory_row(db_conn)
         _issuer_up()
         outcome = await provider.complete(db_conn, code="the-code", nonce=NONCE)
 
-    # The id is the account the sign-in resolved to, not the address it asserted (ADR 0071) —
+    # The id is the account the sign-in resolved to, not the address it asserted —
     # the session must name the account the directory actually holds.
     assert outcome.user.user_id == await AuthSessionStore(db_conn).account_for_address("ada@corp.example")
     assert outcome.user.subject == "abc"
@@ -381,7 +378,7 @@ async def test_a_completed_sign_in_writes_a_session_and_a_directory_row(db_conn)
     assert session is not None
     assert session.provider == "corp"
     # Decided once, at authentication, and it is the *issuer*: everyone signing in through this
-    # provider is one organisation (ADR 0051), not a tenant of one apiece.
+    # provider is one organisation, not a tenant of one apiece.
     assert session.user.metadata["tenant_key"] == "corp"
 
 
@@ -710,7 +707,7 @@ async def test_pkce_and_basic_auth_compose_rather_than_replacing_each_other(db_c
     assert b"code_verifier=the-verifier" in request.content
 
 
-# -- ending the session at the issuer too (ADR 0051) ------------------------------------------------
+# -- ending the session at the issuer too ------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -805,7 +802,7 @@ def test_no_oidc_configuration_at_all_is_silent(_clean_env, caplog):
 
 def test_the_sign_out_parameter_is_the_providers_and_not_a_shared_default():
     """Cognito answers the spec parameter with a redirect to its *login* page rather than an error,
-    so getting this wrong reads as a broken sign-out rather than a failed one (ADR 0051). Asserted
+    so getting this wrong reads as a broken sign-out rather than a failed one. Asserted
     on the built URL because that is the only place the difference is visible from here."""
     spec = OAuth2Provider(
         name="corp",

@@ -367,7 +367,7 @@ def test_before_annotator_best_effort(db_conn, tenant, monkeypatch):
 async def test_before_labels_ride_the_turn_capability():
     """The extension's capability provider turns a turn's held ``before`` results into one
     content-free ``annotations.before`` block — labels only, never the payload — and
-    ``before_labels()`` is how agent code reads it off the ambient set (ADR 0038). No DB."""
+    ``before_labels()`` is how agent code reads it off the ambient set. No DB."""
     from ag_ui.core import RunAgentInput
     from rb2.annotations import AppliedAnnotation
     from rb2.annotations.serve import EXTENSION_ID, _AnnotationsCapability, before_labels
@@ -402,7 +402,7 @@ async def test_before_labels_ride_the_turn_capability():
 
 
 def test_extension_owns_its_id_and_core_names_the_same_slot():
-    """The extension names itself and core names the slot it reads (ADR 0020). Two literals, pinned
+    """The extension names itself and core names the slot it reads. Two literals, pinned
     equal here — this test is what the old ``EXTENSION_ID = ANNOTATIONS_EXTRA_KEY`` binding bought,
     without core owning an extension's identity."""
     from rb2.annotations.serve import EXTENSION_ID

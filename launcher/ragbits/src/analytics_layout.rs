@@ -3,16 +3,16 @@
 //! Layouts live here, in the launcher, rather than in the project whose numbers they arrange.
 //! Three facts force that:
 //!
-//! - The dashboard is a launcher-served operator surface, not a chat plugin (ADR 0022). Its layout
+//! - The dashboard is a launcher-served operator surface, not a chat plugin. Its layout
 //!   is console state, not project data — wiping a project's history should not cost an operator
 //!   the arrangement they built.
 //! - Only the launcher knows *who* is asking. `rb2-analytics` is deliberately identity-blind and
-//!   gated on locality alone (ADR 0022), so a "personal" layout stored there would mean
+//!   gated on locality alone, so a "personal" layout stored there would mean
 //!   forwarding an identity into a route built to ignore it — a new trust edge for a preference.
-//! - The identity itself is the launcher's (ADR 0024): [`AdminPrincipal::subject`] is either
+//! - The identity itself is the launcher's: [`AdminPrincipal::subject`] is either
 //!   the edge's authenticated subject or `local-admin` for a loopback caller.
 //!
-//! One row per owner in the launcher's store (`console/analytics_layouts`, ADR 0239), with
+//! One row per owner in the launcher's store (`console/analytics_layouts`), with
 //! [`MAIN_OWNER`] as the owner key of the shared layout. The shared row also carries provenance —
 //! who last saved it and when — so the console can tell an operator whose work they are about to
 //! overwrite or forget. A launcher fronts one project, so nothing is keyed by project.

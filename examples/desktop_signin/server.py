@@ -1,8 +1,8 @@
 """Desktop sign-in — the smallest project the ragbits desktop app signs in to with a username and password.
 
-The launcher (`ragbits up`) owns browser sign-in: its email-and-password accounts are the way in
-(ADR 0195). ``auth(authorization_server=True)`` makes the project an OAuth authorization server
-(ADR 0267), which is what the desktop app's **Sign in…** button talks to: the app opens the
+The launcher (`ragbits up`) owns browser sign-in: its email-and-password accounts are the way in.
+``auth(authorization_server=True)`` makes the project an OAuth authorization server,
+which is what the desktop app's **Sign in…** button talks to: the app opens the
 consent page in the browser, the person signs in with their password and allows the app, and the
 browser hands the code back to the app on a loopback port.
 

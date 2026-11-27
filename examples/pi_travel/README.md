@@ -21,7 +21,7 @@ How the tools reach Pi: Pi has no MCP and no Python tool API, so the adapter loa
 Pi extension (`rb2.adapters.pi/extension/ragbits_tools.ts`) into every Pi it starts. The extension
 registers the turn's tools from a manifest; when the model calls one, the extension asks the ragbits
 process over Pi's extension UI sub-protocol, and the tool runs here, with the user's identity and
-credentials (ADR 0249).
+credentials.
 
 ## Run it
 

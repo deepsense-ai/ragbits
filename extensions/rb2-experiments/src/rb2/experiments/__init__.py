@@ -1,8 +1,8 @@
 """A/B experiments: split a base agent's new conversations across variant agents for a segment of
-users, remember each user's variant, and report the results to Analytics (ADR 0269).
+users, remember each user's variant, and report the results to Analytics.
 
 Installed is on. Nothing changes for anyone until an operator saves an experiment and starts it from
-the console's **Experiments** page. Assignment rides the core's agent-assignment seam (ADR 0268):
+the console's **Experiments** page. Assignment rides the core's agent-assignment seam:
 asked once per new conversation, it pins the conversation to the enrolled user's variant agent and
 records the exposure; it can be switched off with a feature flag like any extension.
 """

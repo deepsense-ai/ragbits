@@ -25,7 +25,7 @@ jobs:
         run: uv python install 3.10
 
       - name: Install dependencies
-        run: uv sync --group dev --group docs
+        run: uv sync --group dev --group website
 
       - name: Ruff lint
         run: uv run ruff check .
@@ -33,8 +33,8 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check .
 
-      # The other half of `mise run check`. These enforce the architectural boundaries the
-      # decision record rests on — the layers and the identity seam (ADR 0037, ADR 0039) — and
+      # The other half of `mise run check`. These enforce the architectural boundaries —
+      # the layers and the identity seam — and
       # a boundary that is only checked locally is a boundary that drifts on a pull request.
       - name: Import boundaries (import-linter contracts)
         run: uv run python bin/lint_imports.py
@@ -42,17 +42,16 @@ jobs:
       - name: Extension package boundaries
         run: uv run python bin/check_extension_imports.py
 
-      - name: Docs references (links, ADR mentions)
+      - name: Docs references (relative markdown links)
         run: python3 bin/check_docs_refs.py
 
-      # The extension parts table is generated from the source (ADR 0257); a stale one fails.
+      # The extension parts table is generated from the source; a stale one fails.
       - name: Extension parts table
         run: python3 bin/extension_matrix.py --check
 
-      # Same command as `mise run docs:build`: a warning (broken link, page missing from the nav,
-      # unresolved API cross-reference) fails the build.
-      - name: Docs site (strict build)
-        run: uv run mkdocs build --strict
+      # Same command as `mise run website:build`: a page its layout cannot fill fails the build.
+      - name: Website (pages build)
+        run: uv run --group website python bin/build_website.py
 
   test:
     runs-on: ubuntu-latest
@@ -188,12 +187,6 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-
-
   # The reference agent image is a checked artifact, not a claim: build it from the wheels this
   # commit produces and hold it to contract/agent-image/v1.md with ragbits-conform. This is the
   # conformance-suite pipeline gate applied to the one image this repo owns — foreign images are
@@ -224,7 +217,7 @@ jobs:
       # Derived from requirements.txt rather than listed here — the same script mise's image tasks
       # call, so CI and a local build cannot carry different wheels.
       - name: Build the wheelhouse
-        run: uv run python bin/build_agent_wheelhouse.py infra/docker/agent/wheels
+        run: uv run python bin/build_agent_wheelhouse.py launcher/ragbits/assets/agent-image/reference/wheels
 
       # The image installs wheels, so only wheels ride the build context above — but these three are
       # published distributions and an unbuildable sdist would be found by whoever consumed one,
@@ -235,13 +228,13 @@ jobs:
           uv build --sdist --package rb2-auth --out-dir "$RUNNER_TEMP/sdists"
           uv build --sdist --package rb2-db --out-dir "$RUNNER_TEMP/sdists"
 
-      # The Dockerfile lives with the binary that embeds it (ADR 0028); the build context is
+      # The Dockerfile lives with the binary that embeds it; the build context is
       # the minimal project it builds.
       - name: Build the reference image
         run: >-
-          docker buildx build infra/docker/agent
+          docker buildx build launcher/ragbits/assets/agent-image/reference
           -f launcher/ragbits/assets/agent-image/Dockerfile
-          --build-context wheelhouse=infra/docker/agent/wheels
+          --build-context wheelhouse=launcher/ragbits/assets/agent-image/reference/wheels
           --build-arg GIT_REVISION=${{ github.sha }}
           --build-arg GIT_SOURCE=https://github.com/${{ github.repository }}
           -t reference-agent:${{ github.sha }}

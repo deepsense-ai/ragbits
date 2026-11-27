@@ -5,7 +5,7 @@ channel's ``long_answer_chars`` the message keeps a lead — cut at a line bound
 cut lands inside closed again — and a note, and the complete Markdown is uploaded into the same
 thread as a ``.md`` file (``files_upload_v2``, scope ``files:write``). When the upload is refused —
 the scope was never granted, Slack is down — the answer is truncated instead, with a note saying so,
-rather than lost (ADR 0178).
+rather than lost.
 """
 
 from __future__ import annotations

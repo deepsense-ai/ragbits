@@ -1,5 +1,5 @@
 /**
- * The prototype controls (ADR 0142's three homes, drawn before their features exist): each is a
+ * The prototype controls (the three homes, drawn before their features exist): each is a
  * real-looking control that keeps its own UI state and says "coming soon" through the widget's
  * toast instead of doing nothing.
  */

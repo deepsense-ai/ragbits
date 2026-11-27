@@ -1,4 +1,4 @@
-"""[ADR 0213] *Ask an operator* and the Home tab, end to end with real rb2-auth, rb2-permissions,
+"""*Ask an operator* and the Home tab, end to end with real rb2-auth, rb2-permissions,
 rb2-connections and the Slack store, and a fake Slack that records every call (no workspace).
 
 Pinned: a never-enabled location's refusal carries a signed *Ask an operator*; a click registers its

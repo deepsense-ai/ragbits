@@ -9,7 +9,7 @@ suggested replies, moderation notices, etc. are just more producers.
 
 Producers are **async** and run on the event loop inside the turn's producer task. They only speak
 to the stream, so a turn whose consumer has detached skips them; the after-commit hooks before them
-are part of the turn's commit and finish either way (ADR 0164). Work that should not wait for the
+are part of the turn's commit and finish either way. Work that should not wait for the
 commit at all belongs in an after-reply producer (``rb2.core.after_reply``). Each is best-effort:
 a producer that raises is logged and skipped, and the committed turn is unaffected. Emitting into
 the stream means it stays open for the producer's latency (that is the "follow-up" delay) — so the
@@ -18,7 +18,7 @@ runs off-path in the background as before).
 
 Epilogue events are adapter-independent: the server injects them onto the SSE queue *after* the
 adapter's reply stream ends (``AgentRuntime._produce_turn`` in ``rb2/core/runtime.py``), so they reach the client on
-every adapter (Claude, OpenAI, Pydantic). This is not the ADR 0009 case — that limitation is
+every adapter (Claude, OpenAI, Pydantic). This is not the served-function case — that limitation is
 about events a served *function* yields inside its own stream (routed through the adapter's
 ``transform_stream``, forwarded only by the Pydantic pass-through), not these post-stream events.
 
@@ -39,14 +39,14 @@ ANNOTATIONS_EVENT = "ragbits.annotations"
 
 #: Default wall-clock budget for the whole post-turn epilogue (the inline classify, when opted in, plus
 #: all producers). On expiry the remaining follow-up is dropped and the stream closes — a slow producer
-#: can never hold the response open indefinitely (ADR 0013, ADR 0018). Override per app via
+#: can never hold the response open indefinitely. Override per app via
 #: ``RagbitsApp.set_epilogue(..., budget_s=...)``.
 DEFAULT_EPILOGUE_BUDGET_S = 15.0
 
 
 #: Where the ``rb2-annotations`` extension leaves this turn's results for the epilogue — its
 #: own ``ctx.extras[<extension id>]`` scratch, ``{"applied": {dimension: [label, ...]},
-#: "previous": ... | None}``. Core names the **slot it reads**, never the extension (ADR 0020), so
+#: "previous": ... | None}``. Core names the **slot it reads**, never the extension, so
 #: this is a literal here and ``rb2.annotations.serve.EXTENSION_ID`` is a literal there; the
 #: extension's own test pins them equal, which is what keeps a rename from leaving the runtime
 #: reading ``{}`` forever.

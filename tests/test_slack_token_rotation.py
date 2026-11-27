@@ -1,4 +1,4 @@
-"""The Slack connection's user token rotates (ADR 0177): an expiring token is refreshed lazily under
+"""The Slack connection's user token rotates: an expiring token is refreshed lazily under
 a per-person lock and the rotated pair persisted; two turns at once refresh it once; a refresh Slack
 refuses for good forgets the grant, a passing failure keeps it."""
 

@@ -1,4 +1,4 @@
-"""[ADR 0103] The per-turn half of the evaluation API: the hook that publishes a turn's scopes, the
+"""The per-turn half of the evaluation API: the hook that publishes a turn's scopes, the
 tool filter, and the capability wrapper — and that the wrapper fails closed when the hook did not
 run.
 """

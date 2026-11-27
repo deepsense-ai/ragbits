@@ -1,6 +1,6 @@
 """One cost rule, one moment: a call is priced when its row is written, and every reader sums.
 
-ADR 0022 puts cost behind *one* implementation; ADR 0124 puts it at *one* moment. The store
+Cost sits behind *one* implementation, and at *one* moment. The store
 stamps ``cost_usd`` and ``price_ref`` through :func:`rb2.history.pricing.price_calls`, and the
 CLI report and the analytics dashboard read the stamped figure — neither prices a row itself, so
 the two cannot disagree, and a price edit never moves a number already reported.

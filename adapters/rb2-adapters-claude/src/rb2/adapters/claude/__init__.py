@@ -17,7 +17,7 @@ from .tool_calls import install as _link_tool_calls
 if TYPE_CHECKING:
     from rb2.adapter import AgentRegistration
 
-# An in-process MCP tool handler runs under the id of the tool call it answers (ADR 0253), so a
+# An in-process MCP tool handler runs under the id of the tool call it answers, so a
 # sub-agent it starts names the call that delegated to it.
 _link_tool_calls()
 

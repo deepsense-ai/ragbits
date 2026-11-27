@@ -1,5 +1,5 @@
 /**
- * The fold of `ragbits.subagent` (ADR 0244): each sub-agent run is one `subagent` item whose inner
+ * The fold of `ragbits.subagent`: each sub-agent run is one `subagent` item whose inner
  * events fold, with this same reducer, into a conversation of its own — recursively for a run that
  * calls a sub-agent. A run the turn's end finds still running is cancelled with everything inside
  * it; an envelope the fold cannot place stays visible as an event.

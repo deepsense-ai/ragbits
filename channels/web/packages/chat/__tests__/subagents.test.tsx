@@ -1,5 +1,5 @@
 /**
- * The chat's sub-agent surfaces (ADR 0244): the tray above the composer that keeps the latest turn's
+ * The chat's sub-agent surfaces: the tray above the composer that keeps the latest turn's
  * sub-agents in sight, the panel that follows one run live, and the widget's wiring of both — a chip
  * or a timeline card opens the panel, a nested run opens inside it, and back returns.
  */

@@ -1,4 +1,4 @@
-"""Simulation runs on the Analytics page, a provided dataset (ADR 0270, ADR 0287).
+"""Simulation runs on the Analytics page, a provided dataset.
 
 Declared under ``rb2.analytics.datasets`` as ``simulations``; imported only by ``rb2-analytics``'s
 discovery, so ``rb2-simulations`` itself never needs the analytics package (the ``analytics``

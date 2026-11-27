@@ -49,9 +49,9 @@ class FiledReport:
     """A report as the store wrote it, plus who filed it. ``diagnostics`` is the allowlisted client
     context (never anything the client was not asked for); ``conversation_id`` is ``None`` for a
     report about the app itself. ``message_ids`` are the messages whose turns the filer chose to
-    share (ADR 0180): empty means no selection, so consent covers the whole conversation; non-empty
+    share: empty means no selection, so consent covers the whole conversation; non-empty
     means it covers *only* those turns, and a delivery must not reach beyond them. ``turn_indices`` are
-    the log turns that selection resolved to when the report was filed (ADR 0185): a delivery that
+    the log turns that selection resolved to when the report was filed: a delivery that
     reads the log again copies those, not whatever the ids resolve to by then."""
 
     tenant_id: str
@@ -80,7 +80,7 @@ class TranscriptTurn:
 class Transcript:
     """The consented excerpt of a conversation — its last ``max_turns`` turns, or, when the report
     selected messages, exactly the selected turns (empty when none resolves), text only. Built
-    from the authoritative event log, which is already redacted (ADR 0057), never from client
+    from the authoritative event log, which is already redacted, never from client
     state. Tool calls, artifacts and agent memory are not in it. ``turn_indices`` are the log turns a
     selection resolved to (empty without one, or when none resolves)."""
 
@@ -115,8 +115,8 @@ class DeliveryResult:
 
 
 #: The ``DeliveryResult.extra`` key a delivery sets to the id of the conversation it shared for this
-#: report: the source for a whole-conversation share, or a copy an application made of the selection
-#: (ADR 0180). It is what the route answers as ``shared_conversation_id``.
+#: report: the source for a whole-conversation share, or a copy an application made of the selection:.
+# It is what the route answers as ``shared_conversation_id``.
 SHARED_CONVERSATION_ID = "shared_conversation_id"
 
 

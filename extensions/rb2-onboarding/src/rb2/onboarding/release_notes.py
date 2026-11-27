@@ -1,4 +1,4 @@
-"""Release notes for the widget's *What's new* (ADR 0149).
+"""Release notes for the widget's *What's new*.
 
 An application keeps one Markdown file per release in a directory it names with
 ``onboarding(release_notes=...)``: ``YYYY-MM-DD.md`` or

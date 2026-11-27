@@ -244,7 +244,7 @@ async def test_erasing_a_tenant_sweeps_every_memory_table(store, db_conn, tenant
     assert len(await store.alist(tenant2, "alice")) == 1
 
 
-# --- the consent mode on the user switch (ADR 0191) -----------------------------------------------------
+# --- the consent mode on the user switch -----------------------------------------------------
 
 
 async def test_a_switch_row_without_a_consent_mode_reads_as_on_with_no_choice(store, db_conn, tenant):

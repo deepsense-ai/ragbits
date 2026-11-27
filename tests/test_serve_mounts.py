@@ -1,4 +1,4 @@
-"""Application mounts (ADR 0111): placement, reachability, conditional sites and lifespan chaining.
+"""Application mounts: placement, reachability, conditional sites and lifespan chaining.
 
 The framework owns where a mount lands (after every route, ahead of the SPA catch-all, most
 specific first), that its bare path redirects to its root, that a missing static site is a boot

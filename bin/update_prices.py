@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Refresh the embedded pricing seed from LiteLLM's model price map (ADR 0123).
+"""Refresh the embedded pricing seed from LiteLLM's model price map.
 
-`core/rb2-db/analytics/prices.json` is the one price table every reader shares (ADR 0077). It was
+`core/rb2-db/analytics/prices.json` is the one price table every reader shares. It was
 hand-kept, four rows, and so knew nothing about the models an application actually runs. LiteLLM
 maintains the list that framework already prices calls with — thousands of models with the same
 input / output / cache-read / cache-write rates `ModelPrice` carries — so the seed is a snapshot of

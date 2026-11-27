@@ -1,12 +1,12 @@
 //! How the console names a conversation of a project, and where its assets resolve.
 //!
-//! The record itself is the project host's (ADR 0127): the index, the transcript and the blobs are
+//! The record itself is the project host's: the index, the transcript and the blobs are
 //! read through `crate::console_source`, which asks the host and folds its answer. What stays on
 //! the launcher is what only the launcher can know — the shape of the operator's query, and the
 //! launcher-relative URL a rendered transcript resolves its attachments against.
 //!
 //! **A conversation is `(project, tenant, conversation_id)`.** A host serves one project and its
-//! reads are cross-tenant (ADR 0022), and a conversation id is whatever the client sent (#236), so
+//! reads are cross-tenant, and a conversation id is whatever the client sent, so
 //! the id alone names nothing; every entry point carries all three.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -48,7 +48,7 @@ pub struct ListQuery {
     ///
     /// The launcher's question to answer, not the host's: a signed token proves a call came from
     /// the launcher, never which operator is behind it, so "may this person be told who these
-    /// people are" is decided where that person's permissions are known (ADR 0145). It is
+    /// people are" is decided where that person's permissions are known. It is
     /// `project_users.read` — reading transcripts and reading the directory are two authorities,
     /// and whoever holds only the first still gets the page, with the ids it always carried.
     pub owners: bool,
@@ -60,7 +60,7 @@ pub struct ListQuery {
 /// path and not in a query string.
 ///
 /// Tenant and conversation are base64url here because they are path segments: a tenant is whatever
-/// the sign-in provider says it is and a conversation id is whatever the client sent (#236), and
+/// the sign-in provider says it is and a conversation id is whatever the client sent, and
 /// either may contain a slash. The encoding is for path safety only — it carries no authority. The
 /// route behind it is gated by `require_admin`, and the link rule behind each blob is the host's.
 pub fn asset_base(project: &str, tenant: &str, conversation_id: &str) -> String {

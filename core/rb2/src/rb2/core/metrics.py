@@ -1,4 +1,4 @@
-"""A small in-process metrics registry with **closed** label sets (ADR 0127 §7, T20).
+"""A small in-process metrics registry with **closed** label sets.
 
 Why this exists rather than a dependency: ragbits has no metrics facility and adding one to the
 core wheel would put a client library in every deployment's dependency tree for the sake of six
@@ -8,7 +8,7 @@ plain data a bridge can copy into whatever the operator already runs.
 
 **The point of this module is the bound, not the counters.** A metric label is a value that leaves
 the host — into a scrape, a time series database, a dashboard shared with people who were never
-authorized to read a conversation. ADR 0127 §7 salts the conversation and principal identifiers
+authorized to read a conversation. The conversation and principal identifiers are salted
 precisely so they do not leave; a label carrying one would walk them straight out again, and a
 metric with an unbounded label value is also the standard way to take a monitoring system down.
 So a metric here cannot be declared without naming, per label, the **complete set of values it may
@@ -28,7 +28,7 @@ rather than a silent ``other``.
 
 **Baselines.** :meth:`MetricsRegistry.snapshot` renders the whole registry as JSON-ready data and
 :func:`compare` diffs two snapshots. That is the pre-cutover/post-cutover comparison the migration
-needs (T29): capture a snapshot before the window, another after, and read the deltas — counters
+needs: capture a snapshot before the window, another after, and read the deltas — counters
 and histogram counts as differences, gauges as their current value, because a gauge has no
 meaningful difference across a restart.
 """

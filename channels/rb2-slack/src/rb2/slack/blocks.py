@@ -1,4 +1,4 @@
-"""Markdown → Slack: a ``mrkdwn`` string, or Block Kit ``blocks`` with native tables (ADR 0178).
+"""Markdown → Slack: a ``mrkdwn`` string, or Block Kit ``blocks`` with native tables.
 
 Agents write standard Markdown; ``chat.postMessage``'s ``text`` speaks Slack's own ``mrkdwn``
 (``*bold*``, ``<url|label>``), where ``**bold**`` shows its asterisks and a table is a wall of pipes.

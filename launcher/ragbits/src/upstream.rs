@@ -28,7 +28,7 @@ pub enum Upstream {
     /// A unix socket, same host only.
     Unix(PathBuf),
     /// An origin (`http://host:port`) reported by an execution provider for an instance that does
-    /// not live on this machine (ADR 0026): the `endpoint` of `list_instances`, constructed
+    /// not live on this machine: the `endpoint` of `list_instances`, constructed
     /// by `provider::remote`.
     Url(String),
 }

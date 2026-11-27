@@ -1,5 +1,5 @@
 /**
- * The Insights contract (`ragbits.insights.v1`, ADR 0287) as the console reads it: which features make
+ * The Insights contract (`ragbits.insights.v1`) as the console reads it: which features make
  * up the Insights area, the readiness block each module's describe answer carries, the state the
  * shell derives for a feature, and the Analytics drill-in link. Normative examples live in
  * `contract/insights/v1/` and are held to these types by `contract.test.ts`.

@@ -1,5 +1,5 @@
 /**
- * PROTOTYPE — controls that are drawn but not wired, so the three homes of ADR 0142 can be judged
+ * PROTOTYPE — controls that are drawn but not wired, so the three homes can be judged
  * with their intended contents in place. Each press raises a "coming soon" notice. Every entry here
  * is either deleted or replaced by a real feature (a workspace entry, a conversation action, a turn control);
  * nothing else should grow in this file.

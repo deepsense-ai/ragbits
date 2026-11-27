@@ -85,7 +85,7 @@ def test_newest_user_messages_keeps_only_the_new_input():
 
 
 def test_a_resume_run_never_carries_new_input():
-    """ADR 0005: the resume answering an interrupt is not new input, wherever the replayed
+    """The resume answering an interrupt is not new input, wherever the replayed
     user message happens to sit. A tool-first confirmation (the agent interrupted before streaming
     any assistant text) leaves the already-answered message trailing — position alone would read
     it as new and duplicate it into the log and into snapshot agent memory."""
@@ -342,7 +342,7 @@ def test_cors_wildcard_is_rejected_at_build(monkeypatch):
     assert cors_origins_defaulted() is False
 
 
-# --- the allowlist left at its default (ADR 0052) ------------------------------------------------
+# --- the allowlist left at its default ------------------------------------------------
 #
 # The default names this repo's Vite dev origins WITH credentials allowed. On a laptop that is the
 # whole reason the examples run; on a deployment it means any process that can hold :5173 or :5175
@@ -393,7 +393,7 @@ def test_an_operator_who_answers_boots_including_the_empty_answer(monkeypatch, o
 
 
 def test_the_no_auth_hatch_is_not_gated_on_the_cors_answer(monkeypatch):
-    """`RAGBITS_AUTH_DISABLED` already refuses a reachable `http://` origin (ADR 0039), and on an
+    """`RAGBITS_AUTH_DISABLED` already refuses a reachable `http://` origin, and on an
     `https://` one there is no session cookie for a dev origin to steal — so the CORS guard, which
     exists to protect a credential, does not fire on top of it."""
     from rb2.serve.app import build_fastapi_app
@@ -408,8 +408,8 @@ def test_the_no_auth_hatch_is_not_gated_on_the_cors_answer(monkeypatch):
 def test_mask_email_keeps_domain_and_masks_local_part():
     # Moved out of `google_groups` to `credentials` when it stopped being one caller's helper:
     # every log line in the package that touches an address goes through it now, because the
-    # agent's log file is served by the console to any authenticated role (ADR 0071's logging
-    # note). Same behaviour, one home.
+    # agent's log file is served by the console to any authenticated role.
+    # Same behaviour, one home.
     from rb2.auth.credentials import mask_email
 
     assert mask_email("alice@corp.example") == "a***@corp.example"

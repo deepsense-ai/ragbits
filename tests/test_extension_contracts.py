@@ -17,7 +17,7 @@ CONTRACTS = {
     ),
     "auth": StorageContract("tenant/user identities and login sessions", False, True),
     "bugreports": StorageContract("tenant/user reports, optionally conversation-associated", True, True),
-    # A tenant erase reaches its location bindings and their lifecycle evidence (ADR 0210).
+    # A tenant erase reaches its location bindings and their lifecycle evidence.
     "connections": StorageContract("tenant/user connection grants and location connection evidence", False, True),
     "feedback": StorageContract("conversation ratings; erased content is scrubbed", True, True),
     "files": StorageContract("conversation file metadata and owner-addressed bytes", True, True),

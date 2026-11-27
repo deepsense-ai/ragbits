@@ -1,4 +1,4 @@
-"""The MCP channel: an application's tools and resources, served as an MCP server (ADR 0265).
+"""The MCP channel: an application's tools and resources, served as an MCP server.
 
     from rb2.mcp import McpResource, mcp
 
@@ -16,13 +16,13 @@
     )
 
 One streamable-HTTP endpoint (``/mcp`` unless ``path`` says otherwise). Every request carries a bearer
-the identity seam resolves — the channel vouches for nobody (ADR 0034):
+the identity seam resolves — the channel vouches for nobody:
 
 - **a person**, through an OAuth client (Claude, an IDE): the client discovers this endpoint's
   protected-resource metadata (RFC 9728), which names the project as its authorization server when the
-  application serves one (``auth(authorization_server=True)``, ADR 0267), and the person consents there;
+  application serves one (``auth(authorization_server=True)``), and the person consents there;
 - **a service account**, through a key an operator minted for it on the console's Channels page
-  (ADR 0266) and the client sends as ``Authorization: Bearer ragbits_sk_…``.
+  and the client sends as ``Authorization: Bearer ragbits_sk_…``.
 
 Either way the caller is the account's current record: its roles and scopes decide which tools it sees
 (a tool annotated with a ``scope`` is hidden from a caller without it), and an operator disabling it
@@ -70,7 +70,7 @@ EXTENSION_ID = "mcp"
 DEFAULT_PATH = "/mcp"
 #: RFC 9728's well-known prefix; the resource's path is appended to it.
 PROTECTED_RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
-#: The ``origin_source`` of a service account a minted key creates (ADR 0223).
+#: The ``origin_source`` of a service account a minted key creates.
 KEY_ORIGIN = "mcp-key"
 #: What a service account's name may be, from the console.
 _ACCOUNT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
@@ -336,7 +336,7 @@ def mcp(  # noqa: PLR0913 — one keyword per setting
     tenant: str | None = None,
     service_account_role: str | None = None,
 ) -> Extension:
-    """The MCP channel, for ``app.add_channel(...)`` (ADR 0265).
+    """The MCP channel, for ``app.add_channel(...)``.
 
     ``tools`` are functions — declared by their own name and docstring, a parameter typed
     :class:`~rb2.ext.Principal` filled with the caller — or :func:`rb2.declare_tool` declarations,

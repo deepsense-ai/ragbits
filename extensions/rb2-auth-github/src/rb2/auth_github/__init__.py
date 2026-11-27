@@ -1,10 +1,10 @@
-"""Sign in with GitHub for ``rb2-auth`` (ADR 0165).
+"""Sign in with GitHub for ``rb2-auth``.
 
 Installing this distribution offers GitHub wherever ``GITHUB_CLIENT_ID``/``GITHUB_CLIENT_SECRET``
 are set and the app states no provider list of its own; ``GITHUB_ORG`` admits that organization's
 members only. Register ``{BASE_URL}/api/auth/callback/github`` as the OAuth app's callback URL.
 
-GitHub mints no ID token, so behind the launcher it is a provider kind of its own (ADR 0276): the
+GitHub mints no ID token, so behind the launcher it is a provider kind of its own: the
 launcher's ``kind = "github"`` entry runs the redirect and reads identity from GitHub's API, and this
 provider takes the result through the login hook. The callback URL to register is then the
 launcher's, ``{public_url}/api/auth/callback/github``, and ``GITHUB_ORG`` here must be matched by

@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 # Installing the distribution offers Mistral (Voxtral) wherever MISTRAL_API_KEY is set and the app hands rb2-voice
-# no provider of its own (ADR 0264).
+# no provider of its own.
 [project.entry-points."rb2.voice.providers"]
 mistral = "rb2.voice_mistral:provider_from_env"
 

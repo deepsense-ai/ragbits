@@ -5,8 +5,8 @@ exploration branch's ``packages/auth`` (framework-agnostic, no FastAPI imports),
 ``SessionStore.upsert_user`` has grown, in two rounds.
 
 First, durable profile data that used to live only in the ephemeral session blob —
-``user_id``/``picture``/``hd``/``provider`` (see ``session_store.py``). Then linking (retired record 0069;
-current contract: ADR 0237): ``tenant_key``, stamped once at creation; ``subject``, the provider's own opaque
+``user_id``/``picture``/``hd``/``provider`` (see ``session_store.py``). Then linking:
+``tenant_key``, stamped once at creation; ``subject``, the provider's own opaque
 id for this
 person, which is what an ``auth/identities`` row maps onto the account; and ``email_verified``,
 which decides whether a sign-in may reach an account by address at all. The return type widened
@@ -16,8 +16,7 @@ whatever was stamped at creation rather than whatever this sign-in asserted.
 
 ``Principal`` and ``DirectoryUser`` are **not** here. They are the shapes core reads identity
 through, so they live in :mod:`rb2.core.principal` and :mod:`rb2.core.identity` and are
-re-exported below — this package supplies them, it does not define what they are
-(ADR 0039).
+re-exported below — this package supplies them, it does not define what they are.
 """
 
 from __future__ import annotations
@@ -36,8 +35,8 @@ from rb2.ext.identity import DirectoryUser
 
 
 class User(BaseModel):
-    #: The account this sign-in belongs to: a normalized, verified email address (retired record 0069; current
-    #: contract: ADR 0237). One person is one row, whichever provider they came through.
+    #: The account this sign-in belongs to: a normalized, verified email address.
+    #: One person is one row, whichever provider they came through.
     user_id: str
     #: The provider's own opaque id for this person (`sub`, Google's `id`, or the local address).
     #: Not the account id: linking exists precisely because one account has several of these.
@@ -144,7 +143,7 @@ class SessionStore(ABC):
         tenant_key: str | None = None,
         email_verified: bool | None = None,
         subject: str | None = None,
-        # ADR 0237: the issuer the identity is pinned to, and what this provider's group mapping
+        # The issuer the identity is pinned to, and what this provider's group mapping
         # derived at this sign-in (``None`` for a provider without one).
         issuer: str | None = None,
         group_roles: tuple[str, ...] | None = None,

@@ -61,7 +61,7 @@ def _content_blocks(run_input: RunAgentInput, text: str) -> str | list[dict[str,
     Uploaded images/documents become native Anthropic ``image``/``document`` blocks so Claude reads
     them directly; audio/video are dropped (unsupported) with a warning. The leading ``text`` block
     is omitted when ``text`` is empty (upload-only turns are allowed and Anthropic rejects an empty
-    text block). Uploads ride the trailing user message (ADR 0005)."""
+    text block). Uploads ride the trailing user message."""
     parts = attachment_parts(run_input)
     if not parts:
         return text
@@ -110,7 +110,7 @@ class ClaudeAgentAdapter:
     """Serves a Claude agent: ``query()`` per turn, resumed from the conversation's session.
 
     ``tools`` are tools the application hands its agent itself, as ``ToolSpec``s — a declared
-    sub-agent's ``tool_spec()``, so the agent can delegate to it (ADR 0250). They ride the same
+    sub-agent's ``tool_spec()``, so the agent can delegate to it. They ride the same
     in-process MCP server as the turn's capability tools.
 
     ``builtin_tools`` is which of Claude Code's own tools (Bash, Read, Write, WebFetch, ...) the
@@ -153,9 +153,9 @@ class ClaudeAgentAdapter:
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 
         user = last_user_message(run_input)
-        # Uploaded files ride the trailing user message as native Anthropic content blocks
-        # (ADR 0011); a multimodal message goes through the SDK's streaming-input envelope.
-        # Context blocks an extension handed the model this turn (ADR 0038): ``system`` ones
+        # Uploaded files ride the trailing user message as native Anthropic content blocks;
+        # a multimodal message goes through the SDK's streaming-input envelope.
+        # Context blocks an extension handed the model this turn: ``system`` ones
         # join the system prompt, ``turn`` ones ride ahead of this message's text.
         content = _content_blocks(run_input, _with_turn_context(ctx, user[1] if user else ""))
         prompt: str | AsyncIterable[dict[str, Any]] = content if isinstance(content, str) else _stream_prompt(content)

@@ -1,4 +1,4 @@
-"""[ADR 0208] What a Slack reply says about whose access it uses, and what a refusal says about what
+"""What a Slack reply says about whose access it uses, and what a refusal says about what
 happened and who can fix it — written by the channel, never by the model.
 
 Pinned: a location's first answer in a thread carries the context line naming the location — owed until an

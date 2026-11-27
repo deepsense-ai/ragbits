@@ -1,14 +1,14 @@
 """Customizable scopes and permissions for the ragbits serving layer — a serve extension.
 
 A *scope* is a named permission an application's routes and tools gate on. Who holds one is
-decided three ways, combined by one rule (ADR 0103): the roles on the principal map to scopes, a
+decided three ways, combined by one rule: the roles on the principal map to scopes, a
 user may be granted a scope directly, and a user may be denied one directly — and a deny wins.
 Installing this distribution contributes the ``permissions/*`` tables, the ``/api/permissions``
 routes, the launcher-only ``/api/console/permissions`` routes the launcher console administers
-the catalog through (ADR 0107), a ``before_turn`` hook that publishes the caller's scopes to the
+the catalog through, a ``before_turn`` hook that publishes the caller's scopes to the
 turn, and the ``features.permissions`` announcement scope-aware chat plugins read.
 
-An application declares its catalog and its defaults once, in ``app.configure`` (ADR 0258)::
+An application declares its catalog and its defaults once, in ``app.configure``::
 
     from rb2.permissions import permissions
 
@@ -125,12 +125,12 @@ def permissions(
     tenants: Iterable[str] = (),
     workspace_entry: bool = True,
 ) -> Extension:
-    """The scope catalog, configured — hand it to ``app.configure([...])`` (ADR 0131, ADR 0258).
+    """The scope catalog, configured — hand it to ``app.configure([...])``.
 
     ``scopes`` accepts ids, (id, description) pairs, or Scope objects. ``roles`` maps role names
     to their default scopes. ``role_names`` lists additional roles for the console to offer.
     ``tenants`` lists the tenants the console administers, default first. An empty list uses
-    the deployment default. ``workspace_entry=False`` hides the *Admin console* entry (ADR 0248)."""
+    the deployment default. ``workspace_entry=False`` hides the *Admin console* entry."""
     return extension(
         declarations=Declarations.build(scopes, roles, role_names, tenants), workspace_entry=workspace_entry
     )
@@ -144,8 +144,7 @@ def extension(*, declarations: Declarations | None = None, workspace_entry: bool
     def _config() -> dict:
         # Static and public (the endpoint is unauthenticated): the feature is on and this is the
         # scope a scope-aware plugin asks `/me` about. The catalog itself is not published — it
-        # would tell an anonymous visitor how this deployment's access is carved up (the reasoning
-        # of ADR 0074).
+        # would tell an anonymous visitor how this deployment's access is carved up.
         return {"enabled": True, "admin_scope": ADMIN_SCOPE, "workspace_entry": bool(workspace_entry)}
 
     return Extension(
@@ -159,7 +158,7 @@ def extension(*, declarations: Declarations | None = None, workspace_entry: bool
                 ConsolePermission("admin:permissions:manage", "Manage project scopes"),
             )
         ),
-        # Who answers "what may this caller reach" for a route (ADR 0103, ADR 0143). The per-turn
+        # Who answers "what may this caller reach" for a route. The per-turn
         # half is the hook above; this is the same rule for code that holds a request rather than a
         # turn — a gated connection's Connect button, which must refuse before the third party is
         # touched rather than after the grant is stored.

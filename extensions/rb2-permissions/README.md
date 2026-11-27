@@ -7,7 +7,7 @@ applies its `permissions/*` tables, mounts the `/api/permissions/*` routes and t
 caller's scopes to every turn, and announces itself under `/api/config`'s `features.permissions`.
 
 An application declares its scope catalog and default role mappings in its `app.configure([...])`
-call ([ADR 0258](../../docs/adr/0258-an-application-configures-its-features-in-one-place.md)):
+call:
 
 ```python
 from rb2.permissions import permissions
@@ -27,9 +27,7 @@ Routes gate on a scope with `Depends(require_scope("reports:read"))`; a capabili
 its tools with `permitted_tools(scopes_of(ctx), tools, {"hubspot__search": "tools:hubspot"})`.
 The `permissions:admin` scope is always declared and is what the `/api/permissions` admin routes
 require. Role mappings are edited on the launcher console's **Roles & permissions** page and one
-account's direct grants and denies on its row under **Users**
-(ADR 0107,
-ADR 0222).
+account's direct grants and denies on its row under **Users**.
 The chat plugin draws one thing: an *Admin console* entry in the workspace menu, for a caller who
 holds `permissions:admin` when the application publishes the console's address;
 `permissions(workspace_entry=False)` drops it. See

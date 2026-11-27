@@ -65,7 +65,7 @@ repository's release assets belong in the image as paths. The **Desktop app** wo
 (x86_64) binaries and attaches them to a release on a `desktop-v<version>` tag.
 
 For the app to sign people in, serve the project as an OAuth authorization server —
-`auth(authorization_server=True)` ([ADR 0267](../../docs/adr/0267-the-project-is-an-oauth-authorization-server-for-the-clients-a-person-connects.md)).
+`auth(authorization_server=True)`.
 Add the web channel too for interactive content opened from the sidebar at `/conversation/<id>`.
 
 A complete application — the agent, both channels, voice from whichever keys are set, and the pet —
@@ -141,8 +141,7 @@ and return at most 64 KB each of stdout/stderr. On Linux screenshots need `grim`
 1920×1080 and returned as `image_base64` with `media_type`. Treat their content as untrusted input.
 
 Short replies stay in the card. Long text, code and rich events open the native sidebar. The sidebar renders Markdown tables, image previews and text artifacts natively; files can be saved
-to Downloads. Interactive extension panels open the system browser from the content card. See
-[ADR 0280](../../docs/adr/0280-desktop-sign-in-uses-the-browser-and-device-tools-stay-on-the-device.md).
+to Downloads. Interactive extension panels open the system browser from the content card.
 
 
 For a native GUI smoke test without touching the real desktop, install Xvfb, `python-xlib` and

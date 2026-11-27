@@ -10,11 +10,11 @@ the two are pinned to each other by a published example token
 It lives in core because the surfaces it guards are core's and its extensions' — the project user
 directory, and the cross-tenant analytics read model (``rb2.analytics``). It used to live in
 ``rb2.auth``, which meant an extension needing nothing but :func:`launcher_only` had to depend
-on the whole Google OAuth2 package (undone by the identity seam, ADR 0039).
+on the whole Google OAuth2 package (undone by the identity seam).
 
 A project exposes a few routes only its launcher may call — its user directory, and the cross-tenant
 analytics read model. Authenticating those by where the call appears to come from does not survive an
-execution provider (ADR 0026): off one machine there is no shared loopback to appeal to, and a
+execution provider: off one machine there is no shared loopback to appeal to, and a
 per-boot secret handed to every instance the launcher starts authenticates "some instance", never "the
 launcher" — any of them can present it to any other.
 

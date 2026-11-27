@@ -1,4 +1,4 @@
-"""The desktop app's routes (ADR 0263) and its download (ADR 0275). Built per mount, so each server
+"""The desktop app's routes and its download. Built per mount, so each server
 holds its own turn window and its own built downloads."""
 
 from __future__ import annotations
@@ -172,7 +172,7 @@ def build_router(channel: DesktopChannel, runtime: AgentRuntime) -> APIRouter:
         return PlainTextResponse(install_script(platform, url), headers={"Cache-Control": "no-store"})
 
     # Registered after the ``.sh`` route so ``linux.sh`` resolves to the script, not here. The web
-    # account row links here whenever ``features.desktop.installers`` lists the platform (ADR 0281).
+    # account row links here whenever ``features.desktop.installers`` lists the platform.
     @router.get("/api/desktop/install/{platform}")
     async def desktop_installer(platform: str) -> FileResponse:
         if platform != "linux" or platform not in channel.downloads:

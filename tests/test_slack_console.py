@@ -1,4 +1,4 @@
-"""The Slack channel on the console's Channels page (ADR 0182): a channel added before its Slack app
+"""The Slack channel on the console's Channels page: a channel added before its Slack app
 exists serves nothing and shows the manifest to create the app from; a configured one shows its
 credentials as set, never their values, and the manifest carries the account link's user scopes."""
 

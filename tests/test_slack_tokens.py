@@ -1,4 +1,4 @@
-"""The bot token (ADR 0178): a string or a provider asked on every call; the rotating provider
+"""The bot token: a string or a provider asked on every call; the rotating provider
 refreshes once per expiry under concurrency, writes compare-and-swap on the refresh token so two
 instances never clobber each other, adopts the row a faster instance wrote, and encrypts what it
 stores when given a key."""

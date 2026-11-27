@@ -1,4 +1,4 @@
-/* The App config page (ADR 0279): one row per field — what it is on the left, its value on the right. */
+/* The App config page: one row per field — what it is on the left, its value on the right. */
 .appConfigPage .configRow{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;padding:14px 0;border-bottom:1px solid var(--line-soft)}
 .appConfigPage .configRow:last-child{border:0}
 .appConfigPage .configWhat{display:grid;gap:3px;min-width:0;flex:1}

@@ -1,4 +1,4 @@
-"""The app download (ADR 0275): the desktop app's binary for one platform, zipped with a
+"""The app download: the desktop app's binary for one platform, zipped with a
 ``ragbits-desktop.toml`` that names this server.
 
 The deployment says where each platform's binary is — ``desktop(downloads={"linux": ...})``, a path

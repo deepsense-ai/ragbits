@@ -2,12 +2,12 @@
 
 The order is the order of cost and of consent. First, is this even ours (a reply inside a channel
 thread the bot was never named in is not)? Then whose turn it is, which depends on *where* the message
-was written (``locations.py``, ADR 0197):
+was written (``locations.py``):
 
 - in a **1:1 DM** it is the person's: the runtime resolves the Slack user through the identity seam
-  and the channel vouches for nothing (ADR 0186); a person nobody linked is told how to link, a
+  and the channel vouches for nothing; a person nobody linked is told how to link, a
   deactivated one is told so. Then the administrator's half: the account link's connection scope
-  (``connections:slack``, ADR 0143), checked on every message so a revocation lands on the next one.
+  (``connections:slack``), checked on every message so a revocation lands on the next one.
   The person's own connections and memory are theirs to use here, and only here;
 - in a **channel or group DM** it is the location's: an administrator enabled it, and its turns run as
   its service account — its roles, grants, connections and memory — with the person who wrote
@@ -18,12 +18,12 @@ Every refusal is said *in the thread*, because that is where they spoke. Then th
 thread is one conversation, owned by whoever its turns run as — the person in a DM, the location
 elsewhere. A thread a *person* started in a channel before the channel was a location is never continued
 as the location: the thread is pointed at a fresh conversation the location owns, the old one stays the
-person's, private context and all, and the thread is told so (ADR 0199). The turn caps are charged
+person's, private context and all, and the thread is told so. The turn caps are charged
 last, only for a message that is actually about to run — the speaker's and, in a location, the location's
 too — and given back when the runtime does not admit the turn (busy, closing). Then the turn — a
-``RunAgentInput`` to ``runtime.run_turn``, stamped ``slack`` (ADR 0171) — and the reply rendered as
+``RunAgentInput`` to ``runtime.run_turn``, stamped ``slack`` — and the reply rendered as
 Slack's stream (``chat.startStream`` …) or, where that is not on offer, as one Block Kit message; an
-answer too long for Slack is a lead plus the whole as a file in the thread (ADR 0178).
+answer too long for Slack is a lead plus the whole as a file in the thread.
 
 A button the channel posted after the answer — Confirm / Cancel, Remember / No thanks — is claimed by
 the person it was offered to, once, before it expires; and the click is held to the same checks a
@@ -152,7 +152,7 @@ logger = logging.getLogger("serve")
 
 # --- what the bot says ------------------------------------------------------------------------------
 
-# Recovery copy (ADR 0208): what happened, what still works, and who can fix it — "a ragbits operator",
+# Recovery copy: what happened, what still works, and who can fix it — "a ragbits operator",
 # never a Slack admin, and never a person's private connections. Written here, never by the model.
 NOT_LINKED = "Connect your Slack account to {app} to chat with me here."
 CONNECT_SLACK = "Connect Slack"
@@ -210,7 +210,7 @@ class MessageHandler:
     ) -> None:
         self._turn_cap = turn_cap or FixedWindowLimit(turns_per_hour)
         self._append_interval_s = append_interval_s
-        #: How the channel starts a remembered private turn (ADR 0227) — set by the channel that owns this
+        #: How the channel starts a remembered private turn — set by the channel that owns this
         #: handler; without it the asker is offered the choice instead.
         self.start_private: Callable[[AgentRuntime, SlackClient, str, InboundMessage], None] | None = None
 
@@ -222,12 +222,12 @@ class MessageHandler:
         settings: SlackSettings,
         msg: InboundMessage,
     ) -> None:
-        use_language_of(msg.text)  # everything said in answer to it is in its language (ADR 0228)
+        use_language_of(msg.text)  # everything said in answer to it is in its language
         reply = _Replier(client, msg)
 
         # Is this ours? In a channel the bot hears everything; it answers what named it, and replies
         # inside threads it already owns. A reply in someone else's thread is not addressed to us. A
-        # group DM is a shared location like a channel (ADR 0197): it is asked by name too — every
+        # group DM is a shared location like a channel: it is asked by name too — every
         # message in it is not for the bot, and an unenabled one must not be answered at every line.
         known = await store.get_thread(msg.team_id, msg.channel_id, msg.thread_ts)
         if known is None and not is_personal(msg) and not msg.is_mention:
@@ -262,7 +262,7 @@ class MessageHandler:
                 # account): never continued as somebody else.
                 await reply(tr(OTHER_TENANT) if thread.tenant_id != principal.tenant_key else tr(NOT_YOURS))
                 return
-            # A thread a person started here before the location ran as this account, moved here since (ADR 0199): their
+            # A thread a person started here before the location ran as this account, moved here since: their
             # conversation stays theirs — owner, memory, history — and the location starts its own.
             thread = await store.start_over(
                 msg.team_id,
@@ -326,7 +326,7 @@ class MessageHandler:
                 viewing=msg.viewing.as_forwarded() if msg.viewing is not None else None,
             ),
         )
-        # A person's private thread from a location offers its answers back to that location (ADR 0214).
+        # A person's private thread from a location offers its answers back to that location.
         origin = thread.private_origin if is_personal(msg) and settings.private_follow_ups else None
         # The first reply of a location's thread says whose access it uses — the location's, by name.
         location = await _location_label(store, msg) if principal.is_service_account else None
@@ -380,7 +380,7 @@ class MessageHandler:
         approved: bool,
     ) -> None:
         """The asker answered a tool confirmation: claim the button once, and resume the turn with
-        the decision — the same ``resume`` entries the web UI sends (``{"approved": …}``, ADR 0005),
+        the decision — the same ``resume`` entries the web UI sends (``{"approved": …}``),
         so Cancel is a rejection the agent hears, not a silence."""
         response_url = str(payload.get("response_url") or "")
         pending = await _claim(
@@ -441,7 +441,7 @@ class MessageHandler:
         """The asker clicked *Answer in a form*: open the modal on the click's ``trigger_id`` (it lives
         three seconds, so nothing slow runs first — one read of the row) and bind the row to the view
         Slack opened, so only a submission of that very view answers it. Someone else's click opens
-        nothing (ADR 0215)."""
+        nothing."""
         response_url = str(payload.get("response_url") or "")
         token = str(action.get("value") or "")
         offered = await store.peek_pending(token)
@@ -469,7 +469,7 @@ class MessageHandler:
 
     def form_submission(self, store: ThreadStore, settings: SlackSettings, payload: dict) -> FormSubmission:
         """The checks a ``view_submission`` of the answer form gets *before* it is acknowledged — the
-        answer goes back in that acknowledgement (ADR 0215): who submitted, from which workspace, which
+        answer goes back in that acknowledgement: who submitted, from which workspace, which
         view, against which kept schemas. Returns the acknowledgement and, for a valid submission, the
         claimed row and the answers to resume with — the caller resumes after acknowledging."""
         return FormSubmission(self, store, settings, payload)
@@ -488,7 +488,7 @@ class MessageHandler:
         """Resume the turn a held form stood for, each interrupt with its validated answer. Spent once
         the runtime admitted the turn; released for the asker to submit again when it never started
         (refused, busy, restarting) — the form is answered at most once, and never silently dropped
-        short of a crash between the claim and the start (ADR 0215)."""
+        short of a crash between the claim and the start."""
         response_url = str(pending.data.get("response_url") or "")
         interrupt_ids = [str(i) for i in pending.data.get("interrupts") or []]
         entries = [
@@ -519,7 +519,7 @@ class MessageHandler:
             await store.release_pending(token)
             asyncio.ensure_future(respond(client, response_url, tr(FORM_NOT_RESUMED), replace_original=False))
 
-    # --- private personal work from a shared thread (ADR 0214) ----------------------------------------
+    # --- private personal work from a shared thread ----------------------------------------
 
     async def _private_offer(
         self,
@@ -532,7 +532,7 @@ class MessageHandler:
         renderer: SlackRenderer,
         deletable: str = "",
     ) -> list[dict] | None:
-        """After a location's answer that needed the asker's own access (ADR 0227), what the asker alone
+        """After a location's answer that needed the asker's own access, what the asker alone
         is offered: to have it answered as them, held for review — started straight away when they chose
         *Always allow with review* — or, when their Slack account is not linked, how to link it. ``None``
         when the answer needed nothing of theirs. ``deletable`` is the answer's *Delete answer* value, kept
@@ -589,7 +589,7 @@ class MessageHandler:
             await respond(client, response_url, text, blocks=_section(text) + kept)
 
         async def started() -> None:
-            # "Working on it…" replaces the offer, and is removed once the answer is shown (ADR 0228).
+            # "Working on it…" replaces the offer, and is removed once the answer is shown.
             await say(tr(STARTED))
 
         pending.data["started_url"] = response_url
@@ -608,7 +608,7 @@ class MessageHandler:
         token: str,
         msg: InboundMessage,
     ) -> tuple[Pending, InboundMessage, Principal] | None:
-        """The asker chose *Always allow with review* earlier (ADR 0227): their offer is claimed for them,
+        """The asker chose *Always allow with review* earlier: their offer is claimed for them,
         by them, and opened exactly as a click would — every check included. What goes wrong is said to
         them alone in the location's thread."""
         pending = await store.claim_pending(token, kind=PRIVATE_START, slack_user=msg.user_id)
@@ -647,7 +647,7 @@ class MessageHandler:
             await say(tr(OFFER_EXPIRED))
             return None
         # The private conversation is keyed beside the location's thread, never on it — it is the
-        # person's, not the location's — and nothing of it is posted there (ADR 0227).
+        # person's, not the location's — and nothing of it is posted there.
         question = str(pending.data.get("question") or pending.user_text)
         key = f"{pending.thread_ts}{PRIVATE_KEY}{new_id()}"
         private_msg = InboundMessage(
@@ -680,7 +680,7 @@ class MessageHandler:
     ) -> None:  # `dm_msg`: the private conversation's own key, beside the location's thread
         """The private turn: a new conversation the person owns, its first message their own question
         — nothing of the location's — run as them, its answer shown to them alone in the location's
-        thread (ADR 0227). The person is resolved once more right before the turn is admitted, and access
+        thread. The person is resolved once more right before the turn is admitted, and access
         that changed in between (unlinked, ungranted, moved) runs nothing."""
         reply = _Whisper(client, _message_of(pending))
         now = await _who(runtime, settings, dm_msg, reply)
@@ -757,7 +757,7 @@ class MessageHandler:
         origin: dict,
     ) -> None:
         """The exact answer a share would post, rendered as a reply is, to the person alone in the thread
-        they asked in — and, for a turn in a DM thread taken private before (ADR 0214), there too."""
+        they asked in — and, for a turn in a DM thread taken private before, there too."""
         text = renderer.text
         if not text:
             return
@@ -995,7 +995,7 @@ class MessageHandler:
         entries: list[ResumeEntry],
         msg: InboundMessage,
     ) -> bool:
-        """Resume a private turn after its person's decision (ADR 0228): checked as the person, run as them,
+        """Resume a private turn after its person's decision: checked as the person, run as them,
         unseen, and what it did said to them alone in the thread it came from."""
         thread = await store.get_thread(pending.team_id, pending.channel_id, pending.thread_ts)
         origin = thread.private_origin if thread is not None else None
@@ -1067,7 +1067,7 @@ class MessageHandler:
         deletable: str = "",
     ) -> bool:
         """Start the turn (the caps already charged; given back when the runtime refuses it), render
-        it, and offer what follows the answer. With ``whisper_to`` (a private turn, ADR 0227) nothing is
+        it, and offer what follows the answer. With ``whisper_to`` (a private turn) nothing is
         posted: the answer is rendered unseen and offered to the person alone in that thread."""
         reply = _Whisper(client, whisper_to) if whisper_to is not None else _Replier(client, msg)
         cap_keys = _cap_keys(principal, msg.team_id, msg.user_id)
@@ -1107,7 +1107,7 @@ class MessageHandler:
             UnseenClient(client) if whisper_to is not None else client,
             ReplyTarget.of(msg),
             # What the reply may say follows whose turn it is: a person's own DM may name their
-            # connections and the project; a location's reply names nobody's (ADR 0197).
+            # connections and the project; a location's reply names nobody's.
             audience=Audience.SHARED if principal.is_service_account else Audience.PERSONAL,
             append_interval_s=self._append_interval_s,
             long_answer_chars=settings.long_answer_chars,
@@ -1178,13 +1178,13 @@ class MessageHandler:
         deletable: str = "",
         resumed: bool = False,
     ) -> None:
-        """What follows the answer (ADR 0178). In the thread: the files the turn produced, read as the
+        """What follows the answer. In the thread: the files the turn produced, read as the
         turn's own principal (``delivery.py``). For the asker alone: the question the turn stopped
         on — Confirm / Cancel, a pick-list, or Decline — otherwise a button to delete the answer in a
         shared space, what memory proposed, kept or withheld, and the questions it suggests next.
         Best-effort — a control that fails to post never touches the answer."""
         if private_origin is not None and not is_personal(msg):
-            # A private turn (ADR 0227): nothing of it was posted; the person alone sees what follows.
+            # A private turn: nothing of it was posted; the person alone sees what follows.
             origin = _origin_message(private_origin, msg.team_id, msg.user_id)
             whisper = _Whisper(client, origin)
             await dismiss(client, started_url, keep=deletable)  # "Working on it…" has done its job
@@ -1200,7 +1200,7 @@ class MessageHandler:
                 await whisper(renderer.text[:MAX_SHARE], blocks=answer_blocks(renderer.text))
             else:
                 await self._offer_share(store, client, settings, msg, turn, renderer, private_origin)
-            # What its memory proposed, kept or withheld is the person's too (ADR 0179, ADR 0192).
+            # What its memory proposed, kept or withheld is the person's too.
             await _memory_notes(store, client, settings, origin, turn, renderer)
             return
         if renderer.files:
@@ -1212,7 +1212,7 @@ class MessageHandler:
         if private_origin is not None and not renderer.failed:
             await self._offer_share(store, client, settings, msg, turn, renderer, private_origin)
             return
-        # Everything else the asker alone may do with this answer is one message (ADR 0228): the
+        # Everything else the asker alone may do with this answer is one message: the
         # offer of their own access when the answer needed it, else the suggested next questions,
         # and — in a shared space — deleting the answer.
         deletable = ""
@@ -1241,7 +1241,7 @@ class MessageHandler:
         interrupts: list,
         whisper: _Whisper,
     ) -> None:
-        """A private turn stopped for the person's confirmation (ADR 0228): its card and buttons, to them
+        """A private turn stopped for the person's confirmation: its card and buttons, to them
         alone, in the thread they asked in — the decision resumes the private turn, unseen."""
         token = await store.put_pending(
             _pending(CONFIRM, msg, turn, _decision_data(interrupts)), ttl=_ttl(settings, interrupts)
@@ -1273,7 +1273,7 @@ class MessageHandler:
             control = confirmation_control(token, interrupts)
             if is_personal(msg):
                 # Only the person reads their DM: the card and its buttons are one message, the
-                # buttons last, and the decision replaces them in place (ADR 0228).
+                # buttons last, and the decision replaces them in place.
                 await _Replier(client, msg)(summary, blocks=confirmation_blocks(interrupts) + control)
                 return
             # A shared thread sees what is asked; the asker alone gets the buttons.
@@ -1285,7 +1285,7 @@ class MessageHandler:
         choice = single is not None and choices_of(single) is not None
         schemas = [getattr(interrupt, "response_schema", None) for interrupt in interrupts]
         # Several questions, or one Slack can collect only as a form: answered together in a modal
-        # (ADR 0215) — the schemas stay here, behind the token.
+        # — the schemas stay here, behind the token.
         fields = None if choice else form_fields(schemas)
         data = {
             "interrupts": [interrupt.id for interrupt in interrupts],
@@ -1372,7 +1372,7 @@ def _forwarded(  # noqa: PLR0913 — where a Slack turn happened, field by field
     message being answered, ``None`` on a confirmation resume; ``thread_ts`` equals it when the
     message started the thread. ``user_id`` is the speaker, never the principal. ``viewing`` is what
     the person had open in Slack when they wrote — data for the agent, never input to who the turn
-    runs as. ``language`` is the language the channel answers in (ADR 0228), for what the application
+    runs as. ``language`` is the language the channel answers in, for what the application
     writes itself, such as a confirmation card."""
     slack = {
         "team_id": team_id,
@@ -1502,10 +1502,10 @@ async def _principal_for(
     *,
     client: SlackClient | None = None,
 ) -> Principal | None:
-    """Whose turn a message is (ADR 0197): the person's in a 1:1 DM, the location's anywhere else —
+    """Whose turn a message is: the person's in a 1:1 DM, the location's anywhere else —
     ``None`` after saying in the thread why there is none. A message — never a click — in a
     conversation with no location row may create it, where the automatic policy is on (``client``
-    given, ADR 0207)."""
+    given)."""
     if is_personal(msg):
         return await _who(runtime, settings, msg, reply)
     found = await location_principal(runtime, store, msg.team_id, msg.channel_id)
@@ -1524,7 +1524,7 @@ async def _principal_for(
         else:
             await store.note_request(msg.team_id, msg.channel_id, msg.channel_type)
             refusal = tr(NOT_ENABLED).format(location=await _location_label(store, msg))
-            # A message, not a click: the refusal carries *Ask an operator* (ADR 0213).
+            # A message, not a click: the refusal carries *Ask an operator*.
             await reply(
                 refusal, blocks=ask_blocks(refusal, ask_value(settings.signing_secret, msg.team_id, msg.channel_id))
             )
@@ -1535,8 +1535,8 @@ async def _principal_for(
 async def _who(
     runtime: AgentRuntime, settings: SlackSettings, msg: InboundMessage, reply: _Replier
 ) -> Principal | None:
-    """Who is speaking in a 1:1 DM (ADR 0186) — the seam answers, the channel vouches for nothing —
-    and whether the administrator lets them in from Slack (ADR 0143). ``None`` after telling them why
+    """Who is speaking in a 1:1 DM — the seam answers, the channel vouches for nothing —
+    and whether the administrator lets them in from Slack. ``None`` after telling them why
     not. A service account is never a person's: a link resolving to one is refused."""
     outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(msg.team_id, msg.user_id))
     match outcome:
@@ -1557,7 +1557,7 @@ async def _who(
     if principal.is_service_account:
         await reply(tr(NOT_LINKED), blocks=_not_linked_card())
         return None
-    # The administrator's half (ADR 0143): the link's connection scope gates every message, not
+    # The administrator's half: the link's connection scope gates every message, not
     # just the link, and it fails closed — no scope source installed holds nothing. The no-auth
     # hatch's principal is not an account and holds nothing by construction, so there is nothing
     # for the gate to read there — local dev behaves as it does in the web UI.
@@ -1606,8 +1606,8 @@ async def _memory_notes(
     turn: _Turn,
     renderer: SlackRenderer,
 ) -> None:
-    """Memory decisions stand on their own: they are the asker's alone, after the answer (ADR 0179).
-    Why something was kept nowhere is written for the person who said it (ADR 0192)."""
+    """Memory decisions stand on their own: they are the asker's alone, after the answer.
+    Why something was kept nowhere is written for the person who said it."""
     if renderer.memory_proposals:
         pending = _pending(MEMORY, msg, turn, {"candidates": renderer.memory_proposals})
         token = await store.put_pending(pending, ttl=timedelta(seconds=settings.pending_ttl_s))
@@ -1642,7 +1642,7 @@ async def _ephemeral(client: SlackClient, msg: InboundMessage, text: str, blocks
         logger.warning("Slack: could not post a control to %s in %s", msg.user_id, msg.channel_id, exc_info=True)
 
 
-#: What separates a location thread's ts from the key of a private conversation taken from it (ADR 0227).
+#: What separates a location thread's ts from the key of a private conversation taken from it.
 PRIVATE_KEY = "~private~"
 
 
@@ -1662,7 +1662,7 @@ def _origin_message(origin: dict, team_id: str, user_id: str) -> InboundMessage:
 
 
 class UnseenClient:
-    """A :class:`SlackClient` a private turn renders into (ADR 0227): it reads as the real one and posts
+    """A :class:`SlackClient` a private turn renders into: it reads as the real one and posts
     nothing — the answer reaches the person only as what follows it, to them alone."""
 
     def __init__(self, client: SlackClient) -> None:
@@ -1749,7 +1749,7 @@ def _not_linked_card() -> list[dict]:
 
 
 class _Whisper(_Replier):
-    """A reply only the asker sees, in the thread they asked in (ADR 0227)."""
+    """A reply only the asker sees, in the thread they asked in."""
 
     async def __call__(self, text: str, *, blocks: list[dict] | None = None) -> None:
         await _ephemeral(self._client, self._msg, text, blocks or _section(text))
@@ -1771,7 +1771,7 @@ def _session_status(turn: ActiveTurn):
 
 
 class FormSubmission:
-    """One ``view_submission`` of the answer form, checked on the request (ADR 0215): ``ack`` is what
+    """One ``view_submission`` of the answer form, checked on the request: ``ack`` is what
     Slack is answered with — errors by ``block_id``, or a closing view — and ``pending``/``answers`` are
     set only for a submission that claimed its row."""
 

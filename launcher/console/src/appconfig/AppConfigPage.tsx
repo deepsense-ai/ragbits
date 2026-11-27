@@ -1,5 +1,5 @@
 /**
- * A project's app config (ADR 0279): every value its `rb2.AppConfig` class declares, where each
+ * A project's app config: every value its `rb2.AppConfig` class declares, where each
  * came from, and — for the fields the class marked editable — a way to change one while it runs.
  *
  * Listing needs `config.read`; changing or resetting a value needs `config.manage`. A change applies

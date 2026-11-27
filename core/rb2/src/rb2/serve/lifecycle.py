@@ -90,7 +90,7 @@ def _cancel_inflight_runs_on_sigterm(loop: asyncio.AbstractEventLoop):
     provider the pod gets SIGTERM, ``terminationGracePeriodSeconds`` of patience, then SIGKILL. A
     server that waits for its open streams (uvicorn's default graceful shutdown does exactly that,
     indefinitely) keeps generating until the SIGKILL, and the turn is lost rather than recorded
-    (ADR 0026 and the constitution: a cancelled turn is still a recorded turn). Cancelling the
+    (a cancelled turn is still a recorded turn). Cancelling the
     producers first lets every stream end naturally, the server's own drain then completes, and the
     lifespan shuts down *after* the cancelled turns are persisted. The previous handler (uvicorn's,
     which sets its exit flag) is called in turn, so the graceful shutdown still proceeds; handlers
@@ -130,7 +130,7 @@ def _cancel_inflight_runs_on_sigterm(loop: asyncio.AbstractEventLoop):
 
 
 def ordered_lifespans(extensions: Mapping[str, Extension]) -> list[Extension]:
-    """Resolve resource dependencies, breaking independent ties by id (ADR 0137).
+    """Resolve resource dependencies, breaking independent ties by id.
 
     Validate before acquiring resources. Missing dependencies and cycles are composition errors;
     hooks and all other extension parts retain their existing id order.
@@ -156,7 +156,7 @@ def ordered_lifespans(extensions: Mapping[str, Extension]) -> list[Extension]:
 @asynccontextmanager
 async def _channel_tasks(runtime: AgentRuntime, extensions: dict[str, Extension]):
     """Run every channel's long-lived ``start(runtime)`` for the server's lifetime (a socket-mode
-    style outbound connection, ADR 0034); cancelled on shutdown, a task that exits early
+    style outbound connection); cancelled on shutdown, a task that exits early
     is logged, never hidden."""
     tasks: list[asyncio.Task] = []
     try:
@@ -315,7 +315,7 @@ class ApplicationLifecycle:
                 async with AsyncExitStack() as extensions:
                     try:
                         # Each lifespan is handed the server's resources and what it yields is that
-                        # extension's state (ADR 0256), reachable from its routes by
+                        # extension's state, reachable from its routes by
                         # `rb2.ext.http.ExtensionState` and from later lifespans by `state_of`.
                         states = self.runtime.extension_states
                         states.clear()
@@ -333,13 +333,13 @@ class ApplicationLifecycle:
                             state = await extensions.enter_async_context(extension.lifespan(ctx))
                             if state is not None:
                                 states[extension.id] = state
-                        # The application's mounts (ADR 0111), after the extensions they may
+                        # The application's mounts, after the extensions they may
                         # depend on and in declaration order; the same stack unwinds them in
                         # reverse, before any extension and while the database is still open.
                         for mount in self.mounts:
                             if mount.lifespan is not None:
                                 await extensions.enter_async_context(mount.lifespan(mount.app))
-                        # Background tasks (ADR 0170) share the channels' window and are
+                        # Background tasks share the channels' window and are
                         # cancelled first; startup never waits for either.
                         async with (
                             _channel_tasks(self.runtime, self.config.extensions),
@@ -368,7 +368,7 @@ class ApplicationLifecycle:
         app.state.linked_identities = self.config.linked_identities
         app.state.connections = {}
         app.state.extensions = self.config.extensions
-        # Who answers "what may this caller reach" for a *route* (ADR 0103). The per-turn half
+        # Who answers "what may this caller reach" for a *route*. The per-turn half
         # travels on `ctx.extras` and needs no state; a route holds a request and nothing else, so
         # the one contributor is published here. `None` — nobody installed — is the fail-closed
         # answer every gate reads as "holds nothing".

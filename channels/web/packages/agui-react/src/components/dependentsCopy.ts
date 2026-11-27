@@ -31,7 +31,7 @@ const GENERIC: KindWords = {
 /** The kinds core and the lib's own extensions contribute. A product words its own through
  *  `describeDependents`. */
 const KIND_WORDS: Record<string, KindWords> = {
-    // Conversations started from this one (ADR 0261), listed under it in the sidebar.
+    // Conversations started from this one, listed under it in the sidebar.
     child: {
         one: {
             noun: 'conversation started from this one',

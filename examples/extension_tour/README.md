@@ -1,7 +1,7 @@
 # Extension tour — Acme Helpdesk
 
 One Pydantic AI support agent with **every shipped extension** configured in one `app.configure([...])`
-call. It is the source of the website's [extension pages](../../website/extensions.html):
+call. It is the source of the website's [extension pages](../../website/pages/extensions.md):
 each page turns one extension on in this file, and every screenshot is taken from it.
 
 The model is scripted (`scripted_model.py`, a Pydantic AI `FunctionModel`): it picks a tool by keyword

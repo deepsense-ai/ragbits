@@ -1,4 +1,4 @@
-"""The demo agents' fixtures an adapter ships its built-in demo with (ADR 0255) — prompts, the
+"""The demo agents' fixtures an adapter ships its built-in demo with — prompts, the
 weather tool and each SDK's demo model. Never part of a served application's turn."""
 
 from __future__ import annotations

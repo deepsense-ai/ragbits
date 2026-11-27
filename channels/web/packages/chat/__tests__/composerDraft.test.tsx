@@ -1,5 +1,5 @@
 /**
- * Handing a refused message back to the composer (#240).
+ * Handing a refused message back to the composer.
  *
  * A turn refused with `conversation_busy` never reached the server, so the text belongs back with
  * the writer. The hard part is not putting it back — it is not putting it back at a moment that

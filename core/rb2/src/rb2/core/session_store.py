@@ -15,8 +15,8 @@ is why ``_persist_turn`` keeps a compensating cleanup for dropped turns (see ``a
 
 **Two stores, one append body.** :class:`RedbSessionStore` is the legacy in-process adapter: it
 holds a :class:`~rb2.db.Database` and writes the durable table directly, and it stays selectable
-until the legacy serving path is retired (ADR 0127 / T31). :class:`CheckpointSessionStore` is the
-host-owned replacement a runtime with no database credential uses (ADR 0127 §0.8): the same SDK
+until the legacy serving path is retired. :class:`CheckpointSessionStore` is the
+host-owned replacement a runtime with no database credential uses: the same SDK
 surface over run-scoped ``checkpoint`` operations, whose rows are staged under the run's fence and
 promoted into this very table by the commit. Both end up in the same rows through
 :func:`append_session_entries_in`, which is the point of extracting it — dedup, ordering, subkeys
@@ -68,7 +68,7 @@ def append_session_entries_in(
     """Append SDK transcript entries to ``core/claude_sessions``; returns how many rows landed.
 
     The one implementation of the four properties the Claude transcript depends on, shared by the
-    legacy in-process store and by the host's promotion of staged checkpoints (T10) so the two
+    legacy in-process store and by the host's promotion of staged checkpoints so the two
     paths cannot disagree about any of them:
 
     * **ordering** — ``entry_seq`` is last-key+1 within the stream, allocated inside the caller's
@@ -170,7 +170,7 @@ class RedbSessionStore:
         return session_subpaths_in(view, self.tenant_id, key)
 
 
-#: The checkpoint ``kind`` the Claude transcript mirror stages under (ADR 0127 §0.8). The host's
+#: The checkpoint ``kind`` the Claude transcript mirror stages under. The host's
 #: promotion dispatches on it; it is repeated here rather than imported because
 #: :mod:`rb2.host.checkpoints` is the layer above and this store must stay importable without it.
 CLAUDE_SESSION_KIND = "claude_session"
@@ -195,7 +195,7 @@ class CheckpointAccess(Protocol):
 class CheckpointSessionStore:
     """Duck-typed ``claude_agent_sdk.SessionStore`` over run-scoped checkpoint operations.
 
-    The host-owned replacement for :class:`RedbSessionStore` (ADR 0127 §0.8): the SDK's contract is
+    The host-owned replacement for :class:`RedbSessionStore`: the SDK's contract is
     unchanged — opaque JSON entries in, the transcript back out, subagent subpaths enumerable — but
     nothing here holds a database, names a tenant or writes a durable row. An ``append`` stages
     entries under the run's ``(run_id, generation)`` fence; a commit promotes them into

@@ -4,9 +4,9 @@
 # This is the shape `contract/agent-image/v1.md` describes. It ships inside the `ragbits` binary:
 # `ragbits submit --remote` writes it (and the wheelhouse it expects) to a temporary build context
 # and runs it against the project root, unless the project carries a `Dockerfile` of its own,
-# which then wins (ADR 0028). A team building their own has this to copy rather
+# which then wins. A team building their own has this to copy rather
 # than a document to interpret. By hand, from the PROJECT root — the minimal one lives in
-# `infra/docker/agent` (server.py, requirements.txt; see its README for the wheelhouse):
+# `launcher/ragbits/assets/agent-image/reference` (server.py, requirements.txt; see its README for the wheelhouse):
 #
 #   docker buildx build -f launcher/ragbits/assets/agent-image/Dockerfile \
 #     --build-context wheelhouse=./wheels \
@@ -76,7 +76,7 @@ RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin agent \
 # The frontend this image built, at a path inside this image. The contract makes it the image's
 # duty to ship and serve its own bundle (contract/agent-image/v1.md, "The frontend") — this ENV is
 # how the project's main file finds it: the serve layer reads nothing on its own, so `server.py`
-# passes it to `WebChannel.set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))` (ADR 0168), as the
+# passes it to `WebChannel.set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))`, as the
 # scaffold does. It is a default like any image ENV: a runtime that sets the variable on the
 # container overrides it.
 ENV RAGBITS_FRONTEND_DIST=/app/ui \

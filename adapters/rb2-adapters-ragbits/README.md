@@ -162,7 +162,7 @@ v1's own ingestion contract.
 ## Context-window rescue
 
 When a conversation outgrows the model, the class adapter folds the old history into a summary and
-retries the run once (ADR 0015). The function and ChatInterface adapters cannot retry — a
+retries the run once. The function and ChatInterface adapters cannot retry — a
 consumer's side effects already happened — so their rescue is memory-only: the *stored* history is
 shortened so the user's next message fits, and this turn fails readably. Set
 `RagbitsFunctionAdapter.compaction_llm` to summarize rather than trim.

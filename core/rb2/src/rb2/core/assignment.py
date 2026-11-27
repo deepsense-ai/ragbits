@@ -1,4 +1,4 @@
-"""The agent-assignment seam: which agent a new conversation is pinned to (ADR 0268).
+"""The agent-assignment seam: which agent a new conversation is pinned to.
 
 Core picks a conversation's agent once, at first contact — ``forwardedProps.agent`` when the request
 names one, else the default — and pins it: agent memory is not portable across SDKs, so a later turn

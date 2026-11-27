@@ -14,7 +14,7 @@ server:
   the same rule ``rb2-feedback`` states for its sinks, for the same reason — the user's action
   was recorded, and failing their request afterwards would be a lie.
 
-Both are handed over inside the extension object (ADR 0098)::
+Both are handed over inside the extension object::
 
     from rb2.shares import shares
     app.use(shares(suggest_users=my_directory.search, notify=my_slack.share_dm))
@@ -134,7 +134,7 @@ async def _run_notifier(notifier: ShareNotifier, event: ShareEvent) -> None:
 
 @dataclass(frozen=True)
 class SharesState:
-    """The extension's state (ADR 0256): what its lifespan yields — the server's tracked background
+    """The extension's state: what its lifespan yields — the server's tracked background
     tasks, which a notification runs on."""
 
     background_tasks: set[asyncio.Task] | None = None

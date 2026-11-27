@@ -16,7 +16,7 @@ Two shapes:
 ## Turn tools and declared tools
 
 A turn's tools (`rb2.current_capabilities().tools`) render from their `ToolSpec` — name,
-description and `parameters` as the JSON schema, nothing re-inferred from the handler (ADR 0243):
+description and `parameters` as the JSON schema, nothing re-inferred from the handler:
 
 - **`build_tools()`** — the turn's tools as toolsets, for `run_stream_events(..., toolsets=build_tools() or None)`.
 - **`RagbitsTools()`** — the same tools as a capability, for an agent built once:
@@ -26,9 +26,9 @@ The turn's context blocks (memory, the skill menu, a picked `/skill`, the breakd
 labels) are not spliced by the function adapter. Either splice **`build_context()`** yourself
 (`instructions=build_context("system") or None`, and `build_context("turn")` ahead of the message), or
 attach **`RagbitsTools(context=True)`**: it adds `system` blocks to the agent's instructions and puts
-`turn` blocks ahead of the user's message (ADR 0282). Off by default; do not do both.
+`turn` blocks ahead of the user's message. Off by default; do not do both.
 
-An application's own `pydantic_ai.Tool`s become Ragbits declarations (for the console, ADR 0169) with
+An application's own `pydantic_ai.Tool`s become Ragbits declarations (for the console) with
 **`declare_pydantic_tool(tool, **declare_kwargs)`** — the `RunContext` argument hidden, a bare
 `ToolReturn` return declared as no output — and are bound for one call outside a run with
 **`bind_pydantic_tool(tool, run_ctx)`**.
@@ -36,7 +36,7 @@ An application's own `pydantic_ai.Tool`s become Ragbits declarations (for the co
 ## Billing a product's own model calls
 
 `RecordingModel(model, purpose="title")` wraps a pydantic-ai model so every request it makes is
-billed to the running turn under that `purpose` (`rb2.record_llm_calls`, ADR 0163). Use it for a
+billed to the running turn under that `purpose` (`rb2.record_llm_calls`). Use it for a
 model the product calls on the turn's behalf — a title generator, memory extraction, redaction.
 `llm_call_rows(responses, purpose=...)` builds the same `llm_calls` rows from `ModelResponse`s you
 already hold, for a call made outside a wrapped model.

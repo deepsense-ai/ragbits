@@ -1,5 +1,5 @@
 //! Runtime scheduling and lifecycle coordination: which process serves a scope, for how long, and
-//! how a replaced one is fenced (ADR 0127 §5 and §6, migration plan T16).
+//! how a replaced one is fenced.
 //!
 //! Under the host-owned storage record the launcher stops routing a browser cohort to the instance
 //! holding its data — no instance holds any — and starts doing something narrower and harder: it
@@ -23,8 +23,8 @@
 //! - **Admission.** Two independent budgets, deliberately not one: `max_active_turns` bounds the
 //!   turns one runtime serves at once, and the deployment's **database claim budget**
 //!   (`[storage] pool_size`, the connections one host may hold) bounds the turns a project may
-//!   have in flight at all. A claim is not runtime ownership and a runtime is not a claim
-//!   (ADR 0127 §0 ruling 6); they are counted separately here because they run out separately.
+//!   have in flight at all. A claim is not runtime ownership and a runtime is not a claim;
+//!   they are counted separately here because they run out separately.
 //! - **Idleness, draining and retirement.** A dedicated scope with no active turn for
 //!   `idle_timeout_s` (900 s by default) is drained; so is a scope whose revision is no longer
 //!   registered. Neither ever touches a scope with an admitted turn in flight.
@@ -39,8 +39,7 @@
 //! and the console and proxy paths stay exactly where they were
 //! ([`crate::provider`]); nothing in this module lists, drains or terminates a host or any other
 //! singleton operational service. The only things it creates and destroys are agent runtimes,
-//! whose whole design is that losing one costs a turn's prefix and nothing else
-//! ([ADR 0013](../../../docs/adr/0013-cancellation-and-the-delivered-prefix.md)).
+//! whose whole design is that losing one costs a turn's prefix and nothing else.
 //!
 //! It also never opens a record database, mints a conversation capability, or reads a
 //! conversation. The credential it does mint is the runtime's bootstrap token — one scope, one
@@ -193,7 +192,7 @@ pub struct ProjectPolicy {
     /// How many turns this project may have in flight across every runtime, from the deployment's
     /// database connection budget (`[storage] pool_size` per host, times the ready hosts). It
     /// bounds *claims*, not runtimes: a turn holds one leased connection for its conversation
-    /// claim (ADR 0127 §9, T06), so admitting more turns than connections queues them inside the
+    /// claim, so admitting more turns than connections queues them inside the
     /// host instead of refusing them where the caller can see it.
     pub claim_budget: u32,
     /// The revision's `agent_env`, already policed by the launcher, passed through to the runtime.
@@ -211,7 +210,7 @@ pub struct PlacementRequest {
     /// `(project, tenant, principal)`. Ignored for `pooled`, where the key is the revision.
     pub scope_key: String,
     /// The conversation's assigned revision. Never chosen here — the host persisted it at
-    /// creation (ADR 0127 §7), and the launcher never falls back to another one.
+    /// creation, and the launcher never falls back to another one.
     pub revision: String,
     /// The run this placement is for. The unit of the active-turn count and of [`Scheduler::release`].
     pub run_id: String,
@@ -230,7 +229,7 @@ pub struct Placement {
     pub member: u32,
 }
 
-/// Why a placement did not happen, in the vocabulary ADR 0127 §6 fixes for the handoff. Each one
+/// Why a placement did not happen, in the vocabulary fixed for the handoff. Each one
 /// tells the host something different about what to do next, which is why they are not one error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", rename_all = "snake_case")]
@@ -238,7 +237,7 @@ pub enum Refusal {
     /// The configured mode is not one the provider runs. Configuration; no retry helps.
     UnsupportedMode { message: String },
     /// The revision is no longer registered. The host reports it rather than placing the
-    /// conversation somewhere else — a retired revision never falls back (ADR 0127 §7).
+    /// conversation somewhere else — a retired revision never falls back.
     RevisionRetired { message: String },
     /// A budget is full: `max_runtimes`, `max_active_turns`, the claim budget, or the provider's
     /// own ceiling. Nothing was created; the turn is refused where the caller can see it.
@@ -255,7 +254,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// The wire code, which is also the bounded metric label (T20). One spelling for the refusal
+    /// The wire code, which is also the bounded metric label. One spelling for the refusal
     /// a host branches on, the line an operator reads and the series they alert on.
     pub fn code(&self) -> &'static str {
         match self {
@@ -271,7 +270,7 @@ impl Refusal {
 
 /// Which budget a capacity refusal ran out of. Read from the message the refusal already carries
 /// rather than threaded through every call site, and folded into a closed set of four — the four
-/// numbers an operator can actually raise (T20).
+/// numbers an operator can actually raise.
 fn budget_of(message: &str) -> &'static str {
     if message.contains("claim budget") || message.contains("pool_size") {
         "claims"
@@ -516,7 +515,7 @@ impl Scheduler {
         request: &PlacementRequest,
         policy: &ProjectPolicy,
     ) -> Result<Placement, Refusal> {
-        // T20: one observation per placement, whatever it answers. The labels are the mode and
+        // One observation per placement, whatever it answers. The labels are the mode and
         // the refusal's own code — never the project, the tenant, the scope key or the
         // generation, all of which this method has in hand and none of which may leave the
         // deployment on a metric.
@@ -631,7 +630,7 @@ impl Scheduler {
         };
 
         // The contract fixes a runtime's identity as `{scope_id}-g{generation}-{member}`, and the
-        // host's storage API checks that generation on every scoped write (T08). A provider that
+        // host's storage API checks that generation on every scoped write. A provider that
         // names its runtimes otherwise is not refused here — the address is still the address —
         // but it is worth one line, because a host that cannot parse the fence out of an id will
         // look for the reason on this side.
@@ -671,7 +670,7 @@ impl Scheduler {
 
     /// The turn is over: the host has committed or refused it, released its claim, and revoked its
     /// capability. The runtime stays — that is the point of a dedicated scope — and its idle clock
-    /// starts here (ADR 0127 §4, *Release*).
+    /// starts here (*Release*).
     pub async fn release(&self, project: &str, scope_id: &str, run_id: &str) {
         let cell = self.cell(scope_id).await;
         let mut cell = cell.lock().await;
@@ -692,7 +691,7 @@ impl Scheduler {
     /// The host could not use the runtime it was given: the dispatch failed, the registration
     /// never arrived, or the stream died mid-turn. The run is released and the scope is marked, so
     /// the next placement replaces it under a new generation instead of being handed the same dead
-    /// process again (ADR 0127 §7, *Worker or runtime failure*).
+    /// process again (*Worker or runtime failure*).
     ///
     /// The launcher does not decide this for itself: it never dials a runtime, so the host is the
     /// only party that knows a dispatch failed.
@@ -706,7 +705,7 @@ impl Scheduler {
         if let Some(run_id) = run_id {
             self.release(project, scope_id, run_id).await;
         }
-        metrics().inc("ragbits_runtime_dispatch_failures_total", &[]); // T20
+        metrics().inc("ragbits_runtime_dispatch_failures_total", &[]);
         warn!(project, scope = scope_id, "the host reported this runtime unusable");
     }
 
@@ -792,7 +791,7 @@ impl Scheduler {
                 }
             }
         }
-        // T20: what the sweep did, as four counts, and the live shape of the fleet as gauges.
+        // What the sweep did, as four counts, and the live shape of the fleet as gauges.
         // `failed` is the failed-cleanup signal the acceptance criterion asks for: a drain the
         // provider refused leaves a runtime running that nothing will place on again.
         for (outcome, scopes) in [
@@ -815,7 +814,7 @@ impl Scheduler {
 
     /// Set the fleet gauges: scopes by mode and state, turns in flight, and the claim budget they
     /// are spent against. Taken on the sweep's schedule rather than per placement, because a gauge
-    /// is a level and a sweep already walks every scope this launcher owns (T20).
+    /// is a level and a sweep already walks every scope this launcher owns.
     async fn observe_fleet(&self, policies: &BTreeMap<String, ProjectPolicy>) {
         let mut counts: BTreeMap<(String, &'static str), u32> = BTreeMap::new();
         let mut turns = 0.0;
@@ -864,7 +863,7 @@ impl Scheduler {
             Ok(list) => list.runtimes,
             // A provider that does not serve version 3's runtime calls runs no scoped runtimes,
             // so there is nothing to reconcile and nothing to report: every launcher on the local
-            // provider is in this state until T17, and a failure line on every boot would
+            // provider is in this state today, and a failure line on every boot would
             // be noise about a deployment that is working exactly as configured.
             Err(RuntimeError::Unsupported(_)) => return report,
             Err(err) => {
@@ -963,7 +962,7 @@ impl Scheduler {
                 Err(err) => report.failures.push(format!("{}: {err:#}", owned.scope_id)),
             }
         }
-        // T20: a reconcile that fences or catches up is the launcher and the provider having
+        // A reconcile that fences or catches up is the launcher and the provider having
         // disagreed about who owns a scope — rare, and worth a series of its own.
         for (outcome, scopes) in [
             ("adopted", &report.adopted),
@@ -1137,7 +1136,7 @@ impl Scheduler {
                 scope: ScopeRef { mode, key: key.to_string() },
                 host_endpoint: host_endpoint.to_string(),
                 // Minted per call and never stored: it buys the runtime one registration with the
-                // host named above, for this scope and this generation (ADR 0127 §5).
+                // host named above, for this scope and this generation.
                 credential: self.identity.mint_runtime(&request.project, scope_id, generation),
                 agent_env: policy.agent_env.clone(),
             };
@@ -1146,7 +1145,7 @@ impl Scheduler {
             observe_provider_call("ensure", &answer, called);
             match answer {
                 Ok(status) => {
-                    // T20: how long the provider took to settle this scope, and whether what came
+                    // How long the provider took to settle this scope, and whether what came
                     // back can serve a turn. A `not_ready` answer is a real startup, still in
                     // progress — filed apart from one that is ready, so a slow image pull does not
                     // read as a fast placement.
@@ -1245,7 +1244,7 @@ impl Scheduler {
                         || owned.host_endpoint != host_endpoint
                         || failed;
                     if replace {
-                        // T20: a replacement is the fact worth counting — a runtime that failed,
+                        // A replacement is the fact worth counting — a runtime that failed,
                         // was drained, or whose host moved. The number itself stays off the label.
                         reason = "replaced";
                         owned.generation + 1
@@ -1401,7 +1400,7 @@ fn scope_key(mode: ExecutionMode, revision: &str, host_key: &str) -> String {
 ///
 /// The remote provider is asked (`/v3/capabilities`); a provider that does not serve version 3 yet
 /// answers nothing useful, and the launcher assumes the one mode every provider must run. The
-/// local provider runs pools today and grows the dedicated modes with T17 — which is also why the
+/// local provider runs pools today and grows the dedicated modes later — which is also why the
 /// boot check exists: a `conversation` mode configured against a provider that cannot isolate one
 /// is refused rather than served as a pool.
 pub async fn advertised_modes(provider: &crate::provider::Provider) -> Vec<ExecutionMode> {
@@ -1427,7 +1426,7 @@ pub async fn advertised_modes(provider: &crate::provider::Provider) -> Vec<Execu
     }
 }
 
-/// One provider call, counted and timed (T20). The call's *answer* is the label, in the version 3
+/// One provider call, counted and timed. The call's *answer* is the label, in the version 3
 /// error table's own words: a provider that does not serve the runtime calls answers
 /// `unsupported`, which is a configuration fact and not an outage, and the health model is only
 /// moved by the answers that are.
@@ -1510,11 +1509,11 @@ pub async fn policy_for(state: &crate::server::AppState, project: &str) -> Optio
         revisions,
         supported_modes: state.scheduler.supported_modes().to_vec(),
         // One host may hold `[storage] pool_size` connections against the record store, and a
-        // turn's conversation claim leases one of them for its length (T06). Multiplying by the
+        // turn's conversation claim leases one of them for its length. Multiplying by the
         // ready hosts is what makes the budget the *deployment's* rather than one replica's.
         claim_budget: config.storage.pool_size().saturating_mul(hosts).max(1),
         // The launcher's env policing for version 3 (`env` / `host_env` / `agent_env`) lands with
-        // the providers that apply it, T17 and T18. Until then a runtime receives only what the
+        // the providers that apply it. Until then a runtime receives only what the
         // provider sets itself, which is the safe end of that change: nothing the operator
         // declared reaches a runtime by accident.
         agent_env: BTreeMap::new(),
@@ -1769,7 +1768,7 @@ mod tests {
     }
 
     /// A runtime the host could not use is replaced, not re-offered. The new generation is what
-    /// the host's storage API checks on every scoped write (T08), so the runtime still finishing
+    /// the host's storage API checks on every scoped write, so the runtime still finishing
     /// the old turn cannot commit past its successor.
     #[tokio::test]
     async fn a_runtime_the_host_cannot_use_is_replaced_under_a_new_generation() {
@@ -1994,7 +1993,7 @@ mod tests {
         assert_eq!((snapshot.active_turns, snapshot.claim_budget), (1, 8));
     }
 
-    // ---- observability (T20) ------------------------------------------------------------------
+    // ---- observability ------------------------------------------------------------------------
     //
     // The metrics are a process-wide registry, shared with every other test in this binary, so
     // these assert on *deltas* and on invariants of the rendered text rather than on absolute

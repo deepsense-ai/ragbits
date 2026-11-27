@@ -1,8 +1,8 @@
-"""Sub-agents: an agent declared once in its own SDK, called by another agent, watched while it works (ADR 0244).
+"""Sub-agents: an agent declared once in its own SDK, called by another agent, watched while it works.
 
 An orchestrating agent that delegates — one researcher per question, a critic over a draft — used to
-do it by hand: run the inner agent inside a tool, emit a ``SUBAGENTS`` progress card row by row
-(ADR 0009), bill its model calls itself (ADR 0163), and hand the model whatever text came back. The
+do it by hand: run the inner agent inside a tool, emit a ``SUBAGENTS`` progress card row by row,
+bill its model calls itself, and hand the model whatever text came back. The
 user saw a status line; nobody saw what the sub-agent did.
 
 **A sub-agent is declared from the SDK's own agent object.** :func:`declare_subagent` (or
@@ -61,7 +61,7 @@ from .usage import record_llm_calls
 
 logger = logging.getLogger(__name__)
 
-#: The CUSTOM event every sub-agent event travels in (ADR 0244).
+#: The CUSTOM event every sub-agent event travels in.
 SUBAGENT_EVENT = f"{EVENT_NAMESPACE}.subagent"
 
 #: A sub-agent's name: its tool name too, and a path segment in the console's routes.
@@ -78,7 +78,7 @@ _LIFECYCLE = frozenset({EventType.RUN_STARTED, EventType.RUN_FINISHED, EventType
 def _now_ms() -> int:
     """AG-UI's own ``timestamp``: epoch milliseconds. Stamped on a sub-run's lifecycle events, so the
     run's duration can be read back from the event log, whose rows all carry their turn's write
-    time (ADR 0251)."""
+    time."""
     return time.time_ns() // 1_000_000
 
 
@@ -267,7 +267,7 @@ class SubagentDeclaration:
         Guarded like any tool: a failed sub-run is a tool failure the calling model is told about,
         not a failed turn. Which call delegated is not this SDK-agnostic form's to know: the adapter
         edge that renders it sets ``tool_call_scope`` around the handler, and the sub-run names
-        that call (ADR 0244, ADR 0253).
+        that call.
         """
 
         async def delegate(**arguments: Any) -> Any:
@@ -311,7 +311,7 @@ def declare_subagent(
     accepts ``agent``); ``driver`` supplies one directly, for an SDK no adapter covers.
 
     Refuses, at declaration, a name the console could not route and an input schema some adapter
-    could not offer a model (the ADR 0242 gate).
+    could not offer a model.
     """
     if not NAME_RE.fullmatch(name):
         raise ValueError(f"invalid sub-agent name {name!r}: use [A-Za-z0-9_-]{{1,64}}")

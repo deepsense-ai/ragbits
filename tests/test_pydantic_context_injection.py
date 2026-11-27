@@ -1,6 +1,6 @@
-"""``RagbitsTools(context=True)`` hands the model the turn's context blocks (ADR 0282).
+"""``RagbitsTools(context=True)`` hands the model the turn's context blocks.
 
-Off by default: an agent function splices ``build_context()`` itself (ADR 0038). On, ``system``
+Off by default: an agent function splices ``build_context()`` itself. On, ``system``
 blocks join the agent's instructions and ``turn`` blocks ride ahead of the user's message in the
 run's first request. Driven with ``FunctionModel`` so the test reads exactly what the model got.
 """

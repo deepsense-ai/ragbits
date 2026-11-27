@@ -5,18 +5,18 @@
 //! dedicated scope across a restart would ensure it again from generation 1, and the provider —
 //! which remembers — would answer `stale_generation`; worse, two launchers (a rolling restart, a
 //! second replica) that each kept ownership only in memory would each believe they own the scope
-//! and race to replace the other's runtime. ADR 0127 §5 asks for the opposite property: *ensuring
+//! and race to replace the other's runtime. The opposite property is required: *ensuring
 //! a scope is idempotent and coalesced across hosts, so two hosts or a restart never produce two
 //! live dedicated runtimes for one scope*. The record below is what makes that true — it is
 //! written **before** the `ensure_runtime` that acts on it, so a crash between the two leaves a
 //! generation that was claimed and never used rather than one that was used and then re-claimed.
 //!
-//! It lives in the launcher's own redb file beside the registry ([`crate::registry`], ADR 0014's
+//! It lives in the launcher's own redb file beside the registry ([`crate::registry`], the
 //! module-prefixed tables), not in the host's record schema: this is the launcher's view of the
 //! provider's inventory, no host reads it, and a deployment may point many hosts at one record
 //! store while each launcher coordinates its own provider.
 //!
-//! **This is not a conversation claim.** A claim (ADR 0081) admits one producer to one
+//! **This is not a conversation claim.** A claim admits one producer to one
 //! conversation in the record store and is the host's, held for the length of a turn. Ownership
 //! says which runtime serves a scope and is the launcher's, held for the length of a generation.
 //! Neither implies the other, and nothing here ever reads or writes a record database.

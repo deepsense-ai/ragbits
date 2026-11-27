@@ -1,4 +1,4 @@
-"""Reusable LLM-as-judge metrics: :func:`llm_judge` (ADR 0271, ADR 0287).
+"""Reusable LLM-as-judge metrics: :func:`llm_judge`.
 
 A judge is an evaluation :class:`~rb2.evaluations.model.Metric` whose measurement asks a model to
 score one recorded conversation against a rubric on a numeric scale. Everything that needs code or a

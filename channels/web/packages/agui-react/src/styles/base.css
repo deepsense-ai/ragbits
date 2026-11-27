@@ -836,7 +836,7 @@
 .agui-user {
     padding-top: 0.5rem;
 }
-/* Only rendered when someone other than the owner wrote the turn (ADR 0017); block so it sits
+/* Only rendered when someone other than the owner wrote the turn; block so it sits
    on its own line above the message rather than running into it. */
 .agui-user > .agui-eyebrow[data-category='author'] {
     display: block;
@@ -1261,7 +1261,7 @@ summary.agui-tools-call-head {
 .agui-tools-call[data-status='declined'] .agui-tools-call-note {
     color: var(--agui-alert);
 }
-/* A run's earlier work, folded (ADR 0285): a header that counts it, and the steps under it, whose
+/* A run's earlier work, folded: a header that counts it, and the steps under it, whose
    height opens from nothing. The steps stay in the DOM while closed (inert), so the height animates
    from 0fr to 1fr rather than a mount, and a host can still find a row in them. */
 .agui-trail-head {
@@ -2161,7 +2161,7 @@ summary.agui-tools-call-head {
     color: var(--agui-ink-faint);
 }
 
-/* Compaction (ADR 0157): a live status that settles into a divider in place. The markup is the
+/* Compaction: a live status that settles into a divider in place. The markup is the
    same in both phases, so the details under the rule open by height (the 0fr → 1fr grid track)
    instead of pushing the timeline down in one jump, and the label eases in when it changes. */
 .agui-compaction {
@@ -2339,7 +2339,7 @@ summary.agui-tools-call-head {
     color: var(--agui-ink-faint);
 }
 
-/* The context gauge (ADR 0157): a short track whose end is the budget — drawn as a mark, since it
+/* The context gauge: a short track whose end is the budget — drawn as a mark, since it
    is also where the conversation compacts on its own — and the percentage beside it. It turns
    the warning hue from 80%, and the fill eases between readings rather than jumping. */
 .agui-context {
@@ -2500,7 +2500,7 @@ summary.agui-tools-call-head {
     border-top: 1px solid var(--agui-line);
     padding: 0.75rem var(--agui-rail-gutter);
 }
-/* The workspace list (ADR 0142): the plugins' slot, then the widget's own entries. Nothing in
+/* The workspace list: the plugins' slot, then the widget's own entries. Nothing in
    either — collapse rather than leaving a heading over empty space. */
 .agui-rail-foot:not(:has(.agui-rail-slot > *, .agui-workspace-own > *)) {
     display: none;
@@ -2550,7 +2550,7 @@ summary.agui-tools-call-head {
 }
 
 /* ---------------------------------------------------------------------------
- * The rail's head and foot (ADR 0230): its collapse control, the navigation slot under
+ * The rail's head and foot: its collapse control, the navigation slot under
  * "New conversation", and the account row that closes the column (or the overflow menu).
  * ------------------------------------------------------------------------- */
 
@@ -2789,7 +2789,7 @@ summary.agui-tools-call-head {
 }
 
 /* ---------------------------------------------------------------------------
- * Turn controls (ADR 0142): the composer bar's pills and pickers
+ * Turn controls: the composer bar's pills and pickers
  * ------------------------------------------------------------------------- */
 
 /* A pill in the composer bar — the attach button's size, quiet until pressed or hovered. */
@@ -3208,7 +3208,7 @@ summary.agui-tools-call-head {
     min-width: 0;
     flex: 1;
 }
-/* A child conversation (ADR 0261) sits directly under its parent, indented by its depth — which the
+/* A child conversation sits directly under its parent, indented by its depth — which the
    component caps, so a long chain of deep dives cannot push titles out of a narrow rail. */
 .agui-sidebar-row[data-depth] {
     padding-left: calc(var(--agui-sidebar-depth, 0) * 0.75rem);
@@ -3493,7 +3493,7 @@ summary.agui-tools-call-head {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* How many shares are addressed to this person and still unopened (ADR 0017). Sits on the
+/* How many shares are addressed to this person and still unopened. Sits on the
    section header so the count is visible without scanning the rows. */
 .agui-sidebar-unseen-count {
     display: inline-flex;
@@ -3684,7 +3684,7 @@ summary.agui-tools-call-head {
 .agui-connections-action[data-connected] {
     color: var(--agui-ink-faint);
 }
-/* A consent popup is open (ADR 0225): bring it back, or stop waiting. */
+/* A consent popup is open: bring it back, or stop waiting. */
 .agui-connections-waiting-actions {
     display: flex;
     flex-shrink: 0;

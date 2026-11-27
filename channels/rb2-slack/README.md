@@ -2,4 +2,4 @@
 
 The Slack channel for ragbits: a project's agent, reachable from Slack. Off until the main file adds it —
 `app.add_channel(slack(signing_secret=..., bot_token=..., team_id=...))` — and configured only by what
-the main file passes. See `docs/how-to/channels/answer_in_slack.md`.
+the main file passes. See `website/pages/channel-slack.md`.

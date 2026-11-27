@@ -98,7 +98,7 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
         # deliver, or one no saved turn holds (a turn is written when it ends, so a message still
         # streaming has no log row yet), is refused (422) rather than filed and then dropped by every
         # delivery. The turns it resolved to are pinned on the report: the excerpt reads the log again
-        # and copies these, so what was checked here is what is shared (ADR 0185).
+        # and copies these, so what was checked here is what is shared.
         transcript = None
         if options.deliveries and body.include_conversation and body.conversation_id is not None:
             transcript = await load_transcript(

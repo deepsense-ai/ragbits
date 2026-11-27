@@ -1,5 +1,5 @@
 /**
- * Local transcripts — this browser's own turns, kept as they streamed (ADR 0159).
+ * Local transcripts — this browser's own turns, kept as they streamed.
  *
  * An application may rewrite a turn before it is saved (redacting it, say), so the server's replay
  * is not always what the writer saw. With the widget's `localTranscripts` on, every turn this

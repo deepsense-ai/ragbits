@@ -24,7 +24,7 @@ pub const MODEL_SETTINGS: &[(&str, &str, &str)] = &[
     ("openai_agents", "OPENAI_AGENTS_MODEL", "gpt-4o-mini"),
 ];
 
-/// The extensions `ragbits init` offers to configure (ADR 0279): (extension id, distribution, what it
+/// The extensions `ragbits init` offers to configure: (extension id, distribution, what it
 /// does). Each one chosen is a dependency in the pyproject and a file `extensions/<id>.py` holding its
 /// configuration; the template is `assets/templates/extensions/<id>.py.tmpl`.
 pub const EXTENSIONS: &[(&str, &str, &str)] = &[
@@ -452,7 +452,7 @@ mod tests {
     fn the_model_is_one_app_config_field_the_agent_actually_reads() {
         // The model's default is in config.py, bound to the variable `.env.example` names, and the
         // agent reads the field — a rename on one side would leave the documented setting doing
-        // nothing (ADR 0279).
+        // nothing.
         for framework in frameworks() {
             let (env, default) = model_setting(framework).expect("every framework has one");
             let files = rendered(framework);

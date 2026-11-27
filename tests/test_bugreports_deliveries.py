@@ -326,8 +326,8 @@ def test_a_selection_over_the_character_cap_is_refused_and_not_filed(db_conn, te
 
 
 def test_a_selection_is_filed_where_every_delivery_is_a_reviewer_share(db_conn, tenant, anon_env):
-    # ADR 0180 refused this with a 422 while a ReviewerShare could only share the whole conversation;
-    # it now shares an excerpt of the selection (ADR 0185), so the report is filed.
+    # This was refused with a 422 while a ReviewerShare could only share the whole conversation;
+    # it now shares an excerpt of the selection, so the report is filed.
     app = _app(db_conn, {"stub": TurnsAdapter()}, deliveries=[ReviewerShare(["a@example.com"])])
     with TestClient(app) as client:
         client.post("/agui", json=_turn("conv-r", "u1", "question 1"))

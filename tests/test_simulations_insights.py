@@ -1,4 +1,4 @@
-"""Simulations in the Insights area (#510, ``contract/insights/v1.md``): a deterministic multi-task
+"""Simulations in the Insights area (``contract/insights/v1.md``): a deterministic multi-task
 scenario run, inspected, cancelled, recovered after an interruption and rerun from its recorded
 scenario — and every run seen in the ``simulations.runs`` Analytics dataset, apart from production.
 

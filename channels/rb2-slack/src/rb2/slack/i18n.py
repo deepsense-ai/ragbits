@@ -1,4 +1,4 @@
-"""What the channel says, in the asker's language and under the application's name (ADR 0228).
+"""What the channel says, in the asker's language and under the application's name.
 
 Every reply the channel writes itself — prompts, buttons, notes under an answer, refusals — is
 English text kept as a constant next to the code that uses it. :func:`tr` returns it in the language

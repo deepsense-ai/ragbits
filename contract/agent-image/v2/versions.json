@@ -10,5 +10,5 @@
   ],
   "mismatch_message": "image at {base_url} reports agent-image contract version {reported}; this {caller} requires version {expected}",
   "unsupported_message": "agent-image contract version {version} is not supported by this build (supported: {supported})",
-  "retirement": "version 1 stays supported until the migration plan's T31 accepts the new authority; a version 1 image is run as a standalone (host and agent in one process) and never as a scoped runtime"
+  "retirement": "version 1 stays supported until the new authority is accepted; a version 1 image is run as a standalone (host and agent in one process) and never as a scoped runtime"
 }

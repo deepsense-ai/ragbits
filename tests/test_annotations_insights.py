@@ -1,4 +1,4 @@
-"""Annotations in the Insights area (#508, ``ragbits.insights.v1``): readiness on the status answer,
+"""Annotations in the Insights area (``ragbits.insights.v1``): readiness on the status answer,
 effective sources, configuration reload and switched-off dimensions, and the path from a classified
 turn to the native ``annotations`` facts Analytics drills into.
 

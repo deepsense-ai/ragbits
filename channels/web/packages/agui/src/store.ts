@@ -74,7 +74,7 @@ const NON_OUTPUT_ENTRIES = new Set([
 
 /**
  * The phase a `ragbits.*` bookkeeping event leaves the turn in: `undefined` for agent output, null
- * for the gauge (it says nothing about the phase), `waiting` after a compaction (ADR 0157).
+ * for the gauge (it says nothing about the phase), `waiting` after a compaction.
  */
 function bookkeepingPhase(entry: LogEntry): TurnPhase | null | undefined {
     if (entry.type !== 'CUSTOM') return undefined
@@ -106,7 +106,7 @@ function phaseAfter(entries: readonly LogEntry[]): TurnPhase | null {
  * `taken` says whether the composer has actually accepted it. It is tracked here rather than
  * inferred from `refusedDraft === null`, because "never set" is a reachable state — a refusal whose
  * optimistic entry has already left the log retracts nothing — and a notice must not claim the text
- * is back in the composer when there is no text anywhere (ADR 0056).
+ * is back in the composer when there is no text anywhere.
  */
 export interface RefusedDraft {
     text: string
@@ -130,8 +130,8 @@ export interface ChatState {
     /** The last refused message, or null when nothing is waiting to go back to the composer. */
     refusedDraft: RefusedDraft | null
     /**
-     * Some of the latest run's cards are answered and wait for the rest, to go out in one resume
-     * (ADR 0217). A send would drop them, as a resume run carries no new message: it is blocked.
+     * Some of the latest run's cards are answered and wait for the rest, to go out in one resume.
+     * A send would drop them, as a resume run carries no new message: it is blocked.
      */
     answersQueued: boolean
 }
@@ -161,7 +161,7 @@ export const DEFAULT_FLUSH_INTERVAL_MS = 50
  *
  * Busy and input-validation refusals retract. `not_found` is deliberately excluded even though it too means
  * nothing was stored: handing that text back would invite the writer to re-send it into a
- * conversation they may not write to, which fails identically the second time (ADR 0056).
+ * conversation they may not write to, which fails identically the second time.
  */
 const isRefusal = (entry: LogEntry): boolean =>
     entry.type === 'RUN_ERROR' && (entry.code === 'conversation_busy' || (entry.code !== undefined && INPUT_REFUSAL_CODES.has(entry.code)))
@@ -186,7 +186,7 @@ export class ChatStore {
      *  has accepted it (RUN_STARTED) — after that the turn happened, and a later error is not a
      *  refusal of this message. */
     private pendingSendId: string | null = null
-    /** Answers to the latest run's cards, waiting for the rest of them (ADR 0217). */
+    /** Answers to the latest run's cards, waiting for the rest of them. */
     private queuedAnswers: ResumeEntry[] = []
     private refusedDraft: RefusedDraft | null = null
 
@@ -276,7 +276,7 @@ export class ChatStore {
         const phase = phaseAfter(entries)
         if (phase !== null) this.phase = phase
         // Only a run still open has anything to close early. A terminal error after the reply (the
-        // turn was not saved, ADR 0056) ends that: the stream is about to close on its own.
+        // turn was not saved) ends that: the stream is about to close on its own.
         for (const entry of entries) {
             if (entry.type === 'RUN_FINISHED' && this.connection === 'streaming') this.replyFinished = true
             else if (entry.type === 'RUN_ERROR') this.replyFinished = false
@@ -358,8 +358,8 @@ export class ChatStore {
         const trimmed = text.trim()
         // An upload with no text is still a real turn; only block a fully empty send.
         if (trimmed === '' && !attachments?.length) return false
-        // Answers waiting for the run's other cards would be lost: a resume carries no new message
-        // (ADR 0217). The rest of the cards are answered first.
+        // Answers waiting for the run's other cards would be lost: a resume carries no new message.
+        // The rest of the cards are answered first.
         if (this.queuedAnswers.length > 0) return false
         if (this.connection === 'streaming') {
             // A run whose reply is still coming is never interrupted by a send; one whose reply is
@@ -401,7 +401,7 @@ export class ChatStore {
     /**
      * Answer a pending tool confirmation; resumes the agent run the AG-UI way — a resume entry
      * addressing the interrupt on the next input. When the run raised several cards, the answers
-     * wait until none of them is pending and go out in one resume (ADR 0217). `editedArgs`
+     * wait until none of them is pending and go out in one resume. `editedArgs`
      * approves the call with those arguments instead of the ones it proposed (the AG-UI
      * `editedArgs` payload); it is ignored on a decline.
      */
@@ -422,7 +422,7 @@ export class ChatStore {
         )
         // A card answered once is not answered again.
         if (card?.kind === 'confirmation' && card.decision !== 'pending') return
-        // Only the latest run's cards are pending: a message past a card skips it (ADR 0217).
+        // Only the latest run's cards are pending: a message past a card skips it.
         const open = pendingConfirmations(this.conversation)
         const inBatch = open.some((item) => item.confirmationId === confirmationId)
         // A card the conversation does not show is answered on its own, never into a held batch.
@@ -470,7 +470,7 @@ export class ChatStore {
      * Close the open run's stream once its reply is complete, without recording a cancellation.
      *
      * Only ever after `RUN_FINISHED` — this is the invariant, not an optimisation. Up to that event
-     * a client disconnect cancels the turn server-side (ADR 0013) and the reply is lost; from it on
+     * a client disconnect cancels the turn server-side and the reply is lost; from it on
      * the server commits the turn regardless and a disconnect cancels nothing but the after-reply
      * work (follow-up suggestions) the next turn makes moot. So it refuses rather than aborts a run
      * that has not finished; `stop` is the path that cancels on purpose.

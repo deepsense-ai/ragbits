@@ -1,0 +1,165 @@
+---
+title: CLI reference
+eyebrow: Reference
+lede: Every <code>ragbits</code> command and flag, grouped by what you use it for, followed by the Python-side commands an operator runs.
+---
+
+## How a command finds its deployment
+
+`ragbits` is the launcher binary, installed with `curl -LsSf <site>/install.sh | sh`. A launcher serves one project, so no command takes a project name. Each one acts on the project in the working directory or its nearest ancestor that holds `.ragbits/`, `ragbits.toml`, `pyproject.toml`, `server.py`, `Cargo.toml` or `.git`, and keeps its state in `.ragbits/` there. [Run a project](operate.html) is the walkthrough, and [Configure a deployment](operate-configure.html) lists the settings.
+
+`ragbits` with no command is `ragbits up`. `ragbits --help` and `ragbits <command> --help` print usage, and `ragbits --version` prints the version.
+
+## Project
+
+| Command | Flags | What it does |
+| --- | --- | --- |
+| `ragbits init`<br>alias `ragbits new` | `--name <NAME>`<br>`--framework <ID>`<br>`--dir <DIR>`<br>`--extensions <LIST>` | Creates a sample project: files from templates, the coding-agent skills, `uv sync` and a `.ragbits/config.toml`. With no flags it asks its questions interactively. With `--name` and `--framework` (`pydantic_ai`, `claude_agent` or `openai_agents`) it runs without prompts; both are required together. `--dir` defaults to `./<NAME>`. `--extensions` is a comma-separated list from `feedback`, `search`, `shares`, `bugreports`, `onboarding`. |
+| `ragbits dev` | `--tool <TOOL>` | Refreshes the skills in the project directory and opens a coding agent there with a starting prompt. `--tool` is `claude`, `codex` or `pi`. The default is the first one found on `PATH`. |
+| `ragbits skills` | `--path <DIR>`<br>`--tool <TOOL>` | Adds the [agent skills](skills.html) and the guidance block in `CLAUDE.md` or `AGENTS.md` to an existing project. `--path` defaults to the working directory. `--tool` is `claude`, `codex`, `pi` or `all` (the default). |
+
+```bash
+ragbits init                                                   # the wizard
+ragbits init --name helpdesk --framework pydantic_ai --extensions feedback,shares
+cd helpdesk && ragbits dev --tool claude
+ragbits skills --path ../another-project --tool codex
+```
+
+From an empty directory, `curl -fsSL <site>/init | bash` does the installer, `ragbits init` in that directory and `ragbits dev --tool claude` in one go, and Claude Code opens by asking what you want to build ([Agent skills](skills.html#build)). It checks first that a coding agent is installed, and signed in when it is Claude Code. In a terminal it shows its steps and asks its choices as menus (which coding agent, which model the app calls); `RAGBITS_INIT_TOOL`, `RAGBITS_INIT_FRAMEWORK`, `RAGBITS_INIT_NAME` and `RAGBITS_INIT_DIR` answer them ahead, `RAGBITS_INIT_PLAIN=1` prints plain lines with the defaults, and `RAGBITS_INIT_NO_AGENT=1` stops before the coding agent.
+
+`ragbits init` writes the project's `.env` from `.env.example`, and for Claude Code a `.claude/settings.json` that accepts edits and allows `uv` and `ragbits` commands; an existing file of either name is kept. It refuses a directory that already has a `pyproject.toml` or a `server.py`. It takes its Python packages from the site the installer came from; `RAGBITS_DIST_URL` names another site. [Tutorial: your first agent](tutorial-first-agent.html) walks through what it creates.
+
+## Running
+
+| Command | Flags | What it does |
+| --- | --- | --- |
+| `ragbits up` | `-d`, `--daemon` | Starts the launcher and its project. In the foreground it echoes the project's log and prints the chat and console addresses. With `-d` it detaches and returns once the background launcher answers. |
+| `ragbits down` |  | Stops the background launcher and its project, and waits for the launcher to exit. |
+| `ragbits status` | <code>--remote [NAME&#124;URL]</code> | Prints the project's name, framework, port, state, URL and path. The state is `healthy`, `starting` or `stopped`, and `unknown` when no launcher is running. |
+| `ragbits start`<br>`ragbits stop` | <code>--remote [NAME&#124;URL]</code> | Starts or stops the project's server through the running launcher. The launcher and the console stay up. |
+| `ragbits logs` | `-f`, `--follow`<br>`--tail <N>`<br><code>--remote [NAME&#124;URL]</code> | Prints the last lines of the project's log, 200 by default, and keeps printing new ones with `-f`. Locally it reads the log file, so it works with the launcher stopped. |
+
+```bash
+ragbits up -d
+ragbits status
+ragbits logs -f --tail 50
+ragbits stop && ragbits start      # restart the server, keep the launcher
+ragbits down
+```
+
+- `status`, `start`, `stop`, `schema` and `users` call the running launcher and need a console session. Without one they fail with a message that names the fix: `ragbits login --local`.
+- `ragbits logs` reads `.ragbits/state/agents/<name>.log`. A project with revisions writes one log per instance, `<name>--<revision>-<replica>.log` in the same directory, and `ragbits logs` does not read those. Open the files directly.
+
+## Access
+
+| Command | Flags | What it does |
+| --- | --- | --- |
+| `ragbits login [REMOTE]` | `--local`<br>`--subject <SUBJECT>` | With `--local`, signs in to the launcher on this machine with a console account. `--subject` names the account, otherwise it is prompted. The password comes from `RAGBITS_CONSOLE_PASSWORD` or a prompt, never from a flag. Without `--local`, signs in to a remote launcher with an OAuth device code; `REMOTE` defaults to `RAGBITS_REMOTE`, then `default_remote`. Either way the session lands in `.ragbits/credentials.toml`. |
+| `ragbits logout [REMOTE]` | `--local` | With `--local`, ends this machine's console session on the launcher and forgets it. Otherwise forgets the stored tokens of a remote. |
+| `ragbits users` |  | Interactive: pick a console account by fuzzy search and change its console role. It needs a terminal. With the launcher stopped it edits the store directly. |
+| `ragbits revoke [SUBJECT]` | `--undo`<br>`--list` | Locks an operator out of the launcher on this machine at once: every session the subject holds stops working. `--undo` lets a revoked subject back in, and `--list` prints who is revoked. It works through the running launcher, or on its store when the launcher is stopped. |
+
+```bash
+ragbits login --local --subject jan@acme.dev
+RAGBITS_CONSOLE_PASSWORD=... ragbits login --local --subject ci@acme.dev   # no prompt, for a script
+ragbits revoke jan@acme.dev
+ragbits revoke --list
+ragbits revoke --undo jan@acme.dev
+```
+
+### Acting on a remote launcher
+
+`status`, `start`, `stop` and `logs` take `--remote` to act on a launcher elsewhere. A remote is a `[remotes.<name>]` entry in the configuration file, or a URL.
+
+| You write | The command acts on |
+| --- | --- |
+| no flag | The local launcher, unless `RAGBITS_REMOTE` is set. |
+| `--remote` | `RAGBITS_REMOTE`, else `default_remote` from the configuration file. |
+| `--remote staging` | The `[remotes.staging]` entry. |
+| `--remote https://helpdesk.acme.dev` | That URL. |
+
+```bash
+ragbits login staging
+ragbits status --remote staging
+ragbits logs -f --remote staging
+```
+
+A remote must be `https://` unless its entry says `insecure = true`. With `--remote`, `logs -f` re-reads the log tail every two seconds. [Operator access](operate-access.html) covers what the remote launcher has to configure.
+
+## Inspection
+
+| Command | What it does |
+| --- | --- |
+| `ragbits schema` | Prints, as JSON Schema, the settings the active execution provider accepts in `[project] config`. It asks the running launcher, and prints the local provider's schema when none is running. See [Revisions, rollouts and execution providers](operate-rollouts.html). |
+
+## Environment the CLI reads
+
+| Variable | Meaning |
+| --- | --- |
+| `RAGBITS_HOME`, `RAGBITS_CONFIG`, `RAGBITS_PORT`, `RAGBITS_PROJECT_PORT` | Where the deployment's state and configuration are, and its ports. See [Configure a deployment](operate-configure.html). |
+| `RAGBITS_REMOTE` | The remote a command acts on when it carries no `--remote` value. |
+| `RAGBITS_CONSOLE_PASSWORD` | The password for `ragbits login --local`, for a script with no terminal. |
+| `RAGBITS_DIST_URL` | The site `ragbits init` takes packages from, instead of the one the installer recorded. |
+
+## Python entry points
+
+These come with the `ragbits` Python package, so run them in the project's environment, for example with `uv run`.
+
+### python -m rb2.history
+
+Maintenance commands for the project's database file.
+
+| Command | What it does |
+| --- | --- |
+| `init-db` | Creates or upgrades the core schema. |
+| `stats` | Prints the size on disk, the row count of each table, and each module's format version and owner. |
+| `dump <TABLE>` | Prints rows of one table, such as `core/conversations`. `--prefix <PART>` (repeatable) narrows by leading key parts, `--limit <N>` defaults to 20, `--reverse` starts from the highest keys, and `--full` prints whole values. |
+| `compact` | Returns the file's free space to the filesystem. Deleted rows keep their bytes until this runs. |
+| `report` | Prints the token-usage report for a tenant. `--tenant <ID>` picks it. |
+| `purge` | Applies a retention policy. Nothing expires unless you pass at least one of `--replay-ttl-days`, `--memory-idle-days` or `--journal-idle-days`. Also takes `--journal-keep-checkpoints`, `--tenant` and `--dry-run`. See [Retention and erasure](retention.html). |
+| `reprice` | Stamps a cost on recorded model calls that have none, from the current price table. `--all` re-stamps priced rows too, and `--tenant` picks the tenant. |
+| `restamp-owner <MODULE_ID>` | Accepts the installed distribution as the owner of one module's rows, when a boot error names that module. |
+| `backfill` | Rebuilds the replication envelopes of recorded turns, for a deployment that replicates its record to an aggregate store. Pass exactly one of `--out <BUNDLE.jsonl>` or `--to-outbox`. Also takes `--tenant` and `--dry-run`. |
+
+```bash
+ragbits stop
+RAGBITS_DB_PATH=.ragbits/state/ragbits.redb uv run python -m rb2.history stats
+RAGBITS_DB_PATH=.ragbits/state/ragbits.redb uv run python -m rb2.history purge --replay-ttl-days 90 --dry-run
+ragbits start
+```
+
+- The commands work on a file backend only. They open `RAGBITS_DB_PATH`, else `$RAGBITS_STATE_DIR/ragbits.redb`, else `./.ragbits/ragbits.redb`. A launcher deployment keeps the file at `.ragbits/state/ragbits.redb`, so name it as above. For a SQLite record, set `RAGBITS_DB_BACKEND=sqlite` as well.
+- The file admits one process. Stop the project's server first (`ragbits stop` is enough), or the command exits with an error that another process owns the file.
+
+### ragbits-ui
+
+| Command | What it does |
+| --- | --- |
+| `ragbits-ui manifest` | Prints, as JSON, the id and UI directory of every installed extension that ships a chat UI. |
+| `ragbits-ui build` | Composes the UI of every installed extension into the chat app and builds the bundle. `--out <DIR>` copies the bundle there, which is what an image build uses. Also takes `--app-dir`, `--channel`, `--work-dir`, `--npm` and `--compose-only`. See [Extend the chat UI](chat-plugins.html). |
+
+### ragbits-conform
+
+Checks a container image of your project against the agent-image contract an execution provider relies on. Run it as a gate in the image's build pipeline.
+
+```bash
+ragbits-conform --image helpdesk:1.4.2            # starts the image, checks it, removes it
+eval "$(ragbits-conform keygen --export)"         # a key pair, for a container the pipeline starts itself
+ragbits-conform --url http://127.0.0.1:8100 --seed "$RAGBITS_CONFORM_SEED"
+```
+
+Pass exactly one of `--image` or `--url`. `--url` needs `--seed`, and `--instance` when the container was given an instance id other than `conform-0`. Under `--url` the checks that need the image itself are reported as skipped. `--docker <CLI>` names another container CLI, and `--json` also prints the results as JSON.
+
+### ragbits-extension
+
+```bash
+ragbits-extension new notes --dir extensions --ui
+ragbits-extension new okta --provider-of auth
+```
+
+`ragbits-extension new <ID>` writes a working extension package into `--dir` (default `extensions`). `--ui` adds a chat UI part, and `--provider-of <EXTENSION>` writes a provider for an existing extension instead. [Tutorial: build an extension](tutorial-build-extension.html) starts from it.
+
+<div class="next">
+  <a href="operate-health.html"><small>Previous</small>Health and metrics</a>
+  <a class="fwd" href="skills.html"><small>Next</small>Agent skills →</a>
+</div>

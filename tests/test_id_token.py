@@ -1,4 +1,4 @@
-"""The ID-token verifier and the key cache behind it (ADR 0072).
+"""The ID-token verifier and the key cache behind it.
 
 Two things are worth pinning here, and they are different in kind. The first is that every check
 OIDC Core §3.1.3.7 lists actually runs and actually refuses — including the two nobody notices until

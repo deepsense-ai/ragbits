@@ -1,4 +1,4 @@
-"""The ``voice`` extension and its two providers (ADR 0264): the routes hand a recording to the
+"""The ``voice`` extension and its two providers: the routes hand a recording to the
 transcriber and text to the synthesizer, announce which directions are on, cap what they read, and
 never pass a vendor's error to the client; Mistral and ElevenLabs speak their vendors' APIs."""
 

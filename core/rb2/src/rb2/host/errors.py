@@ -6,7 +6,7 @@ fenced. A forged one deserves nothing. Both are served by the same rule: the **c
 the **message** is a constant. No refusal ever echoes an identifier the caller sent, and no
 refusal distinguishes "that conversation is not yours" from "that conversation does not exist" —
 the pair of them would be an enumeration oracle over exactly the thing this boundary exists to
-protect (ADR 0127 §3).
+protect.
 
 Codes travel as ``{"error": {"code", "message"}}`` and are mapped back to these classes by
 :mod:`rb2.host.session_client`, so a runtime catches a type rather than matching a string.
@@ -48,7 +48,7 @@ class CapabilityInvalid(SessionError):
 
 
 class CapabilityExpired(SessionError):
-    """The capability's ``expires_at`` has passed. Renewal is host-initiated (ADR 0127 §3): a
+    """The capability's ``expires_at`` has passed. Renewal is host-initiated: a
     runtime that sees this waits for the host to hand it a new one on the dispatch channel, and
     never asks for one."""
 
@@ -97,7 +97,7 @@ class NotPermitted(SessionError):
 
 class ConversationErased(SessionError):
     """The conversation was erased while this run held its capability. Refusing here is what
-    stops a late write from resurrecting deleted data (ADR 0127 §3)."""
+    stops a late write from resurrecting deleted data."""
 
     code = "conversation_erased"
     status = 410
@@ -134,8 +134,8 @@ class BadRequest(SessionError):
 
 
 class UnsupportedOperation(SessionError):
-    """A declared operation this host has no handler installed for. The commit pipeline (T09),
-    checkpoints (T10) and the event channel (T14) are installed by the host that owns them; a
+    """A declared operation this host has no handler installed for. The commit pipeline,
+    checkpoints and the event channel are installed by the host that owns them; a
     host without them refuses the operation rather than improvising one."""
 
     code = "unsupported_operation"

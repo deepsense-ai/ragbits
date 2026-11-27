@@ -139,7 +139,7 @@ async def test_upsert_user_updates_on_conflict(db_conn, auth_ids):
             hd="corp.example",
             provider="google",
             # A provider-named write is a sign-in, and a sign-in reaches an account only with a
-            # verified address (retired record 0069; current contract: ADR 0237) — this row stands for one
+            # verified address — this row stands for one
             # that succeeded.
             email_verified=True,
         )
@@ -309,7 +309,7 @@ def test_project_user_admin_endpoint_is_launcher_only(app_client, launcher, db_c
 
 
 def test_deleting_a_project_user_is_launcher_only(app_client, launcher, db_conn, auth_ids):
-    """The sharpest directory write carries the same gate as the rest of them (ADR 0147): a caller
+    """The sharpest directory write carries the same gate as the rest of them: a caller
     with no launcher token is refused before the account is looked up, and the row is still there."""
     store = AuthSessionStore(db_conn)
     import asyncio
@@ -608,7 +608,7 @@ def test_auth_still_reports_on_when_the_flag_is_absent(app_client, monkeypatch, 
         assert client.get("/api/conversations").status_code == 401
 
 
-# --- the identity seam: the guarantees the provider chain has to keep (ADR 0039) -------------
+# --- the identity seam: the guarantees the provider chain has to keep -------------
 
 
 def test_a_forged_bearer_token_401s_even_with_the_escape_hatch_installed(disabled_auth_client):
@@ -846,7 +846,7 @@ def test_an_identity_extension_without_a_sign_in_description_uses_launcher_autho
     proxy_auth = Extension(
         id="proxy_auth", policy=Policy(identity=lambda: IdentityContribution(providers=(_HeaderProvider(),)))
     )
-    # `/api/config` is the web channel's route (ADR 0034), so a pinned set has to include it.
+    # `/api/config` is the web channel's route, so a pinned set has to include it.
     app = build_fastapi_app(
         adapters={}, db=db_conn, extensions={"proxy_auth": proxy_auth, "web": WebChannel().extension()}
     )
@@ -903,7 +903,7 @@ def provisioning_client(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv("BASE_URL", "https://example.test")
-    # Off a local origin the CORS allowlist is the operator's to state (ADR 0052).
+    # Off a local origin the CORS allowlist is the operator's to state.
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "https://example.test")
     monkeypatch.setenv("AUTH_ROLES", "reviewer")
     for var in ("GGG_URL", "GGG_TOKEN"):
@@ -951,7 +951,7 @@ def test_creating_a_user_returns_a_pending_directory_row(provisioning_client, la
 
 def test_a_created_user_is_editable_through_the_existing_patch_route(provisioning_client, launcher, address):
     """The id a create hands back has to survive the launcher's path check (`[A-Za-z0-9_.-@]`
-    since retired record 0069; current contract: ADR 0237 — the id is an address now), or the console would
+    — the id is an address now), or the console would
     list a row it could never
     edit."""
     created = _create(provisioning_client, launcher, address).json()

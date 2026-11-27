@@ -1,4 +1,4 @@
-"""``rb2.UNSPECIFIED``: a declaration that declares no output schema (ADR 0243)."""
+"""``rb2.UNSPECIFIED``: a declaration that declares no output schema."""
 
 import pickle
 

@@ -1,5 +1,5 @@
 /**
- * What a project reports about one of its users: the shapes the Access lists read (ADR 0222).
+ * What a project reports about one of its users: the shapes the Access lists read.
  * `usage: null` means *unknown*, and must never render as zero; `in_directory: false` marks someone
  * analytics saw but no directory holds, visible because they are spending and not editable because
  * there is no row to write.

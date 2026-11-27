@@ -9,7 +9,7 @@
  * A host that registered its own renderer for `tool` or `reference` keeps one row per item:
  * grouping would bypass it, and nested calls show flat.
  *
- * With `foldWork`, the run's earlier work folds into trails (ADR 0285). The latest reasoning and
+ * With `foldWork`, the run's earlier work folds into trails. The latest reasoning and
  * the call it led to stay as they are; reasoning, tool calls and in-between text before them fold,
  * one trail per stretch between the items that stay (cards, the plan, errors, images…). Once the
  * run has ended with an answer, all of its work folds. A stretch of one step is left as it is.

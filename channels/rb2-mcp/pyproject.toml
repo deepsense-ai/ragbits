@@ -12,7 +12,7 @@ dependencies = [
     "pydantic>=2",
 ]
 
-# Discovered as a channel (ADR 0259): available once installed, served once an app adds it.
+# Discovered as a channel: available once installed, served once an app adds it.
 [project.entry-points."rb2.channels"]
 mcp = "rb2.mcp:mcp"
 

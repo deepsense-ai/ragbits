@@ -14,7 +14,7 @@ export function initials(username: string): string {
 /**
  * The session's own controls in one row: who is signed in, the theme cycle and sign-out. It
  * closes the rail (its foot) and, where there is no rail, the header's overflow menu — the page
- * and the session, not the conversation, so it stays out of the conversation's header (ADR 0230).
+ * and the session, not the conversation, so it stays out of the conversation's header.
  * Collapsed, the row stands on end so it fits the rail's icon strip.
  */
 export function AccountRow({
@@ -31,7 +31,7 @@ export function AccountRow({
     onCycleTheme?: () => void
     onSignOut?: () => void
     accountLinksUrl?: string
-    /** The desktop app for the reader's platform, set up for this server (ADR 0275). */
+    /** The desktop app for the reader's platform, set up for this server. */
     desktopDownloadUrl?: string | null
     /** Opens `DesktopInstallSurface`, which the widget mounts over the whole app, not in this row. */
     onOpenDesktopInstall?: () => void

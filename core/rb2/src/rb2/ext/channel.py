@@ -1,4 +1,4 @@
-"""What a channel is built from (ADR 0034, ADR 0255). Runtime-only: nothing here reaches the HTTP
+"""What a channel is built from. Runtime-only: nothing here reaches the HTTP
 layer, so a channel that imports only this module never imports FastAPI's half of ragbits."""
 
 from __future__ import annotations

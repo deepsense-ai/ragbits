@@ -136,11 +136,11 @@ else:
 # is built from BASE_URL there, so this example's callback URLs match the other two exactly.
 #
 # Sign-in: who the caller is. What they may *reach* is the scope catalog registered below — two
-# questions, two extensions, and this one no longer carries a vocabulary for the other (ADR 0143).
+# questions, two extensions, and this one no longer carries a vocabulary for the other.
 app.configure([auth(sign_in_providers(declared_roles()))])
 
 # What an operator may grant, and therefore what a role can be built out of: every gated connection
-# and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
+# and every restricted procedure, each naming the scope it derives from its own id.
 # Assembled here, from the catalogs that already name them, so adding a gated connection does not
 # also mean typing its name into a second place — and so a role builder cannot offer a tick no gate
 # reads. Composed by the app rather than discovered: an extension reaching into another's catalog

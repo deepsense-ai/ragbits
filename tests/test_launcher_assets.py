@@ -2,11 +2,11 @@
 
 `ragbits init` writes three things a person — or, more often now, their coding agent — reads before
 writing a line of `server.py`: the project template, a managed `AGENTS.md` block, and the skills in
-the repository's `skills/` (the launcher has none of its own, ADR 0286). They are documentation that
+the repository's `skills/` (the launcher has none of its own). They are documentation that
 ships as a *product surface*, and nothing else in the gate reads them.
 
 So they drifted. `app.set_plugins([...])` survived the plugin list becoming derived from the
-installed extensions (ADR 0021), and `app.add_connection(...)` / `@app.connection_tools(...)`
+installed extensions, and `app.add_connection(...)` / `@app.connection_tools(...)`
 survived being moved onto the connections extension — `AttributeError`s waiting for the first
 person to follow the instructions, found by reading rather than by any check. These are the checks
 that would have caught them, and the missing package sources alongside.
@@ -174,7 +174,7 @@ def test_nothing_still_spells_the_wheelhouse_list_by_hand():
     """The half that stops the copies coming back. A `uv build --wheel` naming a package, aimed at the
     image's wheelhouse, is a list that can drift from requirements.txt again."""
     offenders = []
-    for path in ("mise.toml", ".github/workflows/ci.yml", "infra/docker/agent/README.md"):
+    for path in ("mise.toml", ".github/workflows/ci.yml", "launcher/ragbits/assets/agent-image/reference/README.md"):
         for number, line in enumerate((REPO_ROOT / path).read_text().splitlines(), start=1):
             if "uv build --wheel --package" in line and "agent/wheels" in line:
                 offenders.append(f"{path}:{number}: {line.strip()}")

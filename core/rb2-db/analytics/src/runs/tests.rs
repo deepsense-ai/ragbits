@@ -1,4 +1,4 @@
-//! The per-run grain (ADR 0251): outcome and duration of each declared sub-agent run.
+//! The per-run grain: outcome and duration of each declared sub-agent run.
 use super::*;
 
 const T0: i64 = 1_790_000_000_000;

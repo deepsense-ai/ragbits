@@ -2,8 +2,7 @@
 
 ragbits's ubiquitous language is split across six bounded contexts. Each context owns its words in
 a `CONTEXT.md` at its home directory, next to the code it names; this map says which context owns
-which words, which other directories each speaks for, and how the contexts touch. The
-constitution is the frame every context is written under.
+which words, which other directories each speaks for, and how the contexts touch.
 
 The product name lives in one place per language (`rb2/_brand.py`, `launcher/ragbits/src/brand.rs`).
 
@@ -13,7 +12,7 @@ The product name lives in one place per language (`rb2/_brand.py`, `launcher/rag
   events, the two histories, agent memory, blobs, adapters, retention, erasure
 - [Serving & Ops](./launcher/CONTEXT.md): the launcher, execution providers, deployment, runtime
   scheduling, and the served instance's operational face
-- [Identity](./identity/CONTEXT.md): who a request is for and what it may reach — principals,
+- [Identity](./extensions/rb2-auth/CONTEXT.md): who a request is for and what it may reach — principals,
   identity providers, tenants, owners, shares — and the launcher-side administrator, subject and
   revocation
 - [Extensions](./extensions/CONTEXT.md): the mechanism an installed feature plugs in through —
@@ -21,7 +20,7 @@ The product name lives in one place per language (`rb2/_brand.py`, `launcher/rag
   own vocabulary
 - [Channels](./channels/CONTEXT.md): what a user talks to an agent *through* — the channel seam,
   the web channel, host app, web surface, widget, popup, and the Slack channel
-- [Analytics](./analytics/CONTEXT.md): the launcher-only read model and the labelling vocabulary
+- [Analytics](./extensions/rb2-analytics/CONTEXT.md): the launcher-only read model and the labelling vocabulary
   it exists to count — annotations, dimensions, labels, facts, pulse, spend
 
 ## Coverage
@@ -32,14 +31,14 @@ agent editing one of these paths reads the context named here.
 | Context | Home | Also covers |
 | --- | --- | --- |
 | Conversation | `core/` | `channels/web/packages/agui`, `channels/web/packages/agui-react` (the fold, timeline items, scenarios); `adapters/rb2-adapters-*` |
-| Serving & Ops | `launcher/` | `core/rb2/src/rb2/serve/launcher.py`; `infra/`, `docker/`, `contract/` |
-| Identity | `identity/` | `core/rb2/src/rb2/core/{identity,principal}.py`, `core/rb2/src/rb2/serve/{identity,shares}.py`; `launcher/ragbits/src/{admin_auth,identity,revocation}.rs` |
+| Serving & Ops | `launcher/` | `core/rb2/src/rb2/serve/launcher.py`; `contract/` |
+| Identity | `extensions/rb2-auth/` | `core/rb2/src/rb2/core/{identity,principal}.py`, `core/rb2/src/rb2/serve/{identity,shares}.py`; `launcher/ragbits/src/{admin_auth,identity,revocation}.rs` |
 | Extensions | `extensions/` | `core/rb2/src/rb2/core/{extension,capability,hooks,registration,epilogue}.py` |
 | Channels | `channels/` | `core/rb2/src/rb2/core/channel.py`, `core/rb2/src/rb2/web/` |
-| Analytics | `analytics/` | `core/rb2-db/analytics` (the shared calculation); `launcher/ragbits/src/analytics_layout.rs`; `launcher/console/src/analytics` |
+| Analytics | `extensions/rb2-analytics/` | `core/rb2-db/analytics` (the shared calculation); `launcher/ragbits/src/analytics_layout.rs`; `launcher/console/src/analytics` |
 
-Identity and Analytics are *contexts*, not packages: `rb2-auth` and `rb2-analytics`
-are distributions under `extensions/` and contexts by vocabulary. Adapters live under `adapters/`; their words are Conversation's.
+Identity and Analytics are contexts by vocabulary whose glossaries sit in the distributions that
+carry them — `extensions/rb2-auth` and `extensions/rb2-analytics` — rather than in `extensions/CONTEXT.md`. Adapters live under `adapters/`; their words are Conversation's.
 
 ## Relationships
 
@@ -55,8 +54,8 @@ are distributions under `extensions/` and contexts by vocabulary. Adapters live 
   read through the launcher by the console.
 - **Analytics → Conversation**: writes annotations inside the turn transaction (through
   `rb2-analytics`); reads turns, usage and messages in-process from the embedded history.
-- **Analytics ← Serving & Ops**: the console asks the launcher, which asks the project's host
-  (ADR 0127); launcher-supervised access to it comes from Identity.
+- **Analytics ← Serving & Ops**: the console asks the launcher, which asks the project's host;
+  launcher-supervised access to it comes from Identity.
 
 ## One word, two contexts
 
@@ -80,10 +79,10 @@ are distributions under `extensions/` and contexts by vocabulary. Adapters live 
   administrator seam is the fifth thing that would be called one and is not: it is the
   `AdminAuthPlugin`, and the word for what it asserts is *subject*.
 - **Location** is Identity's: an account that is not a person — a shared space in a channel's medium,
-  such as a Slack channel, executing as itself (ADR 0197). It is not an extension *space* (core,
+  such as a Slack channel, executing as itself. It is not an extension *space* (core,
   agent, channel — Extensions' word), and Channels calls the Slack side of it a *shared location*.
 - **Session** is never bare across the Channels / Identity / Conversation lines: an *application
   session* is a sign-in's (Identity), an SDK session is an agent's own resume handle (Conversation),
-  and an *agent session* is a Slack thread's state in Slack's agent experience (Channels, ADR 0200).
+  and an *agent session* is a Slack thread's state in Slack's agent experience (Channels).
 - **Gravestone** is Conversation's and is never bare: the `deleted` status an erase leaves on the
   conversation row so the erasure is visible rather than a silent absence.

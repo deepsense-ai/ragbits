@@ -3,9 +3,9 @@
 The service is where injection and extraction are made to agree about whether memory applies
 to a turn — both go through :meth:`MemoryService.applies` — so a user who switched memory off
 never keeps accumulating entries they no longer see. It is also where the user's consent mode is
-honoured (ADR 0191): :meth:`MemoryService.settle` saves a turn's candidates at once in ``auto``
+honoured: :meth:`MemoryService.settle` saves a turn's candidates at once in ``auto``
 and holds them as proposals in ``ask``. A channel the policy names as proposing goes through
-:meth:`MemoryService.propose` and :meth:`MemoryService.accept` instead (ADR 0179).
+:meth:`MemoryService.propose` and :meth:`MemoryService.accept` instead.
 """
 
 from __future__ import annotations
@@ -72,8 +72,8 @@ class PreparedMemory:
 
 
 class MemoryService:
-    """``consent`` is the deployment's consent modes; without one the service saves at once, as
-    ADR 0112 shipped."""
+    """``consent`` is the deployment's consent modes; without one the service saves at once, the
+    original behaviour."""
 
     def __init__(self, store: MemoryStore, policy: MemoryPolicy, consent: MemoryConsent | None = None) -> None:
         self.store = store
@@ -104,7 +104,7 @@ class MemoryService:
     ) -> PreparedMemory | None:
         """Load and render this user's corpus for a turn; ``None`` when memory is off for it. A
         group turn sees only the entries its owner shared, and its blocks end with a
-        ``GROUP_TURN_BLOCK`` marker (ADR 0193)."""
+        ``GROUP_TURN_BLOCK`` marker."""
         if not await self.applies(tenant_id, user_id, conversation_id):
             return None
         entries = await self.store.alist(tenant_id, user_id)
@@ -134,7 +134,7 @@ class MemoryService:
         self, candidates: Sequence[MemoryCandidate], existing: Sequence[MemoryEntry]
     ) -> list[MemoryCandidate]:
         """Validate, deduplicate and cap ``candidates`` against ``existing``, then pass the texts
-        left through the policy's screen (ADR 0192); writes nothing.
+        left through the policy's screen; writes nothing.
 
         What comes back is what :meth:`apply` would write — a ``create`` that restates a stored
         entry has already become a ``reinforce`` of it, and a text the screen refuses is gone.
@@ -143,13 +143,13 @@ class MemoryService:
 
     async def resolution(self, candidates: Sequence[MemoryCandidate], existing: Sequence[MemoryEntry]) -> Screened:
         """:meth:`resolve`, with why it kept the rest nowhere: one message per reason Ragbits's own
-        checks or the policy's screen gave, for the turn to show the person (ADR 0192)."""
+        checks or the policy's screen gave, for the turn to show the person."""
         sifted, refusals = self._sifted(candidates, existing)
         screened = await self._passing_screen(sifted)
         return Screened(screened.kept, list(dict.fromkeys([*refusals, *screened.refusals])))
 
     async def screened(self, candidates: Sequence[MemoryCandidate]) -> list[MemoryCandidate]:
-        """What memory may keep of ``candidates`` (ADR 0192): every reinforce, which carries no text
+        """What memory may keep of ``candidates``: every reinforce, which carries no text
         of its own, and every text Ragbits's own checks and then the policy's screen pass. For an
         application that offers memories through a path of its own, such as a chat-app approval
         button, before it offers them and again before it writes them."""
@@ -208,7 +208,7 @@ class MemoryService:
         self, turn: MemoryTurn, candidates: Sequence[MemoryCandidate], existing: Sequence[MemoryEntry]
     ) -> list[SavedMemory]:
         """Persist resolved candidates through the policy; what the user should be shown. A
-        candidate whose written text the store withholds (ADR 0192) is dropped, and the rest are
+        candidate whose written text the store withholds is dropped, and the rest are
         written."""
         saved: list[SavedMemory] = []
         for candidate in candidates:
@@ -367,7 +367,7 @@ class MemoryService:
         existing: Sequence[MemoryEntry],
         candidates: Sequence[MemoryCandidate] | None = None,
     ) -> list[MemoryCandidate]:
-        """What one turn *would* remember, for the person to accept (ADR 0179): extracted, validated
+        """What one turn *would* remember, for the person to accept: extracted, validated
         and deduplicated as :meth:`remember` does, capped the same, but nothing new is written. A
         reinforce adds no content — it raises the weight of an entry the person already keeps — so
         there is nothing to consent to, and it is applied here; only creates and updates are
@@ -402,7 +402,7 @@ class MemoryService:
         return await self.remember(turn, existing, list(candidates))
 
     def _withheld(self, candidate: MemoryCandidate) -> Withheld | None:
-        """Why Ragbits's own checks withhold ``candidate``'s text, or ``None`` (ADR 0192); logged by
+        """Why Ragbits's own checks withhold ``candidate``'s text, or ``None``; logged by
         reason and pattern, never by its text. A reinforce carries no text and passes."""
         if candidate.action == "reinforce":
             return None
@@ -412,7 +412,7 @@ class MemoryService:
         return found
 
     async def admit_typed_text(self, content: str) -> None:
-        """Check text a person typed in the panel before it is stored (ADR 0192): Ragbits's own checks
+        """Check text a person typed in the panel before it is stored: Ragbits's own checks
         first, then the policy's screen.
 
         Raises :class:`MemoryWithheld` for a text Ragbits's checks withhold, and

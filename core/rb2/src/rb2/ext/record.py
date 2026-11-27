@@ -1,6 +1,6 @@
-"""The record an extension may read (ADR 0255): core's tables, the event-log helpers, the access
+"""The record an extension may read: core's tables, the event-log helpers, the access
 vocabulary and the erase report types. Extension code reads every module's tables and writes only
-its own namespace; core never reads an extension's (ADR 0014)."""
+its own namespace; core never reads an extension's."""
 
 from __future__ import annotations
 

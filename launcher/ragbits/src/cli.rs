@@ -102,7 +102,7 @@ pub enum Command {
     /// Log in to a launcher; the session lands in credentials.toml.
     ///
     /// With `--local`, signs in to the launcher on this host with a console account
-    /// (ADR 0067) — the same accounts the console at `/admin` uses. Without it, runs the
+    /// — the same accounts the console at `/admin` uses. Without it, runs the
     /// remote launcher's OAuth device-code flow at its edge.
     Login {
         /// A `[remotes.<name>]` entry or a URL; default: $RAGBITS_REMOTE, then `default_remote`.
@@ -139,7 +139,7 @@ pub enum Command {
     },
 }
 
-/// `--remote [NAME|URL]` on every command that talks to a launcher (ADR 0029). Absent: local —
+/// `--remote [NAME|URL]` on every command that talks to a launcher. Absent: local —
 /// unless `RAGBITS_REMOTE` is set. Bare: `RAGBITS_REMOTE`, then `default_remote`. Never implicit from
 /// `default_remote` alone.
 #[derive(Args, Clone, Default)]
@@ -180,8 +180,8 @@ pub async fn schema() -> Result<()> {
 }
 
 /// One call to the running launcher's own API. `Ok(None)` means nothing was listening — and only
-/// then is the registry file free for this process to open, since it admits one process at a time
-/// (ADR 0014). Narrowly a *connect* failure: a request that reaches a launcher and then fails is
+/// then is the registry file free for this process to open, since it admits one process at a time.
+/// Narrowly a *connect* failure: a request that reaches a launcher and then fails is
 /// an error, not an absent launcher, and treating it as one would send a caller off to write a
 /// declaration the launcher will not see.
 async fn admin_call(
@@ -222,7 +222,7 @@ async fn admin_call(
 
 /// Attach the console session this host holds for `port`, if any.
 ///
-/// A connection is no longer a credential (ADR 0067): the launcher refuses an unauthenticated
+/// A connection is no longer a credential: the launcher refuses an unauthenticated
 /// caller whatever address it came from, so the CLI presents the session `ragbits login --local`
 /// stored, exactly as a browser presents its cookie.
 fn local_session_header(
@@ -476,7 +476,7 @@ async fn logs_remote(client: RemoteClient, name: &str, follow: bool, tail: usize
 /// `ragbits login --local`: sign in to the launcher on this host and keep the session.
 ///
 /// The counterpart to `ragbits login <remote>`, which runs the *edge's* device-code flow. Here the
-/// launcher itself holds the account (ADR 0067), so this is the same POST the console's sign-in
+/// launcher itself holds the account, so this is the same POST the console's sign-in
 /// form makes, with the returned session kept in `credentials.toml` (0600) beside the remote
 /// tokens. `ragbits revoke` denies the subject if the file is ever lifted.
 pub async fn login_local(subject: Option<String>) -> Result<()> {

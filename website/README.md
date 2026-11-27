@@ -1,8 +1,9 @@
 # ragbits v2 website
 
 The public-facing site: a landing page, docs and tutorials, in deepsense.ai branding with the
-pixel rabbit from `extensions/rb2-pets` as its mascot. Plain static HTML with no build step:
-shared chrome, the rabbit sprites, code blocks and the on-this-page list come from
+pixel rabbit from `extensions/rb2-pets` as its mascot. Each page is one Markdown file in `pages/`,
+built into static HTML by `bin/build_website.py` (see [Editing a page](#editing-a-page)). The sidebar,
+header and footer, the rabbit sprites, code-block chrome and the on-this-page list come from
 `assets/site.js`, and the styles from `assets/site.css`. The site is dark by default; the header
 toggle switches to light.
 
@@ -15,7 +16,10 @@ video placeholder) and a gallery of the real screenshots in `assets/tour/`.
 The landing page opens with a product tour: the rabbit walks through mock screens (chat, memory,
 feedback, analytics, connections, Slack, the turn record), acting out the pets extension's moments
 with their props. Each scene's beats and caption live in `SCENES` in `assets/site.js`; each screen's
-own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html`.
+own timeline is `data-on` / `data-type` / `data-count` attributes in `pages/index.html`.
+
+The table names each page by the URL it is served at; its source is `pages/<name>.md`
+(`pages/index.html` for the landing page).
 
 | Page | What it covers |
 | --- | --- |
@@ -33,6 +37,7 @@ own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html
 | `extensions.html` | Extensions overview: the catalog, the example app, and how to configure them in one place |
 | `ext-<id>.html` | One page per shipped extension (23), all with the same six sections: use case, set it up, what people see, options, how it works, related |
 | `evaluation.html` | Annotations, evaluations and simulations |
+| `insights.html` | The Insights area: quality datasets, conversation ratings and module readiness |
 | `annotation-dimensions.html` | Defining annotation dimensions from the console |
 | `analytics-datasets.html` | Showing an application's own data on the Analytics page |
 | `tutorial-build-extension.html` | Tutorial: build and package an extension |
@@ -52,19 +57,67 @@ own timeline is `data-on` / `data-type` / `data-count` attributes in `index.html
 | `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md), and building an app from a description with `/init` |
 | `samples/invoice-check/` | Three fictional documents (contract, invoice, amendment) and a walk-through for trying a built app |
 
-The website also serves the installer (ADR 0277). `bin/serve_website.py` answers `/install.sh` with
-`install.sh` here and `/init` with `init` (install, create a project, open Claude Code: ADR 0286),
+The website also serves the installer. `bin/serve_website.py` answers `/install.sh` with
+`install.sh` here and `/init` with `init` (install, create a project, open Claude Code),
 its own origin written into each, and serves what the installer and `ragbits init` fetch
 (`/cli/`, `/chat/`, `/wheels/`, `/simple/`, `/extensions.json`) from `dist/site/public`. Fill that with
 `mise run site:build` (`bin/build_site.py`): this host's `ragbits` binary, every wheel and the chat UI.
 The pages write the installer's address as `<site>`, and `assets/site.js` replaces it with the origin
 they were loaded from.
 
-Serve it with `bin/serve_website.py`, which serves `website/` at `/`, the repository's `skills/` at `/skills/` and the installer as above:
+Serve it with `bin/serve_website.py`, which builds the pages into `dist/website` and serves them at `/`
+(rebuilding when a file under `website/` changes, so an edit shows on reload), the repository's
+`skills/` at `/skills/` and the installer as above:
 
 ```sh
-mise run website            # then open http://localhost:8400/ 
+mise run website            # then open http://localhost:8400/
+mise run website:build      # only build, into dist/website (what CI runs)
 ```
+
+## Editing a page
+
+A page is `pages/<name>.md`: a front-matter block, then Markdown. `layouts/doc.html` wraps it in the
+shared skeleton and `layouts/head.html` is the one `<head>` every page gets.
+
+````markdown
+---
+title: memory
+head_title: memory · ragbits v2 extensions
+eyebrow: Extension
+lede: Long-term memory per person, encrypted at rest.
+meta:
+  - Package <code>rb2-memory</code>
+---
+
+## Set it up {#set-it-up}
+
+Install it, then give it a `cipher`. See [Configure in one place](extensions.html#configure-in-one-place).
+
+```python title="server.py"
+app.configure([memory(cipher=...)])
+```
+
+| Option | What it does |
+| --- | --- |
+| `policy` | What gets remembered |
+
+A paragraph with a class.
+{: .uc }
+````
+
+- **Front matter** is `key: value` lines, not YAML: a value runs to the end of its line and may hold
+  inline HTML. `title` is the `<h1>`; the browser title is `head_title`, or `<title> · ragbits v2`
+  without one. `meta` (a list) is the row of facts under the lede and may be left out.
+- **Code** is a fenced block. The language and an optional `title="file"` become the label
+  `assets/site.js` draws; nothing inside is escaped by hand.
+- **Tables, lists, links, `code`, bold** are Markdown. `{#id}` after a heading fixes its anchor (a
+  heading without one gets its id from its text in the browser), and `{: .class }` on the line after
+  a paragraph gives it a class.
+- **Anything Markdown has no word for** — cards, notes, figures, steps, Previous / Next — stays HTML,
+  written in place with a blank line before and after. Add `markdown="1"` to a `<div>` to write
+  Markdown inside it.
+- **Links** between pages are the served names (`extensions.html#anchor`), not the source files.
+- `pages/index.html` is the landing page: the same front matter with `layout: landing`, and an HTML body.
 
 The screenshots on the extension pages, in `assets/tour/`, are taken from
 [`examples/extension_tour`](../examples/extension_tour/README.md) by its `capture_screenshots.py`; rerun
@@ -77,8 +130,8 @@ page (and the matching skill) in the same pull request.
 
 The sidebar's *Extensions* category, the catalog's order and each page's Previous / Next come from
 `EXT_GROUPS` in `assets/site.js`. Every other page's place in the sidebar is `NAV` in the same file, and its
-Previous / Next links follow that order. To document a new extension, copy `ext-memory.html` to
-`ext-<id>.html` (an underscore in the id becomes a hyphen), keep the six `<h2>` sections with their
+Previous / Next links follow that order. To document a new extension, copy `pages/ext-memory.md` to
+`pages/ext-<id>.md` (an underscore in the id becomes a hyphen), keep the six `<h2>` sections with their
 ids (`use-case`, `set-it-up`, `what-people-see`, `options`, `how-it-works`, `related`), add the id to
-`EXT_GROUPS`, and add a card to the catalog in `extensions.html`. Whether an extension works as
+`EXT_GROUPS`, and add a card to the catalog in `pages/extensions.md`. Whether an extension works as
 installed or needs configuring is said in a sentence under *Set it up*, not with a label.

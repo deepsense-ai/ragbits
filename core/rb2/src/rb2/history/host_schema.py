@@ -1,4 +1,4 @@
-"""The host's own tables (ADR 0127 §0.7, §0.9, §9): runs, commits, revocations, revisions, salt.
+"""The host's own tables: runs, commits, revocations, revisions, salt.
 
 The trusted application host is the only writer of these tables. They are **additive**: the
 ``host`` module namespace sits next to ``core`` and the extensions' namespaces, is created by the
@@ -14,8 +14,8 @@ What the tables record, and who consumes them:
 * ``host/runs`` — one row per admitted run: the scope the host bound the run's
   :class:`~rb2.host.session.ConversationSession` to (project, tenant, principal, conversation,
   execution ``scope`` key, ``mode``, ``revision``, runtime ``generation``) and its lifecycle
-  (``active`` → ``released``). T08's revalidation reads it on every operation; T16 fences replaced
-  runtimes through ``generation``.
+  (``active`` → ``released``). Revalidation reads it on every operation; replaced runtimes are fenced
+  through ``generation``.
 * ``host/commits`` — ``(run_id, commit_id)`` → ``digest``, ``status``, ``outcome``. The commit id is
   bound to the digest of the prepared record *and* to its admitted run: a repeated identical
   commit is answered from this row, a reused id with another digest is refused, a commit for a
@@ -25,16 +25,16 @@ What the tables record, and who consumes them:
   honoured (release, erasure, replaced generation, operator). Revalidation refuses a revoked run
   before reading anything; erasure of a conversation revokes its live runs so a late write cannot
   resurrect deleted data.
-* ``host/conversation_revisions`` — the persisted ``assigned_revision`` of a conversation (§7):
+* ``host/conversation_revisions`` — the persisted ``assigned_revision`` of a conversation:
   written once at creation from the host-derived canary key, moved only by an explicit transition.
 * ``host/checkpoints`` (+ ``checkpoints_by_uuid``, ``checkpoints_by_conversation``) — SDK
   checkpoint entries staged under one run's ``(run_id, generation)`` fence, never history until a
-  commit promotes them (§0.8). The accessors live in :mod:`rb2.history.checkpoints` and the
-  lifecycle in :mod:`rb2.host.checkpoints` (T10).
+  commit promotes them. The accessors live in :mod:`rb2.history.checkpoints` and the
+  lifecycle in :mod:`rb2.host.checkpoints`.
 * ``host/canary_salt`` — the per-deployment salt the bucket key is domain-separated with; generated
   once, on first use, never rotated in place.
 * ``host/feature_flags`` — extension id → ``{enabled, updated_at, updated_by}``: the operator's
-  switch for an extension the application put behind a feature flag (ADR 0166). Deployment state,
+  switch for an extension the application put behind a feature flag. Deployment state,
   not a tenant's: one row per flagged extension, and an absent row means the declared default.
   Read and written only by :mod:`rb2.core.feature_flags`.
 
@@ -96,13 +96,13 @@ CONVERSATION_REVISIONS = HOST.table("conversation_revisions", key=("tenant", "co
 # -> {salt: bytes, created_at}; one row, key ("ragbits.canary.v1",)
 CANARY_SALT = HOST.table("canary_salt", key=("name",), replicate=False)
 
-# -> {enabled: bool, updated_at, updated_by: str | None} (ADR 0166). Maintained ONLY by
+# -> {enabled: bool, updated_at, updated_by: str | None}. Maintained ONLY by
 # :mod:`rb2.core.feature_flags`.
 FEATURE_FLAGS = HOST.table("feature_flags", key=("extension_id",), replicate=False)
 
 # -> {kind, subkey, key, entry, payload: bytes|None, entry_uuid, meta, tenant, conversation_id,
 #     staged_at}
-# Staged SDK checkpoints (ADR 0127 §0.8, T10). The key IS the fence: a row is addressable only
+# Staged SDK checkpoints. The key IS the fence: a row is addressable only
 # under the (run_id, generation) that wrote it, so a replaced runtime cannot read, promote or
 # delete its predecessor's staged state even with a forged capability — there is no key it could
 # name. ``seq`` is allocated last-key+1 under the exclusive writer, which is what preserves the
@@ -150,7 +150,7 @@ HOST_SCHEMA = Schema(version=1, tables=list(_ALL))
 RUN_ACTIVE = "active"
 RUN_RELEASED = "released"
 
-#: Commit status (ADR 0127 §0.7). ``unknown`` is never stored: it is the answer for a row that does
+#: Commit status. ``unknown`` is never stored: it is the answer for a row that does
 #: not exist, which is what a client sees when its acknowledgement was lost before the host decided.
 COMMIT_UNKNOWN = "unknown"
 COMMIT_COMMITTED = "committed"
@@ -158,7 +158,7 @@ COMMIT_REFUSED = "refused"
 COMMIT_FAILED = "failed"
 COMMIT_STATUSES = (COMMIT_COMMITTED, COMMIT_REFUSED, COMMIT_FAILED)
 
-#: Revocation reasons the host writes; T16 and operator tooling may add their own strings.
+#: Revocation reasons the host writes; operator tooling may add their own strings.
 REVOKED_RELEASED = "released"
 REVOKED_ERASED = "erased"
 REVOKED_REPLACED = "replaced_generation"
@@ -194,7 +194,7 @@ class CommitMismatch(HostSchemaError):
 
 
 class CommitRefused(HostSchemaError):
-    """Raised by a commit body to refuse the turn on policy or content grounds (ADR 0127 §4).
+    """Raised by a commit body to refuse the turn on policy or content grounds.
 
     The transaction rolls back; the outcome is recorded as ``refused`` in its own transaction.
     """
@@ -376,7 +376,7 @@ def _host(txn: WriteView) -> WriteView:
 
 
 #: The public name of :func:`_host`, for the modules that write host rows from inside a turn's
-#: ``core``-scoped transaction (:mod:`rb2.history.checkpoints`, T10's promotion).
+#: ``core``-scoped transaction (:mod:`rb2.history.checkpoints`, checkpoint promotion).
 def host_scoped(txn: WriteView) -> WriteView:
     """The caller's transaction, scoped to the host namespace — see :func:`_host`."""
     return _host(txn)
@@ -443,7 +443,7 @@ def runs_of_scope_in(view: ReadView, scope: str, *, active_only: bool = True) ->
 def release_run_in(
     txn: WriteView, run_id: str, *, reason: str = REVOKED_RELEASED, released_at: datetime | None = None
 ) -> RunRecord:
-    """Step 6 of the turn (ADR 0127 §4): the run is over, its capability is revoked. Idempotent —
+    """Step 6 of the turn: the run is over, its capability is revoked. Idempotent —
     releasing a released run changes nothing."""
     host = _host(txn)
     run = run_in(host, run_id)
@@ -517,7 +517,7 @@ def revoke_replaced_generations_in(
     txn: WriteView, scope: str, current_generation: int, reason: str = REVOKED_REPLACED
 ) -> list[Revocation]:
     """Fence a replaced runtime: every active run of ``scope`` admitted under an older generation
-    loses its capability (ADR 0127 §5, T16's "replaced generations lose write access")."""
+    loses its capability (replaced generations lose write access)."""
     host = _host(txn)
     return [
         revoke_capability_in(host, run.run_id, reason)
@@ -665,7 +665,7 @@ def commit_once(
     module_id: str | None = None,
     context: Context | None = None,
 ) -> CommitRecord:
-    """The one-transaction commit with its durable outcome (ADR 0127 §4 step 5).
+    """The one-transaction commit with its durable outcome.
 
     ``body(txn)`` writes the turn through the view it is given (scoped to ``module_id`` — the
     core's for a history turn — and journaled under ``context``) and returns the outcome the
@@ -745,7 +745,7 @@ def canary_key(
     principal: str | None = None,
     conversation_id: str | None = None,
 ) -> tuple[int, str]:
-    """The bucket key of ADR 0127 §7 and which kind it is.
+    """The bucket key and which kind it is.
 
     Authenticated creation (``principal`` given, ``tenant`` required):
     ``H("ragbits.canary.v1/principal", salt, project, tenant, principal)``. Anonymous creation:
@@ -839,8 +839,8 @@ def assign_revision_in(
 def transition_revision_in(
     txn: WriteView, tenant: str, conversation_id: str, *, from_revision: str, to_revision: str
 ) -> RevisionAssignment:
-    """Move one conversation through an explicit transition (ADR 0127 §7). The compatibility
-    check (``compatible_with``) and the drain of active turns are the caller's (T19); this records
+    """Move one conversation through an explicit transition. The compatibility
+    check (``compatible_with``) and the drain of active turns are the caller's; this records
     the move only when ``from_revision`` really is the assigned one."""
     host = _host(txn)
     existing = assigned_revision_in(host, tenant, conversation_id)

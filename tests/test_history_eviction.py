@@ -1,4 +1,4 @@
-"""Eviction sweep tests (ADR 0027): the report of one ``evict`` pass and the ``EvictionSweep``
+"""Eviction sweep tests: the report of one ``evict`` pass and the ``EvictionSweep``
 background task around it.
 
 Runs on the shared embedded-database ``db_conn`` fixture, synthetic rows only. Conversations are

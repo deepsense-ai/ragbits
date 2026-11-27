@@ -1,7 +1,7 @@
-"""The eviction sweep: keeps an instance slim once the aggregate holds the record (ADR 0027).
+"""The eviction sweep: keeps an instance slim once the aggregate holds the record.
 
 With an aggregate configured, every turn replicates and the instance's own file is a cache of
-what it wrote. How much of that cache to keep is **the knob** ADR 0027 names — instance disk
+what it wrote. How much of that cache to keep is **the knob** — instance disk
 against dependence on the aggregate:
 
 - ``RAGBITS_EVICTION_IDLE_DAYS`` unset (the default) — **never evict**. Today's behaviour: the
@@ -16,7 +16,7 @@ Whatever the number, a conversation goes only **after acknowledgement**: the swe
 still in the outbox, and only the replay class goes (see :mod:`.retention` for why memory and the
 conversation row stay). The sweep runs in-process every ``RAGBITS_EVICTION_SWEEP_INTERVAL_S``
 (300 s), first right at start — a pod that restarts more often than the interval would otherwise
-never evict — as a cancellable task beside the drain (the constitution: nothing runs that cannot be
+never evict — as a cancellable task beside the drain (nothing runs that cannot be
 stopped). It is the one background deletion the framework runs on its own, and it exists only
 because the operator set the knob; without an aggregate nothing evicts, whatever the env says.
 """

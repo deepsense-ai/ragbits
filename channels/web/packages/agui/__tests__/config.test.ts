@@ -89,7 +89,7 @@ describe('fetchUiConfig resolves the published logo against the API root', () =>
     })
 })
 
-describe('fetchUiConfig reads the added themes (ADR 0272)', () => {
+describe('fetchUiConfig reads the added themes', () => {
     it('resolves each stylesheet against the API root and drops what it could not wear', async () => {
         stubFetch({
             ok: true,

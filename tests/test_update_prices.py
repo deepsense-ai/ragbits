@@ -1,4 +1,4 @@
-"""The pricing seed's conversion rules (``bin/update_prices.py``, ADR 0123)."""
+"""The pricing seed's conversion rules (``bin/update_prices.py``)."""
 
 from __future__ import annotations
 

@@ -35,7 +35,7 @@ from .model import (
     validate_data,
 )
 
-#: The extension id, spelled once: entry point, ``Extension.id`` and storage namespace (ADR 0020).
+#: The extension id, spelled once: entry point, ``Extension.id`` and storage namespace.
 EXTENSION_ID = "breakdown"
 
 MODULE = ModuleHandle(EXTENSION_ID)
@@ -343,7 +343,7 @@ def _draft_row(draft: SectionDraft, now: str) -> dict[str, Any]:
     }
 
 
-# --- erasure (ADR 0184) -------------------------------------------------------------------------
+# --- erasure -------------------------------------------------------------------------
 
 
 def dependents(view: ReadView, tenant: str, conversation_id: str) -> list[DependentConversation]:
@@ -392,7 +392,7 @@ def erase_conversation(view: WriteView, tenant: str, conversation_id: str) -> di
 
 
 def erase_tenant(view: WriteView, tenant: str) -> dict[str, int]:
-    """Every breakdown, binding and index row of the tenant (a tenant deletion, ADR 0059)."""
+    """Every breakdown, binding and index row of the tenant (a tenant deletion)."""
     return {table.name: view.delete_prefix(table, tenant) for table in (BREAKDOWNS, CONVERSATIONS, SECTIONS)}
 
 

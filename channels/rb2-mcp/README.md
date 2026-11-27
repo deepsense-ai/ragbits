@@ -1,8 +1,7 @@
 # rb2-mcp
 
 The MCP channel: an application's tools and resources, served as an
-[MCP](https://modelcontextprotocol.io) server over streamable HTTP
-([ADR 0265](../../docs/adr/0265-the-mcp-channel-serves-the-applications-tools-and-resources.md)).
+[MCP](https://modelcontextprotocol.io) server over streamable HTTP.
 
 ```python
 from rb2.ext import Principal
@@ -33,11 +32,11 @@ The endpoint is `/mcp` (`path=` changes it). Every request carries a bearer the 
 
 - **A person** connects an OAuth client (Claude, an IDE) to the URL. The client reads the endpoint's
   protected-resource metadata, registers itself with the project's authorization server
-  (`auth(authorization_server=True)`, [ADR 0267](../../docs/adr/0267-the-project-is-an-oauth-authorization-server-for-the-clients-a-person-connects.md)),
+  (`auth(authorization_server=True)`),
   and sends the person to sign in through the launcher and consent. The token it gets opens this
   endpoint only.
 - **A service account** uses a key an operator mints on the console's Channels page
-  ([ADR 0266](../../docs/adr/0266-a-service-account-is-reached-over-http-by-a-key-an-operator-mints.md)):
+  :
   `Authorization: Bearer ragbits_sk_…`. Naming a new account there creates it.
 
 What a caller sees is decided per request from the account's current record: a tool or resource whose

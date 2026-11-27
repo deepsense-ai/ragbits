@@ -1,4 +1,4 @@
-"""Pydantic AI *function* adapter tests — the multi-run turn accounting from ADR 0008.
+"""Pydantic AI *function* adapter tests — the multi-run turn accounting.
 
 A function may fan out and yield an ``AgentRunResultEvent`` per sub-run before streaming a final
 run. The adapter must accumulate usage/llm_calls across every run and take memory from the last.
@@ -91,7 +91,7 @@ async def test_multi_run_turn_accumulates_usage_and_takes_last_memory():
 
 
 async def test_passthrough_activity_events_reach_the_wire_and_usage_still_accounts():
-    """A function may yield its own AG-UI events (a subagent-progress card, ADR 0009).
+    """A function may yield its own AG-UI events (a subagent-progress card).
 
     The adapter forwards those ``ACTIVITY_*`` events verbatim inside the run lifecycle while the
     ``AgentRunResultEvent``s still drive usage accounting.
@@ -130,7 +130,7 @@ async def test_passthrough_activity_events_reach_the_wire_and_usage_still_accoun
 
 
 async def test_an_application_failure_keeps_its_code_on_the_run_error():
-    """A function that fails with ``RunFailure`` ends the run with that code (ADR 0190)."""
+    """A function that fails with ``RunFailure`` ends the run with that code."""
 
     async def fn(user_input, agui_history, agent_history, user_context, settings):
         raise RunFailure("**The service is down.** Try again later.", code="myapp.model_unreachable")

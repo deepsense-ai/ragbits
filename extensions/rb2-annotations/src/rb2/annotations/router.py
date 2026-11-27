@@ -1,7 +1,7 @@
 """The launcher-only surface of a configured taxonomy: try a dimension, and say what the loaded
 ones are doing.
 
-Configuring a dimension from a console (ADR 0078) put the taxonomy on the right side of the deploy
+Configuring a dimension from a console put the taxonomy on the right side of the deploy
 boundary and left two questions with no answer anywhere but a server log. Both are answered here,
 and both have to be answered *in the instance* rather than in the launcher, for the same reason:
 the model credentials, the model default and the classifier code are the project's, not the
@@ -181,7 +181,7 @@ def _provider(request: Request, hooks: _AnnotationHooks) -> Any:
     built over.
 
     ``use()`` replaces the discovered extension by id, so on an app that declared dimensions in code
-    the running provider is the one its lifespan yielded (ADR 0256) — not the one this router closed
+    the running provider is the one its lifespan yielded — not the one this router closed
     over at discovery. Reading it there is what keeps the status honest on such an app; the closure
     is the fallback for an app with no running state, which is every test that drives the router
     alone.

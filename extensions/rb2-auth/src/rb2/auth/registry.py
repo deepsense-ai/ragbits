@@ -1,6 +1,6 @@
 """The sign-in providers a project serves, in one place instead of six.
 
-Google came first (ADR 0039), then the local password provider (ADR 0047), then console-created
+Google came first, then the local password provider, then console-created
 users. Each arrived as one more branch on the same pair of app-state sentinels — ``auth_config is
 not None`` and ``password_throttles is not None`` — until six call sites were deriving one fact:
 *which providers can sign someone in here?* The routes, the ``/api/config`` description, the
@@ -21,7 +21,7 @@ a redirect flow is a ``GET`` ending in a ``302``, a credentials flow is a ``POST
 string, because the router has to map the failure to a status code a client can act on, and the
 distinctions are load-bearing: ``exchange`` is a 400 and ``identity`` a 401 on the redirect side
 (the split the Google callback has always made), and the credentials side keeps
-``credentials``/``disabled``/``throttled`` apart for the reasons ADR 0047 sets out at length. A
+``credentials``/``disabled``/``throttled`` apart. A
 provider that answers ``success=False`` and an error string would force the router to guess.
 
 **Who owns the CSRF state.** The router, not the provider. State generation, persistence and
@@ -64,7 +64,7 @@ logger = logging.getLogger(__name__)
 
 #: How a provider signs someone in. ``redirect`` sends the browser to an issuer and takes it back;
 #: ``credentials`` takes a secret this project itself can verify; ``launcher`` is reached only
-#: through the launcher's login hook (the developer sign-in, ADR 0167), so this server offers no
+#: through the launcher's login hook (the developer sign-in), so this server offers no
 #: route to start it. The SPA renders a button per ``redirect`` provider and a form when any
 #: ``credentials`` provider is offered.
 ProviderKind = Literal["redirect", "credentials", "launcher"]
@@ -142,7 +142,7 @@ class RedirectProvider(SignInProvider, Protocol):
 
         ``nonce`` is minted with the state too and travels in the clear (OIDC Core §3.1.2.1); the
         issuer copies it into the ID token, and :meth:`complete` refuses a token carrying anything
-        else (ADR 0072).
+        else.
 
         Awaitable even though building a URL is string work, because for some providers it is not:
         an OIDC issuer's authorization endpoint is *discovered* (:class:`~rb2.auth.oidc.OidcSignInProvider`),
@@ -182,7 +182,7 @@ class RedirectProvider(SignInProvider, Protocol):
 class ClaimsSignInProvider(Protocol):
     """A redirect provider that can also finish a sign-in from claims somebody else verified.
 
-    The launcher's login hook is that somebody (ADR 0144): it ran the redirect flow itself and hands
+    The launcher's login hook is that somebody: it ran the redirect flow itself and hands
     the project the verified identity. The provider's part — its ``user_factory``, the tenant rule,
     the account resolution and the session write — is the same as after its own callback.
     """
@@ -216,8 +216,8 @@ class OAuth2SignInProvider(Generic[TUser]):
     and there is no per-request resource to manage.
 
     The ID token is verified here for the same reason it is verified in
-    :class:`~rb2.auth.oidc.OidcSignInProvider`, and to the same rules (ADR 0072). This is the seat
-    for an issuer whose endpoints are known constants — Google, Slack (ADR 0165) — so nothing here
+    :class:`~rb2.auth.oidc.OidcSignInProvider`, and to the same rules. This is the seat
+    for an issuer whose endpoints are known constants — Google, Slack — so nothing here
     has to be discovered: the issuer and key set are two more constants beside its endpoints.
     """
 
@@ -233,7 +233,7 @@ class OAuth2SignInProvider(Generic[TUser]):
         jwks_url = config.provider.jwks_url
         if not jwks_url:
             # The other shape `OAuth2Provider` admits — an issuer with no ID token — needs a sign-in
-            # provider of its own that establishes identity some other way (ADR 0165); this one would
+            # provider of its own that establishes identity some other way; this one would
             # have nothing to verify.
             raise ValueError(f"provider {config.provider.name!r} mints no ID token; OAuth2SignInProvider needs one")
         if user_factory is not None:
@@ -241,7 +241,7 @@ class OAuth2SignInProvider(Generic[TUser]):
         self._config = config
         # Relying-party settings, not issuer facts — which is why they sit here beside the config
         # rather than on the provider constant, and why the same three environment variables that
-        # tune the generic OIDC provider tune this one (ADR 0072).
+        # tune the generic OIDC provider tune this one.
         self._clock_skew_s = clock_skew_s
         # Built once, with the provider (its first fetch is the first sign-in's): the key set is a
         # fact about the issuer, and the cache's floor only means something if every sign-in shares it.
@@ -299,7 +299,7 @@ class OAuth2SignInProvider(Generic[TUser]):
         return outcome_of(await backend.authenticate_with_claims(claims))
 
     async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
-        """Finish a sign-in from claims the launcher verified (ADR 0144), through this issuer's factory."""
+        """Finish a sign-in from claims the launcher verified, through this issuer's factory."""
         return outcome_of(await self._config.backend(db).authenticate_with_claims(claims))
 
     async def prepare_link(self, db: Database, claims: dict[str, Any]) -> User:
@@ -308,7 +308,7 @@ class OAuth2SignInProvider(Generic[TUser]):
 
 
 class PasswordSignInProvider:
-    """The local username/password flow (ADR 0047).
+    """The local username/password flow.
 
     **Owns its throttle**, which is the point of putting it here. The failed-login windows have to
     outlive a request or a rate limit counts to one forever, so they used to sit on
@@ -370,7 +370,7 @@ class SignInRegistry:
     """
 
     providers: tuple[SignInProvider, ...] = ()
-    #: The hourly cap on starting a redirect sign-in, counted per source address (ADR 0058).
+    #: The hourly cap on starting a redirect sign-in, counted per source address.
     #:
     #: It lives here rather than on a provider because the thing it protects is not a provider's:
     #: ``/authorize/{provider}`` mints the state and the PKCE verifier itself, deliberately, and
@@ -394,8 +394,8 @@ class SignInRegistry:
             if provider.kind == "redirect" and provider.name == PASSWORD_PROVIDER:
                 # `create_local_user` links identities under ("password", <address>); a redirect
                 # issuer wearing that name could resolve those links with its own `sub` claims and
-                # no verification (the linked-identity exemption, retired record 0069; current contract:
-                # ADR 0237). Reserved at boot for the same reason a duplicate is: finding out from a sign-in
+                # no verification (the linked-identity exemption).
+                # Reserved at boot for the same reason a duplicate is: finding out from a sign-in
                 # is worse.
                 raise DuplicateProviderError(f"{PASSWORD_PROVIDER!r} is reserved for the local credentials provider")
             seen.add(provider.name)

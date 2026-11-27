@@ -2,7 +2,8 @@
 """Build the wheels the reference agent image installs from, into the directory given as an argument.
 
 The image installs with ``--find-links <wheelhouse>`` against an index these distributions are not on
-yet, so every first-party package ``infra/docker/agent/requirements.txt`` needs has to be *in* that
+yet, so every first-party package the reference agent's ``requirements.txt``
+(``launcher/ragbits/assets/agent-image/reference/``) needs has to be *in* that
 directory or the build fails with "no versions of ...". Which packages those are was written out four
 times — twice in ``mise.toml``, once in CI, once in the image's README — and the four copies had
 drifted into carrying a wheel nothing installs.
@@ -29,7 +30,7 @@ except ModuleNotFoundError:  # pragma: no cover - 3.10, which this project still
     import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-REQUIREMENTS = ROOT / "infra" / "docker" / "agent" / "requirements.txt"
+REQUIREMENTS = ROOT / "launcher" / "ragbits" / "assets" / "agent-image" / "reference" / "requirements.txt"
 #: `name`, `name[extra]`, `name>=1.2`, `name ; marker` — all of which requirements.txt and a
 #: `[project] dependencies` entry may spell.
 NAME = re.compile(r"^[A-Za-z0-9._-]+")
@@ -107,7 +108,7 @@ def main(argv: list[str]) -> int:
         return 1
     out = Path(argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    # Only the wheels, not the directory: `infra/docker/agent/wheels/.gitignore` is an untracked `*`
+    # Only the wheels, not the directory: the wheelhouse's own `.gitignore` is an untracked `*`
     # and the sole reason built wheels stay out of `git status`, so removing the directory to clean it
     # quietly un-ignores everything the next build puts back.
     for stale in out.glob("*.whl"):

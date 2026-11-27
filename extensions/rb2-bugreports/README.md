@@ -24,11 +24,8 @@ app.use(
 
 The row is the record; deliveries are outlets it is handed to afterwards, in order, each
 best-effort and none retried. A delivery sees the conversation's transcript only with the filer's
-consent, and only the turns the filer selected when the report names `message_ids`
-(ADR 0180).
+consent, and only the turns the filer selected when the report names `message_ids`.
 For such a selection `GitHubIssue` and `SlackMessage` never link the source conversation: their
-`conversation_url` links only the excerpt a `ReviewerShare` made of it
-(ADR 0185),
+`conversation_url` links only the excerpt a `ReviewerShare` made of it,
 so without a `ReviewerShare` they link nothing. The entry point configures none. See
-ADR 0115
-and Bug reports.
+Bug reports.

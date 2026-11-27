@@ -7,8 +7,8 @@ import type { ChatPlugin, ChatPluginUiContext, SlashCommand } from '../src/plugi
 Element.prototype.scrollTo = () => {}
 
 /**
- * The widget's side of context management (ADR 0157) and of several plugins sharing the slash
- * menu (ADR 0158): every plugin's commands reach the composer, and the gauge offers Compact only
+ * The widget's side of context management and of several plugins sharing the slash
+ * menu: every plugin's commands reach the composer, and the gauge offers Compact only
  * where an app contributed `/compact`.
  */
 

@@ -1,13 +1,13 @@
 """Backfill: an existing database, re-read as the turn envelopes the aggregate expects.
 
-ADR 0027 says an existing single-instance deployment "migrates by turning the aggregate on and
-backfilling". Before the aggregate existed every row was written without a turn envelope, an
+An existing single-instance deployment migrates by turning the aggregate on and
+backfilling. Before the aggregate existed every row was written without a turn envelope, an
 outbox row, or a lease, so a backfill has to *reconstruct* envelopes from the rows on disk. This
 module does exactly that and nothing else: it walks every replicating table of every installed
-module (``Schema.replicating``, ADR 0031) and yields :class:`Envelope` objects, in an order
+module (``Schema.replicating``) and yields :class:`Envelope` objects, in an order
 the aggregate can apply; a :class:`Sink` takes them from there.
 
-How rows become envelopes — the grouping rules, decided in ADR 0032:
+How rows become envelopes — the grouping rules:
 
 * A row is **conversation-scoped** when its key has a ``conversation_id`` column. A
   conversation-scoped row with an integer ``turn_index`` — key column (``core/turns``,
@@ -33,7 +33,7 @@ How rows become envelopes — the grouping rules, decided in ADR 0032:
   snapshot is what waits for the bytes.
 
 Turn ids are deterministic, so a re-run is idempotent end to end: the aggregate acknowledges a
-known ``turn_id`` as a no-op (ADR 0031), and nothing here keeps a cursor. Scoped by
+known ``turn_id`` as a no-op, and nothing here keeps a cursor. Scoped by
 ``--tenant`` when a fleet migrates tenant by tenant.
 """
 
@@ -60,7 +60,7 @@ logger = logging.getLogger("history.backfill")
 #: envelope in one transaction, so the chunk is what keeps that transaction bounded.
 CHUNK_ROWS = 500
 
-#: Envelopes per ``Sink.ship`` call — the drain's batch size (ADR 0030).
+#: Envelopes per ``Sink.ship`` call — the drain's batch size.
 BATCH_ENVELOPES = 100
 
 #: Rows read from the file per page while walking a table. Never the whole table at once.
@@ -76,7 +76,7 @@ _TENANT_COLUMNS = ("tenant", "tenant_id")
 
 @dataclass
 class Envelope:
-    """One turn envelope as ADR 0031 defines it, reconstructed from rows on disk.
+    """One turn envelope, reconstructed from rows on disk.
 
     ``rows`` are ``{"table": "<module>/<table>", "key": {column: part}, "value": {...}}`` — the
     key already named by its columns, so the aggregate writes the typed table without knowing
@@ -86,7 +86,7 @@ class Envelope:
     turn_id: str
     tenant: str | None
     conversation_id: str | None
-    #: ``turn`` for a reconstructed turn, ``change`` for a snapshot or chunk (ADR 0033).
+    #: ``turn`` for a reconstructed turn, ``change`` for a snapshot or chunk.
     kind: str = "turn"
     lease_generation: int = PRE_LEASE_GENERATION
     rows: list[dict[str, Any]] = field(default_factory=list)
@@ -172,7 +172,7 @@ def backfill(
         scoped = [(ref, spec) for ref, spec in specs if "conversation_id" in spec.key_names]
 
         # Blob bytes first: an envelope that references a blob may only be acknowledged once the
-        # bytes are there (ADR 0031), and the blob rows themselves ship in the chunks below.
+        # bytes are there, and the blob rows themselves ship in the chunks below.
         for key, row in _walk(view, BLOBS, tenant_prefix=tenant):
             if row.get("storage") == "redb" and row.get("data") is not None:
                 report.blobs += 1
@@ -397,7 +397,7 @@ class JsonlSink:
 
 
 class OutboxSink:
-    """The migration path of ADR 0032: envelopes go into the file's own
+    """The migration path: envelopes go into the file's own
     ``core/replication_outbox``, and the drain ships them once the instance starts — with the
     same blob uploads, retries and acknowledgements a live turn gets. ``put_blob`` is a no-op:
     the bytes are already in this file's ``core/blobs`` rows, which is where the drain reads

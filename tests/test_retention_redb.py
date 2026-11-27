@@ -100,7 +100,7 @@ def _prefix_empty(db: Database, table, *parts) -> bool:
 def test_erase_leaves_gravestone_and_sweeps_everything(db: Database):
     refs = _build_conversation(db, "conv-1", linked=b"linked-bytes", mentioned=b"mentioned-bytes")
 
-    # Sharing is an extension's now (ADR 0059): its rows are swept through the on_erase seam, in
+    # Sharing is an extension's now: its rows are swept through the on_erase seam, in
     # this same transaction, and its own table names are what the report carries.
     counts = erase_conversation(db, TENANT, "conv-1", extension_erasers={"shares": erase_shares})
     assert counts["conversation"] == 1

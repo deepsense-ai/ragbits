@@ -302,7 +302,7 @@ describe('store lifecycle and fold configuration', () => {
 
 /**
  * Navigating away from a conversation used to dispose its store, which aborts the run's fetch —
- * and the server reads that disconnect as the writer's stop (ADR 0013), tearing the agent down and
+ * and the server reads that disconnect as the writer's stop, tearing the agent down and
  * recording the turn `cancelled` with only the delivered prefix. Clicking another conversation
  * therefore destroyed a reply rather than merely leaving it. These cover the retention that makes
  * several conversations answerable at once.

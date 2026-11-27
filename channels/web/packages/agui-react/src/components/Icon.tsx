@@ -51,7 +51,7 @@ const PATHS = {
             <path d="m7 10 5 5 5-5" />
         </>
     ),
-    /** The desktop app (ADR 0275) — a screen on its stand. */
+    /** The desktop app — a screen on its stand. */
     monitor: (
         <>
             <rect x="3" y="4" width="18" height="12" rx="2" />
@@ -232,7 +232,7 @@ const PATHS = {
         </>
     ),
 
-    /* The composer's turn controls (ADR 0142): which model, how hard it thinks. */
+    /* The composer's turn controls: which model, how hard it thinks. */
     /** Model choice — a chip. */
     cpu: (
         <>

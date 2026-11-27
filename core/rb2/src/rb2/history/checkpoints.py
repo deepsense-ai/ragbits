@@ -1,8 +1,8 @@
-"""Staged SDK checkpoint rows — the storage half of the fenced checkpoint lifecycle (ADR 0127 §0.8).
+"""Staged SDK checkpoint rows — the storage half of the fenced checkpoint lifecycle.
 
 A *checkpoint* is SDK state a runtime writes **while a turn is still running**: the Claude Agent
 SDK mirrors every transcript entry as it is produced (~100ms cadence), and a long journalled run
-may park the memory it has built so far. Before ADR 0127 those writes went straight into the
+may park the memory it has built so far. Originally those writes went straight into the
 durable stores from inside the runtime, in their own small transactions, which is exactly why the
 in-process runtime still carries a compensating cleanup for a turn it ends up dropping: the rows
 were already there, justified by a turn that never landed.
@@ -210,7 +210,7 @@ def all_fences_in(view: ReadView) -> list[tuple[str, str, str, int, datetime | N
 def discard_conversation_in(txn: WriteView, tenant: str, conversation_id: str) -> int:
     """Drop every staged row of every one of the conversation's fences — erasure's hook.
 
-    Erasure covers staged checkpoints (ADR 0127 §4): a run that was mid-turn when the
+    Erasure covers staged checkpoints: a run that was mid-turn when the
     conversation was deleted holds the deleted conversation's content in its fence, and leaving
     it would mean an erase that did not erase.
     """

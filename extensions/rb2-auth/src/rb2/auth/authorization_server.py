@@ -1,8 +1,8 @@
-"""The project as an OAuth 2.1 authorization server, for clients a person connects to it (ADR 0267).
+"""The project as an OAuth 2.1 authorization server, for clients a person connects to it.
 
 An MCP client — Claude, an IDE, an agent framework — finds a channel's endpoint, is told by its
 protected-resource metadata that *this server* issues its tokens, registers itself, and sends the person
-here to consent. Everything a person proves is still proved by the launcher's sign-in (ADR 0195): this
+here to consent. Everything a person proves is still proved by the launcher's sign-in: this
 module never asks for a password and never sees an IdP. It turns *the person signed in here, and said
 yes to this client for this resource* into a token, and recognises that token when it comes back.
 
@@ -560,7 +560,7 @@ async def revoke(request: Request) -> Response:
 
 
 class OAuthAccessTokenProvider:
-    """``Authorization: Bearer ragbits_at_…`` — an access token this server issued (ADR 0267).
+    """``Authorization: Bearer ragbits_at_…`` — an access token this server issued.
 
     Answers only for its own prefix. A token of this kind that is unknown, expired, revoked, presented
     outside the resource it was issued for, or naming an account that is no longer a person is
@@ -739,7 +739,7 @@ def _consent_page(request_id: str, row: dict[str, Any], person: Principal) -> HT
 
 
 def _sign_in_page(request: Request, request_id: str) -> HTMLResponse:
-    """Links to the launcher's sign-in, each returning here (ADR 0195: sign-in is the launcher's)."""
+    """Links to the launcher's sign-in, each returning here (sign-in is the launcher's)."""
     back = f"{AUTHORIZE_PATH}?request={quote(request_id)}"
     description = getattr(request.app.state, "authentication", None) or {}
     links = []

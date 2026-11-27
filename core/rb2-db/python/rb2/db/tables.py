@@ -2,7 +2,7 @@
 
 A :class:`TableSpec` is the declaration — the table's bare name, its **key columns** in key order
 (the tuple shape that ``rb2.db.keys`` packs), and whether its rows **replicate** to the
-aggregate store (ADR 0027, ADR 0031). Replication defaults to on: the failure mode the
+aggregate store. Replication defaults to on: the failure mode the
 default guards against is an extension that silently fails to replicate, so the forgotten case is
 the safe one and every exception is a visible ``replicate=False``. Only two kinds of table may opt
 out — derived indexes the aggregate rebuilds itself, and single-use nonces consumed by the instance

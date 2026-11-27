@@ -1,17 +1,17 @@
 /**
- * A channel's shared locations (ADR 0198): the list an operator filters — requested, enabled, disabled —
+ * A channel's shared locations: the list an operator filters — requested, enabled, disabled —
  * and one place's detail: who it is, whether it is on, and four tabs — Access, Connections,
  * Conversations, Memory.
  *
  * Every control names the console permission it needs when the operator lacks it, and the launcher
  * refuses the same action without it either way. Each access part — roles, direct grants, denies —
- * saves on its own, naming only that part (ADR 0204). Enable, disable, unbind, revoke, cancelling a
+ * saves on its own, naming only that part. Enable, disable, unbind, revoke, cancelling a
  * consent and forgetting a memory each say what follows before they are confirmed.
  *
- * What a location's connection is in is the project's answer (ADR 0210): a lifecycle state, the
+ * What a location's connection is in is the project's answer: a lifecycle state, the
  * operator's last decision, and what the location's own turns last observed — never a claim that the
  * provider is healthy, which nothing here knows. Conversations and memory are read for this one
- * location from the project, behind their own permissions (ADR 0209); nothing is loaded for everyone
+ * location from the project, behind their own permissions; nothing is loaded for everyone
  * and filtered here.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -77,7 +77,7 @@ interface Confirmation {
   points: string[]
   ok: string
   danger?: boolean
-  /** Offered as a pick in the dialog — named shared credentials (ADR 0211) — and handed to `run`. */
+  /** Offered as a pick in the dialog — named shared credentials — and handed to `run`. */
   choices?: { id: string; label: string; note?: string; disabled?: boolean }[]
   /** Resolves `false` — or throws — when it did not happen: the dialog then stays, to retry or cancel. */
   run: (choice?: string) => Promise<boolean>

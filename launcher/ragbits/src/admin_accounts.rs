@@ -1,15 +1,15 @@
-//! Console accounts: the launcher's own administrators (proposed ADR 0067).
+//! Console accounts: the launcher's own administrators.
 //!
 //! Until this module the launcher held no identity of its own — a loopback peer was an
-//! administrator by connection (ADR 0024) and a remote one by edge-injected headers. This is the
+//! administrator by connection and a remote one by edge-injected headers. This is the
 //! store behind the third way in: accounts with argon2id credentials and opaque sessions, kept in
-//! the same `registry.redb` the project map lives in, under `admin/*` tables (ADR 0014).
+//! the same `registry.redb` the project map lives in, under `admin/*` tables.
 //!
 //! Three rules carried over from the project side's `rb2-auth`, for the same reasons:
 //!
 //! - **The credential is its own table, never a column on the account row** — the account row is
 //!   what the console lists and serialises outward, and a hash living there is one `**row` from
-//!   the wire (ADR 0047).
+//!   the wire.
 //! - **Hashing runs off the async runtime.** A memory-hard hash on the runtime stalls the proxy
 //!   for every agent this launcher fronts. Callers use [`hash_password_blocking`] /
 //!   [`verify_password_blocking`] through `spawn_blocking`.
@@ -36,24 +36,24 @@ use base64::Engine;
 use crate::admin_permissions;
 use crate::registry::Registry;
 
-/// Table names carry their module, as every ragbits redb table does (ADR 0014). Values are JSON.
+/// Table names carry their module, as every ragbits redb table does. Values are JSON.
 const ACCOUNTS: TableDefinition<&str, &str> = TableDefinition::new("admin/accounts");
 const CREDENTIALS: TableDefinition<&str, &str> = TableDefinition::new("admin/credentials");
 /// Keyed by [`session_key`], the digest of the cookie's id — never the id itself.
 const SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("admin/sessions");
 /// Key `{provider}\0{subject}` -> `{user_id, linked_at}` — one row per way a person can prove they
-/// are `user_id` (retired record 0069; current contract: ADR 0233). NUL-joined: neither half can contain it, so no pair can straddle.
+/// are `user_id`. NUL-joined: neither half can contain it, so no pair can straddle.
 const IDENTITIES: TableDefinition<&str, &str> = TableDefinition::new("admin/identities");
 /// Key `{address}` -> `{subject, superseded_at?}` — every address that has ever named a console
-/// account (ADR 0071). The console's account key is the operator-chosen subject, so unlike the
+/// account. The console's account key is the operator-chosen subject, so unlike the
 /// agent plane nothing is re-keyed here; this table is what lets an administrator whose address
 /// changed at the issuer still link a *second* provider, which by address alone they could not.
 ///
 /// A superseded row keeps pointing at its account: the address is not free for whoever the issuer
 /// recycles it to, and it does not resolve by address either.
 const ADDRESSES: TableDefinition<&str, &str> = TableDefinition::new("admin/addresses");
-/// Key `{account_id}` -> `{subject, linked_at}` — which launcher account the project's account is
-/// (ADR 0222): the account id the application's own principals carry, recorded at sign-in, where
+/// Key `{account_id}` -> `{subject, linked_at}` — which launcher account the project's account is:
+/// the account id the application's own principals carry, recorded at sign-in, where
 /// the launcher saw both halves of one person.
 const PROJECT_ACCOUNTS: TableDefinition<&str, &str> =
     TableDefinition::new("admin/project_accounts");
@@ -73,13 +73,13 @@ pub(crate) fn session_key(session_id: &str) -> String {
 }
 
 /// The console session cookie, root-scoped because the console's API (`/api`) and the routes it
-/// still calls under `/ragbits` share no narrower path (ADR 0148). Every agent lives beside them on the same origin, so the
+/// still calls under `/ragbits` share no narrower path. Every agent lives beside them on the same origin, so the
 /// browser attaches it to agent requests too; the proxy strips it in both directions
-/// (`crate::proxy`): an agent can neither read the operator's session nor set one (ADR 0070).
+/// (`crate::proxy`): an agent can neither read the operator's session nor set one.
 pub const SESSION_COOKIE: &str = "ragbits_admin_session";
 
-/// The one-flow cookie that mirrors an OIDC `state` into the browser that began the sign-in
-/// (ADR 0068). Short-lived and scoped to the callback path, but it is a security token: it is the
+/// The one-flow cookie that mirrors an OIDC `state` into the browser that began the sign-in.
+/// Short-lived and scoped to the callback path, but it is a security token: it is the
 /// *whole* proof that the browser completing a flow is the one that started it, so the proxy
 /// strips it in both directions exactly as it strips the session. An agent that could read it
 /// would see a live state, and one that could set it could hand the operator a session belonging
@@ -121,8 +121,8 @@ pub const MAX_PASSWORD_LENGTH: usize = 1024;
 /// bootstrap account holds.
 ///
 /// A console role is no longer an ordered enum this module owns: it is a row in `admin/roles`
-/// naming a set of permissions, built by an operator in the console (`crate::admin_roles`,
-/// ADR 0067). What survives here is the *string* — `Account.role` is a role id, and the three ids
+/// naming a set of permissions, built by an operator in the console (`crate::admin_roles`).
+/// What survives here is the *string* — `Account.role` is a role id, and the three ids
 /// the launcher seeds (`viewer`, `manager`, `admin`) are exactly the lower-cased serialization the
 /// retired enum used, so every account row written before this change keeps working with no
 /// migration and no `SCHEMA_VERSION` bump.
@@ -130,7 +130,7 @@ pub const BOOTSTRAP_ROLE: &str = "admin";
 
 // --- rows --------------------------------------------------------------------------------------
 
-/// Who decided an account's console role (ADR 0222). Absent means nobody has: only then may an
+/// Who decided an account's console role. Absent means nobody has: only then may an
 /// application's login hook provision one, once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -148,7 +148,7 @@ pub enum RoleSource {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Account {
     /// Lower-cased; the launcher's only key for this person, denied by the same list as an edge
-    /// subject (ADR 0036). Travels in request bodies, never a path segment — it is often an
+    /// subject. Travels in request bodies, never a path segment — it is often an
     /// address.
     pub subject: String,
     pub display_name: String,
@@ -156,7 +156,7 @@ pub struct Account {
     /// `"admin"` is the retired enum's serialization and resolves against the seeded role of that
     /// id, which is what makes this change free of a migration.
     pub role: String,
-    /// Who decided `role`, once anybody has (ADR 0222).
+    /// Who decided `role`, once anybody has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_source: Option<RoleSource>,
     /// Permissions granted to, or taken from, this person on top of their role — each optionally
@@ -167,15 +167,15 @@ pub struct Account {
     /// entries. `#[serde(default)]` is what keeps the field additive.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<crate::admin_roles::Override>,
-    /// The redirect providers linked to this account so far (retired record 0069; current contract: ADR 0233) — informational, for the
+    /// The redirect providers linked to this account so far — informational, for the
     /// console to display. The authoritative map is `admin/identities`; this list is refreshed
     /// beside it so a listing needs no join.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identities: Vec<String>,
     /// When an identity first signed in to, or was linked to, this account. An address claims an
-    /// account once (ADR 0233), and this is what remembers the claim after an operator unlinks the
+    /// account once, and this is what remembers the claim after an operator unlinks the
     /// last identity: without it the next sign-in asserting the address would re-link the identity
-    /// the operator just removed (ADR 0237). Deleting and recreating the account clears it.
+    /// the operator just removed. Deleting and recreating the account clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed_at: Option<String>,
     #[serde(default)]
@@ -200,7 +200,7 @@ struct Credential {
 ///
 /// The forced change asks "has this person replaced the password an operator set for them?", and
 /// only someone who signed in *with* that password is in a position to answer. An account may hold
-/// a credential and still be reached by a redirect provider (retired record 0069; current contract: ADR 0233: one person, one account,
+/// a credential and still be reached by a redirect provider (one person, one account,
 /// several ways in), and reading `must_change_password` off the credential row alone held such a
 /// sign-in at a form demanding a current password they were never given, with every other route
 /// 409ing — a lockout with no way out. The project plane already gates the identical read on
@@ -247,7 +247,7 @@ fn expiry_key(expires_at_ms: u64, session_id: &str) -> String {
 /// The canonical form of an address: surrounding space dropped, lower-cased.
 ///
 /// The single spelling, matching `ragbits_auth.credentials.normalize_email` on the project side.
-/// Under retired record 0069; current contract: ADR 0233 the address *is* the account key for every provider, so a second copy of this
+/// The address *is* the account key for every provider, so a second copy of this
 /// rule inlined at a call site is a way for two paths to disagree about which row an address
 /// names — a claim keyed on `Ada@Example.com` finding no account the console can see.
 pub fn normalize_address(raw: &str) -> String {
@@ -314,7 +314,7 @@ pub fn valid_subject(subject: &str) -> Result<String> {
     if subject.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
         bail!("a subject cannot contain whitespace");
     }
-    // Not a privilege — the string grants nothing (ADR 0036) — but an account by this name would
+    // Not a privilege — the string grants nothing — but an account by this name would
     // be indistinguishable in every log from the loopback bootstrap principal.
     if subject == crate::admin_auth::LOCAL_ADMIN {
         bail!("{subject:?} is the loopback bootstrap principal, not an account name");
@@ -370,7 +370,7 @@ pub fn spend_absent_work(password: &str) {
 /// Two fixed windows, ported from `ragbits_auth.throttle` with its limits: per subject (guessing one
 /// account from anywhere) and per source address (spraying one password across accounts), because
 /// neither can see the other's attack. In-memory and lost on restart — the launcher is one
-/// process, so unlike the project side (ADR 0047) there is no fragmentation across instances.
+/// process, so unlike the project side there is no fragmentation across instances.
 pub struct Throttles {
     inner: Mutex<ThrottleState>,
 }
@@ -528,7 +528,7 @@ pub fn seeded_default_stands(registry: &Registry) -> Result<bool> {
 
 /// Seed `admin`/`admin` into an *empty* account table, `must_change_password` set.
 ///
-/// A connection is never a credential (ADR 0067), so a fresh install would otherwise have no way
+/// A connection is never a credential, so a fresh install would otherwise have no way
 /// in at all. The seed is the way in, and it is bounded on three sides: only into an empty table,
 /// held to a forced change before any other route answers, and a boot error on a non-loopback
 /// bind while it still stands (`crate::server`). Returns whether it seeded.
@@ -862,7 +862,7 @@ pub fn project_links(registry: &Registry) -> Result<HashMap<String, String>> {
     Ok(links)
 }
 
-/// Every current address and the account holding it. A superseded address names nobody (ADR 0071).
+/// Every current address and the account holding it. A superseded address names nobody.
 pub fn current_addresses(registry: &Registry) -> Result<HashMap<String, String>> {
     let txn = registry.database().begin_read()?;
     let table = read_table!(txn, ADDRESSES, HashMap::new());
@@ -916,7 +916,7 @@ fn delete_sessions_for_in(txn: &crate::store::WriteTransaction, subject: &str) -
 /// **Guarded writes compare this before and after**, refusing only a change that takes governance
 /// away (see [`guarded`]). Asking only about the "after" would wedge two legitimate launchers that
 /// never had it: a fresh registry with no console users, and an edge-authenticated deployment
-/// (ADR 0024) where the operators sign in through the edge and any console users are extras. Both
+/// where the operators sign in through the edge and any console users are extras. Both
 /// would find every role edit refused for protecting an entrance they do not use.
 ///
 /// Takes both tables rather than a transaction because each caller already holds one of them open
@@ -1013,7 +1013,7 @@ pub(crate) fn open_accounts(
 
 /// Set (or first set) a password for an existing account. Clears `seeded` always — any
 /// deliberately set password retires the default — and stamps `must_change_password` as asked: an
-/// administrator's reset sets it (a password an administrator chose is one they know, ADR 0047),
+/// administrator's reset sets it (a password an administrator chose is one they know),
 /// the holder's own change clears it.
 pub fn set_password(
     registry: &Registry,
@@ -1077,7 +1077,7 @@ pub fn credential_for_login(registry: &Registry, subject: &str) -> Result<Option
 /// Why a redirect sign-in was refused. Each is a different fact, and the console says which.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ClaimRefusal {
-    /// The issuer would not say the address is verified. Linking is by address (retired record 0069; current contract: ADR 0233), so the
+    /// The issuer would not say the address is verified. Linking is by address, so the
     /// issuer's assertion that this signer owns it is the entire basis of the match.
     Unverified,
     /// No console account holds this address. **Sign-in never creates one**: otherwise turning on
@@ -1085,12 +1085,12 @@ pub enum ClaimRefusal {
     NoAccount,
     Disabled,
     /// The identity is linked to one account and the asserted address belongs to another. Both
-    /// cannot be acted on, and guessing either way hands somebody an account that is not theirs
-    /// (ADR 0071), so an administrator decides.
+    /// cannot be acted on, and guessing either way hands somebody an account that is not theirs,
+    /// so an administrator decides.
     Ambiguous,
     /// A new identity asserts the address of an account another identity already signs in to. An
     /// address claims an account once, the first time anyone signs in to it; after that a second
-    /// way in is an administrator's decision, never an address match (ADR 0233).
+    /// way in is an administrator's decision, never an address match.
     LinkRequired,
 }
 
@@ -1099,7 +1099,7 @@ pub enum ClaimRefusal {
 /// address *claims* the account an operator created for it, whichever provider the operator
 /// expected, but only while no identity signs in to that account yet. An account somebody already
 /// signs in to is never reached by a second identity's address: that is
-/// [`ClaimRefusal::LinkRequired`] (ADR 0233, replacing retired record 0069; current contract: ADR 0233's join on the console plane).
+/// [`ClaimRefusal::LinkRequired`] (replacing the earlier join on the console plane).
 pub fn account_for_claim(
     registry: &Registry,
     provider: &str,
@@ -1159,7 +1159,7 @@ pub fn account_for_claim(
                 .and_then(|json| serde_json::from_str::<serde_json::Value>(json.value()).ok())
                 .and_then(|row| row["user_id"].as_str().map(str::to_owned))
         };
-        // Both lookups, always — the interesting case is the one where they disagree (ADR 0071).
+        // Both lookups, always — the interesting case is the one where they disagree.
         // Only a *verified* address may name an account: it is the whole basis of the match, so an
         // issuer that will not vouch for it may not use it. And a superseded address names
         // nothing: its holder moved away, and letting a recycled address reach their account is
@@ -1746,7 +1746,7 @@ pub fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> CookieLookup
 }
 
 /// Create the launcher's first account from the console role the application's login hook asserted
-/// (ADR 0151) — the opt-in alternative to the owner setup link. Only while the account table is
+/// — the opt-in alternative to the owner setup link. Only while the account table is
 /// empty, and only for a role that governs: the first account must be able to administer the
 /// console, or the launcher would hold accounts with nobody able to run it. Marks setup as
 /// initialised, so a setup link can never claim ownership afterwards. Returns whether it created.
@@ -1858,7 +1858,7 @@ mod tests {
         headers
     }
 
-    /// ADR 0151: with roles from the hook there is no setup link, so the first sign-in whose
+    /// With roles from the hook there is no setup link, so the first sign-in whose
     /// asserted role governs becomes the owner — and only such a one, or the launcher would hold
     /// accounts with nobody able to administer them. Once it exists, setup is over for good.
     #[test]
@@ -2136,7 +2136,7 @@ mod tests {
 
     /// An operator creates the account by address and does not predict the provider: whichever
     /// one verifies the address first claims it. A second identity asserting the same address is
-    /// not joined to an account somebody already signs in to (ADR 0233).
+    /// not joined to an account somebody already signs in to.
     #[test]
     fn the_first_provider_that_verifies_the_address_claims_the_account_and_a_second_is_refused() {
         let (_dir, registry) = registry();
@@ -2317,7 +2317,7 @@ mod tests {
 
     /// An administrator whose address changed at the issuer keeps her account, and the address she
     /// moved to is recorded against it — so a second provider asserting it is told an account
-    /// already uses it, rather than `NoAccount`, and is not joined to it (ADR 0233).
+    /// already uses it, rather than `NoAccount`, and is not joined to it.
     #[test]
     fn a_renamed_administrators_new_address_is_hers_and_joins_no_second_provider() {
         let (_dir, registry) = registry();
@@ -2437,7 +2437,7 @@ mod tests {
 
 // First installation ownership is claimed with a short-lived capability, never a default password.
 const OWNER_SETUP: TableDefinition<&str, &str> = TableDefinition::new("admin/owner_setup");
-/// Scoped `Path=/api`, where every route that reads it lives (ADR 0148).
+/// Scoped `Path=/api`, where every route that reads it lives.
 pub const SETUP_COOKIE: &str = "ragbits_owner_setup";
 const SETUP_TTL_MS: u64 = 30 * 60 * 1000;
 

@@ -68,7 +68,7 @@ from .stores import (
 )
 from .users import DEFAULT_INSTRUCTIONS, PydanticSimulatedUser, ScriptedSimulatedUser, build_user_prompt
 
-#: Why simulation rows outlive a tenant erase (ADR 0257).
+#: Why simulation rows outlive a tenant erase.
 RETAINED = (
     "simulation runs are operator diagnostics against operator-registered targets; "
     "they carry no tenant, user or conversation of the served agents"
@@ -94,7 +94,7 @@ def simulations(
 
     ``store=None`` keeps runs in the server's embedded database (:class:`DatabaseSimulationStore`,
     bound to ``ctx.db`` in the lifespan), and the extension declares its tables. The
-    :class:`SimulationService` is the extension's state while the app runs (ADR 0256).
+    :class:`SimulationService` is the extension's state while the app runs.
     """
     if store is None:
         store = DatabaseSimulationStore()
@@ -139,7 +139,7 @@ def simulations(
 
 def extension() -> Extension:
     """The entry point: installed, ``simulations`` is inert until the application configures it with
-    ``simulations(...)`` (ADR 0104) — it serves nothing without that configuration."""
+    ``simulations(...)`` — it serves nothing without that configuration."""
     return inert(EXTENSION_ID)
 
 

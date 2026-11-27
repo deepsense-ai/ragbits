@@ -41,7 +41,7 @@ from rb2.web import WebChannel
 
 
 def account_id_for(db, address: str) -> str:
-    """The opaque account id an address names (ADR 0071).
+    """The opaque account id an address names.
 
     Account ids are allocated, not derived, so a test that wants one has to ask — which is the
     whole point: nothing in the system can compute an id from an address any more.
@@ -69,7 +69,7 @@ def local_user(db_conn):
             must_change_password=False,
         )
     )
-    # Allocated, not derived (ADR 0071): the id only exists once the account does.
+    # Allocated, not derived: the id only exists once the account does.
     user_id = account_id_for(db_conn, username)
     try:
         yield username
@@ -152,7 +152,7 @@ async def test_a_password_session_carries_the_accounts_stored_tenant(db_conn):
 
 @pytest.mark.parametrize("raw", ["Alice@Example.com", " alice@example.com ", "ALICE@EXAMPLE.COM"])
 def test_addresses_normalize_to_one_account(raw):
-    """One person is one account (retired record 0069; current contract: ADR 0237), so the spelling of their
+    """One person is one account, so the spelling of their
     address cannot fork it.
     """
     assert validate_username(raw) == "alice@example.com"
@@ -169,7 +169,7 @@ def test_malformed_addresses_are_refused(raw):
 def test_a_local_login_is_an_address_so_it_can_link(_unused=None):
     """The old rule banned `_` so a local id could never spell `google_<sub>`. That collision is
     gone because it is now the *point*: a password account and a Google sign-in at one address are
-    one account, resolved through `auth/identities` (retired record 0069; current contract: ADR 0237)."""
+    one account, resolved through `auth/identities`."""
     assert validate_username("Ada.Lovelace@Corp.example") == "ada.lovelace@corp.example"
 
 
@@ -340,7 +340,7 @@ def test_the_config_advertises_password_without_an_oauth2_provider(password_clie
     assert "auth_types" not in authentication
 
 
-# --- which provider a login names (retired record 0053; current contract: ADR 0195)
+# --- which provider a login names
 
 
 class _StubCredentialsProvider:
@@ -400,7 +400,7 @@ def test_set_password_is_launcher_only_and_creates_the_account(password_client, 
     username = "n" + uuid.uuid4().hex[:10] + "@example.com"
     body = {"password": "provisioned-by-an-admin"}
     try:
-        # The address, not an id: no account exists yet, so there is no id to name (ADR 0071).
+        # The address, not an id: no account exists yet, so there is no id to name.
         assert password_client.put(f"/api/auth/admin/users/{username}/password", json=body).status_code == 401
 
         created = password_client.put(
@@ -476,7 +476,7 @@ def test_the_console_creates_a_local_account_with_roles_in_one_call(password_cli
         )
         assert created.status_code == 201
         row = created.json()
-        # Allocated, not the address (ADR 0071) — the address is an attribute of the account.
+        # Allocated, not the address — the address is an attribute of the account.
         assert row["user_id"].startswith("acct_")
         assert row["email"] == "ada.lovelace@example.com"
         assert row["provider"] == "password"

@@ -1,5 +1,5 @@
 """How a capability reaches the host: a Unix socket for local runtimes, authenticated TLS for
-remote ones (ADR 0127 §3).
+remote ones.
 
 A ``ConversationSession`` capability is a bearer credential. Everything the boundary is worth
 rests on it not being readable in transit and not being presentable by a process that should not
@@ -143,7 +143,7 @@ def session_router(
             if operation == "files.put":
                 # The one body that is never buffered here: an upload is handed to the file
                 # service as it arrives, so the host's memory holds a chunk and the operation's
-                # own cap, not whatever the sender chose to send (ADR 0127 §3, "streamed,
+                # own cap, not whatever the sender chose to send ("streamed,
                 # size-capped"). The declared length is still refused up front — a sender that
                 # announces more than the transport accepts is answered before it sends anything.
                 _declared_length(request, policy.max_body_bytes)
@@ -163,7 +163,7 @@ def session_router(
 
 
 def _observe_answer(operation: str, answer: Response) -> None:
-    """Count the bytes a read actually put on the wire (T20).
+    """Count the bytes a read actually put on the wire.
 
     Taken here because this is where the serialised body already exists: weighing a history page
     inside the operation would mean serialising it twice. Only the reads whose size is not already

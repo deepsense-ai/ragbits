@@ -1,5 +1,5 @@
 /**
- * The header stays quiet (ADR 0230): the status speaks only when the person has something to do
+ * The header stays quiet: the status speaks only when the person has something to do
  * or something went wrong, and the account row names who is signed in by their initials.
  */
 import { cleanup, render, screen } from '@testing-library/react'

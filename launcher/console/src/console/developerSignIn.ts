@@ -1,5 +1,5 @@
 /**
- * The developer sign-in's data (ADR 0167): who a developer says they are, and what the launcher
+ * The developer sign-in's data: who a developer says they are, and what the launcher
  * offers to pick from. The page itself is `DeveloperSignIn.tsx`; this is the part worth testing
  * without a DOM.
  */

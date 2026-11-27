@@ -15,7 +15,7 @@ from rb2.config import default_tenant as default_tenant
 from rb2.config import load_env
 
 
-# --- Replication to the launcher-hosted aggregate (ADR 0030, ADR 0031) --------------------
+# --- Replication to the launcher-hosted aggregate --------------------
 def aggregate_target() -> tuple[str, str] | None:
     """``(url, token)`` of the aggregate this instance replicates to, or ``None`` when the launcher
     set neither — then every turn stays local and nothing drains (``contract/agent-image/v1.md``)."""
@@ -55,27 +55,27 @@ def _float_env(name: str, default: float) -> float:
 
 def replication_drain_interval_s() -> float:
     """The sweep cadence — the retry path and the floor a turn waits if a nudge is missed
-    (ADR 0030: ``RAGBITS_REPLICATION_DRAIN_INTERVAL_S``, 5 s)."""
+    (``RAGBITS_REPLICATION_DRAIN_INTERVAL_S``, 5 s)."""
     load_env()
     return max(0.1, _float_env("RAGBITS_REPLICATION_DRAIN_INTERVAL_S", 5.0))
 
 
 def conversation_lease_ttl_s() -> int:
     """How long one grant of the conversation lease lasts unless renewed
-    (ADR 0027: ``RAGBITS_CONVERSATION_LEASE_TTL_S``, 120 s, clamped to the launcher's 1–3600)."""
+    (``RAGBITS_CONVERSATION_LEASE_TTL_S``, 120 s, clamped to the launcher's 1–3600)."""
     load_env()
     return int(min(3600, max(1, _float_env("RAGBITS_CONVERSATION_LEASE_TTL_S", 120.0))))
 
 
 def replication_shutdown_drain_s() -> float:
     """How long a planned shutdown waits for the outbox to empty before exiting
-    (ADR 0030: ``RAGBITS_REPLICATION_SHUTDOWN_DRAIN_S``, 20 s)."""
+    (``RAGBITS_REPLICATION_SHUTDOWN_DRAIN_S``, 20 s)."""
     load_env()
     return max(0.0, _float_env("RAGBITS_REPLICATION_SHUTDOWN_DRAIN_S", 20.0))
 
 
 def eviction_idle_days() -> float | None:
-    """The eviction knob of ADR 0027 — ``RAGBITS_EVICTION_IDLE_DAYS``: evict a conversation's
+    """The eviction knob — ``RAGBITS_EVICTION_IDLE_DAYS``: evict a conversation's
     replay rows once it has been idle this long *and* its turns are acknowledged by the aggregate
     (fractional allowed, ``0`` = as soon as acknowledged). Unset — the default — never evicts:
     the instance keeps serving everything it wrote from its own disk. Meaningless without an

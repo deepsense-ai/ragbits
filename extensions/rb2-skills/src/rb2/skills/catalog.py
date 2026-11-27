@@ -1,13 +1,13 @@
 """What one turn can see: the shipped set and the caller's personal set, resolved by name.
 
-Two namespaces (ADR 0118), one lookup. A name is spelled ``personal/<name>``, ``shipped/<name>``
+Two namespaces, one lookup. A name is spelled ``personal/<name>``, ``shipped/<name>``
 or bare; a bare name resolves the personal namespace first, because a user who imported
 ``refund_policy`` means theirs, and a shipped skill of the same name is still reachable by its
 qualified spelling. The catalog is built once per turn from a snapshot of the user's rows, so
 the menu, invocations and file reads refer to the same revision of each skill. Personal files
 are read lazily against an execution pin, taken on the turn's first read of that skill's files: an
 edit or deletion retires the previous revision, but its files stay until the last pinned reader
-finishes; only a tenant erasure revokes a pin mid-turn (ADR 0278, ADR 0284).
+finishes; only a tenant erasure revokes a pin mid-turn.
 """
 
 from __future__ import annotations

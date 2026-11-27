@@ -1,4 +1,4 @@
-"""Context management for a pydantic-ai agent served by ragbits (ADR 0157).
+"""Context management for a pydantic-ai agent served by ragbits.
 
 Modelled on Codex and Claude Code: the history stays whole until it reaches a token budget, then
 it is compacted, cheap tiers first, to well below the budget. Large tool output spills to the app's
@@ -124,7 +124,7 @@ def context_agui_event(event: CapabilityEvent) -> CustomEvent | None:
     ``ContextMeasured`` stays in the run: a request's size holds the turn's tool results, which an
     app's memory may drop when the turn is stored, so the chat's gauge would rise and then fall
     back. The gauge reads the history the conversation carries, sent after a run
-    (``ContextTurn.remember_stored``) and after a compaction between runs (ADR 0157).
+    (``ContextTurn.remember_stored``) and after a compaction between runs.
     """
     if isinstance(event, CompactionStarted):
         return compaction_started_event(event.reason)

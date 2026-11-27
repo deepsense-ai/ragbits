@@ -32,20 +32,20 @@ pub const MAX_SESSION_TTL_HOURS: u32 = 90 * 24;
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     /// Remote picked by a bare `--remote` (no name) and by the home menu's first section. Never
-    /// applied implicitly: a command without `--remote` (or `RAGBITS_REMOTE`) stays local
-    /// (ADR 0029). A plain value, so it serializes ahead of the tables below.
+    /// applied implicitly: a command without `--remote` (or `RAGBITS_REMOTE`) stays local.
+    /// A plain value, so it serializes ahead of the tables below.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_remote: Option<String>,
     #[serde(default)]
     pub server: ServerConfig,
-    /// Named launchers elsewhere: `[remotes.<name>] url = "https://…"` (ADR 0029).
+    /// Named launchers elsewhere: `[remotes.<name>] url = "https://…"`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub remotes: std::collections::BTreeMap<String, RemoteConfig>,
-    /// Which execution provider brings projects into existence (ADR 0026). Fixed for the
+    /// Which execution provider brings projects into existence. Fixed for the
     /// process lifetime; absent means the in-process local provider.
     #[serde(default)]
     pub provider: ProviderConfig,
-    /// `[storage]` — the deployment's one store (ADR 0239): the project host's record and the
+    /// `[storage]` — the deployment's one store: the project host's record and the
     /// launcher's own state. Absent means redb files behind one host.
     #[serde(default, skip_serializing_if = "is_default")]
     pub storage: StorageConfig,
@@ -62,7 +62,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// Whether the deployment's project withholds conversation content (ADR 0231).
+    /// Whether the deployment's project withholds conversation content.
     pub fn withholds_conversations(&self) -> bool {
         self.project.as_ref().is_some_and(|project| project.record.withhold_conversations)
     }
@@ -123,7 +123,7 @@ pub struct ServerConfig {
     /// Authentication for the operator console. Omit only for loopback-only local development.
     #[serde(default)]
     pub admin_auth: Option<AdminAuthConfig>,
-    /// Redirect sign-in providers the launcher runs itself (ADR 0068) — one button each on the
+    /// Redirect sign-in providers the launcher runs itself — one button each on the
     /// console's sign-in screen, beside the password form. Independent of `admin_auth`: that is
     /// an identity an edge asserts, these are ones this launcher establishes.
     #[serde(default)]
@@ -175,25 +175,25 @@ impl ServerConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConsoleProviderKind {
-    /// An OIDC issuer the launcher runs the redirect flow against (ADR 0068).
+    /// An OIDC issuer the launcher runs the redirect flow against.
     #[default]
     Oidc,
-    /// The developer sign-in (ADR 0167): no issuer, the person is whoever the sign-in page says.
+    /// The developer sign-in: no issuer, the person is whoever the sign-in page says.
     /// Refused at boot unless the launcher is bound to and served on loopback.
     Developer,
-    /// Sign in with GitHub (ADR 0276): OAuth 2.0 with no ID token, so identity is read from
+    /// Sign in with GitHub: OAuth 2.0 with no ID token, so identity is read from
     /// GitHub's API with the access token the exchange bought. Takes a client and no issuer.
     Github,
 }
 
 /// One OIDC issuer the console can sign in against. Only `name` and `issuer` shape the flow; the
-/// rest of the endpoints come from the issuer's discovery document (ADR 0050's rule, in Rust).
+/// rest of the endpoints come from the issuer's discovery document (the project side's rule, in Rust).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConsoleProviderConfig {
     /// One path-safe word; it is the `{provider}` in `/api/auth/login/{provider}`.
     pub name: String,
-    /// `oidc` (the default), `developer` (ADR 0167), which takes no issuer or client, or `github`
-    /// (ADR 0276), which takes a client and no issuer.
+    /// `oidc` (the default), `developer`, which takes no issuer or client, or `github`,
+    /// which takes a client and no issuer.
     #[serde(default, skip_serializing_if = "is_oidc")]
     pub kind: ConsoleProviderKind,
     /// What the button says. Defaults to `name`.
@@ -211,7 +211,7 @@ pub struct ConsoleProviderConfig {
     /// Defaults to `openid email profile` — the console needs an address and nothing more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scopes: Option<String>,
-    /// What this issuer's ID tokens name as their `aud` (ADR 0072). Unset means the client id,
+    /// What this issuer's ID tokens name as their `aud`. Unset means the client id,
     /// which is what the overwhelming majority of issuers mint. Worth setting when an issuer is
     /// configured to mint for a named *resource* instead, where `aud` is that name and the client
     /// id appears only in `azp`.
@@ -232,23 +232,23 @@ pub struct ConsoleProviderConfig {
     /// much longer to be picked up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jwks_min_refetch_secs: Option<u64>,
-    /// The ID-token claim that names the person, instead of `sub` (ADR 0237). For an issuer whose
+    /// The ID-token claim that names the person, instead of `sub`. For an issuer whose
     /// `sub` is not the stable id — Entra's is pairwise per app registration, so it is `oid` there.
     /// The claim must be a non-empty string, or the sign-in is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_claim: Option<String>,
     /// Address domains this issuer's administrator controls, whose addresses count as verified when
-    /// the token does not say so itself (ADR 0237). For an issuer that never emits `email_verified`
+    /// the token does not say so itself. For an issuer that never emits `email_verified`
     /// (Entra) — a domain listed here is a statement that this issuer cannot mint an address in it
     /// for somebody who does not hold it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verified_email_domains: Vec<String>,
-    /// Verified ID-token claims handed to the application's login hook as `forwarded_claims`
-    /// (ADR 0237): a tenant id, an object id, groups or app roles the application maps. Only the
+    /// Verified ID-token claims handed to the application's login hook as `forwarded_claims`:
+    /// a tenant id, an object id, groups or app roles the application maps. Only the
     /// named claims, and never into a launcher session.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forward_claims: Vec<String>,
-    /// `kind = "github"` only (ADR 0276): the one GitHub organization whose active members this
+    /// `kind = "github"` only: the one GitHub organization whose active members this
     /// provider admits. The launcher then asks for `read:org`, checks the membership itself and
     /// forwards the organization to the application's hook as the `organization` claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,7 +259,7 @@ fn is_oidc(kind: &ConsoleProviderKind) -> bool {
     *kind == ConsoleProviderKind::Oidc
 }
 
-/// The developer sign-in is for a laptop (ADR 0167): it signs anyone in as anyone, so a
+/// The developer sign-in is for a laptop: it signs anyone in as anyone, so a
 /// deployment that declares it must be one only this machine can reach — a loopback bind, and no
 /// `public_url` naming another host. Refused at boot rather than hidden, so the operator who wrote
 /// the entry learns why it is not on the sign-in page.
@@ -300,7 +300,7 @@ pub fn refuse_remote_developer_sign_in(server: &ServerConfig) -> Result<()> {
     Ok(())
 }
 
-/// A GitHub sign-in (ADR 0276) has fixed endpoints and no ID token, so every setting that shapes
+/// A GitHub sign-in has fixed endpoints and no ID token, so every setting that shapes
 /// discovery or token verification is meaningless on it. Refused at boot rather than ignored, so
 /// an operator who set `audience` or `subject_claim` learns it does nothing here. `organization`
 /// is the reverse: it means something on a GitHub entry only.
@@ -386,8 +386,8 @@ pub const DEFAULT_DB_POOL_SIZE: u32 = 8;
 /// The design's idle timeout for a dedicated runtime: fifteen minutes with no turn running.
 pub const DEFAULT_IDLE_TIMEOUT_S: u64 = 900;
 
-/// `[storage]` — the deployment's one store (ADR 0239): which engine holds the project host's
-/// record (ADR 0127; `rb2.config.StorageConfig` is the same table on the Python side) and the
+/// `[storage]` — the deployment's one store: which engine holds the project host's
+/// record (`rb2.config.StorageConfig` is the same table on the Python side) and the
 /// launcher's own state beside it.
 ///
 /// - `backend = "redb"` (the default when the table is absent) is the embedded engine: the host's
@@ -500,7 +500,7 @@ impl StorageConfig {
         }))
     }
 
-    /// The environment the project host needs to open this deployment's record store (ADR 0127).
+    /// The environment the project host needs to open this deployment's record store.
     pub fn host_env(&self) -> Result<Vec<(&'static str, String)>> {
         let backend = self.backend();
         let mut env = vec![(ENV_STORAGE_BACKEND, backend.as_str().to_owned())];
@@ -623,8 +623,8 @@ impl ExecutionConfig {
     }
 }
 
-/// Refuse a `[storage]` / `[execution]` configuration that cannot work, before anything is applied
-/// (migration plan T04). `provider_modes` is what the active provider advertised in
+/// Refuse a `[storage]` / `[execution]` configuration that cannot work, before anything is applied.
+/// `provider_modes` is what the active provider advertised in
 /// `get_capabilities().modes` once it is known; `None` skips that one check (a registration made
 /// before boot), and the boot re-runs this with the answer. `production` is the same question the
 /// admin-auth rule asks — is the server reachable off loopback — and is what makes an unstated
@@ -812,7 +812,7 @@ pub struct AdminAuthConfig {
     /// Peers allowed to assert identity headers. Always explicit: a remotely supplied header is
     /// not an identity unless it came from the deployment's authenticating proxy.
     pub trusted_proxies: Vec<ipnet::IpNet>,
-    /// Device-code login for the CLI (ADR 0029). Omit on a browser-only edge: the console
+    /// Device-code login for the CLI. Omit on a browser-only edge: the console
     /// and the loopback CLI keep working, `ragbits login` reports that this launcher offers none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<CliAuthConfig>,
@@ -905,7 +905,7 @@ pub struct RemoteProviderConfig {
 
 /// Per-provider timeouts as `config.toml` spells them; `None` keeps the provider's default. The
 /// loopback numbers are wrong by orders of magnitude for a pod across a cluster network, which is
-/// why these are configuration (ADR 0026).
+/// why these are configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct TimeoutsConfig {
     /// Per-candidate pre-connect probe when the proxy picks among instances.
@@ -976,7 +976,7 @@ pub struct ProjectRecord {
     pub command: Vec<String>,
     /// The port the project's server listens on. Written into the registry (no silent reallocation)
     /// and handed to the process as the PORT env var. `0` for a remote project, whose addresses
-    /// the provider chooses (#258 moves the local allocation behind the seam too).
+    /// the provider chooses (the local allocation is to move behind the seam too).
     #[serde(default)]
     pub port: u16,
     /// Unix socket the project's server listens on instead of the port (same-host transport only).
@@ -1006,7 +1006,7 @@ pub struct ProjectRecord {
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub config: serde_json::Value,
     /// `withhold_conversations = true`: this deployment keeps conversation content from the
-    /// console (ADR 0231). No route reading transcripts, blobs, conversation indexes or history
+    /// console. No route reading transcripts, blobs, conversation indexes or history
     /// tables is answered, `admin:conversations:read` leaves the catalogue, and every principal —
     /// `admin:*`, an edge-asserted administrator and break-glass included — carries a deny for it.
     /// Declared here so the launcher holds without the application; the application's own
@@ -1017,7 +1017,7 @@ pub struct ProjectRecord {
 
 /// One deployment revision of a project: a traffic weight for cohort assignment and a replica
 /// count, each replica its own process with its own port and its own state directory (the
-/// embedded database admits exactly one owning process — see ADR 0014 — so replicas never
+/// embedded database admits exactly one owning process, so replicas never
 /// share a file, and cohort-sticky routing is what keeps a user's data reachable).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RevisionRecord {
@@ -1100,7 +1100,7 @@ pub fn loopback_origin(server_port: u16) -> String {
 ///
 /// The launcher serves its one project at its own root, so same-origin is the whole truth here and
 /// the answer is that origin. ragbits refuses to boot with the allowlist left at its localhost dev
-/// default off a local `BASE_URL` (ADR 0052) — credential-allowing two ports anything on a
+/// default off a local `BASE_URL` — credential-allowing two ports anything on a
 /// signed-in user's machine can bind — and this is the launcher answering for the deployment whose
 /// URL it just computed, rather than handing every publicly-reached project a boot error. Exported before the
 /// project's env file merges, like `BASE_URL` itself, so a project that also embeds its widget on
@@ -1129,7 +1129,7 @@ pub fn same_origin_allowlist_for(chat_url: &str) -> Option<String> {
 ///
 /// The same question — and the same answer — as `_LOCAL_HOSTS`/`_host_is_local` in
 /// `core/rb2/src/rb2/config.py`, which decides whether the agent refuses to boot on a defaulted
-/// CORS allowlist (ADR 0052). The two are coupled: this side deciding "local" where the Python side
+/// CORS allowlist. The two are coupled: this side deciding "local" where the Python side
 /// decides "not local" means the launcher exports no allowlist to an agent that then refuses to
 /// start. Edit them together — `the_two_locality_judgements_agree`, on both sides, is what notices.
 fn host_is_local(host: &str) -> bool {
@@ -1144,7 +1144,7 @@ fn host_is_local(host: &str) -> bool {
 }
 
 /// The longest a registry name may be: charset and length together make it a DNS label, because an
-/// execution provider maps a registered name onto workload resources named that way (ADR 0026).
+/// execution provider maps a registered name onto workload resources named that way.
 /// Enforced at registration so an over-long name fails here rather than later, as an opaque
 /// rejection from the environment. Environments differ in their own limits, so this is the floor —
 /// a stricter one refuses the name through its own registration schema.
@@ -1305,9 +1305,9 @@ pub fn validate_socket_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `[provider.context_store]` named the registry the launcher stored uploaded build contexts in
-/// (ADR 0026). Images are built outside the launcher and pushed to the *provider's* registry
-/// (ADR 0028, ADR 0130). A file that still
+/// `[provider.context_store]` named the registry the launcher stored uploaded build contexts in.
+/// Images are built outside the launcher and pushed to the *provider's* registry.
+/// A file that still
 /// carries the section is refused rather than silently ignored, so the operator learns where the
 /// setting went.
 fn refuse_context_store(raw: &str) -> Result<()> {
@@ -2079,7 +2079,7 @@ mod tests {
     }
 
     /// The allowlist rides the same computed URL: nothing on a laptop, this origin off one. Without
-    /// it every publicly-reached project would meet ADR 0052's boot refusal on the launcher's own
+    /// it every publicly-reached project would meet the boot refusal on the launcher's own
     /// `BASE_URL`, which is the one address the launcher knows is right.
     #[test]
     fn the_cors_allowlist_answers_only_for_a_reachable_chat_url() {

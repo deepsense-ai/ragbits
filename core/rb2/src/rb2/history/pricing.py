@@ -1,7 +1,7 @@
 """Model pricing: USD per million tokens, per (provider, model), versioned by effective date.
 
 Prices are code, not rows: a registry seeded from a snapshot of LiteLLM's price map
-(``core/rb2-db/analytics/prices.json``, refreshed by ``bin/update_prices.py`` — ADR 0123),
+(``core/rb2-db/analytics/prices.json``, refreshed by ``bin/update_prices.py``),
 extended or overridden by the consumer via :func:`register_pricing`. :func:`resolve_price` picks
 the newest row whose ``effective_from`` is not newer than the moment being priced, so price
 changes never rewrite history. No match means cost is *unknown* (``None``), deliberately visible
@@ -111,7 +111,7 @@ def call_cost_usd(
 
 
 def price_calls(rows: list[dict]) -> list[tuple[float | None, str | None]]:
-    """The stamp-time rule (ADR 0124) over a batch of ``llm_calls`` rows: each row's ``cost_usd`` and
+    """The stamp-time rule over a batch of ``llm_calls`` rows: each row's ``cost_usd`` and
     ``price_ref``, in one crossing of the registry.
 
     A registry row in force at the call's instant is the operator's word and wins
@@ -145,8 +145,8 @@ def call_row_cost_usd(row: dict) -> float | None:
 
     Public and shared because these rows have two readers — the ``ragbits history`` report
     (:mod:`rb2.history.aggregate`) and the analytics turn facts (``rb2.analytics.turns``) — and
-    ADR 0022 gives cost one implementation. Pricing happened when the row was written
-    (:func:`price_calls`, ADR 0124); a stored ``None``, or a row from before the stamp with no key at
+    cost has one implementation. Pricing happened when the row was written
+    (:func:`price_calls`); a stored ``None``, or a row from before the stamp with no key at
     all, is an unpriced call — never re-priced here, never zero — until ``ragbits history reprice``
     visits it.
     """

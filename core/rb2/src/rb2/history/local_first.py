@@ -1,7 +1,7 @@
-"""Local-first reads, supplemented from the aggregate (ADR 0027).
+"""Local-first reads, supplemented from the aggregate.
 
 A read serves from the instance's own database and whatever it does not hold is fetched from the
-launcher-hosted aggregate (ADR 0031) and **merged by id, local winning**. Local-first is what
+launcher-hosted aggregate and **merged by id, local winning**. Local-first is what
 keeps read-your-own-writes without a watermark protocol: an instance is always current for its
 own writes, and the aggregate is only ever asked for rows this instance never had — a
 conversation that lived on another instance before a cohort move, the turns that came before a
@@ -10,9 +10,9 @@ lease handover, rows evicted after acknowledgement.
 The module is the one place the read path meets the aggregate:
 
 - :class:`AggregateReader` is the instance's side of ``GET /ragbits/aggregate/rows`` and
-  ``GET /ragbits/aggregate/blobs`` — the generic range read of ADR 0031, paged to the end, keys
+  ``GET /ragbits/aggregate/blobs`` — the generic range read, paged to the end, keys
   and values decoded back into what a ``ReadView`` would have returned. A row's ``turn_id`` is
-  ignored on purpose: since ADR 0033 it may name a ``change`` envelope rather than a turn,
+  ignored on purpose: it may name a ``change`` envelope rather than a turn,
   and nothing about a read depends on which writer put the row there.
 - :func:`merge` is the rule: remote rows first, local rows over them, the union sorted in key
   order — the same order a prefix scan yields, so callers fold the merged list exactly as they
@@ -24,14 +24,14 @@ The module is the one place the read path meets the aggregate:
 The aggregate is supplementary, never authoritative for a request: when it is unreachable the
 read answers from local rows alone and logs a rate-limited warning, rather than failing a page
 load that local data can still serve. What that costs is honest — an evicted or handed-over
-conversation reads short until the aggregate returns — and it is the price ADR 0027 names
-for putting the aggregate on the read path.
+conversation reads short until the aggregate returns — and it is the price
+of putting the aggregate on the read path.
 
 Only the async read surface supplements (``aget_conversation``, ``aload_events``,
 ``alist_conversations``, ``amaterialize``, ``RecordBlobStore.aget``): the sync methods run inside
 a turn's write transaction or a worker thread, where a network round-trip is exactly what
-ADR 0014 forbids holding a view across. ``next_turn_index`` stays local as well — numbering
-after a handover is the lease's business (ADR 0027), which
+a view must never be held across. ``next_turn_index`` stays local as well — numbering
+after a handover is the lease's business, which
 reads ``last_replicated_seq`` from the lease row, not from a row scan.
 """
 
@@ -118,7 +118,7 @@ def merge(local: Iterable[Row], remote: Iterable[Row]) -> list[Row]:
 
 
 # --------------------------------------------------------------------------------------
-# The reader — the aggregate API is the contract, never the engine (ADR 0031)
+# The reader — the aggregate API is the contract, never the engine
 # --------------------------------------------------------------------------------------
 
 

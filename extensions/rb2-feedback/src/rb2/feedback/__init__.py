@@ -2,7 +2,7 @@
 
 Thumbs up/down on ONE assistant message, with an optional reason — and, when the application opts
 in with ``feedback(conversation_rating=True)``, one 0-5 rating of the whole conversation by its
-owner (ADR 0287), stored in a table of its own. Thumbs are high volume, idempotent:
+owner, stored in a table of its own. Thumbs are high volume, idempotent:
 re-voting overwrites, un-voting deletes. It is a quality *signal* — a deliberately different
 record from a filed bug report (see ``rb2-bugreports``), which is append-only and carries a
 triage lifecycle.
@@ -11,7 +11,7 @@ Installing this distribution turns the feature on: the ``rb2.extensions`` entry 
 contributes the ``feedback/message_feedback`` table (a :class:`rb2.db.Schema`), the
 ``/api/feedback`` routes, the ``features.feedback`` announcement the widget renders its thumbs
 from, the ``augment_conversation`` read hook that seeds those thumbs on replay, and the erasure
-that scrubs a conversation's ratings inside core's erase transaction (ADR 0064). With
+that scrubs a conversation's ratings inside core's erase transaction. With
 ``rb2-analytics`` installed, the ``rb2.analytics.datasets`` entry point contributes
 ``feedback.conversation_ratings`` (:mod:`rb2.feedback.analytics`).
 
@@ -61,7 +61,7 @@ Rating = Literal["up", "down"]
 #: Why a reply was rated down. Open set by design — widen it here, not in the DDL.
 FeedbackCategory = Literal["incorrect", "incomplete", "unsafe", "unhelpful", "slow", "other"]
 
-#: The conversation rating's scale (ADR 0287): integers only, and 0 is a rating, not "unrated".
+#: The conversation rating's scale: integers only, and 0 is a rating, not "unrated".
 CONVERSATION_RATING_MIN = 0
 CONVERSATION_RATING_MAX = 5
 
@@ -133,7 +133,7 @@ class _FeedbackReads(ConversationReads):
         recipient sees none — the owner's ratings are the owner's, not part of what a share
         grants."""
         # The conversation rating rides beside the thumbs: ``null`` is unrated, and a non-owner —
-        # like an app that does not offer ratings — always sees ``null`` (ADR 0287).
+        # like an app that does not offer ratings — always sees ``null``.
         payload["conversation_rating"] = None
         if not payload.get("owned"):
             payload["feedback"] = {}  # key presence says the feature is on; the ratings stay the owner's
@@ -218,7 +218,7 @@ def _defaults() -> dict:
 
 
 def _conversation_rating_announcement(enabled: bool) -> dict:
-    """``features.feedback.conversation_rating`` as ADR 0287 states it."""
+    """The ``features.feedback.conversation_rating`` announcement."""
     if not enabled:
         return {"enabled": False}
     return {"enabled": True, "min": CONVERSATION_RATING_MIN, "max": CONVERSATION_RATING_MAX}
@@ -242,7 +242,7 @@ def enabled_ratings(config: dict) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class FeedbackState:
-    """The extension's state (ADR 0256): what its lifespan yields and :func:`notify_sinks` reads.
+    """The extension's state: what its lifespan yields and :func:`notify_sinks` reads.
 
     ``sinks`` are this app's — the factory's plus any registered — so two apps in one process never
     hear each other's ratings. ``background_tasks`` is the server's tracked task set the lifespan
@@ -276,7 +276,7 @@ def notify_sinks(app: Any, request: FeedbackRequest, principal: Any) -> None:
     pipeline) and can be arbitrarily slow. The rating is already stored by the time this is called,
     so making the user wait on it would add latency to a thumbs-up for no benefit to them. The sinks
     and the task set are the extension's :class:`FeedbackState`, read from the app's extension-state
-    registry (ADR 0256); the task is tracked on the server's background tasks so shutdown gives it a
+    registry; the task is tracked on the server's background tasks so shutdown gives it a
     bounded grace and it is not garbage-collected mid-flight — the same idiom the annotations
     extension uses.
     """
@@ -301,7 +301,7 @@ def feedback(
     """Return configured ratings and downstream sinks for ``app.use()``.
 
     ``conversation_rating=True`` offers the owner a 0-5 rating of the whole conversation beside the
-    message thumbs (ADR 0287). Off by default, so an existing application changes nothing; it is
+    message thumbs. Off by default, so an existing application changes nothing; it is
     the application's choice, never a console setting, and the routes refuse while it is off."""
     return extension(sinks=tuple(sinks), config=deepcopy(config), conversation_rating=conversation_rating)
 
@@ -343,7 +343,7 @@ def extension(
     @asynccontextmanager
     async def _lifespan(ctx: ServerContext) -> AsyncIterator[FeedbackState]:
         # The sinks are the extension's state, built on entry (rather than at import) so they are
-        # per-app; the router reaches them through the state registry (ADR 0256).
+        # per-app; the router reaches them through the state registry.
         yield FeedbackState(
             sinks=tuple(registrations["sinks"]),
             background_tasks=ctx.background_tasks,

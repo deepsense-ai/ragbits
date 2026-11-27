@@ -1,4 +1,4 @@
-"""The launcher's login hook, hosted here (ADR 0144, ADR 0151, ADR 0154).
+"""The launcher's login hook, hosted here.
 
 The Rust launcher owns browser sign-in. It verifies the person itself and then asks the
 project — ``POST /api/launcher/auth/login``, signed for the ``authentication-hook`` scope — to map
@@ -49,12 +49,12 @@ from .types import SignInRefused, User
 
 logger = logging.getLogger(__name__)
 
-#: The route the launcher calls after it verified a sign-in (ADR 0144).
+#: The route the launcher calls after it verified a sign-in.
 HOOK_PATH = "/api/launcher/auth/login"
 #: The launcher-token scope that call carries; nothing else is admitted.
 HOOK_SCOPE = "authentication-hook"
 #: Where the launcher tells the project which providers it offers: a JSON list of
-#: ``{"name", "display_name"}``, set in the project's environment at start (ADR 0144).
+#: ``{"name", "display_name"}``, set in the project's environment at start.
 PROVIDERS_ENV = "RAGBITS_AUTH_PROVIDERS"
 
 
@@ -72,10 +72,10 @@ class VerifiedLogin(BaseModel):
     access_token: SecretStr | None = None
     refresh_token: SecretStr | None = None
     expires_in: int | None = Field(default=None, ge=0)
-    #: What the launcher's developer page described (ADR 0167); only a developer sign-in has one.
+    #: What the launcher's developer page described; only a developer sign-in has one.
     developer: DeveloperRecord | None = None
-    #: The ``iss`` of the ID token the launcher verified, which pins the identity to its issuer
-    #: (ADR 0237). Optional, so a launcher that does not send it is answered exactly as before.
+    #: The ``iss`` of the ID token the launcher verified, which pins the identity to its issuer:.
+    # Optional, so a launcher that does not send it is answered exactly as before.
     issuer: str | None = Field(default=None, max_length=2048)
     #: Further claims of that verified token the launcher's provider is configured to forward
     #: (``forward_claims``) — an Entra tenant id, object id, groups or app roles, say. Read by the
@@ -128,12 +128,12 @@ class LauncherLogin:
     login: VerifiedLogin
 
 
-#: The console role to provision this person with, from the application's own rule (ADR 0151,
-#: narrowed by ADR 0222): read only while the launcher has recorded no decision for the account, and
+#: The console role to provision this person with, from the application's own rule:
+#: read only while the launcher has recorded no decision for the account, and
 #: never again after. ``None`` means no opinion yet; ``""`` means decided, no role.
 ConsoleRole = Callable[[User], "str | None"]
 #: The id this application's own requests name this person by, where that is not the auth store's —
-#: what the launcher links its account to (ADR 0222). ``None`` means the user's ``user_id``.
+#: what the launcher links its account to. ``None`` means the user's ``user_id``.
 AccountId = Callable[[User], str]
 #: Called after the session is written, with the login's tokens. An exception here refuses the sign-in
 #: and takes the session back; a :class:`~rb2.auth.types.SignInRefused` keeps its status.
@@ -166,8 +166,8 @@ def launcher_sign_in_providers() -> list[dict[str, str]]:
 def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list[str]) -> dict[str, Any]:
     """The launcher's providers, including its own password form, under its authority.
 
-    The sign-in methods page (ADR 0235) is offered only when there is something to link there: a
-    provider that verifies who signed in (an OIDC issuer, or GitHub, ADR 0276), and another way this
+    The sign-in methods page is offered only when there is something to link there: a
+    provider that verifies who signed in (an OIDC issuer, or GitHub), and another way this
     person could have signed in. A single provider leaves nothing.
     """
     credentials = [provider for provider in providers if provider.get("kind") == "credentials"]
@@ -248,8 +248,7 @@ def launcher_login_router(
     @hook.post(HOOK_PATH, dependencies=[Depends(launcher_only(HOOK_SCOPE))])
     async def login(request: Request, identity: VerifiedLogin) -> dict[str, str]:
         # A launcher-verified address is required even when it used its own password form:
-        # an address nobody vouched for reaches no application account (retired record 0069; current contract:
-        # ADR 0237).
+        # an address nobody vouched for reaches no application account.
         if not identity.email_verified:
             raise HTTPException(status_code=403, detail="This application admits verified addresses only")
         provider = registry_of(request).by_name(identity.provider)
@@ -258,7 +257,7 @@ def launcher_login_router(
         )
         if not isinstance(provider, ClaimsSignInProvider) and not default_identity:
             # Undeclared is unadmitted: the application said which issuers it takes by listing them.
-            # A developer sign-in (ADR 0167) to an application that did not declare one ends here.
+            # A developer sign-in to an application that did not declare one ends here.
             raise HTTPException(status_code=403, detail="This application does not admit that provider")
         if identity.developer is not None and not isinstance(provider, DeveloperSignInProvider):
             # A description of a person is only ever believed by the provider that exists to take one.
@@ -287,8 +286,8 @@ def launcher_login_router(
                         issuer=identity.issuer,
                     )
                 except AccountLinkRequired as exc:
-                    # Another account already uses this address and nothing authorized the join
-                    # (ADR 0237): a refusal the person can act on, not a 500.
+                    # Another account already uses this address and nothing authorized the join:
+                    # a refusal the person can act on, not a 500.
                     raise HTTPException(status_code=409, detail=str(exc)) from exc
                 except (AddressSuperseded, UnverifiedIdentity) as exc:
                     raise HTTPException(status_code=403, detail=str(exc)) from exc

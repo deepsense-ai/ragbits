@@ -1,5 +1,4 @@
-//! The console permission catalogue: every distinct thing a console user may be allowed to do
-//! (ADR 0067).
+//! The console permission catalogue: every distinct thing a console user may be allowed to do.
 //!
 //! **The catalogue is code and the roles are data.** A permission is the name of a route gate, so
 //! it can only be created by adding a gate — an operator who could invent one would be building a
@@ -7,8 +6,8 @@
 //! reach what. Roles, by contrast, are rows an operator writes freely (`crate::admin_roles`): they
 //! are combinations of these names, and a combination is exactly the thing that has no fixed set.
 //!
-//! Built-in route gates below and signed extension declarations form one catalogue (ADR 0195).
-//! A terminal wildcard grants descendants. A launcher runs one project (ADR 0240), so a permission
+//! Built-in route gates below and signed extension declarations form one catalogue.
+//! A terminal wildcard grants descendants. A launcher runs one project, so a permission
 //! is held or not — nothing narrows it to projects. `GET /api/permissions` publishes both actions
 //! and branches to the role and override editors.
 
@@ -46,7 +45,7 @@ pub const PROJECTS_READ: &str = "admin:projects:read";
 pub const PROJECTS_OPERATE: &str = "admin:projects:operate";
 pub const FEATURES_READ: &str = "admin:features:read";
 pub const FEATURES_MANAGE: &str = "admin:features:manage";
-/// A project's app config (ADR 0279): read lists every value the application declared and where it
+/// A project's app config: read lists every value the application declared and where it
 /// came from; manage sets or resets the ones its class marked editable.
 pub const CONFIG_READ: &str = "admin:config:read";
 pub const CONFIG_MANAGE: &str = "admin:config:manage";
@@ -58,14 +57,14 @@ pub const SUBAGENTS_READ: &str = "admin:subagents:read";
 pub const SUBAGENTS_RUN: &str = "admin:subagents:run";
 pub const CHANNELS_READ: &str = "admin:channels:read";
 pub const CHANNELS_MANAGE: &str = "admin:channels:manage";
-/// What a shared location remembers, and forgetting one entry of it (ADR 0209) — each its own gate,
+/// What a shared location remembers, and forgetting one entry of it — each its own gate,
 /// apart from managing the location, because memory is content.
 pub const CHANNELS_MEMORY_READ: &str = "admin:channels:memory:read";
 pub const CHANNELS_MEMORY_MANAGE: &str = "admin:channels:memory:manage";
 pub const LOGS_READ: &str = "admin:logs:read";
 /// Conversation content: transcripts, their blobs, the conversation indexes and the history-table
 /// browser. Never granted by a built-in role below Administrator, and withheld from every principal
-/// on a deployment whose `[project]` sets `withhold_conversations` (ADR 0231).
+/// on a deployment whose `[project]` sets `withhold_conversations`.
 pub const CONVERSATIONS_READ: &str = "admin:conversations:read";
 pub const REPORTS_READ: &str = "admin:reports:read";
 pub const REPORTS_TRIAGE: &str = "admin:reports:triage";
@@ -92,8 +91,8 @@ pub const CONSOLE_ROLES_MANAGE: &str = "admin:console:roles:manage";
 /// Losing either half strands the launcher just as surely.
 pub const GOVERNING: &[&str] = &[CONSOLE_USERS_MANAGE, CONSOLE_ROLES_MANAGE];
 
-/// What a deployment withholding conversation content (`[project] withhold_conversations`,
-/// ADR 0231) takes out of the catalogue and denies to every principal, whatever they were granted.
+/// What a deployment withholding conversation content (`[project] withhold_conversations`)
+/// takes out of the catalogue and denies to every principal, whatever they were granted.
 pub const WITHHELD_WITH_CONVERSATIONS: &[&str] = &[CONVERSATIONS_READ];
 
 /// Whether `id` names a permission the deployment withholds — the permission itself, or a branch
@@ -196,7 +195,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Manage pet unlocks",
         help: "Grant or revoke a person's pets and restore achievement access.",
     },
-    // A project's declared tools (ADR 0169): a call runs the tool for real, against the
+    // A project's declared tools: a call runs the tool for real, against the
     // integrations it reaches on the operator's behalf, so running is its own permission.
     PermissionInfo {
         id: TOOLS_READ,
@@ -228,7 +227,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
                project's model budget and reaches the sub-agent's tools, which can send, write or \
                spend.",
     },
-    // The channels a project added (ADR 0181): what each is configured with, never a credential.
+    // The channels a project added: what each is configured with, never a credential.
     PermissionInfo {
         id: CHANNELS_READ,
         group: "Channels",
@@ -236,7 +235,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         help: "See the channels a project serves — web, Slack — how each is configured, the URLs \
                and files another system must be given, and what is wrong with it.",
     },
-    // Which shared locations a channel answers in, as whom and with what (ADR 0198).
+    // Which shared locations a channel answers in, as whom and with what.
     PermissionInfo {
         id: CHANNELS_MANAGE,
         group: "Channels",
@@ -246,7 +245,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
                agent as the location. Changing the location's roles also needs Manage project users, and \
                its scopes Manage project scopes, for the same project.",
     },
-    // A location's memory (ADR 0209): reading it is reading content the location's speakers left there,
+    // A location's memory: reading it is reading content the location's speakers left there,
     // and forgetting an entry is a write — neither comes with managing the location.
     PermissionInfo {
         id: CHANNELS_MEMORY_READ,
@@ -275,7 +274,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Start and stop projects",
         help: "Start or stop a project's server.",
     },
-    // A project's runtime feature flags (ADR 0166) sit with the project: switching one is
+    // A project's runtime feature flags sit with the project: switching one is
     // operating the project, like starting and stopping it, and the switch is on the Plugins page.
     PermissionInfo {
         id: FEATURES_READ,
@@ -291,7 +290,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         help: "Turn a flagged extension of a project on or off while it runs. Off, its routes, \
                turn hooks and tools are gone for every user until it is switched back.",
     },
-    // A project's app config (ADR 0279) sits with the project for the same reason its feature flags
+    // A project's app config sits with the project for the same reason its feature flags
     // do: changing a value while it runs is operating it.
     PermissionInfo {
         id: CONFIG_READ,
@@ -322,7 +321,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
                the conversation lists, and the raw history-table browser, for the permitted \
                projects. Not offered where the deployment withholds conversation content.",
     },
-    // What users chose to send the team (ADR 0231): reading it is not reading their conversations,
+    // What users chose to send the team: reading it is not reading their conversations,
     // so it is its own permission; a report's link to its conversation still needs the one above.
     PermissionInfo {
         id: REPORTS_READ,
@@ -386,8 +385,8 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         help: "Add a project's users, change their roles, disable them, reset their passwords.",
     },
     // A project's *scopes* — the application-declared permissions its own routes and tools gate
-    // on (ADR 0103) — sit with project users rather than with console roles: they describe what a
-    // project's users hold, and never what a console user may do here (ADR 0107).
+    // on — sit with project users rather than with console roles: they describe what a
+    // project's users hold, and never what a console user may do here.
     PermissionInfo {
         id: PROJECT_SCOPES_READ,
         group: "Project users",
@@ -625,7 +624,7 @@ pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<De
         }
     }
     // A deployment that withholds conversation content offers no tick-box for reading it, so no
-    // role or override can be built that grants it (ADR 0231).
+    // role or override can be built that grants it.
     if withheld {
         entries.retain(|entry| !is_withheld(&entry.id));
     }

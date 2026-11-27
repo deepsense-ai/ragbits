@@ -15,18 +15,18 @@ DELETE_HINT = "The reviewers lose access to what this report shared. The report 
 
 
 class ReportsSectionHooks(ConversationReads):
-    """Moves the caller's own excerpts out of the owned list into a ``reports`` section (ADR 0183).
+    """Moves the caller's own excerpts out of the owned list into a ``reports`` section.
 
     The section sits at the very bottom of the list (after "shared with you"), is collapsible and starts
     collapsed: a filer opens it when they want to see or take back what they shared.
 
     The filer owns an excerpt (so it can be deleted) yet core reports it as ``permission: "read"``, in the
-    list and in the read, because its ``sdk`` is one the extension reserves (ADR 0185); this hook only
+    list and in the read, because its ``sdk`` is one the extension reserves; this hook only
     places it.
 
-    A read hook (``Server.conversation_reads``, ADR 0257), not a turn hook. The excerpts leave
+    A read hook (``Server.conversation_reads``), not a turn hook. The excerpts leave
     ``payload["conversations"]``, so search reaches them only where the application makes the section
-    ``searchable`` (ADR 0113, ADR 0183). It is off by default: an excerpt copies turns its source
+    ``searchable``. It is off by default: an excerpt copies turns its source
     conversation still holds, so a search would match both. A reviewer's excerpt is not the reviewer's
     own (``owned`` is false), so it stays under "shared with you".
     """

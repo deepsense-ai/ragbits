@@ -26,7 +26,7 @@ const shape = (rows: ConversationSummary[]) => {
     return threadRows(rows).map(walk)
 }
 
-describe('threadRows (ADR 0261)', () => {
+describe('threadRows', () => {
     it('nests a deep dive under the breakdown home it was started from, keeping the list order', () => {
         const rows = [row('dive-b', 'home'), row('other'), row('home'), row('dive-a', 'home')]
         expect(shape(rows)).toEqual(['other', { home: ['dive-b', 'dive-a'] }])

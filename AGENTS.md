@@ -7,8 +7,7 @@ native module + pure-Python layer). After editing the crate's Rust, run `mise ru
 (= `uv sync --reinstall-package rb2-db`) — a plain `uv sync` can leave a stale native module
 in the venv. Rules that bite: a `WriteView` must never be held across an `await`, and a method
 that opens its own write transaction must never be called inside `Database.awrite` (nested
-`begin_write` deadlocks — factor a `_body_in(txn, ...)` helper instead). See
-ADR 0014.
+`begin_write` deadlocks — factor a `_body_in(txn, ...)` helper instead).
 
 ## Git commits
 
@@ -25,7 +24,7 @@ Commit messages follow [Conventional Commits 1.0.0](https://www.conventionalcomm
 - **Type** — one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
   `chore`, `revert`. `feat` and `fix` are the only types with defined SemVer meaning (minor / patch).
 - **Scope** — an optional noun in parentheses naming the affected area, using this repo's existing
-  scopes: `serve`, `history`, `launcher`, `frontend`, `examples`, `adr`, `concepts`, `features`,
+  scopes: `serve`, `history`, `launcher`, `frontend`, `examples`, `concepts`, `features`,
   `site`. E.g. `fix(serve): ...`.
 - **Breaking changes** — append `!` before the colon (`refactor!:` / `feat(frontend)!:`) and/or add
   a `BREAKING CHANGE:` footer describing what breaks.
@@ -33,34 +32,32 @@ Commit messages follow [Conventional Commits 1.0.0](https://www.conventionalcomm
 
 Examples from this repo: `feat(serve): ragbits.create_app() with server-driven UI config`,
 `fix(serve): OpenAI adapter never derives agent memory from the event log`,
-`docs(adr): write the 46 rebuilt ADRs and the index`,
 `refactor!: single ragbits package + adapter packages`.
 
 ## Documentation
 
-The design record is plain markdown next to the code — no CLI, no identity notation. `docs/` grows
-page by page around the five integration kinds.
+The design record is plain markdown next to the code — no CLI, no identity notation. The
+documentation people read is the website: one Markdown page per topic in `website/pages/`.
 
 - **`CONTEXT-MAP.md`** and one **`CONTEXT.md`** per bounded context (`core/`, `launcher/`,
-  `identity/`, `extensions/`, `channels/`, `analytics/`) — the vocabulary. Use these words in code,
+  `extensions/`, `extensions/rb2-auth/`, `extensions/rb2-analytics/`, `channels/`) — the vocabulary. Use these words in code,
   comments and prose; each glossary's _Avoid_ lines name the retired spellings.
-- **`docs/concepts/integration-kinds.md`** — the five ways something plugs into ragbits (adapter,
-  extension, channel, provider, app hook); start here before writing any of them.
-- **`docs/adr/`** — the decision record (0255 onward), indexed in `docs/adr/README.md`. Records
-  0001–0254 predate the public repository and are not published; a bare `ADR NNNN` below 0255 in a
-  comment names one of them, and its decision stands unless a published record supersedes it.
+- **`website/pages/docs.md`** (*Six ways to integrate*) — the ways something plugs into ragbits
+  (adapter, extension, channel, theme, provider, app hook); start here before writing any of them.
+- **`website/`** — the public documentation. A page is `website/pages/<name>.md` (front matter, then
+  Markdown), wrapped by `website/layouts/` and built by `bin/build_website.py`; `website/README.md`
+  says how to edit one and lists every page.
 
 Rules:
 
-- Cite a decision as `ADR NNNN` in code and as `[ADR NNNN](docs/adr/NNNN-<slug>.md)` in markdown (plain `ADR NNNN` for an unpublished record below 0255).
-  Number only; the title is in the file.
-- A new decision is a new file `docs/adr/NNNN-<slug>.md` at the next free number, in the same form
-  as its neighbours (title, `Status` / `Replaces` / `Carried by` header lines, the decision as
-  built), added to `docs/adr/README.md` under its bounded context and to the *Rests on* list of the
-  concept page that carries it. An accepted ADR is never rewritten — a change is a new ADR that
-  supersedes it, and the old record's `Status` line says so.
+- There is no decision record in this repository: do not cite `ADR NNNN` numbers in code,
+  comments or prose. Say the reason itself where a reason is needed.
 - A term that changes meaning is changed in its `CONTEXT.md` in the same commit as the code.
 - **`mise run docs:check`** (`bin/check_docs_refs.py`, also run in CI) fails on a relative markdown
-  link that resolves to nothing, an `ADR NNNN` mention (0255 onward) with no record behind it in `docs/adr/`, or a leftover
+  link that resolves to nothing or a leftover
   reference in the retired `@nb` notation. Run it before opening a PR that touches docs or comments.
+- **`mise run website`** builds and serves the site on :8400, rebuilding on edit;
+  **`mise run website:build`** (also run in CI) only builds it, into `dist/website`. A new page goes
+  into `NAV` in `website/assets/site.js` and the table in `website/README.md`; links between pages
+  use the served names (`extensions.html#anchor`).
 - Follow-up work is a GitHub issue, not a document in the tree.

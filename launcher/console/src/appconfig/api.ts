@@ -1,5 +1,5 @@
 /**
- * A project's app config (ADR 0279), through the launcher's relay at `/api/agents/{name}/config`.
+ * A project's app config, through the launcher's relay at `/api/agents/{name}/config`.
  *
  * The list is every field of the project's `rb2.AppConfig` class: its value, its default, where
  * the value came from and whether the class marked it editable. Setting one sends only the value —

@@ -61,5 +61,4 @@ Thumbs.db
 # rebuilt by `uv sync` / `mise run db:dev` on every machine.
 core/rb2-db/python/rb2/db/*.so
 core/rb2-db/python/rb2/db/*.pyd
-infra/docker/agent/wheels/
-site/
+launcher/ragbits/assets/agent-image/reference/wheels/

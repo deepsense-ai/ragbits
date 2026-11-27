@@ -10,7 +10,7 @@ dependencies = [
     "fastapi>=0.115",
 ]
 
-# Installed is on only once a provider is configured (ADR 0264): with none in the environment the
+# Installed is on only once a provider is configured: with none in the environment the
 # entry point answers an inert `voice`, announced as {"enabled": false}.
 [project.entry-points."rb2.extensions"]
 voice = "rb2.voice:extension"

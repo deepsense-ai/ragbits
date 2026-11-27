@@ -1,7 +1,7 @@
 # Annotation contract
 
 The **write-time annotation contract** ships in this distribution, `rb2-annotations`, and imports
-as `rb2.annotations` ([ADR 0260](../../docs/adr/0260-five-integration-kinds.md): one distribution
+as `rb2.annotations` (one distribution
 ships one extension, so it left `rb2-analytics`, which only depends on it now). The contract
 module's types and merge functions import only the standard library. The same distribution also
 carries the serve extension that runs the contract inside ragbits (`rb2.annotations.serve`: the
@@ -35,13 +35,13 @@ it stores through `AguiStore.store_annotations` / `astore_annotations` and assem
 Another host — e.g. internal-rag over an async SQLAlchemy stack — implements the same seam over its
 own store.
 
-**Who reads the labels back:** `rb2-analytics` aggregates them per conversation alongside spend
-(ADR 0022). It reads only what this package's `merge_annotations` already stores and adds nothing
+**Who reads the labels back:** `rb2-analytics` aggregates them per conversation alongside spend.
+It reads only what this package's `merge_annotations` already stores and adds nothing
 to the write path — which is why the stored shape's two costs are worth knowing about here: the record
 carries no timestamp (recoverable from the turn it stamps) and each turn overwrites the last, so only
 the sticky `seen` union preserves any history at all.
 
-See ADR 0010 (the seam's semantics); the persistence inversion behind the injected seams and this extraction are
+The persistence inversion behind the injected seams and this extraction are
 done work.
 
 ## Status, readiness and Insights

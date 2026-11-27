@@ -13,7 +13,7 @@ tool — they never touch auth. That split is why a tool class written once runs
 
 Everything about a tool that does not need a credential — discovery, the qualified name, the JSON
 Schema, boot-time validation, the guarded handler — is core's (:mod:`rb2.core.tools`, promoted
-from here by ADR 0038) and is re-exported below for producers that learned the old path.
+from here) and is re-exported below for producers that learned the old path.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ __all__ = [
 ]
 
 
-#: The CUSTOM event a placeholder tool puts in the turn (ADR 0176): the user has to connect a
+#: The CUSTOM event a placeholder tool puts in the turn: the user has to connect a
 #: connection before the model can use it. Its ``value`` is ``{connection_id, display_name,
 #: tool_name}``; the web channel renders it as a Connect card, another channel ignores it.
 CONNECTION_REQUIRED_EVENT = "connections.required"
@@ -88,7 +88,7 @@ _NO_INSTANCE = object()
 
 
 def placeholder_tools(cls: type, spec: ConnectionSpec, *, prompted: set[str] | None = None) -> list[ToolSpec]:
-    """``cls``'s tools for a connection the user has not connected yet: placeholder tools (ADR 0176).
+    """``cls``'s tools for a connection the user has not connected yet: placeholder tools.
 
     Each has the real tool's name, description and JSON Schema, and a handler the Pydantic AI and
     OpenAI edges infer the same schema from: it wraps the method bound to a stand-in, so
@@ -107,7 +107,7 @@ def placeholder_tools(cls: type, spec: ConnectionSpec, *, prompted: set[str] | N
 def describe_connection_tools(cls: type, spec: ConnectionSpec) -> list[ToolDescriptor]:
     """``cls``'s tools for connection ``spec`` (:func:`describe_tools` under its id), annotated for it.
 
-    Their tool annotations (ADR 0241) default ``group`` to the connection's display name rather than
+    Their tool annotations default ``group`` to the connection's display name rather than
     its id — a method that claims no group, or claims the id, is listed under "Google Calendar", not
     ``google_calendar`` — and ``scope`` to the connection's ``required_scope``, the gate an
     administrator put in front of it. Whatever the method claimed itself wins.
@@ -133,7 +133,7 @@ def announce_connection_required(
     prompted: set[str] | None = None,
     connect_card: bool | None = None,
 ) -> str | None:
-    """Ask the person to connect ``connection_id``, which ``tool_name`` needed (ADR 0176, ADR 0229).
+    """Ask the person to connect ``connection_id``, which ``tool_name`` needed.
 
     Puts :data:`CONNECTION_REQUIRED_EVENT` in the running turn, once per connection: ``prompted`` is
     the turn's record of the connections already announced, updated here (``None``: every call
@@ -204,7 +204,7 @@ def _promptable(spec: ConnectionSpec, user_context: UserContext) -> bool:
     a key), the app did not opt out, and the resolver runs a consent flow. A static key that is
     missing is the operator's to fix, and a Connect card would offer the user nothing. Nor can a
     service_account connect anything — nobody signs in as it; its connections are bound by an operator
-    (ADR 0198) — so a service account's turn simply has no tool for a connection it lacks."""
+    — so a service account's turn simply has no tool for a connection it lacks."""
     if not spec.prompt_to_connect or not isinstance(spec.resolver, Connectable):
         return False
     if getattr(user_context, "principal_kind", "person") != "person":
@@ -216,12 +216,12 @@ def authorized_for(spec: ConnectionSpec, scopes: Collection[str] | None) -> bool
     """Whether this identity may use this connection at all — the administrator's half of the answer.
 
     A connection with no ``required_scope`` is open to anyone signed in, which is what every
-    connection was before ADR 0074, so an app that declares none behaves exactly as it did.
+    connection was before connections could be restricted, so an app that declares none behaves exactly as it did.
 
     Reads **scopes** and never ``groups`` or ``roles``. They are different provenances: a scope is
-    what this project's own administrator granted, through whatever roles they built (ADR 0103), a
-    group is whatever the identity provider said, and only the first is this deployment's to decide
-    (ADR 0073). ``groups`` is the field already plumbed everywhere, which is exactly why the
+    what this project's own administrator granted, through whatever roles they built, a
+    group is whatever the identity provider said, and only the first is this deployment's to decide.
+    ``groups`` is the field already plumbed everywhere, which is exactly why the
     distinction has to be stated here rather than left to whoever next touches this line.
 
     Takes the scopes rather than the identity they came from, because the two callers hold different
@@ -259,7 +259,7 @@ async def _credential_for(
     Propagates whatever a resolver raises; the two callers want different handling, and neither wants
     a bug swallowed here.
 
-    **A service account's turn holds only what was bound to it** (ADR 0202). A per-account credential is the
+    **A service account's turn holds only what was bound to it**. A per-account credential is the
     service account's own grant, under its own key, so another service account's or a person's is never in reach. A
     shared credential — a tenant-wide grant, a static key — would be in reach of every service account of the
     tenant through the same key, so a service account gets it only where an operator bound it, deliberately, in
@@ -279,7 +279,7 @@ async def _credential_for(
                     "Connection %s holds a shared credential no operator bound to this service account", connection_id
                 )
                 return None
-            # The named credential the binding chose (ADR 0211); a choice no longer declared is none.
+            # The named credential the binding chose; a choice no longer declared is none.
             chosen = service_account_resolver(spec, binding)
             if chosen is None:
                 logger.warning(
@@ -359,7 +359,7 @@ async def connection_credential(
 async def _service_account_fence(
     store: ConnectionGrantStore, service_account: str, spec: ConnectionSpec, connection_id: str
 ) -> list | None:
-    """The generations a service account's observation of ``connection_id`` is fenced on (ADR 0210), read
+    """The generations a service account's observation of ``connection_id`` is fenced on, read
     before its credential is resolved: the service account's own, the credential's, and for a shared one the
     service account's binding of it — ``None`` for a connection no service account holds."""
     scope = credential_scope(spec.resolver)
@@ -424,7 +424,7 @@ async def _observe_credential(  # noqa: PLR0913 — one observation, field by fi
 def _observed(
     spec: ToolSpec, store: ConnectionGrantStore, service_account: str, connection_id: str, fence: list
 ) -> ToolSpec:
-    """``spec`` with its calls observed for a service account (ADR 0210): an answer records ``answered``, a raise
+    """``spec`` with its calls observed for a service account: an answer records ``answered``, a raise
     its exception's type — never its message, which may carry what the provider said. Neither is the
     provider's health. Both forms are rebuilt from one observed method, so the guarded one still turns
     a failure into a tool result."""
@@ -472,7 +472,7 @@ async def resolve_connected_tools(
     The credential is never returned — it lives only for the duration of ``cls(credential)`` and is
     then closed over inside each spec's ``handler``.
 
-    ``placeholders=True`` (the capability's turn path, ADR 0176) also returns, for each connection
+    ``placeholders=True`` (the capability's turn path) also returns, for each connection
     this identity may use but has not connected, its tools as :func:`placeholder_tools`, marked
     ``connected=False``, when the connection prompts to connect and runs a consent flow. A
     connection the identity is not authorized for stays absent either way.
@@ -488,12 +488,12 @@ async def resolve_connected_tools(
     # The grant store rides the catalog's own Database handle (captured from the server's database by
     # the extension lifespan) — no per-turn connection to open; the store's coroutines run their
     # transactions on a worker thread themselves. It carries this turn's tenant, so a refresh
-    # written mid-turn names its scope (ADR 0033) — but never the conversation: a grant outlives
+    # written mid-turn names its scope — but never the conversation: a grant outlives
     # every conversation, and naming one would put it inside that conversation's erase.
-    # Refresh-only: a refresh may rotate a token, never write back one revoked while it ran (ADR 0202).
+    # Refresh-only: a refresh may rotate a token, never write back one revoked while it ran.
     store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id, refresh_only=True)
     prompted: set[str] = set()  # this turn's announced connections: one card per connection
-    # A service account's turn records what it observed through each connection (ADR 0210): the console's only
+    # A service account's turn records what it observed through each connection: the console's only
     # evidence of a provider's health, never asked for by a listing.
     service_account = (
         user_context.user_id if getattr(user_context, "principal_kind", "person") == "service_account" else None

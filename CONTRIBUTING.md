@@ -38,7 +38,7 @@ Run these before opening a pull request. CI runs the same ones.
 | Operator console tests | `mise run test:console` |
 | Launcher tests | `mise run test:launcher` |
 | Documentation references | `mise run docs:check` |
-| Documentation site | `mise run docs:build` |
+| Documentation site | `mise run website:build` |
 
 ## Conventions
 
@@ -48,10 +48,8 @@ Run these before opening a pull request. CI runs the same ones.
 - **Vocabulary** is defined in [CONTEXT-MAP.md](CONTEXT-MAP.md) and one `CONTEXT.md` per bounded
   context. Use those words in code, comments and prose; a term that changes meaning is changed in
   its `CONTEXT.md` in the same commit as the code.
-- **Decisions** are recorded in [docs/adr/](docs/adr/README.md). A new decision is a new file at
-  the next free number; an accepted record is never rewritten.
 - **Integrations** come in a fixed set of kinds. Read
-  [Integration kinds](docs/concepts/integration-kinds.md) before writing an adapter, extension,
+  [Six ways to integrate](website/pages/docs.md) before writing an adapter, extension,
   channel or provider.
 - **Follow-up work** is a GitHub issue, not a document in the tree.
 

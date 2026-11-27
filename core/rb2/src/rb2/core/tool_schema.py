@@ -1,4 +1,4 @@
-"""The one compatibility gate over a tool's input schema — what every adapter can serve (ADR 0242).
+"""The one compatibility gate over a tool's input schema — what every adapter can serve.
 
 Both tool producers end in a JSON Schema: an application's :func:`~rb2.declare_tool` and a
 connection-style class read by :func:`~rb2.core.tools.describe_tools` (which declares each method
@@ -16,7 +16,7 @@ what *every* adapter can serve — the intersection, never the union:
   anything else it silently reads as a ``{name: python_type}`` map. The Messages API also refuses a
   root ``anyOf``/``oneOf``/``allOf``.
 * **Pydantic AI** and **ragbits** serve any schema Pydantic emits: both pass ``parameters`` through
-  as data (Pydantic AI through ``Tool.from_schema``, ADR 0243).
+  as data (Pydantic AI through ``Tool.from_schema``).
 
 The rules are structural and run without an SDK import, so core stays SDK-free. Provider-side
 limits that depend on account or model (total property counts, nesting depth) are not checked.

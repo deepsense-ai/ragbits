@@ -98,7 +98,7 @@ def _table_counts(db_conn, tenant: str, cid: str, *, session_id: str | None = No
 
 def test_the_erase_command_carries_what_the_erase_kept(db_conn, tenant, monkeypatch):
     """The aggregate's erase deletes the whole scope, so anything this side keeps has to travel
-    with the command or the two copies quietly disagree (ADR 0063) — which is how a bug report the
+    with the command or the two copies quietly disagree — which is how a bug report the
     instance scrubbed and kept vanished from the operator console entirely.
 
     Three kinds of survivor: the gravestone, the scrubbed usage rows, and whatever an extension
@@ -357,7 +357,7 @@ def test_dropped_turn_gcs_its_orphan_blobs_but_spares_shared(db_conn, tenant):
         ),
         blob_refs=[orphan, shared],
     )
-    # A drop is an exception now, not a sentinel (#240): the caller must be able to tell the writer
+    # A drop is an exception now, not a sentinel: the caller must be able to tell the writer
     # the turn was not saved, and an erase drops it for the same reason a revoke does.
     with pytest.raises(ConversationErasedError):
         _persist_turn(db_conn, "stub", "r", ctx, [], {"status": "active"}, None, "active")
@@ -368,7 +368,7 @@ def test_dropped_turn_gcs_its_orphan_blobs_but_spares_shared(db_conn, tenant):
 
 
 def test_a_dropped_turn_names_its_cause_in_the_log(db_conn, tenant, caplog):
-    """The wire code for a dropped turn is deliberately neutral (ADR 0056), so ``cause`` is the ONLY
+    """The wire code for a dropped turn is deliberately neutral, so ``cause`` is the ONLY
     place the erase/revoke distinction survives — it is what lets an operator alert on an erase spike
     separately from a revoke spike. Nothing else asserts it, and a refactor that consolidated this
     log line would take the distinction away with every test still green."""
@@ -447,7 +447,7 @@ def test_erase_scrubs_but_keeps_message_feedback_ratings(db_conn, tenant):
     """The thumb survives the conversation it was given in, scrubbed the way a retention purge
     already scrubs a rating: the comment goes with the content, the closed-label rating stays,
     and nobody is named. Deleting it outright took the row off the operator's Reports tab the day
-    its author cleared their own history (ADR 0064)."""
+    its author cleared their own history."""
     _seed(db_conn, tenant, "c-rated")
     FeedbackStore(db_conn).upsert_feedback(
         tenant,
@@ -598,7 +598,7 @@ def test_erase_sweeps_rotated_claude_sessions_by_conversation(db_conn, tenant):
         assert view.prefix(CLAUDE_SESSIONS, tenant) == []
 
 
-# --- erase with dependents (ADR 0184) -------------------------------------------------------------
+# --- erase with dependents -------------------------------------------------------------
 #
 # The demo extension is test-only: a conversation "derives from" another when its registry row's
 # metadata says so, and the finder answers by reading that. Real extensions answer from their own

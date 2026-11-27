@@ -41,7 +41,7 @@ RESULT_LIMIT_ENV = "RAGBITS_SEARCH_RESULT_LIMIT"
 
 @dataclass(frozen=True)
 class SearchLimits:
-    """How far one search reaches — the search extension's state (ADR 0256)."""
+    """How far one search reaches — the search extension's state."""
 
     conversation_limit: int = DEFAULT_CONVERSATION_LIMIT
     result_limit: int = DEFAULT_RESULT_LIMIT

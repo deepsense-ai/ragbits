@@ -1,18 +1,18 @@
 """Storage of the Slack channel: which Slack thread is which conversation, which shared locations an
 administrator enabled, and which messages were already seen.
 
-Its tables live under the ``slack/`` namespace (ADR 0020). ``threads`` is the channel's one durable fact
+Its tables live under the ``slack/`` namespace. ``threads`` is the channel's one durable fact
 — a Slack thread *is* a ragbits conversation, owned by whoever started it — and it replicates like a
 conversation does. Its key is not tenant-led (Slack names a thread by workspace, channel and
 timestamp), so the row carries ``tenant_id`` in its value, which is what the aggregate resolves a
 row's scope from, and every writer names ``Context(tenant, conversation_id)`` so the envelope does
-too (ADR 0033). ``threads_by_conversation`` is the index the erase hooks reach a thread through
-(ADR 0041), and ``messages_seen`` is the retry guard: Slack redelivers a message it was not answered
+too. ``threads_by_conversation`` is the index the erase hooks reach a thread through,
+and ``messages_seen`` is the retry guard: Slack redelivers a message it was not answered
 about within three seconds, and one ``@mention`` in a channel arrives as *two* events
 (``app_mention`` and ``message``), so the key is the message — ``(team, channel, ts)`` — never the
 event id. Neither index nor guard replicates; both are rebuilt or irrelevant on another instance.
 
-``locations`` is the channel's administration (ADR 0197, ADR 0198): one row per Slack channel or group
+``locations`` is the channel's administration: one row per Slack channel or group
 DM an administrator enabled, naming the service account the identity contributor assigned it to
 and the one tenant it was bound to. Whether the location is admitted *now* is not this row's answer —
 the identity seam's is (a disabled location resolves as ``Rejected``); the row says the location was
@@ -30,7 +30,7 @@ from typing import Any, Literal
 from rb2.db import Context, Database, ModuleHandle, Schema, WriteView
 from rb2.ext.channel import new_id
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the
+#: The extension id — durable, spelled once: the entry point, ``Extension.id``, the
 #: storage module handle, the channel id a turn is stamped with, and the identity provider name a
 #: Slack subject is linked under all read it from here.
 EXTENSION_ID = "slack"
@@ -46,60 +46,60 @@ THREADS_BY_CONVERSATION = SLACK.table("threads_by_conversation", key=("tenant_id
 # -> {seen_at} — the message-level retry guard, swept after a day.
 MESSAGES_SEEN = SLACK.table("messages_seen", key=("team_id", "channel_id", "ts"), replicate=False)
 
-# -> {seen_at} — the event-level retry guard the listeners are handed events through (ADR 0178):
+# -> {seen_at} — the event-level retry guard the listeners are handed events through:
 # a listener hears every event once, so its key is Slack's event id; swept with `messages_seen`.
 EVENTS_SEEN = SLACK.table("events_seen", key=("team_id", "event_id"), replicate=False)
 # -> {kind, team_id, channel_id, channel_type, thread_ts, slack_user, tenant_id, user_id,
 #     conversation_id, user_text, data, expires_at}
-# What a button the channel posted stands for, behind the opaque token in its value (ADR 0178): a
+# What a button the channel posted stands for, behind the opaque token in its value: a
 # turn waiting for its tool to be confirmed, memories waiting to be accepted. Claimed once — read and
 # deleted in one transaction, so two clicks (or two instances over a shared store) cannot both act —
 # and swept once expired. Does not replicate: a button outliving its instance's file just expires.
 PENDING = SLACK.table("pending", key=("token",), replicate=False)
 # -> {access_token, refresh_token, expires_at, seed} — the rotating bot token of one workspace
-# (`tokens.RotatingBotToken`, ADR 0178): written compare-and-swap on the refresh token, encrypted
+# (`tokens.RotatingBotToken`): written compare-and-swap on the refresh token, encrypted
 # when the provider has a key. Per instance: a fresh instance seeds it from its configuration.
 BOT_TOKENS = SLACK.table("bot_tokens", key=("team_id",), replicate=False)
 
 # -> {account_id, tenant_id, channel_type, name, enabled_by, enabled_at, updated_by, updated_at}
-# One shared location an administrator enabled (ADR 0220). `account_id` is the service account the identity
+# One shared location an administrator enabled. `account_id` is the service account the identity
 # seam resolves the location's identity to — checked against what it answers on every message, so a row
 # and an account that disagree admit nobody. Replicates under its tenant, like the account it names.
 LOCATIONS = SLACK.table("locations", key=("team_id", "channel_id"))
 # -> {channel_type, first_seen, last_seen, asks} — where someone asked and no location was enabled.
 LOCATION_REQUESTS = SLACK.table("location_requests", key=("team_id", "channel_id"), replicate=False)
 # -> {key, tenant_id, channel_type, name, requested_by, claimed_at}
-# An automatic location creation in progress (ADR 0207): written before the location's assignment is created,
+# An automatic location creation in progress: written before the location's assignment is created,
 # so a retry — the same message redelivered, a second message at once, another instance over the
 # shared store — presents the same creation key and adopts the account the first attempt made, and
 # nothing else. Deleted when the location row is written or the attempt is given up. Never replicates.
 LOCATION_CLAIMS = SLACK.table("location_claims", key=("team_id", "channel_id"), replicate=False)
 # -> {askers: {slack_user: {asked_at, dm, …}}, channel_type, notified_at, enabled_at}
 # Who pressed *Ask an operator* in a location nobody enabled, and whether they have had their DM that it
-# is on (ADR 0213) — once per person, the operators told at most every few hours. Not replicated: a
+# is on — once per person, the operators told at most every few hours. Not replicated: a
 # request is this workspace's channel bookkeeping, like the location requests beside it.
 OPERATOR_ASKS = SLACK.table("operator_asks", key=("team_id", "channel_id"), replicate=False)
 # -> {tenant_id, account_id, private_conversation_id, shared_at}
-# One text a person shared into a location's thread from their private conversation (ADR 0214): the
+# One text a person shared into a location's thread from their private conversation: the
 # Slack message it became, whose it was and which of their conversations it came from — the record
 # that a location's thread carries a person's words without the location ever having run them.
 PRIVATE_SHARES = SLACK.table("private_shares", key=("team_id", "channel_id", "thread_ts", "ts"))
 # -> {set_at}
-# A person's standing *Always allow with review* (ADR 0227): a location's turn that needs their own access
+# A person's standing *Always allow with review*: a location's turn that needs their own access
 # starts their private turn without asking first — its answer is still held for their review. Keyed by
 # the person's ragbits identity, replicated under their tenant; *Ask me every time* deletes it.
 PERSONAL_ACCESS = SLACK.table("personal_access", key=("tenant_id", "user_id"))
 
 # -> {requester_team, requester_user, started_at}
 # One turn running in a thread on some process, registered by that process under a fresh run token for
-# as long as it runs (ADR 0203) — only where several processes share the record store (PostgreSQL). A
+# as long as it runs — only where several processes share the record store (PostgreSQL). A
 # Stop that finds nothing running where it landed is addressed to these runs and nothing else, so a
 # Stop never reaches a turn that began after it. Deleted by its own token when the turn ends; a row a
 # crashed process left is swept with the retry guard. Never replicates.
 ACTIVE_RUNS = SLACK.table("active_runs", key=("team_id", "channel_id", "thread_ts", "run"), replicate=False)
 # -> {by_team, by_user, streaming_ts, requested_at}
 # A Stop addressed to one registered run, for the process running it to claim, hold to its stop policy
-# and act on (ADR 0203). Keyed by the run's token and then by the request's own id — a queue per run, so
+# and act on. Keyed by the run's token and then by the request's own id — a queue per run, so
 # one Stop never overwrites another waiting to be claimed (a refused one cannot hide an allowed one),
 # and a late cleanup or a stale Stop only ever touches the run it named. Swept with the retry guard;
 # never replicates.
@@ -149,7 +149,7 @@ class Thread:
     #: When the first answer of this conversation reached the thread — what decides whether a
     #: location's reply still owes its context line (a first message refused as busy left none).
     answered_at: datetime | None = None
-    #: For a person's private DM thread started from a location's thread (ADR 0214): where its answers
+    #: For a person's private DM thread started from a location's thread: where its answers
     #: may be shared back — the location's channel, thread and account. Every turn of the thread offers it.
     private_origin: dict | None = None
 
@@ -176,7 +176,7 @@ class Pending:
 @dataclass(frozen=True)
 class Location:
     """One shared location an administrator enabled: where it is on Slack, the service account it
-    executes as, that account's tenant, and whether this one location is switched off (ADR 0220). The
+    executes as, that account's tenant, and whether this one location is switched off. The
     account may serve other locations, so ``disabled`` lives here and not on the account."""
 
     team_id: str
@@ -189,8 +189,8 @@ class Location:
     enabled_at: datetime | None
     updated_by: str | None = None
     updated_at: datetime | None = None
-    #: How it was enabled: ``"operator"`` (the console) or ``"auto"`` (the channel's automatic policy,
-    #: ADR 0207) — and, for the second, the Slack person whose message created it.
+    #: How it was enabled: ``"operator"`` (the console) or ``"auto"`` (the channel's automatic policy)
+    #: — and, for the second, the Slack person whose message created it.
     enabled_via: str = "operator"
     requested_by: str | None = None
     disabled: bool = False
@@ -198,7 +198,7 @@ class Location:
 
 @dataclass(frozen=True)
 class LocationClaim:
-    """An automatic location creation in progress (ADR 0207): the key its account is created under."""
+    """An automatic location creation in progress: the key its account is created under."""
 
     team_id: str
     channel_id: str
@@ -324,7 +324,7 @@ class ThreadStore:
         owner_user_id: str,
     ) -> Thread:
         """Point a Slack thread at a fresh conversation owned by ``owner_user_id`` — the transition of
-        a thread a person started in a location before the location ran as this account (ADR 0199). The old
+        a thread a person started in a location before the location ran as this account. The old
         conversation is left exactly as it was, with its owner, its memory and its index row gone from
         this thread only; compare-and-swap on ``previous`` so two messages arriving at once start over
         once, and the second reads the thread the first made."""
@@ -353,7 +353,7 @@ class ThreadStore:
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id, fresh))
 
     async def set_private_origin(self, thread: Thread, origin: dict) -> None:
-        """Remember, on a person's private DM thread, the location's thread it came from (ADR 0214)."""
+        """Remember, on a person's private DM thread, the location's thread it came from."""
         key = (thread.team_id, thread.channel_id, thread.thread_ts)
 
         def body(txn: WriteView) -> None:
@@ -378,7 +378,7 @@ class ThreadStore:
 
         await self.db.awrite(body, SLACK.module_id, replicate=Context(thread.tenant_id, thread.conversation_id))
 
-    # --- locations (ADR 0197) -----------------------------------------------------------------------
+    # --- locations -----------------------------------------------------------------------
 
     async def get_location(self, team_id: str, channel_id: str) -> Location | None:
         key = (team_id, channel_id)
@@ -437,7 +437,7 @@ class ThreadStore:
         name: str | None,
         requested_by: str,
     ) -> LocationClaim | None:
-        """Begin an automatic location creation (ADR 0207), or rejoin the one in progress: ``None`` when
+        """Begin an automatic location creation, or rejoin the one in progress: ``None`` when
         the location already has a row — enabled, disabled or left behind by an account removed since —
         which the automatic policy never touches. One transaction, so two messages at once share one
         claim and one key."""
@@ -549,7 +549,7 @@ class ThreadStore:
             for key, row in rows
         ]
 
-    # --- stops relayed between processes (ADR 0203) ----------------------------------------------
+    # --- stops relayed between processes ----------------------------------------------
 
     async def register_run(self, team_id: str, channel_id: str, thread_ts: str, *, requester: tuple[str, str]) -> str:
         """Register a turn running in a thread; the run's token, which only its own cleanup and the
@@ -655,7 +655,7 @@ class ThreadStore:
         )
 
     async def always_allows(self, tenant_id: str, user_id: str) -> bool:
-        """Whether this person chose *Always allow with review* (ADR 0227)."""
+        """Whether this person chose *Always allow with review*."""
         return await self.db.aread(lambda view: view.get(PERSONAL_ACCESS, (tenant_id, user_id))) is not None
 
     async def set_always_allow(self, tenant_id: str, user_id: str, *, allow: bool) -> None:
@@ -675,7 +675,7 @@ class ThreadStore:
 
     async def note_pending(self, token: str, **fields: Any) -> bool:
         """Add ``fields`` to what an unexpired button's row stands for — the view a form was opened as
-        and where to answer its click (ADR 0215). ``False`` when the row is gone or expired."""
+        and where to answer its click. ``False`` when the row is gone or expired."""
 
         def body(txn: WriteView) -> bool:
             row = txn.get(PENDING, (token,))
@@ -709,7 +709,7 @@ class ThreadStore:
     async def hold_pending(
         self, token: str, *, kind: str, slack_user: str, expect: dict[str, Any]
     ) -> Pending | Literal["not_yours"] | None:
-        """Claim a form's row for the resume it stands for (ADR 0215), in one transaction: its asker,
+        """Claim a form's row for the resume it stands for, in one transaction: its asker,
         unexpired, unheld, and its ``data`` still carrying every ``expect`` field — the view it was
         opened as, so a second Open replacing the view between the check and this claim refuses the
         first. Held rather than deleted: a resume that never starts is :meth:`release_pending`-d for
@@ -819,13 +819,13 @@ def _claim(key: tuple, row: dict) -> LocationClaim:
     )
 
 
-# --- the erase hooks (ADR 0041) -------------------------------------------------------------------
+# --- the erase hooks -------------------------------------------------------------------
 
 
 def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> dict[str, int]:
     """The extension's ``on_erase`` hook: the thread mapping dies with its conversation. The next
     message in that Slack thread starts a fresh conversation — deliberately, because the erased one
-    is gone on both sides (ADR 0041) and must not be silently continued under a new id."""
+    is gone on both sides and must not be silently continued under a new id."""
     counts = {THREADS.name: 0, THREADS_BY_CONVERSATION.name: 0}
     # A share keeps the Slack message it became, but no longer names the private conversation erased.
     for key, row in list(view.prefix(PRIVATE_SHARES)):

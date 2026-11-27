@@ -1,4 +1,4 @@
-"""``/api/onboarding/*`` — what the widget's tour and *What's new* read (ADR 0149).
+"""``/api/onboarding/*`` — what the widget's tour and *What's new* read.
 
 A feature the application did not declare answers 404, so an installed-but-undeclared extension
 serves nothing.

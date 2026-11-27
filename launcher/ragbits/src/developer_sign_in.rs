@@ -1,7 +1,7 @@
-//! The developer sign-in (ADR 0167): a console sign-in provider with no issuer, for a launcher
+//! The developer sign-in: a console sign-in provider with no issuer, for a launcher
 //! only this machine can reach.
 //!
-//! There is still one sign-in (ADR 0144). The developer provider is an entry in
+//! There is still one sign-in. The developer provider is an entry in
 //! `[[server.console_auth.providers]]` with `kind = "developer"`, refused at boot unless the
 //! launcher is bound to loopback and serves no other host (`config::refuse_remote_developer_sign_in`).
 //! Choosing it lands on the launcher's own sign-in page, which offers the **remembered developer

@@ -1,4 +1,4 @@
-"""The desktop channel's server half (ADR 0263): the app boots on ``/api/desktop/config``, which
+"""The desktop channel's server half: the app boots on ``/api/desktop/config``, which
 carries the voice capability as the ``voice`` extension announces it, and its turns go through
 ``/api/desktop/agui`` stamped ``desktop``."""
 

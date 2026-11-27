@@ -1,5 +1,4 @@
-"""The Slack channel's administration: which shared locations the agent answers in, as whom, with what
-(ADR 0197, ADR 0198).
+"""The Slack channel's administration: which shared locations the agent answers in, as whom, with what.
 
 Reached only from the console — ``Channel.administer``, relayed by the launcher under
 ``channels.manage`` with the operator it authenticated stamped on every action. Nobody writing *in*
@@ -26,7 +25,7 @@ The actions:
   and a field left out stays as it is. A role the project's catalog does not know, a scope it does
   not know, or a scope both granted and denied is refused before anything is written.
 - ``bind_connection`` — (with ``credential`` naming one of a connection's named shared credentials,
-  ADR 0211, where it declares several) begin a connection's consent *for the service account*: the answer
+  where it declares several) begin a connection's consent *for the service account*: the answer
   is the provider's authorize URL, bound by the connections extension's single-use state row to its
   grant key, for the operator to complete with the provider account it should use. Never the Slack
   connection: a Slack user token is one person's view of Slack, and an account holding it would read
@@ -34,7 +33,7 @@ The actions:
 - ``unbind_connection`` — forget the service account's grant for one connection; the next turn has no
   credential.
 - ``cancel_consent`` — drop a consent an operator began for the service account's grant and has not
-  finished, fenced so neither its callback nor a refresh in flight lands anything (ADR 0210).
+  finished, fenced so neither its callback nor a refresh in flight lands anything.
 - ``dismiss`` — drop a location from the list of where someone asked.
 
 Every check that decides access happens on the turn, not here: what this module writes is read fresh
@@ -231,7 +230,7 @@ class LocationAdministration:
         )
 
     async def provenance(self, principal: Principal, held: frozenset[str], direct: Any) -> list[dict[str, Any]]:
-        """Where each scope the location holds or is denied comes from (ADR 0209), as the scope source
+        """Where each scope the location holds or is denied comes from, as the scope source
         itself explains it (``ScopeExplanation``). A source that does not explain — or fails to —
         leaves every held scope's ``sources`` ``None`` (unknown), never a guess; ``effective`` is
         always the exact answer of ``held_scopes`` and the denies those stored. Read only."""
@@ -261,7 +260,7 @@ class LocationAdministration:
         return sorted(cid for cid, spec in _catalog(self.runtime).items() if _bindable(cid, spec))
 
     async def bindings(self, principal: Principal) -> list[dict[str, Any]]:
-        """Every connection as the location holds it (ADR 0202): whose credential (``account`` — its
+        """Every connection as the location holds it: whose credential (``account`` — its
         own grant — or ``shared`` — a tenant-wide grant or a project key it was bound to), whether it
         is bound, whether the location holds its scope, whether a credential is there, and so whether the
         next turn reaches it (``effective``). Read only; nothing is refreshed."""
@@ -386,7 +385,7 @@ class LocationAdministration:
         self, location: Location, account: ServiceAccount, action: ChannelAction
     ) -> Mapping[str, Any]:
         """Stop or restart every location of a service account. Stopping drops every consent begun for
-        it (ADR 0202): enabling it again restores what it held, and nothing an operator started before
+        it: enabling it again restores what it held, and nothing an operator started before
         it was disabled completes afterwards."""
         disabled = action.name == DISABLE_SERVICE_ACCOUNT
         await self.runtime.update_service_account(tenant_key=account.tenant_key, name=account.name, disabled=disabled)
@@ -474,7 +473,7 @@ class LocationAdministration:
         credential: str | None = None,
     ) -> Mapping[str, Any]:
         """A per-account credential: the consent for the location's own grant, ``{"authorize_url"}``. A
-        shared one: the location's deliberate binding of it, ``{"bound": "shared"}`` (ADR 0202)."""
+        shared one: the location's deliberate binding of it, ``{"bound": "shared"}``."""
         if location.disabled or account.disabled:
             raise ChannelActionRefused("Enable the location before binding a connection to it.")
         if connection_id == SLACK_CONNECTION_ID:
@@ -488,7 +487,7 @@ class LocationAdministration:
         subject = location_subject(self.settings.team_id, location.channel_id)
 
         async def admitted() -> bool:
-            # Re-read after the catalog has read every generation it fences the binding on (ADR 0202):
+            # Re-read after the catalog has read every generation it fences the binding on:
             # a disable sets the bit before it bumps, so a disable in any gap is seen here or fenced.
             current = await self.runtime.location_account(LOCATION_PROVIDER, subject)
             return current is not None and not current.disabled and current.user_id == account.user_id
@@ -511,7 +510,7 @@ class LocationAdministration:
         self, location: Location, account: ServiceAccount, connection_id: str, *, by: str
     ) -> Mapping[str, Any]:
         """The location's own grant revoked — with every consent still pending for it — or its binding of
-        a shared credential deleted, never the shared credential itself (ADR 0202)."""
+        a shared credential deleted, never the shared credential itself."""
         catalog = _catalog_extension(self.runtime)
         if catalog is None:
             raise ChannelActionRefused("There are no connections on this server.")
@@ -531,7 +530,7 @@ class LocationAdministration:
     async def _cancel_consent(
         self, location: Location, account: ServiceAccount, connection_id: str, *, by: str
     ) -> Mapping[str, Any]:
-        """Drop the consent pending for the location's own grant of a connection (ADR 0210)."""
+        """Drop the consent pending for the location's own grant of a connection."""
         catalog = _catalog_extension(self.runtime)
         if catalog is None or not callable(getattr(catalog, "cancel_service_account_consent", None)):
             raise ChannelActionRefused("The connections on this server cannot cancel a pending consent.")
@@ -589,8 +588,8 @@ class LocationAdministration:
 
 
 def _catalog_extension(runtime: Any) -> Any | None:
-    """The connection catalog — the connections extension's state (ADR 0256) and its source
-    (ADR 0257) — found through the runtime, never imported: its package brings the web channel with it, which this
+    """The connection catalog — the connections extension's state and its source
+    — found through the runtime, never imported: its package brings the web channel with it, which this
     channel's import contract keeps out. It is the one object that keeps grants, so a location's are
     read and written through it."""
     candidates = [

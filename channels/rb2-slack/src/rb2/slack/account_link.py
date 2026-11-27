@@ -1,10 +1,10 @@
 """The Slack connection: who a signed-in person is on Slack, and a user token to read Slack as them.
 
 Offered in the connections panel beside every other tool, because that is where a person expects
-to connect something. One consent records two things (ADR 0177):
+to connect something. One consent records two things:
 
 - the **account link** — which Slack user the person is, recorded through the identity seam
-  (``runtime.link_identity``, ADR 0186) under the subject ``<team>:<user>``, which is what the Slack
+  (``runtime.link_identity``) under the subject ``<team>:<user>``, which is what the Slack
   channel resolves every inbound message by. The identity contributor owns the rule — a live,
   same-tenant account whose own verified address Slack asserts — and its refusal is shown in the
   popup verbatim;
@@ -32,7 +32,7 @@ shape (length-prefixed, like ``OAuth2Resolver``'s) and decodes its own encoding 
 The main file declares the connection with the OAuth client Slack issued (``declare_connection(conns,
 client_id=..., client_secret=...)``) and adds the channel with ``app.add_channel(slack(...))``; the
 two meet when the channel mounts, which hands every link on the catalog the runtime and the one
-workspace the channel trusts (ADR 0175). An app that lets people connect Slack from the web without
+workspace the channel trusts. An app that lets people connect Slack from the web without
 the channel uses :func:`account_link` instead: it hands the links the runtime and a
 :class:`SlackWorkspace` — the workspace and nothing a conversation channel needs. Nothing here reads
 the environment.
@@ -68,7 +68,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("serve")
 
 #: The identity provider name a Slack subject is linked under, and the connection's id in the
-#: panel — both the extension's own id (ADR 0020).
+#: panel — both the extension's own id.
 PROVIDER = EXTENSION_ID
 CONNECTION_ID = EXTENSION_ID
 
@@ -158,7 +158,7 @@ class SlackAccountLink:
     rather than recording a link nothing will read.
     """
 
-    #: One person's Slack token under one person's key (ADR 0202) — never bindable to a location all the
+    #: One person's Slack token under one person's key — never bindable to a location all the
     #: same: the Slack administration refuses it, because it is that person's view of Slack.
     credential_scope = "account"
 
@@ -251,7 +251,7 @@ class SlackAccountLink:
             return None
         data = grant.credential_data
         if not data.get("access_token"):
-            logger.info("Slack connection for %s has no user token yet (linked before ADR 0177) — reconnect", scope_key)
+            logger.info("Slack connection for %s has no user token yet — reconnect", scope_key)
             return None
         if missing := self._missing_scopes(data.get("scopes")):
             logger.warning(
@@ -708,7 +708,7 @@ def declared_links(runtime: AgentRuntime) -> list[ConnectionSpec]:
     """The connection specs of every account link declared on this server's connection catalog.
 
     Found through the runtime's own extension set — the connections extension is produced from the
-    catalog, its ``source`` (ADR 0257) — rather than through a registry: the main file declares the
+    catalog, its ``source`` — rather than through a registry: the main file declares the
     connection and adds the channel, and nothing but the extension set they both end up in ties the
     two together. Two apps in one process (every test that builds two) therefore cannot cross-wire.
     An empty list means nobody can link from the panel here.
@@ -760,7 +760,7 @@ def declare_connection(
     ``slack__*``); ``tools=False`` keeps the connection to the link alone, its token unused.
 
     ``restricted`` (the default) gates the connection on the scope it derives from its id,
-    ``connections:slack`` (ADR 0143), and the channel checks the same scope on every message, so an
+    ``connections:slack``, and the channel checks the same scope on every message, so an
     administrator's one grant decides whether a person may connect, whether their messages are
     answered and whether the agent may read Slack as them. ``restricted=False`` opens all three to
     anyone signed in. Pass ``link`` instead of the client to supply a resolver built elsewhere (a
@@ -803,7 +803,7 @@ def account_link(workspace: SlackWorkspace) -> Extension:
     At startup every account link declared on the connection catalog (:func:`declared_links`) is
     handed the runtime and ``workspace`` — what the channel's mount does when it is added. A person
     then connects in the connections panel; the same consent records the link and the user token the
-    agent's Slack tools act with, and linking alone grants nothing (ADR 0177).
+    agent's Slack tools act with, and linking alone grants nothing.
 
     With the channel added too, the channel's mount attaches the links first; this extension then only
     checks that both name the same workspace and refuses the boot when they do not, because one link

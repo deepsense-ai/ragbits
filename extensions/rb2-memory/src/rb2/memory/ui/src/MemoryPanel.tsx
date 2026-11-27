@@ -2,12 +2,12 @@
  * MemoryPanel — the shell panel behind the "Memory" workspace entry: what the assistant remembers
  * about this user across conversations, in the sections the app's other settings panels use.
  * "Settings" holds the user's own switch and, when the deployment offers both, the choice between
- * being asked first and saving at once (ADR 0191); "Waiting for your answer" lists the proposals;
+ * being asked first and saving at once; "Waiting for your answer" lists the proposals;
  * "Memories" lists the entries with their category, sharing, priority, edit and delete; the footer
  * adds an entry and wipes them all after naming how many go.
  *
  * The panel owns the *state* (the listing, the changes on their way, the error line); the overlay,
- * its title, Escape and focus are `ShellSurface`'s (ADR 0105), and the sections draw themselves.
+ * its title, Escape and focus are `ShellSurface`'s, and the sections draw themselves.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ShellSurface, type ShellSurfaces } from '@ragbits/chat'

@@ -1,4 +1,4 @@
-"""The Claude Agent SDK sub-agent driver and ``subagent_tool`` (ADR 0245), on a fake ``query``.
+"""The Claude Agent SDK sub-agent driver and ``subagent_tool``, on a fake ``query``.
 
 The SDK has no offline model: a run is a CLI subprocess behind ``query()``. So ``query`` is replaced
 with a scripted message stream, and everything the driver does around it — the options it runs

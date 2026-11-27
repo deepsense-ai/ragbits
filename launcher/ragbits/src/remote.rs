@@ -1,4 +1,4 @@
-//! Remote launchers (ADR 0029): a remote is a named URL in `config.toml`, the CLI reaches it
+//! Remote launchers: a remote is a named URL in `config.toml`, the CLI reaches it
 //! through the deployment's authenticating edge with an OAuth bearer token obtained by
 //! `ragbits login`, and every remote call goes through one [`RemoteClient`] that attaches the token
 //! and refreshes it once on 401. The launcher itself never sees a credential it has to validate —
@@ -33,7 +33,7 @@ pub struct Remote {
 /// What the command line said. `None` — no flag: local unless `RAGBITS_REMOTE` is set.
 /// `Some(None)` — bare `--remote`: the env var, then `default_remote`. `Some(Some(x))` — a name
 /// or a URL. Kept distinct because "silently hits loopback while `RAGBITS_REMOTE` is set" and
-/// "silently goes remote on a bare command" are both bugs under ADR 0029.
+/// "silently goes remote on a bare command" are both bugs.
 pub fn resolve(cfg: &config::Config, flag: Option<Option<&str>>) -> Result<Option<Remote>> {
     let env = std::env::var(ENV_REMOTE).ok().filter(|value| !value.trim().is_empty());
     let selector = match flag {
@@ -101,7 +101,7 @@ struct CredentialsFile {
     remotes: BTreeMap<String, Credential>,
     /// The console session for the launcher on *this* host, keyed by its port — one machine may
     /// run more than one. Separate from `remotes`: that map holds IdP tokens an edge validates,
-    /// this holds a session id the launcher itself minted (ADR 0067).
+    /// this holds a session id the launcher itself minted.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     local: BTreeMap<String, LocalSession>,
 }
@@ -259,7 +259,7 @@ async fn cli_auth_params(
         }
         reqwest::StatusCode::NOT_FOUND => bail!(
             "{} offers no CLI login: its operator has not configured `server.admin_auth.cli` \
-             (issuer, client_id, audience) — see the Helm chart's `adminAuth.cli`",
+             (issuer, client_id, audience)",
             remote.name
         ),
         status if status.is_redirection() || status == reqwest::StatusCode::UNAUTHORIZED => bail!(
@@ -434,7 +434,7 @@ async fn refresh(
 // --- the request helper ----------------------------------------------------------------------
 
 /// The one way a CLI command talks to a remote launcher. Holds the remote's credential and
-/// applies ADR 0029's retry rule: on 401, refresh once and replay; on a second 401, tell the user
+/// applies the retry rule: on 401, refresh once and replay; on a second 401, tell the user
 /// to log in again.
 pub struct RemoteClient {
     pub remote: Remote,

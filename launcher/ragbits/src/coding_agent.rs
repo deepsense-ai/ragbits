@@ -24,7 +24,7 @@ fn which(binary: &str) -> bool {
 }
 
 /// The prompt a session opens with: the coding agent starts the conversation, and its first
-/// question is open (ADR 0286). What it asks next, and how it builds, is the `ragbits-v2` skill's
+/// question is open. What it asks next, and how it builds, is the `ragbits-v2` skill's
 /// "Build an app from a description" — kept there, where the website shows it too.
 pub fn kickoff_prompt(framework_display: &str) -> String {
     format!(

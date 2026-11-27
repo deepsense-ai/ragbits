@@ -6,7 +6,7 @@
  * - **shell** — a *Files* conversation action in the header, counting what the open conversation
  *   produced (fetched from `GET /api/files` when a conversation is opened) and opening the list
  *   as a shell panel. The files are this conversation's, which is why the way in is a
- *   conversation action and not a workspace entry (ADR 0142). Owner-only on the server, so a conversation
+ *   conversation action and not a workspace entry. Owner-only on the server, so a conversation
  *   shared *with* the caller lists nothing and the action hides.
  *
  * Lives with the extension that owns the routes; `ragbits-ui build` compiles it into the bundle and
@@ -29,7 +29,7 @@ function GeneratedFileBlock({ item }: { item: CustomItem }) {
     return <GeneratedFileCard file={file} access={{ baseUrl, headers }} />
 }
 
-/** `features.files`: on, and whether the conversation's Files action is offered (ADR 0248). */
+/** `features.files`: on, and whether the conversation's Files action is offered. */
 export function parseConfig(featureConfig: unknown): { enabled: boolean; conversationAction: boolean } {
     const raw = (featureConfig ?? {}) as { enabled?: unknown; conversation_action?: unknown }
     return { enabled: raw.enabled === true, conversationAction: raw.conversation_action !== false }

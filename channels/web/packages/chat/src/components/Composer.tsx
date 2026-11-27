@@ -17,7 +17,7 @@ const DEFAULT_UPLOAD_LIMITS: UploadLimits = {
     allowedMimeTypes: [],
 }
 
-/* PROTOTYPE — the turn controls (ADR 0142) drawn with stand-in choices, for callers holding the
+/* PROTOTYPE — the turn controls drawn with stand-in choices, for callers holding the
    preview scope. Nothing here reaches the send yet: the seam that carries a choice with the run
    comes with the first real one. */
 type ModelChoice = 'opus' | 'sonnet' | 'gpt' | 'gemini'
@@ -111,7 +111,7 @@ const attachmentKind = (mimeType: string): UserAttachment['kind'] =>
 const COMMAND_AT_END = /^([\s\S]*?)(?:^|\s)\/(\S*)$/
 
 /**
- * The commands the writer's partial name still matches (ADR 0124): name prefixes first, then —
+ * The commands the writer's partial name still matches: name prefixes first, then —
  * once there are two characters to go on — names containing it, so `/status` finds
  * `weekly-status`. Descriptions are shown, not searched: two letters match too much prose.
  */
@@ -162,7 +162,7 @@ export function Composer({
     uploadLimits?: UploadLimits
     placeholder?: string
     /**
-     * A message the server refused, offered back to the writer (ADR 0056).
+     * A message the server refused, offered back to the writer.
      *
      * Taken automatically **only into an empty composer**. If the writer has started typing it is
      * held, not dropped and not forced in — see the effects below.
@@ -172,7 +172,7 @@ export function Composer({
     restoreNonce?: number
     /** Called when a `draft` has actually been taken, by either route. */
     onDraftRestored?: () => void
-    /** The slash menu's entries (ADR 0124); none, and a leading `/` is just text. */
+    /** The slash menu's entries; none, and a leading `/` is just text. */
     slashCommands?: readonly SlashCommand[]
     /** Receives the bar's plugin slot (`ctx.slots.composerBar`), beside Attach and before Send. */
     barSlotRef?: (element: HTMLElement | null) => void
@@ -196,7 +196,7 @@ export function Composer({
     const [highlight, setHighlight] = useState(0)
     const menuOpen = suggestions.length > 0 && !menuDismissed
     const menuId = useId()
-    // The server reads a slash invocation only at the start of the message (ADR 0118), so a pick
+    // The server reads a slash invocation only at the start of the message, so a pick
     // made after prose moves the command to the front and keeps the prose as its arguments.
     const pick = (command: SlashCommand) => {
         const rest = COMMAND_AT_END.exec(text)?.[1].trim() ?? ''

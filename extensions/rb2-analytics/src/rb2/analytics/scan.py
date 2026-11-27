@@ -8,10 +8,10 @@ That last one used to cost a prefix scan per conversation. Reading every turn on
 turn-time map in the same pass removes it: the map is a by-product of work already being done.
 
 **Cost of a question here is a full project scan**, with a msgpack decode per row and no index — the
-labels are opaque bytes inside a value field, and ADR 0014 is explicit that new access patterns pay
+labels are opaque bytes inside a value field, and new access patterns pay
 for their own index tables. Nothing is indexed yet, so every call reads every tenant in the project.
-Hence the two bounds below, which are requirements rather than niceties: the constitution names a
-batch or aggregation job among the flows that must have a deterministic teardown path, and redb has
+Hence the two bounds below, which are requirements rather than niceties: a batch or
+aggregation job is among the flows that must have a deterministic teardown path, and redb has
 no ``statement_timeout`` to fall back on. The keyspaces are merge-scanned in bounded chunks so
 neither check sits behind an eager tenant-wide materialization.
 
@@ -90,7 +90,7 @@ class ScanResult:
     turns: list[TurnFact] = field(default_factory=list)
     annotations: list[Fact] = field(default_factory=list)
     subagents: list[SubagentFact] = field(default_factory=list)
-    #: One row per declared sub-agent run, with its outcome and duration (ADR 0251).
+    #: One row per declared sub-agent run, with its outcome and duration.
     subagent_runs: list[SubagentRunFact] = field(default_factory=list)
     spend: list[SpendFact] = field(default_factory=list)
     #: Every dimension seen anywhere in this scan, sorted. The conversation table's column set —

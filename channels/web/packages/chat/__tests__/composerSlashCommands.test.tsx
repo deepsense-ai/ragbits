@@ -3,7 +3,7 @@ import { fireEvent, render, within } from '@testing-library/react'
 import { Composer } from '../src/components/Composer'
 
 /**
- * Slash suggestions (ADR 0124): a `/` at the start of the message opens the commands a plugin
+ * Slash suggestions: a `/` at the start of the message opens the commands a plugin
  * contributed, filtered as the name is typed; picking one puts `/name ` under the cursor and
  * leaves sending to the writer.
  */

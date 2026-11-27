@@ -1,4 +1,4 @@
-"""The ragbits v1 sub-agent driver and ``subagent_tool`` (ADR 0245), on a scripted model.
+"""The ragbits v1 sub-agent driver and ``subagent_tool``, on a scripted model.
 
 A real ``ragbits.agents.Agent`` runs — its prompt, tool loop, hooks and streaming — over the scripted
 :class:`FakeLLM` that ``test_ragbits_real_agent`` drives the adapter with. Which call delegated

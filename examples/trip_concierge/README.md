@@ -25,25 +25,25 @@ Every framework feature, and where it lives in this example:
 | `rb2.create_app()` + `@app.agent` function path | `agent.py` — `trip_concierge` |
 | Native Pydantic AI streaming (`run_stream_events`) | `agent.py` — concierge run |
 | Tools: `@tool` (deps), `@tool_plain`, shared plain function | `agent.py` — `update_plan`, `save_itinerary`, `web_search` |
-| Multi-run turn, usage accumulation (ADR 0008) | `agent.py` — `AgentRunResultEvent` per researcher |
-| Live subagent-progress card (ADR 0009) | `agent.py` — `ragbits.SubagentProgress` |
-| Artifacts out: downloadable files (ADR 0011) | `agent.py` — `save_itinerary` → `emit_artifact` |
-| Artifacts in: file uploads (ADR 0011) | `agent.py` — `set_uploads(True)` + `_uploaded_files` → `BinaryContent` |
-| Connections + per-user OAuth tools (ADR 0006) | `agent.py` — `conns.add` + `conns.tools` + `build_tools()`; class in [`../_shared/calendar_tools.py`](../_shared/calendar_tools.py) |
-| Write-time annotations, `before` phase (ADR 0010) | `agent.py` — `intent`; read from `before_labels()` to pick the turn's shape |
-| Write-time annotations, `after` phase (ADR 0010) | `agent.py` — `topic` (ranked), `stage` (single label) |
-| Turn epilogue + custom producer (ADR 0018) | `agent.py` — `annotations_card` + `booking_nudge`, `classify_inline=True` |
+| Multi-run turn, usage accumulation | `agent.py` — `AgentRunResultEvent` per researcher |
+| Live subagent-progress card | `agent.py` — `ragbits.SubagentProgress` |
+| Artifacts out: downloadable files | `agent.py` — `save_itinerary` → `emit_artifact` |
+| Artifacts in: file uploads | `agent.py` — `set_uploads(True)` + `_uploaded_files` → `BinaryContent` |
+| Connections + per-user OAuth tools | `agent.py` — `conns.add` + `conns.tools` + `build_tools()`; class in [`../_shared/calendar_tools.py`](../_shared/calendar_tools.py) |
+| Write-time annotations, `before` phase | `agent.py` — `intent`; read from `before_labels()` to pick the turn's shape |
+| Write-time annotations, `after` phase | `agent.py` — `topic` (ranked), `stage` (single label) |
+| Turn epilogue + custom producer | `agent.py` — `annotations_card` + `booking_nudge`, `classify_inline=True` |
 | Inline `text_message` events | `agent.py` — `booking_nudge` |
 | UI config from `GET /api/config` | `server.py` — the web channel's `set_welcome` / `set_conversation_starters` / `set_themes`; `agent.py` — the app's `set_uploads` |
 | Structured outputs | `agent.py` — `ResearchFindings`, classifier `Literal` labels |
-| Slack channel + account link (ADR 0175, ADR 0177) | `server.py` — `add_channel(slack(...))` + `declare_connection`, gated on `connections:slack` |
+| Slack channel + account link | `server.py` — `add_channel(slack(...))` + `declare_connection`, gated on `connections:slack` |
 
 And the features you get **without writing a line** just by serving: embedded-database-backed dual history
-with conversation list/replay/rename/delete (ADR 0002), message feedback + bug reports
-(ADR 0016), launcher Developer sign-in,
-OpenTelemetry/Langfuse tracing when `rb2-otel` is installed and `OTEL_ENABLED=1`
-(ADR 0012), reactive context-window compaction, and client-disconnect cancellation of the
-running turn (ADR 0013).
+with conversation list/replay/rename/delete, message feedback + bug reports,
+launcher Developer sign-in,
+OpenTelemetry/Langfuse tracing when `rb2-otel` is installed and `OTEL_ENABLED=1`,
+reactive context-window compaction, and client-disconnect cancellation of the
+running turn.
 
 ## Run it
 
@@ -73,8 +73,8 @@ cost, latency and annotations from its embedded database.
 The agent and everything the framework does with it: the plain Pydantic AI agents (concierge,
 researchers, classifiers) first, then the ragbits application built on them — `create_app()`, sign-in,
 the calendar connection, the `@app.agent` function, uploads, annotations, the epilogue and the
-console tools. Its module docstring is the guided tour — each numbered section names the feature,
-the ADR that shaped it, and the code that wires it up.
+console tools. Its module docstring is the guided tour — each numbered section names the feature
+and the code that wires it up.
 
 Run on its own (workspace venv), it is a terminal chatbot with no server: the first message triggers
 the research fan-out (printed instead of a card), follow-ups continue the conversation until you

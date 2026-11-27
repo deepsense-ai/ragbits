@@ -1,4 +1,4 @@
-"""[ADR 0211] Named shared credentials: a connection may declare several shared credentials — a
+"""Named shared credentials: a connection may declare several shared credentials — a
 production key and a sandbox one — of which an operator binds one per location.
 
 Driven through real location turns (the agent calls the connection's tool, rb2-connections resolves

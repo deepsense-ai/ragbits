@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble what `install.sh` and `ragbits init` fetch from the website (ADR 0277).
+"""Assemble what `install.sh` and `ragbits init` fetch from the website.
 
 `bin/serve_website.py` serves `website/` and, beside it, this directory (default `dist/site/public`):
 

@@ -1,6 +1,6 @@
 """OpenTelemetry observability for the ragbits serving layer (imports as ``rb2.otel``).
 
-Phase 1 lives entirely above the adapters: the serving layer wraps each turn in an ``agui.turn``
+It lives entirely above the adapters: the serving layer wraps each turn in an ``agui.turn``
 span and fills it from the ``TurnContext`` it already has — provider, model, tokens, status —
 using GenAI semantic conventions (``gen_ai.*``); latency is the span's own duration. No per-SDK
 code, no adapter changes.

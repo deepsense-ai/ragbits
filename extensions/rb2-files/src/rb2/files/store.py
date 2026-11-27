@@ -14,7 +14,7 @@ a redb transaction. So the transaction leaves a **tombstone** naming each ref, a
 (:meth:`GeneratedFileStore.take_tombstones`) hands them to the storage afterwards. The built-in
 table storage can also be deleted in place. Tenant erasure keeps the tombstones, so pending cleanup
 for an external backend survives it, and advances an erase epoch that a write begun before the
-erasure is refused against (ADR 0278).
+erasure is refused against.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from rb2.db import Context, Database, KeyColumn, ModuleHandle, ReadView, Schema,
 from rb2.ext.files import FileRef
 from rb2.ext.record import CONVERSATIONS, now_utc, to_us
 
-#: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the
+#: The extension id — durable, spelled once: the entry point, ``Extension.id``, the
 #: storage module handle, the ``features`` key and the UI plugin name all read it.
 EXTENSION_ID = "files"
 FILES_MODULE = ModuleHandle(EXTENSION_ID)

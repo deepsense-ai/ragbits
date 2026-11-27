@@ -3,7 +3,7 @@
  * decision the form makes about it — pure, so the parts worth getting right are testable without a
  * DOM or a server.
  *
- * A dimension is a closed label set an LLM picks from as each turn persists (ADR 0010). It is
+ * A dimension is a closed label set an LLM picks from as each turn persists. It is
  * either *declared*, in the agent's own code, or *configured*, here — and a declared name always
  * wins, because agent code reads a declared dimension's labels and a configured one taking the name
  * would change what that code sees.
@@ -170,7 +170,7 @@ export const effectiveOf = (
  * - `main` — the dimension's primary label on the latest turn that classified it.
  * - `additional` — another label that same turn gave. With `main` these are the **current** labels.
  * - `seen_only` — a label the conversation carried at some earlier turn and no longer does. Kept
- *   because `seen` is sticky (ADR 0010), but undatable: each turn overwrote the last, so its `at` is
+ *   because `seen` is sticky, but undatable: each turn overwrote the last, so its `at` is
  *   the latest write standing in for an unknown earlier one, and `time_exact` is 0.
  *
  * Counting these apart is the difference between "what these conversations are about" and "what

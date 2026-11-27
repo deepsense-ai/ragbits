@@ -104,7 +104,7 @@ class _ClassifyingEventStream(AGUIEventStream):
     status code to gate on, a 429 whose body happened to mention a context phrase would rewrite the
     user's stored history. ``on_error`` is the SDK's own hook and still receives the typed
     exception, so the rescue reads it from here and only falls back to the text when there is no
-    ``ModelHTTPError`` to read. See ADR 0065 and ``compaction.is_context_limit``.
+    ``ModelHTTPError`` to read. See ``compaction.is_context_limit``.
     """
 
     run_error: Exception | None = None
@@ -112,7 +112,7 @@ class _ClassifyingEventStream(AGUIEventStream):
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         self.run_error = error
         async for event in super().on_error(error):
-            # The SDK's RUN_ERROR has no code; an application's own failure keeps its code (ADR 0190).
+            # The SDK's RUN_ERROR has no code; an application's own failure keeps its code.
             if isinstance(event, RunErrorEvent) and isinstance(error, RunFailure):
                 yield event.model_copy(update={"code": error.code})
             else:
@@ -178,7 +178,7 @@ class _PassThroughEventStream(_ClassifyingEventStream):
         return event.model_copy(update={"outcome": RunFinishedInterruptOutcome(interrupts=[*interrupts, *asks])})
 
     async def handle_capability_event(self, event: CapabilityEvent) -> AsyncIterator[BaseEvent]:
-        # The SDK drops capability events; context management's reach the chat (ADR 0157).
+        # The SDK drops capability events; context management's reach the chat.
         custom = context_agui_event(event)
         if custom is not None:
             yield custom
@@ -207,7 +207,7 @@ def _finalize(
     """Fold one completed run into the TurnContext outputs (memory, usage, llm_calls).
 
     Called once per ``AgentRunResultEvent`` in the turn's stream, so a turn may span several runs
-    (a multi-agent fan-out yields a result event per sub-run — see ADR 0008). Usage and
+    (a multi-agent fan-out yields a result event per sub-run). Usage and
     ``llm_calls`` *accumulate* across those runs so the whole turn's cost is recorded; memory,
     provider, and model are *last-wins* so the final (memory-defining) run sets what continues.
     Single-run agents finalize once from empty defaults, so accumulate == the old overwrite.
@@ -248,7 +248,7 @@ class PydanticAgentAdapter:
     """Serves any user-supplied Pydantic AI ``Agent`` — the "bring your own agent" shape."""
 
     agent: Agent
-    # Reactive context-window rescue (ADR 0015): when the provider rejects the run as too
+    # Reactive context-window rescue: when the provider rejects the run as too
     # long, fold the old history into a summary (``compaction.compact_history``) and retry the
     # run once. The summary is a model call; it uses the agent's own model unless overridden.
     autocompact: bool = True
@@ -370,11 +370,11 @@ class PydanticFunctionAdapter:
 
     A turn may span **several** runs: a multi-agent function fans out and yields one
     ``AgentRunResultEvent`` per sub-run (plus the final streamed run). ``_finalize`` accumulates
-    usage/``llm_calls`` across all of them and takes memory from the last — see ADR 0008.
+    usage/``llm_calls`` across all of them and takes memory from the last.
 
     The function may also yield ready-made ``ag_ui.core.BaseEvent``s inline with the native stream;
     ``_PassThroughEventStream`` forwards them verbatim, so a fan-out can stream its own progress (a
-    live subagent-activity card) instead of leaving the sub-runs invisible — see ADR 0009.
+    live subagent-activity card) instead of leaving the sub-runs invisible.
     """
 
     fn: AgentFunction
@@ -417,7 +417,7 @@ class PydanticFunctionAdapter:
                 yield event
 
         # A pass-through stream so the function may interleave its own AG-UI events (e.g. a live
-        # subagent-progress card, ADR 0009) with the SDK-native stream it yields. The artifact
+        # subagent-progress card) with the SDK-native stream it yields. The artifact
         # sink must be live before the function runs so tool code (emit_artifact) can reach it.
         event_stream = _PassThroughEventStream(run_input=run_input)
         token = set_artifact_sink(ArtifactSink())

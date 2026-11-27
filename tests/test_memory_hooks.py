@@ -153,7 +153,7 @@ async def test_a_private_turn_uses_every_entry(ctx: Any, db_conn: Database, tena
 async def test_a_locations_own_turn_uses_its_whole_corpus_on_a_shared_channel(
     ctx: Any, db_conn: Database, tenant: str
 ) -> None:
-    """[ADR 0197] A location's corpus is the location's, so a channel the policy shares does not narrow it —
+    """A location's corpus is the location's, so a channel the policy shares does not narrow it —
     only a guest in another account's conversation would."""
     hooks = memory(cipher=FernetMemoryCipher(KEY), policy=TeamChannelPolicy()).hooks
     assert isinstance(hooks, MemoryHooks)

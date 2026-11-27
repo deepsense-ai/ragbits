@@ -132,7 +132,7 @@ async def test_the_explicit_request_extractor_only_answers_a_request_to_remember
     assert await explicit_request_extractor(turn("remember:"), []) == []
 
 
-# --- consent modes (ADR 0191) -------------------------------------------------------------------------
+# --- consent modes -------------------------------------------------------------------------
 
 
 def test_the_default_consent_is_auto_only():

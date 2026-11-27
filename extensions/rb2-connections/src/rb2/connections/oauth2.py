@@ -106,7 +106,7 @@ class OAuth2Resolver:
 
     @property
     def credential_scope(self) -> Literal["account", "shared"]:
-        """A per-user grant is one account's own; a tenant-wide one is shared (ADR 0202)."""
+        """A per-user grant is one account's own; a tenant-wide one is shared."""
         return "shared" if self._scope_kind == "tenant" else "account"
 
     def scope_key_for(self, *, user_id: str, tenant_id: str) -> str:

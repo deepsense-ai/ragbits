@@ -98,8 +98,7 @@ Browser authentication).
 
 Each is skipped rather than half-configured: a button that leads to an error page is worse than no
 button. Deleting a line removes that way in from the routes, `/api/auth/providers`, the sign-in
-screen and the console's create-user form at once, because all four read the one registry
-(ADR 0049).
+screen and the console's create-user form at once, because all four read the one registry.
 
 To exercise SSO with no cloud account, use **Company SSO** — the dev issuer lets you type any
 subject and email, which is what makes the directory rules easy to poke at. To exercise a real one,

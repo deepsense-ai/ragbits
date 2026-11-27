@@ -1,4 +1,4 @@
-"""Analytics' side of the Insights contract (ADR 0287): the readiness block discovery answers and the
+"""Analytics' side of the Insights contract: the readiness block discovery answers and the
 application's shipped Insights layout."""
 
 from __future__ import annotations

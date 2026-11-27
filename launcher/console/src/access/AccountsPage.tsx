@@ -1,6 +1,6 @@
 import { IdentityControls } from '../users/IdentityControls'
 /**
- * Access: one row per account, across the console and the project (ADR 0222, ADR 0223).
+ * Access: one row per account, across the console and the project.
  *
  * Users and Service accounts are one list under two filters, because they are one question. A person
  * is one row whether a sign-in linked their planes or one verified address did, and their console role,

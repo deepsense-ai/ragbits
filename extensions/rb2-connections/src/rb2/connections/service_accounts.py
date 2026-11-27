@@ -1,7 +1,7 @@
-"""Connections a service account holds (ADR 0202): what an operator binds to a service account, and
+"""Connections a service account holds: what an operator binds to a service account, and
 what unbinding it takes away.
 
-A service account (ADR 0197) is an account nobody signs in as, so it never runs a consent of its own. What it
+A service account is an account nobody signs in as, so it never runs a consent of its own. What it
 holds depends on whose credential a connection is (:func:`~rb2.connections.base.credential_scope`):
 
 - **per account** — the service account gets a grant of its own, under its own key, by a consent an operator
@@ -49,7 +49,7 @@ class ServiceAccountBindingRefused(ValueError):
     """An operator's binding the catalog will not make; ``str(exc)`` is the sentence to show them."""
 
 
-#: A service account connection's lifecycle state (ADR 0210), one word each, in the order they are decided:
+#: A service account connection's lifecycle state, one word each, in the order they are decided:
 #: the scope not held; bound but its shared credential not set up; bound, its credential's presence
 #: unknown (a resolver that cannot say without resolving); bound, and the credential could not
 #: be resolved or refreshed the last time a turn tried (still bound); bound and present (``connected``
@@ -90,7 +90,7 @@ class ServiceAccountConnection:
     required_scope: str | None = None
     connectable: bool = False
     pending_until: datetime | None = None
-    #: The named shared credentials an operator picks from (ADR 0211) — ``{id, label, configured}``,
+    #: The named shared credentials an operator picks from — ``{id, label, configured}``,
     #: labels only — and the one this service account's binding chose.
     choices: tuple[Mapping[str, Any], ...] = ()
     choice: str | None = None
@@ -186,7 +186,7 @@ async def connections_of(
             bound = binding is not None
             chosen = service_account_resolver(spec, binding) if bound else spec.resolver
             # Presence is read passively — a stored grant, or a static key's configuration — and is
-            # ``None`` (unknown) for any other resolver, which a listing never calls (ADR 0211).
+            # ``None`` (unknown) for any other resolver, which a listing never calls.
             available = (
                 await _present(chosen, store, account_id, tenant_id, connection_id) if chosen is not None else False
             )
@@ -385,7 +385,7 @@ async def suspend(catalog: Mapping[str, ConnectionSpec], db: Database, *, tenant
 async def _present(
     resolver: Any, store: ConnectionGrantStore, account_id: str, tenant_id: str, connection_id: str
 ) -> bool | None:
-    """Whether a shared credential is there, read without resolving it (ADR 0211): the stored grant
+    """Whether a shared credential is there, read without resolving it: the stored grant
     under *this* resolver's own key for a consent flow, the configuration for a resolver that can say
     so passively (:class:`~rb2.connections.base.PassivePresence`) — and ``None``, unknown, for any
     other, which is never asked to resolve here (it might call a vault or refresh a token)."""

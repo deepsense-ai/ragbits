@@ -1,5 +1,5 @@
 /**
- * A sub-agent run in the timeline (ADR 0244): `SubagentBlock`, the card, and `SubagentDetail`, what
+ * A sub-agent run in the timeline: `SubagentBlock`, the card, and `SubagentDetail`, what
  * opening it shows. The card opens the run in the host's view when the host gives one
  * (`onOpenSubagent`), and in place, below itself, when it does not (a read-only render).
  */

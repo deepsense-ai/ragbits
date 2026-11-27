@@ -1,4 +1,4 @@
-"""A Claude tool call names the sub-agent run it starts (ADR 0253); a served Claude agent delegates (ADR 0250).
+"""A Claude tool call names the sub-agent run it starts; a served Claude agent delegates.
 
 The Claude Code CLI sends every in-process MCP ``tools/call`` with the tool use id in its ``_meta``
 (``claudecode/toolUseId``); the SDK's own dispatch drops it. These tests drive the SDK's real
@@ -145,7 +145,7 @@ async def test_a_call_without_the_id_still_runs_and_names_no_call(envelopes):
     assert _starts(envelopes) == {"a": None}
 
 
-# --- ADR 0250: a Claude agent served by ClaudeAgentAdapter delegates through its `tools` ---------
+# --- a Claude agent served by ClaudeAgentAdapter delegates through its `tools` ---------
 
 
 def _turn() -> TurnContext:

@@ -1,4 +1,4 @@
-"""The Slack channel's interaction shapes (ADR 0178): the thread's confirmation summary as Block Kit
+"""The Slack channel's interaction shapes: the thread's confirmation summary as Block Kit
 names the tool and what the agent says it will do, escaped, never the tool's arguments; an interrupt
 whose ``response_schema`` is a choice is offered as a pick-list read back by index against the
 schema, so an edited value names nothing; anything else is said to need answering elsewhere."""

@@ -1,4 +1,4 @@
-"""The agent's Slack tools (ADR 0177): built per turn from the person's user token by the Slack
+"""The agent's Slack tools: built per turn from the person's user token by the Slack
 connection, answering the model in compact text and turning Slack's refusals into sentences.
 
 Slack's Web API is mocked at the HTTP layer; ``users.info`` answers for whichever id is asked."""
@@ -274,7 +274,7 @@ def test_the_connection_builds_the_tools_from_the_persons_token_and_only_when_co
 
 
 def test_every_slack_tool_is_titled_and_claims_to_only_read():
-    """Tool annotations (ADR 0241): a surface can list them by name and never needs to confirm one."""
+    """Tool annotations: a surface can list them by name and never needs to confirm one."""
     from rb2.core.tools import describe_tools
 
     described = describe_tools(SlackUserTools, "slack")

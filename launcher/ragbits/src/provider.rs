@@ -1,5 +1,5 @@
 //! The execution-provider seam: how the launcher brings a project's processes into existence
-//! without knowing what kind of environment it is talking to (ADR 0026).
+//! without knowing what kind of environment it is talking to.
 //!
 //! Four duties are the core of the contract, and every provider answers all four: **create** an
 //! instance of a project, **address** it so the proxy knows where to dial, report its **health**,

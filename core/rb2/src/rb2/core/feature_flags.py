@@ -1,4 +1,4 @@
-"""Runtime feature flags (ADR 0166): an extension the application put behind a flag, switched on or
+"""Runtime feature flags: an extension the application put behind a flag, switched on or
 off from the launcher console without a restart.
 
 The application decides *which* extensions may be switched — ``rb2.behind_feature_flag(ext,

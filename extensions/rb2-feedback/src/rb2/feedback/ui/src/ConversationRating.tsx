@@ -1,5 +1,5 @@
 /**
- * The optional 0–5 rating of a whole conversation (ADR 0287), offered to its owner once an
+ * The optional 0–5 rating of a whole conversation, offered to its owner once an
  * assistant has answered — a quiet strip above the composer, never a dialog. Five stars and an
  * explicit zero (0 is a rating, distinct from "unrated"), a separate "Clear" that makes the
  * conversation unrated again, and a polite status line for saving / saved / failed.
