@@ -1,7 +1,7 @@
-# The desktop app's binaries: built for Linux, macOS and Windows and attached to a
-# GitHub release, where a deployment's desktop(downloads={...}) can point at them (or copy them
-# into its image). A tag `desktop-v<version>` publishes a release; a manual run only uploads the
-# binaries as workflow artifacts.
+# The desktop app's binaries: built for Linux (x86_64 and aarch64) and macOS (one universal binary
+# for Intel and Apple silicon), where a deployment's desktop(downloads={...}) can point at them (or
+# copy them into its image). A tag `desktop-v<version>` publishes them as a GitHub release; a manual
+# run, and the Packages workflow that calls this one, only keep them as workflow artifacts.
 name: Desktop app
 
 on:
@@ -13,10 +13,11 @@ on:
         description: Platform to build
         type: choice
         default: all
-        options: [all, linux, macos, windows]
+        options: [all, linux, macos]
+  workflow_call:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -24,10 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(inputs.platform && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["linux","macos","windows"]') }}
-    runs-on: ${{ fromJSON('{"linux":"ubuntu-22.04","macos":"macos-15","windows":"windows-latest"}')[matrix.platform] }}
-    env:
-      DESKTOP_BINARY: ${{ matrix.platform == 'windows' && 'ragbits-desktop.exe' || 'ragbits-desktop' }}
+        # `inputs.platform` is set only on a manual run; every other trigger builds all four.
+        platform: ${{ fromJSON(inputs.platform == 'linux' && '["linux-x86_64","linux-aarch64"]' || inputs.platform == 'macos' && '["macos-x86_64","macos-aarch64"]' || '["linux-x86_64","linux-aarch64","macos-x86_64","macos-aarch64"]') }}
+    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-22.04","linux-aarch64":"ubuntu-22.04-arm","macos-x86_64":"macos-15-intel","macos-aarch64":"macos-15"}')[matrix.platform] }}
     defaults:
       run:
         working-directory: channels/rb2-desktop/app
@@ -38,7 +38,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install the audio and window-system headers
-        if: matrix.platform == 'linux'
+        if: startsWith(matrix.platform, 'linux')
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libgl1-mesa-dev
@@ -50,25 +50,56 @@ jobs:
         run: cargo build --release --locked
 
       - name: Name the binary for its platform
-        shell: bash
         run: |
           mkdir -p dist
-          suffix="${{ matrix.platform == 'windows' && '.exe' || '' }}"
-          cp "target/release/$DESKTOP_BINARY" "dist/ragbits-desktop-${{ matrix.platform }}${suffix}"
+          cp target/release/ragbits-desktop "dist/ragbits-desktop-${{ matrix.platform }}"
+
+      # A Linux binary is an asset as it is. The two macOS ones are joined below first, so they
+      # are kept under a name the release steps do not pick up.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ startsWith(matrix.platform, 'macos') && 'desktop-build' || 'ragbits-desktop' }}-${{ matrix.platform }}
+          path: channels/rb2-desktop/app/dist/*
+          if-no-files-found: error
+
+  # desktop(downloads={...}) has one `macos` entry, so one file has to serve both kinds of Mac.
+  macos-universal:
+    name: Join the macOS binaries
+    if: inputs.platform != 'linux'
+    needs: build
+    runs-on: macos-15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-build-macos-*
+          path: parts
+          merge-multiple: true
+
+      - name: Make the universal binary
+        run: |
+          mkdir dist
+          lipo -create -output dist/ragbits-desktop-macos \
+            parts/ragbits-desktop-macos-x86_64 parts/ragbits-desktop-macos-aarch64
+          chmod +x dist/ragbits-desktop-macos
+          lipo -archs dist/ragbits-desktop-macos | tee archs
+          grep -q x86_64 archs && grep -q arm64 archs
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ragbits-desktop-${{ matrix.platform }}
-          path: channels/rb2-desktop/app/dist/*
+          name: ragbits-desktop-macos
+          path: dist/*
           if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: build
+    needs: [build, macos-universal]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: ragbits-desktop-*
           path: dist
           merge-multiple: true
 
@@ -79,4 +110,4 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Desktop app ${GITHUB_REF_NAME#desktop-v}" \
-            --notes "The ragbits desktop app for Linux (x86_64), macOS (Apple silicon) and Windows (x86_64). Point a deployment's desktop(downloads={...}) at these assets, or copy them into its image."
+            --notes "The ragbits desktop app for Linux (x86_64 and aarch64) and macOS (one binary for Intel and Apple silicon). Point a deployment's desktop(downloads={...}) at these assets, or copy them into its image."

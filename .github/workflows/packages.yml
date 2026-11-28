@@ -1,0 +1,253 @@
+# Everything a release ships, built for every platform it supports: Linux and macOS, each on x86_64
+# and aarch64. A push to a v2 branch builds it all and keeps it as workflow artifacts; a `v2.*` tag
+# also attaches it to a GitHub release.
+#
+#   cli         the `ragbits` launcher, one binary per platform (`ragbits-<os>-<arch>`, as install.sh asks)
+#   db-wheels   the native rb2-db wheel, one per platform (abi3, so one wheel serves every Python >= 3.10)
+#   python      every other distribution of the workspace, as a wheel and an sdist
+#   chat        the prebuilt chat UI
+#   desktop     the desktop app (desktop-app.yml)
+#   site        the directory `install.sh` and `ragbits init` fetch from, assembled from the above
+name: Packages
+
+on:
+  push:
+    branches: [v2, "v2/**", release/v2]
+    tags: ["v2.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cli:
+    name: Launcher (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The Linux runners are the oldest hosted ones on purpose: a binary runs on its build
+          # host's glibc (2.35 here) and newer, not older.
+          - { platform: linux-x86_64, runner: ubuntu-22.04 }
+          - { platform: linux-aarch64, runner: ubuntu-22.04-arm }
+          - { platform: macos-x86_64, runner: macos-15-intel }
+          - { platform: macos-aarch64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # The binary embeds the committed console bundle (launcher/console/dist) and skills/.
+      - name: Build
+        run: cargo build --release --locked -p ragbits
+
+      - name: Name the binary for its platform
+        run: |
+          mkdir -p dist/cli
+          cp target/release/ragbits "dist/cli/ragbits-${{ matrix.platform }}"
+
+      - name: The binary starts
+        run: "dist/cli/ragbits-${{ matrix.platform }} --help"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.platform }}
+          path: dist/cli/*
+          if-no-files-found: error
+
+  db-wheels:
+    name: rb2-db wheel (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux wheels are built in the manylinux_2_28 container, so they install on any
+          # distribution with glibc 2.28 or newer whatever the runner itself carries.
+          - { platform: linux-x86_64, runner: ubuntu-22.04, target: x86_64 }
+          - { platform: linux-aarch64, runner: ubuntu-22.04-arm, target: aarch64 }
+          - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { platform: macos-aarch64, runner: macos-15, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: core/rb2-db
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          args: --release --locked --out dist
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      # On the oldest Python the wheel claims, in an environment that holds nothing else.
+      - name: The wheel installs and imports
+        run: |
+          uv venv --python 3.10 "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv" core/rb2-db/dist/*.whl
+          "$RUNNER_TEMP/venv/bin/python" -c "import rb2.db._native"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-rb2-db-${{ matrix.platform }}
+          path: core/rb2-db/dist/*.whl
+          if-no-files-found: error
+
+  python:
+    name: Python packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # `uv build --all-packages` has no way to leave one member out, so it compiles rb2-db too.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Build every distribution
+        run: uv build --all-packages --out-dir dist/python
+
+      # rb2-db's wheels come from the db-wheels job, one per platform. The one built here is tagged
+      # for this runner alone; its sdist stays.
+      - name: Drop the runner's own rb2-db wheel
+        run: |
+          rm dist/python/rb2_db-*.whl
+          ls dist/python
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-packages
+          path: dist/python/*
+          if-no-files-found: error
+
+  chat:
+    name: Chat UI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: channels/web
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: channels/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build --workspace=apps/chat
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-ui
+          path: channels/web/apps/chat/dist
+          if-no-files-found: error
+
+  desktop:
+    name: Desktop app
+    # A called workflow may not ask for more than its caller grants, and desktop-app.yml's own
+    # release job (skipped here: it runs on a `desktop-v*` tag) asks for write.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-app.yml
+
+  # What `install.sh` and `ragbits init` fetch: the four launchers, a wheel index over every wheel,
+  # and the chat UI. `--strict` fails the job when any platform's share is missing.
+  site:
+    name: Installer site
+    needs: [cli, db-wheels, python, chat]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: dist/site-build/cli
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-rb2-db-*
+          path: dist/site-build/wheels
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-packages
+          path: dist/site-build/python
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: chat-ui
+          path: dist/site-build/chat
+
+      - name: Assemble
+        run: |
+          cp dist/site-build/python/*.whl dist/site-build/wheels/
+          python3 bin/build_site.py --strict --cli dist/site-build/cli --wheels dist/site-build/wheels \
+            --chat dist/site-build/chat
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist/site/public
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v2.')
+    needs: [site, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-packages
+          path: python
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ragbits-desktop-*
+          path: desktop
+          merge-multiple: true
+
+      - name: Collect the assets
+        run: |
+          mkdir assets
+          cp site/cli/* site/wheels/*.whl site/chat/chat.tar.gz python/*.tar.gz desktop/* assets/
+          (cd assets && sha256sum * > SHA256SUMS)
+          ls -l assets
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "ragbits ${GITHUB_REF_NAME#v}" \
+            --prerelease \
+            --generate-notes

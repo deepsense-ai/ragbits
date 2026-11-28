@@ -61,8 +61,9 @@ credential, and the person signs in from the app's setup screen, which opens on 
 
 A path is checked at boot. A URL is fetched once per process, without credentials, so a private
 repository's release assets belong in the image as paths. The **Desktop app** workflow
-(`.github/workflows/desktop-app.yml`) builds Linux (x86_64), macOS (Apple silicon) and Windows
-(x86_64) binaries and attaches them to a release on a `desktop-v<version>` tag.
+(`.github/workflows/desktop-app.yml`) builds Linux (x86_64 and aarch64) binaries and one macOS
+binary for Intel and Apple silicon, and attaches them to a release on a `desktop-v<version>` tag. It
+does not build the Windows app.
 
 For the app to sign people in, serve the project as an OAuth authorization server —
 `auth(authorization_server=True)`.

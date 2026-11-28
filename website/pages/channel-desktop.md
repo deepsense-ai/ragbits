@@ -139,7 +139,7 @@ cargo run --release --no-default-features    # text only; rich replies and sign-
 
 Voice and the sidebar are the build features `voice` and `sidebar`, both on by default. On Linux, voice needs ALSA's headers (`libasound2-dev`) and the sidebar needs WebKitGTK's (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`).
 
-The repository's *Desktop app* workflow builds the three binaries: Linux (x86\_64), macOS (Apple silicon) and Windows (x86\_64). A tag `desktop-v<version>` attaches them to a GitHub release as `ragbits-desktop-linux`, `ragbits-desktop-macos` and `ragbits-desktop-windows.exe`; a manual run uploads them as workflow artifacts. Point `downloads` at those assets, or copy them into your image.
+The repository's *Desktop app* workflow builds three binaries: `ragbits-desktop-linux-x86_64`, `ragbits-desktop-linux-aarch64` and `ragbits-desktop-macos`, which runs on both Intel and Apple silicon. A tag `desktop-v<version>` attaches them to a GitHub release; a manual run uploads them as workflow artifacts. Point `downloads` at those assets, or copy them into your image. The workflow does not build the Windows app.
 
 To try the whole thing locally, [`examples/desktop_assistant`](https://github.com/deepsense-ai/ragbits/tree/main/examples/desktop_assistant) serves an agent on both channels with voice and the pet. [`examples/desktop_signin`](https://github.com/deepsense-ai/ragbits/tree/main/examples/desktop_signin) is the smallest project behind the launcher that the app can sign in to, with a username and password.
 
