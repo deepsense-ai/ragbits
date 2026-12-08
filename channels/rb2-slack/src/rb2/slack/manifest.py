@@ -102,7 +102,9 @@ def app_manifest(
 
     ``experience`` picks ``agent_view`` (default) or the legacy ``assistant_view``; moving an app
     from the second to the first cannot be undone in Slack. ``suggested_prompts`` (at most four) are
-    the app's static prompts; the channel also sets them when a person opens the Messages tab.
+    static prompts in the legacy experience only: under ``agent_view`` the channel sets them when a
+    person opens the Messages tab, and Slack refuses that call (``static_prompts_configured``) for an
+    app that also declares them.
     """
     public_url = validate_public_url(public_url)
     if experience not in MESSAGING_EXPERIENCES:
@@ -116,8 +118,8 @@ def app_manifest(
     else:
         view = {"assistant_view": {"assistant_description": AGENT_DESCRIPTION}}
         events = [*BOT_EVENTS, *SESSION_EVENTS]
-    if suggested_prompts:
-        next(iter(view.values()))["suggested_prompts"] = [prompt.payload() for prompt in suggested_prompts]
+    if suggested_prompts and experience == "assistant":
+        view["assistant_view"]["suggested_prompts"] = [prompt.payload() for prompt in suggested_prompts]
     return {
         "display_information": {"name": name, "description": "Talk to this project's agent from Slack."},
         "features": {

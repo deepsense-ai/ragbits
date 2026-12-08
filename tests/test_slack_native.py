@@ -266,14 +266,17 @@ def test_the_manifest_declares_the_agent_experience_unless_an_app_keeps_the_lega
     monkeypatch.setenv("BASE_URL", "https://ragbits.example.com/")
     agent = app_manifest(name="A", user_scopes=(), suggested_prompts=[SuggestedPrompt("Plan", "Plan my week")])
     assert agent["features"]["agent_view"]["agent_description"]
-    assert agent["features"]["agent_view"]["suggested_prompts"] == [{"title": "Plan", "message": "Plan my week"}]
+    assert "suggested_prompts" not in agent["features"]["agent_view"]
     assert "assistant_view" not in agent["features"]
     events = agent["settings"]["event_subscriptions"]["bot_events"]
     assert set(SESSION_EVENTS) | set(AGENT_VIEW_EVENTS) <= set(events)
     assert {"assistant:write", "chat:write"} <= set(agent["oauth_config"]["scopes"]["bot"])
 
-    legacy = app_manifest(name="A", user_scopes=(), experience="assistant")
+    legacy = app_manifest(
+        name="A", user_scopes=(), experience="assistant", suggested_prompts=[SuggestedPrompt("Plan", "Plan my week")]
+    )
     assert "agent_view" not in legacy["features"] and legacy["features"]["assistant_view"]["assistant_description"]
+    assert legacy["features"]["assistant_view"]["suggested_prompts"] == [{"title": "Plan", "message": "Plan my week"}]
     legacy_events = legacy["settings"]["event_subscriptions"]["bot_events"]
     assert set(SESSION_EVENTS) <= set(legacy_events) and not set(AGENT_VIEW_EVENTS) & set(legacy_events)
 
