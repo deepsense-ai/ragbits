@@ -139,6 +139,10 @@ class ChunkSlack(FakeSlack):
     def tasks(self, task_id: str) -> list[dict]:
         return [c for c in self.all_chunks() if c["type"] == "task_update" and c["id"] == task_id]
 
+    def shown(self, task_id: str, field: str) -> str:
+        """A card's ``details`` or ``output`` as Slack shows it: each update's is added to the last."""
+        return "".join(c.get(field, "") for c in self.tasks(task_id))
+
     def footer_text(self) -> str:
         blocks = [b for c in self.all_chunks() if c["type"] == "blocks" for b in c["blocks"]]
         return json.dumps(blocks, ensure_ascii=False)
@@ -340,6 +344,24 @@ async def test_tool_display_names_the_task_and_marks_failure_and_shows_details_o
     personal = ChunkSlack()
     await render(personal, events, audience=Audience.PERSONAL)
     assert personal.tasks("t1")[-1]["details"] == "KRK → GDN"
+
+
+async def test_a_card_says_each_line_of_details_once_since_slack_adds_every_update_to_it():
+    def display(call: str, detail: str) -> CustomEvent:
+        return CustomEvent(name="ragbits.tool_display", value={"toolCallId": call, "detail": detail})
+
+    events = [
+        ToolCallStartEvent(tool_call_id="t1", tool_call_name="search"),
+        display("t1", "pre-sales"),
+        ToolCallStartEvent(tool_call_id="t2", tool_call_name="search"),
+        display("t2", "pre-sales"),
+        display("t2", "delivery"),
+        *text("Done."),
+    ]
+    slack = ChunkSlack()
+    await render(slack, events, audience=Audience.PERSONAL)
+    assert slack.tasks("t1")[-1]["title"] == "search ×2"
+    assert slack.shown("t1", "details") == "pre-sales\ndelivery"
 
 
 async def test_subagents_are_tasks_once_under_way_and_their_summaries_stay_in_a_dm():

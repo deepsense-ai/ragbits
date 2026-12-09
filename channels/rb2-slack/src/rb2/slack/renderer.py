@@ -370,18 +370,42 @@ class _Task:
     running: int = 1
     #: The card stands for a declared sub-agent's run: its status is the run's.
     run: bool = False
+    #: The details and output Slack already holds: it adds each update's to them rather than replacing them.
+    shown_details: str = ""
+    shown_output: str = ""
 
     @property
     def title(self) -> str:
         """The card's title — the step's name, and how many times it ran when more than once."""
         return _clip(self.name, _MAX_TASK_TITLE - 4) + (f" ×{self.count}" if self.count > 1 else "")
 
+    def state(self) -> tuple[str, str, str | None, str | None]:
+        """What the card shows, to tell whether an update changes it."""
+        return self.title, self.status, self.details, self.output
+
+    def add_detail(self, detail: str) -> None:
+        """One more line of details — each call a card counts says its own; a line it already has is
+        not said again, and the details stop growing at Slack's limit."""
+        line = _clip(detail, _MAX_TASK_TEXT)
+        lines = self.details.split("\n") if self.details else []
+        if line in lines:
+            return
+        joined = "\n".join([*lines, line])
+        if len(joined) <= _MAX_TASK_TEXT:
+            self.details = joined
+        elif not lines:
+            self.details = line
+
     def chunk(self) -> dict[str, Any]:
+        """The update to send: Slack appends ``details`` and ``output`` to what the card already
+        says, so only what it does not say yet goes."""
         chunk: dict[str, Any] = {"type": "task_update", "id": self.id, "title": self.title, "status": self.status}
-        if self.details:
-            chunk["details"] = self.details
-        if self.output:
-            chunk["output"] = self.output
+        details, self.shown_details = _unsaid(self.details, self.shown_details)
+        if details:
+            chunk["details"] = details
+        output, self.shown_output = _unsaid(self.output, self.shown_output)
+        if output:
+            chunk["output"] = output
         return chunk
 
 
@@ -699,18 +723,18 @@ class SlackRenderer:
         task = self._tasks.get(task_id)
         if task is None:
             return
-        before = task.chunk()
+        before = task.state()
         if label:
             task.name = label
         if detail and self._audience is Audience.PERSONAL:
-            task.details = _clip(detail, _MAX_TASK_TEXT)
+            task.add_detail(detail)
         if failed:
             task.failed, task.status = True, "error"
         elif done and task.status == "in_progress":
             task.running = max(task.running - 1, 0)
             if not task.running:
                 task.status = "complete"
-        if task.chunk() == before:
+        if task.state() == before:
             return  # nothing Slack shows changed: a run's card already ended when its call returns
         self._dirty[task_id] = None
         await self._maybe_flush()
@@ -1240,6 +1264,17 @@ def _paragraph(text: str) -> str:
     if not text:
         return ""
     return "" if text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+
+
+def _unsaid(text: str | None, said: str) -> tuple[str, str]:
+    """What of ``text`` a task card does not say yet, given it says ``said`` — and what it says after.
+    Text that does not carry on from ``said`` goes on a line of its own."""
+    if not text or text == said:
+        return "", said
+    if text.startswith(said):
+        return text[len(said) :], text
+    more = f"\n{text}" if said else text
+    return more, said + more
 
 
 def _clip(text: str, limit: int) -> str:
