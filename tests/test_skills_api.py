@@ -7,16 +7,18 @@ and its body ends up in a served agent's prompt — so most of what is asserted 
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from rb2.core.extension import discover_extensions
 from rb2.serve.app import build_fastapi_app
-from rb2.skills import MAX_PERSONAL_SKILLS, skills
+from rb2.skills import MAX_PERSONAL_SKILLS, MirroredSkill, PullRequest, Submission, Submissions, skills
 from rb2.web import WebChannel
 
 SKILL = '---\ndescription: When the user asks for money back.\nargument-hint: "[order]"\n---\n\nRefund order $0.\n'
@@ -218,3 +220,159 @@ def test_the_picker_placement_is_announced_and_validated(monkeypatch):
     assert skills(picker="above").server.config()["picker"] == "above"
     with pytest.raises(ValueError, match="skills picker must be one of"):
         skills(picker="beside")  # type: ignore[arg-type]
+
+
+COMPANY_FILES = {"SKILL.md": b"---\ndescription: Reviews a pull request.\n---\n\nRead the diff.\n"}
+
+
+class FakePublisher:
+    def __init__(self) -> None:
+        self.proposed: list[str] = []
+        self.fail = False
+
+    async def propose(
+        self,
+        name: str,
+        files: Mapping[str, bytes],
+        *,
+        author: str,
+        kind: str,
+        notes: str,
+        author_email: str | None = None,
+    ) -> PullRequest:
+        if self.fail:
+            raise RuntimeError("token ghp_secret rejected")
+        self.proposed.append(name)
+        return PullRequest(len(self.proposed), f"https://github.test/pull/{len(self.proposed)}", "open")
+
+    async def status(self, number: int) -> PullRequest:
+        return PullRequest(number, f"https://github.test/pull/{number}", "open")
+
+
+@pytest.fixture
+def publisher() -> FakePublisher:
+    return FakePublisher()
+
+
+@pytest.fixture
+def publishing_as(db_conn, tenant, tmp_path: Path, monkeypatch, publisher: FakePublisher):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    extensions = discover_extensions()
+    extensions["skills"] = skills(tmp_path / "none", publisher=publisher)
+    company = extensions["skills"].company_for(db_conn)
+    asyncio.run(company.sync(tenant, "core", "c1", [MirroredSkill("handbook", COMPANY_FILES, "handbook")]))
+    asyncio.run(company.sync(tenant, "contrib", "c1", [MirroredSkill("reviewer", COMPANY_FILES, "reviewer")]))
+    asyncio.run(company.set_author(tenant, "reviewer", "alice"))
+
+    def make(user: str) -> TestClient:
+        monkeypatch.setenv("RAGBITS_USER_ID", user)
+        return TestClient(
+            build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
+        )
+
+    return make
+
+
+@pytest.fixture
+def publishing_client(publishing_as):
+    with publishing_as("alice") as c:
+        yield c
+
+
+def test_publishing_is_off_without_a_publisher(client: TestClient) -> None:
+    assert client.get("/api/config").json()["features"]["skills"]["publishing"] is False
+    client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    assert client.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 404
+    assert client.post("/api/skills/company/edit", json={"name": "refund"}).status_code == 404
+    assert client.get("/api/skills").json()["skills"][-1]["submission"] is None
+
+
+def test_publish_opens_a_pull_request_and_the_listing_shows_it(
+    publishing_client: TestClient, publisher: FakePublisher
+) -> None:
+    c = publishing_client
+    assert c.get("/api/config").json()["features"]["skills"]["publishing"] is True
+    c.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    published = c.post("/api/skills/personal/publish", json={"name": "refund", "notes": "please"})
+    assert published.status_code == 201, published.text
+    assert published.json()["state"] == "open" and published.json()["url"].startswith("https://")
+    assert publisher.proposed == ["refund"]
+    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 409
+    mine = next(s for s in c.get("/api/skills").json()["skills"] if s["name"] == "refund")
+    assert mine["submission"]["state"] == "open"
+    assert c.post("/api/skills/personal/publish", json={"name": "ghost"}).status_code == 404
+
+
+def test_a_publisher_failure_is_a_502_naming_only_the_exception_type(
+    publishing_client: TestClient, publisher: FakePublisher
+) -> None:
+    publishing_client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    publisher.fail = True
+    answer = publishing_client.post("/api/skills/personal/publish", json={"name": "refund"})
+    assert answer.status_code == 502
+    assert answer.json()["detail"] == "could not open the pull request: RuntimeError"
+    assert "ghp_secret" not in answer.text
+
+
+def test_the_company_listing_tells_core_from_contrib_mine_and_draft(publishing_client: TestClient) -> None:
+    c = publishing_client
+    listing = c.get("/api/skills/company").json()["skills"]
+    assert [(s["name"], s["tier"], s["added"], s["mine"], s["draft"]) for s in listing] == [
+        ("handbook", "core", True, False, False),
+        ("reviewer", "contrib", False, True, False),
+    ]
+    assert c.post("/api/skills/company/edit", json={"name": "handbook"}).status_code == 403
+    edited = c.post("/api/skills/company/edit", json={"name": "reviewer"})
+    assert edited.status_code == 201 and edited.json()["namespace"] == "personal"
+    assert c.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 409
+    assert c.post("/api/skills/company/edit", json={"name": "nope"}).status_code == 404
+    assert next(s for s in c.get("/api/skills/company").json()["skills"] if s["name"] == "reviewer")["draft"] is True
+
+
+def test_adding_a_contrib_skill_puts_it_in_the_listing_and_export_returns_its_zip(
+    publishing_client: TestClient,
+) -> None:
+    c = publishing_client
+    names = lambda: [(s["namespace"], s["name"]) for s in c.get("/api/skills").json()["skills"]]  # noqa: E731
+    assert names() == [("company", "handbook")]
+    assert c.put("/api/skills/company/added", params={"name": "reviewer"}).status_code == 204
+    assert c.put("/api/skills/company/added", params={"name": "handbook"}).status_code == 404
+    assert names() == [("company", "handbook"), ("company", "reviewer")]
+    exported = c.get("/api/skills/export", params={"name": "company/reviewer"})
+    assert exported.status_code == 200
+    assert zipfile.ZipFile(io.BytesIO(exported.content)).namelist() == ["reviewer/SKILL.md"]
+    assert c.delete("/api/skills/company/added", params={"name": "reviewer"}).status_code == 204
+    assert c.delete("/api/skills/company/added", params={"name": "reviewer"}).status_code == 404
+
+
+def test_another_user_sees_no_submission_and_cannot_work_on_or_publish_over_alices_skill(publishing_as) -> None:
+    with publishing_as("alice") as alice:
+        alice.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+        assert alice.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 201
+    with publishing_as("bob") as bob:
+        listed = bob.get("/api/skills").json()["skills"]
+        assert "refund" not in [s["name"] for s in listed]
+        assert all(s["submission"] is None for s in listed if s["namespace"] == "personal")
+        assert all(s["submission"] is None for s in bob.get("/api/skills/company").json()["skills"])
+        assert bob.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 403
+        bob.post("/api/skills/import", json=files_payload("reviewer", {"SKILL.md": SKILL.encode()}))
+        assert bob.post("/api/skills/personal/publish", json={"name": "reviewer"}).status_code == 409
+        bob.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+        assert bob.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 409
+        assert bob.post("/api/skills/personal/publish", json={"name": "handbook"}).status_code == 404
+
+
+def test_a_failure_after_the_pull_request_opened_is_not_reported_as_a_publisher_failure(
+    publishing_as, publisher: FakePublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    def failing_row(submission: Submission) -> dict:
+        raise RuntimeError("database write failed")
+
+    monkeypatch.setattr(Submissions, "_row", staticmethod(failing_row))
+    with publishing_as("alice") as alice:
+        alice.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+        with pytest.raises(RuntimeError, match="database write failed"):
+            alice.post("/api/skills/personal/publish", json={"name": "refund"})
+    assert publisher.proposed == ["refund"]

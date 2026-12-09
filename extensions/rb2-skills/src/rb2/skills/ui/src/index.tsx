@@ -8,11 +8,11 @@
  * until `features.skills` announces personal skills — the extension always ships UI, so the
  * payload is the switch.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useChatSelector } from '@ragbits/agui-react'
 import { ShellSurface, WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
-import { parseSkillsConfig, SkillsClient, type SkillSummary, type SkillsListing } from './api'
+import { parseSkillsConfig, SkillsClient, type CompanySkill, type SkillSummary, type SkillsListing } from './api'
 import { SkillEditor, type EditorTarget, type SkillEditorState } from './SkillEditor'
 import { SkillPicker, slashCommandsOf } from './SkillPicker'
 import { SkillsPanel } from './SkillsPanel'
@@ -22,6 +22,8 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const client = useMemo(() => new SkillsClient(ctx.apiUrl, ctx.authHeaders, ctx.onAuthError), [ctx.apiUrl, ctx.authHeaders, ctx.onAuthError])
     const [listing, setListing] = useState<SkillsListing | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [company, setCompany] = useState<CompanySkill[] | null>(null)
+    const companyShown = useRef(false)
     const [busy, setBusy] = useState(false)
     const [open, setOpen] = useState(false)
     const [editing, setEditing] = useState<EditorTarget | null>(null)
@@ -32,10 +34,17 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const reload = useCallback(async () => {
         try {
             setListing(await client.list())
+            if (companyShown.current) setCompany(await client.listCompany())
             setError(null)
         } catch (caught) {
             setError(caught instanceof Error ? caught.message : String(caught))
         }
+    }, [client])
+
+    // The company tab asks for its list when first shown; later reloads keep it fresh.
+    const showCompany = useCallback(() => {
+        companyShown.current = true
+        client.listCompany().then(setCompany, (caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)))
     }, [client])
 
     useEffect(() => {
@@ -66,10 +75,9 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         async <T,>(work: () => Promise<T>): Promise<T> => {
             setBusy(true)
             try {
-                const result = await work()
-                await reload()
-                return result
+                return await work()
             } finally {
+                await reload()
                 setBusy(false)
             }
         },
@@ -87,6 +95,15 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
             URL.revokeObjectURL(url)
         },
         [client]
+    )
+
+    const editCompany = useCallback(
+        async (skill: CompanySkill) => {
+            const copy = await guarded(() => client.editCompany(skill.name))
+            setSaveError(null)
+            setEditing({ kind: 'edit', skill: copy })
+        },
+        [client, guarded]
     )
 
     const openEditor = useCallback((target: EditorTarget) => {
@@ -142,7 +159,7 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                 open={open}
                 onClose={() => setOpen(false)}
                 title="Skills"
-                subtitle="Bundles the agent can follow: shipped with it, or imported by you."
+                subtitle="Bundles the agent can follow: shipped with it, the company's, or your own."
                 dismissable={!busy}
                 testId="skills-panel"
             >
@@ -155,6 +172,12 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     onExport={exportSkill}
                     onDelete={(skill) => guarded(() => client.remove(skill.name))}
                     onEdit={openEditor}
+                    publishing={config.publishing}
+                    company={company}
+                    onShowCompany={showCompany}
+                    onPublish={(name, notes) => guarded(() => client.publish(name, notes)).then(() => undefined)}
+                    onEditCompany={editCompany}
+                    onSetAdded={(skill, added) => guarded(() => client.setAdded(skill.name, added))}
                 />
             </ShellSurface>
             {/* The editor is a drawer over the panel: the list stays in view, Esc closes the drawer alone. */}

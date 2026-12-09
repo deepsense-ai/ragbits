@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore } from '@ragbits/agui'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, suggestName, type SkillDetail, type SkillSummary } from '../src/api'
+import { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type Submission } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
@@ -170,6 +170,147 @@ describe('SkillsPanel import', () => {
         expect(input.value).toBe('')
         fireEvent.change(input, { target: { files } })
         await waitFor(() => expect(onImportFiles).toHaveBeenCalledTimes(2))
+    })
+})
+
+describe('SkillsPanel publishing', () => {
+    const limits = { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 }
+    const submission = (over: Partial<Submission>): Submission => ({ state: 'open', url: 'https://github.test/pull/7', number: 7, kind: 'add', notes: '', ...over })
+    const company = (over: Partial<CompanySkill>): CompanySkill => ({
+        name: 'refund', description: 'When money is owed.', tier: 'contrib', version: 3, added: false, mine: false, draft: false, submission: null, ...over,
+    })
+    const panel = (props: Partial<React.ComponentProps<typeof SkillsPanel>>) =>
+        render(
+            <SkillsPanel
+                listing={{ format: 'f', limits, skills: [] }}
+                error={null}
+                busy={false}
+                onImportZip={vi.fn()}
+                onImportFiles={vi.fn()}
+                onExport={vi.fn()}
+                onDelete={vi.fn()}
+                onEdit={vi.fn()}
+                publishing
+                {...props}
+            />
+        )
+    const openCompany = () => fireEvent.click(screen.getByRole('tab', { name: /company/i }))
+
+    it('publish shows in review with the pull request link', async () => {
+        const onPublish = vi.fn().mockResolvedValue(undefined)
+        const { rerender } = panel({ listing: { format: 'f', limits, skills: [skill({})] }, onPublish })
+        fireEvent.click(screen.getByTestId('publish-refund'))
+        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', ''))
+        rerender(
+            <SkillsPanel
+                listing={{ format: 'f', limits, skills: [skill({ submission: submission({}) })] }}
+                error={null} busy={false} onImportZip={vi.fn()} onImportFiles={vi.fn()} onExport={vi.fn()} onDelete={vi.fn()} onEdit={vi.fn()} publishing onPublish={onPublish}
+            />
+        )
+        const badge = screen.getByTestId('submission-refund')
+        expect(badge).toHaveAttribute('data-state', 'open')
+        expect(badge).toHaveAttribute('href', 'https://github.test/pull/7')
+        expect(badge).toHaveAttribute('target', '_blank')
+        expect(badge).toHaveAttribute('rel', 'noreferrer')
+        expect(screen.queryByTestId('publish-refund')).toBeNull()
+    })
+
+    it('renders a non-http pull request url as text without a link', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ url: 'javascript:alert(1)' }) })] } })
+        expect(screen.getByTestId('submission-refund')).not.toHaveAttribute('href')
+    })
+
+    it('hides publish on the personal row of a draft working copy', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({})] }, company: [company({ mine: true, draft: true })], onPublish: vi.fn() })
+        expect(screen.queryByTestId('publish-refund')).toBeNull()
+    })
+
+    it('hides edit and publish new version when publishing is off', () => {
+        panel({ publishing: false, company: [company({ mine: true }), company({ name: 'other', mine: true, draft: true })], onEditCompany: vi.fn(), onPublish: vi.fn() })
+        openCompany()
+        expect(screen.queryByTestId('edit-company-refund')).toBeNull()
+        expect(screen.queryByTestId('publish-version-other')).toBeNull()
+    })
+
+    it('hides publish when publishing is off', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: false, onPublish: vi.fn() })
+        expect(screen.queryByTestId('publish-refund')).toBeNull()
+    })
+
+    it.each(['changes_requested', 'closed'] as const)('shows a %s badge linking to the pull request', (state) => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state }) })] }, onPublish: vi.fn() })
+        expect(screen.getByTestId('submission-refund')).toHaveAttribute('data-state', state)
+        expect(screen.getByTestId('submission-refund')).toHaveAttribute('href', 'https://github.test/pull/7')
+    })
+
+    it('changes requested and not accepted badges differ in text', () => {
+        const { unmount } = panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'changes_requested' }) })] } })
+        const requested = screen.getByTestId('submission-refund').textContent
+        unmount()
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'closed' }) })] } })
+        expect(screen.getByTestId('submission-refund').textContent).not.toBe(requested)
+    })
+
+    it('contrib add toggles to remove', async () => {
+        const onSetAdded = vi.fn().mockResolvedValue(undefined)
+        const { rerender } = panel({ company: [company({})], onSetAdded })
+        openCompany()
+        fireEvent.click(screen.getByTestId('added-toggle-refund'))
+        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' }), true))
+        rerender(
+            <SkillsPanel
+                listing={{ format: 'f', limits, skills: [] }} company={[company({ added: true })]}
+                error={null} busy={false} onImportZip={vi.fn()} onImportFiles={vi.fn()} onExport={vi.fn()} onDelete={vi.fn()} onEdit={vi.fn()} onSetAdded={onSetAdded}
+            />
+        )
+        expect(screen.getByTestId('added-toggle-refund')).toHaveAttribute('aria-pressed', 'true')
+        fireEvent.click(screen.getByTestId('added-toggle-refund'))
+        await waitFor(() => expect(onSetAdded).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'refund' }), false))
+        expect(screen.getByTestId('company-skill-refund')).toHaveTextContent('v3')
+    })
+
+    it('core skills have no remove', () => {
+        panel({ company: [company({ name: 'house', tier: 'core', added: true })], onSetAdded: vi.fn() })
+        openCompany()
+        expect(screen.getByTestId('company-skill-house')).toHaveAttribute('data-tier', 'core')
+        expect(screen.queryByTestId('added-toggle-house')).toBeNull()
+    })
+
+    it('author edits and publishes a new version with notes', async () => {
+        const onEditCompany = vi.fn().mockResolvedValue(undefined)
+        const onPublish = vi.fn().mockResolvedValue(undefined)
+        const { rerender } = panel({ company: [company({ mine: true })], onEditCompany, onPublish })
+        openCompany()
+        expect(screen.queryByTestId('publish-version-refund')).toBeNull()
+        fireEvent.click(screen.getByTestId('edit-company-refund'))
+        await waitFor(() => expect(onEditCompany).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+        rerender(
+            <SkillsPanel
+                listing={{ format: 'f', limits, skills: [] }} company={[company({ mine: true, draft: true })]}
+                error={null} busy={false} onImportZip={vi.fn()} onImportFiles={vi.fn()} onExport={vi.fn()} onDelete={vi.fn()} onEdit={vi.fn()} publishing onPublish={onPublish} onEditCompany={onEditCompany}
+            />
+        )
+        expect(screen.getByTestId('draft-refund')).toBeInTheDocument()
+        expect(screen.queryByTestId('edit-company-refund')).toBeNull()
+        fireEvent.change(screen.getByTestId('notes-refund'), { target: { value: 'Clearer steps' } })
+        fireEvent.click(screen.getByTestId('publish-version-refund'))
+        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', 'Clearer steps'))
+    })
+
+    it('shows the new version in review for the author', () => {
+        panel({ company: [company({ mine: true, draft: true, submission: submission({ kind: 'update' }) })], onPublish: vi.fn() })
+        openCompany()
+        const badge = screen.getByTestId('submission-refund')
+        expect(badge).toHaveAttribute('data-state', 'open')
+        expect(badge).toHaveAttribute('href', 'https://github.test/pull/7')
+        expect(screen.queryByTestId('publish-version-refund')).toBeNull()
+    })
+
+    it('shows conflict message on 409', async () => {
+        const onPublish = vi.fn().mockRejectedValue(new Error('a company skill named refund already exists'))
+        panel({ listing: { format: 'f', limits, skills: [skill({})] }, onPublish })
+        fireEvent.click(screen.getByTestId('publish-refund'))
+        expect(await screen.findByRole('alert')).toHaveTextContent('already exists')
     })
 })
 

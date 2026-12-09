@@ -1,7 +1,7 @@
 """What one turn can see: the shipped set and the caller's personal set, resolved by name.
 
-Two namespaces, one lookup. A name is spelled ``personal/<name>``, ``shipped/<name>``
-or bare; a bare name resolves the personal namespace first, because a user who imported
+Three namespaces, one lookup. A name is spelled ``personal/<name>``, ``company/<name>``,
+``shipped/<name>`` or bare; a bare name resolves personal, then company, then shipped, because a user who imported
 ``refund_policy`` means theirs, and a shipped skill of the same name is still reachable by its
 qualified spelling. The catalog is built once per turn from a snapshot of the user's rows, so
 the menu, invocations and file reads refer to the same revision of each skill. Personal files
@@ -20,7 +20,7 @@ from .bundle import BundleFile, InvocationMode, SkillManifest, UnavailableBehavi
 from .loader import Skill, SkillSet
 from .store import SkillRecord
 
-Namespace = Literal["shipped", "personal"]
+Namespace = Literal["shipped", "personal", "company"]
 
 #: How a skill dir is spelled for ``${CLAUDE_SKILL_DIR}`` — a label, not a path: there is no
 #: filesystem behind a personal skill, and the read tool is what opens its files.
@@ -81,12 +81,14 @@ def _from_shipped(skill: Skill) -> ResolvedSkill:
     )
 
 
-def _from_record(record: SkillRecord, read: Callable[[SkillRecord, str], Awaitable[bytes | None]]) -> ResolvedSkill:
+def _from_record(
+    namespace: Namespace, record: SkillRecord, read: Callable[[SkillRecord, str], Awaitable[bytes | None]]
+) -> ResolvedSkill:
     async def read_file(path: str) -> bytes | None:
         return await read(record, path)
 
     return ResolvedSkill(
-        namespace="personal",
+        namespace=namespace,
         name=record.name,
         description=record.description,
         body=record.body,
@@ -101,7 +103,7 @@ def _from_record(record: SkillRecord, read: Callable[[SkillRecord, str], Awaitab
 
 @dataclass(frozen=True)
 class SkillCatalog:
-    """The turn's snapshot: shipped skills in name order, then the caller's, in name order."""
+    """The turn's snapshot: shipped skills, then the caller's, then the company's, each in name order."""
 
     skills: tuple[ResolvedSkill, ...] = ()
 
@@ -110,6 +112,7 @@ class SkillCatalog:
         cls,
         shipped: SkillSet,
         personal: Sequence[SkillRecord] = (),
+        company: Sequence[SkillRecord] = (),
         *,
         read_personal_file: Callable[[SkillRecord, str], Awaitable[bytes | None]] | None = None,
     ) -> SkillCatalog:
@@ -119,19 +122,20 @@ class SkillCatalog:
         read = read_personal_file or _none
         return cls(
             tuple(_from_shipped(skill) for skill in shipped.skills)
-            + tuple(_from_record(record, read) for record in sorted(personal, key=lambda r: r.name))
+            + tuple(_from_record("personal", record, read) for record in sorted(personal, key=lambda r: r.name))
+            + tuple(_from_record("company", record, read) for record in sorted(company, key=lambda r: r.name))
         )
 
     def __bool__(self) -> bool:
         return bool(self.skills)
 
     def resolve(self, name: str) -> ResolvedSkill | None:
-        """``personal/x``, ``shipped/x`` or bare ``x`` (personal first)."""
+        """``personal/x``, ``company/x``, ``shipped/x`` or bare ``x`` (personal, company, shipped)."""
         name = name.strip().lower()
         if "/" in name:
             namespace, _, bare = name.partition("/")
             return next((s for s in self.skills if s.namespace == namespace and s.name == bare), None)
-        for namespace in ("personal", "shipped"):
+        for namespace in ("personal", "company", "shipped"):
             found = next((s for s in self.skills if s.namespace == namespace and s.name == name), None)
             if found is not None:
                 return found
@@ -148,7 +152,7 @@ class SkillCatalog:
         return tuple(s for s in self.skills if s.user_invocable)
 
     def menu_name(self, skill: ResolvedSkill) -> str:
-        """How the menu spells a skill: bare when unambiguous, qualified when both namespaces hold
+        """How the menu spells a skill: bare when unambiguous, qualified when more than one namespace holds
         the name — so the model is never told a name that resolves to the other one."""
         clash = any(o.name == skill.name and o.namespace != skill.namespace for o in self.skills)
         return skill.qualified if clash else skill.name

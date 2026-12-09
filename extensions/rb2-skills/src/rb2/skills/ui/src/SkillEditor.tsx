@@ -272,9 +272,10 @@ export function SkillEditor({ target, load, error, onStateChange, onCopy }: Skil
     )
 }
 
-export function Chip({ children, tone }: { children: ReactNode; tone?: 'alert' }) {
+export function Chip({ children, tone, testId }: { children: ReactNode; tone?: 'alert'; testId?: string }) {
     return (
         <span
+            data-testid={testId}
             className={`inline-flex items-center rounded-full border px-1.5 py-px text-[10px] font-medium uppercase tracking-wide ${
                 tone === 'alert' ? 'border-alert/40 text-alert' : 'border-line text-ink-muted'
             }`}

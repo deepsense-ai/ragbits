@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -21,10 +22,14 @@ from rb2.ext import Principal
 from rb2.ext.http import database, extension_state, get_principal
 from rb2.ext.identity import held_scopes
 
-from .bundle import FORMAT_VERSION, MAX_BODY_BYTES, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError
+from .bundle import FORMAT_VERSION, MAX_BODY_BYTES, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError, write_zip
 from .catalog import ResolvedSkill, SkillCatalog
+from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
-from .store import EXTENSION_ID
+from .store import EXTENSION_ID, SkillAlreadyExists, load_company_for
+from .submissions import PublishFailed, Submission, Submissions
+
+logger = logging.getLogger("serve")
 
 router = APIRouter()
 
@@ -74,6 +79,52 @@ def _service(request: Request) -> SkillService:
     return _extension(request).service_for(database(request))
 
 
+def _company(request: Request) -> CompanySkills:
+    return _extension(request).company_for(database(request))
+
+
+def _submissions(request: Request) -> Submissions:
+    """The publishing service; 404 when the app gave no publisher."""
+    extension = _extension(request)
+    if not extension.publishing_enabled:
+        raise HTTPException(status_code=404, detail="publishing is off")
+    return extension.submissions_for(database(request))
+
+
+def refused(exc: SkillError) -> HTTPException:
+    """The HTTP answer for a skill error: 502 publisher failed, 409 taken, 403 not the author, 404 missing, else 422."""
+    if isinstance(exc, PublishFailed):
+        status = 502
+    elif isinstance(exc, NameTaken | SkillAlreadyExists):
+        status = 409
+    elif isinstance(exc, NotAuthor):
+        status = 403
+    elif isinstance(exc, NoSuchSkill):
+        status = 404
+    else:
+        status = 422
+    return HTTPException(status_code=status, detail=str(exc))
+
+
+def submission_payload(submission: Submission | None) -> dict[str, Any] | None:
+    if submission is None:
+        return None
+    return {
+        "state": submission.pull.state,
+        "url": submission.pull.url,
+        "number": submission.pull.number,
+        "kind": submission.kind,
+        "notes": submission.notes,
+    }
+
+
+async def _submissions_of(request: Request, principal: Principal) -> dict[str, Submission]:
+    """The caller's submissions by name; none when publishing is off."""
+    if not _extension(request).publishing_enabled:
+        return {}
+    return await _submissions(request).for_user(principal.tenant_key, _identified(principal))
+
+
 def _decode(field: str, value: str) -> bytes:
     try:
         return base64.b64decode(value, validate=True)
@@ -117,7 +168,8 @@ async def _catalog(request: Request, principal: Principal) -> tuple[SkillCatalog
     # hold is not listed, read or exported here either. A name and a description on a settings page
     # is the procedure's existence leaking past the gate that hides it from the model.
     shipped = _extension(request).skill_set.permitted(await held_scopes(request.app, principal))
-    catalog = SkillCatalog.build(shipped, records, read_personal_file=service.read_file)
+    company = await service.store.db.aread(lambda view: load_company_for(view, principal.tenant_key, user_id))
+    catalog = SkillCatalog.build(shipped, records, company, read_personal_file=service.read_file)
     return catalog, {record.name: record for record in records}
 
 
@@ -125,10 +177,20 @@ async def _catalog(request: Request, principal: Principal) -> tuple[SkillCatalog
 async def api_list_skills(request: Request, principal: Principal = Depends(get_principal)) -> dict:
     """Every skill this caller can see: the shipped set and their own, with mode and what is unavailable."""
     catalog, records = await _catalog(request, principal)
+    submissions = await _submissions_of(request, principal)
     return {
         "format": FORMAT_VERSION,
         "skills": [
-            skill_payload(skill, catalog, record=records.get(skill.name) if skill.namespace == "personal" else None)
+            {
+                **skill_payload(
+                    skill, catalog, record=records.get(skill.name) if skill.namespace == "personal" else None
+                ),
+                **(
+                    {"submission": submission_payload(submissions.get(skill.name))}
+                    if skill.namespace == "personal"
+                    else {}
+                ),
+            }
             for skill in catalog.skills
         ],
         "limits": {
@@ -229,8 +291,15 @@ async def api_save_skill(body: SaveRequest, request: Request, principal: Princip
 async def api_export_skill(request: Request, name: str, principal: Principal = Depends(get_principal)) -> Response:
     """The caller's skill as a zip wrapping ``<name>/`` — the bytes that were imported, verbatim."""
     service = _service(request)
+    user_id = _identified(principal)
+    namespace, _, bare = name.partition("/")
     try:
-        data = await service.export_zip(principal.tenant_key, _identified(principal), name)
+        if namespace == "company" and bare:
+            files = await _company(request).export(principal.tenant_key, bare)
+            data = None if files is None else write_zip(bare, files)
+            name = bare
+        else:
+            data = await service.export_zip(principal.tenant_key, user_id, name)
     except SkillError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     if data is None:
@@ -251,4 +320,112 @@ async def api_delete_skill(request: Request, name: str, principal: Principal = D
     return Response(status_code=204)
 
 
-__all__ = ["ImportRequest", "SaveRequest", "UploadedFile", "router", "skill_payload"]
+@router.get("/api/skills/company")
+async def api_company_skills(request: Request, principal: Principal = Depends(get_principal)) -> dict:
+    """The company's skills, ``core`` first, each with what this caller has done with it."""
+    user_id = _identified(principal)
+    company = _company(request)
+    skills = await company.list(principal.tenant_key)
+    added = await company.added_names(principal.tenant_key, user_id)
+    personal = {record.name for record in await _service(request).list(principal.tenant_key, user_id)}
+    submissions = await _submissions_of(request, principal)
+    entries = []
+    for skill in sorted(skills, key=lambda s: (s.tier != "core", s.record.name)):
+        name = skill.record.name
+        mine = skill.author == user_id
+        entries.append(
+            {
+                "name": name,
+                "description": skill.record.description,
+                "tier": skill.tier,
+                "version": skill.version,
+                "added": skill.tier == "core" or name in added,
+                "mine": mine,
+                "draft": mine and name in personal,
+                "submission": submission_payload(submissions.get(name)),
+            }
+        )
+    return {"skills": entries}
+
+
+class PublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    notes: str = Field(default="", max_length=4000)
+
+
+class EditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/api/skills/personal/publish", status_code=201)
+async def api_publish_skill(
+    body: PublishRequest, request: Request, principal: Principal = Depends(get_principal)
+) -> dict:
+    """Open a pull request publishing one of the caller's skills, or a new version of their company skill.
+
+    409 when the name belongs to someone else's company skill or is already in review; 502 when
+    the pull request could not be opened (the reason names the failure's type, never its message).
+    The reviewers see the caller's address when the identity provider verified it.
+    """
+    submissions = _submissions(request)
+    email = principal.email if principal.email_verified else None
+    try:
+        submission = await submissions.publish(
+            principal.tenant_key, _identified(principal), body.name, notes=body.notes, author_email=email
+        )
+    except SkillError as exc:
+        raise refused(exc) from exc
+    return submission_payload(submission) or {}
+
+
+@router.post("/api/skills/company/edit", status_code=201)
+async def api_edit_company_skill(
+    body: EditRequest, request: Request, principal: Principal = Depends(get_principal)
+) -> dict:
+    """Copy the author's company skill into their personal skills, the working copy of a new version."""
+    submissions = _submissions(request)
+    try:
+        record = await submissions.edit(principal.tenant_key, _identified(principal), body.name)
+    except SkillError as exc:
+        raise refused(exc) from exc
+    catalog, records = await _catalog(request, principal)
+    skill = catalog.resolve(f"personal/{record.name}")
+    assert skill is not None
+    return skill_payload(skill, catalog, record=records[record.name])
+
+
+@router.put("/api/skills/company/added", status_code=204)
+async def api_add_company_skill(request: Request, name: str, principal: Principal = Depends(get_principal)) -> Response:
+    """Add a ``contrib`` company skill to the caller's menu."""
+    try:
+        await _company(request).add(principal.tenant_key, _identified(principal), name)
+    except SkillError as exc:
+        raise refused(exc) from exc
+    return Response(status_code=204)
+
+
+@router.delete("/api/skills/company/added", status_code=204)
+async def api_remove_company_skill(
+    request: Request, name: str, principal: Principal = Depends(get_principal)
+) -> Response:
+    """Take a company skill off the caller's menu; a ``core`` one is everyone's and cannot be removed (404)."""
+    if not await _company(request).remove(principal.tenant_key, _identified(principal), name):
+        raise HTTPException(status_code=404, detail="not on your menu")
+    return Response(status_code=204)
+
+
+__all__ = [
+    "EditRequest",
+    "ImportRequest",
+    "PublishRequest",
+    "SaveRequest",
+    "UploadedFile",
+    "refused",
+    "router",
+    "skill_payload",
+    "submission_payload",
+]

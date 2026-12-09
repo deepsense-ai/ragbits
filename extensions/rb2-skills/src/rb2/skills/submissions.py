@@ -1,0 +1,317 @@
+"""Publishing a personal skill as a pull request to the company's ``contrib`` repo, and its status.
+
+GitHub is the source of truth, so publishing only *proposes*: a :class:`SkillPublisher` (the app's,
+over GitHub) opens a pull request and a :data:`~.store.SUBMISSIONS` row remembers it for the author.
+Publishing a skill for the first time and publishing a new version of one's own company skill are
+one action, :meth:`Submissions.publish`; :meth:`Submissions.edit` gives the author a personal
+working copy of their company skill to change first.
+
+A name is in review for one person at a time: publishing is refused while anyone has a pull
+request of that name open, and a first publish of a name the mirror holds is refused too.
+
+The dev team merges, closes or reopens the pull request on GitHub. A poller syncs the repos, then
+calls :meth:`Submissions.refresh`, which reads the state of every pull request not yet settled
+(open, or closed and so still reopenable): a merged one names its author on the mirrored skill,
+adds it for them and removes their personal copy if it is still the submitted revision; a closed
+one stays, as "Not accepted", until the author publishes again or deletes the skill. A first
+publish merged while the mirror gave the name to someone else settles without touching the
+publisher's copy.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any, Literal, Protocol
+
+from rb2.db import Context, ReadView, WriteView
+from rb2.ext.record import now_utc
+
+from .bundle import SkillError
+from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor, NotPublished
+from .service import SkillService
+from .store import PERSONAL_SKILLS, SUBMISSIONS, SkillAlreadyExists, SkillRecord, retire_row
+
+logger = logging.getLogger("serve")
+
+SubmissionState = Literal["open", "changes_requested", "merged", "closed"]
+SubmissionKind = Literal["publish", "version"]
+
+#: States in which the pull request may still change, and which block another publish of the name.
+OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested"})
+#: States :meth:`Submissions.refresh` reads again: open ones, and closed ones, which can be reopened.
+#: A ``merged`` row is one the mirror has not caught up with yet; it settles without reading GitHub.
+FOLLOWED_STATES: frozenset[str] = OPEN_STATES | {"closed", "merged"}
+#: States that keep anyone else from publishing the name, and its author from publishing it again.
+BLOCKING_STATES: frozenset[str] = OPEN_STATES | {"merged"}
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    url: str
+    state: SubmissionState
+
+
+class PublishFailed(SkillError):
+    """The publisher could not open the pull request (502); names the failure's type, never its message."""
+
+
+class SkillPublisher(Protocol):
+    """Opens and reads the pull requests that publish skills; the app implements it over GitHub."""
+
+    async def propose(
+        self,
+        name: str,
+        files: Mapping[str, bytes],
+        *,
+        author: str,
+        kind: SubmissionKind,
+        notes: str,
+        author_email: str | None = None,
+    ) -> PullRequest:
+        """Open (or update) the pull request for ``name``.
+
+        ``author`` is the stable user id, to record in the change; ``author_email`` the person's
+        address, when known, for the reviewers to read. Raise :class:`~.company.NameTaken` when the
+        repo already holds the name, or someone else's pull request proposes it.
+        """
+        ...
+
+    async def status(self, number: int) -> PullRequest: ...
+
+
+@dataclass(frozen=True)
+class Submission:
+    name: str
+    kind: SubmissionKind
+    revision: str
+    notes: str
+    pull: PullRequest
+    #: For a ``version``: the mirror's version it was proposed against; its merge settles past it.
+    base_version: int | None = None
+
+
+class Submissions:
+    """Publish, new versions and their status, over one service's store and its company mirror."""
+
+    def __init__(self, service: SkillService, company: CompanySkills, publisher: SkillPublisher) -> None:
+        self.service = service
+        self.company = company
+        self.publisher = publisher
+        self.db = service.store.db
+
+    async def edit(self, tenant_id: str, user_id: str, name: str) -> SkillRecord:
+        """Copy the author's company skill into their personal skill of that name, their working copy.
+
+        :class:`NotAuthor` for anyone else; :class:`~.store.SkillAlreadyExists` when the personal
+        skill is there already — it is their draft.
+        """
+        skill = await self.company.get(tenant_id, name)
+        if skill is None:
+            raise NotPublished(f"no company skill is called {name!r}")
+        if skill.author != user_id:
+            raise NotAuthor(f"only the author of {name!r} may work on a new version of it")
+        files = await self.service.store.aexport(skill.record)
+        return await self.service.import_files(
+            tenant_id,
+            user_id,
+            name,
+            files,
+            source={"kind": "edit", "company_version": skill.version},
+            replace_existing=False,
+        )
+
+    async def check(self, tenant_id: str, user_id: str, name: str) -> SubmissionKind:
+        """What :meth:`publish` would open for the caller's skill ``name``, or the error it would refuse with."""
+        return (await self._prepare(tenant_id, user_id, name))[2]
+
+    async def publish(
+        self, tenant_id: str, user_id: str, name: str, *, notes: str = "", author_email: str | None = None
+    ) -> Submission:
+        """Open a pull request publishing the caller's personal skill ``name`` (module docstring).
+
+        The pull request is opened before anything is written, so a failure there records nothing.
+        ``author_email`` is shown to the reviewers; the pull request records ``user_id``.
+        """
+        record, files, kind, base_version = await self._prepare(tenant_id, user_id, name)
+        try:
+            pull = await self.publisher.propose(
+                name, files, author=user_id, kind=kind, notes=notes, author_email=author_email
+            )
+        except SkillError:
+            raise
+        except Exception as exc:
+            logger.exception("[skills] could not open the pull request for %r", name)
+            raise PublishFailed(f"could not open the pull request: {type(exc).__name__}") from exc
+        submission = Submission(name, kind, record.revision, notes, pull, base_version)
+
+        def write(txn: WriteView) -> None:
+            self._refuse_blocked(txn, tenant_id, user_id, name)
+            txn.put(SUBMISSIONS, (tenant_id, user_id, name), self._row(submission))
+
+        await self.db.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant_id))
+        return submission
+
+    async def _prepare(
+        self, tenant_id: str, user_id: str, name: str
+    ) -> tuple[SkillRecord, dict[str, bytes], SubmissionKind, int | None]:
+        """The record, files, kind and base version :meth:`publish` proposes, after every refusal it makes."""
+        record = await self.service.get(tenant_id, user_id, name)
+        if record is None:
+            raise NoSuchSkill(f"you have no skill called {name!r}")
+        executes = [item.detail for item in record.unavailable if item.executes]
+        if executes:
+            raise SkillError(f"{name!r} cannot be published because it would run code: " + "; ".join(executes))
+        files = await self.service.store.aexport(record)
+        kind: SubmissionKind = "publish"
+        base_version: int | None = None
+        company = await self.company.get(tenant_id, name)
+        if company is not None:
+            if company.author != user_id:
+                raise NameTaken(f"a company skill is already called {name!r}")
+            if await self.company.export(tenant_id, name) == files:
+                raise SkillError(f"nothing changed in {name!r} since the company version")
+            kind = "version"
+            base_version = company.version
+        await self.db.aread(lambda view: self._refuse_blocked(view, tenant_id, user_id, name))
+        return record, files, kind, base_version
+
+    @staticmethod
+    def _refuse_blocked(view: ReadView, tenant_id: str, user_id: str, name: str) -> None:
+        """Refuse a publish of ``name`` while a pull request of it is in review, the caller's or anyone's."""
+        for key, row in view.prefix(SUBMISSIONS, tenant_id):
+            if key[2] != name or row["state"] not in BLOCKING_STATES:
+                continue
+            if key[1] == user_id:
+                raise SkillAlreadyExists(f"{name!r} is already in review")
+            raise NameTaken(f"someone else's skill called {name!r} is already in review")
+
+    async def for_user(self, tenant_id: str, user_id: str) -> dict[str, Submission]:
+        """The person's submissions by skill name, in every state."""
+        return await self.db.aread(
+            lambda view: {
+                key[2]: self._submission(key[2], row) for key, row in view.prefix(SUBMISSIONS, tenant_id, user_id)
+            }
+        )
+
+    async def refresh(self, tenant_id: str) -> list[Submission]:
+        """Read the state of every pull request not settled yet and act on the changed ones; those, in their new state.
+
+        A pull request whose status cannot be read is logged and tried again next time. A merged one
+        whose skill the mirror does not hold yet is kept as ``merged`` and settled by a later call
+        (:meth:`_merged`); this relies on the caller syncing the mirror before each call.
+        """
+        pending = await self.db.aread(
+            lambda view: [
+                (key[1], key[2], self._submission(key[2], row))
+                for key, row in view.prefix(SUBMISSIONS, tenant_id)
+                if row["state"] in FOLLOWED_STATES
+            ]
+        )
+        changed: list[Submission] = []
+        for user_id, name, submission in pending:
+            if submission.pull.state == "merged":
+                if await self._merged(tenant_id, user_id, submission, seen_merged=True):
+                    changed.append(submission)
+                continue
+            try:
+                pull = await self.publisher.status(submission.pull.number)
+            except Exception:
+                logger.warning(
+                    "[skills] could not read pull request #%s of %r", submission.pull.number, name, exc_info=True
+                )
+                continue
+            if pull == submission.pull:
+                continue
+            updated = replace(submission, pull=pull)
+            if pull.state != "merged" or not await self._merged(tenant_id, user_id, updated, seen_merged=False):
+                await self.db.awrite(
+                    lambda txn, user_id=user_id, updated=updated: txn.put(
+                        SUBMISSIONS, (tenant_id, user_id, updated.name), self._row(updated)
+                    ),
+                    SUBMISSIONS.module_id,
+                    replicate=Context(tenant_id),
+                )
+                if pull.state == "merged":
+                    continue
+            changed.append(updated)
+        return changed
+
+    async def _merged(self, tenant_id: str, user_id: str, submission: Submission, *, seen_merged: bool) -> bool:
+        """Settle a merged submission; ``False`` while the mirror does not hold the merged skill yet.
+
+        A ``version`` is held once the mirror's version has moved past the one it was proposed
+        against, or, when an earlier refresh already saw it merged and the mirror was synced since,
+        as is: a merge that changed nothing leaves the version where it was. A ``publish`` waits for
+        the mirror to hold the name; if the mirror names someone else as its author, the name is not
+        the publisher's, and their personal copy is left alone.
+        """
+        skill = await self.company.get(tenant_id, submission.name)
+        if skill is None:
+            return False
+        if submission.base_version is not None and skill.version <= submission.base_version and not seen_merged:
+            return False
+        if submission.kind == "publish" and skill.author not in (None, user_id):
+            logger.warning(
+                "[skills] %r merged for %s, but the mirror names another author; leaving their copy",
+                submission.name,
+                user_id,
+            )
+            await self.db.awrite(
+                lambda txn: txn.delete(SUBMISSIONS, (tenant_id, user_id, submission.name)),
+                SUBMISSIONS.module_id,
+                replicate=Context(tenant_id),
+            )
+            return True
+        if submission.kind == "publish" and skill.author is None:
+            await self.company.set_author(tenant_id, submission.name, user_id)
+        if skill.tier == "contrib":
+            await self.company.add(tenant_id, user_id, submission.name)
+
+        def write(txn: WriteView) -> bool:
+            personal = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, submission.name))
+            retired = personal is not None and personal["revision"] == submission.revision
+            if retired:
+                retire_row(txn, tenant_id, user_id, submission.name)
+            txn.delete(SUBMISSIONS, (tenant_id, user_id, submission.name))
+            return retired
+
+        if await self.db.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant_id)):
+            await self.service.store.collect()
+        return True
+
+    @staticmethod
+    def _row(submission: Submission) -> dict[str, Any]:
+        return {
+            "kind": submission.kind,
+            "revision": submission.revision,
+            "base_version": submission.base_version,
+            "notes": submission.notes,
+            "url": submission.pull.url,
+            "number": submission.pull.number,
+            "state": submission.pull.state,
+            "updated_at": now_utc(),
+        }
+
+    @staticmethod
+    def _submission(name: str, row: Mapping[str, Any]) -> Submission:
+        pull = PullRequest(int(row["number"]), str(row["url"]), row["state"])
+        base = row.get("base_version")
+        notes = str(row.get("notes", ""))
+        return Submission(name, row["kind"], str(row["revision"]), notes, pull, None if base is None else int(base))
+
+
+__all__ = [
+    "BLOCKING_STATES",
+    "FOLLOWED_STATES",
+    "OPEN_STATES",
+    "PublishFailed",
+    "PullRequest",
+    "SkillPublisher",
+    "Submission",
+    "SubmissionKind",
+    "SubmissionState",
+    "Submissions",
+]

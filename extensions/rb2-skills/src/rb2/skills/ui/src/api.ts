@@ -18,8 +18,29 @@ export interface BundleFile {
     size: number
 }
 
+/** A pull request publishing a skill; `merged` settles and is normally not shown. */
+export interface Submission {
+    state: 'open' | 'changes_requested' | 'closed' | 'merged'
+    url: string
+    number: number
+    kind: string
+    notes: string
+}
+
+/** One company skill with what the caller has done with it. */
+export interface CompanySkill {
+    name: string
+    description: string
+    tier: 'core' | 'contrib'
+    version: number
+    added: boolean
+    mine: boolean
+    draft: boolean
+    submission: Submission | null
+}
+
 export interface SkillSummary {
-    namespace: 'shipped' | 'personal'
+    namespace: 'shipped' | 'personal' | 'company'
     name: string
     menu_name: string
     description: string
@@ -36,6 +57,7 @@ export interface SkillSummary {
     revision_number?: number
     updated_at?: string
     source?: Record<string, unknown>
+    submission?: Submission | null
 }
 
 /** One skill with its text: `skill_md` as stored for the caller's own, `null` for a shipped one. */
@@ -56,6 +78,8 @@ export type PickerPlacement = 'above' | 'composer' | 'off'
 
 export interface SkillsConfig {
     personal: boolean
+    /** Whether the server can open pull requests: Publish and Edit hide without it. */
+    publishing: boolean
     format: string | null
     picker: PickerPlacement
     limits: { max_personal_skills: number; max_bundle_bytes: number; max_bundle_files: number } | null
@@ -64,11 +88,12 @@ export interface SkillsConfig {
 /** `features.skills` — static: that personal skills exist, the format, the limits. Never a name. */
 export function parseSkillsConfig(featureConfig: unknown): SkillsConfig | null {
     if (typeof featureConfig !== 'object' || featureConfig === null) return null
-    const raw = featureConfig as { personal?: unknown; format?: unknown; picker?: unknown; limits?: unknown }
+    const raw = featureConfig as { personal?: unknown; publishing?: unknown; format?: unknown; picker?: unknown; limits?: unknown }
     if (raw.personal !== true) return null
     const limits = raw.limits as SkillsConfig['limits'] | undefined
     return {
         personal: true,
+        publishing: raw.publishing === true,
         format: typeof raw.format === 'string' ? raw.format : null,
         // An older server announces no placement: the picker stays where it always was.
         picker: raw.picker === 'composer' || raw.picker === 'off' ? raw.picker : 'above',
@@ -133,6 +158,28 @@ export class SkillsClient {
 
     async exportZip(name: string): Promise<Blob> {
         return (await this.request(`/api/skills/export?name=${encodeURIComponent(name)}`)).blob()
+    }
+
+    async listCompany(): Promise<CompanySkill[]> {
+        return ((await (await this.request('/api/skills/company')).json()) as { skills: CompanySkill[] }).skills
+    }
+
+    private async postJson(path: string, body: unknown): Promise<Response> {
+        return this.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    }
+
+    /** Open the pull request for a personal skill, or a new version of the caller's company skill. */
+    async publish(name: string, notes: string): Promise<Submission> {
+        return (await this.postJson('/api/skills/personal/publish', { name, notes })).json() as Promise<Submission>
+    }
+
+    /** The author's working copy of a company skill: a personal skill of that name. */
+    async editCompany(name: string): Promise<SkillSummary> {
+        return (await this.postJson('/api/skills/company/edit', { name })).json() as Promise<SkillSummary>
+    }
+
+    async setAdded(name: string, added: boolean): Promise<void> {
+        await this.request(`/api/skills/company/added?name=${encodeURIComponent(name)}`, { method: added ? 'PUT' : 'DELETE' })
     }
 
     async remove(name: string): Promise<void> {

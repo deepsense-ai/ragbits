@@ -11,9 +11,9 @@
  * mounted by the plugin in `index.tsx`; this component is the content alone, so a host with its
  * own shell can place it anywhere.
  */
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from '@ragbits/agui-react'
-import { bundleFromPicked, fileToBase64, suggestName, type SkillSummary, type SkillsListing } from './api'
+import { bundleFromPicked, fileToBase64, suggestName, type CompanySkill, type SkillSummary, type SkillsListing, type Submission } from './api'
 import { Chip, type EditorTarget } from './SkillEditor'
 
 export interface SkillsPanelProps {
@@ -27,6 +27,52 @@ export interface SkillsPanelProps {
     onDelete: (skill: SkillSummary) => Promise<void>
     /** Open the editor drawer: a new skill, one of the user's own, or a shipped one read-only. */
     onEdit?: (target: EditorTarget) => void
+    /** Whether the server can publish: Publish, Publish new version and Edit hide without it. */
+    publishing?: boolean
+    /** The company skills; `null` until loaded (the tab asks through `onShowCompany`). */
+    company?: CompanySkill[] | null
+    onShowCompany?: () => void
+    /** Open the pull request: for a personal skill, or a new version of the author's company skill. */
+    onPublish?: (name: string, notes: string) => Promise<void>
+    /** Make the author's working copy of a company skill and open it in the editor. */
+    onEditCompany?: (skill: CompanySkill) => Promise<void>
+    onSetAdded?: (skill: CompanySkill, added: boolean) => Promise<void>
+}
+
+const SUBMISSION_LABEL: Record<Exclude<Submission['state'], 'merged'>, string> = {
+    open: 'In review',
+    changes_requested: 'Changes requested',
+    closed: 'Not accepted',
+}
+
+/** The state of a skill's pull request, linking to it; nothing once merged. */
+function SubmissionBadge({ name, submission }: { name: string; submission: Submission }) {
+    if (submission.state === 'merged') return null
+    const text = SUBMISSION_LABEL[submission.state]
+    const chip = <Chip tone={submission.state === 'open' ? undefined : 'alert'}>{text}</Chip>
+    const common = { 'data-testid': `submission-${name}`, 'data-state': submission.state }
+    if (!SubmissionBadge.isWebUrl(submission.url)) return <span {...common}>{chip}</span>
+    return (
+        <a
+            {...common}
+            href={submission.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`${text}, open pull request #${submission.number}`}
+            className="underline decoration-dotted"
+        >
+            {chip}
+        </a>
+    )
+}
+
+/** Only http(s) pull request URLs become links: anything else from the server stays text. */
+SubmissionBadge.isWebUrl = (url: string): boolean => {
+    try {
+        return ['http:', 'https:'].includes(new URL(url).protocol)
+    } catch {
+        return false
+    }
 }
 
 const MODE_LABEL: Record<SkillSummary['mode'], string> = {
@@ -61,9 +107,11 @@ function SkillRow({
     onExport,
     onDelete,
     onEdit,
+    onPublish,
 }: {
     skill: SkillSummary
     busy: boolean
+    onPublish?: () => void
     onExport: SkillsPanelProps['onExport']
     onDelete: SkillsPanelProps['onDelete']
     onEdit: SkillsPanelProps['onEdit']
@@ -90,6 +138,7 @@ function SkillRow({
                         <span className="font-mono text-sm font-medium">/{skill.menu_name}</span>
                         <Chip>{personal ? 'yours' : 'shipped'}</Chip>
                         {executes.length > 0 && <Chip tone="alert">parts not run</Chip>}
+                        {skill.submission && <SubmissionBadge name={skill.name} submission={skill.submission} />}
                     </div>
                     <p className="mt-1 text-sm text-ink-muted">{skill.description}</p>
                     <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-faint">{facts}</div>
@@ -119,6 +168,11 @@ function SkillRow({
                         ))}
                     {personal && (
                         <>
+                            {onPublish && skill.submission?.state !== 'open' && (
+                                <button type="button" onClick={onPublish} disabled={busy} className="agui-button" data-variant="bordered" data-size="sm" data-testid={`publish-${skill.name}`}>
+                                    Publish
+                                </button>
+                            )}
                             <IconButton label={`Export ${skill.name}`} icon="download" onClick={() => void onExport(skill)} disabled={busy} />
                             {confirming ? (
                                 <span className="ml-1 flex items-center gap-1">
@@ -149,6 +203,76 @@ function SkillRow({
     )
 }
 
+function CompanyRow({ skill, busy, publishing, onEditCompany, onPublish, onSetAdded }: {
+    skill: CompanySkill
+    busy: boolean
+    publishing: boolean
+    onEditCompany: (skill: CompanySkill) => void
+    onPublish: (name: string, notes: string) => void
+    onSetAdded: (skill: CompanySkill, added: boolean) => void
+}) {
+    const [notes, setNotes] = useState('')
+    const submission = skill.submission
+    const inReview = submission != null && submission.state !== 'closed'
+    return (
+        <li className="agui-card p-3" data-testid={`company-skill-${skill.name}`} data-tier={skill.tier}>
+            <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-sm font-medium">/{skill.name}</span>
+                        <Chip>{skill.tier === 'core' ? 'Core' : 'Contrib'}</Chip>
+                        <span className="text-xs text-ink-faint">v{skill.version}</span>
+                        {skill.draft && <Chip testId={`draft-${skill.name}`}>Draft</Chip>}
+                        {submission && (
+                            <SubmissionBadge name={skill.name} submission={submission} />
+                        )}
+                    </div>
+                    <p className="mt-1 text-sm text-ink-muted">{skill.description}</p>
+                    {publishing && skill.mine && skill.draft && !inReview && (
+                        <div className="mt-2 flex items-center gap-2">
+                            <input
+                                type="text"
+                                value={notes}
+                                onChange={(event) => setNotes(event.target.value)}
+                                placeholder="What changed?"
+                                aria-label={`What changed in ${skill.name}`}
+                                data-testid={`notes-${skill.name}`}
+                                className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-1 text-xs"
+                            />
+                            <button type="button" onClick={() => onPublish(skill.name, notes.trim())} disabled={busy} className="agui-button" data-variant="solid" data-size="sm" data-testid={`publish-version-${skill.name}`}>
+                                Publish new version
+                            </button>
+                        </div>
+                    )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                    {publishing && skill.mine && !skill.draft && (
+                        <button type="button" onClick={() => onEditCompany(skill)} disabled={busy} className="agui-button" data-variant="light" data-size="sm" data-testid={`edit-company-${skill.name}`}>
+                            Edit
+                        </button>
+                    )}
+                    {skill.tier === 'core' ? (
+                        <span className="text-xs text-ink-faint">Always on</span>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => onSetAdded(skill, !skill.added)}
+                            disabled={busy}
+                            aria-pressed={skill.added}
+                            className="agui-button"
+                            data-variant={skill.added ? 'light' : 'bordered'}
+                            data-size="sm"
+                            data-testid={`added-toggle-${skill.name}`}
+                        >
+                            {skill.added ? 'Remove' : 'Add'}
+                        </button>
+                    )}
+                </div>
+            </div>
+        </li>
+    )
+}
+
 function SectionHeading({ title, count, children }: { title: string; count?: string; children?: ReactNode }) {
     return (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -162,7 +286,8 @@ function SectionHeading({ title, count, children }: { title: string; count?: str
 }
 
 /** The panel alone — the lists and the import controls — for hosts with their own shell. */
-export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, onExport, onDelete, onEdit }: SkillsPanelProps) {
+export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, onExport, onDelete, onEdit, publishing = false, company = null, onShowCompany, onPublish, onEditCompany, onSetAdded }: SkillsPanelProps) {
+    const [tab, setTab] = useState<'yours' | 'company'>('yours')
     const [localError, setLocalError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
     const zipRef = useRef<HTMLInputElement>(null)
@@ -183,6 +308,19 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
             input.value = ''
         }
     }
+    // A rejected action (name taken, already in review, no pull request) says why in the panel's own alert.
+    const act = async (work: () => Promise<void>) => {
+        setLocalError(null)
+        setNotice(null)
+        try {
+            await work()
+        } catch (caught) {
+            setLocalError(caught instanceof Error ? caught.message : String(caught))
+        }
+    }
+    useEffect(() => {
+        if (tab === 'company') onShowCompany?.()
+    }, [tab, onShowCompany])
     const importZip = (input: HTMLInputElement, file: File) => attempt(input, async () => onImportZip(await fileToBase64(file), suggestName(file.name) || undefined))
     const importDir = (input: HTMLInputElement, files: FileList) =>
         attempt(input, async () => {
@@ -234,8 +372,50 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
         </div>
     )
 
+    const alert = shown && (
+        <p role="alert" className="rounded-md border border-alert bg-alert-soft px-2.5 py-1.5 text-xs text-alert">
+            {shown}
+        </p>
+    )
+    const tabs = (
+        <div role="tablist" className="flex gap-1">
+            {(['yours', 'company'] as const).map((id) => (
+                <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="agui-button" data-variant={tab === id ? 'solid' : 'light'} data-size="sm">
+                    {id === 'yours' ? 'Yours' : 'Company'}
+                </button>
+            ))}
+        </div>
+    )
+
+    if (tab === 'company') {
+        return (
+            <div className="space-y-4 text-sm">
+                {tabs}
+                {alert}
+                {company === null && !shown && <p className="text-xs text-ink-faint">Loading…</p>}
+                {company?.length === 0 && <p className="text-xs text-ink-muted">No company skills yet.</p>}
+                {company && company.length > 0 && (
+                    <ul className="space-y-2">
+                        {company.map((skill) => (
+                            <CompanyRow
+                                key={skill.name}
+                                skill={skill}
+                                busy={busy}
+                                publishing={publishing}
+                                onEditCompany={(target) => void act(() => onEditCompany?.(target) ?? Promise.resolve())}
+                                onPublish={(name, notes) => void act(() => onPublish?.(name, notes) ?? Promise.resolve())}
+                                onSetAdded={(target, added) => void act(() => onSetAdded?.(target, added) ?? Promise.resolve())}
+                            />
+                        ))}
+                    </ul>
+                )}
+            </div>
+        )
+    }
+
     return (
         <div className="space-y-6 text-sm">
+            {tabs}
             {pickers}
             <section className="space-y-3">
                 <SectionHeading title="Your skills" count={listing ? `${personal.length}${limit ? ` of ${limit}` : ''}` : undefined}>
@@ -259,11 +439,7 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
                     </div>
                 )}
                 {atLimit && <p className="text-xs text-alert">You keep the most skills allowed ({limit}); delete one first.</p>}
-                {shown && (
-                    <p role="alert" className="rounded-md border border-alert bg-alert-soft px-2.5 py-1.5 text-xs text-alert">
-                        {shown}
-                    </p>
-                )}
+                {alert}
                 {notice && !shown && (
                     <p role="status" className="rounded-md border border-line bg-surface-sunken px-2.5 py-1.5 text-xs text-ink-muted" data-testid="skill-import-notice">
                         {notice}
@@ -272,7 +448,15 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
                 {personal.length > 0 && (
                     <ul className="space-y-2">
                         {personal.map((skill) => (
-                            <SkillRow key={skill.name} skill={skill} busy={busy} onExport={onExport} onDelete={onDelete} onEdit={onEdit} />
+                            <SkillRow
+                                key={skill.name}
+                                skill={skill}
+                                busy={busy}
+                                onExport={onExport}
+                                onDelete={onDelete}
+                                onEdit={onEdit}
+                                onPublish={publishing && onPublish && !company?.some((c) => c.name === skill.name && c.mine && c.draft) ? () => void act(() => onPublish(skill.name, '')) : undefined}
+                            />
                         ))}
                     </ul>
                 )}

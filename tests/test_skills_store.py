@@ -13,6 +13,7 @@ from rb2.core.files import DatabaseFileStorage, FileRef, LocalDirectoryFileStora
 from rb2.skills import SkillService, SkillStore, parse_bundle
 from rb2.skills.bundle import SKILL_FILE
 from rb2.skills.catalog import SkillCatalog
+from rb2.skills.company import CompanySkills, MirroredSkill
 from rb2.skills.loader import load_skills
 from rb2.skills.service import MAX_PERSONAL_SKILLS, LimitReached
 from rb2.skills.store import revision_prefix
@@ -130,7 +131,7 @@ async def test_pins_keep_old_files_until_release_and_reject_revoked_reads(db, fi
 
     store = SkillStore(db, files)
     await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
-    token, records = await store.pin(tenant, "alice")
+    token, records, _ = await store.pin(tenant, "alice")
     assert await store.read_pinned(token, records[0], "ref.md") == b"old"  # the first read pins
     await store.asave(tenant, "alice", bundle("s", "two", **{"ref.md": b"new"}))
     assert await store.read_pinned(token, records[0], "ref.md") == b"old"
@@ -149,7 +150,7 @@ async def test_recovery_terminates_pins_and_collects_retired_files(db, files, te
 
     store = SkillStore(db, files)
     await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
-    token, records = await store.pin(tenant, "alice")
+    token, records, _ = await store.pin(tenant, "alice")
     await store.adelete(tenant, "alice", "s")
     store.recover()
     await store.collect()
@@ -173,7 +174,7 @@ async def test_cancelled_execution_releases_its_revision_pin(db, files, tenant, 
     monkeypatch.setattr(store, "release", release)
 
     async def execution():
-        token, records = await store.pin(tenant, "alice")
+        token, records, _ = await store.pin(tenant, "alice")
         await store.read_pinned(token, records[0], "ref.md")
         pinned.set()
         await asyncio.Future()
@@ -210,7 +211,7 @@ async def test_an_execution_that_reads_no_file_writes_nothing(db, files, tenant,
     monkeypatch.setattr(Database, "awrite", awrite)
 
     async def execution():
-        _, records = await store.pin(tenant, "alice")
+        _, records, _ = await store.pin(tenant, "alice")
         assert [r.name for r in records] == ["s"]
 
     await asyncio.create_task(execution())
@@ -222,7 +223,7 @@ async def test_a_revision_collected_before_the_first_read_is_refused_not_served(
 
     store = SkillStore(db, files)
     await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
-    token, records = await store.pin(tenant, "alice")
+    token, records, _ = await store.pin(tenant, "alice")
     await store.asave(tenant, "alice", bundle("s", "two", **{"ref.md": b"new"}))  # collects "one"
     with pytest.raises(SkillError):
         await store.read_pinned(token, records[0], "ref.md")
@@ -231,7 +232,7 @@ async def test_a_revision_collected_before_the_first_read_is_refused_not_served(
 async def test_a_retired_revision_not_yet_collected_can_still_be_pinned(db, files, tenant, monkeypatch):
     store = SkillStore(db, files)
     await store.asave(tenant, "alice", bundle("s", "one", **{"ref.md": b"old"}))
-    token, records = await store.pin(tenant, "alice")
+    token, records, _ = await store.pin(tenant, "alice")
 
     async def no_collection():
         return None
@@ -246,3 +247,21 @@ async def test_a_retired_revision_not_yet_collected_can_still_be_pinned(db, file
     await store.collect()
     keys = [ref.key for ref in await files.list(tenant, "alice")]
     assert keys and not [key for key in keys if f"/{records[0].revision}/" in key]
+
+
+async def test_pin_reads_personal_and_company_of_same_name(db, files, tenant):
+    service = SkillService(db, files)
+    company_md = b"---\ndescription: d\n---\n\ncompany\n"
+    await CompanySkills(service).sync(
+        tenant, "core", "c1", [MirroredSkill("s", {SKILL_FILE: company_md, "ref.md": b"company"}, "s")]
+    )
+    await service.save_bundle(tenant, "alice", bundle("s", "personal", **{"ref.md": b"personal"}))
+
+    token, personal, added = await service.store.pin(tenant, "alice")
+
+    assert [r.body for r in personal] == ["personal"] and [r.body for r in added] == ["company"]
+    assert await service.store.read_pinned(token, personal[0], "ref.md") == b"personal"
+    assert await service.store.read_pinned(token, added[0], "ref.md") == b"company"
+    await service.save_bundle(tenant, "alice", bundle("s", "personal two", **{"ref.md": b"personal two"}))
+    assert await service.store.read_pinned(token, added[0], "ref.md") == b"company"
+    assert await service.store.read_pinned(token, personal[0], "ref.md") == b"personal"

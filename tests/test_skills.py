@@ -23,6 +23,7 @@ from rb2.core.capability import (
     reset_turn_capabilities,
     set_turn_capabilities,
 )
+from rb2.core.files import DatabaseFileStorage
 from rb2.core.principal import Principal
 from rb2.core.scopes import TURN_SLOT
 from rb2.skills import (
@@ -37,7 +38,10 @@ from rb2.skills import (
     load_skills,
     skills,
 )
+from rb2.skills.bundle import SKILL_FILE
+from rb2.skills.company import CompanySkills, MirroredSkill
 from rb2.skills.loader import parse_skill
+from rb2.skills.service import SkillService
 
 READ_TOOL = f"{EXTENSION_ID}__read_skill"
 FILE_TOOL = f"{EXTENSION_ID}__read_skill_file"
@@ -546,7 +550,14 @@ def test_the_extension_declares_its_parts(tmp_path: Path) -> None:
     assert ext.id == EXTENSION_ID
     assert ext.capability is not None
     assert ext.skill_set.names == ("refund_policy", "trip_briefing")
-    assert ext.schema is not None and [t.name for t in ext.schema.tables] == ["personal_skills", "pins", "retired"]
+    assert ext.schema is not None and [t.name for t in ext.schema.tables] == [
+        "personal_skills",
+        "company_skills",
+        "company_adds",
+        "submissions",
+        "pins",
+        "retired",
+    ]
     assert [r.path for r in ext.routers[0].routes] == [
         "/api/skills",
         "/api/skills/skill",
@@ -554,11 +565,16 @@ def test_the_extension_declares_its_parts(tmp_path: Path) -> None:
         "/api/skills/personal",
         "/api/skills/export",
         "/api/skills/personal",
+        "/api/skills/company",
+        "/api/skills/personal/publish",
+        "/api/skills/company/edit",
+        "/api/skills/company/added",
+        "/api/skills/company/added",
     ]
     assert "web" in ext.surfaces and ext.hooks is None
     # Static and public: personal skills exist, the format, the limits — never a skill name.
     config = ext.config()
-    assert config["personal"] is True and "format" in config and "limits" in config
+    assert config["personal"] is True and config["publishing"] is False and "format" in config and "limits" in config
     assert "refund_policy" not in str(config)
 
 
@@ -672,3 +688,89 @@ async def test_the_console_lists_the_skill_tools_and_binds_them_over_the_open_sh
     assert "Check the order." in await read.raw_handler(name="refund_policy")
     # The operator holds no skills:{name} scope here, so a restricted skill is not there for them.
     assert "There is no skill named" in await read.raw_handler(name="booking_change")
+
+
+# --- company skills in the turn ------------------------------------------------------------------
+
+
+def mirrored_skill(name: str, description: str = "Company procedure.") -> MirroredSkill:
+    text = f"---\ndescription: {description}\n---\n\nCompany body of {name}.\n".encode()
+    return MirroredSkill(name, {SKILL_FILE: text, "references/notes.md": b"company notes"}, f"skills/{name}")
+
+
+async def company_turn(
+    db, tenant: str, shipped_root: Path, *, user_text: str | None = None
+) -> tuple[SkillsCapability, TurnContext, SkillService]:
+    files = DatabaseFileStorage(db)
+    capability = SkillsCapability(load_skills(shipped_root), qualifier=EXTENSION_ID, files_for=lambda _db: files)
+    principal = Principal(user_id="alice", tenant_key=tenant)
+    return capability, turn_context(user_text, principal=principal), SkillService(db, files)
+
+
+async def test_bare_name_resolves_personal_then_company_then_shipped(db, tenant: str, tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "refund_policy", skill_text())
+    write_skill(root, "both", skill_text())
+    company = mirrored_skill("both")
+    await CompanySkills(SkillService(db, DatabaseFileStorage(db))).sync(tenant, "core", "c1", [company])
+    capability, ctx, service = await company_turn(db, tenant, root)
+
+    catalog = await capability.catalog_for(ctx, db)
+    assert catalog.resolve("both").namespace == "company"
+    assert catalog.resolve("shipped/both").namespace == "shipped"
+    assert catalog.resolve("company/both").namespace == "company"
+
+    await service.import_files(tenant, "alice", "both", company.files)
+    catalog = await capability.catalog_for(ctx, db)
+    assert catalog.resolve("both").namespace == "personal"
+    assert catalog.resolve("company/both").revision is not None
+
+
+async def test_menu_qualifies_personal_and_company_clash(db, tenant: str, tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "refund_policy", skill_text())
+    company = mirrored_skill("review")
+    await CompanySkills(SkillService(db, DatabaseFileStorage(db))).sync(
+        tenant, "core", "c1", [company, mirrored_skill("unique")]
+    )
+    capability, ctx, service = await company_turn(db, tenant, root)
+    await service.import_files(tenant, "alice", "review", company.files)
+
+    text = (await capability.for_turn(ctx, db)).render("system")
+
+    assert "- personal/review:" in text and "- company/review:" in text
+    assert "- review:" not in text
+    assert "- unique:" in text and "- refund_policy:" in text
+
+
+async def test_turn_menu_has_core_and_added_contrib_only(db, tenant: str, tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "refund_policy", skill_text())
+    files = DatabaseFileStorage(db)
+    company = CompanySkills(SkillService(db, files))
+    await company.sync(tenant, "core", "c1", [mirrored_skill("core_one")])
+    await company.sync(tenant, "contrib", "c2", [mirrored_skill("added_one"), mirrored_skill("not_added")])
+    await company.add(tenant, "alice", "added_one")
+    capability, ctx, _ = await company_turn(db, tenant, root)
+
+    names = {skill.name for skill in (await capability.catalog_for(ctx, db)).skills if skill.namespace == "company"}
+
+    assert names == {"core_one", "added_one"}
+
+
+async def test_read_skill_file_of_company_skill_reads_pinned_revision(db, tenant: str, tmp_path: Path) -> None:
+    root = tmp_path / "skills"
+    write_skill(root, "refund_policy", skill_text())
+    company = CompanySkills(SkillService(db, DatabaseFileStorage(db)))
+    await company.sync(tenant, "core", "c1", [mirrored_skill("review")])
+    capability, ctx, _ = await company_turn(db, tenant, root)
+    turn = await capability.for_turn(ctx, db)
+    read_file = next(tool.handler for tool in turn.tools if tool.name == FILE_TOOL)
+
+    assert await read_file(name="review", path="references/notes.md") == "company notes"
+    changed = MirroredSkill(
+        "review", {SKILL_FILE: mirrored_skill("review").files[SKILL_FILE], "references/notes.md": b"new notes"}, "x"
+    )
+    await company.sync(tenant, "core", "c2", [changed])
+
+    assert await read_file(name="review", path="references/notes.md") == "company notes"

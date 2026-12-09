@@ -60,15 +60,28 @@ from .bundle import (
 )
 from .capability import BLOCK_KIND, INVOKED_BLOCK_KIND, InvokedSkill, SkillMenu, SkillsCapability
 from .catalog import ResolvedSkill, SkillCatalog
+from .company import (
+    CompanySkill,
+    CompanySkills,
+    MirroredSkill,
+    NameTaken,
+    NoSuchSkill,
+    NotAuthor,
+    NotPublished,
+    SyncResult,
+)
 from .config import PICKER_PLACEMENTS, skills_dir, skills_files_dir, skills_picker
 from .loader import MAX_DESCRIPTION_CHARS, Skill, SkillSet, load_skills, skill_scope
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import EXTENSION_ID, SCHEMA, SkillRecord, SkillStore, on_tenant_erase
+from .submissions import PublishFailed, PullRequest, SkillPublisher, Submission, Submissions, SubmissionState
 
 logger = logging.getLogger("serve")
 
 __all__ = [
     "BLOCK_KIND",
+    "CompanySkill",
+    "CompanySkills",
     "EXTENSION_ID",
     "FORMAT_VERSION",
     "INVOKED_BLOCK_KIND",
@@ -79,11 +92,18 @@ __all__ = [
     "MAX_DESCRIPTION_CHARS",
     "MAX_LISTING_CHARS",
     "MAX_PERSONAL_SKILLS",
+    "MirroredSkill",
+    "NameTaken",
+    "NoSuchSkill",
+    "NotAuthor",
+    "NotPublished",
     "PICKER_PLACEMENTS",
     "InvocationMode",
     "InvokedSkill",
     "LimitReached",
     "PickerPlacement",
+    "PublishFailed",
+    "PullRequest",
     "ResolvedSkill",
     "Skill",
     "SkillBundle",
@@ -91,11 +111,16 @@ __all__ = [
     "SkillError",
     "SkillManifest",
     "SkillMenu",
+    "SkillPublisher",
     "SkillRecord",
     "SkillService",
     "SkillSet",
     "SkillStore",
     "SkillsCapability",
+    "Submission",
+    "SubmissionState",
+    "Submissions",
+    "SyncResult",
     "Skills",
     "UnavailableBehaviour",
     "extension",
@@ -137,11 +162,13 @@ class Skills:
         files_for: FilesFactory,
         commands: frozenset[str],
         picker: PickerPlacement = "above",
+        publisher: SkillPublisher | None = None,
     ) -> None:
         self.skill_set = skill_set
         self.files_for = files_for
         self.commands = commands
         self.picker = picker
+        self.publisher = publisher
         self._extension: Extension | None = None
 
     def as_extension(self) -> Extension:
@@ -206,6 +233,22 @@ class Skills:
         """The one validation-and-update service (decision 4), over this app's database and files."""
         return SkillService(db, self.files_for(db), commands=self.commands)
 
+    def company_for(self, db: Database) -> CompanySkills:
+        """The company namespace over the same store :meth:`service_for` uses."""
+        return CompanySkills(self.service_for(db))
+
+    @property
+    def publishing_enabled(self) -> bool:
+        """Whether the app gave a :class:`SkillPublisher`, so people can publish their skills."""
+        return self.publisher is not None
+
+    def submissions_for(self, db: Database) -> Submissions:
+        """Publishing and its status, over the same store; :class:`SkillError` without a publisher."""
+        if self.publisher is None:
+            raise SkillError("publishing is not configured")
+        service = self.service_for(db)
+        return Submissions(service, CompanySkills(service), self.publisher)
+
     def _configure(self, app: Any) -> None:
         """Boot-time validation, run by ``RagbitsApp.fastapi()`` before a single request is served.
 
@@ -238,12 +281,13 @@ class Skills:
         """Static and public (``/api/config`` is unauthenticated): that personal skills exist, the
         format, the limits, where the picker goes. Never a skill name — the list is behind
         ``/api/skills``."""
-        return _feature_config(self.picker)
+        return _feature_config(self.picker, publishing=self.publishing_enabled)
 
 
-def _feature_config(picker: PickerPlacement = "above") -> dict:
+def _feature_config(picker: PickerPlacement = "above", *, publishing: bool = False) -> dict:
     return {
         "personal": True,
+        "publishing": publishing,
         "format": FORMAT_VERSION,
         "picker": picker,
         "limits": {
@@ -260,6 +304,7 @@ def skills(
     files: FileStorage | FilesFactory | None = None,
     commands: Iterable[str] = (),
     picker: PickerPlacement | None = None,
+    publisher: SkillPublisher | None = None,
 ) -> Skills:
     """The app's configuration: ``app.configure([skills(Path(__file__).parent / "skills")])``.
 
@@ -270,7 +315,8 @@ def skills(
     and a skill that already has one is never invoked by it. ``picker`` is where the chat shows
     the skills picker: ``"above"`` the composer (the default), ``"composer"`` — inside the
     composer's bar, next to the text box — or ``"off"``, leaving the composer's ``/`` menu as the
-    only way in; omitted, ``RAGBITS_SKILLS_PICKER`` decides.
+    only way in; omitted, ``RAGBITS_SKILLS_PICKER`` decides. ``publisher`` opens the pull requests
+    that publish a person's skill to the company's repos; without one, publishing is off.
     """
     placement = picker if picker is not None else (skills_picker() or "above")
     if placement not in PICKER_PLACEMENTS:
@@ -291,7 +337,7 @@ def skills(
         def files_for(db: Database) -> FileStorage:
             return storage  # type: ignore[return-value]
 
-    return Skills(loaded, files_for, frozenset(commands), placement)  # type: ignore[arg-type]
+    return Skills(loaded, files_for, frozenset(commands), placement, publisher)  # type: ignore[arg-type]
 
 
 def extension() -> Skills:

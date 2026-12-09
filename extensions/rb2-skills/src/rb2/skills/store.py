@@ -15,6 +15,11 @@ the previous revision is retired after the row moves. Execution pins protect it 
 reader finishes; collection retries failed deletion. A turn pins a revision on its
 first read of that skill's files, not when it selects the skills.
 
+**Company skills** reuse the same rows and files under the reserved owner :data:`COMPANY_OWNER`.
+:data:`COMPANY_SKILLS` records where each one is mirrored from (its tier, commit and path) and
+:data:`COMPANY_ADDS` who added a ``contrib`` one; a company row without its ``COMPANY_SKILLS`` row is not
+a company skill (:mod:`.company`).
+
 There is deliberately no ``on_erase``: a skill is the user's, per tenant, not a conversation's.
 """
 
@@ -23,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -60,10 +65,29 @@ SKILLS_MODULE = ModuleHandle(EXTENSION_ID)
 #     created_at, updated_at}
 PERSONAL_SKILLS = SKILLS_MODULE.table("personal_skills", key=("tenant_id", "user_id", "name"))
 
-PINS = SKILLS_MODULE.table("pins", key=("token", "name"), replicate=False)
+#: The owner of every company skill's row and files. ``@`` keeps it out of any real user id.
+COMPANY_OWNER = "@company"
+# -> {tier: "core" | "contrib", commit, path, author, version, synced_at}
+COMPANY_SKILLS = SKILLS_MODULE.table("company_skills", key=("tenant_id", "name"))
+# -> {added_at}
+COMPANY_ADDS = SKILLS_MODULE.table("company_adds", key=("tenant_id", "user_id", "name"))
+#: A person's pull request publishing one of their skills (:mod:`.submissions`).
+# -> {kind: "publish" | "version", revision, notes, url, number, state, updated_at}
+SUBMISSIONS = SKILLS_MODULE.table("submissions", key=("tenant_id", "user_id", "name"))
+
+PINS = SKILLS_MODULE.table("pins", key=("token", "owner_id", "name"), replicate=False)
 RETIRED = SKILLS_MODULE.table("retired", key=("tenant_id", "user_id", "name", "revision"), replicate=False)
 
-SCHEMA = Schema(version=1, tables=[PERSONAL_SKILLS, PINS, RETIRED])
+
+def _upgrade(view: WriteView, from_version: int) -> None:
+    """v1 -> v2: a pin's key gained its owner. Pins are per process and ``recover`` ends them anyway."""
+    for key, _ in view.range(PINS):
+        view.delete(PINS, key)
+
+
+SCHEMA = Schema(
+    version=2, tables=[PERSONAL_SKILLS, COMPANY_SKILLS, COMPANY_ADDS, SUBMISSIONS, PINS, RETIRED], upgrade=_upgrade
+)
 
 #: Where a revision's bytes live in file storage, under the owning user.
 FILE_PREFIX = "skills"
@@ -150,6 +174,27 @@ def load_records(view: ReadView, tenant_id: str, user_id: str) -> list[SkillReco
     ]
 
 
+def load_company_for(view: ReadView, tenant_id: str, user_id: str) -> list[SkillRecord]:
+    """The company skills this user has: every ``core`` one plus the ``contrib`` ones they added."""
+    names = [key[1] for key, row in view.prefix(COMPANY_SKILLS, tenant_id) if row["tier"] == "core"]
+    for key, _ in view.prefix(COMPANY_ADDS, tenant_id, user_id):
+        meta = view.get(COMPANY_SKILLS, (tenant_id, key[2]))
+        if meta is not None and meta["tier"] == "contrib":
+            names.append(key[2])
+    records = (load_record(view, tenant_id, COMPANY_OWNER, name) for name in names)
+    return [record for record in records if record is not None]
+
+
+def retire_row(txn: WriteView, tenant_id: str, user_id: str, name: str) -> str | None:
+    """Delete one skill row and mark its revision for collection; the revision, or ``None`` if absent."""
+    row = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, name))
+    if row is None:
+        return None
+    txn.put(RETIRED, (tenant_id, user_id, name, str(row["revision"])), {})
+    txn.delete(PERSONAL_SKILLS, (tenant_id, user_id, name))
+    return str(row["revision"])
+
+
 def _put_record(
     txn: WriteView,
     tenant_id: str,
@@ -189,7 +234,7 @@ class _Execution:
 
     tenant_id: str
     user_id: str
-    pinned: set[str] = field(default_factory=set)
+    pinned: set[tuple[str, str]] = field(default_factory=set)  # (owner_id, name)
     pending: asyncio.Future[bool] | None = None
 
 
@@ -201,20 +246,22 @@ class SkillStore:
         self.files = files
         self._executions: dict[str, _Execution] = {}
 
-    async def pin(self, tenant_id: str, user_id: str) -> tuple[str, list[SkillRecord]]:
-        """Open an execution over the user's current revisions: a read, no write.
+    async def pin(self, tenant_id: str, user_id: str) -> tuple[str, list[SkillRecord], list[SkillRecord]]:
+        """Open an execution over the user's personal and company skills: a read, no write.
 
         A revision is pinned lazily, on the execution's first file read of that skill
         (:meth:`read_pinned`), so a turn that never opens a personal skill's file costs no write
         transaction. The calling task's completion releases the execution.
         """
         token = uuid.uuid4().hex
-        records = await self.db.aread(lambda view: load_records(view, tenant_id, user_id))
+        personal, company = await self.db.aread(
+            lambda view: (load_records(view, tenant_id, user_id), load_company_for(view, tenant_id, user_id))
+        )
         self._executions[token] = _Execution(tenant_id, user_id)
         task = asyncio.current_task()
         if task is not None:
             task.add_done_callback(lambda _: self.release(token))
-        return token, records
+        return token, personal, company
 
     def release(self, token: str) -> None:
         """Release or explicitly revoke an execution; subsequent reads are refused.
@@ -255,7 +302,7 @@ class SkillStore:
                     return False
             txn.put(
                 PINS,
-                (token, record.name),
+                (token, record.user_id, record.name),
                 {"revision": record.revision, "tenant_id": record.tenant_id, "user_id": record.user_id},
             )
             return True
@@ -271,20 +318,21 @@ class SkillStore:
                 execution.pending = None
         if not taken:
             raise SkillError("skill execution has ended or was revoked")
-        execution.pinned.add(record.name)
+        execution.pinned.add((record.user_id, record.name))
 
     async def read_pinned(self, token: str, record: SkillRecord, path: str) -> bytes | None:
         execution = self._executions.get(token)
         if execution is None:
             raise SkillError("skill execution has ended or was revoked")
-        if record.name not in execution.pinned:
+        held = (record.user_id, record.name)
+        if held not in execution.pinned:
             if execution.pending is not None:
                 await asyncio.shield(execution.pending)
-            if record.name not in execution.pinned:
+            if held not in execution.pinned:
                 await self._pin_revision(token, execution, record)
 
         async def valid():
-            row = await self.db.aread(lambda view: view.get(PINS, (token, record.name)))
+            row = await self.db.aread(lambda view: view.get(PINS, (token, record.user_id, record.name)))
             if token not in self._executions or row is None or row["revision"] != record.revision:
                 raise SkillError("skill execution has ended or was revoked")
 
@@ -301,7 +349,7 @@ class SkillStore:
         """
 
         def select(txn: WriteView):
-            held = {(r["tenant_id"], r["user_id"], key[1], r["revision"]) for key, r in txn.range(PINS)}
+            held = {(r["tenant_id"], r["user_id"], key[2], r["revision"]) for key, r in txn.range(PINS)}
             chosen = []
             for key, row in txn.range(RETIRED):
                 if tuple(key) in held:
@@ -330,12 +378,16 @@ class SkillStore:
         *,
         source: Mapping[str, Any] | None = None,
         replace_existing: bool = True,
+        also: Callable[[WriteView, SkillRecord, str | None], None] | None = None,
     ) -> SkillRecord:
         """Store ``bundle`` as this user's skill of that name, as one new revision (module docstring).
 
         Files first, row second, old files last. A failure writing files leaves the row on the
         previous revision and the half-written new one is swept; a failure writing the row does
         the same. Only once the row points at the new revision is anything of the old one touched.
+
+        ``also`` runs in the row's transaction with the new record and the revision it replaced;
+        raising there aborts the save like any other failure.
         """
         revision = uuid.uuid4().hex
         prefix = revision_prefix(bundle.name, revision)
@@ -343,11 +395,16 @@ class SkillStore:
             await self.files.put(tenant_id, user_id, prefix + SKILL_FILE, bundle.skill_md, content_type="text/markdown")
             for path, data in bundle.files.items():
                 await self.files.put(tenant_id, user_id, prefix + path, data, content_type=content_type_for(path))
-            record, replaced = await self.db.awrite(
-                lambda txn: _put_record(txn, tenant_id, user_id, bundle, revision, source or {}, replace_existing),
-                PERSONAL_SKILLS.module_id,
-                replicate=Context(tenant_id),
-            )
+
+            def write(txn: WriteView) -> tuple[SkillRecord, str | None]:
+                record, replaced = _put_record(
+                    txn, tenant_id, user_id, bundle, revision, source or {}, replace_existing
+                )
+                if also is not None:
+                    also(txn, record, replaced)
+                return record, replaced
+
+            record, replaced = await self.db.awrite(write, PERSONAL_SKILLS.module_id, replicate=Context(tenant_id))
         except BaseException:
             await self._sweep(tenant_id, user_id, bundle.name, revision)
             raise
@@ -356,17 +413,22 @@ class SkillStore:
         return record
 
     async def adelete(self, tenant_id: str, user_id: str, name: str) -> bool:
-        """Remove the row, then its files. ``False`` when there was nothing under that name."""
+        """Remove the row, then its files. ``False`` when there was nothing under that name.
 
-        def remove(txn: WriteView) -> str | None:
-            row = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, name))
-            if row is None:
-                return None
-            txn.put(RETIRED, (tenant_id, user_id, name, str(row["revision"])), {})
-            txn.delete(PERSONAL_SKILLS, (tenant_id, user_id, name))
-            return str(row["revision"])
+        A not-accepted (``closed``) submission of the skill goes with it.
+        """
 
-        revision = await self.db.awrite(remove, PERSONAL_SKILLS.module_id, replicate=Context(tenant_id))
+        def write(txn: WriteView) -> str | None:
+            submission = txn.get(SUBMISSIONS, (tenant_id, user_id, name))
+            if submission is not None and submission["state"] == "closed":
+                txn.delete(SUBMISSIONS, (tenant_id, user_id, name))
+            return retire_row(txn, tenant_id, user_id, name)
+
+        revision = await self.db.awrite(
+            write,
+            PERSONAL_SKILLS.module_id,
+            replicate=Context(tenant_id),
+        )
         if revision is None:
             return False
         await self.collect()
@@ -412,18 +474,30 @@ def on_tenant_erase(txn: WriteView, tenant_id: str) -> dict[str, int]:
     for key, row in txn.range(PINS):
         if row["tenant_id"] == tenant_id:
             txn.delete(PINS, key)
-    return {"personal_skills": txn.delete_prefix(PERSONAL_SKILLS, tenant_id)}
+    return {
+        "personal_skills": txn.delete_prefix(PERSONAL_SKILLS, tenant_id),
+        "company_skills": txn.delete_prefix(COMPANY_SKILLS, tenant_id),
+        "company_adds": txn.delete_prefix(COMPANY_ADDS, tenant_id),
+        "submissions": txn.delete_prefix(SUBMISSIONS, tenant_id),
+    }
 
 
 __all__ = [
+    "COMPANY_ADDS",
+    "COMPANY_OWNER",
+    "COMPANY_SKILLS",
     "EXTENSION_ID",
     "FILE_PREFIX",
     "PERSONAL_SKILLS",
     "SCHEMA",
+    "SUBMISSIONS",
+    "SkillAlreadyExists",
     "SkillRecord",
     "SkillStore",
+    "load_company_for",
     "load_record",
     "load_records",
     "on_tenant_erase",
+    "retire_row",
     "revision_prefix",
 ]
