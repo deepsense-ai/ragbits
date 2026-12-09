@@ -1,7 +1,7 @@
 """``OAuth2Resolver`` — a generic, reusable ``CredentialResolver``/``Connectable`` for any 3-legged
 OAuth2 provider, parameterized by a small ``OAuth2ProviderConfig``.
 
-Google is the only provider that ships built in (``GOOGLE``), but nothing here is Google-specific:
+Google and GitHub ship built in (``GOOGLE``, ``GITHUB``), and nothing here is specific to either:
 adding Slack (or any other OAuth2 provider) as a *second* connection is one more ``OAuth2ProviderConfig``
 plus one more ``OAuth2Resolver(provider=..., ...)`` — this module, the router, and the store never
 change. The one Google-specific convenience is that ``client_id``/``client_secret`` default from
@@ -13,10 +13,11 @@ exactly like login. Any other provider has no base login to borrow credentials f
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from urllib.parse import urlencode
@@ -26,11 +27,14 @@ from rb2.ext.config import base_url
 
 from .base import BundleConnectable, ConnectionGrant, GrantRefused
 from .config import google_client_id, google_client_secret
-from .store import ConnectionGrantStore
+from .store import ConnectionGrantStore, GrantRefreshed
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TOKEN_TTL_SECONDS = 3600  # used if a token response omits expires_in
+#: How long a refused refresh waits, re-reading the grant, for a concurrent refresh that rotated the
+#: refresh token to write its result: the pauses between reads, about 1.5 s in all.
+_REFRESHED_MEANWHILE_WAITS = (0.0, 0.05, 0.1, 0.2, 0.4, 0.8)
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,14 @@ class OAuth2ProviderConfig:
     authorize_url: str
     token_url: str
     parse_token_response: Callable[[dict], NormalizedToken]
+    #: Extra headers of every token request, for a provider that answers in another format unless
+    #: asked (GitHub answers form-encoded without ``Accept: application/json``).
+    token_request_headers: Mapping[str, str] = field(default_factory=dict)
+    #: Extra parameters of the authorize URL. Google's ``access_type=offline`` asks for a refresh token.
+    authorize_params: Mapping[str, str] = field(default_factory=lambda: {"access_type": "offline"})
+    #: The authorize URL parameter that shows the consent screen again, or None for a provider without
+    #: one (GitHub documents only ``prompt=select_account``).
+    consent_prompt: tuple[str, str] | None = ("prompt", "consent")
 
 
 def _parse_google_token(payload: dict) -> NormalizedToken:
@@ -71,6 +83,37 @@ GOOGLE = OAuth2ProviderConfig(
     authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
     token_url="https://oauth2.googleapis.com/token",
     parse_token_response=_parse_google_token,
+)
+
+
+def _parse_github_token(payload: dict) -> NormalizedToken:
+    """GitHub's token response. GitHub reports a refused exchange as HTTP 200 with an ``error``.
+
+    A GitHub App's user token reports no ``scope`` (its permissions are the App's), so the scope
+    list is empty, which declares nothing missing. Its refresh token is replaced on every refresh.
+    """
+    if error := payload.get("error"):
+        raise ValueError(f"GitHub refused the token request: {error}")
+    return NormalizedToken(
+        access_token=payload["access_token"],
+        refresh_token=payload.get("refresh_token"),
+        token_type=payload.get("token_type", "bearer"),
+        expires_in=int(payload.get("expires_in", _DEFAULT_TOKEN_TTL_SECONDS)),
+        scopes=str(payload.get("scope", "")).replace(",", " ").split(),
+    )
+
+
+#: A GitHub App's user authorization (or an OAuth App's). For a GitHub App the token reaches only the
+#: organizations the App is installed on, and declares no scopes: pass ``scopes=[]``.
+GITHUB = OAuth2ProviderConfig(
+    name="github",
+    authorize_url="https://github.com/login/oauth/authorize",
+    token_url="https://github.com/login/oauth/access_token",
+    parse_token_response=_parse_github_token,
+    token_request_headers={"Accept": "application/json"},
+    # GitHub Apps take no scopes, and GitHub documents neither `access_type` nor `prompt=consent`.
+    authorize_params={},
+    consent_prompt=None,
 )
 
 
@@ -247,12 +290,13 @@ class OAuth2Resolver:
             "client_id": client_id,
             "redirect_uri": self._redirect(),
             "response_type": "code",
-            "scope": " ".join(scopes),
+            **({"scope": " ".join(scopes)} if scopes else {}),
             "state": state,
-            "access_type": "offline",
+            **self._provider.authorize_params,
         }
-        if force_consent:
-            params["prompt"] = "consent"
+        if force_consent and self._provider.consent_prompt is not None:
+            name, value = self._provider.consent_prompt
+            params[name] = value
         authorize_url = f"{self._provider.authorize_url}?{urlencode(params)}"
         return authorize_url, state
 
@@ -535,13 +579,12 @@ class OAuth2Resolver:
         to Disconnected until each reconnects once. That is a visible, recoverable prompt in place of
         silent 403s.
 
-        Not concurrency-safe across turns for a provider that *rotates* refresh tokens. Two turns for
-        the same scope arriving on an expired grant each refresh and upsert independently; with
-        Google that is merely wasteful (it does not rotate, so both write the same refresh token), but
-        a rotating provider invalidates the loser's token mid-flight, so it would refresh into
-        ``None`` and could overwrite the good grant — killing the connection until re-consent. Landing
-        such a provider therefore requires making this read-modify-write atomic (a conditional upsert
-        or ``SELECT ... FOR UPDATE`` on the grant row) — see #252.
+        **Safe for a provider that rotates refresh tokens.** Two turns arriving on one expired
+        grant may both refresh. The store writes a refresh only while the row is the version it read
+        (a compare-and-set, no lock held across the network), so the second writer loses with
+        :class:`GrantRefreshed` and never overwrites the first one's newer tokens. A loser, or a
+        refresh the provider refused because the other one had already rotated the token, reads the
+        grant again and answers with the token written meanwhile. A failed refresh writes nothing.
         """
         if grant is None:
             return None
@@ -565,7 +608,11 @@ class OAuth2Resolver:
             }
         )
         if token is None:
-            return None
+            # Perhaps refused because a concurrent refresh rotated this refresh token: its result is
+            # on its way to the store.
+            return await self._refreshed_meanwhile(
+                grant, store=store, scope_key=scope_key, connection_id=connection_id, waits=_REFRESHED_MEANWHILE_WAITS
+            )
         if missing := self._missing_scopes(token.scopes):
             # Access was narrowed at the provider after consent: the refresh still succeeds, for
             # less. Not persisted — the stored grant stays as it was, so the next attempt reaches the
@@ -575,6 +622,47 @@ class OAuth2Resolver:
             )
             return None
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=token.expires_in)
+        try:
+            await self._write_refreshed(token, grant, refresh_token, expires_at, store, scope_key, connection_id)
+        except GrantRefreshed:
+            return await self._refreshed_meanwhile(grant, store=store, scope_key=scope_key, connection_id=connection_id)
+        return token.access_token
+
+    @staticmethod
+    async def _refreshed_meanwhile(
+        stale: ConnectionGrant,
+        *,
+        store: ConnectionGrantStore,
+        scope_key: str,
+        connection_id: str,
+        waits: tuple[float, ...] = (0.0,),
+    ) -> str | None:
+        """The access token another refresh of ``stale`` wrote while this one ran, or ``None``.
+
+        Reads the grant after each pause of ``waits``. Only a live grant with another access token
+        counts: a revoked grant is gone, and one still holding ``stale``'s token has not been renewed.
+        """
+        for pause in waits:
+            await asyncio.sleep(pause)
+            current = await store.get_grant(scope_key, connection_id)
+            if current is None:
+                return None
+            token = current.credential_data.get("access_token")
+            if not current.is_expired and token and token != stale.credential_data.get("access_token"):
+                return token
+        return None
+
+    @staticmethod
+    async def _write_refreshed(  # noqa: PLR0913 — one refresh, field by field
+        token: NormalizedToken,
+        grant: ConnectionGrant,
+        refresh_token: str,
+        expires_at: datetime,
+        store: ConnectionGrantStore,
+        scope_key: str,
+        connection_id: str,
+    ) -> None:
+        """Persist a refreshed token over ``grant``; raises :class:`GrantRefreshed` when another refresh won."""
         await store.upsert_grant(
             scope_key=scope_key,
             connection_id=connection_id,
@@ -593,7 +681,6 @@ class OAuth2Resolver:
             },
             expires_at=expires_at,
         )
-        return token.access_token
 
     async def _request_token(self, data: dict[str, str]) -> NormalizedToken | None:
         """Exchange with the token endpoint and let the *provider's* parser decide whether the
@@ -625,7 +712,10 @@ class OAuth2Resolver:
                 response = await client.post(
                     self._provider.token_url,
                     data=data,
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    headers={
+                        **self._provider.token_request_headers,
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    },
                 )
             if response.status_code != 200:  # noqa: PLR2004
                 logger.error(

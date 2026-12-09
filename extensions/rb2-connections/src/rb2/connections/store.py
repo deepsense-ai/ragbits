@@ -130,6 +130,11 @@ class GrantRevoked(Exception):
     while it ran. Nothing is written. Raised to the writer; the callback route shows it to the person."""
 
 
+class GrantRefreshed(GrantRevoked):
+    """A refresh another refresh of the same grant overtook. Nothing is written: the grant
+    already holds the newer tokens, and the refresher reads them again instead of writing its own."""
+
+
 #: The shape every CSRF ``state`` must have (what ``secrets.token_urlsafe`` mints): checked when one is
 #: saved, so a resolver minting another fails at authorize, and the callback looks up nothing else.
 STATE_SHAPE = re.compile(r"[A-Za-z0-9_-]{16,128}")
@@ -182,6 +187,15 @@ def _current_in(view: ReadView, fence: Sequence[Sequence[Any]]) -> bool:
 def _revision_of(row: dict | None) -> int:
     """Which credential a grant row is; rows from before revisions are revision 1."""
     return int(row.get("revision", 1)) if row is not None else 0
+
+
+def _version_of(row: dict | None) -> int:
+    """How many times a grant row was written, refreshes included; rows from before versions are 0.
+
+    A revision names the credential and a refresh keeps it; the version moves on every write, so two
+    refreshes of one credential cannot both write.
+    """
+    return int(row.get("version", 0)) if row is not None else 0
 
 
 def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
@@ -308,9 +322,9 @@ class ConnectionGrantStore:
         self.tenant_id = tenant_id
         self._fence = dict(fence or {})
         self._refresh_only = refresh_only
-        #: ``(generation, revision)`` of each grant this store read — what a refresh-only write
-        #: must still find.
-        self._read: dict[tuple[str, str], tuple[int, int]] = {}
+        #: ``(generation, revision, version)`` of each grant this store read — what a refresh-only
+        #: write must still find.
+        self._read: dict[tuple[str, str], tuple[int, int, int]] = {}
 
     # --- grant CRUD -------------------------------------------------------------------------
 
@@ -319,8 +333,8 @@ class ConnectionGrantStore:
         if found is None:
             self._read.pop((scope_key, connection_id), None)
             return None
-        grant, generation, revision = found
-        self._read[(scope_key, connection_id)] = (generation, revision)
+        grant, generation, revision, version = found
+        self._read[(scope_key, connection_id)] = (generation, revision, version)
         return grant
 
     async def list_grants(self, scope_key: str) -> list[ConnectionGrant]:
@@ -650,11 +664,12 @@ class ConnectionGrantStore:
 
     def _read_grant_in(
         self, view: ReadView, scope_key: str, connection_id: str
-    ) -> tuple[ConnectionGrant, int, int] | None:
+    ) -> tuple[ConnectionGrant, int, int, int] | None:
         row = view.get(GRANTS, (scope_key, connection_id))
         if row is None:
             return None
-        return self._row_to_grant(scope_key, connection_id, row), int(row.get("epoch", 0)), _revision_of(row)
+        grant = self._row_to_grant(scope_key, connection_id, row)
+        return grant, int(row.get("epoch", 0)), _revision_of(row), _version_of(row)
 
     def _check_fence_in(self, view: ReadView) -> None:
         stale = [key for key, generation in self._fence.items() if _generation_in(view, *key) != generation]
@@ -718,6 +733,9 @@ class ConnectionGrantStore:
             # a suspension (row retagged by `revoke_pending`) each leave a stale refresh nothing to write.
             # The revision too: a new consent that replaced the credential while this refresh ran
             # (no revocation in between, so the generation did not move) is not overwritten by it.
+            # And the version: another refresh of the same credential that landed first wrote the
+            # provider's newer tokens, which a provider that rotates refresh tokens has just made the
+            # only live ones. This one loses rather than overwriting them.
             read = self._read.get((scope_key, connection_id))
             row_generation = int(existing.get("epoch", 0)) if existing is not None else None
             if (
@@ -728,6 +746,8 @@ class ConnectionGrantStore:
                 or _revision_of(existing) != read[1]
             ):
                 raise GrantRevoked("the grant was revoked or replaced while it was being refreshed")
+            if _version_of(existing) != read[2]:
+                raise GrantRefreshed("another refresh of this grant was written first")
         # The tenant this grant belongs to, so an erase of that tenant reaches the row on the
         # aggregate too (which matches a row by the row's own field, never by the envelope's). A
         # store with no tenant keeps what is already recorded rather than blanking it: a refresh
@@ -759,6 +779,8 @@ class ConnectionGrantStore:
                 "revision": _revision_of(existing)
                 if self._refresh_only and existing is not None
                 else (_revision_of(existing) + 1 if existing is not None else 1),
+                # Every write, a refresh too: what a concurrent refresh must still find.
+                "version": _version_of(existing) + 1,
             },
         )
 

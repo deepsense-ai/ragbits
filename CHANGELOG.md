@@ -14,6 +14,15 @@ Ragbits v1 has its own history on the `v1` branch.
   and an operator console.
 - Adapters for Pydantic AI, the Claude Agent SDK, the OpenAI Agents SDK, LangGraph, pi, and
   Ragbits v1 agents.
+- `rb2.connections.GITHUB`: a personal GitHub connection through a GitHub App's user authorization
+  (or an OAuth App), with `OAuth2ProviderConfig.token_request_headers` for providers that answer the
+  token endpoint in another format unless asked.
+
+### Fixed
+
+- Refreshing a connection grant is safe for providers that rotate refresh tokens: a refresh writes
+  only over the grant version it read (`GrantRefreshed` otherwise), and a turn whose refresh lost
+  uses the token the other refresh wrote instead of falling back to Disconnected.
 
 ### Changed
 

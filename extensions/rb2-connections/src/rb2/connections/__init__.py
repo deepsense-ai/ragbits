@@ -89,9 +89,17 @@ from .base import (
     connection_scope,
     credential_scope,
 )
-from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
+from .oauth2 import GITHUB, GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
 from .static_key import StaticApiKeyResolver
-from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore, GrantRevoked, PendingAuthorization, erase_tenant
+from .store import (
+    EXTENSION_ID,
+    SCHEMA,
+    ConnectionGrantStore,
+    GrantRefreshed,
+    GrantRevoked,
+    PendingAuthorization,
+    erase_tenant,
+)
 from .tools import (
     CONNECTION_REQUIRED_EVENT,
     ConnectedTool,
@@ -525,6 +533,7 @@ def extension() -> Connections:
 
 
 __all__ = [
+    "GITHUB",
     "GOOGLE",
     "BundleConnectable",
     "Connectable",
@@ -540,6 +549,7 @@ __all__ = [
     "NormalizedToken",
     "OAuth2ProviderConfig",
     "OAuth2Resolver",
+    "GrantRefreshed",
     "GrantRevoked",
     "PassivePresence",
     "PendingAuthorization",
