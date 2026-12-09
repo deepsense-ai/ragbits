@@ -71,6 +71,19 @@ async function clickConnect(client: ConnectionsClient) {
     fireEvent.click(button)
 }
 
+describe('ConnectionsPanel listing', () => {
+    it('says there are no connections only once the listing has answered', async () => {
+        const listing = deferred<{ connections: ConnectionStatus[]; connectAll: string[] }>()
+        const client = { origin: API_ORIGIN, listing: () => listing.promise } as unknown as ConnectionsClient
+        render(<ConnectionsPanel client={client} />)
+        expect(screen.queryByText('No connections available.')).toBeNull()
+
+        await act(async () => listing.resolve({ connections: [], connectAll: [] }))
+
+        expect(screen.getByText('No connections available.')).toBeInTheDocument()
+    })
+})
+
 describe('ConnectionsPanel connect flow', () => {
     afterEach(() => vi.unstubAllGlobals())
 

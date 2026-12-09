@@ -74,7 +74,7 @@ export interface ConnectionsPanelProps {
 }
 
 export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPendingChange }: ConnectionsPanelProps) {
-    const { connections, connectAll, error, pending, popupOpen, showWindow, cancel, connect, disconnect } =
+    const { connections, connectAll, loaded, error, pending, popupOpen, showWindow, cancel, connect, disconnect } =
         useConnections(client, { refreshKey, onPendingChange })
     // Sharing the bar with the conversation list means competing for its height; folding the
     // section away is how a user gives that height back. Deliberately not persisted — the rail
@@ -113,7 +113,8 @@ export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPen
                     {error !== null && (
                         <p className="agui-connections-error">{error}</p>
                     )}
-                    {error === null && connections.length === 0 && (
+                    {/* Only once the listing has answered: an empty list before then is not "none". */}
+                    {loaded && error === null && connections.length === 0 && (
                         <p className="agui-connections-empty">
                             No connections available.
                         </p>

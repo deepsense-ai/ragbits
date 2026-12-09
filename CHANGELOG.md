@@ -23,6 +23,8 @@ Ragbits v1 has its own history on the `v1` branch.
 - Refreshing a connection grant is safe for providers that rotate refresh tokens: a refresh writes
   only over the grant version it read (`GrantRefreshed` otherwise), and a turn whose refresh lost
   uses the token the other refresh wrote instead of falling back to Disconnected.
+- The connections panel no longer says "No connections available." while it is still reading the
+  list.
 
 ### Changed
 
