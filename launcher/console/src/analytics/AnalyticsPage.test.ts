@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsPage, DRILL_IN_EVENT, followDrillIn } from './AnalyticsPage'
-import { insightsSummary } from './insightsSummary'
+import { insightsSummary } from './insightsSummaryState'
 import { mountAnalytics } from './dashboard'
 import { NATIVE_TABLE_TITLES } from './nativeSource'
 

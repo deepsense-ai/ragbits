@@ -16,7 +16,7 @@ import { HistoryBrowser } from './HistoryBrowser'
 import { InsightsSummary } from './InsightsSummary'
 import { mountAnalytics } from './dashboard'
 import { DEFAULT_SOURCES } from './defaultSources'
-import type { InsightsSummary as Summary } from './insightsSummary'
+import type { InsightsSummary as Summary } from './insightsSummaryState'
 import { SINCE_LABELS, type Since } from './scope'
 
 /** The page event the dashboard reloads on when a drill-in link is followed in place. */

@@ -8,7 +8,7 @@ import { DATASET_FIXTURES, LINKS_FIXTURE, READINESS_FIXTURE } from '../insights/
 import { parseAnalyticsLink } from '../insights/contract'
 import { datasetSource, parseDiscovery, scopeDataset, type DatasetDescriptor } from './datasets'
 import { describePlan, planDrillIn } from './drillIn'
-import { count, insightsSummary, type QualitySection } from './insightsSummary'
+import { count, insightsSummary, type QualitySection } from './insightsSummaryState'
 import { nativeOutcomes, nativeTables, type FactsPayload } from './nativeSource'
 import { describeScopeNote, UNSCOPED, type PageScope } from './scope'
 import { applyPreset, combineLoads, type LoadedTable, type PanelSpec, type ProjectCapabilities } from './sources'

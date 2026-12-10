@@ -71,7 +71,7 @@ import {
 import { type ConversationTarget, openableConversation } from '../conversation/conversationState'
 import type { AnalyticsLink } from '../insights/contract'
 import { describePlan, planDrillIn } from './drillIn'
-import { insightsSummary, type InsightsSummary } from './insightsSummary'
+import { insightsSummary, type InsightsSummary } from './insightsSummaryState'
 import { parseSince, SINCE_LABELS, type PageScope, type Since } from './scope'
 import {
     columnsOf,

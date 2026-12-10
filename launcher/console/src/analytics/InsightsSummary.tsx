@@ -1,11 +1,11 @@
 /**
  * The Insights summary above the panels: each quality signal's population figures, with what is
- * missing, what failed and what is partial said in words (`insightsSummary.ts` decides them).
+ * missing, what failed and what is partial said in words (`insightsSummaryState.ts` decides them).
  * Production and simulated traffic are separate groups, so a simulation run never reads as a
  * production conversation.
  */
 import type { MouseEvent } from 'react'
-import type { InsightsSummary as Summary, QualitySection } from './insightsSummary'
+import type { InsightsSummary as Summary, QualitySection } from './insightsSummaryState'
 
 const STATE_LABELS: Record<QualitySection['state'], string> = {
     loaded: 'ready',

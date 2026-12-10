@@ -23,7 +23,7 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { type SessionInfo, MIN_PASSWORD_LENGTH, SIGNIN_REFUSALS } from '../users/usersState'
 import { DeveloperSignIn } from './DeveloperSignIn'
-import { developerMode, returnToFrom } from './developerSignIn'
+import { developerMode, returnToFrom } from './developerSignInState'
 
 type GateState =
     | { kind: 'loading' }

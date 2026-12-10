@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attributesOf, developerMode, mergeList, returnToFrom, safeReturnTo, splitList, summary } from './developerSignIn'
+import { attributesOf, developerMode, mergeList, returnToFrom, safeReturnTo, splitList, summary } from './developerSignInState'
 
 describe('developer sign-in data', () => {
     it('reads where the page finishes from the launcher redirect', () => {
