@@ -221,16 +221,18 @@ class MessageHandler:
         client: SlackClient,
         settings: SlackSettings,
         msg: InboundMessage,
+        *,
+        byline: str | None = None,
     ) -> None:
         use_language_of(msg.text)  # everything said in answer to it is in its language
         reply = _Replier(client, msg)
 
-        # Is this ours? In a channel the bot hears everything; it answers what named it, and replies
-        # inside threads it already owns. A reply in someone else's thread is not addressed to us. A
-        # group DM is a shared location like a channel: it is asked by name too — every
-        # message in it is not for the bot, and an unenabled one must not be answered at every line.
+        # Is this ours? In a channel the bot hears everything; it answers what named it, and in a thread
+        # it already owns, the replies of the person it is answering that name nobody else. A reply by
+        # anyone else, or one naming someone else, is people talking among themselves. A group DM is a
+        # shared location like a channel: it is asked by name too.
         known = await store.get_thread(msg.team_id, msg.channel_id, msg.thread_ts)
-        if known is None and not is_personal(msg) and not msg.is_mention:
+        if not is_personal(msg) and not msg.is_mention and not _continues(known, msg):
             return
 
         principal = await _principal_for(runtime, store, settings, msg, reply, client=client)
@@ -279,6 +281,9 @@ class MessageHandler:
                 "Slack: thread %s in %s continues as a fresh location conversation", msg.thread_ts, msg.channel_id
             )
             await reply(tr(STARTING_OVER))
+
+        if not is_personal(msg):
+            await store.note_asker(thread, msg.user_id)
 
         # Charged last, for a message that is about to run: a refusal above costs nobody a turn, and
         # one the runtime refuses below (busy, closing, a failed start) is given back.
@@ -351,6 +356,7 @@ class MessageHandler:
             context=context,
             thread=thread,
             private_origin=origin,
+            byline=byline,
         )
 
     def _charge(self, keys: tuple[str, ...]) -> bool:
@@ -910,13 +916,17 @@ class MessageHandler:
         asked = tr(ASKED).format(user=pending.slack_user, text=escape_mrkdwn(question))
         await respond(client, response_url, asked)
         msg = _message_of(pending)
-        ts: str | None = None
-        if not is_personal(msg):
-            try:
-                ts = await client.post_message(channel=msg.channel_id, thread_ts=msg.thread_ts, text=asked)
-            except Exception:
-                logger.warning("Slack: could not say the follow-up question in %s", msg.channel_id, exc_info=True)
-        await self(runtime, store, client, settings, replace(msg, text=question, ts=ts or msg.thread_ts))
+        # A picked question is addressed to the bot, whoever spoke in the thread since. In a shared
+        # space everyone should see what was asked: said under the answer, in its one message.
+        await self(
+            runtime,
+            store,
+            client,
+            settings,
+            # The click's own time: later than everything already in the thread, which its readers read.
+            replace(msg, text=question, ts=str(action.get("action_ts") or msg.thread_ts), is_mention=True),
+            byline=None if is_personal(msg) else asked,
+        )
 
     async def _resume(
         self,
@@ -1065,6 +1075,7 @@ class MessageHandler:
         whisper_to: InboundMessage | None = None,
         started_url: str = "",
         deletable: str = "",
+        byline: str | None = None,
     ) -> bool:
         """Start the turn (the caps already charged; given back when the runtime refuses it), render
         it, and offer what follows the answer. With ``whisper_to`` (a private turn) nothing is
@@ -1123,6 +1134,7 @@ class MessageHandler:
             context=context,
             task_display_mode=settings.task_display_mode,
             personal_access=settings.private_follow_ups and principal.is_service_account,
+            byline=byline,
         )
         if active is not None:
             # The thread's active turn (``sessions.py``): a native Stop now cancels this turn's
@@ -1477,6 +1489,12 @@ def _cap_keys(principal: Principal, team_id: str, slack_user: str) -> tuple[str,
     and in a location also the speaker's, so one person cannot spend a whole channel's hour."""
     own = f"{principal.tenant_key}:{principal.user_id}"
     return (own, f"slack-speaker:{team_id}:{slack_user}") if principal.is_service_account else (own,)
+
+
+def _continues(thread: Thread | None, msg: InboundMessage) -> bool:
+    """Whether an unnamed reply in a shared location continues the bot's thread: the person it last
+    answered there, naming nobody else."""
+    return thread is not None and thread.last_asker == msg.user_id and not msg.mentions_others
 
 
 def _message_of(pending: Pending) -> InboundMessage:

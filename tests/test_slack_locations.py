@@ -15,6 +15,7 @@ unbound tenant). No FastAPI here: the channel is driven through its handler and 
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 import pytest
 from ag_ui.core import (
@@ -120,6 +121,7 @@ class Capturing:
                 "mail": mail,
                 "tools": sorted(tools),
                 "resume": list(run_input.resume or []),
+                "forwarded": run_input.forwarded_props,
             }
         )
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
@@ -352,6 +354,27 @@ async def test_a_location_nobody_enabled_is_refused_and_offered_to_the_console(w
     assert listed.status == "requested"
     assert await _act(world, "dismiss", channel) == {"dismissed": True}
     assert [p for p in await _admin(world).locations() if p.id == channel] == []
+
+
+async def test_in_a_locations_thread_only_the_askers_own_unnamed_replies_continue_it(world):
+    channel = _channel(world, "A")
+    await _enable(world, channel)
+    asker, other = f"UASK{world['tag']}", f"UOTHER{world['tag']}"
+    await _handle(world, _msg(world, asker, "who knows Komodo?", channel=channel, ts="1.0"))
+
+    def reply(user: str, ts: str, **kw):
+        return _msg(world, user, "words", channel=channel, ts=ts, thread_ts="1.0", mention=False, **kw)
+
+    await _handle(world, reply(other, "1.1"))
+    await _handle(world, replace(reply(asker, "1.2"), mentions_others=True))
+    assert len(world["agent"].turns) == 1
+
+    await _handle(world, reply(asker, "1.3"))
+    assert len(world["agent"].turns) == 2
+
+    await _handle(world, _msg(world, other, "and me?", channel=channel, ts="1.4", thread_ts="1.0"))
+    await _handle(world, reply(asker, "1.5"))
+    assert len(world["agent"].turns) == 3
 
 
 async def test_a_group_dm_is_a_location_asked_by_name_and_never_a_persons(world):
@@ -703,7 +726,7 @@ async def test_a_locations_question_slack_cannot_collect_is_declined_by_the_aske
     assert resumed["principal"].is_service_account and resumed["speaker"] is not None
 
 
-async def test_a_locations_follow_up_is_asked_in_the_thread_and_runs_as_the_location(world):
+async def test_a_locations_follow_up_says_who_asked_under_its_one_answer_and_runs_as_the_location(world):
     from ag_ui.core import CustomEvent
 
     channel = _channel(world, "A")
@@ -717,9 +740,13 @@ async def test_a_locations_follow_up_is_asked_in_the_thread_and_runs_as_the_loca
     (button,), (delete,) = [b["elements"] for b in slack.ephemerals[-1]["blocks"] if b["type"] == "actions"]
     assert delete["style"] == "danger"
     payload = {"user": {"id": bob}, "response_url": "https://hooks.slack.com/actions/x"}
+    button = {**button, "action_ts": "2.0"}
+    posted = len(slack.posts)
     await world["handler"].follow_up(world["runtime"], world["store"], slack, world["settings"], payload, button)
-    assert f"<@{bob}> asked: Who else?" in _said(world)
+    assert len(slack.posts) == posted  # no message of its own: the answer says who asked
+    assert f"<@{bob}> asked: Who else?" in slack.streamed_text(-1)
     asked = world["agent"].turns[-1]
+    assert asked["forwarded"]["slack"]["ts"] == "2.0"
     assert (
         asked["principal"].is_service_account and asked["conversation_id"] == world["agent"].turns[0]["conversation_id"]
     )

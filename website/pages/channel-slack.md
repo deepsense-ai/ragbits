@@ -112,7 +112,7 @@ print(json.dumps(app_manifest(name="Acme Helpdesk", user_scopes=DEFAULT_USER_SCO
 | Interactivity Request URL `<BASE_URL>/slack/interactions` | Button clicks and form submissions. |
 | Redirect URL `<BASE_URL>/api/connections/callback` | Where Slack returns a person who connected their account. |
 | Bot scopes `chat:write`, `assistant:write` | Post replies; set the status line. |
-| Bot scopes `app_mentions:read`, `im:history`, `channels:history`, `groups:history`, `mpim:history` | Hear mentions and DMs, and replies inside the bot's threads in public channels, private channels and group DMs without a second mention. |
+| Bot scopes `app_mentions:read`, `im:history`, `channels:history`, `groups:history`, `mpim:history` | Hear mentions and DMs, and replies inside the bot's threads in public channels, private channels and group DMs: the person the bot last answered there continues without a second mention, unless the reply names someone else. |
 | Bot scopes `files:read`, `files:write` | Read files attached to a message; attach a long answer or a file the turn produced. |
 | Bot scopes `channels:read`, `groups:read`, `mpim:read`, `im:read` | Tell what kind of conversation a message came from: a location's name and type, and the check automatic enabling makes. |
 | Bot scope `im:write` | Open the DM that tells someone who asked an operator that the channel is on. |

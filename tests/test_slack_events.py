@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import time
 
+import pytest
 from rb2.slack.events import HomeTabOpened, InboundMessage, SlackFile, inbound_message, verify_signature
 
 TEAM = "T-test"
@@ -54,6 +55,15 @@ def test_a_reply_inside_a_thread_passes_without_a_mention_but_a_top_level_channe
     msg = inbound_message(_envelope(reply), team_id=TEAM, bot_user_id=BOT)
     assert msg is not None
     assert (msg.thread_ts, msg.ts, msg.is_mention, msg.starts_thread) == ("1.000", "2.000", False, False)
+
+
+@pytest.mark.parametrize(
+    ("text", "others"), [(f"<@{BOT}> hi", False), (f"<@{BOT}> ask <@U2|dave>", True), ("<@U2> hi", True)]
+)
+def test_a_message_naming_someone_other_than_the_bot_says_so(text: str, others: bool):
+    reply = _message(channel="C1", channel_type="channel", ts="2.000", thread_ts="1.000", text=text)
+    msg = inbound_message(_envelope(reply), team_id=TEAM, bot_user_id=BOT)
+    assert msg is not None and msg.mentions_others is others
 
 
 def test_noise_is_none():

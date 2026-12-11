@@ -142,6 +142,8 @@ class InboundMessage:
     thread_ts: str
     text: str
     is_mention: bool
+    #: The message names somebody other than the bot: a thread reply that does is addressed to them.
+    mentions_others: bool = False
     #: The message carried files (``subtype=file_share``). ``text`` may be empty then.
     has_files: bool = False
     #: What Slack says about those files; read into the turn where the application takes uploads.
@@ -235,6 +237,7 @@ def inbound_message(envelope: dict, *, team_id: str, bot_user_id: str | None) ->
         thread_ts=thread_ts,
         text=text,
         is_mention=is_mention,
+        mentions_others=any(m.group(1) != bot_user_id for m in _MENTION.finditer(raw_text)),
         has_files=has_files,
         files=tuple(SlackFile.of(raw) for raw in event.get("files") or () if isinstance(raw, dict)),
         viewing=ViewedContext.of(event.get("app_context") or event.get("context"), team_id=team_id),

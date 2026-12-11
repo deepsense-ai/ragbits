@@ -152,6 +152,9 @@ class Thread:
     #: For a person's private DM thread started from a location's thread: where its answers
     #: may be shared back — the location's channel, thread and account. Every turn of the thread offers it.
     private_origin: dict | None = None
+    #: In a shared location, the Slack user whose message the bot last took up in this thread: the one
+    #: person whose replies continue it without naming the bot.
+    last_asker: str | None = None
 
 
 @dataclass(frozen=True)
@@ -235,6 +238,7 @@ def _thread(key: tuple, row: dict) -> Thread:
         owner_user_id=row["owner_user_id"],
         answered_at=row.get("answered_at"),
         private_origin=row.get("private_origin"),
+        last_asker=row.get("last_asker"),
     )
 
 
@@ -374,6 +378,22 @@ class ThreadStore:
             if row is None or row["conversation_id"] != thread.conversation_id or row.get("answered_at"):
                 return
             row["answered_at"] = now_utc()
+            txn.put(THREADS, key, row)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=Context(thread.tenant_id, thread.conversation_id))
+
+    async def note_asker(self, thread: Thread, slack_user: str) -> None:
+        """Record ``slack_user`` as the person the bot is answering in ``thread``, while the thread
+        still names that conversation."""
+        if thread.last_asker == slack_user:
+            return
+        key = (thread.team_id, thread.channel_id, thread.thread_ts)
+
+        def body(txn: WriteView) -> None:
+            row = txn.get(THREADS, key)
+            if row is None or row["conversation_id"] != thread.conversation_id:
+                return
+            row["last_asker"] = slack_user
             txn.put(THREADS, key, row)
 
         await self.db.awrite(body, SLACK.module_id, replicate=Context(thread.tenant_id, thread.conversation_id))

@@ -422,7 +422,8 @@ class SlackRenderer:
     is where a person signs in — named only in a :attr:`Audience.PERSONAL` reply. ``notice`` is a
     note the handler wants under the answer (the attachments that were skipped). ``location`` is how a
     shared reply names its location; ``context`` is a line said under the answer first — the location's
-    context line on its first reply in a thread.
+    context line on its first reply in a thread. ``byline`` is a mrkdwn line said before it: who asked a
+    picked follow-up in a shared thread.
 
     After :meth:`render` the handler reads what the turn left for it: :attr:`answer_ts`,
     :attr:`failed`, :attr:`stopped`, :attr:`interrupts`, the memory outcomes, and what the reply
@@ -444,6 +445,7 @@ class SlackRenderer:
         context: str | None = None,
         task_display_mode: TaskDisplayMode = "timeline",
         personal_access: bool = False,
+        byline: str | None = None,
     ) -> None:
         self._client, self._target = client, target
         # The asker may be offered their own access after this reply, so it doesn't say that
@@ -478,8 +480,10 @@ class SlackRenderer:
         self._runs: dict[str, str] = {}
         #: How a shared reply names its location ("#travel", "this group DM") — never a person.
         self._location = location or tr(THIS_CHANNEL)
-        # mrkdwn lines under the answer, in order — the location's context line first, when given.
-        self._footer: list[str] = [f"_{escape_mrkdwn(context)}_"] if context else []
+        # mrkdwn lines under the answer, in order — who asked and the location's context line first.
+        self._footer: list[str] = [f"_{byline}_"] if byline else []
+        if context:
+            self._footer.append(f"_{escape_mrkdwn(context)}_")
         self._stop_requested = False
         #: The streams Slack finalised at the Stop the channel accepted — nothing more is said to them.
         self._finalized: tuple[str, ...] = ()
