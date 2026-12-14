@@ -113,10 +113,10 @@ ragbits down
 | `state/server.pid` | The daemon's pid, which `ragbits down` signals. A stale file from a crashed daemon does not block the next start. |
 | `state/server.log` | The launcher's own output when it runs as a daemon. |
 | `state/agents/<name>.log` | The project server's stdout and stderr, appended across restarts. |
-| `state/agents/<name>.pid` | The server's process group, removed on a clean stop. |
+| `state/agents/<name>.pid` | The server's process group leader and the launcher that started it, each with the start time the kernel reports for it. Removed on a clean stop. |
 | `credentials.toml` | Your CLI sessions, readable by the owner only. |
 
-`ragbits down` sends SIGTERM to the daemon and waits up to 30 seconds for it to exit, because the daemon stops the project before it ends. If the daemon ignores SIGTERM that long, `down` kills it and says that the project may still be running. On Linux the next `ragbits up` finds the leftover process group through its pid file and stops it before starting a new one.
+`ragbits down` sends SIGTERM to the daemon and waits up to 30 seconds for it to exit, because the daemon stops the project before it ends. If the daemon ignores SIGTERM that long, `down` kills it and says that the project may still be running. The next `ragbits up`, on Linux and macOS alike, finds the leftover process group through its pid file and stops it before checking the project's port and starting a new one. It does so only when the launcher that started the group is gone and the group's leader is still the process it recorded. A group it cannot verify is left running, and the warning says how to stop it.
 
 ## What the server process receives
 
