@@ -24,7 +24,9 @@ class DesktopInstallerTest(unittest.TestCase):
 
     def check_install(self, platform, system):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # Resolved, so it matches what the installed symlink resolves to: on macOS the temp dir
+            # sits under /var, a symlink to /private/var.
+            root = Path(tmp).resolve()
             mock = root / "mock"
             mock.mkdir()
             for name, body in {
@@ -37,7 +39,7 @@ class DesktopInstallerTest(unittest.TestCase):
             archive = root / "client.zip"
             env = {
                 **os.environ,
-                "HOME": tmp,
+                "HOME": str(root),
                 "XDG_DATA_HOME": str(root / "data"),
                 "PATH": f"{mock}:{os.environ['PATH']}",
                 "ARCHIVE": str(archive),

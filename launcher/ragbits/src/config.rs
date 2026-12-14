@@ -1972,14 +1972,17 @@ mod tests {
     #[test]
     fn configuration_is_reread_without_consuming_or_persisting_the_project() {
         let dir = tempfile::tempdir().unwrap();
+        // `project.path` is canonicalized on load, and on macOS the temp dir sits under /var, a
+        // symlink to /private/var: compare against the resolved directory.
+        let root = dir.path().canonicalize().unwrap();
         let path = dir.path().join("config.toml");
         for auth in ["disabled", "google"] {
             let raw = format!("[project]\nname = \"acme\"\npath = \".\"\nsocket = \"app.sock\"\n[project.env]\nAUTH = \"{auth}\"\n");
             std::fs::write(&path, &raw).unwrap();
             let config = load_at(&path).unwrap();
             assert_eq!(config.record("acme").unwrap().env["AUTH"], auth);
-            assert_eq!(config.record("acme").unwrap().path, dir.path());
-            assert_eq!(config.record("acme").unwrap().socket, Some(dir.path().join("app.sock")));
+            assert_eq!(config.record("acme").unwrap().path, root);
+            assert_eq!(config.record("acme").unwrap().socket, Some(root.join("app.sock")));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
         }
         assert!(!dir.path().join("state/registry.redb").exists());

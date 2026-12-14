@@ -11,9 +11,12 @@ add is the channel rather than the store.
 
 from __future__ import annotations
 
+import shutil
 import stat
+import tempfile
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import pytest
@@ -588,9 +591,18 @@ class TestSurface:
 # --- the transports ------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def short_tmp_path():
+    """A temp dir short enough to bind a Unix socket in: ``sun_path`` holds about 104 bytes on macOS,
+    and pytest's ``tmp_path`` under ``/private/var/folders/...`` is longer than that."""
+    directory = Path(tempfile.mkdtemp(prefix="rb2-", dir="/tmp"))
+    yield directory
+    shutil.rmtree(directory, ignore_errors=True)
+
+
 class TestUnixSocket:
-    def test_the_socket_and_its_directory_are_closed_to_other_users(self, tmp_path):
-        path = tmp_path / "run" / "session.sock"
+    def test_the_socket_and_its_directory_are_closed_to_other_users(self, short_tmp_path):
+        path = short_tmp_path / "run" / "session.sock"
         sock = unix_socket_listener(path)
         try:
             assert stat.S_IMODE(path.lstat().st_mode) == SOCKET_MODE
@@ -601,8 +613,8 @@ class TestUnixSocket:
             sock.close()
             path.unlink(missing_ok=True)
 
-    def test_a_stale_socket_is_replaced_but_a_regular_file_is_not(self, tmp_path):
-        path = tmp_path / "session.sock"
+    def test_a_stale_socket_is_replaced_but_a_regular_file_is_not(self, short_tmp_path):
+        path = short_tmp_path / "session.sock"
         first = unix_socket_listener(path)
         first.close()
         second = unix_socket_listener(path)  # the crashed host's socket file is still there

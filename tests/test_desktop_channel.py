@@ -223,8 +223,23 @@ def test_public_desktop_installer(db_conn, linux_binary: Path) -> None:
         assert client.get("/api/desktop/install/windows.sh").status_code == 404
 
 
-def test_linux_installer_adds_application_entry_without_touching_saved_settings(tmp_path, monkeypatch):
+@pytest.fixture
+def linux_install_env(tmp_path: Path) -> dict[str, str]:
+    """An environment that runs ``install.sh`` down its Linux branch on any host, with ``HOME`` inside
+    ``tmp_path``: ``uname`` is a stub on ``PATH``, so the test never installs into the real machine."""
     import os
+
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    uname = fake_bin / "uname"
+    uname.write_text("#!/bin/sh\necho Linux\n")
+    uname.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    return {**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(home)}
+
+
+def test_linux_installer_adds_application_entry_without_touching_saved_settings(tmp_path, linux_install_env):
     import subprocess
 
     from rb2.desktop import download
@@ -235,7 +250,7 @@ def test_linux_installer_adds_application_entry_without_touching_saved_settings(
     (extracted / "ragbits-desktop.toml").write_text('server = "https://atsu.example"\n')
     script = Path(download.__file__).parent / "installers" / "install.sh"
     data = tmp_path / "data with spaces"
-    environment = dict(os.environ, XDG_DATA_HOME=str(data))
+    environment = {**linux_install_env, "XDG_DATA_HOME": str(data)}
     (extracted / "install.sh").write_bytes(script.read_bytes())
     for _ in range(2):
         subprocess.run(["sh", str(extracted / "install.sh")], env=environment, check=True, capture_output=True)
@@ -247,8 +262,7 @@ def test_linux_installer_adds_application_entry_without_touching_saved_settings(
     assert (installed / "ragbits-desktop").stat().st_mode & 0o111
 
 
-def test_single_file_installer_installs_the_prefilled_endpoint(db_conn, linux_binary, tmp_path):
-    import os
+def test_single_file_installer_installs_the_prefilled_endpoint(db_conn, linux_binary, tmp_path, linux_install_env):
     import subprocess
 
     ext = desktop(downloads={"linux": linux_binary})
@@ -261,7 +275,7 @@ def test_single_file_installer_installs_the_prefilled_endpoint(db_conn, linux_bi
     installer.write_bytes(response.content)
     data = tmp_path / "data with spaces"
     result = subprocess.run(
-        ["sh", str(installer)], env=dict(os.environ, XDG_DATA_HOME=str(data)), capture_output=True, check=True
+        ["sh", str(installer)], env={**linux_install_env, "XDG_DATA_HOME": str(data)}, capture_output=True, check=True
     )
     assert b"Installed in" in result.stdout
     installed = data / "ragbits-desktop"
