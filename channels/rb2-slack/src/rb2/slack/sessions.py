@@ -250,14 +250,19 @@ class AgentSession:
             self._heartbeat = asyncio.ensure_future(self._beat())
 
     async def _beat(self) -> None:
-        while True:
+        # A beat runs only while it is the session's heartbeat. The cancel alone cannot end it: on
+        # Python 3.10 ``asyncio.wait_for`` loses a cancel that lands just as its Slack call returns,
+        # and ``settle`` would then wait on a heartbeat that never stops.
+        me = asyncio.current_task()
+        while self._heartbeat is me:
             await asyncio.sleep(self._refresh_s)
-            if self._stopped() or self.status != "processing":
+            if self._heartbeat is not me or self._stopped() or self.status != "processing":
                 return
             async with self._lock:
                 await self._send("processing", label=self._label)
 
     async def _stop_heartbeat(self) -> None:
+        # Detached before the cancel: a beat that outlives the cancel sees it is no longer the heartbeat.
         task, self._heartbeat = self._heartbeat, None
         if task is None or task is asyncio.current_task():
             return

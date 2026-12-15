@@ -196,6 +196,43 @@ async def test_a_long_turn_keeps_its_session_processing_and_stops_when_it_settle
     assert statuses[-1] == "active" and statuses.count("processing") >= 3
 
 
+class BeatInFlight(AgentFake):
+    """Holds the next session call in flight, once ``hold`` is set, until it is cancelled."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hold = False
+        self.held = asyncio.Event()
+
+    async def set_session_status(self, **kwargs):
+        if self.hold:
+            self.hold = False
+            self.held.set()
+            await asyncio.sleep(3600)
+        return await super().set_session_status(**kwargs)
+
+
+async def test_a_heartbeat_that_outlives_its_cancel_still_stops_when_the_session_settles(monkeypatch) -> None:
+    # On Python 3.10 asyncio.wait_for returns the call's result when the cancel lands just as the
+    # call finishes, and the cancel is lost. Emulated here, so the test does not depend on timing.
+    async def losing_wait_for(call, timeout):
+        try:
+            return await call
+        except asyncio.CancelledError:
+            return None
+
+    monkeypatch.setattr(asyncio, "wait_for", losing_wait_for)
+    client = BeatInFlight()
+    s = session(client, refresh_s=0.01)
+    await s.processing()
+    client.hold = True
+    await client.held.wait()  # a beat is inside its Slack call
+    settling = asyncio.ensure_future(s.settle())
+    done, _ = await asyncio.wait({settling}, timeout=2)
+    assert done, "settle waited on a heartbeat that outlived its cancel"
+    assert client.sessions[-1]["status"] == "active"
+
+
 async def test_rename_is_native_only() -> None:
     native, legacy = AgentFake(), LegacyClient()
     await session(native).rename("  Bora Bora prep ")
