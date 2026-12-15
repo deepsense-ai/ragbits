@@ -297,7 +297,9 @@ Each mounted widget owns its conversation, its store, its theme and its scroll p
 
 An agent can name the documents an answer drew on. Each appears as a label directly under that answer, live and when the conversation is opened again.
 
-On the server, emit one event per document with `rb2.document_source_event(document_id, message_id, title, metadata=None)`. `message_id` is the id of the assistant message the document belongs to. The agent function below yields ready-made AG-UI events, which the Pydantic AI adapter forwards as they are:
+On the server, call `rb2.cite_document(document_id, title, metadata=None)` from the tool that found the document. The runtime attaches the citation to the next assistant message, so the tool needs no message id. [Files and events from tools](agents.html#files-and-events-from-tools) shows a tool that cites.
+
+An agent function that writes the answer itself, with `text_message`, already knows the message id. It can yield `rb2.document_source_event(document_id, message_id, title, metadata=None)` after the answer instead. The Pydantic AI adapter forwards these events as they are:
 
 ```python title="server.py"
 from rb2 import document_source_event, text_message
@@ -310,9 +312,9 @@ async def helpdesk():
     yield document_source_event("refund-policy", "answer-1", "Refund policy", metadata={"page": 3})
 ```
 
-- Use a different message id for each answer in a conversation.
-- Emitting the same document id for the same message again replaces its label.
-- `metadata` is stored in the conversation. Keep it to locators such as a page or a revision; never put credentials or the document's content in it.
+- When you yield events yourself, use a different message id for each answer in a conversation.
+- Citing the same document again for the same answer replaces its label rather than adding a second one.
+- `metadata` is stored in the conversation. Keep it to locators such as a page or a revision; never put credentials or the document's content in it. A recorded locator grants no access: your viewer still checks who may open the document.
 
 In the widget, pass `renderDocumentSource` to make the labels open the document in a panel on the right:
 

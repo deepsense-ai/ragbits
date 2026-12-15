@@ -1,6 +1,6 @@
 ---
 name: ragbits-agent-setup
-description: Set up and serve an agent on ragbits v2 (package rb2) — rb2.create_app(), app.add_agent, the @app.agent function contract, the streaming shape for Pydantic AI, OpenAI Agents SDK, LangGraph, Claude Agent SDK, ragbits v1 and pi, the agent's own tools (calculations in code), documents the person attaches, the agent's extension roster, per-channel handlers, artifacts, and running with uv or the ragbits launcher. Use when writing or changing server.py or agent.py, registering a new agent, giving it a tool or uploaded documents to read, switching SDKs, or when a turn loses memory, repeats history or fails to stream.
+description: Set up and serve an agent on ragbits v2 (package rb2) — rb2.create_app(), app.add_agent, the @app.agent function contract, the streaming shape for Pydantic AI, OpenAI Agents SDK, LangGraph, Claude Agent SDK, ragbits v1 and pi, the agent's own tools (calculations in code), documents the person attaches, citing the documents an answer used (rb2.cite_document), the agent's extension roster, per-channel handlers, artifacts, and running with uv or the ragbits launcher. Use when writing or changing server.py or agent.py, registering a new agent, giving it a tool or uploaded documents to read, showing which documents an answer drew on, switching SDKs, or when a turn loses memory, repeats history or fails to stream.
 ---
 
 # Set up an agent
@@ -204,8 +204,8 @@ app.run()
   `settings` or `forwarded_props`, which the client controls.
 - Build per-conversation SDK objects inside the function. Module-level agents are fine only when the
   SDK keeps no per-run state on them (Pydantic AI, OpenAI Agents).
-- Never hand-build AG-UI events. For a custom event use `rb2.emit_event`; for a file use
-  `rb2.emit_artifact`.
+- Never hand-build AG-UI events. For a custom event use `rb2.emit_event`, for a file
+  `rb2.emit_artifact`, and for a document an answer used `rb2.cite_document`.
 - Work you start must die with the turn: the user's Stop cancels the run, and a detached task keeps
   spending tokens unseen.
 
@@ -294,6 +294,55 @@ document and the line or clause each value was read from, which document wins wh
 (a later signed document that replaces part of an earlier one applies from its effective date), and
 to say which document or value is missing instead of guessing.
 
+## Citing the documents an answer rests on
+
+A tool that looks documents up can show the person which ones the answer used. It calls
+`rb2.cite_document(document_id, title, metadata=None)`, and each cited document appears as a label
+under the answer, live and when the conversation is opened again:
+
+```python
+import rb2
+
+GUIDES = {"tokyo": {"title": "Tokyo city guide", "text": "Suica card for transit; JR Pass only with Shinkansen trips."}}
+
+
+def travel_guide(city: str) -> str:
+    """The travel-guide entry for a city.
+
+    Args:
+        city: The city to look up, e.g. "Tokyo".
+    """
+    key = city.strip().lower()
+    entry = GUIDES.get(key)
+    if entry is None:
+        return f"No guide entry for {city}."
+    rb2.cite_document(f"guide:{key}", entry["title"], metadata={"city": key})
+    return entry["text"]
+```
+
+Hand it to the agent like any other tool (see "The agent's own tools").
+
+- The tool runs before the model writes its answer, so no message id exists yet. The runtime holds
+  the citation and attaches it to the next assistant message the turn starts. Never yield
+  `rb2.document_source_event` from a tool with an id you made up.
+- Return the text the model should read. The model never sees the citation.
+- Cite only what the lookup found. A citation on an empty lookup puts a source under an answer it
+  did not support.
+- `document_id` is a non-empty string that stays the same for a document across turns and restarts,
+  such as the key in your store. `hash()` returns an int and changes from one process to the next.
+- `metadata` holds public locators only, such as a page or a revision. It is stored in the
+  conversation and grants no access, so never put credentials or the document's text in it.
+- A blank id or title, or `metadata` JSON cannot represent (a non-string key, NaN, a cycle), raises
+  `ValueError`. The model gets `Tool travel_guide failed: ValueError`, nothing is cited and the
+  answer still arrives, so look for that line in the server log when a label is missing.
+- Outside a served turn, as in `uv run python -c "from tools import travel_guide; print(travel_guide('Tokyo'))"`,
+  it logs a warning and returns `False`. The tool returns the same text either way.
+- If the turn ends without another assistant message, the citation is dropped with a warning. It is
+  never moved to a later answer. With LangGraph, which starts an assistant message per node, it lands
+  on whichever node writes next.
+- To open a cited document from its label, the host passes `renderDocumentSource` to the chat
+  widget; the website's "Embed the chat" page shows how.
+
 ## Tools, files and context
 
 - What extensions give the model (connection tools, the skills menu, remembered facts) arrives
@@ -306,6 +355,8 @@ to say which document or value is missing instead of guessing.
   memory's entries never reach the model.
 - `rb2.emit_artifact(name, data, mime_type)` from inside a tool hands a file to the user; outside
   a served turn it logs and does nothing.
+- `rb2.cite_document(document_id, title, metadata=None)` from inside a tool shows a document as a
+  source under the answer; see "Citing the documents an answer rests on".
 - `rb2.current_context()` gives a tool the turn's identity; `rb2.current_capabilities()` the
   turn's capability set (including `before`-phase annotation labels).
 - `app.set_uploads(True, max_bytes=..., max_count=..., allowed_mime_types=[...])` turns on the
@@ -358,4 +409,6 @@ where a turn came from.
 - [ ] Features configured in one `app.configure([...])`.
 - [ ] Figures come from tools in Python; a Claude adapter passes `builtin_tools`.
 - [ ] If people attach documents, enable `app.set_uploads(...)` and use `add_agent` or forward files in your handler.
+- [ ] If a tool looks documents up: it cites what it found with `rb2.cite_document`, under a stable
+      string id.
 - [ ] Runs with `uv run server.py` and with `ragbits up`.

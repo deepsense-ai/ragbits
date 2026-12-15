@@ -39,7 +39,15 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from types import MappingProxyType
 from typing import Any
 
-from ag_ui.core import BaseEvent, CustomEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent, RunStartedEvent
+from ag_ui.core import (
+    BaseEvent,
+    CustomEvent,
+    RunAgentInput,
+    RunErrorEvent,
+    RunFinishedEvent,
+    RunStartedEvent,
+    TextMessageStartEvent,
+)
 
 from rb2.db import Context, Database, WriteView, apply_schemas
 from rb2.history.blobs import RecordBlobStore
@@ -78,12 +86,14 @@ from .artifacts import (
 )
 from .assignment import ASSIGNMENT_TIMEOUT, AgentAssignment, AgentRequest, resolve_agent_assignment
 from .capability import Capability, merge_capabilities, reset_turn_capabilities, set_turn_capabilities
+from .citations import TurnCitations, reset_turn_citations, set_turn_citations
 from .config import default_agent
 from .context import reset_turn_context, set_turn_context
 from .epilogue import ANNOTATIONS_EXTRA_KEY, DEFAULT_EPILOGUE_BUDGET_S, Epilogue, EpilogueProducer
 from .events import (
     RESUME_DECISIONS_EVENT,
     assistant_text_from_events,
+    document_source_event,
     event_to_wire,
     is_resume,
     last_user_message,
@@ -1766,6 +1776,10 @@ class AgentRuntime:
             outbox = TurnEvents(thread_id=payload.thread_id, run_id=payload.run_id)
             outbox_token = set_turn_events(outbox)
             outbox_ready = wake_on_push(outbox)
+            # What a tool cited (rb2.cite_document). Unlike the outbox these do not stream
+            # when pushed: they are bound below, as each assistant message starts.
+            citations = TurnCitations()
+            citations_token = set_turn_citations(citations)
             # The adapter loop and the outbox flusher below take turns on the stream: an event and
             # what was emitted ahead of it are logged and streamed in one order.
             emitting = asyncio.Lock()
@@ -1780,6 +1794,30 @@ class AgentRuntime:
                         continue
                     buffered.append(event_to_wire(emitted))
                     await emit(emitted)
+
+            def drop_citations(reason: str) -> None:
+                dropped = len(citations.take())
+                if dropped:
+                    logger.warning(
+                        "dropped %d document source(s): %s (conversation=%s)", dropped, reason, conversation_id
+                    )
+
+            async def flush_citations(message_id: str) -> None:
+                """File everything cited so far under ``message_id`` — the answer that just started.
+
+                A citation never fails the answer it was meant to support: where it cannot be bound
+                it is dropped, and never moved onto whichever answer comes next.
+                """
+                if terminal_seen:  # the outbox's rule: nothing joins a run that has finished
+                    drop_citations("the run had already finished")
+                    return
+                if not message_id.strip():  # `document_source_event` refuses a blank id
+                    drop_citations("the assistant message carrying them has a blank id")
+                    return
+                for cited in citations.take():
+                    source = document_source_event(cited.document_id, message_id, cited.title, metadata=cited.metadata)
+                    buffered.append(event_to_wire(source))
+                    await emit(source)
 
             async def stream_outbox() -> None:
                 # While the adapter is busy — a tool call in flight, a sub-agent running inside it —
@@ -1837,6 +1875,10 @@ class AgentRuntime:
                             if isinstance(event, RunFinishedEvent | RunErrorEvent):
                                 terminal_seen = True
                             await emit(event)  # backpressure: a slow consumer paces the run
+                            # The answer has started, so its sources have an id to name. After its
+                            # START, never before, so a replay shows the answer carrying its sources.
+                            if isinstance(event, TextMessageStartEvent) and event.role == "assistant":
+                                await flush_citations(event.message_id)
                             if isinstance(event, RunFinishedEvent) and error is None:
                                 # From the moment the consumer takes this, the reply is whole and the
                                 # rest of the turn is its commit.
@@ -1889,6 +1931,8 @@ class AgentRuntime:
                         saving = self._begin_save(tenant_id, conversation_id)
                     reset_turn_capabilities(capabilities_token)
                     reset_turn_context(context_token)
+                    reset_turn_citations(citations_token)
+                    drop_citations("the turn produced no assistant message to carry them")
                     reset_turn_events(outbox_token)
                     if outbox.items:
                         logger.warning(

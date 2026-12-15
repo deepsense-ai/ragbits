@@ -129,6 +129,13 @@ def artifact_event(artifact_id: str, name: str, mime_type: str, url: str) -> Cus
     return CustomEvent(name=ARTIFACT_EVENT, value={"id": artifact_id, "name": name, "mimeType": mime_type, "url": url})
 
 
+def require_text(**fields: Any) -> None:
+    """Refuse any field that is not a non-empty string, naming it. Shared with ``cite_document``."""
+    for name, value in fields.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+
+
 def document_source_event(
     document_id: str,
     message_id: str,
@@ -141,9 +148,7 @@ def document_source_event(
     ``message_id`` is the assistant message's AG-UI id. ``metadata`` contains only public
     locator details; the document's bytes and credentials never belong in this event.
     """
-    for field, value in (("document_id", document_id), ("message_id", message_id), ("title", title)):
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{field} must be a non-empty string")
+    require_text(document_id=document_id, message_id=message_id, title=title)
     value: dict[str, Any] = {"id": document_id, "messageId": message_id, "title": title}
     if metadata is not None:
         value["metadata"] = metadata

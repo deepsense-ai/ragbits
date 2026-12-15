@@ -121,7 +121,7 @@ An app hook that a second application would also want gets promoted to an extens
 
 | Import | For |
 | --- | --- |
-| `rb2` | `create_app`, `RagbitsApp`, `UserContext`, `behind_feature_flag`, `disabled`, `in_debug`, `emit_artifact`, `emit_event`, `current_context`, `current_capabilities`, `annotate_tool`, `declare_tool`, `Epilogue`, `AfterReply` |
+| `rb2` | `create_app`, `RagbitsApp`, `UserContext`, `behind_feature_flag`, `disabled`, `in_debug`, `emit_artifact`, `emit_event`, `cite_document`, `current_context`, `current_capabilities`, `annotate_tool`, `declare_tool`, `Epilogue`, `AfterReply` |
 | `rb2.web` | `WebChannel` (the web channel's configuration) |
 | `rb2.ext` | the extension SDK: `Extension`, `Turn`, `Data`, `Erasure`, `Server`, `ServerContext`, `Console`, `ConsolePermission`, `Policy`, `TurnHooks`, `ConversationReads`, `Capability`, `CapabilityProvider`, `ContextBlock`, `ToolSpec`, `WebSurface`, `WEB_CHANNEL_ID` |
 | `rb2.ext.http` | route dependencies: `Db`, `ExtensionState`, `get_principal`, `launcher_only`, `enforce_cap`, `FixedWindowLimit` |
