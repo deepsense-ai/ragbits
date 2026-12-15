@@ -1,0 +1,55 @@
+# Only bin/cloud_packages.py submits this build. No publishing credentials or release steps.
+timeout: 1800s
+options:
+  machineType: E2_HIGHCPU_32
+  logging: CLOUD_LOGGING_ONLY
+steps:
+  - id: restore-native
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        mkdir native
+        if [ "${_CACHE}" != off ] && gcloud storage cp "${_CACHE}/*.whl" native/ &&
+            [ "$$(find native -name '*.whl' | wc -l)" -eq 6 ]; then
+          touch cache-hit
+        else
+          rm -f native/*.whl
+        fi
+
+  - id: packages
+    name: rust:1.100.1-bookworm
+    entrypoint: bash
+    args:
+      - -euc
+      - |
+        set -o pipefail
+        curl -LsSf https://astral.sh/uv/0.13.9/install.sh | UV_UNMANAGED_INSTALL=/usr/local/bin sh
+        uv python install 3.12
+        if [ ! -f cache-hit ]; then
+          uv run --no-project --python 3.12 --with maturin==1.16.0 --with ziglang==0.15.2 \
+            bash bin/build_native_wheels.sh native &
+          pid=$$!
+        fi
+        uv run --no-project --python 3.12 --with packaging python bin/release_packages.py build portable
+        if [ ! -f cache-hit ]; then wait "$$pid"; fi
+        mkdir packages
+        cp portable/*.whl portable/*.tar.gz native/*.whl packages/
+        uv run --no-project --python 3.12 --with packaging python bin/release_packages.py check packages
+        uvx twine check packages/*
+
+  - id: save-native
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        if [ "${_CACHE}" != off ] && [ ! -f cache-hit ]; then
+          gcloud storage cp native/*.whl "${_CACHE}/" || echo 'Cache write failed' >&2
+        fi
+
+artifacts:
+  objects:
+    location: '${_OUTPUT}/'
+    paths: ['packages/*.whl', 'packages/*.tar.gz']

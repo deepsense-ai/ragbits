@@ -1,9 +1,7 @@
-# Everything a release ships, built for every platform it supports: Linux and macOS, each on x86_64
-# and aarch64. A push to a v2 branch builds it all and keeps it as workflow artifacts; a `v2.*` tag
-# also attaches it to a GitHub release.
+# Branch pushes and manual runs only build. A pushed v<workspace version> tag also releases.
 #
 #   cli         the `ragbits` launcher, one binary per platform (`ragbits-<os>-<arch>`, as install.sh asks)
-#   db-wheels   the native rb2-db wheel, one per platform (abi3, so one wheel serves every Python >= 3.10)
+#   db-wheels   the native rb2-db wheel, CPython 3.10+ abi3 for macOS, glibc and musl
 #   python      every other distribution of the workspace, as a wheel and an sdist
 #   chat        the prebuilt chat UI
 #   desktop     the desktop app (desktop-app.yml)
@@ -12,8 +10,8 @@ name: Packages
 
 on:
   push:
-    branches: [v2, "v2/**", release/v2]
-    tags: ["v2.*"]
+    branches: [main, v2, "v2/**", release/v2]
+    tags: ["v[0-9]*"]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +19,7 @@ permissions:
 
 concurrency:
   group: packages-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 jobs:
   cli:
@@ -30,30 +28,43 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The Linux runners are the oldest hosted ones on purpose: a binary runs on its build
-          # host's glibc (2.35 here) and newer, not older.
-          - { platform: linux-x86_64, runner: ubuntu-22.04 }
-          - { platform: linux-aarch64, runner: ubuntu-22.04-arm }
-          - { platform: macos-x86_64, runner: macos-15-intel }
-          - { platform: macos-aarch64, runner: macos-15 }
+          # One static Linux binary per CPU runs on both glibc and musl distributions.
+          - { platform: linux-x86_64, runner: ubuntu-22.04, target: x86_64-unknown-linux-musl }
+          - { platform: linux-aarch64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl }
+          - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { platform: macos-aarch64, runner: macos-15, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install musl tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: launcher-${{ matrix.platform }}
 
       # The binary embeds the committed console bundle (launcher/console/dist) and skills/.
       - name: Build
-        run: cargo build --release --locked -p ragbits
+        run: cargo build --release --locked -p ragbits --target ${{ matrix.target }}
 
       - name: Name the binary for its platform
         run: |
           mkdir -p dist/cli
-          cp target/release/ragbits "dist/cli/ragbits-${{ matrix.platform }}"
+          cp target/${{ matrix.target }}/release/ragbits "dist/cli/ragbits-${{ matrix.platform }}"
 
       - name: The binary starts
         run: "dist/cli/ragbits-${{ matrix.platform }} --help"
+
+      - name: The Linux binary also starts on Alpine
+        if: runner.os == 'Linux'
+        run: docker run --rm -v "$PWD/dist/cli:/cli:ro" alpine:3 /cli/ragbits-${{ matrix.platform }} --help
 
       - uses: actions/upload-artifact@v4
         with:
@@ -67,33 +78,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux wheels are built in the manylinux_2_28 container, so they install on any
-          # distribution with glibc 2.28 or newer whatever the runner itself carries.
-          - { platform: linux-x86_64, runner: ubuntu-22.04, target: x86_64 }
-          - { platform: linux-aarch64, runner: ubuntu-22.04-arm, target: aarch64 }
+          - { platform: linux-x86_64, runner: ubuntu-22.04, target: x86_64, libc: "2_28" }
+          - { platform: linux-aarch64, runner: ubuntu-22.04-arm, target: aarch64, libc: "2_28" }
+          - { platform: musl-x86_64, runner: ubuntu-22.04, target: x86_64-unknown-linux-musl, libc: musllinux_1_2 }
+          - { platform: musl-aarch64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl, libc: musllinux_1_2 }
           - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
           - { platform: macos-aarch64, runner: macos-15, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
 
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
         with:
           working-directory: core/rb2-db
           target: ${{ matrix.target }}
-          manylinux: "2_28"
+          manylinux: ${{ matrix.libc }}
+          sccache: true
           args: --release --locked --out dist
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v6
-
-      # On the oldest Python the wheel claims, in an environment that holds nothing else.
-      - name: The wheel installs and imports
+      - name: Install and import on CPython 3.10
+        if: matrix.libc != 'musllinux_1_2'
         run: |
-          uv venv --python 3.10 "$RUNNER_TEMP/venv"
-          uv pip install --python "$RUNNER_TEMP/venv" core/rb2-db/dist/*.whl
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install core/rb2-db/dist/*.whl
           "$RUNNER_TEMP/venv/bin/python" -c "import rb2.db._native"
+
+      - name: Install and import on Alpine
+        if: matrix.libc == 'musllinux_1_2'
+        run: |
+          docker run --rm -v "$PWD/core/rb2-db/dist:/wheels:ro" python:3.12-alpine \
+            sh -ec 'pip install /wheels/*.whl && python -c "import rb2.db._native"'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -107,24 +125,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # `uv build --all-packages` has no way to leave one member out, so it compiles rb2-db too.
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
 
-      - name: Build every distribution
-        run: uv build --all-packages --out-dir dist/python
-
-      # rb2-db's wheels come from the db-wheels job, one per platform. The one built here is tagged
-      # for this runner alone; its sdist stays.
-      - name: Drop the runner's own rb2-db wheel
-        run: |
-          rm dist/python/rb2_db-*.whl
-          ls dist/python
+      - name: Build portable wheels and all source distributions
+        run: uv run --no-project --python 3.12 --with packaging python bin/release_packages.py build dist/python
 
       - uses: actions/upload-artifact@v4
         with:
@@ -199,6 +206,25 @@ jobs:
           name: chat-ui
           path: dist/site-build/chat
 
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Validate the complete PyPI upload
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          mkdir dist/pypi
+          cp dist/site-build/python/* dist/site-build/wheels/*.whl dist/pypi/
+          uv run --no-project --python 3.12 --with packaging python bin/release_packages.py check dist/pypi --tag "$RELEASE_TAG"
+          uvx twine check dist/pypi/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pypi
+          path: dist/pypi/*
+          if-no-files-found: error
+
       - name: Assemble
         run: |
           cp dist/site-build/python/*.whl dist/site-build/wheels/
@@ -213,7 +239,7 @@ jobs:
 
   release:
     name: GitHub release
-    if: startsWith(github.ref, 'refs/tags/v2.')
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [site, desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -226,7 +252,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: python-packages
+          name: pypi
           path: python
 
       - uses: actions/download-artifact@v4
@@ -238,7 +264,7 @@ jobs:
       - name: Collect the assets
         run: |
           mkdir assets
-          cp site/cli/* site/wheels/*.whl site/chat/chat.tar.gz python/*.tar.gz desktop/* assets/
+          cp site/cli/* site/chat/chat.tar.gz python/* desktop/* assets/
           (cd assets && sha256sum * > SHA256SUMS)
           ls -l assets
 
@@ -251,3 +277,21 @@ jobs:
             --title "ragbits ${GITHUB_REF_NAME#v}" \
             --prerelease \
             --generate-notes
+
+  publish:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: release
+    environment: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi
+          path: dist
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*

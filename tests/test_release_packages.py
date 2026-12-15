@@ -1,0 +1,52 @@
+"""Contract between the native build matrix and the PyPI release gate."""
+
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def release(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
+    import release_packages
+
+    projects = {name: (tmp_path, {"version": "0.1.0"}) for name in ("rb2", "rb2-db")}
+    monkeypatch.setattr(release_packages, "workspace_projects", lambda: projects)
+    for filename in ("rb2-0.1.0.tar.gz", "rb2_db-0.1.0.tar.gz", "rb2-0.1.0-py3-none-any.whl"):
+        (tmp_path / filename).touch()
+    for platform in (
+        "macosx_11_0_arm64",
+        "macosx_10_12_x86_64",
+        "manylinux_2_28_x86_64",
+        "manylinux_2_28_aarch64",
+        "musllinux_1_2_x86_64",
+        "musllinux_1_2_aarch64",
+    ):
+        (tmp_path / f"rb2_db-0.1.0-cp310-abi3-{platform}.whl").touch()
+    return release_packages.check
+
+
+def test_release_requires_matching_tag_and_every_file(release, tmp_path):
+    release(tmp_path, "v0.1.0")
+    with pytest.raises(ValueError, match="does not match"):
+        release(tmp_path, "v2.0.0")
+    for path in list(tmp_path.iterdir()):
+        path.unlink()
+        with pytest.raises(ValueError, match="Missing"):
+            release(tmp_path)
+        path.touch()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "rb2_db-0.1.0-cp310-abi3-linux_x86_64.whl",
+        "rb2_db-0.1.0-cp310-abi3-macosx_12_0_arm64.whl",
+        "rb2-0.0.1-py3-none-any.whl",
+        "other-0.1.0.tar.gz",
+    ],
+)
+def test_release_rejects_foreign_stale_or_duplicate_uploads(release, tmp_path, extra):
+    (tmp_path / extra).touch()
+    with pytest.raises(ValueError):
+        release(tmp_path)

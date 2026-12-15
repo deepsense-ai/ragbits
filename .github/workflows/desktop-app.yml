@@ -37,6 +37,11 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: channels/rb2-desktop/app
+          shared-key: desktop-${{ matrix.platform }}
+
       - name: Install the audio and window-system headers
         if: startsWith(matrix.platform, 'linux')
         run: |
