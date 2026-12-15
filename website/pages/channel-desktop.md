@@ -6,9 +6,9 @@ lede: Put your agent one hotkey away on a person's desktop: add the desktop chan
 
 ## What it is
 
-The desktop channel has two halves. The **server half** is the Python package `ragbits-desktop`, added to your app like any channel. The **app** is a native program for Linux, macOS and Windows that runs on the person's machine.
+The desktop channel has two halves. The **server half** is the Python package `rb2-desktop`, added to your app like any channel. The **app** is the native `ragbits-desktop` executable. The release workflow builds Linux binaries for x86_64 and arm64 and a universal macOS binary. The server also accepts a `windows` download if you supply your own Windows executable.
 
-The app starts hidden and waits for a global hotkey. On the hotkey a small *pad* comes up in the bottom-right corner of the screen: a figure and a card. **Tap** the hotkey to type a message. **Hold** it to talk, where the server offers [voice](ext-voice.html): the recording is sent when you let go. The reply streams into the card and can be read aloud.
+After setup the app starts hidden and waits for a global hotkey. On the hotkey a small *pad* comes up in the bottom-right corner of the screen: a figure and a card. **Tap** the hotkey to type a message. **Hold** it to talk, where the server offers [voice](ext-voice.html): the recording is sent when you let go. The reply streams into the card and can be read aloud.
 
 The figure is the person's pet where the [pets](ext-pets.html) extension is installed and they have not hidden it. Otherwise it is a symbol: an image you give the app, or a plain badge.
 
@@ -17,8 +17,10 @@ It suits a quick question to an agent people already use in the web chat. Turns 
 ## Add the channel
 
 ```bash
-uv add ragbits-desktop
+uv add rb2-desktop rb2-auth
 ```
+
+This example uses `rb2-auth` for browser sign-in. Remove the scaffold’s local `RAGBITS_AUTH_DISABLED=1` override and [create the launcher owner](operate.html) on first start. Keep your agent registration and point `downloads` at files you supply. Each platform has one entry, so choose the Linux binary for your users’ CPU.
 
 ```python title="server.py"
 import os
@@ -30,7 +32,7 @@ from rb2.desktop import desktop
 
 app = rb2.create_app()
 app.configure([auth(authorization_server=True)])  # lets the app sign people in
-app.add_channel(  # the sidebar shows the web chat
+app.add_channel(  # enables Open in browser
     WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST")).set_title("Acme Helpdesk")
 )
 app.add_channel(
@@ -39,9 +41,8 @@ app.add_channel(
         hotkey="Ctrl+Shift+Space",
         agent="helpdesk",
         downloads={
-            "linux": "/opt/ragbits-desktop/ragbits-desktop-linux",  # a path on the server
+            "linux": "/opt/ragbits-desktop/ragbits-desktop-linux-x86_64",  # a path on the server
             "macos": "https://downloads.example.com/ragbits-desktop-macos",  # or an http(s) URL
-            "windows": "/opt/ragbits-desktop/ragbits-desktop-windows.exe",
         },
     )
 )
@@ -66,16 +67,21 @@ The channel owns neither the pet nor voice. It reports whether each is on, and t
 | `GET /api/desktop/config` | What the app boots on: the title, the suggested hotkey, the agent, whether pets is on, and what voice offers. Needs a credential. |
 | `POST /api/desktop/agui` | The run endpoint, the same as `POST /agui` with the turn stamped `desktop`. Needs a credential, and holds each person to the hourly turn cap (`RAGBITS_TURNS_PER_HOUR`). |
 | `GET /api/desktop/download/{platform}` | The app for `linux`, `macos` or `windows`, zipped. Public. 404 for a platform that is not offered. |
+| `GET /api/desktop/install/linux` | Self-extracting Linux installer when a Linux download is configured. |
+| `GET /api/desktop/install/{platform}.sh` | Bash installer for a configured `linux` or `macos` download. Requires `curl` and `unzip`. |
 
 ## How a person gets the app
 
-With `downloads` set, the server hands the app out set up for itself. `GET /api/desktop/download/<platform>` answers `ragbits-desktop-<platform>.zip` holding three files:
+For each configured platform, `GET /api/desktop/download/<platform>` returns a `ragbits-desktop-<platform>.zip` bundle with four files.
 
-- the app binary;
-- `ragbits-desktop.toml`, settings that name this server: its address, the suggested hotkey, and an empty token;
-- `README.txt`, how to start it on that platform.
+- The app binary
+- `ragbits-desktop.toml` with the server address, suggested hotkey and an empty token
+- `README.txt` with startup instructions
+- A per-user installer, `install.sh` on Linux and macOS or `install.ps1` on Windows
 
-The zip holds no credential, which is why the route is public. People find it in two places: the web chat's account row shows *Get the desktop app* to a reader on an offered platform, and the console's **Channels → Desktop** page links every download. The same console page offers a starter `config.toml` for an app obtained some other way.
+The downloads are public and contain no credentials. Linux users get a self-extracting `.run` file from the UI. Other platforms get the zip.
+
+The web chat's account row shows *Get the desktop app* to a reader on an offered platform, and the console's **Channels → Desktop** page links every download. The same console page offers a starter `config.toml` for an app obtained some other way.
 
 A path is checked when the server starts. A URL is fetched on the first download, without credentials, so a private repository's release assets belong in the image as paths. Each zip is built once per process; restart the server after changing a binary.
 
@@ -83,11 +89,11 @@ A path is checked when the server starts. A URL is fetched on the first download
 
 ## First start and sign-in
 
-The app reads `ragbits-desktop.toml` beside itself until its own settings exist, so the first start opens the *setup screen* on your server. The person:
+Run the installer or unpack the zip and start the executable beside `ragbits-desktop.toml`. On first launch the app uses that file to fill in the server address. Once you save your settings, your own `config.toml` takes precedence.
 
-1. Chooses *Sign in…*. The project's own sign-in and consent page opens inside the app. *Use my browser* does the same in the default browser, for an identity provider that refuses embedded pages.
-2. Presses the hotkey they want, and chooses whether to use voice.
-3. Chooses *Save and start*. The app writes `config.toml` and waits hidden for the hotkey.
+1. Check the server address. If the downloaded app detects that sign-in is required and available, it opens your default browser. Choose *Sign in* to start it manually or retry.
+2. Sign in and approve access in the browser. Return to the app to choose a hotkey and voice settings.
+3. Choose *Save and start*. The app writes `config.toml` and waits hidden for the hotkey.
 
 Sign-in needs `auth(authorization_server=True)`: the app registers itself as an OAuth client of the project and receives a token for the project's `/api` routes, which covers the desktop, pets and voice routes and nothing outside `/api`. The [MCP channel](channel-mcp.html#how-a-client-authenticates) page describes the same authorization server. Where a deployment serves none, the setup screen takes a pasted bearer token instead, for a deployment whose identity setup issues one. The app refuses to send a pasted token to a plain `http://` server that is not localhost.
 
@@ -95,19 +101,10 @@ A sign-in is kept in `credentials.json` in the app's config directory, readable 
 
 ## What works there, compared with the web chat
 
-The card draws text and names the tools as they run. Anything richer opens the *sidebar*: the web chat's view of the same conversation, up the right edge of the screen.
+The card streams text and shows tool names as they run. The native sidebar opens for long replies, tables, fenced code and rich content. It can preview images without a browser.
 
-| In a reply | In the desktop app |
-| --- | --- |
-| Text | Streams into the card; read aloud with voice on. |
-| A tool call | The tool's name, as a status cue. |
-| Images, artifacts, references, document sources | Open the sidebar. |
-| A sub-agent's run, an activity such as a plan | Open the sidebar. |
-| A turn waiting for a confirmation or an answer | Opens the sidebar, where the person answers it. |
-| An extension's own turn event, such as a connection to connect | Opens the sidebar. |
+Use *Open in browser* to continue in the web chat, including interactions that need the web UI. This requires the web channel and a signed-in browser session. A pasted desktop token does not sign the browser in.
 
-- The sidebar needs the web channel: it shows that channel's `/conversation/<id>` page.
-- The sidebar is the web chat, with its own browser session. Signing in inside the app signs the sidebar in too. *Use my browser* and a pasted token do not.
 - The conversation continues across hotkey presses until the person presses *New*.
 - To answer the desktop differently, register `app.agent(name="helpdesk", channel="desktop", handler=...)`, or read `user_context.channel_id`.
 
@@ -134,10 +131,10 @@ The app is a Rust program in [`channels/rb2-desktop/app`](https://github.com/dee
 ```bash
 cd channels/rb2-desktop/app
 cargo run --release                          # voice and the sidebar
-cargo run --release --no-default-features    # text only; rich replies and sign-in open the browser
+cargo run --release --no-default-features    # text only, still with the native sidebar
 ```
 
-Voice and the sidebar are the build features `voice` and `sidebar`, both on by default. On Linux, voice needs ALSA's headers (`libasound2-dev`) and the sidebar needs WebKitGTK's (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`).
+The default `voice` feature enables recording and playback. On Linux the workflow installs `libasound2-dev` for audio and `libx11-dev`, `libxi-dev`, `libxrandr-dev`, `libxcursor-dev` and `libgl1-mesa-dev` for the window system.
 
 The repository's *Desktop app* workflow builds three binaries: `ragbits-desktop-linux-x86_64`, `ragbits-desktop-linux-aarch64` and `ragbits-desktop-macos`, which runs on both Intel and Apple silicon. A tag `desktop-v<version>` attaches them to a GitHub release; a manual run uploads them as workflow artifacts. Point `downloads` at those assets, or copy them into your image. The workflow does not build the Windows app.
 
@@ -145,10 +142,9 @@ To try the whole thing locally, [`examples/desktop_assistant`](https://github.co
 
 ## Limits
 
-- The download is a zipped binary, not an installer, and the app does not update itself.
+- The app does not update itself. Run the installer again to update it.
 - The macOS build is not notarized, so macOS asks the person to confirm the first start, and Windows SmartScreen may ask too. The zip's `README.txt` says how.
 - On Linux the app is an X11 client. Under Wayland it runs through XWayland, and `DISPLAY` must be set.
-- Without the web channel, or in a build without the `sidebar` feature, there is no sidebar. The second opens rich replies in the default browser.
 - The check that refuses a plain `http://` server covers a pasted token only. Serve a deployment over HTTPS.
 
 <div class="next">

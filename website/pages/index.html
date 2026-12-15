@@ -248,14 +248,14 @@ description: Ragbits v2 by deepsense.ai: serve agents from any SDK behind one ch
       <div class="qs-copy">
         <div class="section-head">
           <span class="eyebrow">Quick start</span>
-          <h2 id="qs-title">One command to a running agent</h2>
-          <p>The installer puts the <code>ragbits</code> CLI on your PATH. <code>ragbits init</code> creates a sample project: an agent, the chat, the console and the coding-agent skills, ready to run.</p>
+          <h2 id="qs-title">Run your first agent without an API key</h2>
+          <p>Install the <code>ragbits</code> CLI, web chat and <code>uv</code> on Linux or macOS (x86_64 or arm64). On Windows, use WSL. Follow any PATH instructions the installer prints.</p>
         </div>
         <ol class="qs-steps">
           <li><span class="n">1</span><div><b>Install the CLI</b><div class="install"><span data-install>curl -LsSf &lt;site&gt;/install.sh | sh</span><button class="copy" type="button">Copy</button></div></div></li>
-          <li><span class="n">2</span><div><b>Create a sample project</b><div class="install"><span>ragbits init --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div><p>Already have a project? <code>ragbits skills</code> in its directory adds the skills for Claude Code, Codex and pi. Or skip steps 1 to 3: <code>curl -fsSL &lt;site&gt;/init | bash</code> in an empty directory installs, creates the project and opens Claude Code, which <a href="skills.html#build">asks what you want to build</a>.</p></div></li>
-          <li><span class="n">3</span><div><b>Start it</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div></div></li>
-          <li><span class="n">4</span><div><b>Open the links it prints</b><p>The chat for your users, and the operator console at <code>/admin/</code>. Then make the agent yours: <a href="tutorial-first-agent.html">the first-agent tutorial</a> picks up from here.</p></div></li>
+          <li><span class="n">2</span><div><b>Create a sample project</b><div class="install"><span>ragbits init --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div><p>This installs <code>rb2</code> and <code>rb2-adapters-pydantic</code> in the project and creates <code>helpdesk/.env</code>.</p></div></li>
+          <li><span class="n">3</span><div><b>Use the offline test model</b><div class="install"><span>echo PYDANTIC_AI_MODEL=test &gt;&gt; helpdesk/.env</span><button class="copy" type="button">Copy</button></div><p>For real answers, skip this command and set <code>OPENAI_API_KEY</code> in <code>helpdesk/.env</code>. Keep <code>RAGBITS_AUTH_DISABLED=1</code> for local development only.</p></div></li>
+          <li><span class="n">4</span><div><b>Start the project</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div><p>Follow the one-time setup link to create the owner account. Open the chat and send a message, then visit <code>/admin/</code> or continue with <a href="tutorial-first-agent.html">the first-agent tutorial</a>.</p></div></li>
         </ol>
       </div>
       <figure class="qs-video" data-qs>
@@ -265,14 +265,13 @@ description: Ragbits v2 by deepsense.ai: serve agents from any SDK behind one ch
             <div class="ql" style="--d:0"><b>$</b> curl -LsSf …/install.sh | sh</div>
             <div class="ql ok" style="--d:1">  ✓ ragbits → ~/.local/bin/ragbits</div>
             <div class="ql" style="--d:2"><b>$</b> ragbits init --name helpdesk --framework pydantic_ai</div>
-            <div class="ql ok" style="--d:3">  ✓ created helpdesk/ · pydantic_ai · web chat · console · skills</div>
+            <div class="ql" style="--d:3"><b>$</b> echo PYDANTIC_AI_MODEL=test &gt;&gt; helpdesk/.env</div>
             <div class="ql" style="--d:4"><b>$</b> cd helpdesk &amp;&amp; ragbits up</div>
-            <div class="ql dim" style="--d:5">  helpdesk is up</div>
-            <div class="ql link" style="--d:6">  chat     → http://localhost/…</div>
-            <div class="ql link" style="--d:7">  console  → http://localhost/admin/</div>
-            <div class="ql" style="--d:8"><b>$</b> <span class="caret"></span></div>
+            <div class="ql dim" style="--d:5">  Create the application owner (expires in 30 minutes)</div>
+            <div class="ql link" style="--d:6">  http://localhost:8000/ragbits/setup?token=…</div>
+            <div class="ql link" style="--d:7">  chat     → http://localhost:8000/</div>
+            <div class="ql link" style="--d:8">  console  → http://localhost:8000/admin/</div>
           </div>
-          <div class="qv-play"><span class="qv-btn" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span><span class="qv-note">Walkthrough video · coming soon</span></div>
         </div>
       </figure>
     </div>
@@ -461,8 +460,8 @@ async def helpdesk(user_input, agui_history, agent_history,
       <div>
         <div class="section-head">
           <span class="eyebrow">How it works</span>
-          <h2>Your agent function, served in twenty lines</h2>
-          <p>Write the agent the way its SDK wants. Yield the SDK's own events. The adapter turns them into AG-UI, stores the agent's memory and attributes token usage to the turn.</p>
+          <h2>Serve a Pydantic AI agent</h2>
+          <p>This example uses the default model with <code>OPENAI_API_KEY</code> set in the environment. Yield the SDK’s own events. The adapter turns them into AG-UI, stores the agent's memory and attributes token usage to the turn.</p>
         </div>
         <ul class="points">
           <li><span class="px"></span><div><h3>One wire, any SDK</h3><p>Pydantic AI, OpenAI Agents, Claude Agent SDK, Ragbits v1 and Pi all stream the same AG-UI protocol to the same chat UI.</p></div></li>
@@ -471,7 +470,9 @@ async def helpdesk(user_input, agui_history, agent_history,
           <li><span class="px"></span><div><h3>Features are packages</h3><p>Sign-in, memory, feedback, search, evaluations: <code>uv add</code> one and configure it in one place.</p></div></li>
         </ul>
       </div>
-<pre data-lang="python" data-file="server.py"><code>import rb2
+<pre data-lang="python" data-file="server.py"><code>import os
+
+import rb2
 from pydantic_ai import Agent
 from rb2.web import WebChannel
 
@@ -480,6 +481,7 @@ agent = Agent("openai:gpt-4o-mini", instructions="You are the Acme helpdesk.")
 app = rb2.create_app()
 app.add_channel(
     WebChannel()
+    .set_frontend(os.getenv("RAGBITS_FRONTEND_DIST"))
     .set_title("Acme Helpdesk")
     .set_welcome(title="How can we help?")
     .set_conversation_starters(["Where is my order?"])
@@ -647,7 +649,7 @@ ModelResponse(parts=[TextPart("It shipped…")])</pre>
         <div class="kind"><span class="tag">extension</span><h3>A feature</h3><p>One durable id and grouped parts: turn, data, server, console, policy, surfaces.</p><code>rb2.extensions</code></div>
         <div class="kind"><span class="tag">channel</span><h3>A transport</h3><p>Carries the conversation: the web chat, Slack. Off until the app adds it.</p><code>rb2.channels</code></div>
         <div class="kind"><span class="tag">theme</span><h3>A look</h3><p>Palettes the chat and the console wear, shipped as a package.</p><code>rb2.themes</code></div>
-        <div class="kind"><span class="tag">provider</span><h3>Fills a slot</h3><p>Plugs into one extension: a sign-in IdP, a feedback sink, a vector backend.</p><code>ragbits.&lt;ext&gt;.&lt;kind&gt;</code></div>
+        <div class="kind"><span class="tag">provider</span><h3>Fills a slot</h3><p>Plugs into one extension: a sign-in IdP, a feedback sink, a vector backend.</p><code>rb2.&lt;ext&gt;.providers</code></div>
         <div class="kind"><span class="tag">app hook</span><h3>Your code</h3><p>Lives in the main file: <code>app.agent</code>, <code>use_router</code>, <code>mount</code>, <code>set_epilogue</code>.</p><code>RagbitsApp</code></div>
       </div>
       <div class="core-bar"><b>ragbits v2 core</b><span>runtime · turn record · embedded rb2-db · /agui · /api</span></div>

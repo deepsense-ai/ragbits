@@ -9,10 +9,12 @@ lede: A channel is how a person reaches your agent: the web chat, a widget in yo
 A channel package makes the channel available. Nothing is served until your main file adds it, and that includes the web chat:
 
 ```python
-from rb2.web import WebChannel
-from rb2.slack import slack
+import os
 
-app.add_channel(WebChannel().set_title("Travel"))  # the web chat, configured in code
+from rb2.slack import slack
+from rb2.web import WebChannel
+
+app.add_channel(WebChannel().set_frontend(os.getenv("RAGBITS_FRONTEND_DIST")).set_title("Travel"))
 app.add_channel(slack(signing_secret=..., bot_token=..., team_id=...))  # Slack, credentials passed in code
 
 app.channel("web").set_conversation_starters(["Find me a flight to Tokyo"])  # read one back
@@ -22,9 +24,9 @@ Four channels ship. This page introduces the web chat and Slack; each of the oth
 
 | Channel | Package | What it is |
 | --- | --- | --- |
-| Web chat | `ragbits` (`rb2.web`) | The chat UI in the browser, full page or [embedded in your product](embed.html). |
+| Web chat | `rb2` (`rb2.web`) | The chat UI in the browser, full page or [embedded in your product](embed.html). |
 | [Slack](channel-slack.html) | `rb2-slack` | The agent as a Slack bot, in DMs and channels. |
-| [Desktop app](channel-desktop.html) | `ragbits-desktop` | A native app that talks to your server. |
+| [Desktop app](channel-desktop.html) | `rb2-desktop` | Connects the native `ragbits-desktop` client to your server. |
 | [MCP](channel-mcp.html) | `rb2-mcp` | Your application's tools and resources, served to MCP clients. |
 
 One channel per id: adding a second under an id already added is refused. An app with no channel still serves `POST /agui` and the HTTP API, and a welcome page at `/` that says how to add one.
@@ -117,7 +119,7 @@ The bot always answers in the thread. A turn waiting for confirmation offers Con
 
 A new transport (email, Teams, a phone line) is an extension with a `channel` part. It builds against `rb2.ext.channel`, which imports nothing from the HTTP layer.
 
-```python title="ragbits_email/__init__.py"
+```python title="rb2/email/__init__.py"
 from rb2.ext import Extension
 from rb2.ext.channel import AgentRuntime, Channel
 
@@ -139,7 +141,7 @@ def email(*, imap_url: str | None = None) -> Extension:
 
 ```toml title="pyproject.toml"
 [project.entry-points."rb2.channels"]
-email = "ragbits_email:email"
+email = "rb2.email:email"
 ```
 
 - The `AgentRuntime` is the channel's entire surface: run a turn and stream its events; read, list, rename and erase conversations; resolve who a message is for with `principal_for_identity`; reach other features' state with `extension_state(id)`.

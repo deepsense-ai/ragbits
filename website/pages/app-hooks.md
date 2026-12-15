@@ -234,7 +234,9 @@ Listing needs the console permission `admin:tools:read` and calling needs `admin
 
 ## Keep the project's values in one class {#app-config}
 
-The [first tutorial](tutorial-first-agent.html) introduces `config.py`. The class declares every value the project reads, and `app.set_app_config(config)` serves it to the console's **App config** page.
+The [first tutorial](tutorial-first-agent.html) introduces `config.py`. The scaffold keeps `model` and `house_style` on `Config` and groups related settings under `welcome`, `limits`, `server` and `secrets`. In `server.py`, `app.set_app_config(config)` exposes these sections on the console’s **App config** page.
+
+Define each section as a subclass of `rb2.ConfigGroup` before declaring `Config`. Add it as an annotation without a default, such as `limits: Limits`. The app creates the group for you. This shortened example keeps two sections.
 
 ```python title="config.py"
 from typing import Annotated
@@ -243,18 +245,25 @@ import rb2
 from pydantic import Field
 
 
-class Config(rb2.AppConfig):
-    model: Annotated[str, rb2.Env("PYDANTIC_AI_MODEL")] = "openai:gpt-4o-mini"
-    """The model the agent runs on."""
-
+class Limits(rb2.ConfigGroup):
     turns_per_hour: Annotated[int, Field(ge=0), rb2.Env("RAGBITS_TURNS_PER_HOUR"), rb2.Editable()] = 120
     """Turns one user may start per hour; 0 lifts the cap."""
 
+
+class Secrets(rb2.ConfigGroup):
     openai_api_key: Annotated[str | None, rb2.Env("OPENAI_API_KEY"), rb2.Secret()] = None
+
+
+class Config(rb2.AppConfig):
+    model: Annotated[str, rb2.Env("PYDANTIC_AI_MODEL")] = "openai:gpt-4o-mini"
+    limits: Limits
+    secrets: Secrets
 
 
 config = Config()
 ```
+
+Read `config.model` directly and use `config.limits.turns_per_hour` or `config.secrets.openai_api_key` for grouped fields. The console shows only whether a secret is set.
 
 - **Resolution order.** A field's value is the first of: the console's value (an `Editable` field, while the server runs), the environment variable its `Env` names, its default. A field without `Env` reads nothing from the environment. An empty variable counts as unset.
 - **Validation.** Pydantic checks every value against the annotation: the default when the class is defined, the environment's value when `Config()` is built, the console's when it is written. A malformed variable, or a field with neither a default nor a value, fails the boot. Fields are read as attributes; assigning one raises.

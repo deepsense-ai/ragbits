@@ -6,7 +6,7 @@ lede: Every <code>ragbits</code> command and flag, grouped by what you use it fo
 
 ## How a command finds its deployment
 
-`ragbits` is the launcher binary, installed with `curl -LsSf <site>/install.sh | sh`. A launcher serves one project, so no command takes a project name. Each one acts on the project in the working directory or its nearest ancestor that holds `.ragbits/`, `ragbits.toml`, `pyproject.toml`, `server.py`, `Cargo.toml` or `.git`, and keeps its state in `.ragbits/` there. [Run a project](operate.html) is the walkthrough, and [Configure a deployment](operate-configure.html) lists the settings.
+`ragbits` is the launcher binary, installed with `curl -LsSf <site>/install.sh | sh`. The [installer](operate.html#install) supports Linux and macOS on x86_64 and arm64. On Windows, run it inside WSL. Each launcher serves one project. Commands act on the project in the working directory or its nearest ancestor that holds `.ragbits/`, `ragbits.toml`, `pyproject.toml`, `server.py`, `Cargo.toml` or `.git`, and keep their state in `.ragbits/` there. [Run a project](operate.html) is the walkthrough, and [Configure a deployment](operate-configure.html) lists the settings.
 
 `ragbits` with no command is `ragbits up`. `ragbits --help` and `ragbits <command> --help` print usage, and `ragbits --version` prints the version.
 
@@ -25,9 +25,11 @@ cd helpdesk && ragbits dev --tool claude
 ragbits skills --path ../another-project --tool codex
 ```
 
-From an empty directory, `curl -fsSL <site>/init | bash` does the installer, `ragbits init` in that directory and `ragbits dev --tool claude` in one go, and Claude Code opens by asking what you want to build ([Agent skills](skills.html#build)). It checks first that a coding agent is installed, and signed in when it is Claude Code. In a terminal it shows its steps and asks its choices as menus (which coding agent, which model the app calls); `RAGBITS_INIT_TOOL`, `RAGBITS_INIT_FRAMEWORK`, `RAGBITS_INIT_NAME` and `RAGBITS_INIT_DIR` answer them ahead, `RAGBITS_INIT_PLAIN=1` prints plain lines with the defaults, and `RAGBITS_INIT_NO_AGENT=1` stops before the coding agent.
+From an empty directory, `curl -fsSL <site>/init | bash` does the installer, `ragbits init` in that directory and `ragbits dev` with your chosen coding agent in one go ([Agent skills](skills.html#build)). It checks first that a coding agent is installed, and signed in when it is Claude Code. In a terminal it shows its steps and asks its choices as menus (which coding agent, which agent framework to use); `RAGBITS_INIT_TOOL`, `RAGBITS_INIT_FRAMEWORK`, `RAGBITS_INIT_NAME` and `RAGBITS_INIT_DIR` answer them ahead, `RAGBITS_INIT_PLAIN=1` prints plain lines with the defaults, and `RAGBITS_INIT_NO_AGENT=1` stops before the coding agent.
 
-`ragbits init` writes the project's `.env` from `.env.example`, and for Claude Code a `.claude/settings.json` that accepts edits and allows `uv` and `ragbits` commands; an existing file of either name is kept. It refuses a directory that already has a `pyproject.toml` or a `server.py`. It takes its Python packages from the site the installer came from; `RAGBITS_DIST_URL` names another site. [Tutorial: your first agent](tutorial-first-agent.html) walks through what it creates.
+`ragbits init` writes the project's `.env` from `.env.example`, and for Claude Code a `.claude/settings.json` that accepts edits and allows `uv` and `ragbits` commands; an existing file of either name is kept. For a first Pydantic AI turn, add `PYDANTIC_AI_MODEL=test` to `.env` for an offline reply or set `OPENAI_API_KEY` for the default model. Remove the generated `RAGBITS_AUTH_DISABLED=1` before exposing the app to others.
+
+`ragbits init` refuses a directory that already has a `pyproject.toml` or a `server.py`. It takes its Python packages from the site the installer came from; `RAGBITS_DIST_URL` names another site. [Tutorial: your first agent](tutorial-first-agent.html) walks through what it creates.
 
 ## Running
 
@@ -103,7 +105,7 @@ A remote must be `https://` unless its entry says `insecure = true`. With `--rem
 
 ## Python entry points
 
-These come with the `ragbits` Python package, so run them in the project's environment, for example with `uv run`.
+These come with the `rb2` Python package, so run them in the project's environment, for example with `uv run`.
 
 ### python -m rb2.history
 

@@ -16,7 +16,9 @@ Everything the launcher writes lands in the **deployment home**: `.ragbits/` in 
 curl -LsSf <site>/install.sh | sh
 ```
 
-The installer puts the `ragbits` binary in `~/.local/bin` (`RAGBITS_INSTALL_DIR` names another directory), unpacks the prebuilt chat UI into `~/.local/share/ragbits/chat`, and installs `uv` when it is missing. It supports Linux and macOS on x86\_64 and arm64.
+The installer puts the `ragbits` binary in `~/.local/bin` (`RAGBITS_INSTALL_DIR` names another directory), unpacks the prebuilt chat UI into `~/.local/share/ragbits/chat`, and installs `uv` when it is missing. It supports Linux and macOS on x86_64 and arm64. On Windows, run the commands inside WSL. The installer needs `curl`, `tar` and `uname`. If it reports that the install directory is missing from your PATH, run the export it prints. For the default location, use `export PATH="$HOME/.local/bin:$PATH"`.
+
+The CLI and Python packages are installed separately. To create a new project with `rb2` and `rb2-adapters-pydantic`, run `ragbits init --name helpdesk --framework pydantic_ai`. For an offline first turn, add `PYDANTIC_AI_MODEL=test` to `helpdesk/.env`. To use the default OpenAI model instead, set `OPENAI_API_KEY` there and leave the model override commented out.
 
 ## Start a project
 
@@ -46,7 +48,7 @@ In a directory with no `server.py` and no `[project]` configuration there is not
 
 When the project directory has a `.env`, the launcher reads it on every start and adds each `KEY=VALUE` line to the server's environment. Blank lines and `#` comments are skipped, surrounding quotes are removed, and nothing is interpolated. Three names are refused in the file because the launcher decides where the server listens: `PORT`, `AGUI_PORT` and `AGUI_UDS`.
 
-A project made with `ragbits init` names `.env` explicitly in its configuration, and a named file that is missing fails the start. Copy `.env.example` to `.env` before the first `ragbits up`.
+`ragbits init` creates `.env` from `.env.example` unless one already exists. Edit `.env` directly and restart the server after changes. The generated configuration names this file explicitly, so if you delete it, restore it from `.env.example` before starting. The template sets `RAGBITS_AUTH_DISABLED=1` for local development only. Remove it before deploying to other users.
 
 ### Ports
 
@@ -128,7 +130,7 @@ The server inherits the launcher's environment, then receives these, later rows 
 | 1 | `BASE_URL` | The address a browser reaches the project at: `[server] public_url`, else `http://localhost:8000`. |
 | 1 | `RAGBITS_CONSOLE_URL` | The console's address, for the chat's *Admin console* link. |
 | 1 | `RAGBITS_STATE_DIR` | A private directory for this instance, `.ragbits/state/agents/<name>/`. |
-| 1 | `RAGBITS_FRONTEND_DIST` | The built chat UI, when one is installed. The server does not read it by itself: a scaffolded `server.py` passes it to `WebChannel().set_frontend(...)`. |
+| 1 | `RAGBITS_FRONTEND_DIST` | The built chat UI, when one is installed. The server does not read it by itself: a scaffolded `server.py` reads it through `config.server.frontend_dist` and passes it to `WebChannel().set_frontend(...)`. |
 | 1 | `AGUI_ALLOWED_ORIGINS` | Set to the launcher's own origin, and only when the project is reached at a non-local address. |
 | 1 | `RAGBITS_DB_BACKEND` and the other storage variables | Which database the server opens. See [storage](operate-configure.html#storage). |
 | 2 | The lines of `.env` | Your overrides and secrets. They may replace any row above except the first. |
