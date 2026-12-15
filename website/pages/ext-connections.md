@@ -23,10 +23,18 @@ uv add rb2-connections
 
 Connections is installed with an empty catalog: its routes exist, but there is nothing to call and the chat shows nothing. It does its work once you declare connections on a catalog object and list that object in `app.configure([...])`.
 
-Declare a connection with a resolver, the object that knows how to get the credential. `StaticApiKeyResolver` reads one environment variable:
+Set `ACME_ORDERS_KEY` in the server environment. The following example uses a small fixture for the order data. In a real client, use `self._key` to authenticate the order request and return only the fields the customer can see.
 
 ```python title="server.py"
+import json
+
+import rb2
 from rb2.connections import StaticApiKeyResolver, connections
+from rb2.web import WebChannel
+
+app = rb2.create_app()
+app.add_channel(WebChannel())
+ORDERS = {"A-10432": {"item": "Kettle", "status": "delivered"}}
 
 conns = connections()
 conns.add(
@@ -51,40 +59,62 @@ class OrderTools:
         return json.dumps({"order_id": order_id.upper(), **order}) if order else f"No order {order_id}."
 ```
 
-List the catalog. A broken tool class or resolver fails the server start, not a turn:
+Configure the catalog before building the server. Startup validates the tool classes and resolvers that implement `validate()`. A missing static key simply leaves out the tool.
 
 ```python title="server.py"
 app.configure([conns])
 ```
 
-The agent picks up the turn's tools through its adapter package, so it gets `acme-orders__lookup_order` only when the key resolves. Acme Helpdesk attaches `RagbitsTools` to its Pydantic AI agent. An agent function can pass `toolsets=build_tools() or None` to each run instead:
+Acme Helpdesk attaches `RagbitsTools` to its Pydantic AI agent. It gets `acme-orders__lookup_order` only when the key resolves. Supply your own `MODEL` and `INSTRUCTIONS`. See the [agent function](ext-skills.html#set-it-up) for how to register and run the agent.
 
 ```python title="server.py"
+from pydantic_ai import Agent
 from rb2.adapters.pydantic import RagbitsTools
 
 agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(context=True)])
 ```
 
-For a service each person signs in to, such as Google Calendar, use `OAuth2Resolver`. The person connects once from the chat, and the tokens are stored and refreshed on the server:
+### Connect a GitHub account {#github}
+
+For a service each person authorizes, add an `OAuth2Resolver` to the same catalog before `app.configure([conns])`. Register `{BASE_URL}/api/connections/callback` with the provider. Use the public URL of your server for `BASE_URL`, or pass an explicit `redirect_uri`.
+
+This example lets the app’s own GitHub client use a GitHub App user token. Set the two environment variables in your deployment and pass them explicitly. The GitHub App’s permissions and installations determine access, so use `scopes=[]`. For a GitHub OAuth App, pass the OAuth scopes you need instead.
 
 ```python title="server.py"
-from rb2.connections import GOOGLE, OAuth2Resolver
+import os
+
+from rb2.connections import GITHUB, OAuth2Resolver, connection_credential
 
 conns.add(
-    "google-calendar",
-    display_name="Google Calendar",
+    "github",
+    display_name="GitHub",
     resolver=OAuth2Resolver(
-        provider=GOOGLE, scopes=["https://www.googleapis.com/auth/calendar.events"], scope_kind="user"
+        provider=GITHUB,
+        scopes=[],
+        client_id=os.environ["GITHUB_CLIENT_ID"],
+        client_secret=os.environ["GITHUB_CLIENT_SECRET"],
     ),
+    credential_only=True,
 )
+
+
+async def list_repositories(user_context, github_client):
+    token = await connection_credential(conns, "github", user_context)
+    if token is None:
+        return "Connect GitHub in Workspace → Connections first."
+    return await github_client.list_repositories(token=token)
 ```
+
+Pass the served turn’s `user_context` and your own client to this helper. A credential-only declaration adds no model tool or Connect card. To expose tools instead, omit `credential_only=True` and register a class with `@conns.tools("github")` as above. GitHub sign-in via [auth](ext-auth.html) is a separate choice. For [skill publishing](ext-skills.html#publishing), your app must also implement `SkillPublisher`.
+
+For Google Calendar, use `provider=GOOGLE` from `rb2.connections` and `scopes=["https://www.googleapis.com/auth/calendar.events"]`. Only `GOOGLE` reads default client credentials from the environment.
 
 ## What people see {#what-people-see}
 
 <figure class="shot pair"><a href="assets/tour/connections-tool-call.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/connections-tool-call.webp" width="1600" height="950" loading="lazy" alt="A chat turn: the user asks where order A-10432 is, the agent calls acme-orders__lookup_order once and answers that it was delivered on 3 November."></a><a href="assets/tour/connections-panel.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/connections-panel.webp" width="1600" height="950" loading="lazy" alt="The Connections panel listing Acme Orders as available."></a><figcaption>The tool call in the turn, and the Connections panel. For a per-person service such as Google Calendar, the panel offers a Connect button and the tokens stay on the server.</figcaption></figure>
 
-- **In the turn:** the tool call and its result, like any other tool. When the model reaches for a connection the person has not connected, a card in the conversation offers <i>Connect</i>, then <i>Continue</i>.
-- **In the workspace:** the Connections panel lists every declared connection. A static key shows as <i>Available</i> or <i>Not configured</i>; a per-person connection has <i>Connect</i> and <i>Disconnect</i>, and <i>Connect all</i> when several share one consent screen. The menu entry counts the connections still waiting.
+- **In the turn:** the tool call and its result, like any other tool. When the model calls a placeholder tool, a card in the conversation offers <i>Connect</i>, then <i>Continue</i>.
+- **In the workspace:** the Connections panel shows connection status. Opening it can refresh an expired token. A static key shows as <i>Available</i> or <i>Not configured</i>; a per-person connection has <i>Connect</i> and <i>Disconnect</i>, and <i>Connect all</i> when several share one consent screen. The menu entry counts the connections still waiting.
 - **Consent:** connecting opens the service's own consent screen in a popup, which closes when it is done.
 
 ## Options {#options}
@@ -113,10 +143,12 @@ conns.add(
 ## How it works {#how-it-works}
 
 - **Storage.** A grant is the stored credential of one connection for one person, or for one tenant with `scope_kind="tenant"`. It lives in the app's own database, encrypted when the key above is set. A static key has no grant: it is read from the environment each time.
-- **Before the turn.** For every connection with a tool class, the resolver is asked for a credential, refreshing an expired token first. The class is built with it and its methods are handed to the model as tools. The credential stays inside that instance. A connection with no credential contributes no tools, and an error in one connection does not take the others down.
-- **Not connected yet.** A connection with a consent flow still offers its tools, as placeholders with the same names and schemas. Calling one runs nothing: it puts the Connect card in the turn and tells the model the person has to connect first.
+- **Before the turn.** The server checks access before reading a grant. When a credential resolves, the server constructs the tool class with it and binds its methods for the turn. A resolver or constructor failure skips that connection without breaking the others.
+- **Disconnected tools.** An authorized, signed-in person with a consent flow gets placeholders with the original tool names and schemas by default. Calling one asks the person to connect and leaves the service untouched. A later turn resolves the tools again. No placeholders appear for a missing static key, a missing required scope, anonymous users, service accounts or `prompt_to_connect=False`.
+- **Refresh token rotation.** When an access token expires, the resolver saves the replacement refresh token if the provider sends one, otherwise it retains the previous one. Only a refresh against the current grant revision can write. Concurrent refreshes reread the winning grant, and a late response cannot restore a disconnected grant. A failed refresh writes nothing.
+- **Reconnect.** If the stored grant is unreadable after an encryption key change, or its reported scopes no longer cover the requested ones, the person must authorize again. Changing the encryption key does not re-encrypt old grants.
 - **Tool results.** Core screens what a tool returns and replaces a credential with a labelled placeholder before the result reaches the model.
-- **Routes.** Under `/api/connections`: the person's status for each connection, `/{id}/authorize` and `/authorize-all` to start a consent, `/callback` for the service's redirect, and `DELETE /{id}` to disconnect. All need a signed-in person except the callback, which trusts a single-use state valid for ten minutes. Under `RAGBITS_AUTH_DISABLED=1` every route answers 503.
+- **Routes.** Under `/api/connections`: the person's status for each connection, `/{id}/authorize` and `/authorize-all` to start a consent, `/callback` for the service's redirect, and `DELETE /{id}` to disconnect. Status, authorization and disconnect require a signed-in person. The callback uses single-use state valid for ten minutes. The popup’s `/connecting` page and `/results/{result_id}` also work without a session. The result ID expires after five minutes. Under `RAGBITS_AUTH_DISABLED=1` every route answers 503.
 - **Erasure.** A grant belongs to the person, not to a conversation, so deleting a conversation removes nothing. <i>Disconnect</i> deletes the grant. Erasing a tenant removes the bindings of its service accounts; grants are keyed by the resolver's own key and are not swept by it.
 - **What an operator can switch.** List the catalog as `behind_feature_flag(conns)` and an operator can switch it from the console's Plugins page: off, the routes answer 404 and the tools sit out every turn. Tool results are screened for credentials. If the detector fails, the result goes through unchecked and the failure is logged and counted. `RAGBITS_TOOL_RESULT_SCREEN=off` turns the screening off.
 

@@ -1,7 +1,7 @@
 ---
 title: Extensions
 eyebrow: Extensions
-lede: Every feature beyond the core is a package you install and list in one <code>app.configure([...])</code> call. This page is the catalog; each extension has a page of its own.
+lede: ragbits discovers installed extensions at startup. Use <code>app.configure([...])</code> to customize their defaults, disable features or let operators switch them at runtime.
 ---
 
 ## The catalog {#catalog}
@@ -18,8 +18,8 @@ Each extension has a page of its own with the same sections: a use case, how to 
 <h3>In the conversation</h3>
 <p>What the agent can do in a turn.</p>
 <div class="cards">
-  <a class="card" id="connections" href="ext-connections.html"><span class="id">connections</span><p>Per-user and per-tenant credentials (OAuth2, API keys) and the tools that use them. Tokens never reach the model.</p><span class="cfg">rb2-connections · connections() + .add(...)</span><span class="more">Use case and setup →</span></a>
-  <a class="card" id="skills" href="ext-skills.html"><span class="id">skills</span><p>Procedures as files the model opens by name with <code>skills__read_skill</code>, so the prompt doesn't grow per skill.</p><span class="cfg">rb2-skills · skills(directory)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="connections" href="ext-connections.html"><span class="id">connections</span><p>Tools backed by project keys or OAuth grants, with built-in Google and GitHub providers.</p><span class="cfg">rb2-connections · connections() + .add(...)</span><span class="more">Use case and setup →</span></a>
+  <a class="card" id="skills" href="ext-skills.html"><span class="id">skills</span><p>Personal, company and shipped procedures. The model sees a short menu and opens instructions on demand.</p><span class="cfg">rb2-skills · skills(directory)</span><span class="more">Use case and setup →</span></a>
   <a class="card" id="memory" href="ext-memory.html"><span class="id">memory</span><p>Encrypted long-term memory per user, with consent modes. Refuses to run without a cipher.</p><span class="cfg">rb2-memory · memory(cipher=FernetMemoryCipher(key))</span><span class="more">Use case and setup →</span></a>
   <a class="card" id="vector_store" href="ext-vector-store.html"><span class="id">vector_store</span><p>Vector indexes with a replaceable backend and optional embedding strategy.</p><span class="cfg">rb2-vector-store · vector_store(store=..., embedding_strategy=...)</span><span class="more">Use case and setup →</span></a>
   <a class="card" id="files" href="ext-files.html"><span class="id">files</span><p>Files an agent generates, stored and offered for download from the conversation.</p><span class="cfg">rb2-files</span><span class="more">Use case and setup →</span></a>
@@ -58,7 +58,7 @@ The Slack integration is a channel, not an extension: see [Channels](channels.ht
 
 ## Try them in one app {#run}
 
-Every extension page uses the same example: Acme Helpdesk, a support agent for a company that sells kitchen appliances, with all of the extensions configured. It lives in [`examples/extension_tour`](https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour), and every screenshot on these pages is taken from it. From a checkout with `uv sync` done:
+Every extension page uses the same example: Acme Helpdesk, a support agent for a company that sells kitchen appliances, with a selection of extensions configured. It lives in [`examples/extension_tour`](https://github.com/deepsense-ai/ragbits/tree/main/examples/extension_tour), and every screenshot on these pages is taken from it. From a checkout with `uv sync` done:
 
 ```bash
 mise run dev extension_tour     # chat at http://localhost:8000/, console at /admin/
@@ -66,57 +66,37 @@ mise run dev extension_tour     # chat at http://localhost:8000/, console at /ad
 
 The launcher prints a one-time link that creates the owner account. Choose **Continue with Developer**, tick `admin` under roles, and sign in. The model is scripted, so it needs no API key and answers the same way every time; set `PYDANTIC_AI_MODEL` (and that provider's key) to talk to a real one.
 
-<figure class="shot"><a href="assets/tour/chat-home.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/chat-home.webp" width="1600" height="950" loading="lazy" alt="The Acme Helpdesk chat: a sidebar listing conversations and a workspace menu with Connections, Memory, What's new, Take a tour, Pets, Settings, Skills and Admin console; a welcome message and four conversation starters."></a><figcaption>The chat with everything installed. Each entry under <i>Workspace</i> comes from an extension.</figcaption></figure>
+<figure class="shot"><a href="assets/tour/chat-home.webp" target="_blank" rel="noopener" title="Open full size"><img src="assets/tour/chat-home.webp" width="1600" height="950" loading="lazy" alt="The Acme Helpdesk chat: a sidebar listing conversations and a workspace menu with Connections, Memory, What's new, Take a tour, Pets, Settings, Skills and Admin console; a welcome message and four conversation starters."></a><figcaption>The Acme Helpdesk chat. Each entry under <i>Workspace</i> comes from an extension.</figcaption></figure>
 
 ## Configure in one place {#configure-in-one-place}
 
-Install with `uv add <distribution>`. Then state what this app runs in a single `app.configure([...])` call:
+Install a package with `uv add <distribution>`. At server build time, ragbits calls installed `rb2.extensions` factories, applies the app’s overrides by extension ID, then removes disabled IDs. **An installed extension you never configure still runs its factory defaults.** Each factory decides what that means. For example, [skills](ext-skills.html) supports personal skills immediately, while [connections](ext-connections.html) mounts routes with an empty catalog.
+
+Use `app.configure` to change those defaults. Calls accumulate, and the last configuration for an ID replaces earlier configurations for that ID. A disable applies even if the ID is also configured.
 
 ```python title="server.py"
-import os
+from pathlib import Path
 
-from rb2 import behind_feature_flag, disabled, in_debug
-from rb2.auth import auth
-from rb2.connections import GOOGLE, OAuth2Resolver, connections
-from rb2.feedback import feedback
-from rb2.memory import FernetMemoryCipher, memory
+import rb2
+from rb2 import behind_feature_flag, disabled
 from rb2.skills import skills
 
-conns = connections()
-conns.add(
-    "google-calendar",
-    display_name="Google Calendar",
-    resolver=OAuth2Resolver(
-        provider=GOOGLE, scopes=["https://www.googleapis.com/auth/calendar.events"], scope_kind="user"
-    ),
-)
-conns.tools("google-calendar")(GoogleCalendarTools)  # every public async method becomes a tool
-
-app.configure(
-    [
-        conns,  # a feature object
-        feedback(sinks=[post_to_slack]),  # a typed factory
-        skills(HERE / "skills"),
-        behind_feature_flag(memory(cipher=FernetMemoryCipher(os.environ["MEMORY_KEY"]))),
-        disabled("search"),  # installed, but not here
-        in_debug(auth(prod_providers), debug=auth(dev_providers)),  # one or the other
-    ],
-    debug=settings.debug,
-)
+app = rb2.create_app()
+app.configure([
+    behind_feature_flag(skills(Path(__file__).parent / "skills"), default=True),
+    disabled("search"),
+])
 ```
 
-- A zero-config extension that is installed and not listed runs with its defaults.
-- One that needs configuration is inert until listed: no routes, no hooks, and `features[id]` reads `{"enabled": false}`.
-- A listed entry replaces the installed default with the same id.
-- `behind_feature_flag(entry, default=True)` lets an operator switch it from the console's Plugins page at runtime.
+Here the app ships a directory of procedures and lets an operator switch skills off. Search stays out of the app even if installed. To choose between two entries at build time, use `in_debug(normal, debug=development)` from `rb2` and pass `debug=True` to `app.configure` for the development branch.
 
 ## What the operator controls
 
-`RAGBITS_DISABLE_EXTENSIONS=search,pets` removes extensions at deploy, whatever the code says. A feature flag the app allowed is switched at runtime from the console. Neither can turn on something the app did not configure.
+`RAGBITS_DISABLE_EXTENSIONS=search,pets` removes extensions at deploy, whatever the code says. The console’s **Plugins** page can switch only entries wrapped in `behind_feature_flag`. Switching one off makes its routes return 404, skips turn hooks and capabilities, and publishes `{"enabled": false}`. Its schema, erasure hooks, startup configuration and lifespan remain active. Identity, access, scope sources and channels cannot be flagged.
 
-## The whole example in one call {#all-together}
+## How the tour combines extensions {#all-together}
 
-Acme Helpdesk configures every extension in one list at the end of [`server.py`](https://github.com/deepsense-ai/ragbits/blob/main/examples/extension_tour/server.py). Drop an entry and that extension is inert for the app:
+Acme Helpdesk sets up developer sign-in first, then configures the following features near the end of [`server.py`](https://github.com/deepsense-ai/ragbits/blob/main/examples/extension_tour/server.py). This excerpt uses the tour’s imports, fixtures and callbacks. The full example also supplies an escalation template and annotation classifiers.
 
 ```python title="server.py"
 app.configure(
@@ -131,15 +111,24 @@ app.configure(
         search(),
         shares(org_links=True),
         onboarding(tour=True, release_notes=HERE / "release_notes"),
-        breakdown(free="both", templates=[...]),
-        permissions(scopes=[("reports:export", "Export support reports"), *conns.scopes()], roles={"team-lead": ["reports:export"]}),
+        permissions(
+            scopes=[("reports:export", "Export support reports"), *conns.scopes()],
+            roles={"team-lead": ["reports:export"]},
+        ),
         pets(achievements={"whale": Achievement("Ask about a refund", words=("refund",))}),
         voice(provider=SilentVoice()),
         vector_store(embedding_strategy=HashingEmbedder()),
-        annotations(topic=..., sensitive=...),
         analytics(),
         evaluations(Metric("cites_source", "Cites a help-centre source", cites_a_source, version="1")),
-        simulations(SimulationTarget(id="refund-fixture", ...)),
+        simulations(
+            SimulationTarget(
+                id="refund-fixture",
+                title="Refund policy · offline fixture",
+                description="Scripted customers against a deterministic refund agent. No model calls.",
+                respond=refund_fixture,
+                simulated_user=ScriptedSimulatedUser(),
+            )
+        ),
         workflows(*ops_workflows(), configs=MemoryConfigStore(), history=MemoryRunHistory()),
     ]
 )
@@ -158,7 +147,8 @@ A provider fills a slot one extension defines. It is either installed under the 
 | `feedback` | a sink `async (request, principal) -> None` | `feedback(sinks=[...])` |
 | `vector_store` | a `VectorStore` backend | `vector_store(store=...)` |
 | `simulations` | a `SimulationTarget`, a `SimulationStore` | `simulations(*targets, store=...)` |
-| `connections` | a credential resolver per connection | `conns.add(id, resolver=...)` |
+| `connections` | a credential resolver per connection | `conns.add(id, display_name=..., resolver=...)` |
+| `skills` | a [publisher for company skill reviews](ext-skills.html#publishing) | `skills(publisher=...)` |
 
 <div class="next">
   <a href="embed.html"><small>Previous</small>Embed the chat</a>

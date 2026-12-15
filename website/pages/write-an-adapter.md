@@ -1,7 +1,7 @@
 ---
 title: Write an adapter
 eyebrow: Guide
-lede: An adapter connects one agent SDK to ragbits v2. Write one when your agents use a framework that none of the five shipped adapters covers.
+lede: An adapter connects one agent SDK to ragbits v2. Write one when your agents use a framework that the shipped adapters do not cover.
 ---
 
 ## What an adapter is
@@ -10,13 +10,20 @@ An adapter runs one turn of one SDK. It translates the SDK's events into AG-UI, 
 
 An adapter owns no state. It has no tables, no routes and no entry under `features` in `/api/config`. The runtime loads memory before the turn and stores it after; the adapter only fills in fields on the turn context. An adapter package that needs tables or routes also ships an [extension](extension-reference.html) under its own id, as `rb2-adapters-ragbits` does with `ragbits_chat`.
 
-Read [`adapters/rb2-adapters-openai`](https://github.com/deepsense-ai/ragbits/tree/main/adapters/rb2-adapters-openai) beside this page. It is the smallest shipped adapter and has every part described here: the adapter in `adapter.py`, the event translation in `mapper.py`, the capability renderers in `connected_tools.py` and a sub-agent driver in `subagents.py`.
+Read [`adapters/rb2-adapters-openai`](https://github.com/deepsense-ai/ragbits/tree/main/adapters/rb2-adapters-openai) beside this page. It separates the main responsibilities into four files, with the adapter in `adapter.py`, the event translation in `mapper.py`, the capability renderers in `connected_tools.py` and a sub-agent driver in `subagents.py`.
 
 ## The protocol {#the-protocol}
 
 `AgentAdapter` is a structural protocol: any object with these two members conforms, and nothing is inherited.
 
 ```python
+from collections.abc import AsyncIterator
+from typing import Protocol
+
+from ag_ui.core import BaseEvent
+from rb2.adapter import TurnContext
+
+
 class AgentAdapter(Protocol):
     sdk: str
 
@@ -55,7 +62,7 @@ An adapter declares who persists its SDK's memory with an optional `memory_polic
 
 | `MemoryPolicy` | Who persists | What the runtime does |
 | --- | --- | --- |
-| `JOURNALLED` (the default) | The runtime, in the conversation's memory journal. | Loads the journal into `ctx.memory` and stores the outcome you answer with. Four of the five shipped adapters work this way. |
+| `JOURNALLED` (the default) | The runtime, in the conversation's memory journal. | Loads the journal into `ctx.memory` and stores the outcome you answer with. Pydantic AI, OpenAI Agents, Ragbits, Pi and LangGraph use this policy. |
 | `SELF_MANAGED` | The SDK, through its own session mechanism. | Leaves `ctx.memory` empty and hands you `ctx.session_store`. The Claude adapter works this way. |
 
 | `memory_outcome` | Use it when |
@@ -165,6 +172,8 @@ def build_adapter(registration: AgentRegistration) -> AcmeFunctionAdapter:
     return AcmeFunctionAdapter(fn=registration.fn, sdk=registration.name)
 ```
 
+Re-export `build_adapter` from `ragbits_adapters_acme/__init__.py` so the entry point can find it.
+
 `decode`, `encode`, `AcmeMapper`, `AcmeResult`, `calls_of` and `totals_of` stand for the parts that are specific to your SDK. Decide how the function tells you the run is over: the Pydantic AI adapter reads the SDK's own final event, and the OpenAI adapter asks the function to yield its result handle last.
 
 An SDK that runs its own loop, with no agent object for a function to drive, can skip the function form. The Claude and Pi adapters do: their `build_adapter` raises, and an app serves the adapter object directly with `app.fastapi(adapters={adapter.sdk: adapter})`. The key must equal the adapter's `sdk`, because that is the name a conversation is pinned to. See [Setting up an agent](agents.html).
@@ -180,6 +189,8 @@ Each turn, extensions hand the model a **capability**: tools, and context blocks
 An adapter that owns the run attaches both itself. When an agent function owns the run, the adapter cannot reach into it, so the package exports two functions the agent author calls. They read the same capability through `current_capabilities()`, which is empty outside a served turn:
 
 ```python title="ragbits_adapters_acme/connected_tools.py"
+from __future__ import annotations
+
 from rb2.adapter import Placement, current_capabilities
 
 
@@ -199,7 +210,7 @@ def build_context(placement: Placement | None = None) -> str:
     return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)
 ```
 
-Export them from the package's top level under these two names. The Pydantic AI, OpenAI Agents, Claude and Ragbits packages do, and [Setting up an agent](agents.html) tells agent authors to import them from there.
+Export them from the package's top level under these two names. The Pydantic AI, OpenAI Agents, LangGraph, Claude and Ragbits packages do, and [Setting up an agent](agents.html) tells agent authors to import them from there.
 
 ## Cancellation {#cancellation}
 
@@ -226,7 +237,7 @@ When the person presses stop, or the client goes away before the reply is comple
 
 ## The import surface {#the-import-surface}
 
-An adapter imports `rb2.adapter` and nothing else from `ragbits`. `rb2.adapter.demo` adds the prompt, weather tool and model names the shipped adapters build their demo agents from.
+An adapter imports `rb2.adapter` and nothing else from `rb2`. `rb2.adapter.demo` adds the prompt, weather tool and model names the shipped adapters build their demo agents from.
 
 | For | Names |
 | --- | --- |
@@ -242,7 +253,7 @@ An adapter imports `rb2.adapter` and nothing else from `ragbits`. `rb2.adapter.d
 
 ## A shipped adapter to read {#a-shipped-adapter-to-read}
 
-The smallest shipped adapter is LangGraph's, [`adapters/rb2-adapters-langgraph`](https://github.com/deepsense-ai/ragbits/tree/main/adapters/rb2-adapters-langgraph): one function adapter, a stream translator, and the capability rendered as LangChain tools. Its memory is the graph's completed state, stored only after a successful turn, which is the rule under [Memory](#memory) in about a hundred lines. Using it is covered in [Setting up an agent](agents.html).
+For a compact example, read [`adapters/rb2-adapters-langgraph`](https://github.com/deepsense-ai/ragbits/tree/main/adapters/rb2-adapters-langgraph). Its function adapter translates the graph stream and renders extension tools as LangChain tools. After a successful turn it returns the completed graph state as a `Rewritten` checkpoint. Using it is covered in [Setting up an agent](agents.html).
 
 ## Sub-agents {#sub-agents}
 
