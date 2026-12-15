@@ -188,6 +188,8 @@ export interface ChatWidgetProps {
      * stable array (module constant or memo), not an inline literal.
      */
     plugins?: ChatPlugin[]
+    /** Optional host bootstrap, awaited before plugin resolution and event replay. */
+    preparePlugins?: (config: UiConfig, baseUrl: string) => Promise<void>
     /** Client metadata for each send/resume. Changing the callback preserves the conversation. */
     /** Show protocol details in the footer; product hosts can turn these off. */
     showProtocol?: boolean
@@ -302,6 +304,7 @@ function ChatWidgetSession({
     className = '',
     onAuthError,
     plugins: hostPlugins = NO_PLUGINS,
+    preparePlugins,
     getForwardedProps,
     uploadLimits,
     showProtocol = true,
@@ -367,6 +370,7 @@ function ChatWidgetSession({
     )
     // Until /api/config resolves, we don't yet know whether the full variant should be
     // auth-gated — hold a loading state rather than risk flashing the unauthenticated chat chrome.
+    const [pluginError, setPluginError] = useState(false)
     const [configReady, setConfigReady] = useState(false)
 
     const themes = uiConfig.themes.length ? uiConfig.themes : FALLBACK_THEMES
@@ -392,8 +396,21 @@ function ChatWidgetSession({
 
         const load = () => {
             fetchUiConfig(baseUrl)
-                .then((config) => {
+                .then(async (config) => {
                     if (cancelled) return
+                    if (preparePlugins) {
+                        try {
+                            await preparePlugins(config, baseUrl)
+                        } catch (error) {
+                            if (!cancelled) {
+                                console.error('[ragbits] Plugin bootstrap failed', error)
+                                setPluginError(true)
+                            }
+                            return
+                        }
+                        if (cancelled) return
+                        setPluginError(false)
+                    }
                     // Install the fold before newly enabled plugin UIs can start a turn.
                     controller.setPlugins(activeChatPlugins(config.plugins, hostPlugins))
                     setUiConfig(config)
@@ -438,7 +455,7 @@ function ChatWidgetSession({
             cancelled = true
             if (retryTimer) clearTimeout(retryTimer)
         }
-    }, [baseUrl, forcedTheme, controller, hostPlugins, applyTheme])
+    }, [baseUrl, forcedTheme, controller, hostPlugins, applyTheme, preparePlugins])
 
     // The conversations panel is opt-in. Only the full variant persists the preference —
     // it belongs to the standalone app's sidebar; an embedded popup toggling a shared key
@@ -573,6 +590,14 @@ function ChatWidgetSession({
     useLayoutEffect(() => {
         if (anonymous) reportIdentity(ANONYMOUS_TRANSCRIPT_USER)
     }, [anonymous, reportIdentity])
+
+    if (pluginError) {
+        return (
+            <div role="alert">
+                Could not load a chat extension. <button onClick={() => location.reload()}>Reload</button>
+            </div>
+        )
+    }
 
     if (!owner || !controller || (variant === 'full' && !token && !configReady)) {
         return (

@@ -1,3 +1,4 @@
+import { preparePlugins } from './runtimePlugins'
 import { ChatWidget } from '@ragbits/chat'
 import { endpointAtBase, runtimeBasePath } from './basePath'
 
@@ -25,6 +26,7 @@ export function App() {
             url={AGUI_URL}
             apiUrl={API_URL}
             variant="full"
+            preparePlugins={preparePlugins}
         />
     )
 }

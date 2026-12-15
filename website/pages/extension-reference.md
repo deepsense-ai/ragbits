@@ -35,6 +35,7 @@ Extension(
 | `Server` | `configure` | `(RagbitsApp) -> None` | build-time validation |
 | `Server` | `conversation_reads` | `ConversationReads` | the conversation list and replay |
 | `Console` | `permissions` | `ConsolePermission`s, `admin:<id>:<action>` | the launcher's permission catalogue |
+| `Console` | `panel` | self-contained HTML | the launcher’s Plugins page |
 | `Console` | `tools` | a `ToolCatalog` | the console's Tools page |
 | `Policy` | `identity` \| `access` \| `scope_source` \| `agent_assignment` | factories, one contributor per slot | every request |
 | — | `surfaces` | `{channel id: value}` | each channel |
@@ -226,13 +227,24 @@ Extension(
 
 Permission ids are `admin:<extension id>:<action>`; the boot refuses one outside the extension's branch. Routes admit only calls the launcher signed, with `launcher_only(<relay scope>)`.
 
+For a panel on the launcher’s **Plugins** page, ship a self-contained HTML file in your wheel and pass its contents to `Console`.
+
+```python
+from pathlib import Path
+from rb2.ext import Console
+
+console = Console(panel=(Path(__file__).parent / "ui/console.html").read_text(encoding="utf-8"))
+```
+
+The launcher requests panels through the project’s signed features route. Only operators with `admin:features:read` can see them. Disabled extensions contribute no panel. The sandbox allows inline scripts, inline styles and data images. It blocks access to the parent document, network fetches and form submissions. Keep assets inline and leave secrets out of the HTML. Restart the project and reload Plugins after installing a wheel. An older launcher needs a one-time upgrade to support panels.
+
 ## Policy slots
 
 Four slots take at most one contributor each: `identity` (who a request is for, today `auth`), `access` (what a principal may reach, today `shares`), `scope_source` (which scopes a principal holds, today `permissions`) and `agent_assignment` (which agent a new conversation is pinned to, today `experiments`). Two contributors to one slot is a boot error. The first three cannot be behind a feature flag. `agent_assignment` follows its extension's flag: switched off, the request's own choice of agent stands.
 
 ## Web surface
 
-A web surface is a `ChatPlugin` shipped as source in the Python package and compiled into the chat at image build. A plugin has three sides:
+A web surface is a `ChatPlugin` the stock chat can load from an installed wheel or include at build time. A plugin has three sides:
 
 - `events` fold its custom events into the store.
 - `renderers` draw a custom event or block in the transcript.

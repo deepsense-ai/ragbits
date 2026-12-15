@@ -166,4 +166,4 @@ An extension's runtime object is its **state**, yielded by its lifespan. In a ro
 3. `disabled(id)` in the code or `RAGBITS_DISABLE_EXTENSIONS` at deploy.
 4. Behind a feature flag an operator turned off.
 5. The agent's roster uses `rest="skip"` and does not name it (hooks and tools only; routes stay).
-6. UI missing: the chat image was built before the package was installed. Rebuild (`ragbits-ui build`).
+6. For missing UI, check the wheel’s `ui/dist/runtime` files and the host’s `runtimeApi`. Source-only surfaces require `ragbits-ui build`.

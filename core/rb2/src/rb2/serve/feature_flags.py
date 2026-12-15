@@ -7,7 +7,7 @@ never mounted, which is what an extension that is off should look like from outs
 The console reads and switches flags through two launcher-only routes, relayed by the launcher
 under the operator's console permissions:
 
-    GET  /api/console/features         every flagged extension: enabled, default, who switched it.
+    GET  /api/console/features         flag states and optional panels for enabled extensions.
     PUT  /api/console/features/{id}    ``{"enabled": bool, "updated_by": str?}`` — switch one.
 
 ``updated_by`` is stamped by the launcher from the operator's session, never by the browser; the
@@ -65,8 +65,18 @@ def feature_flags_router() -> APIRouter:
 
     @router.get("", dependencies=[Depends(launcher_only(SCOPE_FEATURES_READ))])
     async def list_features(request: Request) -> dict:
-        states = await request.app.state.runtime.feature_flag_states()
-        return {"features": [state.to_payload() for state in states]}
+        runtime = request.app.state.runtime
+        states = await runtime.feature_flag_states()
+        off = {state.id for state in states if not state.enabled}
+        panels = {
+            name: extension.console.panel
+            for name, extension in runtime.extensions.items()
+            if extension.console.panel and name not in off
+        }
+        payload: dict = {"features": [state.to_payload() for state in states]}
+        if panels:
+            payload["panels"] = panels
+        return payload
 
     @router.put("/{extension_id}", dependencies=[Depends(launcher_only(SCOPE_FEATURES_MANAGE))])
     async def switch_feature(extension_id: str, body: FeatureSwitch, request: Request) -> dict:

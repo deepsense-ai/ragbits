@@ -1,13 +1,13 @@
 """``ragbits-extension new <id>`` — start an extension from the canonical layout.
 
     ragbits-extension new notes --dir extensions            # a feature with a table, routes and erasure
-    ragbits-extension new notes --dir extensions --ui       # … and a web surface for the chat
+    ragbits-extension new notes --dir extensions --ui       # … and interfaces for chat and the launcher
     ragbits-extension new okta --provider-of auth           # a provider for an existing extension
 
 What it writes is a working extension, not a template to fill: an id constant, a typed factory that
 is also the entry point, a table under the extension's namespace with its conversation and tenant
 erasure, a router that reads the database and the extension's state through ``rb2.ext.http``,
-and — with ``--ui`` — a ``ChatPlugin`` that adds a workspace entry. Every file builds against
+and — with ``--ui`` — a ``ChatPlugin`` and a launcher panel. Every file builds against
 ``rb2.ext`` only, so the import contract holds from the first commit.
 """
 
@@ -34,6 +34,9 @@ dependencies = ["rb2", "rb2-db", "fastapi>=0.115"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build]
+artifacts = ["src/rb2/*/ui/dist/runtime/*"]
 
 [tool.hatch.build.targets.wheel]
 only-include = ["src/rb2"]
@@ -328,20 +331,33 @@ def new_extension(ext_id: str, directory: Path, *, ui: bool) -> Path:
     fields = {"id": ext_id, "dash": dash, "title": _title(ext_id), "cls": _class_name(ext_id)}
     ext_names = "Data, Erasure, Extension, Server, ServerContext"
     if ui:
-        ext_names = "WEB_CHANNEL_ID, " + ext_names + ", WebSurface"
+        ext_names = "WEB_CHANNEL_ID, Console, " + ext_names + ", WebSurface"
     _write(root / "pyproject.toml", _PYPROJECT.format(**fields))
     _write(
         root / "README.md",
-        _README.format(**fields, ui_row="\n| `surfaces` | a workspace entry in the chat |" if ui else ""),
+        _README.format(
+            **fields,
+            ui_row=(
+                "\n| `surfaces` | a workspace entry in the chat |"
+                "\n| `Console` | a sandboxed panel on the launcher's Plugins page |"
+                "\n\nBefore building the wheel, run `npm run build:runtime` in `channels/web`."
+            )
+            if ui
+            else "",
+        ),
     )
     _write(
         package / "__init__.py",
         _INIT.format(
             **fields,
             ext_names=ext_names,
-            ui_doc=" and a workspace entry in the chat" if ui else "",
+            ui_doc=" and interfaces for chat and the launcher" if ui else "",
             ui_import="from pathlib import Path\n" if ui else "",
-            ui_part='\n        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},'
+            ui_part=(
+                '\n        console=Console(panel=(Path(__file__).parent / "ui/console.html")'
+                '.read_text(encoding="utf-8")),'
+                '\n        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},'
+            )
             if ui
             else "",
         ),
@@ -349,6 +365,7 @@ def new_extension(ext_id: str, directory: Path, *, ui: bool) -> Path:
     _write(package / "store.py", _STORE.format(**fields))
     _write(package / "router.py", _ROUTER.format(**fields))
     if ui:
+        _write(package / "ui" / "console.html", f"<h2>{_title(ext_id)}</h2><p>Extension installed.</p>\n")
         _write(package / "ui" / "package.json", _UI_PACKAGE.format(**fields))
         _write(package / "ui" / "tsconfig.json", _UI_TSCONFIG)
         _write(package / "ui" / "src" / "index.tsx", _UI_INDEX.format(**fields))

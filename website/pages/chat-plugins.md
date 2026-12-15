@@ -1,7 +1,7 @@
 ---
 title: Extend the chat UI
 eyebrow: Reference
-lede: A chat plugin adds to the web chat: a card for one of your events, a button in the header, a panel over the conversation. This page is the reference for the plugin type, the places a plugin can render, the helpers it builds on, and how an extension's UI is built into the chat.
+lede: A chat plugin adds to the web chat: a card for one of your events, a button in the header, a panel over the conversation. This page is the reference for the plugin type, the places a plugin can render, the helpers it builds on, and how the chat loads an extension’s UI.
 ---
 
 ## Two ways in
@@ -11,7 +11,7 @@ A plugin is one object of type `ChatPlugin`, exported by `@ragbits/chat`. The sa
 | Route | Who writes it | When it is active |
 | --- | --- | --- |
 | Host plugin: `<ChatWidget plugins={...}>` | The app that [embeds the chat](embed.html). | Always. With `feature` set, only while the server enables that extension. |
-| Web surface: a `ui/` package inside an extension's Python package | The extension's author. | While the server enables the extension. The build registers it; the server names it in `ui.plugins` of `GET /api/config`. |
+| Web surface: a `ui/` package inside an extension's Python package | The extension's author. | While the server enables the extension. The server lists it in `ui.plugins` in `GET /api/config`. The stock app registers wheel modules before replaying events. |
 
 ```tsx title="App.tsx"
 import { ChatWidget, type ChatPlugin } from "@ragbits/chat";
@@ -290,7 +290,25 @@ extensions/rb2-trip-notes/src/rb2/trip_notes/
 
 ## Build
 
-No JavaScript is delivered at runtime. An extension's UI source is compiled into the chat bundle when the image is built, and the server only says which plugins to switch on.
+### Install an extension without rebuilding the chat
+
+Install a trusted extension wheel in the project environment, restart the project and reload the page. The stock chat reads `ui.modules` from `/api/config` and loads JavaScript and optional CSS from the same origin. Each URL includes a digest of both files, so upgrading the wheel gives the browser a new URL. A wheel module takes precedence over a bundled copy of the same name.
+
+The chat host needs `"runtimeApi": 1` in `ragbits-ui.json`. Upgrade an older host once. Embedded widgets and cross-origin APIs keep using locally registered plugins. Only install extensions you trust. A chat plugin runs with the page’s privileges and shares React, React DOM and the three Ragbits web packages with the host.
+
+### Package a web surface
+
+From the repository root, build the extension before packaging its wheel. For an extension created with `ragbits-extension new trip_notes --ui`, run
+
+```bash
+npm --prefix channels/web ci
+node channels/web/scripts/build-runtime.mjs extensions/rb2-trip-notes/src/rb2/trip_notes/ui
+uv build --wheel extensions/rb2-trip-notes
+```
+
+The builder uses the default export of `ui/src/index.tsx`. Its `name` must match the extension id. The scaffold includes `ui/dist/runtime/manifest.json`, `index.js` and any `style.css` in the wheel. The launcher can also display a [console panel](extension-reference.html#console) from the same wheel.
+
+### Static composition and workspace commands
 
 | Command | What it does |
 | --- | --- |
@@ -298,6 +316,7 @@ No JavaScript is delivered at runtime. An extension's UI source is compiled into
 | `ragbits-ui build` | Writes the generated files into the chat app, runs its `npm run build`, and checks the result names every extension it composed. |
 | `ragbits-ui build --out DIR` | Also copies the built bundle to `DIR`, replacing what was there. This is the line an image build uses. |
 | `ragbits-ui build --compose-only` | Writes the generated files and skips the npm build. |
+| `npm run build:runtime` | In `channels/web`, build the runtime modules for all extension wheels. |
 | `npm run build:extensions` | In `channels/web`: the library build of every `@ragbits/*` package under the repository's `extensions/`, each into its own `dist/`. For a host that imports a web surface by package name. |
 
 `ragbits-ui` is installed with the `rb2` Python package and needs Node and npm. Other flags of `build`: `--app-dir` builds a chat app you name, `--channel` picks one when several installed channels declare an app, `--work-dir` keeps the staged copy and its `node_modules` between builds, and `--npm` names the npm executable.
@@ -319,18 +338,14 @@ A server whose web channel serves a built chat (`WebChannel.set_frontend(dist)`)
 
 | Situation | Outcome |
 | --- | --- |
-| An enabled extension ships a web surface the bundle does not contain | The server refuses to boot, naming the extensions and the fix: run `ragbits-ui build`, or disable them. |
+| The bundle omits an enabled web surface | A compatible host can load it from the wheel. Without either form the server refuses to boot. |
 | The bundle contains UI for extensions this server does not enable | Fine. `ui.plugins` does not name them, so they stay off. |
 | The bundle has no `ragbits-ui.json` | A warning in the log when any enabled extension ships a web surface. The server boots. |
 | `ragbits-ui.json` cannot be read | The server refuses to boot. |
 | The directory has no `index.html` | The server refuses to boot. |
 | No built chat is served | No check. |
 
-**When to rebuild.** The build composes every *installed* extension that ships a web surface, and each server switches on only the ones it enables. So:
-
-- Rebuild when you install an extension that ships a web surface, or change a web surface's source.
-- Disabling an extension, or switching it off with a feature flag, needs no rebuild.
-- One bundle serves every deployment that has the same packages installed.
+**When to rebuild.** Rebuild the extension wheel when its UI changes. Rebuild the chat for changes to the host itself or to a source-only web surface that needs static composition. Disabling an extension or switching its feature flag requires no build.
 
 The launcher does not run the build. It hands a built bundle to the project as `RAGBITS_FRONTEND_DIST`, and the project's main file passes that to `WebChannel.set_frontend`. [Run a project](operate.html) covers where the bundle comes from in a deployment.
 

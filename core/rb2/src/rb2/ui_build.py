@@ -1,8 +1,7 @@
 """``ragbits-ui`` — compose the frontend bundle from the installed extensions, at deploy time.
 
-An extension ships its frontend plugin as *source* inside its Python distribution
-(``Extension.surfaces["web"]``, a ``rb2.web.surface.WebSurface``); nothing crosses the wire
-at runtime. This tool is the step that crosses the language boundary instead:
+The stock chat can load prebuilt web surfaces from installed wheels. These commands also
+support static composition from a web surface's source (``Extension.surfaces["web"]``):
 
 - ``ragbits-ui manifest`` prints ``{id: ui_dir}`` for every installed extension that ships UI —
   the same discovery path the server boots with, so the two cannot disagree.

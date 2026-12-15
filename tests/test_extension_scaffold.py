@@ -58,6 +58,7 @@ def test_extension_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ui: bo
     assert conformance(factory, entry_point=name) == []
     ext = factory(greeting="Welcome")
     if ui:
+        assert ext.console.panel == "<h2>Trip notes</h2><p>Extension installed.</p>\n"
         surface = ext.surfaces["web"].ui_dir
         assert surface == root / "site/rb2/trip_notes/ui"
         assert (surface / "src/index.tsx").is_file()

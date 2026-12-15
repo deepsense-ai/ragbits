@@ -105,3 +105,16 @@ it('shows the project default checked when the picked theme is gone', async () =
     )
     expect(await screen.findByRole('radio', { name: /Project default/ })).toBeChecked()
 })
+
+it('isolates installed panels and omits disabled or unknown plugins', async () => {
+    const panels = { memory: '<h1>Usage</h1>', feedback: 'disabled', unknown: 'unknown' }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ features: flags, panels }))))
+    const listed = [plugins[0], { ...plugins[1], enabled: false }]
+    render(<PluginsPage plugins={listed} project="travel" permissions={permissions(FEATURES_READ)} />)
+    const frame = await screen.findByTitle('memory extension')
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(frame.getAttribute('srcdoc')).toContain("default-src 'none'")
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>Usage</h1>')
+    expect(screen.queryByTitle('unknown extension')).toBeNull()
+    expect(screen.queryByTitle('feedback extension')).toBeNull()
+})

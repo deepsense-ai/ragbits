@@ -13,7 +13,7 @@ Three layers:
 | --- | --- | --- |
 | **Launcher** | `launcher/ragbits` | A Rust CLI that runs one project per deployment, supervises its server processes, reverse-proxies them at the launcher's root (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
 | **Serving core + extensions** | `core/rb2`, `extensions/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
-| **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
+| **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app, which loads web surfaces from installed wheels or a static build. |
 
 (Brand strings centralize in `rb2/_brand.py` and `launcher/ragbits/src/brand.rs`.)
 

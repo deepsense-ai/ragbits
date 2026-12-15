@@ -7,8 +7,7 @@
  *
  * A plugin's `name` IS the serve extension's id: the server derives
  * `/api/config`'s `ui.plugins` from the installed extensions that ship UI, and
- * the deploy-time build (`ragbits-ui build`) compiles exactly those into the
- * bundle — so the names here are generated wiring, not a hand-kept registry.
+ * the stock app registers them from the build or from same-origin wheel modules.
  * A host can additionally register its own (`registerChatPlugin`) or pass
  * implementations to `<ChatWidget plugins>` to enable them unconditionally, or while the
  * feature a plugin names in `feature` is on.
@@ -309,6 +308,11 @@ export interface ChatPlugin {
 
 const REGISTRY = new Map<string, ChatPlugin>()
 const WARNED_UNKNOWN_NAMES = new Set<string>()
+
+/** Whether this host has a local implementation for a server-advertised name. */
+export function hasChatPlugin(name: string): boolean {
+    return REGISTRY.has(name)
+}
 
 /** Make a plugin resolvable by the server's `ui.plugins` names. Last registration per name wins. */
 export function registerChatPlugin(plugin: ChatPlugin): void {

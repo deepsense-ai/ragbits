@@ -206,3 +206,45 @@ async def test_another_writer_is_seen_once_the_snapshot_expires(tmp_path: Path) 
         assert await reader.is_enabled(db, "unflagged") is True
     finally:
         db.close()
+
+
+def test_installed_interfaces_follow_the_flag_and_keep_console_private(tmp_path: Path, launcher) -> None:
+    from rb2.ext import Console, WebSurface
+
+    root = tmp_path / "dist/runtime"
+    root.mkdir(parents=True)
+    (root / "manifest.json").write_text('{"apiVersion":1}')
+    (root / "index.js").write_text("export default {name:'probe'}")
+    (root / "style.css").write_text(".probe{color:red}")
+    (tmp_path / "index.html").write_text("<html></html>")
+    (tmp_path / "ragbits-ui.json").write_text('{"runtimeApi":1,"plugins":[]}')
+    probe = Extension(id="probe", surfaces={"web": WebSurface(tmp_path)}, console=Console(panel="<b>Private</b>"))
+    web = WebChannel().set_frontend(tmp_path)
+    app = rb2.create_app().configure([rb2.behind_feature_flag(probe, default=True)]).add_channel(web)
+    server = app.fastapi(
+        db_factory=lambda: Database.open(tmp_path / "ui.redb"),
+        extensions={"probe": probe, "web": web.extension()},
+    )
+    with TestClient(server) as client:
+        config = client.get("/api/config")
+        assert "Private" not in config.text
+        ui = config.json()["ui"]
+        assert ui["plugins"] == ["probe"]
+        entry = ui["modules"]["probe"]
+        assert entry["apiVersion"] == 1 and entry["css"] is True
+        base = f"/api/ui-modules/probe/{entry['digest']}"
+        script = client.get(f"{base}/index.js")
+        assert script.text == "export default {name:'probe'}"
+        assert "immutable" in script.headers["cache-control"]
+        assert client.get(f"{base}/style.css").text == ".probe{color:red}"
+        for path in [f"{base}/manifest.json", "/api/ui-modules/probe/stale/index.js", f"{base}x/index.js"]:
+            assert client.get(path).status_code == 404
+        assert client.get(FEATURES).status_code in (401, 403)
+        assert client.get(FEATURES, headers=launcher.headers("features-read")).json()["panels"] == {
+            "probe": "<b>Private</b>"
+        }
+        client.put(f"{FEATURES}/probe", json={"enabled": False}, headers=launcher.headers("features-manage"))
+        ui = client.get("/api/config").json()["ui"]
+        assert ui["plugins"] == [] and not ui.get("modules")
+        assert client.get(f"{base}/index.js").status_code == 404
+        assert "panels" not in client.get(FEATURES, headers=launcher.headers("features-read")).json()

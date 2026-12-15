@@ -238,6 +238,8 @@ class Console:
     permissions: tuple[ConsolePermission, ...] = ()
     #: A ``rb2.ToolCatalog`` the console's Tools page lists after the application's own.
     tools: Any = None
+    #: Self-contained HTML rendered in an isolated frame on the launcher's Plugins page.
+    panel: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "permissions", tuple(self.permissions))

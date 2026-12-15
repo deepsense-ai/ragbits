@@ -139,6 +139,10 @@ The one check, in core, that a tool's final input schema is one every adapter ca
 `validation_errors`, on a producer's tool classes.
 _Avoid_: annotation check (it reads the schema, not the annotations), compatibility check (bare)
 
+**Console panel**:
+A self-contained HTML document supplied by an extension through `Console.panel`. The launcher
+renders it in a sandboxed frame on the Plugins page for operators with feature read access.
+
 **Console tool catalog**:
 The tools an application or an extension (`Extension.console_tools`) lets an operator list and call
 from the console's Tools page, each bound by its owner for that operator; the application's catalog

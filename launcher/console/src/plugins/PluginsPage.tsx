@@ -153,6 +153,10 @@ export function ThemesPanel({ menu }: { menu: ThemeMenu }) {
     )
 }
 
+// Project code must never execute in the operator origin. A panel gets no
+// launcher credentials, ambient network access or parent DOM access.
+const panelPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`
+
 export function PluginsPage({
     plugins,
     project,
@@ -166,29 +170,39 @@ export function PluginsPage({
 }) {
     const read = Boolean(project) && allows(permissions, FEATURES_READ)
     const manage = Boolean(project) && allows(permissions, FEATURES_MANAGE)
+    const [panels, setPanels] = useState<Record<string, string>>({})
     const [flags, setFlags] = useState<Record<string, FeatureFlag>>({})
     const [pending, setPending] = useState<string[]>([])
     const [error, setError] = useState('')
 
-    const load = useCallback(async () => {
+    const load = useCallback(async (signal?: AbortSignal) => {
         if (!read) {
+            setPanels({})
             setFlags({})
             return
         }
         try {
-            const response = await fetch(featuresUrl(project))
+            const response = await fetch(featuresUrl(project), { signal })
             if (!response.ok) {
+                setPanels({})
                 setFlags({})
                 return
             }
-            const body = (await response.json()) as { features: FeatureFlag[] }
+            const body = (await response.json()) as { features: FeatureFlag[]; panels?: Record<string, string> }
+            if (signal?.aborted) return
+            setPanels(body.panels ?? {})
             setFlags(Object.fromEntries(body.features.map((flag) => [flag.id, flag])))
         } catch {
+            if (signal?.aborted) return
+            setPanels({})
             setFlags({})
         }
     }, [project, read])
     useEffect(() => {
-        void load()
+        const controller = new AbortController()
+        setPanels({})
+        void load(controller.signal)
+        return () => controller.abort()
     }, [load])
 
     const toggle = async (flag: FeatureFlag) => {
@@ -203,6 +217,7 @@ export function PluginsPage({
             if (!response.ok) throw new Error((await response.text()).trim() || `${response.status}`)
             const saved = (await response.json()) as FeatureFlag
             setFlags((current) => ({ ...current, [saved.id]: saved }))
+            if (saved.enabled) await load()
         } catch (cause) {
             setError(`Could not switch ${flag.id}: ${cause instanceof Error ? cause.message : String(cause)}`)
         } finally {
@@ -288,6 +303,16 @@ export function PluginsPage({
                     <div className="empty">Start the project with installed extensions to see them here.</div>
                 )}
             </section>
+            {read && Object.entries(panels).map(([id, html]) =>
+                typeof html === 'string' && flags[id]?.enabled !== false &&
+                listed.some(plugin => plugin.id === id && (flags[id]?.enabled ?? plugin.enabled) !== false) && (
+                    <details key={id} className="panel extensionPanel">
+                        <summary>{id} panel</summary>
+                        <iframe title={id + ' extension'} sandbox="allow-scripts" referrerPolicy="no-referrer"
+                            loading="lazy" srcDoc={panelPolicy + html} />
+                    </details>
+                )
+            )}
             {themes && <ThemesPanel menu={themes} />}
         </main>
     )

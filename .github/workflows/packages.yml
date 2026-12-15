@@ -130,6 +130,15 @@ jobs:
         with:
           enable-cache: true
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: channels/web/package-lock.json
+      - name: Bundle extension UIs for Python wheels
+        working-directory: channels/web
+        run: npm ci --no-audit --no-fund && npm run build:runtime
+
       - name: Build portable wheels and all source distributions
         run: uv run --no-project --python 3.12 --with packaging python bin/release_packages.py build dist/python
 

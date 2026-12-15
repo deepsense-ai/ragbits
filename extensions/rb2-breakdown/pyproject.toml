@@ -14,6 +14,9 @@ breakdown = "rb2.breakdown:extension"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+artifacts = ["src/rb2/*/ui/dist/runtime/*"]
+
 [tool.hatch.build.targets.wheel]
 only-include = ["src/rb2"]
 sources = ["src"]

@@ -50,7 +50,7 @@ from rb2.core.runtime import AgentRuntime
 from rb2.core.theme import Theme, chat_stylesheet, split_theme_name, themes_of
 from rb2.serve.client_config import client_config
 from rb2.web.host_app import host_app_dir
-from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_plugin_ids
+from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, runtime_modules, verify_ui_manifest, web_plugin_ids
 from rb2.web.ui import UIConfig
 
 logger = logging.getLogger("serve")
@@ -316,6 +316,28 @@ class WebChannel:
         """The channel's API routes over ``runtime`` — mountable on any app, testable on none."""
         router = APIRouter()
         ui_plugins = web_plugin_ids(runtime.extensions)
+        modules = runtime_modules(runtime.extensions)
+
+        @router.get("/api/ui-modules/{name}/{digest}/{filename}")
+        async def plugin_asset(name: str, digest: str, filename: str) -> Response:
+            module = modules.get(name)
+            if module is None or digest != module.digest or not await runtime.feature_enabled(name):
+                raise StarletteHTTPException(status_code=404)
+            if filename == "index.js":
+                content, media = module.script, "text/javascript"
+            elif filename == "style.css" and module.css:
+                content, media = module.css, "text/css"
+            else:
+                raise StarletteHTTPException(status_code=404)
+            return Response(
+                content,
+                media_type=media,
+                headers={
+                    "Cache-Control": "public, max-age=31536000, immutable",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+
         ui_config = self.ui_payload()
         themes = themes_of(runtime.extensions)
         _check_theme_names(self.ui.themes, themes)
@@ -359,10 +381,16 @@ class WebChannel:
             payload["supports_upload"] = bool(ui_config["supports_upload"])
             # Installed extensions announce themselves: key presence under `features` is how the
             # frontend learns a feature is on. `ui.plugins` is derived — the ids of enabled
-            # extensions that ship UI — so the enable list can never name code the bundle doesn't
-            # have (the boot manifest check holds the other direction).
+            # extensions that ship either a bundled or a runtime web surface.
             payload["features"] = features
-            payload.setdefault("ui", {})["plugins"] = list(ui_plugins)
+            active = [name for name in ui_plugins if features.get(name, {}).get("enabled") is not False]
+            payload["ui"]["plugins"] = active
+            if modules:
+                payload["ui"]["modules"] = {
+                    name: {"apiVersion": 1, "digest": module.digest, "css": bool(module.css)}
+                    for name, module in modules.items()
+                    if name in active
+                }
             return payload
 
         return router

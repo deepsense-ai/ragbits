@@ -738,7 +738,7 @@ class RagbitsApp:
         )
         plan = FeaturePlan.resolve(self, config.extensions)
         if frontend_manifest is not None:
-            plan = plan.validate_frontend(frontend_manifest)
+            plan = plan.validate_frontend(frontend_manifest, extensions=config.extensions)
         return plan
 
     # --- serving ---------------------------------------------------------------------------

@@ -6,11 +6,11 @@ import pytest
 
 
 @pytest.fixture
-def release(tmp_path, monkeypatch):
+def release(tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
     import release_packages
 
-    projects = {name: (tmp_path, {"version": "0.1.0"}) for name in ("rb2", "rb2-db")}
+    projects = {name: (tmp_path_factory.mktemp(name), {"version": "0.1.0"}) for name in ("rb2", "rb2-db")}
     monkeypatch.setattr(release_packages, "workspace_projects", lambda: projects)
     for filename in ("rb2-0.1.0.tar.gz", "rb2_db-0.1.0.tar.gz", "rb2-0.1.0-py3-none-any.whl"):
         (tmp_path / filename).touch()
@@ -50,3 +50,21 @@ def test_release_rejects_foreign_stale_or_duplicate_uploads(release, tmp_path, e
     (tmp_path / extra).touch()
     with pytest.raises(ValueError):
         release(tmp_path)
+
+
+def test_release_requires_runtime_assets_in_web_surface_wheels(release, tmp_path):
+    from zipfile import ZipFile
+
+    import release_packages
+
+    ui = release_packages.workspace_projects()["rb2"][0] / "src/rb2/probe/ui"
+    ui.mkdir(parents=True)
+    (ui / "package.json").write_text("{}")
+    path = tmp_path / "rb2-0.1.0-py3-none-any.whl"
+    with ZipFile(path, "w") as wheel:
+        wheel.writestr("rb2/probe/ui/dist/runtime/manifest.json", '{"apiVersion":1}')
+    with pytest.raises(ValueError, match="lacks index.js"):
+        release(tmp_path)
+    with ZipFile(path, "a") as wheel:
+        wheel.writestr("rb2/probe/ui/dist/runtime/index.js", "export default {name:'probe'}")
+    release(tmp_path)

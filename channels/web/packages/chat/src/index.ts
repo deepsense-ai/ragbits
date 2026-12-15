@@ -6,6 +6,7 @@ export {
 export { ChatPopup, type ChatPopupProps } from './ChatPopup'
 export type { DocumentSourceContext, DocumentSourceRenderer } from './components/DocumentSourcePanel'
 export {
+    hasChatPlugin,
     registerChatPlugin,
     SHARE_CONVERSATION_REQUEST,
     type ShareConversationRequest,

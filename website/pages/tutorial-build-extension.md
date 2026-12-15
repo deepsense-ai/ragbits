@@ -206,8 +206,8 @@ def test_notes_conforms():
 </li>
 
 <li class="step">
-<h2>Optional: ship UI into the chat</h2>
-<p>With <code>--ui</code>, the package carries a <code>ChatPlugin</code> under <code>ui/</code>, compiled into the chat at image build. The example shows a disabled entry until you connect a click handler. <code>/api/config</code> lists which plugins to activate.</p>
+<h2>Optional chat and launcher UI</h2>
+<p>With <code>--ui</code>, the package carries a <code>ChatPlugin</code> under <code>ui/</code> and a sandboxed launcher panel in <code>ui/console.html</code>. Before building the wheel, run <code>npm --prefix channels/web ci</code> and <code>node channels/web/scripts/build-runtime.mjs extensions/rb2-notes/src/rb2/notes/ui</code>. Install the wheel, restart the project and reload either app. The example shows a disabled entry until you connect a click handler. <code>/api/config</code> lists which plugins to activate.</p>
 <pre data-lang="tsx" data-file="src/rb2/notes/ui/src/index.tsx"><code>import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from "@ragbits/chat";
 
 function NotesUi({ ctx }: { ctx: ChatPluginUiContext }) {

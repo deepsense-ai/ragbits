@@ -27,7 +27,7 @@ const ragbitsUiManifest = (): Plugin => ({
             type: 'asset',
             fileName: 'ragbits-ui.json',
             source: JSON.stringify(
-                { plugins: extensionPlugins.map(({ id }) => id) },
+                { runtimeApi: 1, plugins: extensionPlugins.map(({ id }) => id) },
                 null,
                 2
             ),

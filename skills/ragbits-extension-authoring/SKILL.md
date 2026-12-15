@@ -301,8 +301,9 @@ export default plugin;
 
 A plugin has `events` (fold custom events), `renderers` (draw custom events in the transcript) and
 `Ui` (placed controls; `ctx.slots`: `headerActions`, `sidebar ?? menu`, `composerAbove`,
-`conversationTop`). Build with `npm run build:extensions` in `channels/web`; `ragbits-ui build`
-composes surfaces into the chat at image build. Nothing crosses the wire at runtime.
+`conversationTop`). Run `npm run build:runtime` in `channels/web` before packaging the wheel.
+The stock chat loads same-origin modules. `ragbits-ui build` supports static composition.
+Use `Console(panel=html)` for a self-contained, sandboxed panel on the launcher’s Plugins page.
 
 ## Providers
 

@@ -215,6 +215,7 @@ mkdir -p dist/site-build/cli
 rm -rf dist/site-build/wheels
 cargo build --release --locked -p ragbits
 cp target/release/ragbits "dist/site-build/cli/ragbits-$platform"
+npm --prefix channels/web run build:runtime
 uv build --all-packages --wheel --out-dir dist/site-build/wheels
 python3 bin/build_site.py --cli dist/site-build/cli --wheels dist/site-build/wheels \
   --chat channels/web/apps/chat/dist

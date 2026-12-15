@@ -293,7 +293,9 @@ def build_fastapi_app(
         # (and ignored with a warning when unbuilt) by the web channel at mount.
         web = _application.channels().get(WEB_CHANNEL_ID)
         if isinstance(web, WebChannel) and web.frontend_dir is not None:
-            feature_plan = feature_plan.validate_frontend(web.frontend_dir / "ragbits-ui.json")
+            feature_plan = feature_plan.validate_frontend(
+                web.frontend_dir / "ragbits-ui.json", extensions=resolved_extensions
+            )
     no_auth = config.no_auth
     # The runtime: the whole turn lifecycle and the reads over it. Constructed
     # here so the channels can mount against it; opened in the lifespan, once the server owns

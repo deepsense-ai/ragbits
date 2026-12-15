@@ -7,6 +7,7 @@ import subprocess
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from zipfile import ZipFile
 
 from build_site import workspace_projects
 from packaging.utils import parse_sdist_filename, parse_wheel_filename
@@ -46,7 +47,8 @@ def wheel_kind(path: Path) -> tuple[str, Version, str]:
 
 def check(output: Path, tag: str | None = None) -> None:
     expected: Counter = Counter()
-    for name, (_, project) in workspace_projects().items():
+    projects = workspace_projects()
+    for name, (_, project) in projects.items():
         version = Version(project["version"])
         if tag and tag != f"v{version}":
             raise ValueError(f"{tag} does not match {name} v{version}")
@@ -59,7 +61,16 @@ def check(output: Path, tag: str | None = None) -> None:
         if not path.is_file() or path.is_symlink():
             raise ValueError(f"Unexpected entry {path}")
         if path.suffix == ".whl":
-            actual[wheel_kind(path)] += 1
+            kind = wheel_kind(path)
+            actual[kind] += 1
+            if kind[2] == "portable" and kind[0] in projects:
+                directory = projects[kind[0]][0]
+                for package in directory.glob("src/rb2/*/ui/package.json"):
+                    runtime = package.parent.relative_to(directory / "src").as_posix() + "/dist/runtime"
+                    with ZipFile(path) as wheel:
+                        for asset in ("manifest.json", "index.js"):
+                            if f"{runtime}/{asset}" not in wheel.namelist():
+                                raise ValueError(f"{path} lacks {asset}. Run npm run build:runtime in channels/web.")
         else:
             actual[(*parse_sdist_filename(path.name), "source")] += 1
     if not expected or actual != expected:

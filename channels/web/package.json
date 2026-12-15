@@ -14,6 +14,7 @@
     "dev:embed": "npm run dev --workspace=apps/embed-demo",
     "build": "npm run build --workspace=apps/chat && npm run build --workspace=apps/event-browser && npm run build --workspace=apps/embed-demo",
     "build:packages": "npm run build --workspace=packages/agui --workspace=packages/agui-react --workspace=packages/chat",
+    "build:runtime": "node scripts/build-runtime.mjs ../../extensions/*/src/rb2/*/ui",
     "build:extensions": "node scripts/build-extensions.mjs",
     "build:lib": "npm run build:packages && npm run build:extensions",
     "preview:chat": "npm run preview --workspace=apps/chat",

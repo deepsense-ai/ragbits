@@ -18,6 +18,13 @@ steps:
           rm -f native/*.whl
         fi
 
+  - id: extension-ui
+    name: node:22-bookworm
+    dir: channels/web
+    entrypoint: bash
+    args: ["-ec", "npm ci --no-audit --no-fund && npm run build:runtime"]
+    waitFor: ["-"]
+
   - id: packages
     name: rust:1.100.1-bookworm
     entrypoint: bash

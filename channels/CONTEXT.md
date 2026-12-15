@@ -320,8 +320,8 @@ on `data-ragbits-theme`.
 _Avoid_: skin, palette (that is one half of a theme)
 
 **Host app**:
-The SPA the enabled web channel declares and serves — built once at image build with every
-installed web surface compiled in. The stock chat app is one; a deployment may declare another.
+The SPA the enabled web channel declares and serves. The stock chat app can load a web surface
+from an installed wheel or include it at build time. A deployment may declare another host app.
 _Avoid_: host page (the page that embeds a widget), shell, frontend app
 
 **Host page**:

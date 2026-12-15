@@ -29,6 +29,7 @@ export interface UiConfig {
     /** Enabled frontend plugins — the ids of the server's installed extensions that ship UI,
      * derived server-side (never hand-authored). Resolved by `@ragbits/chat`. */
     plugins: string[]
+    modules?: Record<string, { apiVersion: number; digest: string; css: boolean }>
     /** Whether the composer offers a file picker for uploading artifacts to the agent. */
     supportsUpload: boolean
     /** The request gate's attachment caps (`ui.upload_limits`), for the composer to
@@ -260,6 +261,7 @@ export async function fetchUiConfig(
             conversation_starters?: unknown
             themes?: { available?: unknown; default?: unknown; custom?: unknown }
             plugins?: unknown
+            modules?: UiConfig['modules']
             supports_upload?: unknown
             upload_limits?: unknown
             console_url?: unknown
@@ -313,6 +315,7 @@ export async function fetchUiConfig(
                 : null,
         customThemes: parseCustomThemes(ui.themes?.custom, baseUrl),
         plugins: stringList(ui.plugins),
+        ...(ui.modules ? { modules: ui.modules } : {}),
         supportsUpload,
         uploadLimits,
         consoleUrl: typeof ui.console_url === 'string' && ui.console_url !== '' ? ui.console_url : null,

@@ -17,8 +17,9 @@ An AG-UI-native React frontend: the UI renders protocol events directly — ther
 
 Apps import package *sources* via Vite aliases — there is no package build step before `dev`.
 The extension web surfaces (`@ragbits/*`, at `../../extensions/*/src/rb2/*/ui`) are members of this
-workspace too, so one `npm install` links them; `ragbits-ui build` compiles their sources into the
-chat app. A host *outside* this repo imports the packages and web surfaces from their library
+workspace too. Run `npm ci` here, then `npm run build:runtime` before building extension wheels.
+The stock app loads these modules from its own server. To compile sources into the chat app,
+use `ragbits-ui build`. A host *outside* this repo imports the packages and web surfaces from their library
 build instead — see [Library build](#library-build).
 
 ## Run

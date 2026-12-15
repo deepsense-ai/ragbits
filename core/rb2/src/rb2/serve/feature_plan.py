@@ -91,10 +91,13 @@ class FeaturePlan:
                 return decision
         raise KeyError(feature_id)
 
-    def validate_frontend(self, manifest: str | Path) -> FeaturePlan:
+    def validate_frontend(
+        self, manifest: str | Path, *, extensions: Mapping[str, Extension] | None = None
+    ) -> FeaturePlan:
         """Return the plan with known bundle state, refusing missing or malformed required UI."""
         path = Path(manifest)
         required = {feature.id for feature in self.features if feature.enabled and feature.ui_required}
+        payload: dict[str, Any] = {}
         if not path.is_file():
             if required:
                 raise ValueError(f"Missing frontend manifest {path}; cannot verify required UI: {sorted(required)}")
@@ -111,6 +114,10 @@ class FeaturePlan:
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise ValueError(f"Invalid frontend manifest {path}: {exc}") from exc
         missing = required - bundled
+        if missing and payload.get("runtimeApi") == 1 and extensions:
+            from rb2.web.surface import runtime_modules
+
+            missing.difference_update(runtime_modules(extensions))
         if missing:
             raise ValueError(f"Frontend manifest {path} does not bundle enabled feature UI: {sorted(missing)}")
         decisions = [replace(feature, bundled=feature.id in bundled) for feature in self.features]

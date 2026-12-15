@@ -1,15 +1,8 @@
-"""The web channel's surface type — what an extension contributes to the chat SPA.
-
-A channel owns the type of the value an extension puts under its key in ``Extension.surfaces``;
-for the web channel that is :class:`WebSurface`: the **source** of a frontend plugin, shipped
-inside the Python distribution and compiled into the host app at deploy time (``ragbits-ui build``).
-Nothing crosses the wire at runtime: at boot the built dist's manifest is checked
-against the resolved extensions (:func:`verify_ui_manifest`), and ``/api/config``'s
-``ui.plugins`` is derived from the extensions that declare a web surface — never hand-authored.
-"""
+"""Web surfaces can be compiled into the chat or loaded from installed wheels."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from collections.abc import Mapping
@@ -57,16 +50,39 @@ def web_plugin_ids(extensions: Mapping[str, Extension]) -> list[str]:
     return list(web_surfaces(extensions))
 
 
-def verify_ui_manifest(frontend_dir: Path, extensions: Mapping[str, Extension]) -> None:
-    """Check the built frontend against the resolved extensions, at the one moment the mismatch
-    is actionable: boot.
+@dataclass(frozen=True)
+class RuntimeModule:
+    """A snapshot of the two public assets. Never resolve a request path on disk."""
 
-    ``ragbits-ui build`` bakes :data:`UI_MANIFEST_NAME` into the dist naming every extension UI it
-    compiled in. An enabled extension that ships UI the dist has never heard of would silently
-    render nothing (the old free-name wire's failure mode, demoted to a browser console line) —
-    so a manifest that is missing one is a boot error naming the fix. A dist with *extra* UIs is
-    fine: the server simply doesn't enable them (``ui.plugins`` is derived from the resolved set).
-    A dist with no manifest predates ``ragbits-ui build``; warn rather than brick it."""
+    digest: str
+    script: bytes
+    css: bytes
+
+
+def runtime_modules(extensions: Mapping[str, Extension]) -> dict[str, RuntimeModule]:
+    modules = {}
+    for name, surface in web_surfaces(extensions).items():
+        root = surface.ui_dir / "dist" / "runtime"
+        manifest = root / "manifest.json"
+        if not manifest.is_file():
+            continue
+        try:
+            if json.loads(manifest.read_text()) != {"apiVersion": 1}:
+                raise ValueError("unsupported plugin API (expected version 1)")
+            script = (root / "index.js").read_bytes()
+            if not script:
+                raise ValueError("empty entry module")
+            style = root / "style.css"
+            css = style.read_bytes() if style.is_file() else b""
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Invalid runtime UI for {name} in {root}: {exc}") from exc
+        digest = hashlib.sha256(hashlib.sha256(script).digest() + css).hexdigest()
+        modules[name] = RuntimeModule(digest, script, css)
+    return modules
+
+
+def verify_ui_manifest(frontend_dir: Path, extensions: Mapping[str, Extension]) -> None:
+    """Legacy hosts require static plugins. A v1 host can also use wheel assets."""
     wanted = web_plugin_ids(extensions)
     manifest_path = frontend_dir / UI_MANIFEST_NAME
     if not manifest_path.is_file():
@@ -80,9 +96,12 @@ def verify_ui_manifest(frontend_dir: Path, extensions: Mapping[str, Extension]) 
             )
         return
     try:
-        bundled = set(json.loads(manifest_path.read_text())["plugins"])
+        manifest = json.loads(manifest_path.read_text())
+        bundled = set(manifest["plugins"])
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"unreadable UI manifest {manifest_path}: {exc}") from exc
+    if manifest.get("runtimeApi") == 1:
+        bundled.update(runtime_modules(extensions))
     missing = [ext_id for ext_id in wanted if ext_id not in bundled]
     if missing:
         raise ValueError(

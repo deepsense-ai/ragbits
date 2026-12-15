@@ -79,3 +79,24 @@ def test_incompatible_configuration_fails_during_inspection() -> None:
     app = rb2.create_app().use(Extension(id="example", server=Server(configure=configure)))
     with pytest.raises(ValueError, match="incompatible"):
         app.inspect_features()
+
+
+def test_runtime_modules_require_compatible_host_and_complete_assets(tmp_path: Path) -> None:
+    from rb2.web.surface import verify_ui_manifest
+
+    root = tmp_path / "dist/runtime"
+    root.mkdir(parents=True)
+    extensions = {"probe": Extension(id="probe", surfaces={"web": WebSurface(tmp_path)})}
+    manifest = tmp_path / "ragbits-ui.json"
+    manifest.write_text('{"plugins":[],"runtimeApi":1}')
+    (root / "manifest.json").write_text('{"apiVersion":2}')
+    with pytest.raises(ValueError, match="unsupported plugin API"):
+        verify_ui_manifest(tmp_path, extensions)
+    (root / "manifest.json").write_text('{"apiVersion":1}')
+    with pytest.raises(ValueError, match="index.js"):
+        verify_ui_manifest(tmp_path, extensions)
+    (root / "index.js").write_text("export default {name:'probe'}")
+    verify_ui_manifest(tmp_path, extensions)
+    manifest.write_text('{"plugins":[]}')
+    with pytest.raises(ValueError, match="does not bundle"):
+        verify_ui_manifest(tmp_path, extensions)
