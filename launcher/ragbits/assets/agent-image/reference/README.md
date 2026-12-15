@@ -63,6 +63,12 @@ steps. A `skipped` count above zero means the image is missing the surface a pro
 against, not that the property does not apply — the eight `launcher.*` ones skip whenever
 `/api/auth/admin/users` is absent, which is what `rb2-auth` in `requirements.txt` is there for.
 
+The three `termination.*` checks bind-mount a directory `ragbits-conform` creates under `$TMPDIR`
+into the container. Colima shares only your home directory with its VM, so on a Mac
+(`/var/folders/…`) they skip there unless `TMPDIR` points inside it, as the mise tasks arrange:
+`mkdir -p target/tmp && TMPDIR=$PWD/target/tmp uv run ragbits-conform …`, from a checkout under your
+home directory.
+
 `rb2-db` is a native wheel, so step 1 does not build it on the host, which would tag it for macOS
 on a Mac and for its own glibc on Linux. It builds it from its sdist in a container
 (`core/rb2-db/linux-wheel.Dockerfile`, `manylinux_2_28`) for the Docker daemon's own platform: that

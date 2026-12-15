@@ -173,7 +173,12 @@ docker buildx build launcher/ragbits/assets/agent-image/reference -f launcher/ra
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
   --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \
   -t ragbits-reference-agent:conform
-uv run ragbits-conform --image ragbits-reference-agent:conform
+# Colima shares only your home directory with its VM, and ragbits-conform bind-mounts a directory it
+# creates under $TMPDIR (/var/folders/... on macOS) into the container it starts: keep it under the
+# checkout (target/ is gitignored), or the container gets an empty, root-owned directory instead and
+# the termination checks quietly skip.
+mkdir -p target/tmp
+TMPDIR="$PWD/target/tmp" uv run ragbits-conform --image ragbits-reference-agent:conform
 """
 
 [tasks."test:pod-boundary"]
@@ -195,7 +200,12 @@ docker buildx build launcher/ragbits/assets/agent-image/reference -f launcher/ra
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
   --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \
   -t ragbits-reference-agent:e2e
-RAGBITS_E2E_AGENT_IMAGE=ragbits-reference-agent:e2e uv run pytest tests/e2e -q
+# Colima shares only your home directory with its VM, and the e2e bind-mounts a directory it creates
+# under $TMPDIR (/var/folders/... on macOS) into the container it starts: keep it under the checkout
+# (target/ is gitignored), or the container gets an empty, root-owned directory instead and the
+# agent cannot write its state.
+mkdir -p target/tmp
+TMPDIR="$PWD/target/tmp" RAGBITS_E2E_AGENT_IMAGE=ragbits-reference-agent:e2e uv run pytest tests/e2e -q
 """
 
 [tasks."docs:check"]
