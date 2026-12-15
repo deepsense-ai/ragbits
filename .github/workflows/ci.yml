@@ -228,8 +228,7 @@ jobs:
           uv build --sdist --package rb2-auth --out-dir "$RUNNER_TEMP/sdists"
           uv build --sdist --package rb2-db --out-dir "$RUNNER_TEMP/sdists"
 
-      # The Dockerfile lives with the binary that embeds it; the build context is
-      # the minimal project it builds.
+      # The Dockerfile is the reference recipe; the build context is the minimal project it builds.
       - name: Build the reference image
         run: >-
           docker buildx build launcher/ragbits/assets/agent-image/reference

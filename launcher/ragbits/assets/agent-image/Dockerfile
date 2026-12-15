@@ -1,11 +1,8 @@
 # syntax=docker/dockerfile:1
 # Reference agent image: one project, its own frontend, runnable by any execution provider.
 #
-# This is the shape `contract/agent-image/v1.md` describes. It ships inside the `ragbits` binary:
-# `ragbits submit --remote` writes it (and the wheelhouse it expects) to a temporary build context
-# and runs it against the project root, unless the project carries a `Dockerfile` of its own,
-# which then wins. A team building their own has this to copy rather
-# than a document to interpret. By hand, from the PROJECT root — the minimal one lives in
+# This is the shape `contract/agent-image/v1.md` describes: a team building their own has this to
+# copy rather than a document to interpret. Built from the PROJECT root — the minimal one lives in
 # `launcher/ragbits/assets/agent-image/reference` (server.py, requirements.txt; see its README for the wheelhouse):
 #
 #   docker buildx build -f launcher/ragbits/assets/agent-image/Dockerfile \
@@ -17,8 +14,8 @@
 # Omitting the build args is not cosmetic: the labels then default to "unknown", which
 # `ragbits-conform` deliberately counts as absent, and the image fails its provenance checks.
 # Keep a `.dockerignore` in the project root — `COPY . /app/` below copies the whole context, and
-# without one that includes `.git`, a virtualenv, or an `.env` of secrets. `ragbits submit` warns
-# when there is none and applies the reference one (`dockerignore`, beside this file) instead.
+# without one that includes `.git`, a virtualenv, or an `.env` of secrets. `dockerignore`, beside
+# this file, is one to start from.
 #
 # The project supplies `server.py` (or whatever `CMD` names) and a dependency declaration. The only
 # ragbits-specific lines are the `ragbits-ui build` in the ui stage and `RAGBITS_FRONTEND_DIST` below.
@@ -26,9 +23,9 @@
 # ragbits's own distributions are not published to an index yet, so the image installs them from
 # a wheelhouse passed as its own build context (`--build-context wheelhouse=<dir>`) and
 # bind-mounted per RUN: never COPYed, so no wheel byte can end up in a pushed layer, and never
-# part of the main context, so `COPY . /app/` cannot re-add it. `ragbits submit` fills that context
-# with the wheels embedded in the binary, at the binary's own version. Replace with `--index-url`
-# once they are published.
+# part of the main context, so `COPY . /app/` cannot re-add it. `bin/build_agent_wheelhouse.py`
+# fills that directory from this repository, for the platform the image is built for (the native
+# rb2-db wheel included). Replace with `--index-url` once they are published.
 #
 # Bases are digest-pinned, as the contract's Provenance section asks: a floating tag defeats
 # reproducibility from inside. The tag stays in the reference for the human reading it.

@@ -2,23 +2,8 @@
 
 The working example of `contract/agent-image/v1.md`: one project, its own built frontend, runnable
 by any execution provider. Everything here is meant to be copied — `server.py` and
-`requirements.txt` are the smallest project that conforms, and the `Dockerfile` is the recipe
-for a project that brings no `Dockerfile` of its own.
-
-## The primary path: `ragbits submit`
-
-A project is code plus a dependency declaration; authoring build steps is optional. Against a
-remote launcher, `ragbits submit --remote <name>` builds the image on your machine from this
-`Dockerfile` (the `ragbits` binary carries it, together with the `rb2`, `rb2-auth` and
-`rb2-db` wheels the image installs, at the binary's own version), stamps
-`org.opencontainers.image.revision` / `.source` from your git checkout, pushes to the registry the
-launcher names, and registers the digest. You need `docker` (buildx) and push
-rights on that registry — `docker login` — and nothing else. A project directory with its own
-`Dockerfile` is built with that instead.
-
-Against the local launcher the same command registers a path and builds nothing; `--image REF`
-registers an image built some other way and skips the build. `ragbits submit --help` is the
-reference for the flags.
+`requirements.txt` are the smallest project that conforms, and the `Dockerfile` is the recipe to
+build it with, or to start a project's own from.
 
 ## What to change when copying
 
@@ -31,13 +16,13 @@ reference for the flags.
 - Nothing else: ports, instance identity and the launcher's key arrive in the environment, from
   the execution provider (`contract/agent-image/v1.md`, "The environment").
 
-## Appendix: bring your own Dockerfile
+## Building the image
 
-A project that owns its build — a CI pipeline, a different base, an extra stage — builds and pushes
-on its own and submits with `ragbits submit --remote <name> --image <ref>`. Two things then become
-yours to get right: the provenance `--build-arg`s (without them the OCI labels default to
-`unknown`, which `ragbits-conform` counts as absent), and the wheelhouse, since ragbits's distributions
-are not on an index yet. From this repository's root:
+The image is built and pushed by whoever owns the project — by hand, in a CI pipeline, from this
+`Dockerfile` or one with a different base or an extra stage. Two things are yours to get right: the
+provenance `--build-arg`s (without them the OCI labels default to `unknown`, which `ragbits-conform`
+counts as absent), and the wheelhouse, since ragbits's distributions are not on an index yet. From
+this repository's root:
 
 ```sh
 # 1. A wheel per distribution requirements.txt names, plus the first-party packages those depend on
