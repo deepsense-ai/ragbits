@@ -4,8 +4,8 @@ import {
   PetPreview,
   type Collection,
   type PetAnimation,
-} from "@ragbits-ext/pets";
-import "@ragbits-ext/pets/style.css";
+} from "@ragbits/pets";
+import "@ragbits/pets/style.css";
 import {
   allows,
   PETS_READ,

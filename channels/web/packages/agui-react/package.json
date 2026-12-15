@@ -10,7 +10,7 @@
     "directory": "channels/web/packages/agui-react"
   },
   "publishConfig": {
-    "access": "restricted"
+    "access": "public"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -36,7 +36,7 @@
     "build": "node ../../scripts/build-lib.mjs"
   },
   "dependencies": {
-    "@ragbits/agui": "*",
+    "@ragbits/agui": "^0.1.0",
     "dompurify": "^3.4.11",
     "marked": "^18.0.5"
   },

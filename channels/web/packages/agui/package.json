@@ -10,7 +10,7 @@
     "directory": "channels/web/packages/agui"
   },
   "publishConfig": {
-    "access": "restricted"
+    "access": "public"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",

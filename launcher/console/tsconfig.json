@@ -17,7 +17,7 @@
     "types": ["vite/client", "@testing-library/jest-dom"],
     "baseUrl": ".",
     "paths": {
-      "@ragbits-ext/pets": ["../../extensions/rb2-pets/src/rb2/pets/ui/src/index.tsx"],
+      "@ragbits/pets": ["../../extensions/rb2-pets/src/rb2/pets/ui/src/index.tsx"],
       "@ragbits/chat": ["../../channels/web/packages/chat/src/index.ts"],
       "@ragbits/agui": ["../../channels/web/packages/agui/src/index.ts"],
       "@ragbits/agui/fixtures": ["../../channels/web/packages/agui/src/fixtures/index.ts"],

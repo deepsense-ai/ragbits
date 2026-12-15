@@ -276,14 +276,15 @@ extensions/rb2-trip-notes/src/rb2/trip_notes/
 ├── __init__.py          surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")}
 ├── store.py, router.py  written too; pyproject.toml and README.md sit three levels up
 └── ui/
-    ├── package.json     "@ragbits-ext/trip-notes", private; peers: react, react-dom, @ragbits/agui, @ragbits/agui-react, @ragbits/chat
+    ├── package.json     "@ragbits/trip-notes", private; peers: react, react-dom, @ragbits/agui, @ragbits/agui-react, @ragbits/chat
     ├── tsconfig.json    extends channels/web/tsconfig.plugin.json, includes src
     └── src/index.tsx    export default plugin   (a ChatPlugin named "trip_notes")
 ```
 
 - The entry is `src/index.tsx` and its default export is the plugin.
 - `ui_dir` must hold a `package.json`; `ragbits-ui` stops with an error when it does not.
-- `npm run build:extensions` picks up packages named `@ragbits-ext/*` that have a `build` script.
+- The UI package name uses the extension ID with underscores converted to dashes. The IDs `agui`, `agui_react` and `chat` are reserved for the core web packages when using `--ui`.
+- `npm run build:extensions` picks up `@ragbits/*` packages under `extensions/` that have a `build` script.
 - `package.json`'s `build` script and `tsconfig.json` both point six directories up to `channels/web`. They are written for an extension that lives under `extensions/` in a checkout of the repository.
 - A `surfaces` value under the web channel's id that is not a `WebSurface` stops a server that serves the web channel at boot, naming the extension.
 
@@ -297,7 +298,7 @@ No JavaScript is delivered at runtime. An extension's UI source is compiled into
 | `ragbits-ui build` | Writes the generated files into the chat app, runs its `npm run build`, and checks the result names every extension it composed. |
 | `ragbits-ui build --out DIR` | Also copies the built bundle to `DIR`, replacing what was there. This is the line an image build uses. |
 | `ragbits-ui build --compose-only` | Writes the generated files and skips the npm build. |
-| `npm run build:extensions` | In `channels/web`: the library build of every `@ragbits-ext/*` package under the repository's `extensions/`, each into its own `dist/`. For a host that imports a web surface by package name. |
+| `npm run build:extensions` | In `channels/web`: the library build of every `@ragbits/*` package under the repository's `extensions/`, each into its own `dist/`. For a host that imports a web surface by package name. |
 
 `ragbits-ui` is installed with the `rb2` Python package and needs Node and npm. Other flags of `build`: `--app-dir` builds a chat app you name, `--channel` picks one when several installed channels declare an app, `--work-dir` keeps the staged copy and its `node_modules` between builds, and `--npm` names the npm executable.
 

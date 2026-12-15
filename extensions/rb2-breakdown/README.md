@@ -128,4 +128,4 @@ breakdown belongs to its author: every route answers for the caller's own breakd
 - Erasing a deep dive unbinds it and keeps its content on the canvas.
 - Removing a section on the canvas unbinds its deep dives.
 
-Import `@ragbits-ext/breakdown/style.css` and the default plugin when composing a chat UI.
+Import `@ragbits/breakdown/style.css` and the default plugin when composing a chat UI.

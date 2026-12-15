@@ -46,7 +46,7 @@ from rb2.pets import Pet
 pets(pets=[Pet("kettle", "Kettle", "Acme's own. Use the helpdesk on five days.", active_days=5)])
 ```
 
-The server only lists the pet. Its drawings (every animation frame) are added to the chat UI's catalog with `addPets(...)` from `@ragbits-ext/pets`, before the chat renders.
+The server only lists the pet. Its drawings (every animation frame) are added to the chat UI's catalog with `addPets(...)` from `@ragbits/pets`, before the chat renders.
 
 ## What people see {#what-people-see}
 

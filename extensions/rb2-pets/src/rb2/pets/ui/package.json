@@ -1,5 +1,5 @@
 {
-  "name": "@ragbits-ext/pets",
+  "name": "@ragbits/pets",
   "version": "0.1.0",
   "type": "module",
   "description": "Selectable animated pets, user collection, and animation previews",
@@ -10,7 +10,7 @@
     "directory": "extensions/rb2-pets/src/rb2/pets/ui"
   },
   "publishConfig": {
-    "access": "restricted"
+    "access": "public"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -34,9 +34,9 @@
     "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
   },
   "peerDependencies": {
-    "@ragbits/agui": "*",
-    "@ragbits/agui-react": "*",
-    "@ragbits/chat": "*",
+    "@ragbits/agui": "^0.1.0",
+    "@ragbits/agui-react": "^0.1.0",
+    "@ragbits/chat": "^0.1.0",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
   },

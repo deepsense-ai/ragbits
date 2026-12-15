@@ -14,7 +14,7 @@ The launcher console's Pets page previews every animation of Ragbits's pets and 
 collections. Its read and manage permissions are separate. The application resolves
 target accounts through its user directory; the browser cannot choose a tenant.
 
-Import `@ragbits-ext/pets/style.css` and the default plugin when composing a chat UI;
+Import `@ragbits/pets/style.css` and the default plugin when composing a chat UI;
 `petsPlugin({ entry: false })` leaves out the Pets workspace entry for a host that shows
 `PetPicker` in its own settings.
 Custom surfaces use the exported moments, `TourPet`, and schedule/MCP helpers.

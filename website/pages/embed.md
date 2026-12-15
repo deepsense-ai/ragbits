@@ -23,7 +23,7 @@ Add the repository to your project, as a git submodule or a clone under `vendor/
 ```json title="package.json"
 {
   "workspaces": ["vendor/ragbits/channels/web/packages/*"],
-  "dependencies": { "@ragbits/chat": "*", "@ragbits/agui": "*", "@ragbits/agui-react": "*" }
+  "dependencies": { "@ragbits/chat": "^0.1.0", "@ragbits/agui": "^0.1.0", "@ragbits/agui-react": "^0.1.0" }
 }
 ```
 

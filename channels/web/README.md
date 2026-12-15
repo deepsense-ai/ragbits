@@ -16,7 +16,7 @@ An AG-UI-native React frontend: the UI renders protocol events directly — ther
 | `apps/event-browser`  | `event-browser`       | The protocol catalog: every event type with wire payload + rendered card, and replayable scenario logs (dev server on :5174). |
 
 Apps import package *sources* via Vite aliases — there is no package build step before `dev`.
-The extension web surfaces (`@ragbits-ext/*`, at `../../extensions/*/src/rb2/*/ui`) are members of this
+The extension web surfaces (`@ragbits/*`, at `../../extensions/*/src/rb2/*/ui`) are members of this
 workspace too, so one `npm install` links them; `ragbits-ui build` compiles their sources into the
 chat app. A host *outside* this repo imports the packages and web surfaces from their library
 build instead — see [Library build](#library-build).
@@ -44,10 +44,10 @@ per module, and (for `@ragbits/agui-react`) the stylesheets — and its `package
 `types` and `exports` point there.
 
 ```bash
-npm run build:lib                         # all seven: packages first, then the web surfaces
+npm run build:lib                         # core libraries first, then all extension UIs
 npm run build:packages                    # @ragbits/agui, @ragbits/agui-react, @ragbits/chat
-npm run build:extensions                  # @ragbits-ext/bugreports, connections, feedback, settings
-npm run build -w @ragbits-ext/settings      # any one of them
+npm run build:extensions                  # all extension UIs under extensions/
+npm run build -w @ragbits/settings        # one extension UI
 ```
 
 Each package's `build` script runs `scripts/build-lib.mjs` from the package directory. The
@@ -56,11 +56,9 @@ from `src/<name>.ts[x]` (or `src/<name>/index.ts[x]`); any other `./dist/...` ta
 from the same path under `src/`. To add an entry, add an export. Every bare import (`react`,
 `@ragbits/*`, `dompurify`, `marked`) stays external — the consumer's bundler resolves it.
 
-`npm run smoke` (`scripts/consumer-smoke.sh`) is the acceptance test: it `npm pack`s the chat
-package, its two dependencies and the settings web surface, installs the tarballs into a
-temporary project with react and TypeScript, typechecks an import of both under
-`moduleResolution: bundler` and `node16`, and imports both in plain Node. Nothing from this
-workspace's `node_modules` is reachable there.
+`npm run smoke` packs the three libraries and every extension UI, installs the tarballs in a
+temporary React project and checks their imports with TypeScript's `bundler` and `node16` module
+resolution. It also loads the widget and registers each plugin in Node, outside this workspace.
 
 ### Consuming from another project
 
@@ -76,20 +74,20 @@ workspace members of your project — the same shape this workspace uses, and th
     "vendor/ragbits/extensions/*/src/rb2/*/ui"
   ],
   "dependencies": {
-    "@ragbits/chat": "*",
-    "@ragbits-ext/settings": "*"
+    "@ragbits/chat": "^0.1.0",
+    "@ragbits/settings": "^0.1.0"
   }
 }
 ```
 
 ```bash
 npm install
-npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat -w @ragbits-ext/settings
+npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat -w @ragbits/settings
 ```
 
 ```tsx
 import { ChatWidget, registerChatPlugin } from '@ragbits/chat'
-import settings from '@ragbits-ext/settings'
+import settings from '@ragbits/settings'
 import '@ragbits/agui-react/theme.css'
 import '@ragbits/agui-react/themes/deepsense.css'
 
@@ -105,7 +103,7 @@ utility CSS, so a host using Tailwind v4 adds the packages to its sources:
 @import '@ragbits/agui-react/theme.css';
 @source '../node_modules/@ragbits/agui-react/dist';
 @source '../node_modules/@ragbits/chat/dist';
-@source '../node_modules/@ragbits-ext/settings/dist';
+@source '../node_modules/@ragbits/settings/dist';
 ```
 
 A web surface registered this way is one the host enables unconditionally; the server's

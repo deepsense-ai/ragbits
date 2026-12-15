@@ -280,7 +280,7 @@ Permission ids are `admin:<extension id>:<action>`; the launcher publishes them 
 
 ## Ship UI into the chat
 
-`--ui` writes `src/rb2/<id>/ui/` (`package.json` named `@ragbits-ext/<id-with-dashes>`, `src/index.tsx`
+`--ui` writes `src/rb2/<id>/ui/` (`package.json` named `@ragbits/<id-with-dashes>`, `src/index.tsx`
 exporting a `ChatPlugin`). Declare it: `surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")}`.
 
 ```tsx

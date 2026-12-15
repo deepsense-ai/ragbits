@@ -1,4 +1,4 @@
-// Build every extension's web surface — each `@ragbits-ext/*` workspace under ../../extensions — so a
+// Build every extension's web surface — each `@ragbits/*` workspace under ../../extensions — so a
 // new extension's UI is built without editing a list (the parts table, not a script, is
 // where the set of extensions is written down).
 import { execFileSync } from "node:child_process";
@@ -16,7 +16,7 @@ for (const dist of readdirSync(extensions).sort()) {
         const manifest = join(src, pkg, "ui", "package.json");
         if (!existsSync(manifest)) continue;
         const { name, scripts } = JSON.parse(readFileSync(manifest, "utf8"));
-        if (name?.startsWith("@ragbits-ext/") && scripts?.build) names.push(name);
+        if (name?.startsWith("@ragbits/") && scripts?.build) names.push(name);
     }
 }
 if (names.length === 0) throw new Error("no extension web surfaces found under ../../extensions");

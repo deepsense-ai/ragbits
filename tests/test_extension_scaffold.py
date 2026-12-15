@@ -41,6 +41,13 @@ def build_and_load(root: Path, module: str, group: str, name: str, monkeypatch: 
     return entry.load()
 
 
+@pytest.mark.parametrize("name", ["agui", "agui_react", "chat"])
+def test_ui_cannot_shadow_core_package(tmp_path: Path, name: str) -> None:
+    with pytest.raises(SystemExit, match="core web package"):
+        main(["new", name, "--dir", str(tmp_path), "--ui"])
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("ui", [False, True])
 def test_extension_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ui: bool) -> None:
     name = "trip_notes" if ui else "plain_notes"
@@ -55,7 +62,7 @@ def test_extension_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ui: bo
         assert surface == root / "site/rb2/trip_notes/ui"
         assert (surface / "src/index.tsx").is_file()
         manifest = json.loads((surface / "package.json").read_text())
-        assert manifest["name"] == "@ragbits-ext/trip-notes"
+        assert manifest["name"] == "@ragbits/trip-notes"
         source = root / "src/rb2/trip_notes/ui"
         script = manifest["scripts"]["build"].split()[1]
         base = json.loads((surface / "tsconfig.json").read_text())["extends"]

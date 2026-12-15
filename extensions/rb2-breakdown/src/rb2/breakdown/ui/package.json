@@ -1,5 +1,5 @@
 {
-  "name": "@ragbits-ext/breakdown",
+  "name": "@ragbits/breakdown",
   "version": "0.1.0",
   "type": "module",
   "description": "Break a larger piece of work into sections on a canvas beside the chat, each worked in a nested deep dive",
@@ -10,7 +10,7 @@
     "directory": "extensions/rb2-breakdown/src/rb2/breakdown/ui"
   },
   "publishConfig": {
-    "access": "restricted"
+    "access": "public"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -33,9 +33,9 @@
     "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
   },
   "peerDependencies": {
-    "@ragbits/agui": "*",
-    "@ragbits/agui-react": "*",
-    "@ragbits/chat": "*",
+    "@ragbits/agui": "^0.1.0",
+    "@ragbits/agui-react": "^0.1.0",
+    "@ragbits/chat": "^0.1.0",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
   },

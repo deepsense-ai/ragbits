@@ -206,7 +206,7 @@ app.configure([{id}(greeting="Hello")])
 
 _UI_PACKAGE = """\
 {{
-  "name": "@ragbits-ext/{dash}",
+  "name": "@ragbits/{dash}",
   "version": "0.1.0",
   "type": "module",
   "private": true,
@@ -221,9 +221,9 @@ _UI_PACKAGE = """\
     "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
   }},
   "peerDependencies": {{
-    "@ragbits/agui": "*",
-    "@ragbits/agui-react": "*",
-    "@ragbits/chat": "*",
+    "@ragbits/agui": "^0.1.0",
+    "@ragbits/agui-react": "^0.1.0",
+    "@ragbits/chat": "^0.1.0",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
   }}
@@ -319,6 +319,8 @@ def new_extension(ext_id: str, directory: Path, *, ui: bool) -> Path:
     if not EXTENSION_ID_RE.fullmatch(ext_id):
         raise SystemExit(f"{ext_id!r} is not an extension id: use [a-z][a-z0-9_]*")
     dash = ext_id.replace("_", "-")
+    if ui and dash in {"agui", "agui-react", "chat"}:
+        raise SystemExit(f"@ragbits/{dash} is a core web package. Choose another extension id for --ui.")
     root = directory / f"rb2-{dash}"
     if root.exists():
         raise SystemExit(f"{root} already exists")

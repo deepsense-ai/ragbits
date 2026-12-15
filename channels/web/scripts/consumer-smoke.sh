@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-# Prove the built output is consumable from *outside* this repo: a throwaway project in a
-# temporary directory installs `@ragbits/chat` and one extension web surface from the tarballs
-# `npm pack` makes of them — exactly what a registry would serve, and what `files` lets out — then
-#   - typechecks a TS file importing both, with the bundler and the node16 module resolutions;
-#   - imports both in plain Node and checks the exports are real values.
-# Nothing from this workspace's node_modules is reachable there — every import must resolve
-# through the packages' own `exports`. Run `npm run build:lib` first; `npm run smoke` does both.
+# Install the packed libraries and extension UIs outside the workspace. Check the
+# public exports in TypeScript and Node without any workspace aliases or links.
+# Run npm run build:lib first.
 set -euo pipefail
 
 web=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 repo=$(cd "$web/../.." && pwd)
-settings_ui="$repo/extensions/rb2-settings/src/rb2/settings/ui"
+plugins=("$repo"/extensions/*/src/rb2/*/ui/package.json)
 
-for pkg in "$web/packages/agui" "$web/packages/agui-react" "$web/packages/chat" "$settings_ui"; do
+for pkg in "$web/packages/agui" "$web/packages/agui-react" "$web/packages/chat" "${plugins[@]%/package.json}"; do
     [[ -f "$pkg/dist/index.js" && -f "$pkg/dist/index.d.ts" ]] || {
         echo "smoke: $pkg has no dist — run \`npm run build:lib\` first" >&2
         exit 1
@@ -28,7 +24,15 @@ tarball() {
 agui_tgz=$(tarball "$web/packages/agui")
 agui_react_tgz=$(tarball "$web/packages/agui-react")
 chat_tgz=$(tarball "$web/packages/chat")
-settings_tgz=$(tarball "$settings_ui")
+plugin_names=()
+for manifest in "${plugins[@]}"; do
+    name=$(node -p 'require(process.argv[1]).name' "$manifest")
+    [[ "$name" == @ragbits/* ]] || { echo "unexpected plugin name: $name" >&2; exit 1; }
+    plugin_names+=("$name")
+    tgz=$(tarball "${manifest%/package.json}")
+    printf '    "%s": "file:./%s",\n' "$name" "$tgz" >> "$work/plugins.fragment"
+    printf "registerChatPlugin((await import('%s')).default)\n" "$name" >> "$work/plugins.ts"
+done
 cd "$work"
 
 cat > package.json <<JSON
@@ -40,7 +44,7 @@ cat > package.json <<JSON
     "@ragbits/agui": "file:./$agui_tgz",
     "@ragbits/agui-react": "file:./$agui_react_tgz",
     "@ragbits/chat": "file:./$chat_tgz",
-    "@ragbits-ext/settings": "file:./$settings_tgz",
+$(cat plugins.fragment)
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -53,21 +57,18 @@ cat > package.json <<JSON
 JSON
 
 cat > consumer.ts <<'TS'
-import { ChatWidget, registerChatPlugin, type ChatPlugin } from '@ragbits/chat'
+import { ChatWidget, registerChatPlugin } from '@ragbits/chat'
 import { HistoryClient } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
-import settings from '@ragbits-ext/settings'
 
-const plugin: ChatPlugin = settings
-registerChatPlugin(plugin)
 export const widget: typeof ChatWidget = ChatWidget
 export const client = new HistoryClient({ baseUrl: 'http://localhost:8100' })
 export const icon: typeof Icon = Icon
 TS
+cat plugins.ts >> consumer.ts
 
 cat > consumer.mjs <<'JS'
 import { ChatWidget, ChatPopup, registerChatPlugin } from '@ragbits/chat'
-import settings from '@ragbits-ext/settings'
 
 const check = (ok, what) => {
     if (!ok) {
@@ -77,8 +78,12 @@ const check = (ok, what) => {
 }
 check(typeof ChatWidget === 'function', 'ChatWidget is not a function')
 check(typeof ChatPopup === 'function', 'ChatPopup is not a function')
-check(settings?.name === 'settings' && typeof settings.Ui === 'function', 'settings plugin has no name/Ui')
-registerChatPlugin(settings)
+for (const name of process.argv.slice(2)) {
+    const { default: plugin } = await import(name)
+    check(plugin?.name === name.slice('@ragbits/'.length).replaceAll('-', '_'), `${name} has an unexpected plugin name`)
+    if (name === '@ragbits/settings') check(typeof plugin.Ui === 'function', 'settings plugin has no Ui')
+    registerChatPlugin(plugin)
+}
 // The stylesheet exports resolve to real files in the dist.
 for (const css of ['@ragbits/agui-react/theme.css', '@ragbits/agui-react/themes/deepsense.css']) {
     const url = new URL(import.meta.resolve(css))
@@ -109,4 +114,4 @@ JSON
     echo "smoke: typecheck ok (moduleResolution: $resolution)"
 done
 
-node consumer.mjs
+node consumer.mjs "${plugin_names[@]}"
