@@ -101,11 +101,25 @@ and incur storage charges until deleted or expired by bucket lifecycle rules.
 
 ### Publish a release
 
-1. Configure the GitHub environment `pypi` and a matching PyPI trusted publisher on **each**
-   project using the [browser-agent prompt](.github/pypi-trusted-publisher.txt). Protect release
-   tags and restrict the environment to release tags. Add new workspace members to the prompt.
-2. Check the manual build and CI on the intended commit. Align all Python package versions.
-3. Push a tag consisting of `v` and that exact version, for example `v0.1.0`. This creates a
+1. In GitHub **Settings → Environments**, create `pypi` in `deepsense-ai/ragbits`. Under
+   **Deployment branches and tags**, allow only release tags matching `v[0-9]*`. Protect those
+   tags with a repository ruleset that restricts creation, updates and deletion to release managers.
+2. From the repository root, list the projects the release workflow builds. Repeat this check
+   whenever workspace membership changes.
+
+   ```sh
+   PYTHONPATH=bin uv run --no-project --python 3.12 python -c \
+     'from build_site import workspace_projects; print(*sorted(workspace_projects()), sep="\n")'
+   ```
+
+3. For **each** existing project, open **Manage → Publishing** on PyPI and
+   [add a GitHub publisher](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
+   For a new project, [add a pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+   under your PyPI account's **Publishing** settings and enter the exact project name from step 2.
+   In both cases set owner to `deepsense-ai`, repository to `ragbits`, workflow filename to
+   `packages.yml` and environment to `pypi`. Verify all four fields before tagging.
+4. Check the manual build and CI on the intended commit. Align all Python package versions.
+5. Push a tag consisting of `v` and that exact version, for example `v0.1.0`. This creates a
    GitHub prerelease and publishes the validated distributions to **production PyPI**. A GitHub
    prerelease label does not make a stable Python version a prerelease. Use a version such as
    `0.1.0rc1` for a release candidate.

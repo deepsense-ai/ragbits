@@ -1,5 +1,1 @@
 blank_issues_enabled: true
-contact_links:
-  - name: Security vulnerability
-    url: https://github.com/deepsense-ai/ragbits/security/advisories/new
-    about: Report a vulnerability privately; please do not open a public issue.

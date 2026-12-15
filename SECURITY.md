@@ -2,11 +2,11 @@
 
 ## Reporting a vulnerability
 
-Please report a suspected vulnerability privately, through GitHub's
-[private vulnerability reporting](https://github.com/deepsense-ai/ragbits/security/advisories/new)
-for this repository. Do not open a public issue or pull request for it.
+Do not disclose a suspected vulnerability in a public issue or pull request. If the
+repository's **Security → Advisories** page offers **Report a vulnerability**, use that
+private form. Otherwise, ask a maintainer for a private channel before sharing any details.
 
-Include what you can of:
+Include as much of the following information as possible in your private report.
 
 - the affected package and version (or commit),
 - what an attacker can do, and what they need in order to do it,
@@ -20,7 +20,7 @@ advisory unless you ask us not to.
 | Version | Supported |
 | --- | --- |
 | 2.x (`rb2*` packages) | Yes |
-| 1.x (`ragbits*` packages) | See the `v1` branch |
+| 1.x (`ragbits*` packages) | Support status unspecified |
 
 ## Scope
 

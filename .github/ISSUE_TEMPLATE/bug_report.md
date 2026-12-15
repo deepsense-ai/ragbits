@@ -4,6 +4,8 @@ about: Something does not work the way the documentation says
 labels: bug
 ---
 
+For suspected vulnerabilities, follow SECURITY.md. Do not post security details here.
+
 **What happened**
 
 **What you expected**

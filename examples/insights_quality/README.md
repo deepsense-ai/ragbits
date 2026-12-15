@@ -11,6 +11,16 @@ mise run dev insights_quality     # chat at http://localhost:8000/, console at /
 
 Sign in on the developer page with the role `admin` to see every console page.
 
+## Run with a local password account
+
+From the repository root, run `examples/insights_quality/serve.sh` to build and start the launcher
+with password sign-in only. Open `http://127.0.0.1:8320/` for chat or `http://127.0.0.1:8320/admin/`
+for the console. Set `PORT` to change the loopback port.
+
+On first launch the script creates an owner account. It defaults to `admin@ragbits.local` and
+saves a generated password in `examples/insights_quality/.ragbits/password`. Set `INSIGHTS_USER`
+and `INSIGHTS_PASSWORD` before first launch to supply your own credentials.
+
 ## What is configured where
 
 Everything below is the application's, in [`server.py`](server.py) (`app.configure([...])`). The

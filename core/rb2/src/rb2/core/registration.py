@@ -55,7 +55,7 @@ AgentFunction = Callable[..., AsyncIterator[Any]]
 class UserContext:
     """Who and where a run is for — the request-scoped identity handed to agent functions.
 
-    ``user_id``/``email``/``groups``/``roles`` come from the authenticated ``Principal`` (Task 0002)
+    ``user_id``/``email``/``groups``/``roles`` come from the authenticated ``Principal``
     — never from client-supplied ``forwardedProps``, which stays available for genuinely app-level
     settings.
 

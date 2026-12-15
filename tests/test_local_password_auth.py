@@ -1,4 +1,4 @@
-"""Task 0112 — the local username/password auth provider.
+"""The local username/password auth provider.
 
 Covers the three layers the provider actually spans: the ``auth/credentials`` table (the hash never
 reaching a profile read), the login/change/set routes, and the end-to-end result — that a locally

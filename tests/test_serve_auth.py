@@ -1,4 +1,4 @@
-"""Task 0002 — auth: session store round-trips, embed tokens, and the ``get_principal`` dependency.
+"""Auth: session store round-trips, embed tokens, and the ``get_principal`` dependency.
 
 Runs against the shared embedded database (``db_conn`` fixture). The ``auth/*`` tables are
 deliberately not tenant-scoped (identity precedes tenancy — see ``rb2.auth.tables``), so tests
@@ -271,10 +271,7 @@ def app_client(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("EMBED_SIGNING_SECRET", "test-embed-secret")
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    # Neutralize real Google credentials a developer's local .env may have set — without this,
-    # _default_auth_config() silently picks them up and "auth unconfigured" tests below stop
-    # testing what they claim to (caught by diffing behavior against a real .env during Task 0002
-    # verification: this fixture built a real AuthConfig from a dev machine's .env unnoticed).
+    # Keep local .env credentials from silently configuring sign-in in the unconfigured auth tests.
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     app = build_fastapi_app(
