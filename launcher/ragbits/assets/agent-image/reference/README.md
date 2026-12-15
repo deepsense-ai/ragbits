@@ -63,6 +63,11 @@ steps. A `skipped` count above zero means the image is missing the surface a pro
 against, not that the property does not apply — the eight `launcher.*` ones skip whenever
 `/api/auth/admin/users` is absent, which is what `rb2-auth` in `requirements.txt` is there for.
 
-Note `rb2-db` is a native wheel: a wheelhouse built on a host with a newer glibc than the image
-base may not import inside the container. The CI job builds its wheels on the same Debian family
-the image runs; do the same if step 3 fails on an `import rb2.db` error.
+`rb2-db` is a native wheel, so step 1 does not build it on the host, which would tag it for macOS
+on a Mac and for its own glibc on Linux. It builds it from its sdist in a container
+(`core/rb2-db/linux-wheel.Dockerfile`, `manylinux_2_28`) for the Docker daemon's own platform: that
+needs Docker with buildx, and `cargo` on the host to write the sdist. For another platform, pass the
+same `--platform linux/amd64` (or `linux/arm64`) to steps 1 and 2. The wheel cross-compiles without
+emulation, but the image's own build then runs emulated, and so would step 3: treat an emulated
+image's `termination.*` results as unreliable (emulation does not reproduce how the kernel treats
+PID 1's signals) and leave that platform's verdict to a host of its own CPU.

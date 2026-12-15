@@ -170,6 +170,98 @@ def test_the_wheelhouse_builder_refuses_a_name_no_workspace_member_provides(tmp_
     assert not (tmp_path / "out").exists()
 
 
+# A native wheel built on the host is tagged for the host — macOS on a Mac — and the image is Linux:
+# `uv pip install` in the image then finds no rb2-db wheel for its platform. So the native packages'
+# wheels come from a container, built for the image's platform, and the builder refuses any other.
+
+AARCH64_WHEEL = "rb2_db-0.1.0-cp310-abi3-manylinux_2_28_aarch64.whl"
+
+
+def _fake_builds(monkeypatch, wh, *, container_leaves: list[str]) -> list[list[str]]:
+    """Stand in for uv and docker: record every argv, have `uv build --wheel` drop a pure wheel and
+    the container build drop `container_leaves` where its `--output` points."""
+    calls: list[list[str]] = []
+
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        if argv[:3] == ["docker", "buildx", "build"]:
+            output = next(arg for arg in argv if arg.startswith("type=local,dest="))
+            dest = Path(output.split("dest=", 1)[1])
+            dest.mkdir(parents=True, exist_ok=True)
+            for name in container_leaves:
+                (dest / name).write_bytes(b"")
+        elif argv[:3] == ["uv", "build", "--wheel"]:
+            out = Path(argv[argv.index("--out-dir") + 1])
+            name = argv[argv.index("--package") + 1].replace("-", "_")
+            (out / f"{name}-0.1.0-py3-none-any.whl").write_bytes(b"")
+        return wh.subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(wh.subprocess, "run", run)
+    return calls
+
+
+def test_every_native_package_ships_the_recipe_for_its_linux_wheel():
+    wh = _wheelhouse()
+    native = wh.native_packages()
+
+    assert "rb2-db" in native, "rb2-db is built with maturin; the builder no longer sees it as native"
+    for name, directory in native.items():
+        assert (directory / wh.LINUX_WHEEL_DOCKERFILE).is_file(), f"{name} has no {wh.LINUX_WHEEL_DOCKERFILE}"
+
+
+def test_rb2_db_is_built_from_its_sdist_in_a_container_for_the_image_platform(tmp_path, monkeypatch):
+    wh = _wheelhouse()
+    calls = _fake_builds(monkeypatch, wh, container_leaves=[AARCH64_WHEEL])
+
+    assert wh.main(["build_agent_wheelhouse.py", str(tmp_path), "--platform", "linux/arm64"]) == 0
+
+    host_builds = [call[call.index("--package") + 1] for call in calls if call[:3] == ["uv", "build", "--wheel"]]
+    assert "rb2-db" not in host_builds
+    sdists = [call[call.index("--package") + 1] for call in calls if call[:3] == ["uv", "build", "--sdist"]]
+    assert sdists == ["rb2-db"]
+    (container,) = [call for call in calls if call[:3] == ["docker", "buildx", "build"]]
+    assert container[container.index("--platform") + 1] == "linux/arm64"
+    assert container[container.index("-f") + 1].endswith("core/rb2-db/linux-wheel.Dockerfile")
+    assert (tmp_path / AARCH64_WHEEL).is_file()
+    assert {f"{name.replace('-', '_')}-0.1.0-py3-none-any.whl" for name in host_builds} <= {
+        path.name for path in tmp_path.glob("*.whl")
+    }
+
+
+@pytest.mark.parametrize(
+    "container_leaves",
+    [
+        pytest.param(["rb2_db-0.1.0-cp310-abi3-manylinux_2_28_x86_64.whl"], id="another-cpu"),
+        pytest.param(["rb2_db-0.1.0-cp310-abi3-macosx_11_0_arm64.whl"], id="host-tagged"),
+        pytest.param([AARCH64_WHEEL, "rb2_db-0.2.0-cp310-abi3-manylinux_2_28_aarch64.whl"], id="two-wheels"),
+        pytest.param([], id="none"),
+    ],
+)
+def test_a_native_wheel_not_tagged_for_the_image_platform_is_refused(tmp_path, monkeypatch, capsys, container_leaves):
+    wh = _wheelhouse()
+    _fake_builds(monkeypatch, wh, container_leaves=container_leaves)
+
+    assert wh.main(["build_agent_wheelhouse.py", str(tmp_path), "--platform", "linux/arm64"]) == 1
+    assert "manylinux_2_28_aarch64" in capsys.readouterr().err
+    assert not list(tmp_path.glob("rb2_db-*.whl"))
+
+
+def test_without_docker_the_builder_stops_before_building_anything(tmp_path, monkeypatch, capsys):
+    wh = _wheelhouse()
+    calls: list[list[str]] = []
+
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        raise FileNotFoundError(2, "No such file or directory", "docker")
+
+    monkeypatch.setattr(wh.subprocess, "run", run)
+
+    assert wh.main(["build_agent_wheelhouse.py", str(tmp_path / "out")]) == 1
+    assert "Docker" in capsys.readouterr().err
+    assert calls == [["docker", "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"]]
+    assert not (tmp_path / "out").exists()
+
+
 def test_nothing_still_spells_the_wheelhouse_list_by_hand():
     """The half that stops the copies coming back. A `uv build --wheel` naming a package, aimed at the
     image's wheelhouse, is a list that can drift from requirements.txt again."""

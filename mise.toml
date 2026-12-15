@@ -155,15 +155,20 @@ description = "Build the single-project ragbits launcher binary"
 run = "cargo build --release -p ragbits"
 
 [tasks."image:conform"]
-description = "Build the reference agent image and hold it to its contract (ragbits-conform)"
+description = "Build the reference agent image and hold it to its contract (ragbits-conform); for the Docker daemon's own platform, or $RAGBITS_IMAGE_PLATFORM (linux/amd64, linux/arm64)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 wheels=launcher/ragbits/assets/agent-image/reference/wheels
+# The wheelhouse and the image have to agree on the platform: rb2-db's wheel is native, built in a
+# container for this platform (bin/build_agent_wheelhouse.py), never on the host.
+# (mise renders task scripts as Tera templates: `raw` keeps docker's own Go template intact.)
+platform="${RAGBITS_IMAGE_PLATFORM:-linux/$(docker version --format '{% raw %}{{.Server.Arch}}{% endraw %}')}"
 # Derived from requirements.txt, not listed here: the image installs from this wheelhouse alone, so
 # the two have to agree, and four hand-written copies of the list had already drifted apart.
-uv run python bin/build_agent_wheelhouse.py "$wheels"
+uv run python bin/build_agent_wheelhouse.py "$wheels" --platform "$platform"
 docker buildx build launcher/ragbits/assets/agent-image/reference -f launcher/ragbits/assets/agent-image/Dockerfile \
+  --platform "$platform" \
   --build-context wheelhouse="$wheels" \
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
   --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \
@@ -172,15 +177,20 @@ uv run ragbits-conform --image ragbits-reference-agent:conform
 """
 
 [tasks."test:pod-boundary"]
-description = "Prove cancellation crosses the pod boundary: build the reference agent image, run the disconnect and SIGTERM e2e against it"
+description = "Prove cancellation crosses the pod boundary: build the reference agent image, run the disconnect and SIGTERM e2e against it; for the Docker daemon's own platform, or $RAGBITS_IMAGE_PLATFORM"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 wheels=launcher/ragbits/assets/agent-image/reference/wheels
+# The wheelhouse and the image have to agree on the platform: rb2-db's wheel is native, built in a
+# container for this platform (bin/build_agent_wheelhouse.py), never on the host.
+# (mise renders task scripts as Tera templates: `raw` keeps docker's own Go template intact.)
+platform="${RAGBITS_IMAGE_PLATFORM:-linux/$(docker version --format '{% raw %}{{.Server.Arch}}{% endraw %}')}"
 # Derived from requirements.txt, not listed here: the image installs from this wheelhouse alone, so
 # the two have to agree, and four hand-written copies of the list had already drifted apart.
-uv run python bin/build_agent_wheelhouse.py "$wheels"
+uv run python bin/build_agent_wheelhouse.py "$wheels" --platform "$platform"
 docker buildx build launcher/ragbits/assets/agent-image/reference -f launcher/ragbits/assets/agent-image/Dockerfile \
+  --platform "$platform" \
   --build-context wheelhouse="$wheels" \
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
   --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \

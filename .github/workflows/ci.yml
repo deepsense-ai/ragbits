@@ -199,10 +199,10 @@ jobs:
       # Every distribution requirements.txt names is built below, with the first-party packages those
       # depend on: the image installs from this wheelhouse alone, so a package missing from it fails
       # the build with "no versions of ...".
-      # The wheelhouse needs rb2-db, a native (PyO3) wheel. It is built on the runner, not in
-      # the image's own Debian, so a glibc-symbol mismatch is possible in principle — if one ever
-      # appears, this job fails at container boot (the image never answers), which is the gate
-      # doing its job; the fix then is building the wheel in a bookworm container.
+      # The wheelhouse needs rb2-db, a native (PyO3) wheel. It is not built on the runner: the script
+      # builds it from its sdist in a container (core/rb2-db/linux-wheel.Dockerfile), manylinux_2_28
+      # for the image's platform, the same recipe a Mac runs — so it never carries the runner's glibc.
+      # Rust stays: writing that sdist needs cargo (maturin downloads a toolchain without it).
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -217,7 +217,7 @@ jobs:
       # Derived from requirements.txt rather than listed here — the same script mise's image tasks
       # call, so CI and a local build cannot carry different wheels.
       - name: Build the wheelhouse
-        run: uv run python bin/build_agent_wheelhouse.py launcher/ragbits/assets/agent-image/reference/wheels
+        run: uv run python bin/build_agent_wheelhouse.py launcher/ragbits/assets/agent-image/reference/wheels --platform linux/amd64
 
       # The image installs wheels, so only wheels ride the build context above — but these three are
       # published distributions and an unbuildable sdist would be found by whoever consumed one,
@@ -234,6 +234,7 @@ jobs:
         run: >-
           docker buildx build launcher/ragbits/assets/agent-image/reference
           -f launcher/ragbits/assets/agent-image/Dockerfile
+          --platform linux/amd64
           --build-context wheelhouse=launcher/ragbits/assets/agent-image/reference/wheels
           --build-arg GIT_REVISION=${{ github.sha }}
           --build-arg GIT_SOURCE=https://github.com/${{ github.repository }}
