@@ -6,6 +6,8 @@ lede: Run two builds of a project side by side, move people from one to the othe
 
 ## Declare revisions
 
+The names `v1` and `v2` below label two **application builds** running on Ragbits v2. To bring an older Ragbits application across, see [Move from v1 to v2](migration.html). Before sharing a store, verify that both builds can read and write the same formats. Changing weights cannot undo a schema upgrade. See [Backup and recovery](operate-backup.html).
+
 A **revision** is one build of your project that the launcher keeps running: its own code or image, a share of the traffic and a number of replicas. Each replica is one server process, called an **instance**. A project with no revisions declared is one instance of one revision named `default`.
 
 Revisions are tables under `[project]` in `ragbits.toml` (see [Configure a deployment](operate-configure.html) for the file itself):
@@ -49,7 +51,7 @@ The launcher gives every caller a stable **cohort key**, an opaque string it has
 2. A request with none of the three gets a new random key, returned as `ragbits_cohort` (`HttpOnly`, `SameSite=Lax`, one year). The cookie is only set when there is more than one instance to choose from.
 3. The key, salted with the project name, is hashed into a number below the sum of all weights. Revisions own consecutive ranges of those numbers in the order they are declared, each as wide as its weight.
 4. Inside the revision, the replica is chosen by a second hash of the key against each instance name. Changing `replicas` never moves anyone to another revision.
-5. If no instance of the assigned revision accepts a connection, the request is served by another reachable instance, of any revision, instead of being refused.
+5. If no instance of the assigned revision accepts a connection, the request is served by another reachable instance, even from a revision with weight 0. Zero weight prevents cohort assignment but leaves the instance eligible for failover.
 
 Every proxied response reports who answered it:
 
@@ -77,7 +79,7 @@ Weights are read from `ragbits.toml` when the launcher starts. The console and t
 | Step | Weights | Who moves |
 | --- | --- | --- |
 | Before | `v1: 100` | Nobody. |
-| 1. Add the new build | `v1: 100`, `v2: 0` | Nobody. `v2` runs and receives no traffic. |
+| 1. Add the new build | `v1: 100`, `v2: 0` | Nobody. `v2` runs with no assigned cohorts. |
 | 2. Canary | `v1: 90`, `v2: 10` | About a tenth of the cohorts move to `v2`. |
 | 3. Widen | `v1: 50`, `v2: 50` | About four more tenths move. The first canary cohorts stay on `v2`. |
 | 4. Cut over | `v1: 0`, `v2: 100` | The rest move. `v1` still runs. |
@@ -85,7 +87,7 @@ Weights are read from `ragbits.toml` when the launcher starts. The console and t
 
 1. Edit the weights in `ragbits.toml`, keeping the three rules.
 2. Restart the launcher: `ragbits down` then `ragbits up --daemon`, or whatever restarts it in your deployment.
-3. Check the result. A revision at weight 0 receives no routed requests, so before giving it weight ask its instance directly: on a local run, request `/health` on the replica's port (pin it with `ports`), and read its log in `state/agents/<instance>.log`. The answer names the instance. Once it has weight, read `x-ragbits-revision` on real responses.
+3. Check the result. Before assigning cohorts to a revision, ask its instance directly. On a local run, request `/health` on the replica's port (pin it with `ports`), and read its log in `state/agents/<instance>.log`. The answer names the instance. Once it has weight, read `x-ragbits-revision` on real responses.
 
 ```bash
 curl -s http://127.0.0.1:8111/health                     # the v2 replica, on its pinned port
@@ -109,7 +111,7 @@ An **execution provider** is where the launcher runs a project's instances. It s
 
 <div class="cards">
   <div class="card"><span class="id">local</span><p>The default, built into the launcher. Each instance is a child process on the launcher's machine, with its log in <code>state/agents/&lt;instance&gt;.log</code> under the deployment home.</p></div>
-  <div class="card"><span class="id">remote</span><p>A separate service the launcher calls over HTTP. It runs container images instead of directories, and is any service that speaks the <a href="https://github.com/deepsense-ai/ragbits/tree/main/contract/execution-provider/v3.md">execution-provider contract</a>.</p></div>
+  <div class="card"><span class="id">remote</span><p>A separate service the launcher calls over HTTP. It runs container images instead of directories, and must pass the launcher’s startup handshake.</p></div>
 </div>
 
 One provider is chosen at startup and kept for the life of the process. A second environment is a second deployment.
@@ -138,7 +140,12 @@ startup_s = 900
 
 The local provider uses fixed budgets: 250 ms, 2 s and 30 s for the first three.
 
-At startup the launcher asks the provider who it is and which version of the provider contract it speaks. It refuses to start when the provider is unreachable, rejects the credential or speaks another version. The credential is required because your project's environment, secrets included, crosses this connection.
+### Provider versions
+
+The launcher makes two separate checks. Protect this connection because the project's environment can include secrets.
+
+1. **Project operations require contract version 2.** The launcher calls `GET /v1/info` and requires `contract_version: 2`. The URL prefix stays `/v1/` for capabilities, registration schema and project operations. An unreachable provider, rejected credential or version mismatch stops startup. A provider returning 3 here fails even if it implements scoped runtimes.
+2. **Scoped runtimes use version 3 alongside version 2.** The scheduler reads `GET /v3/capabilities` to discover execution modes. If that request fails or lists no modes, the launcher assumes only `pooled`. The local provider also supports only `pooled`. A deployment requesting `conversation` or `user` needs a provider advertising that mode and implementing the corresponding `/v3/` runtime calls. Startup refuses an unsupported mode.
 
 ### Image-based projects {#image-based-projects}
 
@@ -163,10 +170,10 @@ storage = "10Gi"
 
 - `ragbits schema` prints the JSON Schema of `[project.config]` for the active provider. It asks the running launcher (sign in first with `ragbits login --local`); with no launcher running it prints the local provider's schema.
 - Nothing builds the image for you. Build and push it with your own pipeline, then name it in `ref`. A new image is an edit of the file and a restart, or a new revision with its own `config`.
-- The image must follow the [agent-image contract](https://github.com/deepsense-ai/ragbits/tree/main/contract/agent-image/v2.md). `ragbits-conform --image <ref>`, installed with the `ragbits` package, checks a built image against it.
-- `ragbits stop` is refused on a remote provider, because removing the workloads would delete their volumes. Give a revision weight 0 to take it out of service.
+- The `rb2` Python distribution installs `ragbits-conform`. Run `uv run ragbits-conform --image ghcr.io/acme/helpdesk:1.4.0` with Docker available to check the standalone image. Test host and agent registration and scoped execution separately with the intended provider. The image check does not exercise that handshake.
+- `ragbits stop` is refused on a remote provider, because removing the workloads would delete their volumes. A weight of 0 stops new cohort assignments. To isolate a faulty build completely, also remove it from the provider’s reachable instances while preserving its data.
 
 <div class="next">
   <a href="operate-configure.html"><small>Previous</small>Configure a deployment</a>
-  <a class="fwd" href="operate-access.html"><small>Next</small>Operator access →</a>
+  <a class="fwd" href="operate-backup.html"><small>Next</small>Backup and recovery →</a>
 </div>

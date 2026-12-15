@@ -26,6 +26,7 @@ The table names each page by the URL it is served at; its source is `pages/<name
 | `index.html` | Landing page |
 | `docs.html` | Overview: the pieces, a turn end to end, the two histories, the six integration kinds |
 | `tutorial-first-agent.html` | Tutorial: scaffold, run, brand and extend a first agent |
+| `migration.html` | Serve a v1 ChatInterface or Agent on v2, check compatibility and cut over |
 | `agents.html` | Setting up an agent on every supported SDK |
 | `app-hooks.html` | The `RagbitsApp` reference: routers, mounts, epilogue and after-reply, console tools, app config |
 | `subagents.html` | Delegating part of a turn to another agent |
@@ -48,6 +49,7 @@ The table names each page by the URL it is served at; its source is `pages/<name
 | `operate.html` | The launcher end to end: `ragbits up`, the daemon, what it hands the server |
 | `operate-configure.html` | `ragbits.toml`, storage backends, the server's environment |
 | `operate-rollouts.html` | Revisions, rollouts and execution providers |
+| `operate-backup.html` | Back up and restore redb, SQLite and PostgreSQL deployments, rehearse upgrades and recover |
 | `operate-access.html` | Console roles, the remote CLI, service accounts, lock-out |
 | `sign-in.html` | Password, Microsoft 365, generic OIDC, identity linking |
 | `retention.html` | What is kept, deleting, erasing and the retention purge |

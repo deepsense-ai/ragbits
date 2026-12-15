@@ -188,7 +188,8 @@
   var NAV = [
     { title: "Get started", items: [
       ["docs.html", "Overview"],
-      ["tutorial-first-agent.html", "Your first agent", "Tutorial"]
+      ["tutorial-first-agent.html", "Your first agent", "Tutorial"],
+      ["migration.html", "Move from v1 to v2"]
     ] },
     { title: "Guides", items: [
       ["agents.html", "Setting up an agent"],
@@ -221,6 +222,7 @@
       ["operate.html", "Run a project"],
       ["operate-configure.html", "Configure a deployment"],
       ["operate-rollouts.html", "Revisions and rollouts"],
+      ["operate-backup.html", "Backup and recovery"],
       ["operate-access.html", "Operator access"],
       ["sign-in.html", "Sign-in providers"],
       ["retention.html", "Retention and erasure"],
