@@ -1,0 +1,143 @@
+"""Static release and development hosting checks. Run with uv run --group website pytest tests/test_website.py."""
+
+import re
+import subprocess
+import threading
+from contextlib import contextmanager
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+import pytest
+
+
+@pytest.fixture
+def website(monkeypatch):
+    pytest.importorskip("markdown", reason="requires the website dependency group")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
+    import build_website
+
+    return build_website
+
+
+@pytest.mark.parametrize("ref", ["", "/main", "refs//v2", "v2/", "a/../b", "foo.lock", "x?y", 'x"y', "x%2fy", "a#b"])
+def test_invalid_ref(website, tmp_path, ref):
+    with pytest.raises(ValueError):
+        website.build(tmp_path, source_ref=ref)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://", "ftp://example.org", "https://a@b", "https://a/sub", "http://a:70000", "http://a$(id)", "https://a\n"],
+)
+def test_invalid_origin(website, tmp_path, origin):
+    with pytest.raises(ValueError):
+        website.build(tmp_path, dist_url=origin)
+    assert not list(tmp_path.iterdir())
+
+
+def test_rendered_links(website, tmp_path):
+    website.build(tmp_path)
+    for name in website.INSTALLERS:
+        assert (tmp_path / name).read_bytes() == (website.WEBSITE / name).read_bytes()
+    default = {p.name: p.read_text() for p in tmp_path.glob("*.html")}
+    website.build(tmp_path, source_ref="release/v2", dist_url="https://docs.example.org/")
+    for name in website.INSTALLERS:
+        script = (tmp_path / name).read_text()
+        assert "@DIST_URL@" not in script
+        assert "${RAGBITS_DIST_URL:-https://docs.example.org}" in script
+
+    assert "/blob/main/" not in (tmp_path / "assets/site.js").read_text()
+    kinds = set()
+    for name, original in default.items():
+        page = (tmp_path / name).read_text()
+        expected = original
+        for kind in ("tree", "blob"):
+            base = f"https://github.com/deepsense-ai/ragbits/{kind}/"
+            expected = expected.replace(base + "main/", base + "release/v2/")
+        assert page == expected, name
+        for link in re.findall(r'(?:href|src|data-skill)="([^"]+)"', page):
+            url = urlsplit(link)
+            source = re.fullmatch(r"/deepsense-ai/ragbits/(tree|blob)/release/v2/(.+)", url.path)
+            if url.netloc == "github.com" and source:
+                kinds.add(source[1])
+                target = website.ROOT / source[2]
+                assert target.is_dir() if source[1] == "tree" else target.is_file()
+            elif not url.scheme and not url.netloc:
+                target = tmp_path / (url.path.lstrip("/") if url.path else name)
+                if target.is_dir():
+                    target /= "index.html"
+                assert target.is_file(), (name, link)
+    assert kinds == {"tree", "blob"}
+
+
+@contextmanager
+def serve(directory, handler=SimpleHTTPRequestHandler):
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(handler, directory=str(directory))) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_dev_installers(website, tmp_path):
+    import serve_website
+
+    with serve(tmp_path, serve_website.Handler) as origin:
+        for name in website.INSTALLERS:
+            url = f"{origin}/{name}"
+            headers = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "docs.example.org:8443"}
+            with urlopen(Request(url, headers=headers), timeout=5) as response:
+                script = response.read()
+                assert b"https://docs.example.org:8443" in script and b"@DIST_URL@" not in script
+            with pytest.raises(HTTPError) as error:
+                urlopen(Request(url, headers={"Host": "$(id)"}), timeout=5)
+            assert error.value.code == 400
+
+
+def test_static_install(website, tmp_path):
+    import build_site
+
+    # Exercise both real scripts against a static root, with no external downloads or agent session.
+    root = tmp_path / "public"
+    for platform in build_site.PLATFORMS:
+        (tmp_path / f"ragbits-{platform}").write_text('#!/bin/sh\necho "$RAGBITS_DIST_URL" > .env.example\n')
+    (tmp_path / "rb2-0.1-py3-none-any.whl").write_bytes(b"fixture")
+    chat = tmp_path / "chat"
+    chat.mkdir()
+    (chat / "index.html").write_text("chat")
+    build_site.build(root, tmp_path, tmp_path, chat, strict=True)
+    (tmp_path / "uv").write_text("#!/bin/sh\necho uv fixture\n")
+    (tmp_path / "uv").chmod(0o755)
+    project = tmp_path / "project"
+    project.mkdir()
+    with serve(root) as origin:
+        website.build(root, source_ref="a" * 40, dist_url=origin)
+        for path in ["simple/", "simple/rb2/", "wheels/rb2-0.1-py3-none-any.whl", "extensions.json", "init"]:
+            with urlopen(f"{origin}/{path}", timeout=5) as response:
+                assert response.read()
+        subprocess.run(
+            ["bash", str(root / "init")],
+            cwd=project,
+            env={
+                "PATH": f"{tmp_path}:/usr/bin:/bin",
+                "HOME": str(tmp_path),
+                "RAGBITS_INIT_PLAIN": "1",
+                "RAGBITS_INIT_NO_AGENT": "1",
+                "RAGBITS_INIT_FRAMEWORK": "pydantic_ai",
+                "RAGBITS_NO_UV": "1",
+            },
+            check=True,
+            timeout=30,
+        )
+        data = tmp_path / ".local/share/ragbits"
+        assert (data / "dist-url").read_text().strip() == origin
+        assert (data / "chat/index.html").read_text() == "chat"
+        assert (project / ".env").read_text().strip() == origin

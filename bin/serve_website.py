@@ -16,6 +16,9 @@ The website is also where `curl -LsSf <site>/install.sh | sh` installs from:
   (`dist/site/public`), which `mise run site:build` fills. Without it they answer 404, and the
   website itself still works.
 
+Use this server for development only. A reverse proxy must overwrite the forwarded host and
+scheme with trusted values. For static hosting use build_website.py --dist-url instead.
+
 Usage: `uv run --group website python bin/serve_website.py [--bind ADDR] [--port PORT] [--artifacts DIR]`.
 """
 
@@ -39,11 +42,12 @@ ARTIFACTS = ROOT / "dist/site/public"
 ARTIFACT_PREFIXES = ("/cli/", "/chat/", "/wheels/", "/simple/")
 ARTIFACT_FILES = ("/extensions.json",)
 #: Scripts piped into a shell, served with `@DIST_URL@` replaced by the origin the request reached.
-INSTALLERS = {"/install.sh": "install.sh", "/init": "init"}
+INSTALLERS = {f"/{name}": name for name in build_website.INSTALLERS}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     artifacts: Path = ARTIFACTS
+    source_ref = "main"
     built_at: float = 0.0
     build_lock = threading.Lock()
 
@@ -54,7 +58,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if newest <= cls.built_at:
                 return
             try:
-                build_website.build(BUILT)
+                build_website.build(BUILT, source_ref=cls.source_ref)
             except SystemExit as error:  # a page the layout cannot fill: say so, keep serving the last build
                 print(f"website build failed: {error}", flush=True)
             cls.built_at = newest
@@ -77,7 +81,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             or self.headers.get("Host")
             or "{}:{}".format(*self.server.server_address[:2])
         )
-        return f"{scheme}://{host}"
+        return build_website.installer_origin(f"{scheme}://{host}")
 
     def do_GET(self) -> None:  # noqa: N802 - http.server's naming
         script = INSTALLERS.get(self.path.split("?", 1)[0])
@@ -95,7 +99,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().do_HEAD()
 
     def send_installer(self, name: str, body: bool = True) -> None:
-        script = (WEBSITE / name).read_text().replace("@DIST_URL@", self.origin()).encode()
+        try:
+            origin = self.origin()
+        except ValueError:
+            self.send_error(400, "Invalid installer origin")
+            return
+        script = (WEBSITE / name).read_text().replace("@DIST_URL@", origin).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
         self.send_header("Content-Length", str(len(script)))
@@ -111,7 +120,9 @@ def main() -> None:
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8400)
     parser.add_argument("--artifacts", type=Path, default=ARTIFACTS, help="what `mise run site:build` wrote")
+    parser.add_argument("--source-ref", type=build_website.validate_source_ref, default="main")
     args = parser.parse_args()
+    Handler.source_ref = args.source_ref
     Handler.artifacts = args.artifacts.resolve()
     Handler.rebuild_if_stale()
     handler = functools.partial(Handler, directory=str(BUILT))

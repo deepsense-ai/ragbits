@@ -12,7 +12,10 @@ Front matter is `key: value` lines between two `---` lines; a key with no value 
 other key fills that layout's `{{ key }}` placeholder. `title` is the page's `<h1>`; the browser
 title is `head_title`, or `<title> · ragbits v2` without one.
 
-Everything else in `website/` (`assets/`, `samples/`, `install.sh`, `init`) is copied as it is.
+By default source links target main and the installer scripts remain templates for the dev server.
+For a static release, assemble artifacts with bin/build_site.py --strict into a fresh staging
+directory FIRST (it clears its output). Then build into that same directory with --out,
+--source-ref <published commit> and --dist-url https://<public-host>. Serve at the origin root.
 
 Usage: `uv run --group website python bin/build_website.py [--out DIR]` (or `mise run website:build`).
 """
@@ -25,6 +28,7 @@ import re
 import shutil
 import xml.etree.ElementTree as etree
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import markdown
 from markdown.extensions import Extension
@@ -44,6 +48,38 @@ FENCE = re.compile(
     r'^```(?P<lang>[\w+-]*)(?:[ \t]+title="(?P<file>[^"]*)")?[ \t]*\n(?P<code>.*?)^```[ \t]*$', re.M | re.S
 )
 PLACEHOLDER = re.compile(r"\{\{ *(\w+) *\}\}")
+
+SOURCE_LINK = re.compile(
+    r"""(<a\b[^<>]*?\shref=["']https://github\.com/deepsense-ai/ragbits/)(tree|blob)/main/([^"'?#]+)"""
+)
+INSTALLERS = {"install.sh", "init"}
+
+
+def validate_source_ref(value: str) -> str:
+    """Accept commit IDs and a URL-safe subset of Git branch and tag names."""
+    if (
+        not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", value)
+        or ".." in value
+        or value.endswith(".")
+        or any(not part or part.startswith(".") or part.endswith(".lock") for part in value.split("/"))
+    ):
+        raise ValueError(f"invalid source ref: {value!r}")
+    return value
+
+
+def installer_origin(value: str) -> str:
+    """Only interpolate a bare HTTP(S) origin into shell source, including for proxy headers."""
+    if re.fullmatch(r"https?://(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?/?", value):
+        url = urlsplit(value)
+        if (
+            url.port != 0
+            and url.hostname
+            and all(
+                label and not label.startswith("-") and not label.endswith("-") for label in url.hostname.split(".")
+            )
+        ):
+            return value.removesuffix("/")
+    raise ValueError(f"expected an HTTP(S) origin, got {value!r}")
 
 
 class _Fences(Preprocessor):
@@ -132,8 +168,11 @@ def sources() -> list[Path]:
     return sorted([*PAGES.glob("*.md"), *PAGES.glob("*.html")])
 
 
-def build(out: Path = OUT) -> int:
+def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = None) -> int:
     """Write the whole site to `out`; returns how many pages were built."""
+    validate_source_ref(source_ref)
+    if dist_url is not None:
+        dist_url = installer_origin(dist_url)
     out.mkdir(parents=True, exist_ok=True)
     pages = sources()
     names = [page.stem for page in pages]
@@ -142,15 +181,32 @@ def build(out: Path = OUT) -> int:
     for stale in out.glob("*.html"):
         if stale.stem not in names:
             stale.unlink()
+
+    def source_link(match: re.Match[str]) -> str:
+        # Some contract documents are linked as trees. Use GitHub's file URL for those too.
+        kind = "blob" if (ROOT / match[3]).is_file() else match[2]
+        return f"{match[1]}{kind}/{source_ref}/{match[3]}"
+
     for page in pages:
-        (out / f"{page.stem}.html").write_text(build_page(page))
+        rendered = SOURCE_LINK.sub(source_link, build_page(page))
+        (out / f"{page.stem}.html").write_text(rendered)
+    for skill in (ROOT / "skills").glob("ragbits-*/SKILL.md"):
+        target = out / skill.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(skill, target)
     for entry in WEBSITE.iterdir():
         if entry.name in NOT_STATIC or entry.name.startswith("."):
             continue
-        if entry.is_dir():
+        if entry.name in INSTALLERS and dist_url is not None:
+            (out / entry.name).write_text(entry.read_text().replace("@DIST_URL@", dist_url))
+        elif entry.is_dir():
             shutil.copytree(entry, out / entry.name, dirs_exist_ok=True)
         else:
             shutil.copy2(entry, out / entry.name)
+    if source_ref != "main":
+        # The skill viewer constructs its fallback GitHub link in JavaScript.
+        script = out / "assets/site.js"
+        script.write_text(script.read_text().replace('REPO + "/blob/main/"', f'REPO + "/blob/{source_ref}/"'))
     return len(pages)
 
 
@@ -162,8 +218,14 @@ def newest_source() -> float:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--source-ref", default="main", help="published GitHub branch, tag or commit (default: main)")
+    parser.add_argument("--dist-url", help="static installer origin, e.g. https://example.org (default: templates)")
     args = parser.parse_args()
-    print(f"{build(args.out.resolve())} pages -> {args.out}")
+    try:
+        count = build(args.out.resolve(), source_ref=args.source_ref, dist_url=args.dist_url)
+    except ValueError as error:
+        parser.error(str(error))
+    print(f"{count} pages -> {args.out}")
 
 
 if __name__ == "__main__":
