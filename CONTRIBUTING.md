@@ -66,3 +66,51 @@ Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
 ## Licence
 
 By contributing you agree that your contribution is licensed under the [MIT licence](LICENSE).
+
+## Building and releasing packages
+
+**Packages** runs on pushes to `main`, `public/v2`, `v2`, `v2/**`, and `release/v2`. Run it manually to
+build the same artifacts for another ref. Neither path publishes. The `pypi` artifact contains
+one sdist per workspace member, portable wheels, and six CPython 3.10+ abi3 wheels for `rb2-db`.
+Both x86-64 and ARM64 are covered on macOS, glibc 2.28+ and musl 1.2+. The installer uses a
+static launcher on Linux. The desktop app ships as a universal Mac binary and two glibc Linux
+binaries. GitHub Actions caches Rust dependencies, native compilation, uv and npm downloads.
+
+### Download a private Cloud Build
+
+With `uv` and an authenticated `gcloud`, run this from the checkout using a project approved for
+the source code. Enable Cloud Build and billing first. The submitting account needs permission
+to submit builds, use the build identity, stage source and read results. The build identity needs
+read/write access to the private bucket and permission to write logs.
+
+```sh
+bin/cloud_packages.py --project PROJECT_ID --account EMAIL
+```
+
+This submits tracked working files from the package directories, including uncommitted edits.
+Stage new files with `git add` first. The command leaves the active login unchanged. It builds
+only the Python distributions, checks them, and downloads them to a new `dist/cloud/<run-id>/`.
+It never publishes. GitHub Actions builds and smoke-tests the release separately on native hosts.
+
+Use `--region REGION` for a regional worker or `--bucket BUCKET_NAME` for an existing private
+bucket instead of `PROJECT_ID_cloudbuild`. The 32-vCPU worker runs six cross-builds in parallel.
+Native wheels are reused under `ragbits/cache/` when the database sources, Cargo lockfile and
+build scripts match. Use `--no-cache` to skip reads and writes. Restrict bucket writers to trusted
+identities. Source archives, cached wheels and `ragbits/builds/` outputs persist in Cloud Storage
+and incur storage charges until deleted or expired by bucket lifecycle rules.
+
+### Publish a release
+
+1. Configure the GitHub environment `pypi` and a matching PyPI trusted publisher on **each**
+   project using the [browser-agent prompt](.github/pypi-trusted-publisher.txt). Protect release
+   tags and restrict the environment to release tags. Add new workspace members to the prompt.
+2. Check the manual build and CI on the intended commit. Align all Python package versions.
+3. Push a tag consisting of `v` and that exact version, for example `v0.1.0`. This creates a
+   GitHub prerelease and publishes the validated distributions to **production PyPI**. A GitHub
+   prerelease label does not make a stable Python version a prerelease. Use a version such as
+   `0.1.0rc1` for a release candidate.
+
+Only the publish job can request a PyPI OIDC token. It downloads the validated artifact without
+checking out or compiling source. If an upload stops partway through, fix publisher access and
+rerun the failed job on the original run. `uv publish --check-url` checks existing files before
+retrying. Never replace a published file with different contents under the same version.

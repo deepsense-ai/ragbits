@@ -10,7 +10,7 @@ name: Packages
 
 on:
   push:
-    branches: [main, v2, "v2/**", release/v2]
+    branches: [main, public/v2, v2, "v2/**", release/v2]
     tags: ["v[0-9]*"]
   workflow_dispatch:
 
