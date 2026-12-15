@@ -246,6 +246,6 @@ app.agent(name="travel", handler=travel).agent(name="travel", channel="slack", h
 - [Write an adapter](write-an-adapter.html): connect an SDK that is not in the table above.
 
 <div class="next">
-  <a href="tutorial-first-agent.html"><small>Previous</small>Tutorial: your first agent</a>
+  <a href="migration.html"><small>Previous</small>Move from v1 to v2</a>
   <a class="fwd" href="app-hooks.html"><small>Next</small>App hooks →</a>
 </div>

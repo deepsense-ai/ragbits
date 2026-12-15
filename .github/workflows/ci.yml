@@ -80,11 +80,11 @@ jobs:
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --group dev
+        run: uv sync --group dev --group website
 
       - name: Run tests
         run: >-
-          uv run pytest
+          uv run --group website pytest
           --cov=core/rb2/src
           --cov=extensions/rb2-auth/src
           --cov=extensions/rb2-auth-google/src

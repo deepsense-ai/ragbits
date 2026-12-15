@@ -183,6 +183,6 @@ The subject is the name the person is signed in under: what `ragbits login` prin
 **Why it only works locally.** The launcher accepts a change to the list only over a loopback connection that does not come from a browser, and asks for no sign-in there. A remote administrator cannot reach it, however well authenticated, because a remote administrator is exactly who might hold the stolen credential: they could restore themselves or shut out everyone else.
 
 <div class="next">
-  <a href="operate-rollouts.html"><small>Previous</small>Revisions and rollouts</a>
+  <a href="operate-backup.html"><small>Previous</small>Backup and recovery</a>
   <a class="fwd" href="sign-in.html"><small>Next</small>Sign-in providers →</a>
 </div>

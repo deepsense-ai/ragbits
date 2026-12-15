@@ -82,10 +82,12 @@ from rb2 import behind_feature_flag, disabled
 from rb2.skills import skills
 
 app = rb2.create_app()
-app.configure([
-    behind_feature_flag(skills(Path(__file__).parent / "skills"), default=True),
-    disabled("search"),
-])
+app.configure(
+    [
+        behind_feature_flag(skills(Path(__file__).parent / "skills"), default=True),
+        disabled("search"),
+    ]
+)
 ```
 
 Here the app ships a directory of procedures and lets an operator switch skills off. Search stays out of the app even if installed. To choose between two entries at build time, use `in_debug(normal, debug=development)` from `rb2` and pass `debug=True` to `app.configure` for the development branch.

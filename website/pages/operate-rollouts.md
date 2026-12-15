@@ -142,7 +142,7 @@ The local provider uses fixed budgets: 250 ms, 2 s and 30 s for the first three.
 
 ### Provider versions
 
-The launcher makes two separate checks. Protect this connection because the project's environment can include secrets.
+The launcher makes separate checks for the [project protocol](https://github.com/deepsense-ai/ragbits/blob/main/contract/execution-provider/v1.md) and [scoped runtimes](https://github.com/deepsense-ai/ragbits/blob/main/contract/execution-provider/v3.md). Protect this connection because the project's environment can include secrets.
 
 1. **Project operations require contract version 2.** The launcher calls `GET /v1/info` and requires `contract_version: 2`. The URL prefix stays `/v1/` for capabilities, registration schema and project operations. An unreachable provider, rejected credential or version mismatch stops startup. A provider returning 3 here fails even if it implements scoped runtimes.
 2. **Scoped runtimes use version 3 alongside version 2.** The scheduler reads `GET /v3/capabilities` to discover execution modes. If that request fails or lists no modes, the launcher assumes only `pooled`. The local provider also supports only `pooled`. A deployment requesting `conversation` or `user` needs a provider advertising that mode and implementing the corresponding `/v3/` runtime calls. Startup refuses an unsupported mode.
@@ -170,7 +170,7 @@ storage = "10Gi"
 
 - `ragbits schema` prints the JSON Schema of `[project.config]` for the active provider. It asks the running launcher (sign in first with `ragbits login --local`); with no launcher running it prints the local provider's schema.
 - Nothing builds the image for you. Build and push it with your own pipeline, then name it in `ref`. A new image is an edit of the file and a restart, or a new revision with its own `config`.
-- The `rb2` Python distribution installs `ragbits-conform`. Run `uv run ragbits-conform --image ghcr.io/acme/helpdesk:1.4.0` with Docker available to check the standalone image. Test host and agent registration and scoped execution separately with the intended provider. The image check does not exercise that handshake.
+- The `rb2` Python distribution installs `ragbits-conform`. Run `uv run ragbits-conform --image ghcr.io/acme/helpdesk:1.4.0` with Docker available to check the standalone image against the [agent-image contract](https://github.com/deepsense-ai/ragbits/blob/main/contract/agent-image/v2.md). Test host and agent registration and scoped execution separately with the intended provider. The image check does not exercise that handshake.
 - `ragbits stop` is refused on a remote provider, because removing the workloads would delete their volumes. A weight of 0 stops new cohort assignments. To isolate a faulty build completely, also remove it from the provider’s reachable instances while preserving its data.
 
 <div class="next">

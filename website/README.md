@@ -10,8 +10,8 @@ toggle switches to light.
 The site's name is set once in `assets/brand.js` (loaded synchronously on every page); text that
 carries it is marked `data-brand-text`.
 
-After the hero come a quick start (the `install.sh` one-liner and `ragbits init`, beside a
-video placeholder) and a gallery of the real screenshots in `assets/tour/`.
+The quick start shows how to run an offline agent alongside a terminal animation. A gallery
+of screenshots from `assets/tour/` follows it.
 
 The landing page opens with a product tour: the rabbit walks through mock screens (chat, memory,
 feedback, analytics, connections, Slack, the turn record), acting out the pets extension's moments
@@ -75,6 +75,28 @@ Serve it with `bin/serve_website.py`, which builds the pages into `dist/website`
 mise run website            # then open http://localhost:8400/
 mise run website:build      # only build, into dist/website (what CI runs)
 ```
+
+## Build a static release
+
+Use the `site` artifact from the Packages workflow for the same revision as the pages.
+Unpack it into a fresh staging directory with `cli/`, `chat/`, `wheels/`, `simple/` and
+`extensions.json` at its root. If building those artifacts locally, run `bin/build_site.py --strict`
+first because it clears its output directory.
+
+Set `STAGE` to that directory, `PUBLISHED_SHA` to the commit available in the public GitHub
+repository and `PUBLIC_HTTPS_ORIGIN` to the site's HTTPS origin without a path. Run from the
+repository root.
+
+```sh
+uv run --group website python bin/build_website.py --out "${STAGE:?}" \
+  --source-ref "${PUBLISHED_SHA:?}" --dist-url "${PUBLIC_HTTPS_ORIGIN:?}"
+```
+
+Serve the combined directory at the origin root. The build copies the coding-agent skills,
+points GitHub links at the selected revision and writes the origin into both installers.
+Without these flags, links use `main` and the installers still need the development server
+to fill in their origin. Run `uv run --group website pytest tests/test_website.py` to check
+the build and a local install using fixture artifacts.
 
 ## Editing a page
 

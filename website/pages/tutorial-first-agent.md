@@ -148,5 +148,5 @@ extension = feedback(sinks=[log_rating])</code></pre>
 
 <div class="next">
   <a href="docs.html"><small>Previous</small>Overview</a>
-  <a class="fwd" href="agents.html"><small>Next</small>Setting up an agent →</a>
+  <a class="fwd" href="migration.html"><small>Next</small>Move from v1 to v2 →</a>
 </div>

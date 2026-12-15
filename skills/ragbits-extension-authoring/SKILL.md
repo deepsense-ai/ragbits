@@ -66,8 +66,10 @@ def erase_tenant(view, tenant_id: str) -> dict[str, int]:
 
 def can_pin(view, principal, conversation_id):
     row = view.get(CONVERSATIONS, (principal.tenant_key, conversation_id))
-    return row is not None and row.get("status") != "deleted" and owned_by(
-        row.get("user_id"), principal.user_id, allow_null_owner=principal.anonymous
+    return (
+        row is not None
+        and row.get("status") != "deleted"
+        and owned_by(row.get("user_id"), principal.user_id, allow_null_owner=principal.anonymous)
     )
 
 
@@ -120,10 +122,14 @@ class NotesCapability:
         if not texts:
             return Capability()
         return Capability(
-            context=[ContextBlock(
-                kind="trip_notes.pinned", data=texts, placement="turn",
-                render=lambda t: "Pinned notes:\n- " + "\n- ".join(t),
-            )]
+            context=[
+                ContextBlock(
+                    kind="trip_notes.pinned",
+                    data=texts,
+                    placement="turn",
+                    render=lambda t: "Pinned notes:\n- " + "\n- ".join(t),
+                )
+            ]
         )
 
 
