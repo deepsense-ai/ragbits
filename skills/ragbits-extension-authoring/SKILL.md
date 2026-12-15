@@ -21,15 +21,18 @@ uv run ragbits-extension new trip_notes --ui --dir extensions     # + ui/ with a
 uv run ragbits-extension new okta --provider-of auth --dir extensions
 ```
 
-It writes `extensions/ragbits-trip-notes/` with the entry point
-`trip_notes = "ragbits_trip_notes:extension"`, where `extension = trip_notes` (the factory called with
-defaults). Add it to the workspace and `uv sync`. You can also start in `server.py` and move the
-code into the package once it works.
+Choose one of the first two commands. It writes `extensions/rb2-trip-notes/` with the entry point
+`trip_notes = "rb2.trip_notes:extension"`, where `extension = trip_notes` (the factory called with
+defaults). The root workspace includes `extensions/*`. Add `"rb2-trip-notes"` to its
+`project.dependencies` and `rb2-trip-notes = { workspace = true }` to `[tool.uv.sources]`, then
+run `uv sync`. Build with `uv build --wheel extensions/rb2-trip-notes`. The provider command
+writes `extensions/rb2-auth-okta/src/rb2/auth_okta/__init__.py` with a factory returning
+`None` until you implement the host protocol.
 
 ## Import only the SDK
 
 Import `rb2.ext` and its submodules, `rb2.db`, and your own dependencies. Nothing else from
-`ragbits` (an import-linter contract fails the build). No `app.state`, no `rb2.history.*`, no
+`rb2` (an import-linter contract fails the build). No `app.state`, no `rb2.history.*`, no
 `rb2.serve.*`.
 
 ## The shape
@@ -37,12 +40,14 @@ Import `rb2.ext` and its submodules, `rb2.db`, and your own dependencies. Nothin
 ```python
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from rb2.db import ModuleHandle, Schema
-
 from rb2.ext import Capability, ContextBlock, Data, Erasure, Extension, Server, ServerContext, Turn
 from rb2.ext.http import Db, ExtensionState, get_principal
+from rb2.ext.record import CONVERSATIONS, owned_by
 
 EXTENSION_ID = "trip_notes"
 
@@ -59,6 +64,17 @@ def erase_tenant(view, tenant_id: str) -> dict[str, int]:
     return {NOTES.name: view.delete_prefix(NOTES, tenant_id)}
 
 
+def can_pin(view, principal, conversation_id):
+    row = view.get(CONVERSATIONS, (principal.tenant_key, conversation_id))
+    return row is not None and row.get("status") != "deleted" and owned_by(
+        row.get("user_id"), principal.user_id, allow_null_owner=principal.anonymous
+    )
+
+
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class Settings:
     def __init__(self, max_notes: int) -> None:
         self.max_notes = max_notes
@@ -67,36 +83,47 @@ class Settings:
 router = APIRouter(prefix="/api/trip_notes")
 
 
-@router.post("/{conversation_id}")
+@router.post("/{conversation_id:path}")
 async def add_note(
     conversation_id: str,
-    text: str,
+    note: NoteIn,
     db: Db,
     settings: Settings = ExtensionState(EXTENSION_ID),
     principal=Depends(get_principal),
 ) -> dict:
     prefix = (principal.tenant_key, conversation_id)
-    existing = await db.aread(lambda view: list(view.prefix(NOTES, *prefix)))
-    if len(existing) >= settings.max_notes:
-        return {"stored": False}
-    await db.awrite(lambda view: view.put(NOTES, (*prefix, f"{len(existing):04d}"), {"text": text}), EXTENSION_ID)
-    return {"stored": True}
+
+    def store(view):
+        if not can_pin(view, principal, conversation_id):
+            raise HTTPException(404, "Conversation not found")
+        if len(view.prefix(NOTES, *prefix)) >= settings.max_notes:
+            return {"stored": False}
+        note_id = uuid4().hex
+        view.put(NOTES, (*prefix, note_id), {"text": note.text, "user_id": principal.user_id})
+        return {"stored": True, "id": note_id}
+
+    return await db.awrite(store, EXTENSION_ID)
 
 
 class NotesCapability:
     async def for_turn(self, ctx, db) -> Capability:
         if ctx.principal is None:
             return Capability()
-        rows = await db.aread(lambda v: list(v.prefix(NOTES, ctx.principal.tenant_key, ctx.conversation_id)))
-        texts = [value["text"] for _, value in rows]
+
+        def read(view):
+            if not can_pin(view, ctx.principal, ctx.conversation_id):
+                return []
+            rows = view.prefix(NOTES, ctx.principal.tenant_key, ctx.conversation_id)
+            return [row["text"] for _, row in rows if row["user_id"] == ctx.principal.user_id]
+
+        texts = await db.aread(read)
         if not texts:
             return Capability()
         return Capability(
-            context=[
-                ContextBlock(
-                    kind="trip_notes.pinned", data=texts, render=lambda t: "Pinned notes:\n- " + "\n- ".join(t)
-                )
-            ]
+            context=[ContextBlock(
+                kind="trip_notes.pinned", data=texts, placement="turn",
+                render=lambda t: "Pinned notes:\n- " + "\n- ".join(t),
+            )]
         )
 
 
@@ -152,7 +179,9 @@ Full table with every field: [references/parts.md](references/parts.md).
 - The lifespan receives a `ServerContext` (`extension_id`, `db`, `runtime`, `background_tasks`,
   `state_of(other_id)`) and yields the state. Order lifespans with `Server(lifespan_after=("other",))`.
 - Routes read `Db` and `ExtensionState(EXTENSION_ID)` from `rb2.ext.http`, and the caller with
-  `Depends(get_principal)`. Scope every read and write by `principal.tenant_key`.
+  `Depends(get_principal)`. Scope every read and write by `principal.tenant_key`. For owner-only
+  notes, check the live conversation and `owned_by` in the same snapshot as the read or the same
+  write transaction as the quota check and insert. Apply the same rule to model context.
 - `Server(config=lambda: {...})` publishes public, static settings as `features[id]` on
   `/api/config`. Never put secrets there.
 - `Server(configure=fn)` gets the `RagbitsApp` at build time to validate settings.
@@ -245,7 +274,7 @@ Permission ids are `admin:<extension id>:<action>`; the launcher publishes them 
 
 ## Ship UI into the chat
 
-`--ui` writes `src/ragbits_<id>/ui/` (`package.json` named `@ragbits-ext/<id-with-dashes>`, `src/index.tsx`
+`--ui` writes `src/rb2/<id>/ui/` (`package.json` named `@ragbits-ext/<id-with-dashes>`, `src/index.tsx`
 exporting a `ChatPlugin`). Declare it: `surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")}`.
 
 ```tsx
@@ -276,7 +305,7 @@ A provider fills a slot one extension defines and never reaches core. Either an 
 
 ```toml
 [project.entry-points."rb2.auth.providers"]
-okta = "ragbits_auth_okta:provider_from_env"
+okta = "rb2.auth_okta:provider"
 ```
 
 or a keyword on the host's factory: `feedback(sinks=[...])`, `vector_store(store=...)`,
@@ -286,7 +315,7 @@ or a keyword on the host's factory: `feedback(sinks=[...])`, `vector_store(store
 
 ```python
 from rb2.ext.testing import conformance
-from ragbits_trip_notes import extension
+from rb2.trip_notes import extension
 
 
 def test_conforms() -> None:

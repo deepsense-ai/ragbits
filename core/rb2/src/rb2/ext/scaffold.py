@@ -29,14 +29,15 @@ requires-python = ">=3.10"
 dependencies = ["rb2", "rb2-db", "fastapi>=0.115"]
 
 [project.entry-points."rb2.extensions"]
-{id} = "rb2_{id}:extension"
+{id} = "rb2.{id}:extension"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rb2_{id}"]
+only-include = ["src/rb2"]
+sources = ["src"]
 
 [tool.uv.sources]
 rb2 = {{ workspace = true }}
@@ -46,10 +47,11 @@ rb2-db = {{ workspace = true }}
 _INIT = '''\
 """{title} — a ragbits extension.
 
-Installed, it is on: the ``{id}/notes`` table, the ``/api/{id}`` routes{ui_doc} and its erasure.
+Installation enables the ``{id}/notes`` table and its erasure
+along with the ``/api/{id}`` routes{ui_doc}.
 Configure it in the application's main file::
 
-    from rb2_{id} import {id}
+    from rb2.{id} import {id}
 
     app.configure([{id}(greeting="Hello")])
 """
@@ -130,11 +132,12 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from rb2.db import ReadView, WriteView
 from rb2.ext import Principal
 from rb2.ext.http import Db, ExtensionState, get_principal
-from rb2.ext.record import now_utc
+from rb2.ext.record import CONVERSATIONS, now_utc, owned_by
 
 from .store import EXTENSION_ID, NOTES
 
@@ -151,20 +154,37 @@ async def greeting(state=ExtensionState(EXTENSION_ID)) -> dict:
     return {{"greeting": state.greeting}}
 
 
+def require_owner(view: ReadView, principal: Principal, conversation_id: str) -> None:
+    row = view.get(CONVERSATIONS, (principal.tenant_key, conversation_id))
+    if (
+        row is None
+        or row.get("status") == "deleted"
+        or not owned_by(row.get("user_id"), principal.user_id, allow_null_owner=principal.anonymous)
+    ):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+
 @router.post("/notes")
 async def add_note(note: NoteIn, db: Db, principal: Principal = Depends(get_principal)) -> dict:
     note_id = uuid.uuid4().hex
     row = {{"text": note.text, "user_id": principal.user_id, "created_at": now_utc().isoformat()}}
-    await db.awrite(
-        lambda view: view.put(NOTES, (principal.tenant_key, note.conversation_id, note_id), row), EXTENSION_ID
-    )
+
+    def store(view: WriteView) -> None:
+        require_owner(view, principal, note.conversation_id)
+        view.put(NOTES, (principal.tenant_key, note.conversation_id, note_id), row)
+
+    await db.awrite(store, EXTENSION_ID)
     return {{"id": note_id, **row}}
 
 
-@router.get("/notes/{{conversation_id}}")
+@router.get("/notes/{{conversation_id:path}}")
 async def list_notes(conversation_id: str, db: Db, principal: Principal = Depends(get_principal)) -> list[dict]:
-    rows = await db.aread(lambda view: list(view.prefix(NOTES, principal.tenant_key, conversation_id)))
-    return [{{"id": key[-1], **value}} for key, value in rows if value.get("user_id") == principal.user_id]
+    def read(view: ReadView) -> list[dict]:
+        require_owner(view, principal, conversation_id)
+        rows = view.prefix(NOTES, principal.tenant_key, conversation_id)
+        return [{{"id": key[-1], **value}} for key, value in rows if value.get("user_id") == principal.user_id]
+
+    return await db.aread(read)
 '''
 
 _README = """\
@@ -173,7 +193,7 @@ _README = """\
 {title} — a ragbits extension, scaffolded by `ragbits-extension new {id}`.
 
 ```python
-from rb2_{id} import {id}
+from rb2.{id} import {id}
 
 app.configure([{id}(greeting="Hello")])
 ```
@@ -198,7 +218,7 @@ _UI_PACKAGE = """\
   }},
   "files": ["dist"],
   "scripts": {{
-    "build": "node ../../../../../channels/web/scripts/build-lib.mjs"
+    "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
   }},
   "peerDependencies": {{
     "@ragbits/agui": "*",
@@ -212,7 +232,7 @@ _UI_PACKAGE = """\
 
 _UI_TSCONFIG = """\
 {
-    "extends": "../../../../../channels/web/tsconfig.plugin.json",
+    "extends": "../../../../../../channels/web/tsconfig.plugin.json",
     "include": ["src"]
 }
 """
@@ -248,14 +268,15 @@ dependencies = ["rb2-{host_dash}"]
 
 # A provider plugs into one extension, never into core.
 [project.entry-points."rb2.{host}.providers"]
-{id} = "rb2_{host}_{id}:provider"
+{id} = "rb2.{host}_{id}:provider"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rb2_{host}_{id}"]
+only-include = ["src/rb2"]
+sources = ["src"]
 
 [tool.uv.sources]
 rb2-{host_dash} = {{ workspace = true }}
@@ -275,7 +296,7 @@ from typing import Any
 
 def provider() -> Any:
     """The zero-argument factory the host calls; return ``None`` while unconfigured."""
-    raise NotImplementedError("implement rb2.{host}'s provider protocol")
+    return None
 '''
 
 
@@ -301,7 +322,7 @@ def new_extension(ext_id: str, directory: Path, *, ui: bool) -> Path:
     root = directory / f"rb2-{dash}"
     if root.exists():
         raise SystemExit(f"{root} already exists")
-    package = root / "src" / f"ragbits_{ext_id}"
+    package = root / "src" / "rb2" / ext_id
     fields = {"id": ext_id, "dash": dash, "title": _title(ext_id), "cls": _class_name(ext_id)}
     ext_names = "Data, Erasure, Extension, Server, ServerContext"
     if ui:
@@ -316,7 +337,7 @@ def new_extension(ext_id: str, directory: Path, *, ui: bool) -> Path:
         _INIT.format(
             **fields,
             ext_names=ext_names,
-            ui_doc=", a workspace entry in the chat" if ui else "",
+            ui_doc=" and a workspace entry in the chat" if ui else "",
             ui_import="from pathlib import Path\n" if ui else "",
             ui_part='\n        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},'
             if ui
@@ -344,7 +365,7 @@ def new_provider(provider_id: str, host: str, directory: Path) -> Path:
     fields = {"id": provider_id, "dash": dash, "host": host, "host_dash": host_dash, "title": _title(provider_id)}
     _write(root / "pyproject.toml", _PROVIDER_PYPROJECT.format(**fields))
     _write(root / "README.md", f"# rb2-{host_dash}-{dash}\n\n{_title(provider_id)} — a provider for `{host}`.\n")
-    _write(root / "src" / f"ragbits_{host}_{provider_id}" / "__init__.py", _PROVIDER_INIT.format(**fields))
+    _write(root / "src" / "rb2" / f"{host}_{provider_id}" / "__init__.py", _PROVIDER_INIT.format(**fields))
     return root
 
 
@@ -361,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         root = new_provider(args.id, args.provider_of, args.dir)
     else:
         root = new_extension(args.id, args.dir, ui=args.ui)
-    print(f"\n{root} is ready. Add it to the workspace (pyproject.toml `[tool.uv.sources]`), then `uv sync`.")
+    print(f"\n{root} is ready. Add it to the root dependencies and [tool.uv.sources], then run `uv sync`.")
     return 0
 
 
