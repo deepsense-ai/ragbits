@@ -263,12 +263,14 @@ def test_without_docker_the_builder_stops_before_building_anything(tmp_path, mon
 
 
 def test_nothing_still_spells_the_wheelhouse_list_by_hand():
-    """The half that stops the copies coming back. A `uv build --wheel` naming a package, aimed at the
-    image's wheelhouse, is a list that can drift from requirements.txt again."""
+    """The half that stops the copies coming back. A `uv build --wheel` naming a package in the places
+    that build the image is a list that can drift from requirements.txt again — and builds rb2-db on
+    the host, for the host's platform rather than the image's. The last one, a `ragbits:wheelhouse`
+    task whose output nothing read, went unnoticed because this matched a path no longer used."""
     offenders = []
     for path in ("mise.toml", ".github/workflows/ci.yml", "launcher/ragbits/assets/agent-image/reference/README.md"):
         for number, line in enumerate((REPO_ROOT / path).read_text().splitlines(), start=1):
-            if "uv build --wheel --package" in line and "agent/wheels" in line:
+            if "uv build --wheel --package" in line:
                 offenders.append(f"{path}:{number}: {line.strip()}")
 
     assert not offenders, "these name wheelhouse packages by hand:\n" + "\n".join(offenders)

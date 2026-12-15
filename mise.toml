@@ -127,29 +127,6 @@ run = "uv run pytest tests/test_core_isolation.py tests/test_annotations_optiona
 description = "Rebuild the rb2-db native extension into the venv after Rust changes"
 run = "uv sync --reinstall-package rb2-db"
 
-[tasks."ragbits:wheelhouse"]
-description = "Build the rb2, rb2-auth (and its issuer distributions), rb2-db, rb2-analytics, rb2-annotations, rb2-connections and rb2-slack wheels into target/wheelhouse (native rb2-db: linux/amd64 — build on x86_64 Linux/Debian for an image-compatible wheel)"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-wheels=target/wheelhouse
-rm -rf "$wheels"
-uv build --wheel --package rb2 --out-dir "$wheels"
-uv build --wheel --package rb2-auth --out-dir "$wheels"
-# The issuers are their own distributions; a submitted project that signs in with one
-# lists it in its requirements, so its wheel has to be here to be found.
-for issuer in google slack github; do uv build --wheel --package "rb2-auth-$issuer" --out-dir "$wheels"; done
-uv build --wheel --package rb2-db --out-dir "$wheels"
-# Configured annotation dimensions are read by the extension in this wheel; without it
-# an operator can save dimensions in the console that no instance will ever run.
-uv build --wheel --package rb2-analytics --out-dir "$wheels"
-uv build --wheel --package rb2-annotations --out-dir "$wheels"
-# The Slack channel and the connections extension its account link is built on; a
-# submitted project that adds the channel lists rb2-slack in its requirements.
-uv build --wheel --package rb2-connections --out-dir "$wheels"
-uv build --wheel --package rb2-slack --out-dir "$wheels"
-"""
-
 [tasks."ragbits:build"]
 description = "Build the single-project ragbits launcher binary"
 run = "cargo build --release -p ragbits"
