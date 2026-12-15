@@ -42,6 +42,8 @@ def test_invalid_origin(website, tmp_path, origin):
 
 def test_rendered_links(website, tmp_path):
     website.build(tmp_path)
+    reference = Path("skills/ragbits-extension-authoring/references/parts.md")
+    assert (tmp_path / reference).read_bytes() == (website.ROOT / reference).read_bytes()
     for name in website.INSTALLERS:
         assert (tmp_path / name).read_bytes() == (website.WEBSITE / name).read_bytes()
     default = {p.name: p.read_text() for p in tmp_path.glob("*.html")}

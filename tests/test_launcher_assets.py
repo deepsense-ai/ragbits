@@ -43,7 +43,12 @@ _NAMESPACES = {"app": RagbitsApp, "rb2": rb2}
 
 
 def _asset_files() -> list[Path]:
-    return sorted(p for root in (SKILLS, REPO_SKILLS) for p in root.rglob("*") if p.is_file() and p.suffix != ".json")
+    return sorted(
+        p
+        for root in (SKILLS, REPO_SKILLS)
+        for p in root.rglob("*")
+        if p.is_file() and p.suffix != ".json" and p.name != ".DS_Store"
+    )
 
 
 def test_the_shipped_skills_are_where_this_expects_them():
@@ -102,7 +107,7 @@ def test_a_scaffolded_project_can_resolve_every_first_party_distribution():
     )
 
 
-@pytest.mark.parametrize("extensions", [(), ("rb2-skills", "ragbits-desktop")])
+@pytest.mark.parametrize("extensions", [(), ("rb2-skills", "rb2-desktop")])
 def test_the_template_renders_to_valid_toml_for_every_framework(extensions):
     """Every framework's slug, because the adapter slug is substituted into the template and a
     duplicate key (an explicit adapter source colliding with a rendered one) parses as an error."""

@@ -95,7 +95,7 @@ done
 
 [tasks.test]
 description = "Run the full Python integration suite (embedded database — no services needed)"
-run = "uv run pytest -q"
+run = "uv run --group website pytest -q"
 
 [tasks."test:unit"]
 description = "Run fast unit/contract tests"

@@ -190,7 +190,7 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
     for page in pages:
         rendered = SOURCE_LINK.sub(source_link, build_page(page))
         (out / f"{page.stem}.html").write_text(rendered)
-    for skill in (ROOT / "skills").glob("ragbits-*/SKILL.md"):
+    for skill in (ROOT / "skills").glob("ragbits-*/**/*.md"):
         target = out / skill.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(skill, target)
@@ -200,7 +200,7 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
         if entry.name in INSTALLERS and dist_url is not None:
             (out / entry.name).write_text(entry.read_text().replace("@DIST_URL@", dist_url))
         elif entry.is_dir():
-            shutil.copytree(entry, out / entry.name, dirs_exist_ok=True)
+            shutil.copytree(entry, out / entry.name, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".DS_Store"))
         else:
             shutil.copy2(entry, out / entry.name)
     if source_ref != "main":
