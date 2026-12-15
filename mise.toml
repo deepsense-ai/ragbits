@@ -310,7 +310,11 @@ run = """
 #!/usr/bin/env bash
 set -euo pipefail
 # Absolute: the launcher starts in the example's directory, and a relative path would move with it.
-export RAGBITS_DB_PATH="$(realpath -m "${RAGBITS_DB_PATH:-/tmp/rb2-analytics.redb}")"
+# os.path.realpath, not `realpath -m`: macOS's BSD realpath has no -m. The assignment stands apart
+# from `export` so that a failing command stops the task instead of leaving the path empty.
+db="${RAGBITS_DB_PATH:-/tmp/rb2-analytics.redb}"
+RAGBITS_DB_PATH="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$db")"
+export RAGBITS_DB_PATH
 export RAGBITS_TENANT_ID="${RAGBITS_TENANT_ID:-demo-tenant}"
 export ANALYTICS_SEED_AGENT="${ANALYTICS_SEED_AGENT:-trip_concierge}"
 export RAGBITS_AUTH_DISABLED=1
@@ -318,7 +322,7 @@ mise run analytics:seed
 export RAGBITS_CONFIG="$RAGBITS_DB_PATH.ragbits.toml"
 { cat examples/trip_concierge/ragbits.toml; printf "\\n[storage]\\npath = '%s'\\n" "$RAGBITS_DB_PATH"; } > "$RAGBITS_CONFIG"
 cargo build -q -p ragbits
-echo "dashboard: http://127.0.0.1:8000/admin/analytics"
+echo "dashboard: http://127.0.0.1:${RAGBITS_PORT:-8000}/admin/analytics"
 cd examples/trip_concierge
 exec {{config_root}}/target/debug/ragbits up
 """
