@@ -46,9 +46,9 @@ The web channel serves the shared chat app and publishes its configuration on `G
 
 Two settings stay on the app because they apply to every channel: `app.set_uploads(...)` for attachments, and `app.set_console_url(url)` for the *Admin console* link (`None` hides it).
 
-Which UI plugins load is never configured by hand. It follows from the installed extensions that ship a web surface. [Extend the chat UI](chat-plugins.html) is the reference for writing one.
+The server lists enabled web surfaces in `ui.plugins`. The stock chat loads matching [wheel modules](chat-plugins.html#runtime) from the same origin before replaying events. It can also use plugins compiled into the chat. A launcher panel is a separate [console contribution](extension-reference.html#console).
 
-## Embed the chat in your product
+## Embed the chat in your product {#embed-the-chat-in-your-product}
 
 `@ragbits/chat` is the complete chat experience as React components. The full-page app is the same component your product can host.
 
@@ -68,14 +68,15 @@ import { ChatPopup, ChatWidget } from "@ragbits/chat";
 | `apiUrl` | Origin of the history and config API. Defaults to `url` minus `/agui`. |
 | `variant` | `full` fills the viewport with a sidebar; `embedded` fills the box you give it. |
 | `theme`, `themeSwitcher` | Force a theme, or offer the switcher. |
-| `plugins` | Host plugins, always on. Pass a stable array. |
+| `plugins` | Host plugins, active unless gated by `feature`. Pass a stable array. |
+| `preparePlugins` | Optional async hook for [loading plugins before replay](embed.html#extension-plugins). Embedded widgets use local registrations by default. |
 | `shareToken` | A conversation share token to open on mount. |
 
 Each widget scrolls and themes its own subtree, so several can share a page without leaking state into it. [Embed the chat](embed.html) has the installation steps, every prop and the cross-origin rules.
 
 <div class="note warn"><span class="glyph">!</span><p>Browser sign-in belongs to the launcher. Point the widget at the launcher's address, so its requests carry the launcher's session, and never at an application instance directly. The old host-minted embed token no longer authenticates requests.</p></div>
 
-## Slack
+## Slack {#slack}
 
 `rb2-slack` puts the agent in Slack: people DM the bot or `@mention` it, and every Slack thread is a conversation of the project, visible in the console. A person's own DM threads also appear in their web history. [Slack](channel-slack.html) is the full guide: every argument, the scopes the app asks for, the tools the agent gets and troubleshooting.
 
@@ -115,7 +116,7 @@ The library reads none of these from the environment itself; the main file passe
 
 The bot always answers in the thread. A turn waiting for confirmation offers Confirm and Cancel only to the person who asked, and Slack's Stop button stops the reply for them.
 
-## Write a channel
+## Write a channel {#write-a-channel}
 
 A new transport (email, Teams, a phone line) is an extension with a `channel` part. It builds against `rb2.ext.channel`, which imports nothing from the HTTP layer.
 

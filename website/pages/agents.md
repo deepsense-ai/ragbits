@@ -28,7 +28,7 @@ async def travel(user_input, agui_history, agent_history, user_context, settings
 
 `@app.agent` also works without a decorator: `app.agent(name="travel", handler=travel)` returns the app, so it chains with `add_channel` and the other setters.
 
-## Per SDK
+## Per SDK {#per-sdk}
 
 ### Pydantic AI
 
@@ -169,7 +169,7 @@ async def support(user_input, agui_history, agent_history, user_context, setting
 
 Read `roles` or `scopes` when deciding anything. `groups` carries the identity provider's names, which whoever runs that IdP can change.
 
-## Tools that work on every SDK
+## Tools that work on every SDK {#tools-that-work-on-every-sdk}
 
 Tools you define with your SDK work as usual. Extensions add tools that are SDK-neutral: each turn they produce a **capability**, which is tools plus context blocks such as the skills menu or a person's remembered facts. Every adapter package renders it natively. That is how a connection's tools, `skills__read_skill` or the planner reach Pydantic AI, OpenAI, Claude and Pi alike. Which extensions an agent sees, and in what order, is its **roster**:
 

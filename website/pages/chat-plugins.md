@@ -32,7 +32,7 @@ Extension("trip_notes", surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file_
 
 Pass `plugins` a stable array, a module constant or a memo. A new array on every render re-installs the plugin set each time.
 
-Under the second route sits `registerChatPlugin(plugin)`: it makes a plugin available by name, and the server's `ui.plugins` list decides whether it is on. `ragbits-ui build` writes those calls for you. A host that bundles the chat itself can call it directly, before mounting the widget.
+Under the second route sits `registerChatPlugin(plugin)`: it makes a plugin available by name, and the server's `ui.plugins` list decides whether it is on. The stock chat registers wheel modules at startup. For a static build, `ragbits-ui build` generates the registrations. A host that bundles the chat itself can call it directly, before mounting the widget.
 
 ## The ChatPlugin shape
 
@@ -69,7 +69,8 @@ The active list is the server-enabled plugins in the order `ui.plugins` names th
 | Two plugins contribute a slash command with one name | The later plugin's entry is shown. |
 | Two plugins set feedback or turn selection | One holder at a time: the last to set it. |
 | Two plugins open a surface of the same kind | The newer one opens and the older is asked to close. |
-| The server names a plugin the bundle does not contain | Ignored, with one warning in the browser console. |
+| The stock chat receives a wheel module and has a bundled copy | On the same origin the wheel module registers last and wins. |
+| A plugin name has no registered implementation after loading | The widget skips it and warns once in the browser console. A failed module import stops startup earlier. |
 
 ### Replace an extension's UI from the host
 
@@ -265,7 +266,7 @@ export default plugin;
 
 ## An extension's ui/ package
 
-A web surface is a small npm package inside the Python package, shipped as source. `ragbits-extension new` writes it when you pass `--ui`:
+A web surface is a small npm package inside the Python package. It can ship source for static composition and compiled files for runtime loading. `ragbits-extension new` writes it when you pass `--ui`:
 
 ```bash
 uv run ragbits-extension new trip_notes --dir extensions --ui
@@ -276,6 +277,7 @@ extensions/rb2-trip-notes/src/rb2/trip_notes/
 ├── __init__.py          surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")}
 ├── store.py, router.py  written too; pyproject.toml and README.md sit three levels up
 └── ui/
+    ├── console.html     self-contained launcher panel
     ├── package.json     "@ragbits/trip-notes", private; peers: react, react-dom, @ragbits/agui, @ragbits/agui-react, @ragbits/chat
     ├── tsconfig.json    extends channels/web/tsconfig.plugin.json, includes src
     └── src/index.tsx    export default plugin   (a ChatPlugin named "trip_notes")
@@ -290,23 +292,33 @@ extensions/rb2-trip-notes/src/rb2/trip_notes/
 
 ## Build
 
-### Install an extension without rebuilding the chat
+### Install an extension without rebuilding the chat {#runtime}
 
-Install a trusted extension wheel in the project environment, restart the project and reload the page. The stock chat reads `ui.modules` from `/api/config` and loads JavaScript and optional CSS from the same origin. Each URL includes a digest of both files, so upgrading the wheel gives the browser a new URL. A wheel module takes precedence over a bundled copy of the same name.
+[Install the wheel](extensions.html#install) in the project environment, restart the server and reload the page. The [stock chat host](operate.html#extension-upgrades) needs `"runtimeApi": 1` in its `ragbits-ui.json`. The browser loads modules before the chat replays events.
 
-The chat host needs `"runtimeApi": 1` in `ragbits-ui.json`. Upgrade an older host once. Embedded widgets and cross-origin APIs keep using locally registered plugins. Only install extensions you trust. A chat plugin runs with the page’s privileges and shares React, React DOM and the three Ragbits web packages with the host.
+1. `GET /api/config` lists active web surfaces in `ui.plugins`. For a wheel with runtime assets, `ui.modules[id]` supplies `apiVersion` (currently `1`), a 64-character hexadecimal `digest` and a Boolean `css`.
+2. The stock app fetches `api/ui-modules/<id>/<digest>/index.js` relative to the project’s API root, preserving any path prefix. If `css` is true it also loads `style.css` beside the script. The digest changes when either file changes, so a new release can use a new URL while older assets remain cached.
+3. The module’s default export must be a `ChatPlugin` whose `name` matches the extension ID (`[a-z][a-z0-9_]*`). A successful load replaces a bundled implementation of that name. A plugin with no runtime module can still use its static registration.
 
-### Package a web surface
+**Trust boundary.** Install wheels only from trusted sources. Chat code runs with the page’s privileges and shares React, React DOM and the three Ragbits web packages with the host. Module assets are public and cacheable. Keep credentials and user data out of them. A [launcher panel](extension-reference.html#console) runs separately in a sandbox.
 
-From the repository root, build the extension before packaging its wheel. For an extension created with `ragbits-extension new trip_notes --ui`, run
+[Embedded widgets](embed.html#extension-plugins) use locally supplied plugins by default. When the stock app points at a different API origin, it can use local registrations only. Startup fails if any advertised active module has no local implementation. Allowing cross-origin API calls does not enable cross-origin module loading.
+
+### Package a web surface {#package-ui}
+
+Use Node 22 and npm from the repository root. After generating `trip_notes` with `--ui` above, edit the plugin and panel, then build them into the wheel.
 
 ```bash
-npm --prefix channels/web ci
+npm --prefix channels/web install
 node channels/web/scripts/build-runtime.mjs extensions/rb2-trip-notes/src/rb2/trip_notes/ui
 uv build --wheel extensions/rb2-trip-notes
 ```
 
-The builder uses the default export of `ui/src/index.tsx`. Its `name` must match the extension id. The scaffold includes `ui/dist/runtime/manifest.json`, `index.js` and any `style.css` in the wheel. The launcher can also display a [console panel](extension-reference.html#console) from the same wheel.
+The new workspace changes `channels/web/package-lock.json`. Commit the updated lockfile with the extension. On a clean checkout with a current lockfile, use `npm --prefix channels/web ci`. To package all extension UIs together, run `npm --prefix channels/web run build:runtime` before building the Python packages.
+
+The builder reads `ui/src/index.tsx` and writes the module under `ui/dist/runtime/`. The manifest `manifest.json` contains `{"apiVersion":1}`. The script `index.js` must be nonempty. The optional `style.css` includes the Tailwind utilities used by the extension. The server serves only the script and stylesheet. Bundle images and fonts inline or give them a separate serving route. The scaffold’s Hatch configuration includes these generated files even though Git ignores `dist/`. The panel is the separate file `ui/console.html`. Check the archive from the repository root with `uv run python -m zipfile -l dist/rb2_trip_notes-0.1.0-py3-none-any.whl`, adjusting the version if needed.
+
+**Build order matters.** The npm library build writes to the same extension’s `dist/` and clears it first. If you also need the [React libraries](embed.html#extension-plugins), build and pack those first, then run the runtime builder immediately before packaging the wheel. An npm library build alone does not create a wheel module.
 
 ### Static composition and workspace commands
 
@@ -319,7 +331,7 @@ The builder uses the default export of `ui/src/index.tsx`. Its `name` must match
 | `npm run build:runtime` | In `channels/web`, build the runtime modules for all extension wheels. |
 | `npm run build:extensions` | In `channels/web`: the library build of every `@ragbits/*` package under the repository's `extensions/`, each into its own `dist/`. For a host that imports a web surface by package name. |
 
-`ragbits-ui` is installed with the `rb2` Python package and needs Node and npm. Other flags of `build`: `--app-dir` builds a chat app you name, `--channel` picks one when several installed channels declare an app, `--work-dir` keeps the staged copy and its `node_modules` between builds, and `--npm` names the npm executable.
+The `rb2` Python package installs `ragbits-ui`. Compiling a static host requires Node and npm. Other flags of `build`: `--app-dir` builds a chat app you name, `--channel` picks one when several installed channels declare an app, `--work-dir` keeps the staged copy and its `node_modules` between builds, and `--npm` names the npm executable.
 
 **Which app is built.** `RAGBITS_UI_APP`, when set, is the path of the chat app to build. Otherwise it is the copy the installed `rb2` package carries, and failing that `channels/web/apps/chat` in a checkout above the current directory. An app whose workspace has no `node_modules` is copied to a temporary directory and installed there first.
 
@@ -330,7 +342,7 @@ The builder uses the default export of `ui/src/index.tsx`. Its `name` must match
 | `ragbits-ui.plugins.json` | The composed set: `{id, path}` per extension, or `{id, package}` for one the app depends on by package name. |
 | `src/plugins.gen.ts` | Imports each plugin and calls `registerChatPlugin` on it. |
 | `src/plugins.gen.css` | Tailwind `@source` lines, so the classes your UI uses reach the stylesheet. |
-| `dist/ragbits-ui.json` | Written by the build itself: the ids this bundle contains. The server reads it at boot. |
+| `dist/ragbits-ui.json` | The stock build records `runtimeApi: 1` and a `plugins` array of statically included IDs. The server checks it at boot. |
 
 ### The boot check
 
@@ -340,10 +352,19 @@ A server whose web channel serves a built chat (`WebChannel.set_frontend(dist)`)
 | --- | --- |
 | The bundle omits an enabled web surface | A compatible host can load it from the wheel. Without either form the server refuses to boot. |
 | The bundle contains UI for extensions this server does not enable | Fine. `ui.plugins` does not name them, so they stay off. |
-| The bundle has no `ragbits-ui.json` | A warning in the log when any enabled extension ships a web surface. The server boots. |
+| The app explicitly sets a frontend directory with no `ragbits-ui.json` | The application’s feature plan rejects it if an enabled extension requires UI. |
+| The bundle lists `plugins` but lacks `runtimeApi: 1` | Every required web surface must be present in the static list. |
+| A wheel has no runtime manifest | The server treats that surface as source-only. A malformed manifest, unsupported version or missing or empty script fails startup. |
 | `ragbits-ui.json` cannot be read | The server refuses to boot. |
 | The directory has no `index.html` | The server refuses to boot. |
-| No built chat is served | No check. |
+| The web channel runs headless | There is no host manifest to check. The web channel still validates installed runtime modules. |
+
+### Diagnose a missing control {#troubleshooting}
+
+- **No plugin ID in `ui.plugins`.** Check `GET /api/config` at the project URL. Confirm the wheel is installed in the server’s environment, the feature is configured and enabled, and the extension declares a web surface. Check `ragbits logs` for startup errors.
+- **The ID is listed but `ui.modules` has no entry.** Check the wheel contents and rebuild its runtime files if necessary. A static implementation may still provide the control.
+- **“Could not load a chat extension.”** Inspect the browser console and requests for `index.js` and any `style.css`. A stale digest, disabled feature or unknown file returns 404. Check the proxy’s project prefix, the API origin, the module version and the default export’s name. Reload after correcting the problem. A failed download does not fall back to a bundled copy.
+- **Chat works but the launcher panel is missing.** Check [console permissions and panel packaging](extension-reference.html#console). Chat modules and panels load independently.
 
 **When to rebuild.** Rebuild the extension wheel when its UI changes. Rebuild the chat for changes to the host itself or to a source-only web surface that needs static composition. Disabling an extension or switching its feature flag requires no build.
 

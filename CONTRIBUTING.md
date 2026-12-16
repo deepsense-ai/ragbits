@@ -76,6 +76,31 @@ Both x86-64 and ARM64 are covered on macOS, glibc 2.28+ and musl 1.2+. The insta
 static launcher on Linux. The desktop app ships as a universal Mac binary and two glibc Linux
 binaries. GitHub Actions caches Rust dependencies, native compilation, uv and npm downloads.
 
+### Build extension wheels with their UI
+
+Run these commands from a clean checkout with Node 22, npm and uv. The library build and
+consumer smoke test exercise the three React and protocol packages and all 13 extension UIs.
+They are optional when you only need Python wheels.
+
+```sh
+npm --prefix channels/web ci
+npm --prefix channels/web run build:lib
+npm --prefix channels/web run smoke
+npm --prefix channels/web run build:runtime
+uv run --no-project --python 3.12 --with packaging python bin/release_packages.py build dist/python
+```
+
+The library build clears each UI's `dist/`. Run `build:runtime` **after** it so the wheel includes
+`ui/dist/runtime/manifest.json`, `index.js` and any `style.css`. The launcher panel, when supplied,
+is a separate HTML file. For a newly scaffolded UI, [update the npm lockfile](website/pages/chat-plugins.md#package-ui)
+with `npm --prefix channels/web install` before using `ci`.
+
+The Python command builds sdists and portable wheels. The workflow adds the six native
+`rb2-db` wheels before running `release_packages.py check`, which also checks for the runtime
+manifest and script. The Packages workflow, Cloud Build and `mise run site:build` compile the
+runtime modules automatically. The consumer smoke test installs local npm tarballs.
+None of these steps publishes to npm.
+
 ### Download a private Cloud Build
 
 With `uv` and an authenticated `gcloud`, run this from the checkout using a project approved for

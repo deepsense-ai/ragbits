@@ -145,7 +145,7 @@ raise RunFailure("Your team has used this month's budget.", code="helpdesk.budge
 
 **What the web chat does.** For `conversation_busy` and the upload refusals it takes the message back out of the transcript and returns the text to the composer, and likewise when the request is refused with `413`, `415` or `422`. For `turn_not_saved` it shows a notice and offers a reload. Every other code renders as an error block. A client of your own should do at least the first: nothing was stored, so the draft is the only copy.
 
-## Two histories, handled differently
+## Two histories, handled differently {#two-histories-handled-differently}
 
 A conversation keeps two records, written together and never derived from each other: the **event log**, what the person saw, and the **agent's memory**, what the model reads back on the next turn.
 

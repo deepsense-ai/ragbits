@@ -4,6 +4,21 @@ eyebrow: Extensions
 lede: ragbits discovers installed extensions at startup. Use <code>app.configure([...])</code> to customize their defaults, disable features or let operators switch them at runtime.
 ---
 
+## Install an extension {#install}
+
+For a project created with `ragbits init`, run these commands from the project directory while the launcher is running. Sign in with `ragbits login --local` first if you have no console session.
+
+```bash
+uv add rb2-feedback
+ragbits stop && ragbits start
+```
+
+Reload the chat and send a message. The [feedback](ext-feedback.html) extension adds thumbs below the reply. A compatible stock chat loads the UI from the Python wheel. You do not need Node, an npm install or a launcher rebuild. Review the extension’s configuration before starting it. Some features need credentials or an explicit factory call.
+
+A wheel can also supply a separate [launcher panel](extension-reference.html#console). Open **Configuration → Plugins** in the console to see which extensions the project reports. Only extensions that supply panel HTML have an expandable panel. A chat control alone does not create one.
+
+For an existing deployment, check [host compatibility](operate.html#extension-upgrades). For a React product that embeds the widget, [register the plugin in the host](embed.html#extension-plugins).
+
 ## The catalog {#catalog}
 
 Each extension has a page of its own with the same sections: a use case, how to set it up, what people see, its options and how it works.

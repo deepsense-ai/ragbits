@@ -340,7 +340,16 @@ def new_extension(ext_id: str, directory: Path, *, ui: bool) -> Path:
             ui_row=(
                 "\n| `surfaces` | a workspace entry in the chat |"
                 "\n| `Console` | a sandboxed panel on the launcher's Plugins page |"
-                "\n\nBefore building the wheel, run `npm run build:runtime` in `channels/web`."
+                f"\n\nWith this package under `extensions/rb2-{dash}` in a Ragbits checkout, "
+                "run these commands from the repository root with Node 22, npm and uv.\n"
+                "\n```sh\n"
+                "npm --prefix channels/web install\n"
+                "npm --prefix channels/web run build:runtime\n"
+                f"uv build --wheel extensions/rb2-{dash}\n"
+                "```\n"
+                "\nCommit `channels/web/package-lock.json`. Run any npm library builds before `build:runtime`. "
+                "After installing the wheel, restart the project and reload the chat and console. "
+                f"Check `ui.modules.{ext_id}` in `GET /api/config` and the panel under **Configuration → Plugins**."
             )
             if ui
             else "",
@@ -394,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     new = commands.add_parser("new", help="start an extension (or a provider) from the canonical layout")
     new.add_argument("id", help="the extension id: [a-z][a-z0-9_]*, durable — it names tables on disk")
     new.add_argument("--dir", type=Path, default=Path("extensions"), help="where to write it (default: extensions)")
-    new.add_argument("--ui", action="store_true", help="add a web surface (a ChatPlugin)")
+    new.add_argument("--ui", action="store_true", help="add a chat plugin and a sandboxed launcher panel")
     new.add_argument("--provider-of", metavar="EXTENSION", help="write a provider for this extension instead")
     args = parser.parse_args(argv)
     if args.provider_of:

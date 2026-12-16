@@ -10,7 +10,7 @@ The launcher is the `ragbits` CLI, one Rust binary. It runs one **project** (the
 
 Everything the launcher writes lands in the **deployment home**: `.ragbits/` in the project directory, or the directory `RAGBITS_HOME` names. It holds logs, pid files, the database and your CLI sessions. It is state, not configuration, so keep it out of version control.
 
-## Install
+## Install {#install}
 
 ```bash
 curl -LsSf <site>/install.sh | sh
@@ -19,6 +19,17 @@ curl -LsSf <site>/install.sh | sh
 The installer puts the `ragbits` binary in `~/.local/bin` (`RAGBITS_INSTALL_DIR` names another directory), unpacks the prebuilt chat UI into `~/.local/share/ragbits/chat`, and installs `uv` when it is missing. It supports Linux and macOS on x86_64 and arm64. On Windows, run the commands inside WSL. The installer needs `curl`, `tar` and `uname`. If it reports that the install directory is missing from your PATH, run the export it prints. For the default location, use `export PATH="$HOME/.local/bin:$PATH"`.
 
 The CLI and Python packages are installed separately. To create a new project with `rb2` and `rb2-adapters-pydantic`, run `ragbits init --name helpdesk --framework pydantic_ai`. For an offline first turn, add `PYDANTIC_AI_MODEL=test` to `helpdesk/.env`. To use the default OpenAI model instead, set `OPENAI_API_KEY` there and leave the model override commented out.
+
+### Upgrade an existing deployment for extension UIs {#extension-upgrades}
+
+The project’s Python server, the chat files and the launcher binary can come from different releases. Update all three once to versions that support runtime loading.
+
+1. For a local install, stop the foreground launcher with Ctrl+C or the daemon with `ragbits down`. Rerun the [installer](#install) from your release site to replace the CLI and stock chat. Start a new launcher process after upgrading. Restarting only the Python server leaves the old console running.
+2. Update the project’s `rb2` dependency and extension wheels to compatible versions from the same release. Check the project’s version pins and lockfile. Run `uv sync` after updating them.
+3. Check the chat directory the project actually serves. The launcher checks `RAGBITS_FRONTEND_DIST` first, then a built checkout at `channels/web/apps/chat/dist`, then the installed chat under `${XDG_DATA_HOME:-$HOME/.local/share}/ragbits/chat`. A custom path must contain a working build. Look for `"runtimeApi": 1` in its `ragbits-ui.json`. Replace an old build with one that includes the loader. Editing the manifest alone cannot add it.
+4. Run `ragbits up` and reload the chat and console. In **Configuration → Plugins**, an operator with `admin:features:read` can expand panels supplied by enabled extensions. Switching a feature flag requires `admin:features:manage`.
+
+For subsequent [wheel installations](extensions.html#install), restart the project server and reload the pages. If the project runs in an immutable image, redeploy the image with the new wheel. You can reuse the compatible chat build and launcher binary.
 
 ## Start a project
 

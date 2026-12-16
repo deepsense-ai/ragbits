@@ -301,9 +301,25 @@ export default plugin;
 
 A plugin has `events` (fold custom events), `renderers` (draw custom events in the transcript) and
 `Ui` (placed controls; `ctx.slots`: `headerActions`, `sidebar ?? menu`, `composerAbove`,
-`conversationTop`). Run `npm run build:runtime` in `channels/web` before packaging the wheel.
-The stock chat loads same-origin modules. `ragbits-ui build` supports static composition.
-Use `Console(panel=html)` for a self-contained, sandboxed panel on the launcher’s Plugins page.
+`conversationTop`). Keep the generated `Console(panel=...)` for the launcher's optional sandboxed
+panel. Its `ui/console.html` must be self-contained. Combine it with permissions and tools in
+the same `Console`. The panel works independently of the chat plugin.
+
+For a new workspace, run from the checkout root with Node 22 and npm:
+
+```sh
+npm --prefix channels/web install
+node channels/web/scripts/build-runtime.mjs extensions/rb2-trip-notes/src/rb2/trip_notes/ui
+uv build --wheel extensions/rb2-trip-notes
+```
+
+Commit the lockfile update. On a clean checkout use `npm --prefix channels/web ci` and
+`npm --prefix channels/web run build:runtime` for all UIs. Run any library builds first because
+they clear `dist/`. Verify the wheel includes `ui/dist/runtime/manifest.json`, `index.js`, any
+`style.css` and the referenced panel HTML. Install it, restart the project and reload the pages.
+Check `ui.modules.trip_notes` in `GET /api/config` and the panel under **Configuration → Plugins**
+with `admin:features:read`. The stock chat loads same-origin modules. `ragbits-ui build` supports
+static composition.
 
 ## Providers
 

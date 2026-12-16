@@ -34,6 +34,31 @@ npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat
 
 Each build writes a `dist/` of ES modules, type declarations and, for `@ragbits/agui-react`, the stylesheets. React 18 or 19 is a peer dependency. Nothing else is bundled in: your bundler resolves the rest.
 
+## Add an extension to an embedded widget {#extension-plugins}
+
+The stock chat loads [same-origin wheel modules](chat-plugins.html#runtime). An embedded `ChatWidget` or `ChatPopup` does not download executable code from its API by default. Keep the server wheel and the UI package on compatible versions.
+
+For example, install `rb2-feedback` in the Python project. In the React host, add `vendor/ragbits/extensions/rb2-feedback/src/rb2/feedback/ui` to the workspace list above and `"@ragbits/feedback": "^0.1.0"` to its dependencies. Run `npm install` and build the libraries in order.
+
+```bash
+npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat -w @ragbits/feedback
+```
+
+Register the local implementation once, before mounting the widget. The server activates it when `ui.plugins` includes `feedback`.
+
+```tsx
+import { ChatWidget, registerChatPlugin } from "@ragbits/chat";
+import feedback from "@ragbits/feedback";
+
+registerChatPlugin(feedback);
+
+export function SupportChat() {
+  return <ChatWidget url="/agui" variant="embedded" />;
+}
+```
+
+Add `@source '../node_modules/@ragbits/feedback/dist';` to the stylesheet below. Include any CSS exported by a plugin you use, such as `@ragbits/pets/style.css`. Rebuild your React product when its local plugin code changes. For controls that belong to your product, pass the [`plugins` prop](chat-plugins.html) instead.
+
 ## Styling
 
 The components are styled with Tailwind utility classes and the packages ship no compiled utility CSS. Your app needs Tailwind v4, the two `dist` directories among its sources, and the theme stylesheets:
@@ -47,9 +72,9 @@ The components are styled with Tailwind utility classes and the packages ship no
 ```
 
 - `theme.css` carries the component styles, the base palette (the theme named `default`) and the colour tokens as Tailwind theme variables.
-- `themes/deepsense.css` adds the `ragbits` theme and its dark half. `themes/ragbits.css` is a third look; import it only if you offer it.
+- `themes/deepsense.css` adds the `deepsense` theme and its dark variant. Import `themes/ragbits.css` if you also offer the `ragbits` theme.
 - The `@source` paths are relative to the stylesheet.
-- The library loads no fonts. The `ragbits` theme asks for Outfit and falls back to the system sans, so load the font in your page if you want it.
+- The library loads no fonts. The `deepsense` theme asks for Outfit and falls back to the system sans, so load the font in your page if you want it.
 
 To change colours, corners and fonts, see [Themes](themes.html).
 
@@ -108,6 +133,7 @@ Only `url` is required.
 | `shareToken` | `string` | A share token to open. Embedded variant only. See [below](#open-a-shared-conversation). |
 | `onAuthError` | `() => void` | Called once when the server answers 401. |
 | `plugins` | `ChatPlugin[]` | Your own plugins. Pass a stable array, a module constant or a memo, never an inline literal. See [Extend the chat UI](chat-plugins.html). |
+| `preparePlugins` | `(config: UiConfig, baseUrl: string) => Promise<void>` | Optional host callback. The widget awaits it after reading configuration and before resolving plugins and replaying events. A rejected promise stops startup and shows **Reload**. The stock app supplies its own loader. |
 | `getForwardedProps` | `(run: { resume: boolean }) => Record<string, unknown>` | Client metadata sent as `forwardedProps` with each send and resume. |
 | `uploadLimits` | <code>UploadLimits &#124; null</code> | Replaces the attachment limits the server publishes: `{ maxSizeBytes, maxAttachments, maxTotalBytes?, allowedMimeTypes }`. `null` offers no uploads. The server must still accept uploads (`app.set_uploads`). |
 | `showProtocol` | `boolean` | Default `true`. Shows the run endpoint in the full variant's footer. |
@@ -183,10 +209,10 @@ On mount the widget fetches `GET /api/config` from `apiUrl`. What happens next d
 | Answer | The widget |
 | --- | --- |
 | 200 | Applies the title, welcome text, starters, themes and plugins, and in the full variant decides whether to show the sign-in screen. |
-| 404 or 410 | Boots with an empty configuration: no starters, no plugins, sign-in off. |
+| 404 or 410 | Boots with an empty configuration. There are no server-selected plugins or starters, and sign-in is off. Unconditional host plugins still apply. |
 | Anything else: no connection, a rejected cross-origin request, a 5xx | Retries every 3 seconds and logs a warning to the browser console on each attempt. |
 
-Until the configuration arrives the full variant shows a loading dot and nothing else, because it does not yet know whether to ask for sign-in. The embedded variant renders at once without the server's configuration and fills it in when the fetch succeeds.
+While waiting for configuration, the full variant without an explicit token shows a loading dot until it knows whether to ask for sign-in. The embedded variant renders immediately and applies the configuration when it arrives. If `preparePlugins` fails, both variants show a reload prompt. Fix the module error before reloading.
 
 <div class="note warn"><span class="glyph">!</span><p>A cross-origin request the server does not allow looks, from the page, exactly like a server that is down, and the server still logs a 200. If the widget retries forever against a healthy server, check <code>AGUI_ALLOWED_ORIGINS</code> first.</p></div>
 
@@ -254,7 +280,7 @@ A client that is not the widget talks to the same server. It posts turns to `/ag
 ```json title="GET /api/config"
 {
   "authentication": { "enabled": true, "authority": "launcher", "providers": [] },
-  "features": { "<extension id>": {} },
+  "features": { "feedback": {} },
   "connections": { "available": [] },
   "supports_upload": false,
   "ui": {
@@ -264,24 +290,31 @@ A client that is not the widget talks to the same server. It posts turns to `/ag
     "conversation_starters": [],
     "themes": { "available": [], "default": "deepsense", "custom": {} },
     "supports_upload": false,
-    "upload_limits": { "max_bytes": 0, "max_count": 0, "max_total_bytes": 0, "allowed_mime_types": null },
     "console_url": "/admin/",
-    "plugins": []
+    "plugins": ["feedback"],
+    "modules": {
+      "feedback": {
+        "apiVersion": 1,
+        "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "css": true
+      }
+    }
   }
 }
 ```
 
-The values above are placeholders; the keys are what the server sends.
+This example shows an enabled feedback module with a sample digest. Use the digest from the server when constructing [module URLs](chat-plugins.html#runtime).
 
 | Key | Meaning |
 | --- | --- |
 | `authentication` | Whether anything can sign a person in, and how. Each entry of `providers` has `name`, `display_name` and `kind` (`redirect` or `credentials`). The extension that owns identity may add keys. |
-| `features` | One entry per enabled extension, keyed by its id, holding that extension's public settings. A missing key means the extension is not there. `{"enabled": false}` means it is installed but not configured, or switched off. |
+| `features` | The extensions’ public settings, keyed by ID. A missing key means the extension is not there. `{"enabled": false}` means it is installed but not configured, or switched off. |
 | `connections.available` | The catalogue of declared connections. Per-user status is not here. |
 | `ui.title` … `ui.themes` | What the [web channel's setters](channels.html) configured. `themes.custom` lists added themes by id, each with `label`, `extends`, `dark` and `stylesheet`. |
 | `ui.supports_upload`, `ui.upload_limits` | The app's upload policy. `upload_limits` is present only when uploads are on. The top-level `supports_upload` mirrors the one under `ui`. |
 | `ui.console_url` | Where the admin console lives. Present only when the app names one. |
-| `ui.plugins` | The ids of enabled extensions that ship a web surface. Derived, never configured by hand. |
+| `ui.plugins` | The IDs of active web surfaces. The server derives this list. |
+| `ui.modules` | Optional map keyed by extension ID. Each entry describes a wheel module with `apiVersion`, `digest` and `css`. A statically registered plugin needs no entry. |
 
 The response also carries five constant keys the widget does not read: `customization`, `user_settings`, `debug_mode`, `conversation_history` and `show_usage`.
 

@@ -1,13 +1,15 @@
 """``rb2.web`` — the web channel: the host app and the ``/api/config`` it boots on.
 
-The :class:`~rb2.core.channel.Channel` the wheel ships. Installed with ``ragbits`` but **off until
+The :class:`~rb2.core.channel.Channel` the wheel ships. Installed with ``rb2`` but **off until
 an application adds it** — ``app.add_channel(WebChannel()...)``; nothing discovers it, and no
 environment variable configures it. It owns what a browser needs beyond the AG-UI endpoint:
 
 - ``GET /api/config`` — what the chat UI boots on: the channel's UI payload, the application's
   upload policy, the ``features`` map (:meth:`~rb2.core.runtime.AgentRuntime.feature_config`),
-  the derived ``ui.plugins``, the added themes (``ui.themes.custom``), and the ``authentication``
-  block.
+  the enabled web surfaces (``ui.plugins``), optional wheel modules (``ui.modules``), added
+  themes (``ui.themes.custom``) and the ``authentication`` block.
+- ``GET /api/ui-modules/{id}/{digest}/{filename}`` — an enabled wheel module's public
+  ``index.js`` and optional ``style.css``. The stock app loads these from its own origin.
 - ``GET /api/themes/{id}.css`` — each added theme's generated stylesheet.
 - the SPA mount — the dist the channel names, served same-origin behind every API route. No dist
   is what *headless* means: the same channel, ``/api/config`` still served.
@@ -305,8 +307,7 @@ class WebChannel:
         session cookie, and every credentialed fetch share one host."""
         frontend_dir = resolve_frontend_dir(self.frontend_dir)
         if frontend_dir is not None:
-            # The dist was composed by `ragbits-ui build` for a set of extensions; boot is the one
-            # moment a mismatch with THIS server's set is actionable (see verify_ui_manifest).
+            # Each required surface needs a static registration or a compatible wheel module.
             verify_ui_manifest(frontend_dir, runtime.extensions)
         app.include_router(self.router(runtime))
         if frontend_dir is not None:

@@ -5,7 +5,7 @@ eyebrow: Get started
 lede: Ragbits v2 serves agent conversations. A person talks to an agent written with any supported SDK, over the AG-UI protocol, and everything they saw is recorded so it can be replayed, shared, cancelled, erased and analysed without the agent's cooperation.
 ---
 
-<div class="note"><span class="pet" data-pet="head"></span><div><p><b class="t">About the package names</b>Python imports live under <code>rb2</code>: <code>import rb2</code>, <code>rb2.memory</code>. A ragbits v1 app keeps its own imports (<code>ragbits.agents</code>, <code>ragbits.core.prompt</code>) and runs beside v2 through the v1 adapter. Distributions are <code>rb2</code>, <code>rb2-feedback</code> and so on, and the CLI is <code>ragbits up</code>. Every snippet on this site is copied from, or checked against, the code as it is today.</p></div></div>
+<div class="note"><span class="pet" data-pet="head"></span><div><p><b class="t">About the package names</b>Python imports live under <code>rb2</code>: <code>import rb2</code>, <code>rb2.memory</code>. A ragbits v1 app keeps its own imports (<code>ragbits.agents</code>, <code>ragbits.core.prompt</code>) and runs beside v2 through the v1 adapter. Distributions are <code>rb2</code>, <code>rb2-feedback</code> and so on, and the CLI is <code>ragbits up</code>. React hosts use <a href="embed.html#extension-plugins">npm packages</a> such as <code>@ragbits/chat</code> and <code>@ragbits/feedback</code>.</p></div></div>
 
 ## The pieces
 
@@ -13,7 +13,7 @@ A ragbits v2 deployment has three layers. You will mostly write code against the
 
 | Layer | What it is | You touch it when |
 | --- | --- | --- |
-| **Serving core**<br>`ragbits` | `rb2.create_app()`: agent registration behind the adapter seam, the [conversation record](conversation-record.html), kept in an embedded redb file unless the deployment [chooses SQLite or PostgreSQL](operate-configure.html#storage), the AG-UI endpoint and the HTTP API. | Always. Your `server.py` builds one `RagbitsApp`. |
+| **Serving core**<br>`rb2` | `rb2.create_app()`: agent registration behind the adapter seam, the [conversation record](conversation-record.html), kept in an embedded redb file unless the deployment [chooses SQLite or PostgreSQL](operate-configure.html#storage), the AG-UI endpoint and the HTTP API. | Always. Your `server.py` builds one `RagbitsApp`. |
 | **Web channel**<br>`@ragbits/chat` | The chat UI: a React `ChatWidget` that folds the AG-UI stream into the transcript. Ships as a full-page app, an embeddable widget and a popup. | You brand it from Python, embed it in a product, or ship an extension's UI into it. |
 | **Launcher**<br>`ragbits` CLI | A Rust binary that runs one project per deployment, supervises its server processes, proxies them and serves the operator console at `/admin/`. | You run `ragbits init`, `ragbits up`, or open the console to run evaluations and manage users. See [Run a project](operate.html). |
 
@@ -63,9 +63,9 @@ Everything that plugs into ragbits v2 is one of six kinds. Pick the kind before 
 | Agent | The registration name an adapter answers to. A conversation is pinned to one agent. |
 | Roster | Which extensions an agent's turns see, and in what order: `@app.agent(extensions=[...], rest="after")`. |
 | Capability | What extensions hand the model for one turn: tools and context blocks, rendered natively by each adapter. |
-| Surface | An extension's contribution to a channel. For the web channel it is a `WebSurface`: a chat-UI plugin compiled in at image build. |
+| Surface | An extension's contribution to a channel. The stock chat loads a [web surface](chat-plugins.html#runtime) from a wheel or a static bundle. |
 | Tenant | The isolation boundary every store read and write is keyed by. It comes only from the principal. |
-| Console | The launcher's operator UI: users and roles, conversations, analytics, evaluations, simulations, workflows, tools. |
+| Console | The launcher’s operator UI. Extensions can add [sandboxed panels](extension-reference.html#console) to **Plugins**. |
 
 <div class="next">
   <a href="index.html"><small>Back</small>Home</a>

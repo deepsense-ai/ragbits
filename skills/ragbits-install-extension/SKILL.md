@@ -5,8 +5,8 @@ description: Find and install a ragbits v2 extension (package rb2-*) into an exi
 
 # Install an extension
 
-Every feature of ragbits v2 is a separate Python distribution (named `rb2-*`). Installing
-it is the on-switch: there is no registry to edit and no flag to set. The packages are served by the
+Ragbits v2 discovers installed `rb2-*` extensions at server startup. Their factories supply
+defaults. Some need configuration or can be switched off by an operator. The packages are served by the
 ragbits website the `ragbits` CLI was installed from, which `ragbits init` already named as the
 project's package index.
 
@@ -65,14 +65,17 @@ commented line in `.env.example` so the next person knows they exist. Never comm
 
 ## 5. Restart and verify
 
-Extensions are discovered at boot, so restart the server (the `ragbits-run-server` skill): under
-the launcher, `ragbits stop && ragbits start` (or stop and rerun `ragbits up`).
+Under a running launcher, run `ragbits stop && ragbits start` from the project directory.
+For a standalone server, restart its process. Reload the chat and inspect `GET /api/config` in
+the browser's Network tab, keeping the project's URL prefix and authenticated session.
 
-Then check it loaded:
+For a web surface, check `ui.plugins` for the ID. An entry in `ui.modules` tells the stock chat to
+load the script and any CSS from the same origin. A compatible wheel and stock chat need no
+frontend rebuild. If the ID has no module, check for a static registration or missing wheel
+assets. A host that supports wheel modules declares `"runtimeApi": 1` in `ragbits-ui.json`.
 
-```sh
-curl -s http://localhost:8000/api/config | python3 -m json.tool | grep -A2 '"<id>"'
-```
+For an extension with `Console(panel=...)`, reload **Configuration → Plugins** in the launcher
+with `admin:features:read`. A panel is optional and independent of the chat plugin.
 
 The extension's id is a key under `features` when it is on. Missing means it is not installed in
 this environment or was removed with `disabled("<id>")` / `RAGBITS_DISABLE_EXTENSIONS`;
@@ -81,6 +84,6 @@ this environment or was removed with `disabled("<id>")` / `RAGBITS_DISABLE_EXTEN
 
 ## Removing one
 
-`uv remove ragbits-<name>`, delete its `extensions/<id>.py` (or its entry in `app.configure([...])`),
+`uv remove rb2-<name>`, delete its `extensions/<id>.py` (or its entry in `app.configure([...])`),
 restart. To keep it installed but off in this app, bind `extension = rb2.disabled("<id>")` (or list
 `disabled("<id>")`) instead.

@@ -43,7 +43,7 @@ The table names each page by the URL it is served at; its source is `pages/<name
 | `analytics-datasets.html` | Showing an application's own data on the Analytics page |
 | `tutorial-build-extension.html` | Tutorial: build and package an extension |
 | `extension-reference.html` | Every extension part, hook and contract |
-| `chat-plugins.html` | Chat plugins, the extension UI shell and the frontend build |
+| `chat-plugins.html` | Chat plugins, wheel modules, static builds and troubleshooting |
 | `themes.html` | What a theme is, choosing one, writing one |
 | `write-an-adapter.html` | Connecting a new agent SDK |
 | `operate.html` | The launcher end to end: `ragbits up`, the daemon, what it hands the server |
@@ -97,6 +97,19 @@ points GitHub links at the selected revision and writes the origin into both ins
 Without these flags, links use `main` and the installers still need the development server
 to fill in their origin. Run `uv run --group website pytest tests/test_website.py` to check
 the build and a local install using fixture artifacts.
+
+Before deploying the combined site, check the host and a sample wheel in the staging directory.
+
+```sh
+tar -xOf "$STAGE/chat/chat.tar.gz" ragbits-ui.json
+uv run python -m zipfile -l "$STAGE"/wheels/rb2_feedback-*.whl | grep '/ui/dist/runtime/'
+```
+
+The chat manifest should declare `"runtimeApi": 1`. The feedback wheel should contain
+`manifest.json` and `index.js`. Install from staging in a test project and follow the
+[feedback walkthrough](pages/extensions.md#install). Confirm that the chat requests the
+advertised script and any stylesheet under the project prefix. To check the console as well,
+use the [tutorial wheel](pages/tutorial-build-extension.md), which supplies a launcher panel.
 
 ## Editing a page
 

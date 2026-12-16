@@ -12,6 +12,9 @@ Ragbits v1 has its own history on the `v1` branch.
 - First public release candidate of Ragbits v2: a serving layer that puts agents written with
   different SDKs behind the AG-UI protocol, with one web frontend, installable extensions, channels
   and an operator console.
+- The stock chat loads same-origin UI modules from installed extension wheels. The launcher
+  displays optional sandboxed HTML panels under **Configuration → Plugins**. The `--ui`
+  extension scaffold includes both interfaces.
 - Adapters for Pydantic AI, the Claude Agent SDK, the OpenAI Agents SDK, LangGraph, pi, and
   Ragbits v1 agents.
 - `rb2.connections.GITHUB`: a personal GitHub connection through a GitHub App's user authorization
@@ -27,6 +30,9 @@ Ragbits v1 has its own history on the `v1` branch.
   list.
 
 ### Changed
+
+- The React packages and extension UIs use the `@ragbits` npm scope, including `@ragbits/chat`
+  and `@ragbits/feedback`. The Python distribution for feedback is `rb2-feedback`.
 
 - Ragbits v2 is a new codebase. Its Python packages are published as `rb2` and `rb2-*`; the
   `ragbits*` packages remain Ragbits v1.

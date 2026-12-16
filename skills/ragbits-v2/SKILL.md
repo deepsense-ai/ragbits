@@ -147,7 +147,7 @@ contract enforces that line.
 | `ragbits skills` / `ragbits dev` | Add or refresh every skill and the `CLAUDE.md` / `AGENTS.md` guidance in a project (`--tool claude\|codex\|pi`); open a coding agent in the project. |
 | `uv run server.py` | Run the app bare, without the launcher (port `AGUI_PORT`, default 8100). |
 | `uv run ragbits-extension new <id> [--ui] [--provider-of <ext>] --dir extensions` | Scaffold an extension, a UI-shipping extension, or a provider. |
-| `ragbits-ui build` | Compose installed extensions' web surfaces into the chat UI at image build. |
+| `ragbits-ui build` | Optionally compile installed web surfaces into a static host. The stock chat can load same-origin modules directly from wheels. |
 
 ## Which skill next
 

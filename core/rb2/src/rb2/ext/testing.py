@@ -60,7 +60,7 @@ def conformance(
         if not permission.id.startswith(f"admin:{ext_id}:"):
             found.append(f"{ext_id}: console permission {permission.id!r} is outside admin:{ext_id}:")
 
-    # A web surface is source compiled at image build; it has to be there.
+    # The UI package descriptor is required even when a wheel also ships a runtime module.
     web = extension.surfaces.get("web")
     if web is not None:
         ui_dir = getattr(web, "ui_dir", None)

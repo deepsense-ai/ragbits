@@ -3,7 +3,7 @@ title: Build an extension
 eyebrow: Tutorial
 lede: Pin notes to a conversation, include them in the owner's next turn and erase them with the conversation. Test the extension locally, then package it for other apps.
 meta:
-  - Needs: a ragbits v2 checkout with <code>uv sync</code> done. Nothing here calls a model.
+  - Needs: a ragbits v2 checkout with <code>uv sync</code> done. The optional chat UI build also needs Node 22 and npm. Nothing here calls a model.
 ---
 
 <div class="note"><span class="pet" data-pet="look"></span><p>An extension builds against <code>rb2.ext</code> (and its submodules) plus <code>rb2.db</code>, and nothing else from <code>rb2</code>. An import-linter contract holds that line, so the API you see here is the whole API.</p></div>
@@ -186,11 +186,11 @@ notes = "rb2.notes:extension"</code></pre>
 <ul>
 <li>Keep the generated <code>store.py</code>. It already defines the table and both erase callbacks.</li>
 <li>Replace <code>router.py</code> with the routes and capability from steps 2 and 3. Add <code>from .store import EXTENSION_ID, NOTES</code>.</li>
-<li>Replace <code>__init__.py</code> with the imports and factory from step 4, stopping before <code>app =</code>. Replace <code>import rb2</code> there with the imports below, then append <code>extension = notes</code> after the factory. For <code>--ui</code>, retain the generated surface and its imports.</li>
+<li>Replace <code>__init__.py</code> with the imports and factory from step 4, stopping before <code>app =</code>. Replace <code>import rb2</code> there with the imports below, then append <code>extension = notes</code> after the factory. For <code>--ui</code>, retain both generated keywords, <code>console=</code> and <code>surfaces=</code>, and their imports. The last step shows them together.</li>
 </ul>
 <pre data-lang="python" data-file="src/rb2/notes/__init__.py"><code>from .router import NotesCapability, NotesSettings, router
 from .store import EXTENSION_ID, SCHEMA, erase_conversation, erase_tenant</code></pre>
-<p>In the root <code>pyproject.toml</code>, add <code>"rb2-notes"</code> to <code>project.dependencies</code> and <code>rb2-notes = { workspace = true }</code> under <code>[tool.uv.sources]</code>. The workspace already includes <code>extensions/*</code>. Run <code>uv sync</code>, then <code>uv build --wheel extensions/rb2-notes</code>.</p>
+<p>In the root <code>pyproject.toml</code>, add <code>"rb2-notes"</code> to <code>project.dependencies</code> and <code>rb2-notes = { workspace = true }</code> under <code>[tool.uv.sources]</code>. The workspace already includes <code>extensions/*</code>. Run <code>uv sync</code>. For a server-only extension, run <code>uv build --wheel extensions/rb2-notes</code> now. With <code>--ui</code>, build the browser assets first as shown in the last step.</p>
 <p>In the application replace the inline definitions with <code>from rb2.notes import notes</code> and keep <code>import rb2</code>, <code>app = rb2.create_app()</code> and <code>app.configure([notes(max_notes=10)])</code>. Use a fresh database for this exercise. The packaged extension has a different schema owner from the inline version.</p>
 </li>
 
@@ -207,7 +207,8 @@ def test_notes_conforms():
 
 <li class="step">
 <h2>Optional chat and launcher UI</h2>
-<p>With <code>--ui</code>, the package carries a <code>ChatPlugin</code> under <code>ui/</code> and a sandboxed launcher panel in <code>ui/console.html</code>. Before building the wheel, run <code>npm --prefix channels/web ci</code> and <code>node channels/web/scripts/build-runtime.mjs extensions/rb2-notes/src/rb2/notes/ui</code>. Install the wheel, restart the project and reload either app. The example shows a disabled entry until you connect a click handler. <code>/api/config</code> lists which plugins to activate.</p>
+<p>The generator creates two independent interfaces. The chat plugin runs in the chat page. The launcher renders <code>ui/console.html</code> in a sandbox on <b>Configuration → Plugins</b>. Keep the panel self-contained. Its default text is “Extension installed.”</p>
+<p>Replace the sample greeting UI with the following entry for the notes feature. It stays disabled until you connect a click handler.</p>
 <pre data-lang="tsx" data-file="src/rb2/notes/ui/src/index.tsx"><code>import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from "@ragbits/chat";
 
 function NotesUi({ ctx }: { ctx: ChatPluginUiContext }) {
@@ -221,11 +222,16 @@ function NotesUi({ ctx }: { ctx: ChatPluginUiContext }) {
 
 const plugin: ChatPlugin = { name: "notes", Ui: NotesUi };
 export default plugin;</code></pre>
+<p>Keep these imports at the top of <code>src/rb2/notes/__init__.py</code> and add both keywords inside the existing <code>Extension(...)</code> call in <code>notes()</code>.</p>
 <pre data-lang="python"><code>from pathlib import Path
-from rb2.ext import WEB_CHANNEL_ID, WebSurface
-
-# Add this keyword to the Extension(...) call in notes():
-# surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},</code></pre>
+from rb2.ext import WEB_CHANNEL_ID, Console, WebSurface</code></pre>
+<pre data-lang="python"><code>        console=Console(panel=(Path(__file__).parent / "ui/console.html").read_text(encoding="utf-8")),
+        surfaces={WEB_CHANNEL_ID: WebSurface(ui_dir=Path(__file__).parent / "ui")},</code></pre>
+<p>From the checkout root, update the npm workspace lockfile for the new package, compile its chat module and build the wheel.</p>
+<pre data-lang="bash"><code>npm --prefix channels/web install
+node channels/web/scripts/build-runtime.mjs extensions/rb2-notes/src/rb2/notes/ui
+uv build --wheel extensions/rb2-notes</code></pre>
+<p>In a separate project, install the resulting wheel with <code>uv add /path/to/rb2_notes-0.1.0-py3-none-any.whl</code>. Restart the project and reload both pages. In the stock chat, check for <b>Pinned notes</b> under Workspace and for <code>ui.modules.notes</code> in <code>GET /api/config</code>. In the console, open <b>Plugins → notes panel</b> with <code>admin:features:read</code>. See <a href="chat-plugins.html#troubleshooting">Troubleshooting</a> if either interface is missing.</p>
 </li>
 </ol>
 

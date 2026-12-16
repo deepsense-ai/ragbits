@@ -30,6 +30,8 @@ Three roles are created on a new deployment. They are ordinary roles afterwards:
 | `manager` | Everything in `viewer`, plus `admin:projects:operate`, `admin:auth:users:manage`, `admin:permissions:manage`, `admin:analytics:layouts:write`, `admin:annotations:manage`, `admin:features:manage`, `admin:config:manage`, `admin:channels:manage`, `admin:reports:triage`. |
 | `admin` | `admin:*`: every permission, including ones an extension adds later. |
 
+On **Configuration → Plugins**, `admin:features:read` allows an operator to view the project’s [extension panels](extension-reference.html#console). A panel can contain inline scripts and is isolated from the console in a sandboxed frame. Viewing a panel does not grant permission to change feature flags. That requires `admin:features:manage`.
+
 Manage roles and people on the console's **Access** pages: <i>Users</i>, <i>Service accounts</i> and <i>Roles &amp; permissions</i>. The role editor lists every permission the deployment enforces, with a sentence on what each opens.
 
 - **Wildcards.** A permission ending in `:*` covers everything below it: `admin:analytics:*` is every analytics action, `admin:*` is everything. A wildcard is only accepted at the end.

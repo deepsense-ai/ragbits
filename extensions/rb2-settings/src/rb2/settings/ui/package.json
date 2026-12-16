@@ -2,7 +2,7 @@
     "name": "@ragbits/settings",
     "version": "0.1.0",
     "type": "module",
-    "description": "Frontend plugin of the rb2-settings serve extension: compiled into the host app by `ragbits-ui build`, or imported from its built dist by a host that composes the widget itself.",
+    "description": "Chat UI for rb2-settings. Load it from the Python wheel in the stock chat, compile it with ragbits-ui build or register it in an embedded React widget.",
     "license": "MIT",
     "repository": {
         "type": "git",

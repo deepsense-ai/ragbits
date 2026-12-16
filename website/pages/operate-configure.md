@@ -115,7 +115,7 @@ The launcher signs its calls to the project with a key it keeps in the store. Se
 | `RAGBITS_PORT`, `RAGBITS_PROJECT_PORT` | Override `[server] port` and `[project] port`. Every command in the same shell agrees on them. |
 | `RAGBITS_DB_DSN` | The PostgreSQL connection string. |
 | `RAGBITS_STATE_KEY` | Encrypts the launcher's signing key at rest. |
-| `RAGBITS_FRONTEND_DIST` | A built chat UI to hand the project instead of the installed one. |
+| `RAGBITS_FRONTEND_DIST` | A built chat UI to hand the project instead of the installed one. Check [host compatibility](operate.html#extension-upgrades) before using wheel modules. |
 | `RUST_LOG` | The launcher's log filter. Default `info,hyper=warn`. |
 
 ## The server's environment {#server-environment}

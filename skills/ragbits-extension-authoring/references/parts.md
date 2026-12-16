@@ -63,6 +63,7 @@ Reaching state: `ExtensionState(id)` (route dependency, `rb2.ext.http`), `ctx.st
 | --- | --- | --- |
 | `permissions` | `tuple[ConsolePermission, ...]`, ids `admin:<extension id>:<action>` | the launcher's permission catalogue |
 | `tools` | a `ToolCatalog` (e.g. `DeclaredToolCatalog`) | the console's Tools page |
+| `panel` | optional self-contained HTML string | sandboxed panel on the launcher's Plugins page for operators with `admin:features:read` |
 
 Gate console routes with `Depends(launcher_only("<id>-<action>"))` from `rb2.ext.http`, the relay scope the shipped extensions use (`evaluations-read`).
 

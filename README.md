@@ -12,7 +12,7 @@ Three layers:
 | Layer | Where | What it is |
 | --- | --- | --- |
 | **Launcher** | `launcher/ragbits` | A Rust CLI that runs one project per deployment, supervises its server processes, reverse-proxies them at the launcher's root (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
-| **Serving core + extensions** | `core/rb2`, `extensions/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
+| **Serving core + extensions** | `core/rb2`, `extensions/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each with its own combination of server features, chat UI and launcher panel. |
 | **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app, which loads web surfaces from installed wheels or a static build. |
 
 (Brand strings centralize in `rb2/_brand.py` and `launcher/ragbits/src/brand.rs`.)
@@ -125,12 +125,23 @@ schema before the call and forwarded verbatim; the launcher never interprets it.
 Then open <http://localhost:5173> and type a message — try keywords like *image*, *think*,
 *plan*, *confirm*, *escalate* or *demo*.
 
+## Install a chat extension
+
+In a running launcher project, run `uv add rb2-feedback`, then `ragbits stop && ragbits start`.
+Reload the chat and send a message to see the feedback controls. The stock chat loads the UI
+from the wheel on the same origin. This needs no Node installation or frontend rebuild.
+Extensions can also supply a sandboxed HTML panel under **Configuration → Plugins** in the launcher.
+
+See [installing extensions](website/pages/extensions.md#install),
+[building a web surface](website/pages/chat-plugins.md#package-ui) and
+[embedding the widget](website/pages/embed.md#extension-plugins).
+
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `launcher/ragbits/` | The launcher (Rust). `launcher/console/` is its operator console (own npm workspace, compiled into the binary). |
-| `core/rb2/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `ragbits.identity` (who a request is for, behind a provider seam). |
+| `core/rb2/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `rb2.ext.identity` (who a request is for, behind a provider seam). |
 | `core/rb2-db/` | The core's storage seam: the `rb2-db` wheel (redb behind PyO3). |
 | `adapters/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`, `ragbits`, `pi`, `langgraph`). |
 | `extensions/rb2-*/` | Installable extensions, one per distribution, and the providers that plug into them (`rb2-auth-github` beside `rb2-auth`). UI-shipping ones carry their frontend plugin under `src/rb2/*/ui/`. See [Integration kinds](website/pages/docs.md). |

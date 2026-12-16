@@ -54,6 +54,14 @@ def test_extension_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ui: bo
     extensions = tmp_path / "extensions"
     assert main(["new", name, "--dir", str(extensions), *(["--ui"] if ui else [])]) == 0
     root = extensions / ("rb2-" + name.replace("_", "-"))
+    readme = (root / "README.md").read_text()
+    if ui:
+        assert "npm --prefix channels/web install" in readme
+        assert "npm --prefix channels/web run build:runtime" in readme
+        assert "uv build --wheel extensions/rb2-trip-notes" in readme
+        assert "ui.modules.trip_notes" in readme
+    else:
+        assert "npm" not in readme
     factory = build_and_load(root, name, "rb2.extensions", name, monkeypatch)
     assert conformance(factory, entry_point=name) == []
     ext = factory(greeting="Welcome")

@@ -8,7 +8,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 
 import pytest
@@ -54,6 +54,8 @@ def test_rendered_links(website, tmp_path):
         assert "${RAGBITS_DIST_URL:-https://docs.example.org}" in script
 
     assert "/blob/main/" not in (tmp_path / "assets/site.js").read_text()
+    # Published section links need a target even before the client builds the table of contents.
+    anchors = {name: set(re.findall(r'\sid="([^"]+)"', page)) for name, page in default.items()}
     kinds = set()
     for name, original in default.items():
         page = (tmp_path / name).read_text()
@@ -74,6 +76,8 @@ def test_rendered_links(website, tmp_path):
                 if target.is_dir():
                     target /= "index.html"
                 assert target.is_file(), (name, link)
+                if url.fragment and target.suffix == ".html":
+                    assert unquote(url.fragment) in anchors[target.name], (name, link)
     assert kinds == {"tree", "blob"}
 
 

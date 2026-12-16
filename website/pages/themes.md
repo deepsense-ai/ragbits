@@ -180,7 +180,7 @@ With `dark` set, the theme answers to `acme`, `acme-dark` and `acme-system`. Off
 Theme(..., font_sans="'Inter', system-ui, sans-serif", font_mono="'JetBrains Mono', monospace", radius="8px")
 ```
 
-A theme ships no fonts. Name faces the page already loads and end each list with a generic fallback. The stock chat app loads Outfit for the `ragbits` look; the console loads Outfit and JetBrains Mono. For any other face, the page hosting the chat must load it. From `radius` the chat derives its small (×0.5) and large (×1.5) corners, and the console its control (×2) and panel (×3) corners.
+A theme ships no fonts. Name faces the page already loads and end each list with a generic fallback. The stock chat app loads Outfit for the `deepsense` look; the console loads Outfit and JetBrains Mono. For any other face, the page hosting the chat must load it. From `radius` the chat derives its small (×0.5) and large (×1.5) corners, and the console its control (×2) and panel (×3) corners.
 
 ### 5. Choose the look you extend
 

@@ -51,8 +51,9 @@ app.add_channel(
   chat app to brand it.
 - Uploads and the console link live on the app, not the channel:
   `app.set_uploads(True, max_bytes=..., allowed_mime_types=[...])`, `app.set_console_url(url | None)`.
-- Which UI plugins load is derived from the installed extensions that ship a web surface. There is
-  no `set_plugins`.
+- `ui.plugins` names enabled web surfaces. The stock chat loads modules listed in `ui.modules`
+  from its own origin before replay. A bundled copy can cover a source-only surface. To add
+  a wheel module, restart the project and reload the chat. There is no `set_plugins`.
 
 ## Embed the chat in another web app
 
@@ -72,13 +73,18 @@ import { ChatPopup, ChatWidget } from "@ragbits/chat";
 | `variant` | `full` (default, fills the viewport, sidebar) or `embedded` (fills its box) |
 | `theme`, `themeSwitcher` | force a theme; offer the theme toggle |
 | `title`, `subtitle`, `showHeader` | header branding |
-| `plugins` | host `ChatPlugin`s, always on; pass a stable array |
+| `plugins` | host `ChatPlugin`s, active unless gated by `feature`. Pass a stable array. |
+| `preparePlugins` | optional async hook called with the config and API base URL before resolving plugins and replaying events |
 | `shareToken` | open a shared conversation (embedded variant) |
 | `onClose`, `className`, `localTranscripts` | dismissible hosts; extra classes; keep streamed turns in IndexedDB |
 | `position`, `defaultOpen`, `label` | `ChatPopup` only; everything else is forwarded to the widget |
 
 Browser sign-in is owned by the launcher. Point `url`/`apiUrl` at the **launcher origin** so the
 widget's requests carry the launcher session.
+
+An embedded widget does not download wheel modules by default. Import the extension's
+UI package locally and call `registerChatPlugin(plugin)` from `@ragbits/chat` before mounting.
+The server activates that implementation through `ui.plugins`. Prefer this for cross-origin APIs.
 
 A host plugin (`ChatPlugin`: `name`, `events`, `renderers`, `Ui`) adds app-specific UI. When the
 same plugin should ship with a feature to every app, make it an extension's web surface instead

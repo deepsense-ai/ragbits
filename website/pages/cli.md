@@ -135,6 +135,8 @@ ragbits start
 
 ### ragbits-ui
 
+Use this command for **static composition**. A compatible stock chat can [load web surfaces from installed wheels](chat-plugins.html#runtime) after a server restart and page refresh. The launcher reads its panels separately.
+
 | Command | What it does |
 | --- | --- |
 | `ragbits-ui manifest` | Prints, as JSON, the id and UI directory of every installed extension that ships a chat UI. |
@@ -159,7 +161,7 @@ ragbits-extension new notes --dir extensions --ui
 ragbits-extension new okta --provider-of auth
 ```
 
-`ragbits-extension new <ID>` writes a working extension package into `--dir` (default `extensions`). `--ui` adds a chat UI part, and `--provider-of <EXTENSION>` writes a provider for an existing extension instead. [Tutorial: build an extension](tutorial-build-extension.html) starts from it.
+`ragbits-extension new <ID>` writes a working extension package into `--dir` (default `extensions`). `--ui` generates a chat plugin and a self-contained `ui/console.html` launcher panel. [Build the runtime files](chat-plugins.html#package-ui) before packaging the wheel. `--provider-of <EXTENSION>` writes a provider for an existing extension instead. [Tutorial: build an extension](tutorial-build-extension.html) starts from it.
 
 <div class="next">
   <a href="operate-health.html"><small>Previous</small>Health and metrics</a>

@@ -14,7 +14,7 @@ lede: Because every turn is recorded, you can measure an agent on what really ha
 
 Annotations feed the other two: evaluations filter by label, and the console's analytics count labels and spend per label.
 
-## Label turns as they are written
+## Label turns as they are written {#label-turns-as-they-are-written}
 
 An annotation dimension is a **closed label set** and a classifier. Classifiers can only pick from the labels you declared, so stored annotations never leak conversation text.
 
@@ -52,7 +52,7 @@ app.configure(
 
 Operators can also declare dimensions from the console, as [Annotation dimensions](annotation-dimensions.html) describes. A dimension declared in code wins if both claim a name. With no dimension declared, the extension costs nothing per turn.
 
-## Score recorded conversations
+## Score recorded conversations {#score-recorded-conversations}
 
 Install `rb2-evaluations` and the console gets an **Evaluations** page. Nothing runs until an operator queues a saved definition, and runs never start agent turns on real users.
 
@@ -114,7 +114,7 @@ A metric that raises records an explicit per-metric error, never a zero. Bump `v
 
 Access needs `admin:conversations:read` plus `admin:evaluations:read` to view, `:manage` to save definitions and `:run` to queue or cancel.
 
-## Rehearse with simulated users
+## Rehearse with simulated users {#rehearse-with-simulated-users}
 
 A simulated user with a **persona** works through a **scenario**'s ordered tasks against a **target** you register. After every reply a deterministic check decides whether the current task is done. Register test or staging targets with sandboxed tools, never production.
 

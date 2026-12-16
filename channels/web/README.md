@@ -9,7 +9,7 @@ An AG-UI-native React frontend: the UI renders protocol events directly — ther
 | --------------------- | --------------------- | -------------------------------------------------------------------------- |
 | `packages/agui`       | `@ragbits/agui`       | Framework-free protocol core: event types, SSE transport, the `foldLog` reducer, the batching `ChatStore`, and recorded fixtures. |
 | `packages/agui-react` | `@ragbits/agui-react` | Pure React components (timeline blocks + one card per event type), hooks, and the shared theme tokens. |
-| `apps/admin` | `admin` | React operator console served by the Rust launcher at `/admin/`. |
+| `../../launcher/console` | `ragbits-console` | Operator console compiled into the Rust launcher, with its own npm workspace. |
 | `packages/chat`       | `@ragbits/chat`       | The complete chat experience as an embeddable widget: `ChatWidget` (full-page or embedded variant) and `ChatPopup` (messenger-style floating launcher). |
 | `apps/chat`           | `chat`                | The standalone chat app — `ChatWidget` in its full-page variant (dev server on :5173). |
 | `apps/embed-demo`     | `embed-demo`          | A fake host app showcasing the embedded variants: docked sidebar panel + messenger popup (dev server on :5175). |
@@ -25,7 +25,7 @@ build instead — see [Library build](#library-build).
 ## Run
 
 ```bash
-npm install
+npm ci
 
 npm run dev:chat      # chat → http://localhost:5173  (expects the AG-UI server on :8100)
 npm run dev:browser   # event browser → http://localhost:5174  (fully static, no backend)
@@ -36,7 +36,20 @@ npm run typecheck
 npm run build         # production builds of the apps → apps/*/dist
 npm run build:lib     # library build of every package and extension web surface → */dist
 npm run smoke         # a throwaway project outside the repo imports the built output
+npm run build:runtime # prepare extension wheels after the library build
 ```
+
+## Extension wheels
+
+The stock chat loads enabled modules listed in `GET /api/config` under `ui.modules` from its
+own origin. It uses the project prefix for both API and asset requests. The launcher renders
+optional HTML panels independently. Installing a compatible wheel only requires restarting
+the project and reloading the pages.
+
+When adding a new UI workspace, run `npm install` here and commit the updated lockfile.
+Build and pack any npm libraries first. Their builds clear `dist/`, including `dist/runtime/`.
+Run `npm run build:runtime` last, then build the Python wheels from the repository root.
+See [packaging and troubleshooting](../../website/pages/chat-plugins.md#package-ui).
 
 ## Library build
 
@@ -72,9 +85,11 @@ workspace members of your project — the same shape this workspace uses, and th
 {
   "workspaces": [
     "vendor/ragbits/channels/web/packages/*",
-    "vendor/ragbits/extensions/*/src/rb2/*/ui"
+    "vendor/ragbits/extensions/rb2-settings/src/rb2/settings/ui"
   ],
   "dependencies": {
+    "@ragbits/agui": "^0.1.0",
+    "@ragbits/agui-react": "^0.1.0",
     "@ragbits/chat": "^0.1.0",
     "@ragbits/settings": "^0.1.0"
   }
@@ -107,12 +122,16 @@ utility CSS, so a host using Tailwind v4 adds the packages to its sources:
 @source '../node_modules/@ragbits/settings/dist';
 ```
 
-A web surface registered this way is one the host enables unconditionally; the server's
-`ui.plugins` still decides which of the *composed-in* surfaces the stock host app shows.
+`registerChatPlugin(settings)` makes the implementation available when the server lists
+`settings` in `ui.plugins`. Plugins passed through the widget's `plugins` prop run by default
+unless they specify a feature gate. Embedded widgets use local implementations by default.
+See [embedding an extension](../../website/pages/embed.md#extension-plugins) for the loader hook.
 
-The chat posts to `VITE_AGUI_URL` (default `http://localhost:8100/agui`); see
-`apps/chat/.env.example`. Start the demo backend with
-`cd ../examples/agui-components/server && uv run uvicorn server:app --reload --port 8100`.
+The stock chat posts to `/agui` under the page's base path. The Vite dev server proxies API
+requests to `http://127.0.0.1:8100`. Set `VITE_BACKEND_URL` to change that target and keep
+module requests on the page's origin. A cross-origin `VITE_API_URL` requires a local
+implementation for every active module. From `channels/web`, start the demo backend with
+`cd ../../examples/agui-components/server && uv run uvicorn server:app --reload --port 8100`.
 
 ## Embedding the chat
 

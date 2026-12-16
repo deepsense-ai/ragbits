@@ -81,7 +81,7 @@ Which parts each shipped extension, channel and theme contributes, read from the
 
 <!-- extension-matrix:end -->
 
-## Data and erasure
+## Data and erasure {#data-and-erasure}
 
 - Tables live under the extension's namespace: `ModuleHandle(EXTENSION_ID).table(name, key=(...))`.
 - Key rows by tenant first, then conversation, so erasure is a prefix delete.
@@ -111,7 +111,7 @@ async def list_notes(
 
 Another extension's lifespan reaches a dependency's state with `ctx.state_of(id)` and orders itself with `lifespan_after=(id,)`. A channel uses `runtime.extension_state(id)`. Nothing reads or writes `app.state`.
 
-## Tools for the model
+## Tools for the model {#tools-for-the-model}
 
 Every public async method of a tools class is a tool; its docstring and annotations are its schema.
 
@@ -157,7 +157,7 @@ class TripNotesCapability:
 - A tool that raises becomes a tool result naming the error, not a failed turn.
 - `ContextBlock(placement="turn")` puts the block ahead of this turn's user message instead of in the system prompt.
 
-## Turn hooks
+## Turn hooks {#turn-hooks}
 
 ```python
 from rb2.ext import TurnHooks
@@ -202,7 +202,7 @@ class TripNotesReads(ConversationReads):
 
 A section's rows are moved out of the flat list, never copied.
 
-## Console
+## Console {#console}
 
 ```python
 from rb2.ext import Console, ConsolePermission
@@ -236,9 +236,11 @@ from rb2.ext import Console
 console = Console(panel=(Path(__file__).parent / "ui/console.html").read_text(encoding="utf-8"))
 ```
 
-The launcher requests panels through the project’s signed features route. Only operators with `admin:features:read` can see them. Disabled extensions contribute no panel. The sandbox allows inline scripts, inline styles and data images. It blocks access to the parent document, network fetches and form submissions. Keep assets inline and leave secrets out of the HTML. Restart the project and reload Plugins after installing a wheel. An older launcher needs a one-time upgrade to support panels.
+Pass `console=console` in the `Extension(...)` call. If the extension already supplies permissions or tools, add `panel=` to that same `Console` instance. A panel works independently of `WebSurface` and needs no Node build.
 
-## Policy slots
+The browser requests `GET /api/agents/{name}/features` from the launcher. The launcher signs the relay to `GET /api/console/features`. Its optional `panels` object maps IDs to HTML strings. Only operators with `admin:features:read` can see them. Disabled extensions contribute no panel. The sandbox allows inline scripts, inline styles and data images. It blocks access to the parent document, network fetches and form submissions. Keep assets inline and leave secrets out of the HTML. Restart the project and reload Plugins after installing a wheel. An older launcher needs a [one-time upgrade](operate.html#extension-upgrades) to support panels. A blank panel often means its HTML refers to an external script or stylesheet. Check the browser console and inline the required code.
+
+## Policy slots {#policy-slots}
 
 Four slots take at most one contributor each: `identity` (who a request is for, today `auth`), `access` (what a principal may reach, today `shares`), `scope_source` (which scopes a principal holds, today `permissions`) and `agent_assignment` (which agent a new conversation is pinned to, today `experiments`). Two contributors to one slot is a boot error. The first three cannot be behind a feature flag. `agent_assignment` follows its extension's flag: switched off, the request's own choice of agent stands.
 
@@ -250,7 +252,7 @@ A web surface is a `ChatPlugin` the stock chat can load from an installed wheel 
 - `renderers` draw a custom event or block in the transcript.
 - `Ui` places controls in named slots: `headerActions`, `headerCenter` or `navigation`, `sidebar` or `menu`, `composerAbove`, `composerBar`, `conversationTop` and the docked panel.
 
-`ragbits-ui build` composes the surfaces of the installed extensions into the chat, and the server checks the built manifest against the enabled extensions at boot. [Extend the chat UI](chat-plugins.html) is the full reference: the plugin shape, every slot and context field, the shell components and the build.
+For a [runtime module](chat-plugins.html#package-ui), build the browser assets before packaging the wheel. For static composition, `ragbits-ui build` compiles installed surfaces into the host. The server checks the host manifest against the required web surfaces at boot. [Extend the chat UI](chat-plugins.html) is the full reference: the plugin shape, every slot and context field, the shell components and the build.
 
 ## Providers
 
@@ -260,10 +262,10 @@ uv run ragbits-extension new okta --provider-of auth --dir extensions
 
 ```toml
 [project.entry-points."rb2.auth.providers"]
-okta = "ragbits_auth_okta:provider_from_env"
+okta = "rb2.auth_okta:provider"
 ```
 
-The group is `ragbits.<host id>.<kind>`. The factory takes no arguments and returns the provider configured from the environment, or `None` while it is not configured. A provider built in code is passed to the host's factory instead.
+The scaffold uses the group `rb2.<host id>.providers`. The factory takes no arguments and returns the provider configured from the environment, or `None` while it is not configured. A provider built in code is passed to the host's factory instead.
 
 ## Before you open a PR
 
