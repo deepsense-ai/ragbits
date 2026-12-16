@@ -35,6 +35,7 @@ Run `curl -fsSL <site>/init | bash` for [guided setup](skills.html#build). To in
 | `RAGBITS_INIT_TOOL` | Open `claude`, `codex` or `pi` after setup. Use `none` or `RAGBITS_INIT_NO_AGENT=1` to skip. |
 | `RAGBITS_INIT_FRAMEWORK` | Choose `pydantic_ai`, `openai_agents` or `claude_agent`. |
 | `RAGBITS_INIT_MODEL` | Set the app model in a new `.env`. Pydantic AI takes `openai:<id>`, `anthropic:<id>` or `test`. The other SDKs take a bare model ID or supported alias. |
+| `RAGBITS_INIT_EXTENSIONS` | Skip the optional screen with a comma-separated list such as `search,feedback`. Choose from `search`, `shares`, `feedback`, `bugreports` and `onboarding`. This uses the launcher templates' defaults. Set an empty value to skip all five. |
 | `RAGBITS_INIT_PLAIN=1` | Skip menus. The SDK defaults to Pydantic AI unless Claude Code is signed in and neither a model nor a provider key is set. An omitted model uses the project's framework default. |
 | `RAGBITS_INSTALL_DIR`, `XDG_DATA_HOME`, `RAGBITS_NO_UV=1` | Set the binary directory, change the data root or skip installing uv. Project creation requires uv. |
 

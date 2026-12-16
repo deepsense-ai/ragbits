@@ -41,7 +41,15 @@ Use the arrow keys and Enter to choose the directory, coding agent, app framewor
 - **Framework** chooses Pydantic AI, OpenAI Agents SDK or Claude Agent SDK. Claude Agent SDK needs a signed-in Claude Code installation even if you develop with another tool.
 - **Model** offers compatible presets and a custom ID. Pydantic AI can use OpenAI, Anthropic or an offline test model. OpenAI Agents SDK takes an OpenAI model ID. Claude Agent SDK accepts Claude IDs and aliases. The installer writes the choice to the new project's `.env` and leaves an existing `.env` untouched. Supply provider keys in your shell or `.env`. The installer never copies keys.
 
-For an offline first run, choose **Skip for now**, **Pydantic AI** and **Offline test**, then run `ragbits up`. For unattended setup see the [installer settings](cli.html#installer).
+**Extensions** is optional. Press Enter on **Continue** to leave the app minimal. You can ask your coding agent to add features later. To set them up now, open a group, make your choices, then use **Back** and **Continue**.
+
+- **Conversations** lets you enable search with 10, 30 or 50 results and choose invitation-only sharing or organization links. Shared conversations are read-only.
+- **Feedback & reports** lets you turn on ratings and decide whether the bug report form starts with the conversation excerpt checked. Users can change it before sending.
+- **Guided tour** toggles onboarding for first-time visitors.
+
+Each selection adds a dependency and an editable file in `extensions/`. See [installing extensions](extensions.html#install) for the full catalog.
+
+For an offline first run, choose **Skip for now**, **Pydantic AI**, **Offline test** and **Continue**, then run `ragbits up`. For unattended setup see the [installer settings](cli.html#installer).
 
 If you open a coding agent, it asks *What do you want to build?* Describe the inputs, the work and the result. The agent can add tools, start the app and give you the chat and owner setup links. See *Build an app from a description* in the `ragbits-v2` skill below.
 

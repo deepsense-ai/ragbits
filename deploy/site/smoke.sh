@@ -19,12 +19,14 @@ if grep -F '@DIST_URL@' init; then exit 1; fi
 bash init --install-only </dev/null
 test ! -e demo
 bin/ragbits --help >/dev/null
-RAGBITS_INIT_MODEL=test bash init </dev/null
+RAGBITS_INIT_EXTENSIONS=search,feedback RAGBITS_INIT_MODEL=test bash init </dev/null
 grep -Fx PYDANTIC_AI_MODEL=test demo/.env
 bin/ragbits --help >/dev/null
 test -s data/ragbits/chat/ragbits-ui.json
 test -s demo/server.py
+test -s demo/extensions/search.py
+test -s demo/extensions/feedback.py
 grep -F "$origin/simple/" demo/pyproject.toml
 cd demo
 uv sync
-uv run --no-sync python -c "import rb2, rb2.db._native, rb2.adapters.pydantic"
+uv run --no-sync python -c "import rb2, rb2.db._native, rb2.adapters.pydantic, extensions.search, extensions.feedback"

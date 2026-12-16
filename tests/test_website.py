@@ -214,3 +214,56 @@ def test_corrupt_chat_keeps_previous_install(installer, tmp_path):
     assert run("--install-only", check=False).returncode
     assert previous.read_text() == "previous"
     assert (tmp_path / ".local/share/ragbits/chat/index.html").read_text() == "chat"
+
+
+def test_scripted_extensions(installer, tmp_path):
+    run, project, _ = installer
+    assert run(check=False, RAGBITS_INIT_EXTENSIONS="search,missing").returncode
+    assert not (tmp_path / ".local").exists()
+    run(RAGBITS_INIT_EXTENSIONS="feedback,search")
+    assert "--extensions feedback,search" in (tmp_path / "calls").read_text()
+    (project / "server.py").touch()
+    run(RAGBITS_INIT_EXTENSIONS="onboarding")
+    assert (tmp_path / "calls").read_text().splitlines()[-1] == "skills"
+
+
+def test_extension_menus(website, tmp_path):
+    # Drive the actual menus with scripted indices and apply them to the launcher's templates.
+    target = tmp_path / "extensions"
+    target.mkdir()
+    templates = website.ROOT / "launcher/ragbits/assets/templates/extensions"
+    for template in templates.glob("*.py.tmpl"):
+        (target / template.stem).write_bytes(template.read_bytes())
+    script = (website.WEBSITE / "init").read_text().removesuffix('main "$@"\n')
+    result = subprocess.run(
+        ["bash"],
+        input=script
+        + """
+FANCY=1
+PROJECT_DIR="$PWD/new"
+menu() {
+  MENU_CHOICE=${answers:0:1}
+  answers=${answers:1}
+  [ -n "$MENU_CHOICE" ] || exit 9
+}
+answers=0
+choose_extensions
+test -z "$EXTENSIONS"
+# Search (10), sharing (invites), ratings, bug reports (opt in), tour.
+answers=1122202122030
+choose_extensions
+echo "$EXTENSIONS"
+PROJECT_DIR=$PWD
+configure_extensions
+""",
+        cwd=tmp_path,
+        env={"PATH": "/usr/bin:/bin"},
+        check=True,
+        timeout=5,
+        text=True,
+        capture_output=True,
+    )
+    assert result.stdout.strip() == "search,shares,feedback,bugreports,onboarding"
+    assert "result_limit=10," in (target / "search.py").read_text()
+    assert "org_links=False," in (target / "shares.py").read_text()
+    assert "default_include_conversation=False," in (target / "bugreports.py").read_text()
