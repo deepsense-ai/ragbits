@@ -16,13 +16,14 @@ _Avoid_: server, orchestrator, control plane, daemon (bare)
 
 **Site**:
 Where the product is installed from: for now the website, served by
-`bin/serve_website.py` with `install.sh`, the launcher binaries, the wheel index, the prebuilt chat
+`bin/serve_website.py` with `/init`, the launcher binaries, the wheel index, the prebuilt chat
 UI and the extension catalog beside its pages. The installer records its URL; `RAGBITS_DIST_URL`
 overrides it. A project made outside a checkout resolves its packages from it.
 _Avoid_: CDN, registry, distribution server, docs site (that is `website/`)
 
 **Installer**:
-`install.sh` on the site: puts `ragbits` on the PATH and the chat UI beside it, and installs uv.
+The site’s `/init` script installs `ragbits`, the chat UI and uv. Pass `--install-only` to stop there.
+Otherwise it creates a sample project or refreshes skills and can open a coding agent.
 _Avoid_: bootstrap script, setup script
 
 **Wheel index**:

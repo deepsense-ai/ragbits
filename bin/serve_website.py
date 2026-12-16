@@ -5,13 +5,10 @@ under `website/` is newer than the last build, so an edit shows on the next relo
 `/skills/...` maps to the repository's `skills/`, so the skills page can
 load each SKILL.md.
 
-The website is also where `curl -LsSf <site>/install.sh | sh` installs from:
+Run `curl -fsSL <site>/init | bash` for guided setup or append `-s -- --install-only`
+to Bash for just the tools.
 
-- `/install.sh` is `website/install.sh` with `@DIST_URL@` replaced by the origin the request reached
-  (its `Host`, and `X-Forwarded-Proto` behind a proxy), so the script fetches everything else from
-  the same server it came from — localhost, a private network or a public host alike.
-- `/init` is `website/init`, the same way: install, create a project with the skills, and open
-  Claude Code in it (`curl -fsSL <site>/init | bash`).
+- `/init` is `website/init` with `@DIST_URL@` replaced by the request origin.
 - `/cli/`, `/chat/`, `/wheels/`, `/simple/` and `/extensions.json` come from the artifacts directory
   (`dist/site/public`), which `mise run site:build` fills. Without it they answer 404, and the
   website itself still works.
@@ -41,8 +38,6 @@ ARTIFACTS = ROOT / "dist/site/public"
 #: URL prefixes served from the artifacts directory instead of `website/`.
 ARTIFACT_PREFIXES = ("/cli/", "/chat/", "/wheels/", "/simple/")
 ARTIFACT_FILES = ("/extensions.json",)
-#: Scripts piped into a shell, served with `@DIST_URL@` replaced by the origin the request reached.
-INSTALLERS = {f"/{name}": name for name in build_website.INSTALLERS}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -84,31 +79,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return build_website.installer_origin(f"{scheme}://{host}")
 
     def do_GET(self) -> None:  # noqa: N802 - http.server's naming
-        script = INSTALLERS.get(self.path.split("?", 1)[0])
-        if script:
-            self.send_installer(script)
+        if self.path.split("?", 1)[0] == f"/{build_website.INSTALLER}":
+            self.send_installer()
             return
         self.rebuild_if_stale()
         super().do_GET()
 
     def do_HEAD(self) -> None:  # noqa: N802
-        script = INSTALLERS.get(self.path.split("?", 1)[0])
-        if script:
-            self.send_installer(script, body=False)
+        if self.path.split("?", 1)[0] == f"/{build_website.INSTALLER}":
+            self.send_installer(body=False)
             return
         super().do_HEAD()
 
-    def send_installer(self, name: str, body: bool = True) -> None:
+    def send_installer(self, body: bool = True) -> None:
         try:
             origin = self.origin()
         except ValueError:
             self.send_error(400, "Invalid installer origin")
             return
-        script = (WEBSITE / name).read_text().replace("@DIST_URL@", origin).encode()
+        script = (WEBSITE / build_website.INSTALLER).read_text().replace("@DIST_URL@", origin).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
         self.send_header("Content-Length", str(len(script)))
-        # Piped into sh: never a cached copy that names a binary this server no longer has.
+        # Piped into Bash: never a cached copy that names a binary this server no longer has.
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         if body:
@@ -131,8 +124,7 @@ def main() -> None:
         if not (Handler.artifacts / "cli").is_dir():
             print(f"  no installer artifacts in {Handler.artifacts} — run `mise run site:build` first", flush=True)
         else:
-            print(f"  installer: curl -LsSf http://{args.bind}:{args.port}/install.sh | sh", flush=True)
-            print(f"  new project with Claude Code: curl -fsSL http://{args.bind}:{args.port}/init | bash", flush=True)
+            print(f"  installer: curl -fsSL http://{args.bind}:{args.port}/init | bash", flush=True)
         server.serve_forever()
 
 

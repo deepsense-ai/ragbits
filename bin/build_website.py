@@ -12,7 +12,7 @@ Front matter is `key: value` lines between two `---` lines; a key with no value 
 other key fills that layout's `{{ key }}` placeholder. `title` is the page's `<h1>`; the browser
 title is `head_title`, or `<title> · ragbits v2` without one.
 
-By default source links target main and the installer scripts remain templates for the dev server.
+By default source links target main and the installer remains a template for the dev server.
 For a static release, assemble artifacts with bin/build_site.py --strict into a fresh staging
 directory FIRST (it clears its output). Then build into that same directory with --out,
 --source-ref <published commit> and --dist-url https://<public-host>. Serve at the origin root.
@@ -52,7 +52,7 @@ PLACEHOLDER = re.compile(r"\{\{ *(\w+) *\}\}")
 SOURCE_LINK = re.compile(
     r"""(<a\b[^<>]*?\shref=["']https://github\.com/deepsense-ai/ragbits/)(tree|blob)/main/([^"'?#]+)"""
 )
-INSTALLERS = {"install.sh", "init"}
+INSTALLER = "init"
 
 
 def validate_source_ref(value: str) -> str:
@@ -174,6 +174,8 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
     if dist_url is not None:
         dist_url = installer_origin(dist_url)
     out.mkdir(parents=True, exist_ok=True)
+    # Incremental builds may still contain the former standalone installer.
+    (out / "install.sh").unlink(missing_ok=True)
     pages = sources()
     names = [page.stem for page in pages]
     if len(set(names)) != len(names):
@@ -197,7 +199,7 @@ def build(out: Path = OUT, *, source_ref: str = "main", dist_url: str | None = N
     for entry in WEBSITE.iterdir():
         if entry.name in NOT_STATIC or entry.name.startswith("."):
             continue
-        if entry.name in INSTALLERS and dist_url is not None:
+        if entry.name == INSTALLER and dist_url is not None:
             (out / entry.name).write_text(entry.read_text().replace("@DIST_URL@", dist_url))
         elif entry.is_dir():
             shutil.copytree(entry, out / entry.name, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".DS_Store"))

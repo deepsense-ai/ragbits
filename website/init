@@ -1,32 +1,17 @@
 #!/usr/bin/env bash
-# ragbits v2, one command from an empty directory to a coding agent that asks what to build:
+# curl -fsSL @DIST_URL@/init | bash
+# curl -fsSL @DIST_URL@/init | bash -s -- --install-only
 #
-#   curl -fsSL @DIST_URL@/init | bash
+# Bash reads this script from a pipe. Menus read /dev/tty and the coding agent
+# inherits the terminal itself. Only the final main call starts installation.
 #
-# In order: checks what the session needs (preflight), runs this site's install.sh (the `ragbits`
-# CLI, the chat UI, uv), creates a project with the skills in the current directory, and hands the
-# terminal to an interactive coding-agent session there. Its first question is "What do you want to
-# build?". Everything comes from the site this script was served from, exactly as install.sh does it:
-# bin/serve_website.py writes its own origin into this file.
-#
-# In a terminal it draws itself: the rabbit from the pets extension, the steps beside it, and a menu
-# for each choice the machine leaves open (which coding agent, which model the app calls). Piped
-# somewhere else, or with RAGBITS_INIT_PLAIN=1, it prints plain lines and asks nothing.
-#
-# Bash reads this script from the pipe, so nothing here may read stdin: every menu reads the
-# terminal (/dev/tty), and the session is given the terminal's own device (see session_tty).
-#
-# Settings (environment), beside the ones install.sh takes (RAGBITS_INSTALL_DIR, XDG_DATA_HOME,
-# RAGBITS_NO_UV). Each one set is a menu not shown:
-#   RAGBITS_DIST_URL        the site to install from          (default: the one that served this)
-#   RAGBITS_INIT_DIR        where the project goes            (default: asked: this directory or a new one)
-#   RAGBITS_INIT_NAME       the project's name                (default: from the directory's name)
-#   RAGBITS_INIT_FRAMEWORK  pydantic_ai | claude_agent | openai_agents
-#                           (default: pydantic_ai when OPENAI_API_KEY is in the environment,
-#                           claude_agent otherwise: it answers through the Claude Code sign-in)
-#   RAGBITS_INIT_TOOL       claude | codex | pi               (default: claude when it is installed)
-#   RAGBITS_INIT_NO_AGENT=1 stop after the project is ready; do not open a coding agent
-#   RAGBITS_INIT_PLAIN=1    no drawing, no menus: plain lines and the defaults above
+# RAGBITS_DIST_URL overrides the serving origin. RAGBITS_INSTALL_DIR sets the
+# CLI directory, XDG_DATA_HOME holds the chat UI, RAGBITS_NO_UV=1 skips uv installation.
+# RAGBITS_INIT_DIR and RAGBITS_INIT_NAME choose the project directory and name.
+# RAGBITS_INIT_TOOL=claude|codex|pi|none selects the coding agent.
+# RAGBITS_INIT_NO_AGENT=1 skips hand-off. RAGBITS_INIT_PLAIN=1 skips menus.
+# RAGBITS_INIT_FRAMEWORK=pydantic_ai|openai_agents|claude_agent selects the SDK.
+# RAGBITS_INIT_MODEL sets the application's model ID, never a credential.
 set -euo pipefail
 
 ESC=$'\033'
@@ -290,16 +275,18 @@ menu() {
 }
 
 # ask_text <question> <default> [note]: one line typed at the terminal, drawn under the scene.
-# Enter on nothing takes the default. Letters, digits, dot, underscore and hyphen only: it names a
-# directory. Sets TEXT_ANSWER.
+# Directory names and model IDs have different alphabets. Enter takes the default.
 ask_text() {
   local question=$1 default=$2 note=${3:-} value="" key idle=0 fast=0 last=$SECONDS shown
+  local kind=${4:-name}
   FRAME=$F_LOOK
   while :; do
-    if [ -n "$value" ]; then shown="$value"; else shown="${C_DIM}${default}${C_OFF}"; fi
+    if [ "${#value}" -gt 60 ]; then shown="${value: -60}"
+    elif [ -n "$value" ]; then shown=$value
+    else shown="${C_DIM}${default}${C_OFF}"; fi
     MENU=("" "  ${C_BOLD}${question}${C_OFF}" "  ${C_ACCENT}❯${C_OFF} ${shown}${C_ACCENT}▏${C_OFF}" "")
     if [ -n "$note" ]; then MENU[3]="  ${C_RED}${note}${C_OFF}"; fi
-    MENU[4]="  ${C_DIM}type a name · enter to accept${C_OFF}"
+    MENU[4]="  ${C_DIM}type a $kind · enter to accept${C_OFF}"
     MENU_N=${#MENU[@]}
     render
     key=""
@@ -309,7 +296,13 @@ ask_text() {
         "") break ;;
         "$ESC") IFS= read -rsn2 -t 1 key </dev/tty || true ;;
         "$DEL" | "$BS") value=${value%?} note="" ;;
-        [A-Za-z0-9._-]) [ "${#value}" -ge 40 ] || value="$value$key"; note="" ;;
+        [A-Za-z0-9._:/-])
+          if [ "$kind" = model ]; then
+            [ "${#value}" -ge 128 ] || value="$value$key"
+          elif [ "$key" != : ] && [ "$key" != / ] && [ "${#value}" -lt 40 ]; then
+            value="$value$key"
+          fi
+          note="" ;;
       esac
       FRAME=$F_LOOK
     else
@@ -393,6 +386,12 @@ want_fancy() {
 
 # One function, called on the last line: a download cut short runs nothing.
 main() {
+  local install_only=0 on_path=0
+  case "$*" in
+    "") ;;
+    --install-only) install_only=1 ;;
+    *) die "usage: bash -s -- [--install-only]" ;;
+  esac
   DIST_URL="${RAGBITS_DIST_URL:-@DIST_URL@}"
   DIST_URL="${DIST_URL%/}"
   BIN_DIR="${RAGBITS_INSTALL_DIR:-$HOME/.local/bin}"
@@ -402,12 +401,24 @@ main() {
     http://*) PROTO='=http,https' ;;
     *) die "RAGBITS_DIST_URL must be an http(s) URL, not $DIST_URL" ;;
   esac
-  command -v curl >/dev/null 2>&1 || die "this script needs \`curl\`"
+  local required
+  for required in curl tar uname; do
+    command -v "$required" >/dev/null 2>&1 || die "this script needs $required"
+  done
+  PLATFORM=$(platform)
+  case ":$PATH:" in *":$BIN_DIR:"*) on_path=1 ;; esac
 
   # A shell that has never seen the installer does not have its directories on PATH yet, and this
   # one will not re-read its profile. uv's own installer uses ~/.local/bin (or ~/.cargo/bin).
   PATH="$BIN_DIR:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
   export PATH
+
+  if [ "$install_only" = 1 ]; then
+    install_artifacts || die "the installer failed"
+    if [ "$on_path" = 0 ]; then printf '  Add to PATH: export PATH="%s:$PATH"\n' "$BIN_DIR"; fi
+    ok "ready — run ragbits init to create a project"
+    return
+  fi
 
   if want_fancy; then
     FANCY=1
@@ -415,12 +426,13 @@ main() {
   fi
 
   preflight
-  run_step 1 "installing the CLI and the chat UI" install || die "the installer failed"
+  run_step 1 "installing the CLI and the chat UI" install_artifacts || die "the installer failed"
   command -v ragbits >/dev/null 2>&1 || die "the installer finished and \`ragbits\` is not in $BIN_DIR"
   command -v uv >/dev/null 2>&1 || die "uv is not on PATH — install it (https://docs.astral.sh/uv/) and rerun"
   step 1 done "ragbits CLI and chat UI installed"
   create_project
   hand_off
+  if [ "$on_path" = 0 ]; then printf '  Add to PATH: export PATH="%s:$PATH"\n' "$BIN_DIR"; fi
 }
 
 # Where the project goes, asked before anything is installed: a new directory beside this one's
@@ -458,113 +470,193 @@ tool_name() { case "$1" in claude) echo "Claude Code" ;; codex) echo "Codex" ;; 
 
 signed_in() { claude auth status 2>/dev/null | grep -q '"loggedIn": *true'; }
 
-# Fail before anything is installed, and say what to do. Nothing here prints a credential: the
-# sign-in check reads Claude Code's answer and keeps only yes or no.
+platform() {
+  local os arch
+  os=$(uname -s)
+  arch=$(uname -m)
+  case "$os" in
+    Linux) os=linux ;;
+    Darwin) os=macos ;;
+    *) die "unsupported operating system: $os (Linux and macOS are supported; on Windows use WSL)" ;;
+  esac
+  case "$arch" in
+    x86_64 | amd64) arch=x86_64 ;;
+    arm64 | aarch64) arch=aarch64 ;;
+    *) die "unsupported architecture: $arch" ;;
+  esac
+  echo "$os-$arch"
+}
+
+# The coding tool runs in the terminal. The project's SDK and model are separate choices.
+choose_tool() {
+  TOOL=${RAGBITS_INIT_TOOL:-}
+  [ -z "$NO_AGENT" ] || return 0
+  local tools=() options=() tool
+  if [ -z "$TOOL" ]; then
+    for tool in claude codex pi; do
+      command -v "$tool" >/dev/null 2>&1 || continue
+      if [ "$tool" = claude ] && [ "$CLAUDE_OK" != 1 ]; then continue; fi
+      tools[${#tools[@]}]=$tool
+      options[${#options[@]}]="$(tool_name "$tool")|open after setup|on"
+    done
+    tools[${#tools[@]}]=none
+    options[${#options[@]}]="Skip for now|start later with ragbits dev|on"
+    if [ "$FANCY" = 1 ] && [ "${#tools[@]}" -gt 1 ]; then
+      menu "Which coding agent should open after setup?" 0 "${options[@]}"
+      TOOL=${tools[$MENU_CHOICE]}
+    elif (: </dev/tty) 2>/dev/null; then
+      TOOL=${tools[0]}
+    else
+      TOOL=none
+    fi
+  fi
+  case "$TOOL" in
+    none) NO_AGENT=1; return 0 ;;
+    claude) [ "$CLAUDE_OK" = 1 ] || die 'install Claude Code and sign in with `claude` first' ;;
+    codex | pi) command -v "$TOOL" >/dev/null 2>&1 || die "$TOOL is not installed" ;;
+    *) die "unknown RAGBITS_INIT_TOOL (claude, codex, pi, none)" ;;
+  esac
+  (: </dev/tty) 2>/dev/null || die "no terminal for $TOOL — set RAGBITS_INIT_NO_AGENT=1"
+  ok "$(tool_name "$TOOL") ready"
+}
+
+choose_framework() {
+  FRAMEWORK=${RAGBITS_INIT_FRAMEWORK:-}
+  local default=0 claude="requires Claude Code sign-in|off"
+  if [ "$CLAUDE_OK" = 1 ]; then
+    claude="uses your Claude Code sign-in|on"
+    if [ -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${RAGBITS_INIT_MODEL:-}" ]; then default=2; fi
+  fi
+  if [ -z "$FRAMEWORK" ]; then
+    if [ "$FANCY" = 1 ]; then
+      menu "Which framework should run your app?" "$default" \
+        "Pydantic AI|OpenAI, Anthropic or offline test|on" \
+        "OpenAI Agents SDK|OpenAI models|on" "Claude Agent SDK|$claude"
+      default=$MENU_CHOICE
+    fi
+    case "$default" in 0) FRAMEWORK=pydantic_ai ;; 1) FRAMEWORK=openai_agents ;; 2) FRAMEWORK=claude_agent ;; esac
+  fi
+  case "$FRAMEWORK" in
+    pydantic_ai) MODEL_ENV=PYDANTIC_AI_MODEL ;;
+    openai_agents) MODEL_ENV=OPENAI_AGENTS_MODEL ;;
+    claude_agent)
+      MODEL_ENV=CLAUDE_AGENT_MODEL
+      [ "$CLAUDE_OK" = 1 ] || die "Claude Agent SDK needs Claude Code installed and signed in"
+      ;;
+    *) die "unknown RAGBITS_INIT_FRAMEWORK (pydantic_ai, openai_agents, claude_agent)" ;;
+  esac
+}
+
+choose_model() {
+  MODEL=${RAGBITS_INIT_MODEL:-}
+  local default=0 custom="" openai="needs OPENAI_API_KEY" anthropic="needs ANTHROPIC_API_KEY"
+  [ -z "${OPENAI_API_KEY:-}" ] || openai="OPENAI_API_KEY available"
+  [ -z "${ANTHROPIC_API_KEY:-}" ] || anthropic="ANTHROPIC_API_KEY available"
+  if [ -z "$MODEL" ] && [ "$FANCY" = 1 ]; then
+    case "$FRAMEWORK" in
+      pydantic_ai)
+        if [ -z "${OPENAI_API_KEY:-}" ]; then
+          if [ -n "${ANTHROPIC_API_KEY:-}" ]; then default=1; else default=2; fi
+        fi
+        menu "Which model should Pydantic AI call?" "$default" \
+          "OpenAI GPT-4o mini|$openai|on" "Claude Haiku 4.5|$anthropic|on" \
+          "Offline test|synthetic replies, no key needed|on" "Custom model|enter provider:model|on"
+        case "$MENU_CHOICE" in
+          0) MODEL=openai:gpt-4o-mini ;; 1) MODEL=anthropic:claude-haiku-4-5 ;; 2) MODEL=test ;;
+          3) custom=openai:gpt-4o-mini ;;
+        esac ;;
+      openai_agents)
+        menu "Which model should OpenAI Agents SDK call?" 0 \
+          "GPT-4o mini|$openai|on" "Custom model|enter an OpenAI model ID|on"
+        if [ "$MENU_CHOICE" = 0 ]; then MODEL=gpt-4o-mini; else custom=gpt-4o-mini; fi ;;
+      claude_agent)
+        menu "Which model should Claude Agent SDK call?" 0 \
+          "Haiku 4.5|claude-haiku-4-5|on" "Sonnet|sonnet alias|on" "Opus|opus alias|on" \
+          "Custom model|enter a Claude model ID or alias|on"
+        case "$MENU_CHOICE" in 0) MODEL=claude-haiku-4-5 ;; 1) MODEL=sonnet ;; 2) MODEL=opus ;; 3) custom=sonnet ;; esac ;;
+    esac
+    if [ -n "${custom:-}" ]; then
+      local note=""
+      while :; do
+        ask_text "App model ID" "$custom" "$note" model
+        MODEL=$TEXT_ANSWER
+        valid_model && break
+        note="Use the same model ID format as $custom"
+      done
+    fi
+  fi
+  # Only a single literal model ID can be written to dotenv. Leave the SDK default
+  # in config.py when a scripted run supplies no override.
+  [ -n "$MODEL" ] || return 0
+  valid_model || die "invalid RAGBITS_INIT_MODEL for $FRAMEWORK"
+  ok "app model: $MODEL"
+}
+
+valid_model() {
+  case "$MODEL" in *[!A-Za-z0-9._:/-]* | -* | :* | *: | *:*:*) return 1 ;; esac
+  case "$FRAMEWORK:$MODEL" in
+    pydantic_ai:test | pydantic_ai:openai:?* | pydantic_ai:anthropic:?*) ;;
+    pydantic_ai:* | *:*:* | *:test) return 1 ;;
+  esac
+}
+
+existing_project() { [ -f "$PROJECT_DIR/server.py" ] || [ -f "$PROJECT_DIR/pyproject.toml" ]; }
+
 preflight() {
   say "preflight"
   step 0 running "checking this machine"
   choose_dir
-  local found="" tool options choice claude_ok=0 key_hint default_model
-  for tool in claude codex pi; do
-    command -v "$tool" >/dev/null 2>&1 && found="$found $tool"
-  done
-  if command -v claude >/dev/null 2>&1 && signed_in; then claude_ok=1; fi
-
-  TOOL="${RAGBITS_INIT_TOOL:-}"
-  if [ -z "$NO_AGENT" ]; then
-    # Bash has the script on stdin, so the session needs the terminal itself.
-    if ! (: </dev/tty) 2>/dev/null; then
-      die "no terminal to hand to a coding agent — run this from an interactive shell (or set RAGBITS_INIT_NO_AGENT=1)"
-    fi
-    [ -n "$found" ] ||
-      die "no coding agent found — install Claude Code (https://claude.com/claude-code), run \`claude\` once to sign in, and rerun"
-    if [ -z "$TOOL" ]; then
-      set -- $found
-      if [ "$FANCY" = 1 ] && [ $# -gt 1 ]; then
-        options=()
-        for tool in "$@"; do
-          case "$tool" in
-            claude)
-              if [ "$claude_ok" = 1 ]; then options[${#options[@]}]="Claude Code|signed in|on"
-              else options[${#options[@]}]="Claude Code|not signed in: run \`claude\` once|off"; fi ;;
-            codex) options[${#options[@]}]="Codex|found on PATH|on" ;;
-            pi) options[${#options[@]}]="pi|found on PATH|on" ;;
-          esac
-        done
-        choice=0
-        [ "$1" = claude ] && [ "$claude_ok" != 1 ] && choice=1
-        menu "Which coding agent builds it with you?" "$choice" "${options[@]}"
-        shift "$MENU_CHOICE"
-        TOOL=$1
-      else
-        # No menu: Claude Code when it can be used, else the next one found.
-        [ "$1" = claude ] && [ "$claude_ok" != 1 ] && [ $# -gt 1 ] && shift
-        TOOL=$1
-      fi
-    fi
-    command -v "$TOOL" >/dev/null 2>&1 || die "$TOOL is not installed"
-    if [ "$TOOL" = claude ]; then
-      [ "$claude_ok" = 1 ] || die "Claude Code is not signed in — run \`claude\` once, sign in, and rerun this command"
-      ok "Claude Code is installed and signed in"
-    else
-      ok "$TOOL is installed"
-    fi
+  CLAUDE_OK=0
+  if command -v claude >/dev/null 2>&1 && signed_in </dev/null; then CLAUDE_OK=1; fi
+  choose_tool
+  if existing_project; then
+    step 0 done "keeping existing project settings"
+    return
   fi
-
-  FRAMEWORK="${RAGBITS_INIT_FRAMEWORK:-}"
-  if [ -n "${OPENAI_API_KEY:-}" ]; then
-    key_hint="OPENAI_API_KEY is set in this shell" default_model=1
-  else
-    key_hint="you add OPENAI_API_KEY to .env" default_model=0
+  choose_framework
+  if [ -e "$PROJECT_DIR/.env" ] || [ -L "$PROJECT_DIR/.env" ]; then
+    MODEL=""
+    say "keeping existing .env — set $MODEL_ENV there"
+    step 0 done "$FRAMEWORK · keeping existing .env"
+    return
   fi
-  if [ -z "$FRAMEWORK" ] && [ "$FANCY" = 1 ]; then
-    if [ "$claude_ok" = 1 ]; then
-      options=("Claude Agent SDK|through your Claude Code sign-in, no API key|on")
-    else
-      options=("Claude Agent SDK|needs Claude Code signed in|off")
-      default_model=1
-    fi
-    options[1]="Pydantic AI on OpenAI|$key_hint|on"
-    options[2]="OpenAI Agents SDK|$key_hint|on"
-    menu "Which model should your app call?" "$default_model" "${options[@]}"
-    case "$MENU_CHOICE" in 0) FRAMEWORK=claude_agent ;; 1) FRAMEWORK=pydantic_ai ;; *) FRAMEWORK=openai_agents ;; esac
-  elif [ -z "$FRAMEWORK" ]; then
-    if [ -n "${OPENAI_API_KEY:-}" ]; then FRAMEWORK=pydantic_ai; else FRAMEWORK=claude_agent; fi
-  fi
-  case "$FRAMEWORK" in
-    claude_agent)
-      command -v claude >/dev/null 2>&1 ||
-        die "the claude_agent framework answers through Claude Code, which is not installed"
-      MODEL_NOTE="Claude, through the Claude Code sign-in"
-      ok "the app's model: Claude, through the Claude Code sign-in (no API key)"
-      ;;
-    pydantic_ai | openai_agents)
-      if [ -n "${OPENAI_API_KEY:-}" ]; then
-        MODEL_NOTE="OpenAI, key from this shell"
-        ok "the app's model: OpenAI, key found in the environment (not shown, not copied)"
-      else
-        MODEL_NOTE="OpenAI, key goes in .env"
-        say "no OPENAI_API_KEY in the environment — put the model key in the project's .env before the first message"
-      fi
-      ;;
-    *) die "unknown RAGBITS_INIT_FRAMEWORK: $FRAMEWORK (pydantic_ai, claude_agent, openai_agents)" ;;
+  choose_model
+  local note=${MODEL:-default model}
+  case "$FRAMEWORK:$MODEL" in
+    pydantic_ai:test | claude_agent:*) ;;
+    pydantic_ai:anthropic:*) [ -n "${ANTHROPIC_API_KEY:-}" ] || note="set ANTHROPIC_API_KEY in .env" ;;
+    *) [ -n "${OPENAI_API_KEY:-}" ] || note="set OPENAI_API_KEY in .env" ;;
   esac
-  if [ -n "$NO_AGENT" ]; then
-    step 0 done "app model: $MODEL_NOTE"
-  else
-    step 0 done "$(tool_name "$TOOL") ready · app model: $MODEL_NOTE"
-  fi
+  say "$FRAMEWORK · $note"
+  step 0 done "$FRAMEWORK · ${note:0:32}"
 }
 
-# The site's own installer, unchanged: one place knows the artifacts and where they go.
-install() {
-  local tmp
-  tmp=$(mktemp -d)
-  curl --proto "$PROTO" --tlsv1.2 -fsSL "$DIST_URL/install.sh" -o "$tmp/install.sh" ||
-    { rm -rf "$tmp"; echo "could not download $DIST_URL/install.sh" >&2; return 1; }
-  RAGBITS_DIST_URL="$DIST_URL" sh "$tmp/install.sh" </dev/null || { rm -rf "$tmp"; return 1; }
-  rm -rf "$tmp"
-}
+# Fail explicitly even when called in a conditional (Bash disables errexit there).
+install_artifacts() (
+  local tmp data
+  data="${XDG_DATA_HOME:-$HOME/.local/share}/ragbits"
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  say "installing the ragbits CLI ($PLATFORM) and chat UI from $DIST_URL"
+  curl --proto "$PROTO" --tlsv1.2 -fsSL "$DIST_URL/cli/ragbits-$PLATFORM" -o "$tmp/ragbits" || return 1
+  curl --proto "$PROTO" --tlsv1.2 -fsSL "$DIST_URL/chat/chat.tar.gz" -o "$tmp/chat.tar.gz" || return 1
+  mkdir "$tmp/chat" && tar -xzf "$tmp/chat.tar.gz" -C "$tmp/chat" && test -s "$tmp/chat/index.html" || return 1
+  chmod +x "$tmp/ragbits" && mkdir -p "$BIN_DIR" "$data" || return 1
+  mv -f "$tmp/ragbits" "$BIN_DIR/ragbits" || return 1
+  rm -rf "$data/chat" && mv "$tmp/chat" "$data/chat" || return 1
+  printf '%s\n' "$DIST_URL" > "$data/dist-url" || return 1
+  ok "ragbits → $BIN_DIR/ragbits"
+  ok "chat UI → $data/chat"
+  if ! command -v uv >/dev/null 2>&1; then
+    if [ "${RAGBITS_NO_UV:-}" = 1 ]; then
+      say "install uv before creating a project: https://docs.astral.sh/uv/"
+    else
+      say "installing uv"
+      curl --proto '=https' --tlsv1.2 -fsSL https://astral.sh/uv/install.sh -o "$tmp/uv" || return 1
+      sh "$tmp/uv" </dev/null || return 1
+    fi
+  fi
+)
 
 # [a-z0-9-], no hyphen at either end, at most 40 characters: what `ragbits init --name` accepts.
 project_name() {
@@ -573,12 +665,14 @@ project_name() {
 }
 
 scaffold() {
-  # The installed binary resolves packages from the site (install.sh recorded it); RAGBITS_REPO
-  # set in a ragbits developer's shell would point it at a checkout instead.
+  local keep_env=0
+  if [ -e "$PROJECT_DIR/.env" ] || [ -L "$PROJECT_DIR/.env" ]; then keep_env=1; fi
+  # A developer's RAGBITS_REPO would point the launcher at a checkout instead.
   (cd "$PROJECT_DIR" && env -u RAGBITS_REPO RAGBITS_DIST_URL="$DIST_URL" \
     ragbits init --name "$NAME" --framework "$FRAMEWORK" --dir . </dev/null) || return 1
-  # .env.example carries no secret: the local-development switch and commented-out names.
-  [ -f "$PROJECT_DIR/.env" ] || cp "$PROJECT_DIR/.env.example" "$PROJECT_DIR/.env"
+  if [ -n "$MODEL" ] && [ "$keep_env" = 0 ]; then
+    printf '\n%s=%s\n' "$MODEL_ENV" "$MODEL" >> "$PROJECT_DIR/.env" || return 1
+  fi
 }
 
 refresh_skills() { (cd "$PROJECT_DIR" && ragbits skills >/dev/null); }
@@ -589,7 +683,7 @@ create_project() {
   NAME=$(project_name "${RAGBITS_INIT_NAME:-$(basename "$PROJECT_DIR")}")
   [ "$FANCY" = 1 ] || echo
 
-  if [ -f "$PROJECT_DIR/server.py" ] || [ -f "$PROJECT_DIR/pyproject.toml" ]; then
+  if existing_project; then
     say "$PROJECT_DIR is already a project — refreshing its skills"
     run_step 2 "this is already a project: refreshing its skills" refresh_skills || die "could not refresh the skills"
     step 2 done "skills refreshed in $(basename "$PROJECT_DIR")/"
@@ -642,15 +736,15 @@ hand_off() {
       FRAME=$F_HAPPY
       # Short when it is this directory or one inside it: a long path wraps the scene.
       case "$PROJECT_DIR" in
-        "$PWD") step 3 done "ready: ragbits dev" ;;
-        "$PWD"/*) step 3 done "ready: cd ${PROJECT_DIR#"$PWD"/} && ragbits dev" ;;
-        *) step 3 done "ready: cd $PROJECT_DIR && ragbits dev" ;;
+        "$PWD") step 3 done "ready: ragbits up" ;;
+        "$PWD"/*) step 3 done "ready: cd ${PROJECT_DIR#"$PWD"/} && ragbits up" ;;
+        *) step 3 done "ready: cd $PROJECT_DIR && ragbits up" ;;
       esac
       rm -f "$LOG"
       return
     fi
     echo
-    ok "done — open your coding agent with:  cd $PROJECT_DIR && ragbits dev"
+    ok "done — start your app with:  cd $PROJECT_DIR && ragbits up"
     return
   fi
   if [ "$FANCY" = 1 ]; then

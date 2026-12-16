@@ -1,11 +1,11 @@
 # Branch pushes and manual runs only build. A pushed v<workspace version> tag also releases.
 #
-#   cli         the `ragbits` launcher, one binary per platform (`ragbits-<os>-<arch>`, as install.sh asks)
+#   cli         the `ragbits` launcher, one binary per platform (`ragbits-<os>-<arch>`, as /init asks)
 #   db-wheels   the native rb2-db wheel, CPython 3.10+ abi3 for macOS, glibc and musl
 #   python      every other distribution of the workspace, as a wheel and an sdist
 #   chat        the prebuilt chat UI
 #   desktop     the desktop app (desktop-app.yml)
-#   site        the directory `install.sh` and `ragbits init` fetch from, assembled from the above
+#   site        the directory `/init` and `ragbits init` fetch from, assembled from the above
 name: Packages
 
 on:
@@ -184,7 +184,7 @@ jobs:
       contents: write
     uses: ./.github/workflows/desktop-app.yml
 
-  # What `install.sh` and `ragbits init` fetch: the four launchers, a wheel index over every wheel,
+  # What `/init` and `ragbits init` fetch: the four launchers, a wheel index over every wheel,
   # and the chat UI. `--strict` fails the job when any platform's share is missing.
   site:
     name: Installer site

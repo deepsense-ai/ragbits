@@ -6,7 +6,7 @@ lede: Every <code>ragbits</code> command and flag, grouped by what you use it fo
 
 ## How a command finds its deployment
 
-`ragbits` is the launcher binary, installed with `curl -LsSf <site>/install.sh | sh`. The [installer](operate.html#install) supports Linux and macOS on x86_64 and arm64. On Windows, run it inside WSL. Each launcher serves one project. Commands act on the project in the working directory or its nearest ancestor that holds `.ragbits/`, `ragbits.toml`, `pyproject.toml`, `server.py`, `Cargo.toml` or `.git`, and keep their state in `.ragbits/` there. [Run a project](operate.html) is the walkthrough, and [Configure a deployment](operate-configure.html) lists the settings.
+`ragbits` is the launcher binary, installed with `curl -fsSL <site>/init | bash -s -- --install-only`. The [installer](operate.html#install) supports Linux and macOS on x86_64 and arm64. On Windows, run it inside WSL. Each launcher serves one project. Commands act on the project in the working directory or its nearest ancestor that holds `.ragbits/`, `ragbits.toml`, `pyproject.toml`, `server.py`, `Cargo.toml` or `.git`, and keep their state in `.ragbits/` there. [Run a project](operate.html) is the walkthrough, and [Configure a deployment](operate-configure.html) lists the settings.
 
 `ragbits` with no command is `ragbits up`. `ragbits --help` and `ragbits <command> --help` print usage, and `ragbits --version` prints the version.
 
@@ -25,7 +25,26 @@ cd helpdesk && ragbits dev --tool claude
 ragbits skills --path ../another-project --tool codex
 ```
 
-From an empty directory, `curl -fsSL <site>/init | bash` does the installer, `ragbits init` in that directory and `ragbits dev` with your chosen coding agent in one go ([Agent skills](skills.html#build)). It checks first that a coding agent is installed, and signed in when it is Claude Code. In a terminal it shows its steps and asks its choices as menus (which coding agent, which agent framework to use); `RAGBITS_INIT_TOOL`, `RAGBITS_INIT_FRAMEWORK`, `RAGBITS_INIT_NAME` and `RAGBITS_INIT_DIR` answer them ahead, `RAGBITS_INIT_PLAIN=1` prints plain lines with the defaults, and `RAGBITS_INIT_NO_AGENT=1` stops before the coding agent.
+### Site installer {#installer}
+
+Run `curl -fsSL <site>/init | bash` for [guided setup](skills.html#build). To install or update just the CLI, chat and uv, use `curl -fsSL <site>/init | bash -s -- --install-only`. In an existing project, guided setup refreshes skills and preserves the framework, model and project files.
+
+| Setting | Effect |
+| --- | --- |
+| `RAGBITS_INIT_DIR`, `RAGBITS_INIT_NAME` | Choose the project directory and name. The name defaults to the directory name. |
+| `RAGBITS_INIT_TOOL` | Open `claude`, `codex` or `pi` after setup. Use `none` or `RAGBITS_INIT_NO_AGENT=1` to skip. |
+| `RAGBITS_INIT_FRAMEWORK` | Choose `pydantic_ai`, `openai_agents` or `claude_agent`. |
+| `RAGBITS_INIT_MODEL` | Set the app model in a new `.env`. Pydantic AI takes `openai:<id>`, `anthropic:<id>` or `test`. The other SDKs take a bare model ID or supported alias. |
+| `RAGBITS_INIT_PLAIN=1` | Skip menus. The SDK defaults to Pydantic AI unless Claude Code is signed in and neither a model nor a provider key is set. An omitted model uses the project's framework default. |
+| `RAGBITS_INSTALL_DIR`, `XDG_DATA_HOME`, `RAGBITS_NO_UV=1` | Set the binary directory, change the data root or skip installing uv. Project creation requires uv. |
+
+For a scripted offline project in an empty directory, pass the settings to Bash.
+
+```bash
+curl -fsSL <site>/init | RAGBITS_INIT_PLAIN=1 RAGBITS_INIT_NO_AGENT=1 \
+  RAGBITS_INIT_FRAMEWORK=pydantic_ai RAGBITS_INIT_MODEL=test bash
+ragbits up
+```
 
 `ragbits init` writes the project's `.env` from `.env.example`, and for Claude Code a `.claude/settings.json` that accepts edits and allows `uv` and `ragbits` commands; an existing file of either name is kept. For a first Pydantic AI turn, add `PYDANTIC_AI_MODEL=test` to `.env` for an offline reply or set `OPENAI_API_KEY` for the default model. Remove the generated `RAGBITS_AUTH_DISABLED=1` before exposing the app to others.
 

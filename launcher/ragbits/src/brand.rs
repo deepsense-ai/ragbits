@@ -10,7 +10,7 @@ pub const ENV_SERVER_PORT: &str = "RAGBITS_PORT";
 /// Overrides a local `[project] port` — the dev counterpart of [`ENV_SERVER_PORT`] for the
 /// project's upstream.
 pub const ENV_PROJECT_PORT: &str = "RAGBITS_PROJECT_PORT";
-/// The site `ragbits init` resolves packages from, over the one `install.sh` recorded (`crate::dist`).
+/// The site `ragbits init` resolves packages from, over the one `/init` recorded (`crate::dist`).
 pub const ENV_DIST_URL: &str = "RAGBITS_DIST_URL";
 /// Where the per-agent server reads its port from (the scaffold's `server.py` honours it).
 pub const ENV_AGENT_PORT: &str = "PORT";

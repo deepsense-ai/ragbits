@@ -7,7 +7,7 @@
 //!   chat UI is built in place. This is how ragbits is developed.
 //! - **The site** the installer came from — for now the website, served by `bin/serve_website.py`.
 //!   Without a checkout, the scaffold names the site's wheel index (`<site>/simple/`), and the chat
-//!   UI is the prebuilt one `install.sh` unpacked into `<data dir>/ragbits/chat`. This is how ragbits
+//!   UI is the prebuilt one `/init` unpacked into `<data dir>/ragbits/chat`. This is how ragbits
 //!   is used.
 
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use anyhow::{bail, Result};
 use crate::{brand, scaffold};
 
 /// The site this launcher installs from, without a trailing slash: `RAGBITS_DIST_URL`, else the one
-/// `install.sh` recorded in `<data dir>/ragbits/dist-url` — the website that served it. `None` for a
+/// `/init` recorded in `<data dir>/ragbits/dist-url` — the website that served it. `None` for a
 /// binary built from a checkout and never installed.
 pub fn dist_url() -> Option<String> {
     let recorded = || std::fs::read_to_string(data_dir()?.join("dist-url")).ok();
@@ -57,7 +57,7 @@ impl Packages {
             Some(url) => Ok(Packages::Index(url)),
             None => bail!(
                 "no ragbits checkout and no site to install packages from — run the installer \
-                 (`curl -LsSf <website>/install.sh | sh`), set RAGBITS_DIST_URL, or set RAGBITS_REPO"
+                 (`curl -fsSL <website>/init | bash -s -- --install-only`), set RAGBITS_DIST_URL, or set RAGBITS_REPO"
             ),
         }
     }
@@ -70,7 +70,7 @@ impl Packages {
     }
 }
 
-/// The prebuilt chat UI `install.sh` unpacks into `<data dir>/ragbits/chat`.
+/// The prebuilt chat UI `/init` unpacks into `<data dir>/ragbits/chat`.
 pub fn installed_chat_dist() -> Option<PathBuf> {
     let dist = data_dir()?.join("chat");
     has_index(&dist).then_some(dist)

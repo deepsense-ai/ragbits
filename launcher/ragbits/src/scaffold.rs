@@ -86,7 +86,7 @@ pub fn framework_display(framework: &str) -> &'static str {
 /// passes to `WebChannel.set_frontend`, so on a fresh checkout a newly created agent would
 /// otherwise come up headless with a dead chat link.
 ///
-/// From the site there is nothing to build: `install.sh` unpacked a prebuilt chat UI, and a
+/// From the site there is nothing to build: `/init` unpacked a prebuilt chat UI, and a
 /// missing one is reported rather than fatal — the project still runs, headless.
 pub fn ensure_chat_dist(packages: &Packages) -> Result<()> {
     let repo = match packages {
@@ -94,7 +94,7 @@ pub fn ensure_chat_dist(packages: &Packages) -> Result<()> {
         Packages::Index(url) => {
             if crate::dist::installed_chat_dist().is_none() {
                 eprintln!(
-                    "warning: no chat UI installed — rerun `curl -LsSf {url}/install.sh | sh` to get it"
+                    "warning: no chat UI installed — rerun `curl -fsSL {url}/init | bash -s -- --install-only` to get it"
                 );
             }
             return Ok(());

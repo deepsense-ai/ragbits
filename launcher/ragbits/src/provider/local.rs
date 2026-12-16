@@ -493,7 +493,7 @@ async fn claim_address(
 
 /// The built chat UI to hand agents that don't bundle their own: an explicit
 /// `RAGBITS_FRONTEND_DIST` on the launcher wins; otherwise the dev checkout's
-/// `channels/web/apps/chat/dist`, then the prebuilt one `install.sh` unpacked
+/// `channels/web/apps/chat/dist`, then the prebuilt one `/init` unpacked
 /// (`crate::dist::installed_chat_dist`). `None` (nothing built anywhere) hands down nothing —
 /// the agent's web channel, if its main file adds one, is headless.
 fn default_frontend_dist() -> Option<std::path::PathBuf> {

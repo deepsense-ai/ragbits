@@ -198,7 +198,7 @@ description = "Build the website's pages (website/pages + website/layouts) into 
 run = "uv run --group website python bin/build_website.py"
 
 [tasks."site:build"]
-description = "Build what install.sh fetches from the website (this host's ragbits binary, every wheel, the chat UI) into dist/site/public"
+description = "Build what /init fetches from the website (this host's ragbits binary, every wheel, the chat UI) into dist/site/public"
 depends = ["chat:build"]
 # `mise run website` (bin/serve_website.py) serves the result beside the pages, at /cli/, /chat/,
 # /wheels/, /simple/ and /extensions.json. Only this host's binary is built: the installer fails on
@@ -223,7 +223,7 @@ python3 bin/build_site.py --cli dist/site-build/cli --wheels dist/site-build/whe
 
 [tasks."site:build:macos"]
 description = "Cross-build the Apple-silicon ragbits binary and rb2-db wheel on Linux into dist/site-build, then refill dist/site/public (run after site:build)"
-# For serving `install.sh` / `init` to a Mac from a Linux host. Needs `uv` and the Rust toolchain;
+# For serving `/init` to a Mac from a Linux host. Needs `uv` and the Rust toolchain;
 # installs cargo-zigbuild and zig as uv tools and the aarch64-apple-darwin target when missing.
 # The link needs a macOS SDK only for two frameworks the binary names but takes no symbols from at
 # link time, so a stub SDK (empty .tbd files) stands in for Apple's, which may not be redistributed.

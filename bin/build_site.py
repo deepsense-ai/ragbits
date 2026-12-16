@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble what `install.sh` and `ragbits init` fetch from the website.
+"""Assemble what `/init` and `ragbits init` fetch from the website.
 
 `bin/serve_website.py` serves `website/` and, beside it, this directory (default `dist/site/public`):
 
@@ -32,7 +32,7 @@ except ModuleNotFoundError:  # pragma: no cover
 
 REPO = Path(__file__).resolve().parents[1]
 
-#: The platforms `install.sh` asks for, `<os>-<arch>` as its `platform()` spells them.
+#: The platforms `/init` asks for, `<os>-<arch>` as its `platform()` spells them.
 PLATFORMS = ("linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64")
 
 #: What a distribution is, by where it lives in the repo. Order matters: first match wins.
@@ -156,7 +156,7 @@ def build(out: Path, cli: Path | None, wheels: Path | None, chat: Path | None, s
         message = "missing: " + ", ".join(missing)
         if strict:
             sys.exit(f"error: {message}")
-        print(f"warning: {message} (`install.sh` on another platform will fail)", file=sys.stderr)
+        print(f"warning: {message} (`/init` on another platform will fail)", file=sys.stderr)
 
 
 def main() -> None:

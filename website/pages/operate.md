@@ -12,8 +12,10 @@ Everything the launcher writes lands in the **deployment home**: `.ragbits/` in 
 
 ## Install {#install}
 
+For guided project creation, use `curl -fsSL <site>/init | bash` and choose the coding agent, framework and app model separately. For an upgrade or a manual project setup, install just the tools with the same script.
+
 ```bash
-curl -LsSf <site>/install.sh | sh
+curl -fsSL <site>/init | bash -s -- --install-only
 ```
 
 The installer puts the `ragbits` binary in `~/.local/bin` (`RAGBITS_INSTALL_DIR` names another directory), unpacks the prebuilt chat UI into `~/.local/share/ragbits/chat`, and installs `uv` when it is missing. It supports Linux and macOS on x86_64 and arm64. On Windows, run the commands inside WSL. The installer needs `curl`, `tar` and `uname`. If it reports that the install directory is missing from your PATH, run the export it prints. For the default location, use `export PATH="$HOME/.local/bin:$PATH"`.

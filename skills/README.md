@@ -26,7 +26,7 @@ The `ragbits` CLI carries every skill here and no other (built in from this fold
 the set it was built with, and the website's skills page shows the same eight). In a project directory:
 
 ```sh
-curl -LsSf <website>/install.sh | sh   # once: puts the ragbits CLI on your PATH
+curl -fsSL <website>/init | bash -s -- --install-only   # once: puts the ragbits CLI on your PATH
 ragbits skills                       # all coding agents; or --tool claude|codex|pi
 ```
 
@@ -35,8 +35,8 @@ That writes each skill folder to `.claude/skills/` (Claude Code), `.agents/skill
 rewrites its own folders and the fenced block and nothing else. `ragbits init` ends with it, so a new
 project already has them.
 
-From an empty directory, one command does all of it and opens Claude Code, which asks what you want
-to build:
+From an empty directory, one command does all of it and can open Claude Code, Codex or pi in the project.
+Choose the coding agent, app framework and app model independently.
 
 ```sh
 curl -fsSL <website>/init | bash

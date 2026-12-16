@@ -16,7 +16,7 @@ description: Ragbits v2 by deepsense.ai: serve agents from any SDK behind one ch
           <a class="btn btn-primary" href="#quickstart">Build your first agent</a>
           <a class="btn btn-ghost" href="docs.html">Read the docs</a>
         </div>
-        <div class="install"><span data-install>curl -LsSf &lt;site&gt;/install.sh | sh</span><button class="copy" type="button">Copy</button></div>
+        <div class="install"><span data-install>curl -fsSL &lt;site&gt;/init | bash</span><button class="copy" type="button">Copy</button></div>
         <div class="sdk-strip" aria-label="Supported agent SDKs">
           <span class="label">Bring an agent from</span>
           <span class="chip-sdk">Pydantic AI</span>
@@ -252,7 +252,7 @@ description: Ragbits v2 by deepsense.ai: serve agents from any SDK behind one ch
           <p>Install the <code>ragbits</code> CLI, web chat and <code>uv</code> on Linux or macOS (x86_64 or arm64). On Windows, use WSL. Follow any PATH instructions the installer prints.</p>
         </div>
         <ol class="qs-steps">
-          <li><span class="n">1</span><div><b>Install the CLI</b><div class="install"><span data-install>curl -LsSf &lt;site&gt;/install.sh | sh</span><button class="copy" type="button">Copy</button></div></div></li>
+          <li><span class="n">1</span><div><b>Install the CLI</b><div class="install"><span data-install>curl -fsSL &lt;site&gt;/init | bash -s -- --install-only</span><button class="copy" type="button">Copy</button></div></div></li>
           <li><span class="n">2</span><div><b>Create a sample project</b><div class="install"><span>ragbits init --name helpdesk --framework pydantic_ai</span><button class="copy" type="button">Copy</button></div><p>This installs <code>rb2</code> and <code>rb2-adapters-pydantic</code> in the project and creates <code>helpdesk/.env</code>.</p></div></li>
           <li><span class="n">3</span><div><b>Use the offline test model</b><div class="install"><span>echo PYDANTIC_AI_MODEL=test &gt;&gt; helpdesk/.env</span><button class="copy" type="button">Copy</button></div><p>For real answers, skip this command and set <code>OPENAI_API_KEY</code> in <code>helpdesk/.env</code>. Keep <code>RAGBITS_AUTH_DISABLED=1</code> for local development only.</p></div></li>
           <li><span class="n">4</span><div><b>Start the project</b><div class="install"><span>cd helpdesk &amp;&amp; ragbits up</span><button class="copy" type="button">Copy</button></div><p>Follow the one-time setup link to create the owner account. Open the chat and send a message, then visit <code>/admin/</code> or continue with <a href="tutorial-first-agent.html">the first-agent tutorial</a>.</p></div></li>
@@ -262,7 +262,7 @@ description: Ragbits v2 by deepsense.ai: serve agents from any SDK behind one ch
         <div class="qv-frame">
           <div class="tw-bar"><span class="tw-dots"><i></i><i></i><i></i></span><span class="tw-tab">terminal</span><span class="tw-url">~/projects</span></div>
           <div class="qv-term" aria-hidden="true">
-            <div class="ql" style="--d:0"><b>$</b> curl -LsSf …/install.sh | sh</div>
+            <div class="ql" style="--d:0"><b>$</b> curl -fsSL …/init | bash -s -- --install-only</div>
             <div class="ql ok" style="--d:1">  ✓ ragbits → ~/.local/bin/ragbits</div>
             <div class="ql" style="--d:2"><b>$</b> ragbits init --name helpdesk --framework pydantic_ai</div>
             <div class="ql" style="--d:3"><b>$</b> echo PYDANTIC_AI_MODEL=test &gt;&gt; helpdesk/.env</div>

@@ -59,9 +59,10 @@ The table names each page by the URL it is served at; its source is `pages/<name
 | `skills.html` | The coding-agent skills in [`../skills`](../skills/README.md), and building an app from a description with `/init` |
 | `samples/invoice-check/` | Three fictional documents (contract, invoice, amendment) and a walk-through for trying a built app |
 
-The website also serves the installer. `bin/serve_website.py` answers `/install.sh` with
-`install.sh` here and `/init` with `init` (install, create a project, open Claude Code),
-its own origin written into each, and serves what the installer and `ragbits init` fetch
+The website also serves the installer. `bin/serve_website.py` serves `/init` with the request
+origin written into the script. It installs the CLI, chat and uv, creates a project and
+can open a coding agent. Pass `bash -s -- --install-only` for just the tools.
+The server provides the files the installer and `ragbits init` fetch
 (`/cli/`, `/chat/`, `/wheels/`, `/simple/`, `/extensions.json`) from `dist/site/public`. Fill that with
 `mise run site:build` (`bin/build_site.py`): this host's `ragbits` binary, every wheel and the chat UI.
 The pages write the installer's address as `<site>`, and `assets/site.js` replaces it with the origin
@@ -94,9 +95,9 @@ uv run --group website python bin/build_website.py --out "${STAGE:?}" \
 ```
 
 Serve the combined directory at the origin root. The build copies the coding-agent skills,
-points GitHub links at the selected revision and writes the origin into both installers.
-Without these flags, links use `main` and the installers still need the development server
-to fill in their origin. Run `uv run --group website pytest tests/test_website.py` to check
+points GitHub links at the selected revision and writes the origin into `/init`.
+Without these flags, links use `main` and the installer still needs the development server
+to fill in its origin. Run `uv run --group website pytest tests/test_website.py` to check
 the build and a local install using fixture artifacts.
 
 Before deploying the combined site, check the host and a sample wheel in the staging directory.

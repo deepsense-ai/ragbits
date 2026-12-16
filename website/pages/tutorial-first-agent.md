@@ -3,7 +3,7 @@ title: Your first agent
 eyebrow: Tutorial
 lede: Scaffold a project, give the agent a model and a tool, change a value while it runs, brand its chat and add a feature package. About fifteen minutes.
 meta:
-  - Needs: the <code>ragbits</code> CLI (<code>curl -LsSf &lt;site&gt;/install.sh | sh</code>, which also installs <code>uv</code>) on Linux or macOS (x86_64 or arm64), or inside WSL on Windows. The offline test needs no API key.
+  - Needs: the <code>ragbits</code> CLI (<code>curl -fsSL &lt;site&gt;/init | bash -s -- --install-only</code>, which also installs <code>uv</code>) on Linux or macOS (x86_64 or arm64), or inside WSL on Windows. The offline test needs no API key.
 ---
 
 <ol class="steps">

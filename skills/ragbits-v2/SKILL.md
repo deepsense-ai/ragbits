@@ -44,7 +44,7 @@ would look the same for a different description is wrong.
 
 | Decision | Default |
 | --- | --- |
-| SDK and model | The ones the project was scaffolded with (`CLAUDE.md` / `AGENTS.md` names the SDK, `config.py` the model). Do not switch. |
+| SDK and model | The ones the project was scaffolded with (`CLAUDE.md` / `AGENTS.md` names the SDK, `.env` overrides the model in `config.py`). Do not switch. |
 | Shape | One agent, the web chat, run under the launcher. No extensions, sign-in, export or second agent unless asked for. |
 | Documents | The person attaches them in the chat (`app.set_uploads(...)`), and the model reads them as they are. No parsing library, index or vector store. See `ragbits-agent-setup`, "Documents the person attaches". |
 | Numbers | Every figure in an answer comes out of a tool written in Python. The model reads the values out of the sources and passes them in; the tool multiplies, sums and compares. See `ragbits-agent-setup`, "The agent's own tools". |
@@ -141,7 +141,7 @@ contract enforces that line.
 
 | Command | What it does |
 | --- | --- |
-| `curl -fsSL <site>/init \| bash` | From an empty directory: install the CLI, create the project with the skills there, and open Claude Code in it. |
+| `curl -fsSL <site>/init \| bash` | From an empty directory: install the CLI, create the project with the skills there, and optionally open the chosen coding agent. |
 | `ragbits init` | Create a sample project: wizard, or `--name`, `--framework pydantic_ai\|openai_agents\|claude_agent`, `--dir`. Packages come from the site's index (or a checkout), then `uv sync`, `.env` and the skills. |
 | `ragbits up` | Run the project in the current directory under the launcher: chat at `/`, console at `/admin/`. A directory with a `server.py` needs no config. |
 | `ragbits skills` / `ragbits dev` | Add or refresh every skill and the `CLAUDE.md` / `AGENTS.md` guidance in a project (`--tool claude\|codex\|pi`); open a coding agent in the project. |

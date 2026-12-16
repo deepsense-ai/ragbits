@@ -44,14 +44,14 @@ def test_rendered_links(website, tmp_path):
     website.build(tmp_path)
     reference = Path("skills/ragbits-extension-authoring/references/parts.md")
     assert (tmp_path / reference).read_bytes() == (website.ROOT / reference).read_bytes()
-    for name in website.INSTALLERS:
-        assert (tmp_path / name).read_bytes() == (website.WEBSITE / name).read_bytes()
+    assert (tmp_path / "init").read_bytes() == (website.WEBSITE / "init").read_bytes()
+    (tmp_path / "install.sh").write_text("stale")
     default = {p.name: p.read_text() for p in tmp_path.glob("*.html")}
     website.build(tmp_path, source_ref="release/v2", dist_url="https://docs.example.org/")
-    for name in website.INSTALLERS:
-        script = (tmp_path / name).read_text()
-        assert "@DIST_URL@" not in script
-        assert "${RAGBITS_DIST_URL:-https://docs.example.org}" in script
+    assert not (tmp_path / "install.sh").exists()
+    script = (tmp_path / "init").read_text()
+    assert "@DIST_URL@" not in script
+    assert "${RAGBITS_DIST_URL:-https://docs.example.org}" in script
 
     assert "/blob/main/" not in (tmp_path / "assets/site.js").read_text()
     # Published section links need a target even before the client builds the table of contents.
@@ -93,28 +93,31 @@ def serve(directory, handler=SimpleHTTPRequestHandler):
             thread.join()
 
 
-def test_dev_installers(website, tmp_path):
+def test_dev_installer(website, tmp_path):
     import serve_website
 
     with serve(tmp_path, serve_website.Handler) as origin:
-        for name in website.INSTALLERS:
-            url = f"{origin}/{name}"
-            headers = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "docs.example.org:8443"}
-            with urlopen(Request(url, headers=headers), timeout=5) as response:
-                script = response.read()
-                assert b"https://docs.example.org:8443" in script and b"@DIST_URL@" not in script
-            with pytest.raises(HTTPError) as error:
-                urlopen(Request(url, headers={"Host": "$(id)"}), timeout=5)
-            assert error.value.code == 400
+        url = f"{origin}/init"
+        headers = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "docs.example.org:8443"}
+        with urlopen(Request(url, headers=headers), timeout=5) as response:
+            script = response.read()
+            assert b"https://docs.example.org:8443" in script and b"@DIST_URL@" not in script
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(url, headers={"Host": "$(id)"}), timeout=5)
+        assert error.value.code == 400
 
 
-def test_static_install(website, tmp_path):
+@pytest.fixture
+def installer(website, tmp_path):
     import build_site
 
-    # Exercise both real scripts against a static root, with no external downloads or agent session.
+    # Exercise the script against a static root without external downloads or an agent session.
     root = tmp_path / "public"
     for platform in build_site.PLATFORMS:
-        (tmp_path / f"ragbits-{platform}").write_text('#!/bin/sh\necho "$RAGBITS_DIST_URL" > .env.example\n')
+        (tmp_path / f"ragbits-{platform}").write_text(
+            '#!/bin/sh\necho "$@" >> "$HOME/calls"\n'
+            'if [ "$1" = init ]; then echo "$RAGBITS_DIST_URL" > .env.example; cp .env.example .env; fi\n'
+        )
     (tmp_path / "rb2-0.1-py3-none-any.whl").write_bytes(b"fixture")
     chat = tmp_path / "chat"
     chat.mkdir()
@@ -126,24 +129,88 @@ def test_static_install(website, tmp_path):
     project.mkdir()
     with serve(root) as origin:
         website.build(root, source_ref="a" * 40, dist_url=origin)
-        for path in ["simple/", "simple/rb2/", "wheels/rb2-0.1-py3-none-any.whl", "extensions.json", "init"]:
-            with urlopen(f"{origin}/{path}", timeout=5) as response:
-                assert response.read()
-        subprocess.run(
-            ["bash", str(root / "init")],
-            cwd=project,
-            env={
-                "PATH": f"{tmp_path}:/usr/bin:/bin",
-                "HOME": str(tmp_path),
-                "RAGBITS_INIT_PLAIN": "1",
-                "RAGBITS_INIT_NO_AGENT": "1",
-                "RAGBITS_INIT_FRAMEWORK": "pydantic_ai",
-                "RAGBITS_NO_UV": "1",
-            },
-            check=True,
-            timeout=30,
-        )
-        data = tmp_path / ".local/share/ragbits"
-        assert (data / "dist-url").read_text().strip() == origin
-        assert (data / "chat/index.html").read_text() == "chat"
-        assert (project / ".env").read_text().strip() == origin
+        env = {
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "RAGBITS_INIT_PLAIN": "1",
+            "RAGBITS_INIT_NO_AGENT": "1",
+            "RAGBITS_INIT_FRAMEWORK": "pydantic_ai",
+            "RAGBITS_NO_UV": "1",
+        }
+
+        def run(*args, check=True, **settings):
+            return subprocess.run(
+                ["bash", "-s", "--", *args],
+                input=(root / "init").read_text(),
+                cwd=project,
+                env={**env, **settings},
+                check=check,
+                timeout=30,
+                text=True,
+                capture_output=True,
+                start_new_session=True,
+            )
+
+        yield run, project, origin
+
+
+def test_static_install(installer, tmp_path):
+    run, project, origin = installer
+    for path in ["simple/", "simple/rb2/", "wheels/rb2-0.1-py3-none-any.whl", "extensions.json", "init"]:
+        with urlopen(f"{origin}/{path}", timeout=5) as response:
+            assert response.read()
+    with pytest.raises(HTTPError) as error:
+        urlopen(f"{origin}/install.sh", timeout=5)
+    assert error.value.code == 404
+    run("--install-only", RAGBITS_INIT_NO_AGENT="", RAGBITS_INIT_FRAMEWORK="invalid")
+    assert not list(project.iterdir())
+    assert not (tmp_path / "calls").exists()
+    data = tmp_path / ".local/share/ragbits"
+    assert (data / "dist-url").read_text().strip() == origin
+    assert (data / "chat/index.html").read_text() == "chat"
+    run(RAGBITS_INIT_NO_AGENT="")
+    assert (project / ".env").read_text().strip() == origin
+
+
+@pytest.mark.parametrize(
+    ("framework", "model", "key"),
+    [
+        ("pydantic_ai", "test", "PYDANTIC_AI_MODEL"),
+        ("pydantic_ai", "anthropic:claude-haiku-4-5", "PYDANTIC_AI_MODEL"),
+        ("openai_agents", "gpt-4o-mini", "OPENAI_AGENTS_MODEL"),
+        ("claude_agent", "sonnet", "CLAUDE_AGENT_MODEL"),
+    ],
+)
+def test_app_model(installer, tmp_path, framework, model, key):
+    run, project, origin = installer
+    (tmp_path / "claude").write_text("""#!/bin/sh
+echo '{"loggedIn": true}'
+""")
+    (tmp_path / "claude").chmod(0o755)
+    result = run(RAGBITS_INIT_FRAMEWORK=framework, RAGBITS_INIT_MODEL=model, OPENAI_API_KEY="fixture-secret")
+    assert "fixture-secret" not in result.stdout + result.stderr
+    assert (project / ".env").read_text().splitlines() == [origin, "", f"{key}={model}"]
+    assert f"--framework {framework}" in (tmp_path / "calls").read_text()
+    (project / "server.py").touch()
+    run(RAGBITS_INIT_FRAMEWORK="invalid", RAGBITS_INIT_MODEL="ignored")
+    assert (tmp_path / "calls").read_text().splitlines()[-1] == "skills"
+    assert (project / ".env").read_text().endswith(f"{key}={model}\n")
+
+
+@pytest.mark.parametrize("model", ["test\nOTHER=value", "openai:", "openai:$(id)", "gpt-4o-mini"])
+def test_invalid_model_before_download(installer, tmp_path, model):
+    run, project, _ = installer
+    assert run(check=False, RAGBITS_INIT_MODEL=model).returncode
+    assert not (tmp_path / ".local").exists()
+    assert not list(project.iterdir())
+
+
+def test_corrupt_chat_keeps_previous_install(installer, tmp_path):
+    run, _, _ = installer
+    run("--install-only")
+    previous = tmp_path / ".local/bin/ragbits"
+    previous.write_text("previous")
+    (tmp_path / "public/chat/chat.tar.gz").write_bytes(b"corrupt")
+    assert run("--install-only", check=False).returncode
+    assert previous.read_text() == "previous"
+    assert (tmp_path / ".local/share/ragbits/chat/index.html").read_text() == "chat"

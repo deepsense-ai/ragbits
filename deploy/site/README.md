@@ -1,6 +1,6 @@
-# Host the docs and installers on Cloud Run
+# Host the docs and installer on Cloud Run
 
-One image serves the website, skills, installers, four launchers, chat archive, catalog and
+One image serves the website, skills, the installer, four launchers, chat archive, catalog and
 wheel index. A rollout replaces them together. The server runs as an unprivileged user with
 no project roles. It reads no bucket at runtime. Cloud Build can push images but cannot
 deploy this service. There is no package publication or automatic deployment on a push.
@@ -55,7 +55,7 @@ Omit `--deploy-private` for an image-only build. The flag enforces authenticated
 including on an existing service. Use `--site DIRECTORY` for an alternate extracted artifact.
 The tool checks the revision, launcher architectures, complete wheel matrix and chat manifest.
 It regenerates the simple index, including hashes, from the validated wheels. Cloud Build
-renders the docs, pins links to the revision, writes the HTTPS origin into both scripts and
+renders the docs, pins links to the revision, writes the HTTPS origin into `/init` and
 tests the container before pushing it. Deployment uses the returned digest and scales from
 zero to three instances. The default origin is the deterministic Cloud Run URL. If using a
 custom domain, configure its HTTPS routing first and supply `--origin https://your-host`.
@@ -82,7 +82,7 @@ Before public access, publish the matching source revision and check its GitHub 
 in the image. Change the service's invoker policy only as a separate approved release action.
 Keep the source bucket and registry private. Once public, repeat the smoke check against the
 canonical HTTPS origin. From an empty directory, the user-facing command is
-`curl -fsSL "$ORIGIN/init" | bash`. For only the CLI and chat, use `curl -fsSL "$ORIGIN/install.sh" | sh`.
+`curl -fsSL "$ORIGIN/init" | bash`. For only the CLI and chat, use `curl -fsSL "$ORIGIN/init" | bash -s -- --install-only`.
 
 To roll back, select the last verified revision and route all traffic to it. This restores the
 matching docs and downloads. It does not change invoker permissions.

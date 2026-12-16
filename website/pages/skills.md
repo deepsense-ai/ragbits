@@ -11,7 +11,7 @@ meta:
 Each skill is a folder with a `SKILL.md`. The `ragbits` CLI carries all of them. In a project directory, it writes them where each coding agent reads skills from (`.claude/skills/`, `.agents/skills/`, `.pi/skills/`), along with a guidance block in `CLAUDE.md` and `AGENTS.md`:
 
 ```bash
-curl -LsSf <site>/install.sh | sh   # once: installs the ragbits CLI
+curl -fsSL <site>/init | bash -s -- --install-only   # once: installs the ragbits CLI
 cd your-project && ragbits skills                # or: ragbits skills --tool claude|codex|pi
 ```
 
@@ -28,18 +28,22 @@ for s in "$RAGBITS_REPO"/skills/ragbits-*; do ln -sfn "$s" ".claude/skills/$(bas
 
 ## From a description to a running app {#build}
 
-One command, from an empty directory, installs the CLI, creates a project with the skills and opens Claude Code in it:
+One command, from an empty directory, installs the CLI, creates a project with the skills and can open a coding agent in it:
 
 ```bash
 mkdir invoice-check && cd invoice-check
 curl -fsSL <site>/init | bash
 ```
 
-In a terminal the script draws its progress: the pixel rabbit, the steps beside it, and a menu for each choice: where the project goes (this directory or a new one you name), and which model the app calls. Arrow keys move, Enter chooses, and the defaults are already selected. Piped elsewhere, or with `RAGBITS_INIT_PLAIN=1`, it prints plain lines and asks nothing.
+Use the arrow keys and Enter to choose the directory, coding agent, app framework and model. The coding agent helps you write the app. The model answers messages in your app. You can build with Codex and use an Anthropic model, for example.
 
-Claude Code asks one open question, *What do you want to build?* You answer in your own words. If the answer says what goes in, what the agent works out and what you want to see, it builds straight away. Otherwise it asks for what is missing, one question at a time, and never about technology: the SDK, the model and the rest are defaults. Then it writes the tools and the instructions, starts the app and gives you two links: the app's address, and a one-time link that creates your admin account for the console at `/admin/` (you choose the email address and password; the link works once, for 30 minutes). The rules it follows are the section *Build an app from a description* of `ragbits-v2`, below.
+- **Coding agent** offers installed tools (Claude Code when signed in, Codex and pi) and **Skip for now**. Without an available tool the installer sets up the project and stops. Run `ragbits dev` later to open one.
+- **Framework** chooses Pydantic AI, OpenAI Agents SDK or Claude Agent SDK. Claude Agent SDK needs a signed-in Claude Code installation even if you develop with another tool.
+- **Model** offers compatible presets and a custom ID. Pydantic AI can use OpenAI, Anthropic or an offline test model. OpenAI Agents SDK takes an OpenAI model ID. Claude Agent SDK accepts Claude IDs and aliases. The installer writes the choice to the new project's `.env` and leaves an existing `.env` untouched. Supply provider keys in your shell or `.env`. The installer never copies keys.
 
-Before you run it: Claude Code installed and signed in (`claude` once, then `claude auth status`). That sign-in is also what the app's own agent answers through, so no API key is typed or stored. The model menu also offers Pydantic AI and the OpenAI Agents SDK on OpenAI, and opens on Pydantic AI when `OPENAI_API_KEY` is in the environment; `RAGBITS_INIT_FRAMEWORK` chooses without a menu. With Codex or pi installed as well, a first menu asks which coding agent to open (`RAGBITS_INIT_TOOL`). Claude Code asks once whether you trust the new folder: it lists the commands the project allows without asking (`uv run`, `uv sync`, `uv add`, `ragbits`, and `curl` to localhost).
+For an offline first run, choose **Skip for now**, **Pydantic AI** and **Offline test**, then run `ragbits up`. For unattended setup see the [installer settings](cli.html#installer).
+
+If you open a coding agent, it asks *What do you want to build?* Describe the inputs, the work and the result. The agent can add tools, start the app and give you the chat and owner setup links. See *Build an app from a description* in the `ragbits-v2` skill below.
 
 To try it on documents, [the invoice-check sample](samples/invoice-check/README.md) has a contract, an invoice and a signed amendment, and the questions to ask.
 

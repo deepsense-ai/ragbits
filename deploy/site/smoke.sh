@@ -14,11 +14,13 @@ for route in / /docs.html /extensions.json /simple/rb2/ /skills/ragbits-v2/SKILL
     curl -fsS "$origin$route" -o /dev/null
 done
 curl -fsS "$origin/init" -o init
-curl -fsS "$origin/install.sh" -o install.sh
 bash -n init
-sh -n install.sh
-if grep -F '@DIST_URL@' init install.sh; then exit 1; fi
-bash init </dev/null
+if grep -F '@DIST_URL@' init; then exit 1; fi
+bash init --install-only </dev/null
+test ! -e demo
+bin/ragbits --help >/dev/null
+RAGBITS_INIT_MODEL=test bash init </dev/null
+grep -Fx PYDANTIC_AI_MODEL=test demo/.env
 bin/ragbits --help >/dev/null
 test -s data/ragbits/chat/ragbits-ui.json
 test -s demo/server.py
