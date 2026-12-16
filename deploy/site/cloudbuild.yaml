@@ -19,8 +19,9 @@ steps:
         sh -n public/install.sh
         cd public
         test -s index.html && test -s docs.html && test -s extensions.json || exit 1
-        grep -F "$$DIST_URL/install.sh" init
-        grep -F "$$DIST_URL/install.sh" install.sh
+        for script in init install.sh; do
+          grep -F "RAGBITS_DIST_URL:-$$DIST_URL}" "$$script"
+        done
         sha256sum cli/* chat/chat.tar.gz wheels/*.whl > SHA256SUMS
         chmod -R a+rX .
         chmod 755 cli/*
