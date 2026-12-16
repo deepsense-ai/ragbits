@@ -30,7 +30,7 @@ git archive "$rev" channels/web extensions | tar -xf - -C "$build/web"
 npm --prefix "$build/web/channels/web" ci --no-audit --no-fund
 npm --prefix "$build/web/channels/web" run build --workspace=apps/chat
 wait "$linux_job"
-gcloud storage cp --project="$project" "$remote/ragbits-linux-*" "$build/cli/"
+CLOUDSDK_STORAGE_SLICED_OBJECT_DOWNLOAD_THRESHOLD=0 gcloud storage cp --project="$project" "$remote/ragbits-linux-*" "$build/cli/"
 [[ $(git rev-parse HEAD) == "$rev" && -z $(git status --porcelain) ]] || {
     echo "Checkout changed during the build." >&2; exit 1;
 }
