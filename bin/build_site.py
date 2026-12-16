@@ -107,10 +107,12 @@ def catalog(by_project: dict[str, list[Path]]) -> list[dict]:
         if name not in projects:
             continue
         directory, project = projects[name]
+        package = min(directory.glob("*/rb2/**/__init__.py"), key=lambda path: len(path.parts))
+        module = ".".join(package.parent.relative_to(directory).parts[1:])
         entries.append(
             {
                 "name": project["name"],
-                "module": project["name"].replace("-", "_"),
+                "module": module,
                 "kind": kind_of(directory),
                 "version": project.get("version", ""),
                 "description": project.get("description", ""),

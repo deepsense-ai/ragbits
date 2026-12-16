@@ -12,7 +12,7 @@ steps:
       - |
         mkdir native
         if [ "${_CACHE}" != off ] && gcloud storage cp "${_CACHE}/*.whl" native/ &&
-            [ "$$(find native -name '*.whl' | wc -l)" -eq 6 ]; then
+            [ "$$(find native -name '*.whl' | wc -l)" -eq 4 ]; then
           touch cache-hit
         else
           rm -f native/*.whl
@@ -42,7 +42,7 @@ steps:
         uv run --no-project --python 3.12 --with packaging python bin/release_packages.py build portable
         if [ ! -f cache-hit ]; then wait "$$pid"; fi
         mkdir packages
-        cp portable/*.whl portable/*.tar.gz native/*.whl packages/
+        cp portable/*.whl portable/*.tar.gz native/*.whl macos/*.whl packages/
         uv run --no-project --python 3.12 --with packaging python bin/release_packages.py check packages
         uvx twine check packages/*
 

@@ -1,0 +1,94 @@
+# Host the docs and installers on Cloud Run
+
+One image serves the website, skills, installers, four launchers, chat archive, catalog and
+wheel index. A rollout replaces them together. The server runs as an unprivileged user with
+no project roles. It reads no bucket at runtime. Cloud Build can push images but cannot
+deploy this service. There is no package publication or automatic deployment on a push.
+
+## Provision once
+
+Use a billing-enabled project approved for the source and build costs. Run from the repository
+root with an authenticated Google Cloud CLI. Set `PROJECT` to the project ID. The examples
+use `europe-west1` throughout. Keep the same region for subsequent builds.
+
+```sh
+export PROJECT=your-project-id
+export REGION=europe-west1
+deploy/site/bootstrap.sh "$PROJECT" "$REGION"
+```
+
+Run bootstrap only for new resources. It stops on collisions. It enables IAM, Cloud Build,
+Artifact Registry and Cloud Run. It creates a private `PROJECT-site-builds` bucket with public
+access prevention and a 30-day lifecycle, a `ragbits-site` Docker repository and two service
+accounts. The builder can write logs, use objects in that bucket and push to that repository.
+The runtime account has no project roles. Limit bucket writers to trusted builders and operators.
+Images are retained separately in Artifact Registry. Keep rollback digests when pruning them.
+
+The operator needs permission to submit and inspect builds, read the project number, stage
+and download build inputs and outputs, and act as the builder. Deploying additionally requires
+Cloud Run deployment and access policy permissions, image read access and permission to act
+as the runtime identity. No downloaded service account key is needed.
+
+## Prepare a matching installer artifact
+
+Use a clean checkout and `uv`. Choose one path.
+
+- **Packages workflow.** Check out the exact commit from a trusted successful run, then use
+  `gh run download "$RUN_ID" -n site -D dist/site/public` in a fresh directory. The workflow
+  tests native binaries and wheels on the target platforms. Verify `revision.txt` matches HEAD.
+- **Before pushing.** On macOS with the Apple SDK, Node 22, npm, Rust and both macOS targets,
+  run `deploy/site/build.sh "$PROJECT" "$REGION"`. This builds the chat and macOS launchers
+  and wheels locally. Cloud Build compiles both static Linux launchers, four Linux wheels,
+  the extension UIs and portable packages. The release gate checks all distributions.
+  The command replaces `dist/site/public`. Cloud Build jobs already submitted may finish and
+  incur charges if a local step fails.
+
+## Render and deploy
+
+```sh
+mise run docs:check
+uv run --group website pytest tests/test_website.py tests/test_cloud_site.py tests/test_release_packages.py
+bin/cloud_site.py --project "$PROJECT" --region "$REGION" --deploy-private
+```
+
+Omit `--deploy-private` for an image-only build. The flag enforces authenticated access,
+including on an existing service. Use `--site DIRECTORY` for an alternate extracted artifact.
+The tool checks the revision, launcher architectures, complete wheel matrix and chat manifest.
+It regenerates the simple index, including hashes, from the validated wheels. Cloud Build
+renders the docs, pins links to the revision, writes the HTTPS origin into both scripts and
+tests the container before pushing it. Deployment uses the returned digest and scales from
+zero to three instances. The default origin is the deterministic Cloud Run URL. If using a
+custom domain, configure its HTTPS routing first and supply `--origin https://your-host`.
+
+## Verify the private service
+
+Start an authenticated proxy on loopback with an identity that can invoke the service.
+
+```sh
+gcloud run services proxy ragbits-site --project="$PROJECT" --region="$REGION" --port=8686
+```
+
+In a second terminal run `deploy/site/smoke.sh http://127.0.0.1:8686`. It uses a temporary
+project, overrides the distribution URL for every nested download, runs `/init` without an
+agent session, resolves dependencies and imports the native database module. A plain curl
+to the hosted URL should return 401 or 403 while the service is private. Stop the proxy with
+Ctrl+C. For an interactive install through the proxy, keep it running while using the project
+and set `RAGBITS_DIST_URL=http://127.0.0.1:8686` in the shell that runs the installer.
+
+## Release and rollback
+
+Before public access, publish the matching source revision and check its GitHub links. Review
+`/revision.txt`, `/SHA256SUMS` and the installer flow. Public access exposes **every** download
+in the image. Change the service's invoker policy only as a separate approved release action.
+Keep the source bucket and registry private. Once public, repeat the smoke check against the
+canonical HTTPS origin. From an empty directory, the user-facing command is
+`curl -fsSL "$ORIGIN/init" | bash`. For only the CLI and chat, use `curl -fsSL "$ORIGIN/install.sh" | sh`.
+
+To roll back, select the last verified revision and route all traffic to it. This restores the
+matching docs and downloads. It does not change invoker permissions.
+
+```sh
+gcloud run revisions list --service=ragbits-site --project="$PROJECT" --region="$REGION"
+gcloud run services update-traffic ragbits-site --project="$PROJECT" --region="$REGION" \
+    --to-revisions="$PREVIOUS_REVISION=100"
+```

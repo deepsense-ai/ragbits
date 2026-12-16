@@ -10,12 +10,13 @@ import hashlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
 
 from build_site import REPO
-from release_packages import check
+from release_packages import check, wheel_kind
 
 CONFIG = "cloudbuild.packages.yaml"
 HELPERS = {CONFIG, "bin/build_native_wheels.sh", "bin/build_site.py", "bin/release_packages.py"}
@@ -60,12 +61,56 @@ def stage(directory: Path) -> str:
     return digest.hexdigest()
 
 
+def stage_macos(snapshot: Path, wheels: Path | None) -> None:
+    """The Linux worker has no Apple CoreFoundation SDK. Supply both macOS wheels separately."""
+    target = snapshot / "macos"
+    target.mkdir()
+    if wheels is None:
+        if sys.platform != "darwin":
+            raise ValueError("Provide --macos-wheels from the same revision or submit from macOS")
+        for arch in ("aarch64", "x86_64"):
+            subprocess.run(
+                [
+                    "uv",
+                    "run",
+                    "--no-project",
+                    "--python",
+                    "3.12",
+                    "--with",
+                    "maturin==1.16.0",
+                    "maturin",
+                    "build",
+                    "--manifest-path",
+                    "core/rb2-db/Cargo.toml",
+                    "--release",
+                    "--locked",
+                    "--target",
+                    f"{arch}-apple-darwin",
+                    "--out",
+                    str(target),
+                ],
+                cwd=REPO,
+                check=True,
+            )
+    else:
+        for path in wheels.glob("rb2_db-*-macosx_*.whl"):
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"Invalid wheel: {path}")
+            shutil.copyfile(path, target / path.name)
+    platforms = sorted(wheel_kind(path)[2] for path in target.glob("*.whl"))
+    if platforms != ["macosx_arm64", "macosx_x86_64"]:
+        raise ValueError("Expected one rb2-db wheel for each of macOS arm64 and x86_64")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True, help="Google Cloud project ID")
     parser.add_argument("--account", help="gcloud login to use for this run only (default: active login)")
     parser.add_argument("--region", default="global")
+    parser.add_argument("--service-account", help="Full Cloud Build service account resource name")
+    parser.add_argument("--macos-wheels", type=Path, help="Prebuilt rb2-db wheels (default: build locally on macOS)")
     parser.add_argument("--bucket", help="private bucket name (default: PROJECT_cloudbuild)")
+    parser.add_argument("--output", type=Path, help="New directory for validated distributions")
     parser.add_argument("--no-cache", action="store_true", help="skip both native cache reads and writes")
     args = parser.parse_args()
     bucket = args.bucket or f"{args.project}_cloudbuild"
@@ -77,10 +122,13 @@ def main() -> None:
     run_id = uuid.uuid4().hex
     root = f"gs://{bucket}/ragbits"
     remote = f"{root}/builds/{run_id}"
-    output = REPO / "dist" / "cloud" / run_id
+    output = args.output or REPO / "dist" / "cloud" / run_id
+    if output.exists():
+        parser.error(f"Output directory already exists: {output}")
     with tempfile.TemporaryDirectory() as tmp:
         snapshot = Path(tmp)
         key = stage(snapshot)
+        stage_macos(snapshot, args.macos_wheels)
         cache = "off" if args.no_cache else f"{root}/cache/{key}"
         (snapshot / ".gcloudignore").write_text("# Already filtered by git ls-files\n")
         submit = [
@@ -92,6 +140,8 @@ def main() -> None:
             f"--region={args.region}",
             f"--substitutions=_OUTPUT={remote},_CACHE={cache}",
         ]
+        if args.service_account:
+            submit.append(f"--service-account={args.service_account}")
         if args.bucket:
             submit.append(f"--gcs-source-staging-dir={root}/source")
         subprocess.run(submit, check=True)

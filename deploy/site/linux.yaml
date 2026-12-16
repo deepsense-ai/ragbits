@@ -1,0 +1,25 @@
+timeout: 1800s
+options:
+  machineType: E2_HIGHCPU_8
+  logging: CLOUD_LOGGING_ONLY
+steps:
+  - name: rust:1.100.1-bookworm
+    entrypoint: bash
+    args:
+      - -euc
+      - |
+        set -o pipefail
+        curl -LsSf https://astral.sh/uv/0.13.9/install.sh | UV_UNMANAGED_INSTALL=/usr/local/bin sh
+        rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+        mkdir cli
+        for cpu in x86_64 aarch64; do
+          target="$$cpu-unknown-linux-musl"
+          uv run --no-project --python 3.12 --with cargo-zigbuild --with ziglang==0.15.2 cargo zigbuild --release --locked -p ragbits --target "$$target"
+          cp "target/$$target/release/ragbits" "cli/ragbits-linux-$$cpu"
+          file "cli/ragbits-linux-$$cpu"
+        done
+        cli/ragbits-linux-x86_64 --help
+artifacts:
+  objects:
+    location: '${_OUTPUT}/'
+    paths: ['cli/ragbits-linux-*']

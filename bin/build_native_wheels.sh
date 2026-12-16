@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Cloud Build's Linux worker cross-compiles the same six abi3 targets as Packages.
+# Cloud Build's Linux worker cross-compiles the four Linux abi3 targets. Apple builds use the macOS SDK.
 set -euo pipefail
 out=${1:?output directory}
 mkdir -p "$out"
 targets=()
 for arch in x86_64 aarch64; do
-  targets+=("$arch-unknown-linux-gnu" "$arch-unknown-linux-musl" "$arch-apple-darwin")
+  targets+=("$arch-unknown-linux-gnu" "$arch-unknown-linux-musl")
 done
 rustup target add "${targets[@]}"
 

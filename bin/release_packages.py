@@ -45,14 +45,15 @@ def wheel_kind(path: Path) -> tuple[str, Version, str]:
     raise ValueError(f"Unexpected wheel tags in {path}")
 
 
-def check(output: Path, tag: str | None = None) -> None:
+def check(output: Path, tag: str | None = None, *, wheels_only: bool = False) -> None:
     expected: Counter = Counter()
     projects = workspace_projects()
     for name, (_, project) in projects.items():
         version = Version(project["version"])
         if tag and tag != f"v{version}":
             raise ValueError(f"{tag} does not match {name} v{version}")
-        expected[name, version, "source"] += 1
+        if not wheels_only:
+            expected[name, version, "source"] += 1
         for kind in PLATFORMS if name == "rb2-db" else {"portable"}:
             expected[name, version, kind] += 1
 

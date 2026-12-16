@@ -239,6 +239,7 @@ jobs:
           cp dist/site-build/python/*.whl dist/site-build/wheels/
           python3 bin/build_site.py --strict --cli dist/site-build/cli --wheels dist/site-build/wheels \
             --chat dist/site-build/chat
+          git rev-parse HEAD > dist/site/public/revision.txt
 
       - uses: actions/upload-artifact@v4
         with:

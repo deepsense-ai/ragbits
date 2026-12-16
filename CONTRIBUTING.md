@@ -118,11 +118,21 @@ only the Python distributions, checks them, and downloads them to a new `dist/cl
 It never publishes. GitHub Actions builds and smoke-tests the release separately on native hosts.
 
 Use `--region REGION` for a regional worker or `--bucket BUCKET_NAME` for an existing private
-bucket instead of `PROJECT_ID_cloudbuild`. The 32-vCPU worker runs six cross-builds in parallel.
-Native wheels are reused under `ragbits/cache/` when the database sources, Cargo lockfile and
+bucket instead of `PROJECT_ID_cloudbuild`. Pass the full build identity with `--service-account`.
+On a Mac with Xcode Command Line Tools, install both Rust targets with
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin`. The script builds both macOS
+wheels locally because linking CoreFoundation requires the Apple SDK. From another host,
+supply both matching wheels with `--macos-wheels DIRECTORY`. The 32-vCPU Cloud Build worker
+cross-compiles the four Linux targets and checks the combined release.
+Linux wheels are reused under `ragbits/cache/` when the database sources, Cargo lockfile and
 build scripts match. Use `--no-cache` to skip reads and writes. Restrict bucket writers to trusted
 identities. Source archives, cached wheels and `ragbits/builds/` outputs persist in Cloud Storage
 and incur storage charges until deleted or expired by bucket lifecycle rules.
+
+### Host the documentation and installer
+
+The [Cloud Run guide](deploy/site/README.md) covers building from a checkout or the Packages
+`site` artifact, validating the resulting image and testing `/init` privately.
 
 ### Publish a release
 

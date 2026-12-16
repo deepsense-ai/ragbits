@@ -1,0 +1,46 @@
+# Only the prefiltered installer artifact and site inputs are submitted.
+# This build can push an image but has no Cloud Run deployment permissions.
+timeout: 900s
+options:
+  logging: CLOUD_LOGGING_ONLY
+steps:
+  - id: render
+    name: python:3.12-slim
+    entrypoint: bash
+    env:
+      - 'DIST_URL=${_ORIGIN}'
+      - 'REVISION=${_REVISION}'
+    args:
+      - -euc
+      - |
+        pip install --disable-pip-version-check --no-cache-dir Markdown==3.10.3
+        python bin/build_website.py --out public --source-ref "$$REVISION" --dist-url "$$DIST_URL"
+        bash -n public/init
+        sh -n public/install.sh
+        cd public
+        test -s index.html && test -s docs.html && test -s extensions.json || exit 1
+        grep -F "$$DIST_URL/install.sh" init
+        grep -F "$$DIST_URL/install.sh" install.sh
+        sha256sum cli/* chat/chat.tar.gz wheels/*.whl > SHA256SUMS
+        chmod -R a+rX .
+        chmod 755 cli/*
+  - id: image
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '-t', '${_IMAGE}', '.']
+  - id: check
+    name: gcr.io/cloud-builders/docker
+    entrypoint: sh
+    args:
+      - -ec
+      - |
+        docker run --rm '${_IMAGE}' -t
+        docker run --rm --entrypoint sh '${_IMAGE}' -ec '
+          nginx
+          for path in / /docs.html /init /install.sh /simple/rb2/ /chat/chat.tar.gz /extensions.json /assets/site.js; do
+            wget -q -O /dev/null "http://127.0.0.1:8080$$path"
+          done
+          cd /srv/site
+          sha256sum -c SHA256SUMS
+          cli/ragbits-linux-x86_64 --help >/dev/null
+        '
+images: ['${_IMAGE}']
