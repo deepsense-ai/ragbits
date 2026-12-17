@@ -9,7 +9,8 @@ working copy of their company skill to change first.
 A name is in review for one person at a time: publishing is refused while anyone has a pull
 request of that name open, and a first publish of a name the mirror holds is refused too.
 
-The dev team merges, closes or reopens the pull request on GitHub. A poller syncs the repos, then
+The dev team merges, closes or reopens the pull request on GitHub; its checks (the repo's CI
+validating the skill) can fail, which the author fixes by publishing again. A poller syncs the repos, then
 calls :meth:`Submissions.refresh`, which reads the state of every pull request not yet settled
 (open, or closed and so still reopenable): a merged one names its author on the mirrored skill,
 adds it for them and removes their personal copy if it is still the submitted revision; a closed
@@ -35,12 +36,12 @@ from .store import PERSONAL_SKILLS, SUBMISSIONS, SkillAlreadyExists, SkillRecord
 
 logger = logging.getLogger("serve")
 
-SubmissionState = Literal["open", "changes_requested", "merged", "closed"]
+SubmissionState = Literal["open", "changes_requested", "checks_failed", "merged", "closed"]
 #: ``remove`` is reserved for a pull request that deletes a company skill; nothing opens one yet.
 SubmissionKind = Literal["publish", "version", "remove"]
 
 #: States in which the pull request may still change, and which block another publish of the name.
-OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested"})
+OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested", "checks_failed"})
 #: States :meth:`Submissions.refresh` reads again: open ones, and closed ones, which can be reopened.
 #: A ``merged`` row is one the mirror has not caught up with yet; it settles without reading GitHub.
 FOLLOWED_STATES: frozenset[str] = OPEN_STATES | {"closed", "merged"}
