@@ -287,14 +287,14 @@ def build_fastapi_app(
     resolved_extensions = config.extensions
     feature_plan = FeaturePlan.resolve(_application, resolved_extensions, exact=extensions is not None)
     if _application is not None:
-        from rb2.web import WEB_CHANNEL_ID, WebChannel
+        from rb2.web import WEB_CHANNEL_ID, WebChannel, runtime_modules
 
         # Only a dist the app named itself: an environment-handed one is the launcher's, checked
         # (and ignored with a warning when unbuilt) by the web channel at mount.
         web = _application.channels().get(WEB_CHANNEL_ID)
         if isinstance(web, WebChannel) and web.frontend_dir is not None:
             feature_plan = feature_plan.validate_frontend(
-                web.frontend_dir / "ragbits-ui.json", extensions=resolved_extensions
+                web.frontend_dir / "ragbits-ui.json", runtime_ids=lambda: runtime_modules(resolved_extensions).keys()
             )
     no_auth = config.no_auth
     # The runtime: the whole turn lifecycle and the reads over it. Constructed

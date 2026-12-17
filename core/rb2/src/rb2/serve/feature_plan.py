@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -92,7 +92,7 @@ class FeaturePlan:
         raise KeyError(feature_id)
 
     def validate_frontend(
-        self, manifest: str | Path, *, extensions: Mapping[str, Extension] | None = None
+        self, manifest: str | Path, *, runtime_ids: Callable[[], Iterable[str]] | None = None
     ) -> FeaturePlan:
         """Return the plan with known bundle state, refusing missing or malformed required UI."""
         path = Path(manifest)
@@ -114,10 +114,8 @@ class FeaturePlan:
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise ValueError(f"Invalid frontend manifest {path}: {exc}") from exc
         missing = required - bundled
-        if missing and payload.get("runtimeApi") == 1 and extensions:
-            from rb2.web.surface import runtime_modules
-
-            missing.difference_update(runtime_modules(extensions))
+        if missing and payload.get("runtimeApi") == 1 and runtime_ids is not None:
+            missing.difference_update(runtime_ids())
         if missing:
             raise ValueError(f"Frontend manifest {path} does not bundle enabled feature UI: {sorted(missing)}")
         decisions = [replace(feature, bundled=feature.id in bundled) for feature in self.features]

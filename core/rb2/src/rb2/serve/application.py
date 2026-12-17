@@ -738,7 +738,11 @@ class RagbitsApp:
         )
         plan = FeaturePlan.resolve(self, config.extensions)
         if frontend_manifest is not None:
-            plan = plan.validate_frontend(frontend_manifest, extensions=config.extensions)
+            from rb2.web import runtime_modules
+
+            plan = plan.validate_frontend(
+                frontend_manifest, runtime_ids=lambda: runtime_modules(config.extensions).keys()
+            )
         return plan
 
     # --- serving ---------------------------------------------------------------------------

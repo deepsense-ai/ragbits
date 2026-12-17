@@ -100,3 +100,24 @@ def test_runtime_modules_require_compatible_host_and_complete_assets(tmp_path: P
     manifest.write_text('{"plugins":[]}')
     with pytest.raises(ValueError, match="does not bundle"):
         verify_ui_manifest(tmp_path, extensions)
+
+
+def test_inspection_only_reads_runtime_assets_for_missing_ui_on_compatible_hosts(tmp_path: Path) -> None:
+    app = rb2.create_app().use(Extension(id="probe", surfaces={"web": WebSurface(tmp_path)}))
+    plugins = [f.id for f in app.inspect_features().features if f.ui_required and f.id != "probe"]
+    manifest = tmp_path / "ragbits-ui.json"
+    root = tmp_path / "dist/runtime"
+    root.mkdir(parents=True)
+    (root / "manifest.json").write_text('{"apiVersion":1}')
+
+    manifest.write_text(json.dumps({"plugins": plugins}))
+    with pytest.raises(ValueError, match="does not bundle.*probe"):
+        app.inspect_features(manifest)
+    manifest.write_text(json.dumps({"plugins": [*plugins, "probe"], "runtimeApi": 1}))
+    assert app.inspect_features(manifest).explain("probe").bundled is True
+
+    manifest.write_text(json.dumps({"plugins": plugins, "runtimeApi": 1}))
+    with pytest.raises(ValueError, match="index.js"):
+        app.inspect_features(manifest)
+    (root / "index.js").write_text("export default {name:'probe'}")
+    assert app.inspect_features(manifest).explain("probe").bundled is False
