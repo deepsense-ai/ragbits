@@ -11,7 +11,7 @@ name: Packages
 on:
   push:
     branches: [main, public/v2, v2, "v2/**", release/v2]
-    tags: ["v[0-9]*"]
+    tags: ["v2.*"]
   workflow_dispatch:
 
 permissions:
@@ -282,10 +282,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          prerelease=true
+          if [[ "$GITHUB_REF_NAME" =~ ^v2\.[0-9]+\.[0-9]+$ ]]; then
+            prerelease=false
+          fi
           gh release create "${GITHUB_REF_NAME}" assets/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "ragbits ${GITHUB_REF_NAME#v}" \
-            --prerelease \
+            --verify-tag --prerelease="$prerelease" \
             --generate-notes
 
   publish:

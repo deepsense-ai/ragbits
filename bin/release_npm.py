@@ -1,4 +1,4 @@
-"""Check the smoke-tested npm archives and prepare a per-package staging matrix."""
+"""Check the smoke-tested npm archives and prepare a per-package release matrix."""
 
 from __future__ import annotations
 
