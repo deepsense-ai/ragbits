@@ -136,8 +136,8 @@ The [Cloud Run guide](deploy/site/README.md) covers building from a checkout or 
 
 ### Publish a release
 
-1. In GitHub **Settings → Environments**, create `pypi` in `deepsense-ai/ragbits`. Under
-   **Deployment branches and tags**, allow only release tags matching `v[0-9]*`. Protect those
+1. In GitHub **Settings → Environments**, create `pypi` and `npm` in `deepsense-ai/ragbits`. Under
+   **Deployment branches and tags**, allow only release tags matching `v2.*` for both environments. Protect those
    tags with a repository ruleset that restricts creation, updates and deletion to release managers.
 2. From the repository root, list the projects the release workflow builds. Repeat this check
    whenever workspace membership changes.
@@ -153,7 +153,8 @@ The [Cloud Run guide](deploy/site/README.md) covers building from a checkout or 
    under your PyPI account's **Publishing** settings and enter the exact project name from step 2.
    In both cases set owner to `deepsense-ai`, repository to `ragbits`, workflow filename to
    `packages.yml` and environment to `pypi`. Verify all four fields before tagging.
-4. Check the manual build and CI on the intended commit. Align all Python package versions.
+4. Align the Python and npm versions. Check CI, **Packages** and **npm v2** on the intended commit.
+   [Configure the npm publishers](#stage-npm-packages) before tagging.
 5. Push a tag consisting of `v` and that exact version, for example `v2.0.0rc1`. This creates a
    GitHub prerelease and publishes the validated distributions to **production PyPI**. A GitHub
    prerelease label does not make a stable Python version a prerelease. Use a version such as
@@ -163,3 +164,22 @@ Only the publish job can request a PyPI OIDC token. It downloads the validated a
 checking out or compiling source. If an upload stops partway through, fix publisher access and
 rerun the failed job on the original run. `uv publish --check-url` checks existing files before
 retrying. Never replace a published file with different contents under the same version.
+
+### Stage npm packages
+
+The [npm v2 workflow](.github/workflows/publish-npm-v2.yml) builds, smoke-tests and scans the
+public libraries and extension UIs on branch pushes. Download the `npm-packages` artifact to
+inspect the tested tarballs. The [package list](bin/release_npm.py) must match the complete set
+of archives. Review any new package and its publishing permissions before adding it.
+
+For each listed `@ragbits/*` package, configure a [GitHub trusted publisher](https://docs.npmjs.com/trusted-publishers/)
+on npm with owner `deepsense-ai`, repository `ragbits`, workflow filename `publish-npm-v2.yml` and
+environment `npm`. Allow staging only. Leave direct publishing and dist-tag management disabled.
+Complete the first successful publish within two days of setup or the configuration expires.
+Keep the v1 publishers separate.
+
+A matching v2 release tag starts a staging job for each checked archive. Each job verifies the
+SHA-256 digest and uses OIDC to submit the tarball for [npm approval](https://docs.npmjs.com/staged-publishing/).
+Release candidates use `next` and stable versions use `latest`. If a job fails, check what reached
+npm and rerun only failed jobs after correcting access. Once all jobs succeed, review the complete
+batch in **Staged Packages**, verify the version and dist-tag, and approve with 2FA.

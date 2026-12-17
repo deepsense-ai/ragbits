@@ -4,6 +4,13 @@
 # Run npm run build:lib first.
 set -euo pipefail
 
+# With an output directory, keep the exact tarballs that passed the smoke test.
+output=${1:-}
+if [[ -n "$output" ]]; then
+    mkdir -p "$output"
+    output=$(cd "$output" && pwd)
+fi
+
 web=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 repo=$(cd "$web/../.." && pwd)
 plugins=("$repo"/extensions/*/src/rb2/*/ui/package.json)
@@ -19,7 +26,7 @@ work=$(mktemp -d -t ragbits-consumer-smoke.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 
 tarball() {
-    (cd "$1" && npm pack --silent --pack-destination "$work")
+    (cd "$1" && npm pack --ignore-scripts --silent --pack-destination "$work")
 }
 agui_tgz=$(tarball "$web/packages/agui")
 agui_react_tgz=$(tarball "$web/packages/agui-react")
@@ -92,7 +99,7 @@ for (const css of ['@ragbits/agui-react/theme.css', '@ragbits/agui-react/themes/
 console.log('smoke: runtime imports ok')
 JS
 
-npm install --no-audit --no-fund --loglevel=error
+npm install --ignore-scripts --no-audit --no-fund --loglevel=error
 
 for resolution in bundler node16; do
     cat > tsconfig.json <<JSON
@@ -115,3 +122,7 @@ JSON
 done
 
 node consumer.mjs "${plugin_names[@]}"
+
+if [[ -n "$output" ]]; then
+    cp "$work"/*.tgz "$output/"
+fi
