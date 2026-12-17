@@ -20,7 +20,7 @@ export interface BundleFile {
 
 /** A pull request publishing a skill; `merged` settles and is normally not shown. `remove` is not opened yet. */
 export interface Submission {
-    state: 'open' | 'changes_requested' | 'closed' | 'merged'
+    state: 'open' | 'changes_requested' | 'checks_failed' | 'closed' | 'merged'
     url: string
     number: number
     kind: 'publish' | 'version' | 'remove'

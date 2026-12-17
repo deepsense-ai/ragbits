@@ -42,6 +42,7 @@ export interface SkillsPanelProps {
 const SUBMISSION_LABEL: Record<Exclude<Submission['state'], 'merged'>, string> = {
     open: 'In review',
     changes_requested: 'Changes requested',
+    checks_failed: 'Checks failed',
     closed: 'Not accepted',
 }
 

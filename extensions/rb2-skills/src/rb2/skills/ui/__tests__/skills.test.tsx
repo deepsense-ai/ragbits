@@ -238,18 +238,33 @@ describe('SkillsPanel publishing', () => {
         expect(screen.queryByTestId('publish-refund')).toBeNull()
     })
 
-    it.each(['changes_requested', 'closed'] as const)('shows a %s badge linking to the pull request', (state) => {
+    it.each(['changes_requested', 'checks_failed', 'closed'] as const)('shows a %s badge linking to the pull request', (state) => {
         panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state }) })] }, onPublish: vi.fn() })
         expect(screen.getByTestId('submission-refund')).toHaveAttribute('data-state', state)
         expect(screen.getByTestId('submission-refund')).toHaveAttribute('href', 'https://github.test/pull/7')
     })
 
-    it('changes requested and not accepted badges differ in text', () => {
-        const { unmount } = panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'changes_requested' }) })] } })
-        const requested = screen.getByTestId('submission-refund').textContent
-        unmount()
-        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'closed' }) })] } })
-        expect(screen.getByTestId('submission-refund').textContent).not.toBe(requested)
+    it('changes requested, checks failed and not accepted badges differ in text', () => {
+        const texts = (['changes_requested', 'checks_failed', 'closed'] as const).map((state) => {
+            const { unmount } = panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state }) })] } })
+            const text = screen.getByTestId('submission-refund').textContent
+            unmount()
+            return text
+        })
+        expect(new Set(texts).size).toBe(3)
+        expect(texts[1]).toBe('Checks failed')
+    })
+
+    it('keeps publish on a personal skill whose checks failed', () => {
+        panel({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'checks_failed' }) })] }, onPublish: vi.fn() })
+        expect(screen.getByTestId('publish-refund')).toBeInTheDocument()
+    })
+
+    it('hides publish new version while a version with failed checks is still open', () => {
+        panel({ company: [company({ mine: true, draft: true, submission: submission({ state: 'checks_failed', kind: 'version' }) })], onPublish: vi.fn() })
+        openCompany()
+        expect(screen.getByTestId('submission-refund')).toHaveAttribute('data-state', 'checks_failed')
+        expect(screen.queryByTestId('publish-version-refund')).toBeNull()
     })
 
     it('contrib add toggles to remove', async () => {
