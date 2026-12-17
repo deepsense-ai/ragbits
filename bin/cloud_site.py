@@ -1,20 +1,21 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["packaging", "markdown"]
+# dependencies = ["packaging", "markdown==3.10.3"]
 # ///
-"""Build a versioned Cloud Run image from a Packages site artifact. No deployment by default."""
+"""Render a static release or build a Cloud Run image from a Packages site artifact."""
 
 import argparse
 import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
-from build_site import PLATFORMS, REPO, catalog, write_index
+from build_site import PLATFORMS, REPO, catalog, sha256, write_index
 from build_website import installer_origin
 from release_packages import check
 
@@ -77,20 +78,49 @@ def stage(site: Path, dest: Path, revision: str) -> None:
     (dest / ".dockerignore").write_text("*\n!nginx.conf\n!public/\n")
 
 
+def render(site: Path, output: Path, revision: str, origin: str) -> None:
+    """Prepare a fresh bucket prefix with only public files, including all installer downloads."""
+    if output.exists():
+        raise FileExistsError(output)
+    origin = installer_origin(origin)
+    if not origin.startswith("https://"):
+        raise ValueError("The installer requires a canonical HTTPS origin")
+    with tempfile.TemporaryDirectory() as tmp:
+        stage(site, Path(tmp), revision)
+        public = Path(tmp) / "public"
+        # Render only the tracked files copied by stage(). Ignored local files must stay private.
+        subprocess.run(
+            [sys.executable, "bin/build_website.py", "--out", "public", "--source-ref", revision, "--dist-url", origin],
+            cwd=tmp,
+            check=True,
+        )
+        subprocess.run(["bash", "-n", str(public / "init")], check=True)
+        downloads = sorted(p for folder in ("cli", "chat", "wheels") for p in (public / folder).iterdir())
+        (public / "SHA256SUMS").write_text("".join(f"{sha256(p)}  {p.relative_to(public)}\n" for p in downloads))
+        shutil.copytree(public, output)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", required=True)
+    parser.add_argument("--project", help="Google Cloud project for image builds")
     parser.add_argument("--region", default="europe-west1")
     parser.add_argument("--site", type=Path, default=REPO / "dist/site/public")
     parser.add_argument("--origin", help="Canonical HTTPS origin (default: deterministic Cloud Run URL)")
-    parser.add_argument("--deploy-private", action="store_true", help="Deploy the exact image with IAM authentication")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--deploy-private", action="store_true", help="Deploy the exact image with IAM authentication")
+    mode.add_argument("--render-to", type=Path, help="Render public files locally for Cloud Storage without deploying")
     args = parser.parse_args()
     project, region = args.project, args.region
-    if not all(re.fullmatch(r"[a-z][a-z0-9-]+", part) for part in (project, region)):
-        parser.error("Expected a project ID and region")
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO):
         parser.error("Use a clean checkout of the artifact revision")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    if args.render_to:
+        if not args.origin:
+            parser.error("--render-to requires --origin")
+        render(args.site, args.render_to, revision, args.origin)
+        return
+    if not project or not all(re.fullmatch(r"[a-z][a-z0-9-]+", part) for part in (project, region)):
+        parser.error("Expected a project ID and region")
     gcloud = ["gcloud", f"--project={project}", "--quiet"]
     number = subprocess.check_output(
         [*gcloud, "projects", "describe", project, "--format=value(projectNumber)"], text=True

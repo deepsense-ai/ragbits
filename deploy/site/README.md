@@ -1,9 +1,10 @@
 # Host the docs and installer on Cloud Run
 
-One image serves the website, skills, the installer, four launchers, chat archive, catalog and
-wheel index. A rollout replaces them together. The server runs as an unprivileged user with
-no project roles. It reads no bucket at runtime. Cloud Build can push images but cannot
-deploy this service. There is no package publication or automatic deployment on a push.
+Cloud Run serves the website, skills, installer, four launchers, chat archive, catalog and wheel
+index over HTTPS. In the bucket deployment, each revision mounts a single release directory
+read-only from a private Cloud Storage bucket. An alternative self-contained image bundles
+the same files. Cloud Build can push images but cannot deploy the service. Neither mode publishes
+packages or deploys automatically on a push.
 
 ## Provision once
 
@@ -43,7 +44,66 @@ Use a clean checkout and `uv`. Choose one path.
   The command replaces `dist/site/public`. Cloud Build jobs already submitted may finish and
   incur charges if a local step fails.
 
-## Render and deploy
+## Serve a release from Cloud Storage
+
+After provisioning, set `BUCKET` to a new, globally unique bucket name and `ORIGIN` to the canonical
+HTTPS origin. Keep the release bucket separate from the build bucket, which expires its objects.
+Run this once to grant the runtime service account read access only to the release bucket.
+
+```sh
+gcloud storage buckets create "gs://$BUCKET" --project="$PROJECT" --location="$REGION" \
+  --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --project="$PROJECT" \
+  --member="serviceAccount:ragbits-site@$PROJECT.iam.gserviceaccount.com" --role=roles/storage.objectViewer
+```
+
+Build the nginx image once and repeat when the server configuration changes. The `server` target
+contains no site files. Use the digest from the completed build as `SERVER_IMAGE`.
+
+```sh
+REPO="$REGION-docker.pkg.dev/$PROJECT/ragbits-site/server"
+BUILD_ID=$(gcloud builds submit deploy/site --project="$PROJECT" --region="$REGION" \
+  --service-account="projects/$PROJECT/serviceAccounts/ragbits-site-builder@$PROJECT.iam.gserviceaccount.com" \
+  --gcs-source-staging-dir="gs://$PROJECT-site-builds/source" --config=deploy/site/server.yaml \
+  --substitutions="_IMAGE=$REPO:$(git rev-parse HEAD)" --suppress-logs --format='value(id)')
+DIGEST=$(gcloud builds describe "$BUILD_ID" --project="$PROJECT" --region="$REGION" \
+  --format='value(results.images[0].digest)')
+SERVER_IMAGE="$REPO@$DIGEST"
+```
+
+For each matching installer artifact, render into a fresh directory, then upload it under the
+source commit. Never overwrite a prefix that a revision serves. Verify the uploaded files before
+switching traffic. Keep previous prefixes and image digests for rollback.
+
+```sh
+REV=$(git rev-parse HEAD)
+OUT="dist/releases/$REV"
+bin/cloud_site.py --render-to "$OUT" --origin "$ORIGIN"
+gcloud storage rsync --recursive --no-clobber "$OUT" "gs://$BUCKET/releases/$REV" --project="$PROJECT"
+gcloud storage rsync --recursive --checksums-only --dry-run "$OUT" "gs://$BUCKET/releases/$REV" --project="$PROJECT"
+```
+
+The dry run should report no changes. Check for unexpected files under the prefix, scan the
+unpacked archives and compare the downloads with the release checksums. If the gcloud CRC32C
+helper is unavailable, compare the object list and download hashes against the rendered directory.
+Deploy with the existing service access policy.
+For a first deployment keep the service private until it has passed verification.
+
+```sh
+gcloud run deploy ragbits-site --project="$PROJECT" --region="$REGION" --image="$SERVER_IMAGE" \
+  --service-account="ragbits-site@$PROJECT.iam.gserviceaccount.com" --execution-environment=gen2 \
+  --port=8080 --min=0 --max=3 --memory=512Mi --cpu=1 \
+  --add-volume="name=website,type=cloud-storage,bucket=$BUCKET,readonly=true,mount-options=only-dir=releases/$REV;implicit-dirs;file-mode=0444;dir-mode=0555" \
+  --add-volume-mount=volume=website,mount-path=/srv/site
+```
+
+Check `/revision.txt` against `$REV` and run the smoke test below. When using a custom domain,
+configure DNS with the records supplied by the Cloud Run domain mapping and wait for TLS.
+
+## Alternative self-contained image
+
+Use this mode on a service without a volume mounted at `/srv/site`. A mount would hide the
+bundled files.
 
 ```sh
 mise run docs:check
@@ -79,7 +139,7 @@ and set `RAGBITS_DIST_URL=http://127.0.0.1:8686` in the shell that runs the inst
 
 Before public access, publish the matching source revision and check its GitHub links. Review
 `/revision.txt`, `/SHA256SUMS` and the installer flow. Public access exposes **every** download
-in the image. Change the service's invoker policy only as a separate approved release action.
+in the selected release. Change the service's invoker policy only as a separate approved release action.
 Keep the source bucket and registry private. Once public, repeat the smoke check against the
 canonical HTTPS origin. From an empty directory, the user-facing command is
 `curl -fsSL "$ORIGIN/init" | bash`. For only the CLI and chat, use `curl -fsSL "$ORIGIN/init" | bash -s -- --install-only`.

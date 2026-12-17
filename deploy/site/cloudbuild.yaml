@@ -40,6 +40,11 @@ steps:
           done
           cd /srv/site
           sha256sum -c SHA256SUMS
+          for binary in cli/*; do
+            curl --http1.1 -fsS -D /tmp/headers -o /tmp/launcher "http://127.0.0.1:8080/$$binary"
+            grep -i "Transfer-Encoding: chunked" /tmp/headers
+            cmp "$$binary" /tmp/launcher
+          done
           cli/ragbits-linux-x86_64 --help >/dev/null
         '
 images: ['${_IMAGE}']

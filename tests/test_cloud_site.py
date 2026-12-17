@@ -77,3 +77,30 @@ def test_apple_wheel_inputs(cloud, tmp_path):
     second.mkdir()
     with pytest.raises(ValueError, match="one rb2-db wheel"):
         cloud_packages.stage_macos(second, source)
+
+
+def test_bucket_release_contains_only_public_files(cloud, tmp_path, monkeypatch):
+    def stage(site, dest, revision):
+        import shutil
+
+        (dest / "bin").mkdir()
+        shutil.copyfile(cloud.REPO / "bin/build_website.py", dest / "bin/build_website.py")
+        shutil.copytree(cloud.REPO / "website", dest / "website")
+        (dest / "private").write_text("build inputs")
+        for directory in ("cli", "chat", "wheels"):
+            path = dest / "public" / directory
+            path.mkdir(parents=True)
+            (path / "download").write_bytes(b"test")
+
+    monkeypatch.setattr(cloud, "stage", stage)
+    output = tmp_path / "release"
+    revision = "a" * 40
+    cloud.render(tmp_path, output, revision, "https://example.org")
+    assert not (output / "private").exists()
+    assert "https://example.org/init" in (output / "init").read_text()
+    assert revision in (output / "agents.html").read_text()
+    assert (output / "SHA256SUMS").read_text().splitlines() == [
+        f"{cloud.sha256(output / folder / 'download')}  {folder}/download" for folder in ("chat", "cli", "wheels")
+    ]
+    with pytest.raises(FileExistsError):
+        cloud.render(tmp_path, output, revision, "https://example.org")
