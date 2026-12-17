@@ -10,14 +10,9 @@
 
 ---
 
-> **Draft.** README DRAFT
-
-> Each section below says what it will cover. Until it is filled in, the documentation is in
-> [`website/pages/`](website/README.md), starting with [Your first agent](website/pages/tutorial-first-agent.md).
-
 You write the agent with the SDK you already use: Pydantic AI, the OpenAI Agents SDK, the Claude
 Agent SDK, LangGraph, pi or ragbits v1. ragbits v2 serves it to people. It streams each turn to a
-web chat, Slack or an MCP client over the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui),
+web chat or Slack over the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui),
 records everything the person saw, and lets you add features such as sign-in, feedback, memory and
 evaluations by installing a package.
 
@@ -58,8 +53,9 @@ evaluations by installing a package.
 
 ### Add features by installing a package
 
-Each feature is its own `rb2-*` distribution. Installing one turns it on with its defaults; a file
-in your project's `extensions/` folder configures it. [All extensions](website/pages/extensions.md)
+Each feature is its own `rb2-*` distribution. Most turn on with their defaults when installed; a
+file in your project's `extensions/` folder configures them. A few need configuration first, such as
+memory (an encryption key) and auth (a sign-in provider). [All extensions](website/pages/extensions.md)
 
 | Area | Packages |
 | --- | --- |
@@ -114,7 +110,7 @@ ragbits init --name helpdesk --framework pydantic_ai
 cd helpdesk
 ```
 
-`ragbits init` with no flags asks these questions instead. The other frameworks are `openai_agents`
+`ragbits init` with no flags runs a wizard instead. The other frameworks are `openai_agents`
 and `claude_agent`; Claude needs the `claude` CLI installed and signed in. You get `server.py` (the app), `agent.py` (plain Pydantic AI), `config.py`
 (every value the project reads), an `extensions/` folder and `.env`. The coding-agent skills are
 installed too (see [Documentation](#documentation)).
@@ -148,9 +144,11 @@ async def helpdesk(
 ragbits up
 ```
 
-The terminal prints a one-time **Create the application owner** link. Open it within 30 minutes and
-create your account. Then open the chat at <http://localhost:8000/> and send a message; the
-console is at <http://localhost:8000/admin/>.
+Open the chat at <http://localhost:8000/> and send a message. For the console at
+<http://localhost:8000/admin/>, open the one-time **Create the application owner** link the terminal
+prints and create your account within 30 minutes. Each start prints a new link; under `ragbits up -d`
+it is in `.ragbits/state/server.log`. Port 8000 taken? Set `RAGBITS_PORT`
+([ports](website/pages/operate.md)).
 
 **5. Add a tool and a feature.** Tools are the SDK's own. Add one to `agent.py`:
 
@@ -170,8 +168,8 @@ ragbits up -d          # later restarts: ragbits down && ragbits up -d
 
 `ragbits logs` shows the log while it runs in the background.
 
-Every reply now has thumbs up and down. Ask "Where is order A-1042?" with a real model to see the
-tool call in the chat.
+Every reply now has thumbs up and down, and the chat shows a card when the model calls the tool.
+The test model calls it with made-up arguments; use a real model to look up order A-1042.
 
 > `ragbits init` writes `RAGBITS_AUTH_DISABLED=1` into `.env`, so every local request shares one
 > development identity. Remove that line and add [sign-in](website/pages/ext-auth.md) before other
@@ -190,8 +188,11 @@ import rb2
 from pydantic_ai import Agent
 from rb2.web import WebChannel
 
-# PYDANTIC_AI_MODEL=test runs it with no API key.
-agent = Agent(os.environ.get("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"), instructions="You are a helpful assistant.")
+agent = Agent(
+    os.environ.get("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"),
+    instructions="You are a helpful assistant.",
+    defer_model_check=True,  # start without OPENAI_API_KEY; the first turn says what is missing
+)
 
 app = rb2.create_app().add_channel(
     # The launcher passes the built chat UI in RAGBITS_FRONTEND_DIST; without it, the app has no UI.
@@ -211,9 +212,13 @@ if __name__ == "__main__":
 ```
 
 In that directory, run `uv init` (skip it if there is a `pyproject.toml` already),
-`uv add rb2 rb2-adapters-pydantic` and `ragbits up`. `uv run server.py`
-also works without the launcher: it serves the AG-UI endpoint (`POST /agui`) on port 8100, with no
-chat UI or console.
+`uv add rb2 rb2-adapters-pydantic` and `ragbits up`. Put `OPENAI_API_KEY` in a `.env` file beside
+`server.py` (the launcher loads it), or `PYDANTIC_AI_MODEL=test` to try it with no key. This project
+has sign-in on, so create the owner through the one-time link (as in step 4) and sign in before you
+chat. For a quick test
+without the launcher, run `RAGBITS_AUTH_DISABLED=1 PYDANTIC_AI_MODEL=test uv run server.py`. It
+serves only the AG-UI endpoint (`POST /agui`) on port 8100, with no chat UI or console. Without
+`RAGBITS_AUTH_DISABLED=1`, every request gets 401.
 
 OpenAI Agents, LangGraph and v1 agents use the same function with `framework=` set
 (`openai_agents`, `langgraph`, `ragbits`). Claude and pi use an adapter class instead. Each SDK's
@@ -247,21 +252,55 @@ The two projects share a name and solve different problems.
 | Features | Modules in the library: vector stores, ingestion, guardrails, evaluation | Packages you install: sign-in, feedback, memory, evaluations, and more |
 | `ragbits` command | The v1 CLI for prompts and vector stores | The launcher: `ragbits init`, `ragbits up` |
 
-Both have a command called `ragbits`, so check which one your environment runs. Your v1 agent or
+Both have a command called `ragbits`, so check which one your environment runs: `which ragbits`
+and `ragbits --version`. Your v1 agent or
 `ChatInterface` can run behind v2 through `rb2-adapters-ragbits` with a new `server.py` as its entry
 point: see [Move from v1 to v2](website/pages/migration.md).
 
 ## Repository layout
 
-_One row per top-level directory._
+| Path | What it is |
+| --- | --- |
+| `core/rb2/` | The serving core (`rb2`). `core/rb2-db/` is its embedded storage (redb, built in Rust). |
+| `adapters/` | One adapter package per agent SDK. |
+| `extensions/` | The installable features, one `rb2-*` package each, with their providers (`rb2-auth-github` beside `rb2-auth`). |
+| `channels/` | `web/` (the chat frontend's npm workspace), `rb2-slack/`, `rb2-mcp/`, `rb2-desktop/`. |
+| `launcher/` | The `ragbits` launcher (Rust) and its operator console. |
+| `examples/` | Runnable projects: the same travel agent on several SDKs, an extension tour, a multi-agent concierge and more. See [examples/README.md](examples/README.md). |
+| `skills/` | Skills for coding agents that build on ragbits v2. |
+| `website/` | The documentation site, one Markdown page per topic in `website/pages/`. |
 
 ## Documentation
 
-_Where to start in the website, reading it locally, and the coding-agent skills._
+The documentation is the website, built from [`website/pages/`](website/README.md). Start with:
+
+- [Your first agent](website/pages/tutorial-first-agent.md), the tutorial behind the quick start
+- [How ragbits v2 fits together](website/pages/docs.md), the overview and the six ways to integrate
+- [Setting up an agent](website/pages/agents.md) and [Extensions](website/pages/extensions.md)
+- [Run a project](website/pages/operate.md) and the [CLI reference](website/pages/cli.md)
+- [Build an extension](website/pages/tutorial-build-extension.md)
+
+To read it locally, run `mise run website` and open <http://localhost:8400/>.
+
+**Coding agents.** `ragbits skills` installs [skills](skills/README.md) for Claude Code, Codex and
+pi into your project, so your coding agent knows the v2 API. `ragbits init` does this for you.
 
 ## Contributing
 
-_Setting up a checkout. Checks and conventions are in [CONTRIBUTING.md](CONTRIBUTING.md)._
+Set up a checkout with [mise](https://mise.jdx.dev) and a Rust toolchain:
+
+```sh
+git clone https://github.com/deepsense-ai/ragbits.git && cd ragbits
+git switch v2
+mise install                      # the pinned Python, Node and uv
+uv sync                           # every workspace package, editable, in one venv
+(cd channels/web && npm ci)       # the web channel's workspace
+cargo build -p ragbits            # the launcher; mise puts target/debug on PATH
+mise run examples                 # pick an example to run
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the checks a pull request has to pass, and the commit
+and vocabulary conventions. Report security issues as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
@@ -269,5 +308,20 @@ ragbits is licensed under the [MIT License](LICENSE).
 
 ## Open questions before release
 
-_For maintainers: the website address, PyPI publishing, and links in the docs that point at
-`main`._
+For maintainers; remove this section once settled.
+
+- **Website address.** Every `<website>` above is a placeholder for the public documentation site,
+  which also hosts the `init` installer.
+- **The `ragbits` launcher on PyPI.** The Python packages will be on PyPI. The launcher is a Rust
+  binary installed by the site's script. Decide whether it also ships as a wheel, which would make
+  `uv tool install` an install path.
+- **PyPI badges and package names.** Add version and license badges once `rb2` is published, and
+  confirm the final distribution names (`rb2`, `rb2-adapters-*`, `rb2-*`).
+- **Before PyPI.** The names `rb2`, `rb2-adapters-*` and `rb2-*` are reserved on PyPI, but only as a
+  `0.0.1rc1` placeholder. Until 2.0.0rc1 is published there, `uv add rb2 …` does not get the real
+  packages. Only `ragbits init` works, because it points uv at the site's index.
+- **Links to `main` in the docs.** About 45 links in `website/pages/*.md` point at
+  `github.com/deepsense-ai/ragbits/{tree,blob}/main/…`, which is the v1 branch, so they 404 for v2
+  paths such as `examples/*_travel`. Repoint them to the v2 release branch.
+- **Release branch.** The Contributing steps check out `v2`; update them if v2 moves to its own
+  repository or to `main`.
