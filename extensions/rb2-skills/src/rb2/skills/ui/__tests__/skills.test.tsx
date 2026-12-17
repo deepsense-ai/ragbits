@@ -175,9 +175,10 @@ describe('SkillsPanel import', () => {
 
 describe('SkillsPanel publishing', () => {
     const limits = { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 }
-    const submission = (over: Partial<Submission>): Submission => ({ state: 'open', url: 'https://github.test/pull/7', number: 7, kind: 'add', notes: '', ...over })
+    const submission = (over: Partial<Submission>): Submission => ({ state: 'open', url: 'https://github.test/pull/7', number: 7, kind: 'publish', notes: '', ...over })
     const company = (over: Partial<CompanySkill>): CompanySkill => ({
-        name: 'refund', description: 'When money is owed.', tier: 'contrib', version: 3, added: false, mine: false, draft: false, submission: null, ...over,
+        name: 'refund', description: 'When money is owed.', tier: 'contrib', version: 3, added: false, mine: false, draft: false, submission: null,
+        status: 'published', commit: 'c1', synced_at: null, author: { id: null, display_name: null }, tags: null, counts: null, ...over,
     })
     const panel = (props: Partial<React.ComponentProps<typeof SkillsPanel>>) =>
         render(

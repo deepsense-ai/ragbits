@@ -72,7 +72,7 @@ COMPANY_SKILLS = SKILLS_MODULE.table("company_skills", key=("tenant_id", "name")
 # -> {added_at}
 COMPANY_ADDS = SKILLS_MODULE.table("company_adds", key=("tenant_id", "user_id", "name"))
 #: A person's pull request publishing one of their skills (:mod:`.submissions`).
-# -> {kind: "publish" | "version", revision, notes, url, number, state, updated_at}
+# -> {kind: "publish" | "version" | "remove", revision, notes, url, number, state, updated_at}
 SUBMISSIONS = SKILLS_MODULE.table("submissions", key=("tenant_id", "user_id", "name"))
 
 PINS = SKILLS_MODULE.table("pins", key=("token", "owner_id", "name"), replicate=False)

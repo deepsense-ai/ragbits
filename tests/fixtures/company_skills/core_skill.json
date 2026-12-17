@@ -1,0 +1,16 @@
+{
+  "name": "handbook",
+  "description": "Answers from the company handbook.",
+  "tier": "core",
+  "version": 4,
+  "added": true,
+  "mine": false,
+  "draft": false,
+  "submission": null,
+  "status": "published",
+  "commit": "9f2c4e1b7a3d5f60c8e2b1a4d7f9e3c5b6a8d0f2",
+  "synced_at": "2026-12-14T09:30:00Z",
+  "author": {"id": null, "display_name": null},
+  "tags": null,
+  "counts": null
+}

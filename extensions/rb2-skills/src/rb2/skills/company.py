@@ -20,6 +20,7 @@ import builtins
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from rb2.db import Context, ReadView, WriteView
@@ -70,6 +71,8 @@ class CompanySkill:
     commit: str
     author: str | None
     version: int
+    #: When the mirror last wrote this skill's row: a new or changed skill, not every poll.
+    synced_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -248,7 +251,14 @@ class CompanySkills:
         record = None if meta is None else load_record(view, tenant_id, COMPANY_OWNER, name)
         if meta is None or record is None:
             return None
-        return CompanySkill(record, meta["tier"], str(meta["commit"]), meta.get("author"), int(meta["version"]))
+        return CompanySkill(
+            record,
+            meta["tier"],
+            str(meta["commit"]),
+            meta.get("author"),
+            int(meta["version"]),
+            meta.get("synced_at"),
+        )
 
 
 __all__ = [
