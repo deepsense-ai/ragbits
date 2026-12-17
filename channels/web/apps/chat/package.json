@@ -1,6 +1,6 @@
 {
   "name": "chat",
-  "version": "0.1.0",
+  "version": "2.0.0-rc.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,9 +13,9 @@
     "@fontsource/ibm-plex-sans": "^5.2.5",
     "@fontsource/ibm-plex-serif": "^5.2.5",
     "@fontsource/outfit": "^5.3.0",
-    "@ragbits/agui": "^0.1.0",
-    "@ragbits/agui-react": "^0.1.0",
-    "@ragbits/chat": "^0.1.0",
+    "@ragbits/agui": "^2.0.0-rc.1",
+    "@ragbits/agui-react": "^2.0.0-rc.1",
+    "@ragbits/chat": "^2.0.0-rc.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   }

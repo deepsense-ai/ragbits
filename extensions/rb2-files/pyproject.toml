@@ -1,6 +1,6 @@
 [project]
 name = "rb2-files"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Generated files — documents an agent produces for a user, stored behind the file-storage seam, downloaded and previewed by their owner — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"

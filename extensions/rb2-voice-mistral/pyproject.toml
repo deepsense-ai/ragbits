@@ -1,6 +1,6 @@
 [project]
 name = "rb2-voice-mistral"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Mistral (Voxtral) as a voice provider for rb2-voice — imports as rb2.voice_mistral"
 readme = "README.md"
 requires-python = ">=3.10"

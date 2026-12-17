@@ -2070,7 +2070,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "ragbits"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "ragbits-analytics-core"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2127,7 +2127,7 @@ dependencies = [
 
 [[package]]
 name = "ragbits-db"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "pyo3",

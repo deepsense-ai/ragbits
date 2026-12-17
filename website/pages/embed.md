@@ -23,7 +23,7 @@ Add the repository to your project, as a git submodule or a clone under `vendor/
 ```json title="package.json"
 {
   "workspaces": ["vendor/ragbits/channels/web/packages/*"],
-  "dependencies": { "@ragbits/chat": "^0.1.0", "@ragbits/agui": "^0.1.0", "@ragbits/agui-react": "^0.1.0" }
+  "dependencies": { "@ragbits/chat": "^2.0.0-rc.1", "@ragbits/agui": "^2.0.0-rc.1", "@ragbits/agui-react": "^2.0.0-rc.1" }
 }
 ```
 
@@ -38,7 +38,7 @@ Each build writes a `dist/` of ES modules, type declarations and, for `@ragbits/
 
 The stock chat loads [same-origin wheel modules](chat-plugins.html#runtime). An embedded `ChatWidget` or `ChatPopup` does not download executable code from its API by default. Keep the server wheel and the UI package on compatible versions.
 
-For example, install `rb2-feedback` in the Python project. In the React host, add `vendor/ragbits/extensions/rb2-feedback/src/rb2/feedback/ui` to the workspace list above and `"@ragbits/feedback": "^0.1.0"` to its dependencies. Run `npm install` and build the libraries in order.
+For example, install `rb2-feedback` in the Python project. In the React host, add `vendor/ragbits/extensions/rb2-feedback/src/rb2/feedback/ui` to the workspace list above and `"@ragbits/feedback": "^2.0.0-rc.1"` to its dependencies. Run `npm install` and build the libraries in order.
 
 ```bash
 npm run build -w @ragbits/agui -w @ragbits/agui-react -w @ragbits/chat -w @ragbits/feedback

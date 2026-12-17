@@ -1,6 +1,6 @@
 [project]
 name = "rb2-annotations"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Write-time conversation annotations — closed-label classification on every turn, as a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"

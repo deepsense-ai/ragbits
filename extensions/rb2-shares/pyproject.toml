@@ -1,6 +1,6 @@
 [project]
 name = "rb2-shares"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Conversation sharing (grants, org links, pending invites) for the ragbits serving layer — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"

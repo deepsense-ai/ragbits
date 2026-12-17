@@ -154,10 +154,10 @@ The [Cloud Run guide](deploy/site/README.md) covers building from a checkout or 
    In both cases set owner to `deepsense-ai`, repository to `ragbits`, workflow filename to
    `packages.yml` and environment to `pypi`. Verify all four fields before tagging.
 4. Check the manual build and CI on the intended commit. Align all Python package versions.
-5. Push a tag consisting of `v` and that exact version, for example `v0.1.0`. This creates a
+5. Push a tag consisting of `v` and that exact version, for example `v2.0.0rc1`. This creates a
    GitHub prerelease and publishes the validated distributions to **production PyPI**. A GitHub
    prerelease label does not make a stable Python version a prerelease. Use a version such as
-   `0.1.0rc1` for a release candidate.
+   `2.0.0rc1` for the first v2 release candidate. The corresponding npm and Cargo version is `2.0.0-rc.1`.
 
 Only the publish job can request a PyPI OIDC token. It downloads the validated artifact without
 checking out or compiling source. If an upload stops partway through, fix publisher access and

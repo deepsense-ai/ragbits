@@ -1,6 +1,6 @@
 [project]
 name = "rb2-vector-store"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Vector indexes with local storage, replaceable backends and console inspection"
 readme = "README.md"
 requires-python = ">=3.10"

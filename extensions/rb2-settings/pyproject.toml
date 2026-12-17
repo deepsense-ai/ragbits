@@ -1,6 +1,6 @@
 [project]
 name = "rb2-settings"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Server-declared user settings form for the ragbits serving layer — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -1,6 +1,6 @@
 {
     "name": "@ragbits/skills",
-    "version": "0.1.0",
+    "version": "2.0.0-rc.1",
     "type": "module",
     "description": "Frontend plugin of the rb2-skills serve extension: the skills panel (import, export, delete a personal skill) and the composer's slash pick. Compiled into the host app by `ragbits-ui build`, or imported from its built dist by a host that composes the widget itself.",
     "license": "MIT",
@@ -30,9 +30,9 @@
         "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
     },
     "peerDependencies": {
-        "@ragbits/agui": "^0.1.0",
-        "@ragbits/agui-react": "^0.1.0",
-        "@ragbits/chat": "^0.1.0",
+        "@ragbits/agui": "^2.0.0-rc.1",
+        "@ragbits/agui-react": "^2.0.0-rc.1",
+        "@ragbits/chat": "^2.0.0-rc.1",
         "react": "^18.0.0 || ^19.0.0",
         "react-dom": "^18.0.0 || ^19.0.0"
     },

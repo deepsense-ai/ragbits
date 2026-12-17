@@ -1,6 +1,6 @@
 {
   "name": "@ragbits/agui-react",
-  "version": "0.1.0",
+  "version": "2.0.0-rc.1",
   "type": "module",
   "description": "Pure React components and hooks for rendering AG-UI event logs.",
   "license": "MIT",
@@ -36,7 +36,7 @@
     "build": "node ../../scripts/build-lib.mjs"
   },
   "dependencies": {
-    "@ragbits/agui": "^0.1.0",
+    "@ragbits/agui": "^2.0.0-rc.1",
     "dompurify": "^3.4.11",
     "marked": "^18.0.5"
   },

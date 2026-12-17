@@ -1,6 +1,6 @@
 [project]
 name = "rb2-voice"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Speech in and out for the ragbits serving layer — transcribe a recording, speak a reply, through a configured voice provider"
 readme = "README.md"
 requires-python = ">=3.10"

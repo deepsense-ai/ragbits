@@ -1,6 +1,6 @@
 [project]
 name = "rb2-adapters-openai"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "OpenAI adapter for the ragbits AG-UI serving layer — imports as rb2.adapters.openai"
 readme = "README.md"
 requires-python = ">=3.10"

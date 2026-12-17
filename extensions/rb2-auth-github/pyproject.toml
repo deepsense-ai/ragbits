@@ -1,6 +1,6 @@
 [project]
 name = "rb2-auth-github"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Sign in with GitHub for rb2-auth — imports as rb2.auth_github"
 readme = "README.md"
 requires-python = ">=3.10"

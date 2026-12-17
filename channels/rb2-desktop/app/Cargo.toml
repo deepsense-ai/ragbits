@@ -1,6 +1,6 @@
 [package]
 name = "ragbits-desktop"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 edition = "2021"
 description = "The desktop channel's app: hold a global hotkey to talk to a ragbits agent through a pet in the corner of the screen, with a sidebar for what the reply cannot say in text"
 license = "MIT"

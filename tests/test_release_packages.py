@@ -10,9 +10,9 @@ def release(tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
     import release_packages
 
-    projects = {name: (tmp_path_factory.mktemp(name), {"version": "0.1.0"}) for name in ("rb2", "rb2-db")}
+    projects = {name: (tmp_path_factory.mktemp(name), {"version": "2.0.0rc1"}) for name in ("rb2", "rb2-db")}
     monkeypatch.setattr(release_packages, "workspace_projects", lambda: projects)
-    for filename in ("rb2-0.1.0.tar.gz", "rb2_db-0.1.0.tar.gz", "rb2-0.1.0-py3-none-any.whl"):
+    for filename in ("rb2-2.0.0rc1.tar.gz", "rb2_db-2.0.0rc1.tar.gz", "rb2-2.0.0rc1-py3-none-any.whl"):
         (tmp_path / filename).touch()
     for platform in (
         "macosx_11_0_arm64",
@@ -22,12 +22,12 @@ def release(tmp_path, tmp_path_factory, monkeypatch):
         "musllinux_1_2_x86_64",
         "musllinux_1_2_aarch64",
     ):
-        (tmp_path / f"rb2_db-0.1.0-cp310-abi3-{platform}.whl").touch()
+        (tmp_path / f"rb2_db-2.0.0rc1-cp310-abi3-{platform}.whl").touch()
     return release_packages.check
 
 
 def test_release_requires_matching_tag_and_every_file(release, tmp_path):
-    release(tmp_path, "v0.1.0")
+    release(tmp_path, "v2.0.0rc1")
     with pytest.raises(ValueError, match="does not match"):
         release(tmp_path, "v2.0.0")
     for path in list(tmp_path.iterdir()):
@@ -40,10 +40,10 @@ def test_release_requires_matching_tag_and_every_file(release, tmp_path):
 @pytest.mark.parametrize(
     "extra",
     [
-        "rb2_db-0.1.0-cp310-abi3-linux_x86_64.whl",
-        "rb2_db-0.1.0-cp310-abi3-macosx_12_0_arm64.whl",
+        "rb2_db-2.0.0rc1-cp310-abi3-linux_x86_64.whl",
+        "rb2_db-2.0.0rc1-cp310-abi3-macosx_12_0_arm64.whl",
         "rb2-0.0.1-py3-none-any.whl",
-        "other-0.1.0.tar.gz",
+        "other-2.0.0rc1.tar.gz",
     ],
 )
 def test_release_rejects_foreign_stale_or_duplicate_uploads(release, tmp_path, extra):
@@ -60,7 +60,7 @@ def test_release_requires_runtime_assets_in_web_surface_wheels(release, tmp_path
     ui = release_packages.workspace_projects()["rb2"][0] / "src/rb2/probe/ui"
     ui.mkdir(parents=True)
     (ui / "package.json").write_text("{}")
-    path = tmp_path / "rb2-0.1.0-py3-none-any.whl"
+    path = tmp_path / "rb2-2.0.0rc1-py3-none-any.whl"
     with ZipFile(path, "w") as wheel:
         wheel.writestr("rb2/probe/ui/dist/runtime/manifest.json", '{"apiVersion":1}')
     with pytest.raises(ValueError, match="lacks index.js"):

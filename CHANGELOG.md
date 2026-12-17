@@ -5,7 +5,7 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Ragbits v1 has its own history on the `v1` branch.
 
-## [Unreleased]
+## [2.0.0rc1] — Unreleased
 
 ### Added
 

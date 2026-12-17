@@ -1,6 +1,6 @@
 [project]
 name = "rb2-breakdown"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Break a larger piece of work into sections on a canvas beside the chat, each worked in a nested deep dive"
 readme = "README.md"
 requires-python = ">=3.10"

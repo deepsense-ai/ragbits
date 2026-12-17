@@ -1,6 +1,6 @@
 {
   "name": "@ragbits/agui",
-  "version": "0.1.0",
+  "version": "2.0.0-rc.1",
   "type": "module",
   "description": "Framework-free AG-UI protocol core: event types, SSE transport, and the pure event-log -> conversation fold.",
   "license": "MIT",

@@ -1,6 +1,6 @@
 [project]
 name = "rb2-search"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "Literal search over a user's conversation history for the ragbits serving layer — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -1,6 +1,6 @@
 [project]
 name = "rb2-experiments"
-version = "0.1.0"
+version = "2.0.0rc1"
 description = "A/B experiments: split a base agent's new conversations across variant agents for a segment of users"
 readme = "README.md"
 requires-python = ">=3.10"

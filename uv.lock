@@ -3867,7 +3867,7 @@ wheels = [
 
 [[package]]
 name = "ragbits-workspace"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { virtual = "." }
 dependencies = [
     { name = "rb2" },
@@ -4000,7 +4000,7 @@ website = [{ name = "markdown", specifier = ">=3.7" }]
 
 [[package]]
 name = "rb2"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "core/rb2" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -4027,7 +4027,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-adapters-claude"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "adapters/rb2-adapters-claude" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -4046,7 +4046,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-adapters-langgraph"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "adapters/rb2-adapters-langgraph" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -4066,7 +4066,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-adapters-openai"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "adapters/rb2-adapters-openai" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -4085,7 +4085,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-adapters-pi"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "adapters/rb2-adapters-pi" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -4100,7 +4100,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-adapters-pydantic"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "adapters/rb2-adapters-pydantic" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -4121,7 +4121,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-adapters-ragbits"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "adapters/rb2-adapters-ragbits" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -4151,7 +4151,7 @@ provides-extras = ["chat"]
 
 [[package]]
 name = "rb2-analytics"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-analytics" }
 dependencies = [
     { name = "fastapi" },
@@ -4177,7 +4177,7 @@ provides-extras = ["agent"]
 
 [[package]]
 name = "rb2-annotations"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-annotations" }
 dependencies = [
     { name = "fastapi" },
@@ -4203,7 +4203,7 @@ provides-extras = ["llm"]
 
 [[package]]
 name = "rb2-auth"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-auth" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -4228,7 +4228,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-auth-github"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-auth-github" }
 dependencies = [
     { name = "httpx" },
@@ -4247,7 +4247,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-auth-google"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-auth-google" }
 dependencies = [
     { name = "httpx" },
@@ -4264,7 +4264,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-auth-slack"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-auth-slack" }
 dependencies = [
     { name = "rb2" },
@@ -4279,7 +4279,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-breakdown"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-breakdown" }
 dependencies = [
     { name = "fastapi" },
@@ -4296,7 +4296,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-bugreports"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-bugreports" }
 dependencies = [
     { name = "fastapi" },
@@ -4315,7 +4315,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-connections"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-connections" }
 dependencies = [
     { name = "cryptography" },
@@ -4336,7 +4336,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-db"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "core/rb2-db" }
 dependencies = [
     { name = "msgpack" },
@@ -4356,7 +4356,7 @@ provides-extras = ["postgres"]
 
 [[package]]
 name = "rb2-desktop"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "channels/rb2-desktop" }
 dependencies = [
     { name = "fastapi" },
@@ -4371,7 +4371,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-evaluations"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-evaluations" }
 dependencies = [
     { name = "fastapi" },
@@ -4399,7 +4399,7 @@ provides-extras = ["analytics", "llm"]
 
 [[package]]
 name = "rb2-experiments"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-experiments" }
 dependencies = [
     { name = "fastapi" },
@@ -4423,7 +4423,7 @@ provides-extras = ["analytics"]
 
 [[package]]
 name = "rb2-feedback"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-feedback" }
 dependencies = [
     { name = "fastapi" },
@@ -4447,7 +4447,7 @@ provides-extras = ["analytics"]
 
 [[package]]
 name = "rb2-files"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-files" }
 dependencies = [
     { name = "fastapi" },
@@ -4464,7 +4464,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-mcp"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "channels/rb2-mcp" }
 dependencies = [
     { name = "fastapi" },
@@ -4483,7 +4483,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-memory"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-memory" }
 dependencies = [
     { name = "cryptography" },
@@ -4502,7 +4502,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-onboarding"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-onboarding" }
 dependencies = [
     { name = "fastapi" },
@@ -4519,7 +4519,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-otel"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-otel" }
 dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -4536,7 +4536,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-permissions"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-permissions" }
 dependencies = [
     { name = "fastapi" },
@@ -4553,7 +4553,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-pets"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-pets" }
 dependencies = [
     { name = "fastapi" },
@@ -4570,7 +4570,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-search"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-search" }
 dependencies = [
     { name = "fastapi" },
@@ -4587,7 +4587,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-settings"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-settings" }
 dependencies = [
     { name = "fastapi" },
@@ -4604,7 +4604,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-shares"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-shares" }
 dependencies = [
     { name = "fastapi" },
@@ -4621,7 +4621,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-simulations"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-simulations" }
 dependencies = [
     { name = "fastapi" },
@@ -4651,7 +4651,7 @@ provides-extras = ["pydantic-ai", "analytics"]
 
 [[package]]
 name = "rb2-skills"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-skills" }
 dependencies = [
     { name = "pyyaml" },
@@ -4666,7 +4666,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-slack"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "channels/rb2-slack" }
 dependencies = [
     { name = "cryptography" },
@@ -4691,7 +4691,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-theme-forest"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-theme-forest" }
 dependencies = [
     { name = "rb2" },
@@ -4702,7 +4702,7 @@ requires-dist = [{ name = "rb2", editable = "core/rb2" }]
 
 [[package]]
 name = "rb2-vector-store"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-vector-store" }
 dependencies = [
     { name = "fastapi" },
@@ -4721,7 +4721,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-voice"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-voice" }
 dependencies = [
     { name = "fastapi" },
@@ -4736,7 +4736,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-voice-elevenlabs"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-voice-elevenlabs" }
 dependencies = [
     { name = "httpx" },
@@ -4751,7 +4751,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-voice-mistral"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-voice-mistral" }
 dependencies = [
     { name = "httpx" },
@@ -4766,7 +4766,7 @@ requires-dist = [
 
 [[package]]
 name = "rb2-voice-voxtype"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-voice-voxtype" }
 dependencies = [
     { name = "rb2-voice" },
@@ -4777,7 +4777,7 @@ requires-dist = [{ name = "rb2-voice", editable = "extensions/rb2-voice" }]
 
 [[package]]
 name = "rb2-workflows"
-version = "0.1.0"
+version = "2.0.0rc1"
 source = { editable = "extensions/rb2-workflows" }
 dependencies = [
     { name = "fastapi" },

@@ -1,6 +1,6 @@
 [package]
 name = "ragbits-analytics-core"
-version = "0.1.0"
+version = "2.0.0-rc.1"
 edition = "2021"
 license = "MIT"
 description = "Shared analytics calculations for ragbits history and aggregate readers"
