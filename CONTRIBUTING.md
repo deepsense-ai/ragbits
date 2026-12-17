@@ -131,8 +131,8 @@ and incur storage charges until deleted or expired by bucket lifecycle rules.
 
 ### Host the documentation and installer
 
-The [Cloud Run guide](deploy/site/README.md) covers building from a checkout or the Packages
-`site` artifact, validating the resulting image and testing `/init` privately.
+The [deployment guide](deploy/site/README.md) covers rendering the Packages `site` artifact,
+switching the public load balancer to a verified release and testing `/init`.
 
 ### Publish a release
 

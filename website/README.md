@@ -79,7 +79,7 @@ mise run website:build      # only build, into dist/website (what CI runs)
 
 ## Build a static release
 
-For Cloud Run, follow the [deployment guide](../deploy/site/README.md). For other static hosts,
+For Cloud Storage with Cloud CDN or Cloud Run, follow the [deployment guide](../deploy/site/README.md). For other static hosts,
 use the `site` artifact from the Packages workflow for the same revision as the pages.
 Unpack it into a fresh staging directory with `cli/`, `chat/`, `wheels/`, `simple/` and
 `extensions.json` at its root. If building those artifacts locally, run `bin/build_site.py --strict`

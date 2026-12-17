@@ -1,12 +1,78 @@
-# Host the docs and installer on Cloud Run
+# Host the docs and installer
 
-Cloud Run serves the website, skills, installer, four launchers, chat archive, catalog and wheel
-index over HTTPS. In the bucket deployment, each revision mounts a single release directory
-read-only from a private Cloud Storage bucket. An alternative self-contained image bundles
-the same files. Cloud Build can push images but cannot deploy the service. Neither mode publishes
-packages or deploys automatically on a push.
+The public site uses a Google global external Application Load Balancer and Cloud CDN in front
+of a private Cloud Storage bucket. The URL map selects a single release for the website, skills,
+installer, launchers, chat archive, catalog and wheel index. Cloudflare serves DNS only.
+Cloud Run is an optional alternative for private testing or a separate deployment.
 
-## Provision once
+## Public site infrastructure
+
+Set `PROJECT`, `REGION`, `BUCKET` and the canonical HTTPS `ORIGIN`. Use a dedicated release bucket
+with uniform access and public access prevention. Keep credentials, build inputs, old working
+directories and logs out of it. Only put content approved for public download in this bucket.
+
+For a new deployment, follow Google's [private backend bucket setup](https://cloud.google.com/load-balancing/docs/https/setup-global-ext-https-buckets).
+Create the backend bucket `ragbits-static` with Cloud CDN enabled. Grant only the load balancer's
+`service-PROJECT_NUMBER@https-lb.iam.gserviceaccount.com` identity the Storage Object Viewer
+role for delivery. Use `FORCE_CACHE_ALL` with a 300-second edge TTL, a 60-second client TTL,
+negative caching disabled and stale serving disabled. The URL map below is named `ragbits-site`.
+
+Reserve global IPv4 and IPv6 addresses. Use [Certificate Manager DNS authorization](https://cloud.google.com/certificate-manager/docs/deploy-google-managed-dns-auth)
+and keep the verification CNAME in DNS for renewal. Bind the certificate map and URL map to the
+HTTPS proxy with global external managed forwarding rules on port 443. Before changing the apex
+A and AAAA records, verify the certificate and the release using
+`curl --resolve "ragbits.dev:443:$IPV4" https://ragbits.dev/revision.txt`. Keep DNS proxying disabled.
+
+## Deploy or roll back a public release
+
+Use the matching installer artifact described below. Run the following in a clean checkout
+of its revision. Render into a fresh directory, scan the output and unpacked archives for secrets,
+and compare all download hashes with the GitHub release. Use a new prefix for every release.
+
+```sh
+REV=$(git rev-parse HEAD)
+OUT="dist/releases/$REV"
+DEST="gs://$BUCKET/releases/$REV"
+bin/cloud_site.py --render-to "$OUT" --origin "$ORIGIN"
+gcloud storage rsync --recursive --no-clobber "$OUT" "$DEST" --project="$PROJECT"
+gcloud storage objects update "$DEST/init" "$DEST/SHA256SUMS" --content-type='text/plain; charset=utf-8' --project="$PROJECT"
+gcloud storage objects update "$DEST/chat/chat.tar.gz" --content-type=application/gzip --project="$PROJECT"
+```
+
+Verify the remote file list and hashes against the rendered directory. Set `REV` to the desired
+full commit SHA for a rollout or rollback. The generated map includes routing tests for the
+homepage, docs, installer, package index and Linux launcher. Review any existing map before
+importing. The import replaces the complete map. Skip validation on initial creation if the
+map does not exist yet, then validate it before pointing DNS at the load balancer.
+
+```sh
+python3 deploy/site/url_map.py --project "$PROJECT" --revision "$REV" > dist/url-map.json
+gcloud compute url-maps validate --source=dist/url-map.json --global --load-balancing-scheme=EXTERNAL_MANAGED --project="$PROJECT"
+# Continue only when loadSucceeded and testPassed are both true.
+gcloud compute url-maps import ragbits-site --global --source=dist/url-map.json --project="$PROJECT"
+gcloud compute url-maps invalidate-cdn-cache ragbits-site --path='/*' --global --project="$PROJECT"
+curl -fsS "$ORIGIN/revision.txt"
+deploy/site/smoke.sh "$ORIGIN"
+```
+
+Allow time for the new routing rules and caches to converge. Verify the served revision and
+download hashes. Keep previous prefixes available for rollback.
+
+## Prepare a matching installer artifact
+
+Use a clean checkout and `uv`. Choose one path.
+
+- **Packages workflow.** Check out the exact commit from a trusted successful run, then use
+  `gh run download "$RUN_ID" -n site -D dist/site/public` in a fresh directory. The workflow
+  tests native binaries and wheels on the target platforms. Verify `revision.txt` matches HEAD.
+- **Before pushing.** On macOS with the Apple SDK, Node 22, npm, Rust and both macOS targets,
+  run `deploy/site/build.sh "$PROJECT" "$REGION"`. This builds the chat and macOS launchers
+  and wheels locally. Cloud Build compiles both static Linux launchers, four Linux wheels,
+  the extension UIs and portable packages. The release gate checks all distributions.
+  The command replaces `dist/site/public`. Cloud Build jobs already submitted may finish and
+  incur charges if a local step fails.
+
+## Optional Cloud Run provisioning
 
 Use a billing-enabled project approved for the source and build costs. Run from the repository
 root with an authenticated Google Cloud CLI. Set `PROJECT` to the project ID. The examples
@@ -30,21 +96,7 @@ and download build inputs and outputs, and act as the builder. Deploying additio
 Cloud Run deployment and access policy permissions, image read access and permission to act
 as the runtime identity. No downloaded service account key is needed.
 
-## Prepare a matching installer artifact
-
-Use a clean checkout and `uv`. Choose one path.
-
-- **Packages workflow.** Check out the exact commit from a trusted successful run, then use
-  `gh run download "$RUN_ID" -n site -D dist/site/public` in a fresh directory. The workflow
-  tests native binaries and wheels on the target platforms. Verify `revision.txt` matches HEAD.
-- **Before pushing.** On macOS with the Apple SDK, Node 22, npm, Rust and both macOS targets,
-  run `deploy/site/build.sh "$PROJECT" "$REGION"`. This builds the chat and macOS launchers
-  and wheels locally. Cloud Build compiles both static Linux launchers, four Linux wheels,
-  the extension UIs and portable packages. The release gate checks all distributions.
-  The command replaces `dist/site/public`. Cloud Build jobs already submitted may finish and
-  incur charges if a local step fails.
-
-## Serve a release from Cloud Storage
+## Cloud Run with a read-only bucket mount
 
 After provisioning, set `BUCKET` to a new, globally unique bucket name and `ORIGIN` to the canonical
 HTTPS origin. Keep the release bucket separate from the build bucket, which expires its objects.
@@ -135,7 +187,7 @@ to the hosted URL should return 401 or 403 while the service is private. Stop th
 Ctrl+C. For an interactive install through the proxy, keep it running while using the project
 and set `RAGBITS_DIST_URL=http://127.0.0.1:8686` in the shell that runs the installer.
 
-## Release and rollback
+## Cloud Run release and rollback
 
 Before public access, publish the matching source revision and check its GitHub links. Review
 `/revision.txt`, `/SHA256SUMS` and the installer flow. Public access exposes **every** download
