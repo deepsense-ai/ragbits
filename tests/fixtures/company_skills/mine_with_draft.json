@@ -1,0 +1,16 @@
+{
+  "name": "standup-notes",
+  "description": "Turns a standup thread into notes.",
+  "tier": "contrib",
+  "version": 1,
+  "added": true,
+  "mine": true,
+  "draft": true,
+  "submission": null,
+  "status": "published",
+  "commit": "c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0",
+  "synced_at": "2026-12-01T08:00:00Z",
+  "author": {"id": "user-7f3a", "display_name": null},
+  "tags": null,
+  "counts": null
+}

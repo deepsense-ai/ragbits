@@ -36,7 +36,8 @@ from .store import PERSONAL_SKILLS, SUBMISSIONS, SkillAlreadyExists, SkillRecord
 logger = logging.getLogger("serve")
 
 SubmissionState = Literal["open", "changes_requested", "merged", "closed"]
-SubmissionKind = Literal["publish", "version"]
+#: ``remove`` is reserved for a pull request that deletes a company skill; nothing opens one yet.
+SubmissionKind = Literal["publish", "version", "remove"]
 
 #: States in which the pull request may still change, and which block another publish of the name.
 OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested"})

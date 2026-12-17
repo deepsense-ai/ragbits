@@ -18,16 +18,24 @@ export interface BundleFile {
     size: number
 }
 
-/** A pull request publishing a skill; `merged` settles and is normally not shown. */
+/** A pull request publishing a skill; `merged` settles and is normally not shown. `remove` is not opened yet. */
 export interface Submission {
     state: 'open' | 'changes_requested' | 'closed' | 'merged'
     url: string
     number: number
-    kind: string
+    kind: 'publish' | 'version' | 'remove'
     notes: string
 }
 
-/** One company skill with what the caller has done with it. */
+/** What the author of a company skill sees about it; anyone else's reads `published`. */
+export type AuthorStatus =
+    | 'published'
+    | 'in_review'
+    | 'changes_requested'
+    | 'not_accepted'
+    | 'removal_in_review'
+
+/** One company skill with what the caller has done with it. `tags`, `counts` and `author.display_name` are `null` until built. */
 export interface CompanySkill {
     name: string
     description: string
@@ -37,6 +45,18 @@ export interface CompanySkill {
     mine: boolean
     draft: boolean
     submission: Submission | null
+    status: AuthorStatus
+    commit: string
+    synced_at: string | null
+    author: { id: string | null; display_name: string | null }
+    tags: string[] | null
+    counts: { votes: number | null; installs: number | null } | null
+}
+
+/** `GET /api/skills/company`: the company's skills, `core` first. */
+export interface CompanySkillsListing {
+    format: string
+    skills: CompanySkill[]
 }
 
 export interface SkillSummary {
@@ -161,7 +181,7 @@ export class SkillsClient {
     }
 
     async listCompany(): Promise<CompanySkill[]> {
-        return ((await (await this.request('/api/skills/company')).json()) as { skills: CompanySkill[] }).skills
+        return ((await (await this.request('/api/skills/company')).json()) as CompanySkillsListing).skills
     }
 
     private async postJson(path: string, body: unknown): Promise<Response> {

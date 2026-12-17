@@ -1,0 +1,22 @@
+{
+  "name": "pr-reviewer",
+  "description": "Reviews a pull request against the team's checklist.",
+  "tier": "contrib",
+  "version": 2,
+  "added": true,
+  "mine": true,
+  "draft": true,
+  "submission": {
+    "state": "open",
+    "url": "https://github.com/example-org/skills-contrib/pull/41",
+    "number": 41,
+    "kind": "version",
+    "notes": "Checks the tests too."
+  },
+  "status": "in_review",
+  "commit": "3b7e1d9a0c4f6e2b8d5a1c7f9e3b0d4a6c8e2f1b",
+  "synced_at": "2026-12-10T15:02:11Z",
+  "author": {"id": "user-7f3a", "display_name": null},
+  "tags": null,
+  "counts": null
+}

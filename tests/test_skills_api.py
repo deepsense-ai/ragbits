@@ -18,7 +18,8 @@ import pytest
 from fastapi.testclient import TestClient
 from rb2.core.extension import discover_extensions
 from rb2.serve.app import build_fastapi_app
-from rb2.skills import MAX_PERSONAL_SKILLS, MirroredSkill, PullRequest, Submission, Submissions, skills
+from rb2.skills import FORMAT_VERSION, MAX_PERSONAL_SKILLS, MirroredSkill, PullRequest, Submission, Submissions, skills
+from rb2.skills.responses import CompanySkillsResponse, SubmissionResponse
 from rb2.web import WebChannel
 
 SKILL = '---\ndescription: When the user asks for money back.\nargument-hint: "[order]"\n---\n\nRefund order $0.\n'
@@ -330,6 +331,35 @@ def test_the_company_listing_tells_core_from_contrib_mine_and_draft(publishing_c
     assert next(s for s in c.get("/api/skills/company").json()["skills"] if s["name"] == "reviewer")["draft"] is True
 
 
+def test_the_company_listing_and_a_submission_validate_against_their_models(publishing_client: TestClient) -> None:
+    c = publishing_client
+
+    def listing() -> CompanySkillsResponse:
+        return CompanySkillsResponse.model_validate(c.get("/api/skills/company").json())
+
+    first = listing()
+    assert first.format == FORMAT_VERSION
+    handbook, reviewer = first.skills
+    assert (handbook.author.id, reviewer.author.id) == (None, "alice")
+    assert all(s.commit == "c1" and s.synced_at is not None for s in first.skills)
+    assert all(s.author.display_name is None and s.tags is None and s.counts is None for s in first.skills)
+    assert (handbook.status, reviewer.status) == ("published", "published")
+
+    assert c.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 201
+    assert listing().skills[1].status == "published"
+
+    changed = c.put("/api/skills/personal", json={"name": "reviewer", "skill_md": SKILL})
+    assert changed.status_code == 200, changed.text
+    published = c.post("/api/skills/personal/publish", json={"name": "reviewer", "notes": "v2"})
+    assert published.status_code == 201, published.text
+    submission = SubmissionResponse.model_validate(published.json())
+    assert (submission.kind, submission.state, submission.notes) == ("version", "open", "v2")
+    reviewer = listing().skills[1]
+    assert reviewer.submission == submission and reviewer.status == "in_review"
+    listed = next(s for s in c.get("/api/skills").json()["skills"] if s["namespace"] == "personal")
+    assert SubmissionResponse.model_validate(listed["submission"]) == submission
+
+
 def test_adding_a_contrib_skill_puts_it_in_the_listing_and_export_returns_its_zip(
     publishing_client: TestClient,
 ) -> None:
@@ -366,7 +396,6 @@ def test_another_user_sees_no_submission_and_cannot_work_on_or_publish_over_alic
 def test_a_failure_after_the_pull_request_opened_is_not_reported_as_a_publisher_failure(
     publishing_as, publisher: FakePublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-
     def failing_row(submission: Submission) -> dict:
         raise RuntimeError("database write failed")
 

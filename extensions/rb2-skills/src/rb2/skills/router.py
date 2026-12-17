@@ -25,6 +25,7 @@ from rb2.ext.identity import held_scopes
 from .bundle import FORMAT_VERSION, MAX_BODY_BYTES, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError, write_zip
 from .catalog import ResolvedSkill, SkillCatalog
 from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor
+from .responses import CompanySkillResponse, CompanySkillsResponse, SubmissionResponse
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import EXTENSION_ID, SkillAlreadyExists, load_company_for
 from .submissions import PublishFailed, Submission, Submissions
@@ -106,16 +107,8 @@ def refused(exc: SkillError) -> HTTPException:
     return HTTPException(status_code=status, detail=str(exc))
 
 
-def submission_payload(submission: Submission | None) -> dict[str, Any] | None:
-    if submission is None:
-        return None
-    return {
-        "state": submission.pull.state,
-        "url": submission.pull.url,
-        "number": submission.pull.number,
-        "kind": submission.kind,
-        "notes": submission.notes,
-    }
+def submission_payload(submission: Submission | None) -> SubmissionResponse | None:
+    return None if submission is None else SubmissionResponse.of(submission)
 
 
 async def _submissions_of(request: Request, principal: Principal) -> dict[str, Submission]:
@@ -320,8 +313,8 @@ async def api_delete_skill(request: Request, name: str, principal: Principal = D
     return Response(status_code=204)
 
 
-@router.get("/api/skills/company")
-async def api_company_skills(request: Request, principal: Principal = Depends(get_principal)) -> dict:
+@router.get("/api/skills/company", response_model=CompanySkillsResponse)
+async def api_company_skills(request: Request, principal: Principal = Depends(get_principal)) -> CompanySkillsResponse:
     """The company's skills, ``core`` first, each with what this caller has done with it."""
     user_id = _identified(principal)
     company = _company(request)
@@ -334,18 +327,15 @@ async def api_company_skills(request: Request, principal: Principal = Depends(ge
         name = skill.record.name
         mine = skill.author == user_id
         entries.append(
-            {
-                "name": name,
-                "description": skill.record.description,
-                "tier": skill.tier,
-                "version": skill.version,
-                "added": skill.tier == "core" or name in added,
-                "mine": mine,
-                "draft": mine and name in personal,
-                "submission": submission_payload(submissions.get(name)),
-            }
+            CompanySkillResponse.of(
+                skill,
+                added=skill.tier == "core" or name in added,
+                mine=mine,
+                draft=mine and name in personal,
+                submission=submissions.get(name),
+            )
         )
-    return {"skills": entries}
+    return CompanySkillsResponse(format=FORMAT_VERSION, skills=entries)
 
 
 class PublishRequest(BaseModel):
@@ -361,10 +351,10 @@ class EditRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
 
 
-@router.post("/api/skills/personal/publish", status_code=201)
+@router.post("/api/skills/personal/publish", status_code=201, response_model=SubmissionResponse)
 async def api_publish_skill(
     body: PublishRequest, request: Request, principal: Principal = Depends(get_principal)
-) -> dict:
+) -> SubmissionResponse:
     """Open a pull request publishing one of the caller's skills, or a new version of their company skill.
 
     409 when the name belongs to someone else's company skill or is already in review; 502 when
@@ -379,7 +369,7 @@ async def api_publish_skill(
         )
     except SkillError as exc:
         raise refused(exc) from exc
-    return submission_payload(submission) or {}
+    return SubmissionResponse.of(submission)
 
 
 @router.post("/api/skills/company/edit", status_code=201)
