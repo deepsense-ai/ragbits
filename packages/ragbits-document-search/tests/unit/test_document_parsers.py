@@ -1,3 +1,5 @@
+import asyncio
+import time
 from pathlib import Path
 
 import pytest
@@ -5,6 +7,7 @@ import pytest
 from ragbits.core.utils.config_handling import ObjectConstructionConfig
 from ragbits.document_search.documents.document import DocumentMeta, DocumentType
 from ragbits.document_search.documents.element import ImageElement, TextElement
+from ragbits.document_search.ingestion.parsers import unstructured as unstructured_module
 from ragbits.document_search.ingestion.parsers.base import DocumentParser, ImageDocumentParser, TextDocumentParser
 from ragbits.document_search.ingestion.parsers.exceptions import ParserDocumentNotSupportedError
 from ragbits.document_search.ingestion.parsers.unstructured import UnstructuredDocumentParser
@@ -88,3 +91,34 @@ async def test_parser_call_fail(parser_type: type[DocumentParser]) -> None:
     assert exc.value.message == f"Document type {DocumentType.PDF.value} is not supported by the {parser_type.__name__}"
     assert exc.value.document_type == DocumentType.PDF
     assert exc.value.parser_name == parser_type.__name__
+
+
+async def test_unstructured_local_partition_does_not_block_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow_partition(**kwargs: object) -> list:
+        time.sleep(0.5)
+        return []
+
+    monkeypatch.setattr(unstructured_module, "partition", slow_partition)
+    parser = UnstructuredDocumentParser()
+    document = await DocumentMeta.from_literal("Name of Peppa's brother is George").fetch()
+
+    ticks = 0
+    started = asyncio.Event()
+
+    async def ticker() -> None:
+        nonlocal ticks
+        started.set()
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    ticker_task = asyncio.create_task(ticker())
+    try:
+        await started.wait()
+        await parser._partition(document)
+    finally:
+        ticker_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await ticker_task
+
+    assert ticks > 0

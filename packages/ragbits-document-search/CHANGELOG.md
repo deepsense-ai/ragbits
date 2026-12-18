@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run local Unstructured partitioning in a worker thread so ingestion no longer blocks the event loop (#741)
+
 ## 1.6.2 (2026-03-26)
 
 - ragbits-core updated to version v1.6.2
