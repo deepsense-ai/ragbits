@@ -299,7 +299,9 @@ def test_publish_opens_a_pull_request_and_the_listing_shows_it(
     assert published.status_code == 201, published.text
     assert published.json()["state"] == "open" and published.json()["url"].startswith("https://")
     assert publisher.proposed == ["refund"]
-    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 409
+    again = c.post("/api/skills/personal/publish", json={"name": "refund"})
+    assert again.status_code == 201, again.text
+    assert publisher.proposed == ["refund", "refund"]
     mine = next(s for s in c.get("/api/skills").json()["skills"] if s["name"] == "refund")
     assert mine["submission"]["state"] == "open"
     assert c.post("/api/skills/personal/publish", json={"name": "ghost"}).status_code == 404
