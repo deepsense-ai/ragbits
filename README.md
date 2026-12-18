@@ -1,167 +1,375 @@
-# ragbits — serve agents over AG-UI, with one frontend
+<div align="center">
 
-Agents are written with different SDKs (Pydantic AI, Claude Agent SDK, OpenAI Agents); **ragbits**
-puts them all behind one wire contract — the
-[AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui) over SSE — and one AG-UI-native React
-frontend that folds the event stream straight into the rendered conversation. The recorded
-conversation is the source of truth: replaying its event log reconstructs exactly what the user
-saw, while each agent's own memory is kept separately and opaquely.
+<img src="website/assets/rabbit.svg" alt="The ragbits rabbit" width="84">
 
-Three layers:
+<h1>Ragbits</h1>
 
-| Layer | Where | What it is |
-| --- | --- | --- |
-| **Launcher** | `launcher/ragbits` | A Rust CLI that runs one project per deployment, supervises its server processes, reverse-proxies them at the launcher's root (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
-| **Serving core + extensions** | `core/rb2`, `extensions/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each with its own combination of server features, chat UI and launcher panel. |
-| **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app, which loads web surfaces from installed wheels or a static build. |
+*Serve agents from the SDK you already use, with a record of every conversation*
 
-(Brand strings centralize in `rb2/_brand.py` and `launcher/ragbits/src/brand.rs`.)
+[Homepage](https://deepsense.ai/rd-hub/ragbits/) | [Documentation](https://ragbits.dev/) | [Contact](https://deepsense.ai/contact/)
 
-## Deployment isolation
+<a href="https://trendshift.io/repositories/13966" target="_blank"><img src="https://trendshift.io/api/badge/repositories/13966" alt="deepsense-ai%2Fragbits | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 
-One Rust launcher deployment owns **one project** (which can contain multiple agent definitions).
-Additional projects run in separate deployments.
+[![GitHub stars](https://img.shields.io/github/stars/deepsense-ai/ragbits?style=flat)](https://github.com/deepsense-ai/ragbits/stargazers)
+[![PyPI - License](https://img.shields.io/pypi/l/rb2)](https://pypi.org/project/rb2)
+[![PyPI - Version](https://img.shields.io/pypi/v/rb2)](https://pypi.org/project/rb2)
+[![PyPI - Python Version](https://img.shields.io/pypi/pyversions/rb2)](https://pypi.org/project/rb2)
 
-The default launcher home is `.ragbits/` in the nearest project directory, discovered from an existing
-`ragbits.toml`, `.ragbits/`, `pyproject.toml`, `server.py`, `Cargo.toml`, or Git root. Commands from
-subdirectories use the same home. Without a project marker, the current directory is used.
-`RAGBITS_HOME` explicitly overrides this location. Registry, logs, credentials, signing keys, and
-daemon PID files all stay under that deployment home. The old user-wide ragbits directory is no
-longer read implicitly.
+**[Features](#features) · [Install](#install) · [Quick start](#quick-start) · [v1 vs v2](#ragbits-v1-and-v2) · [Docs](#documentation) · [Contributing](#contributing)**
 
-A directory with a `server.py` needs no configuration: `ragbits up` names the project after its
-`pyproject.toml` (or the directory), runs `uv run server.py`, loads `.env` when there is one,
-echoes the app's log and prints where the chat and the console are.
+</div>
+
+---
+
+You write the agent with the SDK you already use: Pydantic AI, the OpenAI Agents SDK, the Claude
+Agent SDK, LangGraph, pi or ragbits v1. ragbits v2 serves it to people. It streams each turn to a
+web chat or Slack over the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui),
+records everything the person saw, and lets you add features such as sign-in, feedback, memory and
+evaluations by installing a package.
+
+<p align="center">
+  <img src="website/assets/tour/chat-home.webp" alt="The ragbits v2 web chat" width="760">
+</p>
+
+> [!NOTE]
+> **Which ragbits is this?** This branch is ragbits **v2**, a new project that shares the name with
+> [ragbits v1](https://github.com/deepsense-ai/ragbits/tree/main) (the `main` branch). v1 is a
+> library for building RAG pipelines and agents; v2 serves agents built with the SDK you choose. v2
+> code imports `rb2`, v1 code imports `ragbits.*`, and the two can run side by side.
+> [How they compare](#ragbits-v1-and-v2) · [Move from v1 to v2](https://ragbits.dev/migration.html)
+
+## Features
+
+### 🔌 Bring your agent
+
+- **Six agent SDKs** – One adapter package per SDK turns its native events into AG-UI and keeps its
+  memory per conversation: `rb2-adapters-pydantic`, `rb2-adapters-openai`, `rb2-adapters-claude`,
+  `rb2-adapters-langgraph`, `rb2-adapters-pi`, and `rb2-adapters-ragbits` for v1 code.
+  [Setting up an agent](https://ragbits.dev/agents.html)
+- **Plain SDK code** – For Pydantic AI, OpenAI Agents, LangGraph and v1 agents, you write one async
+  function that receives the message, both histories, who is asking and their settings, and yields
+  the SDK's own events, with no AG-UI code of your own. Claude and pi plug in as a ready-made
+  adapter class.
+- **Subagents across SDKs** – One agent can hand part of a turn to another, written in the same SDK
+  or a different one, and the person watches the delegated run in the chat.
+  [Subagents](https://ragbits.dev/subagents.html)
+- **Write your own adapter** – If your framework isn't listed, add an adapter for it.
+  [Write an adapter](https://ragbits.dev/write-an-adapter.html)
+
+### 💬 Put it in front of people
+
+- **Web chat** – A full-page chat that replays every conversation exactly, branded from Python
+  (title, logo, welcome text, starter questions, themes).
+  [Channels](https://ragbits.dev/channels.html) · [Themes](https://ragbits.dev/themes.html)
+- **Embed it in your product** – As a page, a panel or a popup button with the `@ragbits/chat` React
+  package. [Embed the chat](https://ragbits.dev/embed.html)
+- **Slack, MCP and desktop** – Answer in Slack, serve your tools to MCP clients such as Claude
+  Desktop or an IDE, or put the agent one hotkey away in a desktop app.
+  [Slack](https://ragbits.dev/channel-slack.html) · [MCP](https://ragbits.dev/channel-mcp.html) ·
+  [Desktop](https://ragbits.dev/channel-desktop.html)
+
+### 🧩 Add features by installing a package
+
+Each feature is its own `rb2-*` distribution. Most turn on with their defaults when installed; a
+file in your project's `extensions/` folder configures them. A few need configuration first, such as
+memory (an encryption key) and auth (a sign-in provider). [All
+extensions](https://ragbits.dev/extensions.html)
+
+| Area | Packages |
+| --- | --- |
+| People and access | [auth](https://ragbits.dev/ext-auth.html) (GitHub, Google, Slack sign-in), [permissions](https://ragbits.dev/ext-permissions.html), [shares](https://ragbits.dev/ext-shares.html), [settings](https://ragbits.dev/ext-settings.html), [onboarding](https://ragbits.dev/ext-onboarding.html) |
+| What the agent can use | [memory](https://ragbits.dev/ext-memory.html), [connections](https://ragbits.dev/ext-connections.html) (tools that call other services with a per-person credential), [skills](https://ragbits.dev/ext-skills.html), [files](https://ragbits.dev/ext-files.html), [vector store](https://ragbits.dev/ext-vector-store.html), [voice](https://ragbits.dev/ext-voice.html), [workflows](https://ragbits.dev/ext-workflows.html) |
+| In the chat | [feedback](https://ragbits.dev/ext-feedback.html), [bug reports](https://ragbits.dev/ext-bugreports.html), [search](https://ragbits.dev/ext-search.html), [breakdown](https://ragbits.dev/ext-breakdown.html), [pets](https://ragbits.dev/ext-pets.html) |
+| Quality | [evaluations](https://ragbits.dev/ext-evaluations.html) (custom metrics and LLM judges), [simulations](https://ragbits.dev/ext-simulations.html) (simulated users), [annotations](https://ragbits.dev/ext-annotations.html), [analytics](https://ragbits.dev/ext-analytics.html), [experiments](https://ragbits.dev/ext-experiments.html), [OpenTelemetry](https://ragbits.dev/ext-otel.html) |
+
+When none fits, [build your own extension](https://ragbits.dev/tutorial-build-extension.html).
+
+<details>
+<summary>📸 <b>See some of them in the chat</b></summary>
+<br>
+
+| Memory | Connected tools |
+| --- | --- |
+| <img src="website/assets/tour/memory-panel.webp" alt="Memory panel" width="380"> | <img src="website/assets/tour/connections-tool-call.webp" alt="A connected tool call" width="380"> |
+| **Files** | **Feedback** |
+| <img src="website/assets/tour/files-card.webp" alt="A generated file card" width="380"> | <img src="website/assets/tour/feedback-reason.webp" alt="Feedback with a reason" width="380"> |
+
+</details>
+
+### 🚀 Run it
+
+- **One command to start** – The `ragbits` launcher runs your project, restarts it when it fails and
+  serves the chat at `/` and an operator console at `/admin/`. [Run a
+  project](https://ragbits.dev/operate.html)
+- **No database to set up** – Conversations are kept in an embedded file created on first run.
+  SQLite and PostgreSQL are options. [Configure a
+  deployment](https://ragbits.dev/operate-configure.html)
+- **Operate it** – Manage users and roles, change config values while the app runs, roll out a new
+  build to a share of people, back up and restore, and purge old conversations.
+  [Access](https://ragbits.dev/operate-access.html) ·
+  [Rollouts](https://ragbits.dev/operate-rollouts.html) ·
+  [Backup](https://ragbits.dev/operate-backup.html) ·
+  [Retention](https://ragbits.dev/retention.html)
+
+<details>
+<summary>🖥️ <b>See the operator console</b></summary>
+<br>
+
+| Overview | Evaluations |
+| --- | --- |
+| <img src="website/assets/tour/console-overview.webp" alt="Console overview" width="380"> | <img src="website/assets/tour/evaluations-run.webp" alt="An evaluation run" width="380"> |
+| **Analytics** | **Simulations** |
+| <img src="website/assets/tour/analytics-console.webp" alt="Analytics in the console" width="380"> | <img src="website/assets/tour/simulations-run.webp" alt="A simulation run" width="380"> |
+
+</details>
+
+## Install
+
+ragbits v2 runs on Linux and macOS (x86_64 or arm64), and on Windows inside WSL. You need two
+things: the `ragbits` command, which runs your project, and the Python packages your code imports.
 
 ```sh
-cd /path/to/support-project
-ragbits up
+# The ragbits command (also installs uv if it is missing)
+curl -fsSL https://ragbits.dev/init | bash -s -- --install-only
 ```
 
-Anything else — another `command`, a socket, console sign-in — goes in a checked-in `ragbits.toml`
-beside the code, found without `RAGBITS_CONFIG`
-:
+Follow any PATH instructions the installer prints. You can also build the command from a checkout
+(`mise run dev` or `cargo build -p ragbits`, see [Contributing](#contributing)). Run without
+`--install-only`, the same script also creates a project and can open it in Claude Code, Codex or
+pi.
 
-```toml
-[project]
-command = ["uv", "run", "python", "-m", "support.app"]
+For a new project, `ragbits init` in the [quick start](#quick-start) installs the Python packages
+for you. To add ragbits to a Python project you already have (Python 3.10 or later):
+
+```sh
+uv add rb2 rb2-adapters-pydantic   # or rb2-adapters-openai, -claude, -langgraph, -pi, -ragbits
 ```
-
-On a shared host, give each deployment a different `[server] port` in its `ragbits.toml`
-(the default is 8000). Local commands verify deployment identity before sending credentials or
-mutations; an occupied port belonging to another deployment is refused. Local project processes
-listen on loopback TCP (`[project] port`, default 8101); only children owned by this launcher are
-routed or treated as healthy. `[project] socket` moves a project onto a Unix socket instead, which
-rules out revision replicas, since each needs its own port.
-
-For containers, mount a separate `RAGBITS_HOME` volume per project. For Kubernetes, use a separate
-namespace and execution-provider deployment per project; do not point independent launchers at
-one provider's workload namespace. An explicit external record store, blob directory or other
-storage also needs a separate location per deployment.
 
 ## Quick start
 
-```bash
-mise r examples:pydantic-travel   # flight-search agent (Pydantic AI) + chat frontend
-mise r examples:openai-travel     # the same agent on the OpenAI Agents SDK
-mise r examples:claude-travel     # the same agent on the Claude Agent SDK
-mise r examples:agui-components   # AG-UI mock server + the event-browser catalog
-mise r examples                   # pick one interactively
+Condensed from [Your first agent](https://ragbits.dev/tutorial-first-agent.html), a 15-minute
+tutorial.
+
+**1. Create a project.**
+
+```sh
+ragbits init --name helpdesk --framework pydantic_ai
+cd helpdesk
 ```
 
-No database service to start: each agent server stores its state in an embedded redb file
-(`./.ragbits/ragbits.redb` in dev), created and migrated automatically on first run.
+`ragbits init` with no flags runs a wizard instead. The other frameworks are `openai_agents` and
+`claude_agent`; Claude needs the `claude` CLI installed and signed in. You get `server.py` (the
+app), `agent.py` (plain Pydantic AI), `config.py` (every value the project reads), an `extensions/`
+folder and `.env`. The coding-agent skills are installed too (see [Documentation](#documentation)).
 
-For a remotely reachable launcher, put login at an authenticating edge (Kubernetes ingress,
-oauth2-proxy/Auth0) and configure the edge-identity plugin. Ragbits refuses a remote bind without it:
+**2. Pick a model.** Set `OPENAI_API_KEY` in `.env`, or try it with no key:
 
-```toml
-[server]
-bind = "0.0.0.0"
-port = 8000
-public_url = "https://ragbits.example.com"
-
-[server.admin_auth]
-plugin = "proxy_headers"
-user_header = "x-auth-request-email"
-name_header = "x-auth-request-user"
-roles_header = "x-ragbits-roles"
-admin_role = "admin"
-trusted_proxies = ["10.0.0.0/8"] # narrow this to the ingress network: any host in it can act as
-                                  # an Administrator and deploy an image (the launcher builds nothing)
+```sh
+echo PYDANTIC_AI_MODEL=test >> .env   # synthetic replies, no provider called
 ```
 
-The edge must strip client-supplied identity headers before injecting its own, and
-`trusted_proxies` is a security boundary rather than a convenience: every host in that range can
-assert an operator identity. The React operator console is at `/admin/`: the project's
-console, with its user and role management.
+**3. Read the agent function** in `server.py`. It runs one turn and yields Pydantic AI's own
+events; the adapter translates them and stores the agent's memory.
 
-If an operator's credentials are stolen, you do not have to wait for the identity provider. From a
-shell on the launcher's own host, `ragbits revoke <subject>` denies that subject immediately —
-every session they hold, on every device. Deliberately unavailable through the
-remote API, because a remote administrator is exactly who might be holding the stolen credential.
-
-Projects run through one **execution provider** (`contract/execution-provider/v1.md`). The default
-runs each project as a child process of the launcher; a `[provider]` section points the launcher at
-a provider service instead — anything speaking the contract:
-
-```toml
-[provider]
-kind = "remote"
-url = "https://ragbits-provider.internal"   # https off loopback, or `insecure = true` for dev
-# credential = "Bearer ..."               # prefer RAGBITS_PROVIDER_CREDENTIAL in the environment
-
-[provider.timeouts]   # every field optional; cluster-scale defaults
-reachability_ms = 1000   # pre-connect probe per candidate instance
-health_ms = 5000         # one /health request
-startup_s = 600          # how long a newly applied project has to converge
-request_s = 15           # one control-plane call to the provider
+```python
+@app.agent(name="helpdesk")
+async def helpdesk(
+    user_input: str,
+    agui_history: list[Any],
+    agent_history: list[ModelMessage],
+    user_context: rb2.UserContext,
+    settings: dict,
+) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
+    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+        async for event in events:
+            yield event
 ```
 
-The launcher reads `get_info` once at boot and refuses to start on a contract-version mismatch or
-an unreachable provider. A registration's `config` is validated against the provider's published
-schema before the call and forwarded verbatim; the launcher never interprets it.
+**4. Run it.**
 
-Then open <http://localhost:5173> and type a message — try keywords like *image*, *think*,
-*plan*, *confirm*, *escalate* or *demo*.
+```sh
+ragbits up
+```
 
-## Install a chat extension
+- **Chat:** open <http://localhost:8000/> and send a message.
+- **Console:** <http://localhost:8000/admin/>. First open the one-time **Create the application
+  owner** link the terminal prints, and create your account within 30 minutes. Each start prints a
+  new link; under `ragbits up -d` it is in `.ragbits/state/server.log`.
+- **Port 8000 taken?** Set `RAGBITS_PORT` ([ports](https://ragbits.dev/operate.html)).
 
-In a running launcher project, run `uv add rb2-feedback`, then `ragbits stop && ragbits start`.
-Reload the chat and send a message to see the feedback controls. The stock chat loads the UI
-from the wheel on the same origin. This needs no Node installation or frontend rebuild.
-Extensions can also supply a sandboxed HTML panel under **Configuration → Plugins** in the launcher.
+**5. Add a tool and a feature.** Tools are the SDK's own. Add one to `agent.py`:
 
-See [installing extensions](website/pages/extensions.md#install),
-[building a web surface](website/pages/chat-plugins.md#package-ui) and
-[embedding the widget](website/pages/embed.md#extension-plugins).
+```python
+@agent.tool_plain
+def order_status(order_id: str) -> str:
+    """Look up an order by its id (like A-1042) and return its delivery status."""
+    return {"A-1042": "shipped"}.get(order_id, "no such order")
+```
 
-## Layout
+Then stop the launcher with Ctrl+C, install a feature and start it in the background:
+
+```sh
+uv add rb2-feedback
+ragbits up -d          # later restarts: ragbits down && ragbits up -d
+ragbits logs           # its log, while it runs in the background
+```
+
+- Every reply now has thumbs up and down.
+- The chat shows a card when the model calls the tool. The test model calls it with made-up
+  arguments; use a real model to look up order A-1042.
+
+> [!WARNING]
+> `ragbits init` writes `RAGBITS_AUTH_DISABLED=1` into `.env`, so every local request shares one
+> development identity. Remove that line and add [sign-in](https://ragbits.dev/ext-auth.html) before
+> other people use the app.
+
+### 🤖 Already have an agent?
+
+Any directory with a `server.py` is a project. This is the smallest one, with a Pydantic AI agent:
+
+```python
+import os
+from collections.abc import AsyncIterator
+from typing import Any
+
+import rb2
+from pydantic_ai import Agent
+from rb2.web import WebChannel
+
+agent = Agent(
+    os.environ.get("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"),
+    instructions="You are a helpful assistant.",
+    defer_model_check=True,  # start without OPENAI_API_KEY; the first turn says what is missing
+)
+
+app = rb2.create_app().add_channel(
+    # The launcher passes the built chat UI in RAGBITS_FRONTEND_DIST; without it, the app has no UI.
+    WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+)
+
+
+@app.agent(name="assistant")
+async def assistant(user_input, agui_history, agent_history, user_context, settings) -> AsyncIterator[Any]:
+    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+        async for event in events:
+            yield event
+
+
+if __name__ == "__main__":
+    app.run()
+```
+
+Then, in that directory:
+
+1. `uv init` (skip it if there is a `pyproject.toml` already), then
+   `uv add rb2 rb2-adapters-pydantic`.
+2. Put `OPENAI_API_KEY` in a `.env` beside `server.py`, or `PYDANTIC_AI_MODEL=test` to try it with
+   no key. The launcher loads that file.
+3. `ragbits up`. Sign-in is on here, so create the owner through the one-time link (as in step 4)
+   and sign in before you chat.
+
+> [!TIP]
+> To test without the launcher:
+>
+> ```sh
+> RAGBITS_AUTH_DISABLED=1 PYDANTIC_AI_MODEL=test uv run server.py
+> ```
+>
+> It serves only the AG-UI endpoint (`POST /agui`) on port 8100, with no chat UI or console. Without
+> `RAGBITS_AUTH_DISABLED=1`, every request gets 401.
+
+OpenAI Agents, LangGraph and v1 agents use the same function with `framework=` set
+(`openai_agents`, `langgraph`, `ragbits`). Claude and pi use an adapter class instead. Each SDK's
+shape is in [Setting up an agent](https://ragbits.dev/agents.html).
+
+## How it fits together
+
+| Layer | What it is | You touch it when |
+| --- | --- | --- |
+| **Serving core** (`rb2`) | `rb2.create_app()`: your agents behind one adapter per SDK, the conversation record, the AG-UI endpoint and the HTTP API. | Always: your `server.py` builds one app. |
+| **Web channel** (`@ragbits/chat`) | The React chat that turns the AG-UI stream into the transcript. Full page, embedded panel or popup. | You brand it, embed it or ship an extension's UI into it. |
+| **Launcher** (`ragbits`) | A Rust binary that runs one project, supervises its processes, proxies them and serves the operator console. | You run `ragbits init` and `ragbits up`, or open the console. |
+
+Every conversation keeps two histories. `agui_history` is what the person saw, and replaying it
+rebuilds the transcript exactly; sharing, search, analytics and evaluations read it.
+`agent_history` is what the model remembers, in the SDK's own format. ragbits never derives one
+from the other. [How ragbits v2 fits together](https://ragbits.dev/docs.html)
+
+## ragbits v1 and v2
+
+| | ragbits v1 (`main`) | ragbits v2 (this branch) |
+| --- | --- | --- |
+| What it is | A library of building blocks for GenAI apps: prompts, LLM calls, document search, agents | A server that puts agents built with other SDKs in front of people |
+| You write | Your pipeline with ragbits' own `Prompt`, `LiteLLM`, `DocumentSearch` and `Agent` | Your agent in Pydantic AI, OpenAI Agents, Claude Agent SDK, LangGraph, pi or v1 |
+| Python import | `ragbits.*` (`ragbits.core`, `ragbits.agents`) | `rb2` (`rb2.web`, `rb2.feedback`) |
+| Install | `pip install ragbits` | `uv add rb2 rb2-adapters-<sdk>`, plus the `ragbits` launcher |
+| Chat UI | `ragbits-chat`, a `ChatInterface` you subclass | Web chat, embeddable widget, Slack, MCP and desktop channels |
+| Conversation storage | Optional history persistence | Every turn recorded in an embedded database, replayable |
+| Features | Modules in the library: vector stores, ingestion, guardrails, evaluation | Packages you install: sign-in, feedback, memory, evaluations, and more |
+| `ragbits` command | The v1 CLI for prompts and vector stores | The launcher: `ragbits init`, `ragbits up` |
+
+Both have a command called `ragbits`, so check which one your environment runs: `which ragbits` and
+`ragbits --version`. Your v1 agent or `ChatInterface` can run behind v2 through
+`rb2-adapters-ragbits` with a new `server.py` as its entry point: see [Move from v1 to
+v2](https://ragbits.dev/migration.html).
+
+## Repository layout
 
 | Path | What it is |
 | --- | --- |
-| `launcher/ragbits/` | The launcher (Rust). `launcher/console/` is its operator console (own npm workspace, compiled into the binary). |
-| `core/rb2/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `rb2.ext.identity` (who a request is for, behind a provider seam). |
-| `core/rb2-db/` | The core's storage seam: the `rb2-db` wheel (redb behind PyO3). |
-| `adapters/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`, `ragbits`, `pi`, `langgraph`). |
-| `extensions/rb2-*/` | Installable extensions, one per distribution, and the providers that plug into them (`rb2-auth-github` beside `rb2-auth`). UI-shipping ones carry their frontend plugin under `src/rb2/*/ui/`. See [Integration kinds](website/pages/docs.md). |
-| `channels/` | Channels: `channels/web/` is the web channel's frontend workspace ([channels/web/README.md](channels/web/README.md)), `channels/rb2-slack/` the Slack channel. |
-| `examples/` | Runnable agents: the travel agent on several SDKs, classification demos, a multi-agent concierge. |
-| `website/` | **The documentation** — the public site: one Markdown page per topic in `website/pages/`, built by `bin/build_website.py`. |
-| `CONTEXT-MAP.md`, `*/CONTEXT.md` | **Vocabulary** — the six bounded contexts and one glossary per context, next to its code. |
+| `core/rb2/` | The serving core (`rb2`). `core/rb2-db/` is its embedded storage (redb, built in Rust). |
+| `adapters/` | One adapter package per agent SDK. |
+| `extensions/` | The installable features, one `rb2-*` package each, with their providers (`rb2-auth-github` beside `rb2-auth`). |
+| `channels/` | `web/` (the chat frontend's npm workspace), `rb2-slack/`, `rb2-mcp/`, `rb2-desktop/`. |
+| `launcher/` | The `ragbits` launcher (Rust) and its operator console. |
+| `examples/` | Runnable projects: the same travel agent on several SDKs, an extension tour, a multi-agent concierge and more. See [examples/README.md](examples/README.md). |
+| `skills/` | Skills for coding agents that build on ragbits v2. |
+| `website/` | The documentation site, one Markdown page per topic in `website/pages/`. |
 
 ## Documentation
 
-- **[website/](website/README.md)** — the documentation: the overview and its integration kinds,
-  guides, channels, one page per extension, tutorials and the operator's pages
-  (`mise run website`, then http://localhost:8400/).
-- **[CONTEXT-MAP.md](CONTEXT-MAP.md)** — the bounded contexts and the words that change meaning
-  across a line; each context's `CONTEXT.md` is its glossary.
+The documentation lives at [ragbits.dev](https://ragbits.dev/), built from
+[`website/pages/`](website/README.md). Start with:
 
-## Tests
+- [Your first agent](https://ragbits.dev/tutorial-first-agent.html), the tutorial behind the quick
+  start
+- [How ragbits v2 fits together](https://ragbits.dev/docs.html), the overview and the six ways to
+  integrate
+- [Setting up an agent](https://ragbits.dev/agents.html) and
+  [Extensions](https://ragbits.dev/extensions.html)
+- [Run a project](https://ragbits.dev/operate.html) and the [CLI
+  reference](https://ragbits.dev/cli.html)
+- [Build an extension](https://ragbits.dev/tutorial-build-extension.html)
 
-```bash
-uv run pytest tests/              # Python (storage is a temp redb file — no services needed)
-cd channels/web && npm test           # frontend (vitest)
-cargo test -p ragbits               # launcher
+To read it locally, run `mise run website` and open <http://localhost:8400/>.
+
+**Coding agents.** `ragbits skills` installs [skills](skills/README.md) for Claude Code, Codex and
+pi into your project, so your coding agent knows the v2 API. `ragbits init` does this for you.
+
+## Contributing
+
+Set up a checkout with [mise](https://mise.jdx.dev) and a Rust toolchain, then run an example
+behind the launcher:
+
+```sh
+git clone https://github.com/deepsense-ai/ragbits.git && cd ragbits
+git switch v2                         # main is ragbits v1
+mise install                          # the pinned Python, Node and uv
+uv sync                               # every workspace package, editable, in one venv
+(cd channels/web && npm ci)           # the web channel's workspace
+echo PYDANTIC_AI_MODEL=test > .env    # or OPENAI_API_KEY=... for real answers
+mise run dev                          # builds the launcher, chat and console; chat on :8000
 ```
+
+[CONTRIBUTING.md](CONTRIBUTING.md#run-it) explains what `mise run dev` starts and how to run another
+example. After editing the `rb2-db` Rust, run `mise run db:dev`. Before writing an adapter,
+extension or channel, read [Six ways to integrate](https://ragbits.dev/docs.html). Before a pull
+request, run `mise run check` and `mise run test` (and `mise run docs:check` for docs).
+[CONTRIBUTING.md](CONTRIBUTING.md) lists every check a pull request has to pass, and the commit and
+vocabulary conventions. Questions and ideas go to
+[GitHub Issues](https://github.com/deepsense-ai/ragbits/issues); report security issues as described
+in [SECURITY.md](SECURITY.md).
+
+## License
+
+ragbits is licensed under the [MIT License](LICENSE).
