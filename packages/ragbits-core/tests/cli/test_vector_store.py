@@ -75,20 +75,20 @@ def vector_store_factory_for_remove() -> VectorStore:
     return _vector_store_for_remove
 
 
-def test_vector_store_cli_no_store():
+def test_vector_store_cli_no_store(cli_runner: CliRunner):
     """
     Test the vector-store CLI command with no store.
 
     Args:
         cli_runner: A CLI runner fixture.
     """
-    runner = CliRunner(mix_stderr=False)
+    runner = cli_runner
     result = runner.invoke(vector_stores_app, ["list"])
     assert "You need to provide the vector store instance to be used" in result.stderr
 
 
-def test_vector_store_list():
-    runner = CliRunner(mix_stderr=False)
+def test_vector_store_list(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         vector_stores_app,
         ["--factory-path", "cli.test_vector_store:vector_store_factory", "list"],
@@ -99,8 +99,8 @@ def test_vector_store_list():
     assert "entry 3" in result.stdout
 
 
-def test_vector_store_list_limit_offset():
-    runner = CliRunner(mix_stderr=False)
+def test_vector_store_list_limit_offset(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         vector_stores_app,
         ["--factory-path", "cli.test_vector_store:vector_store_factory", "list", "--limit", "1", "--offset", "1"],
@@ -111,8 +111,8 @@ def test_vector_store_list_limit_offset():
     assert "entry 3" not in result.stdout
 
 
-def test_vector_store_list_columns():
-    runner = CliRunner(mix_stderr=False)
+def test_vector_store_list_columns(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         vector_stores_app,
         ["--factory-path", "cli.test_vector_store:vector_store_factory", "list", "--columns", "id,text,metadata"],
@@ -142,8 +142,8 @@ def test_vector_store_list_columns():
     assert "another_key" not in result.stdout
 
 
-def test_vector_store_list_columns_non_existent():
-    runner = CliRunner(mix_stderr=False)
+def test_vector_store_list_columns_non_existent(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         vector_stores_app,
         ["--factory-path", "cli.test_vector_store:vector_store_factory", "list", "--columns", "id,text,non_existent"],
@@ -152,8 +152,8 @@ def test_vector_store_list_columns_non_existent():
     assert "Unknown column: non_existent" in result.stderr
 
 
-def test_vector_store_remove():
-    runner = CliRunner(mix_stderr=False)
+def test_vector_store_remove(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         vector_stores_app,
         [
@@ -179,8 +179,8 @@ def test_vector_store_remove():
     assert "entry 3" not in result.stdout
 
 
-def test_vector_store_query():
-    runner = CliRunner(mix_stderr=False)
+def test_vector_store_query(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         vector_stores_app,
         [
@@ -199,9 +199,9 @@ def test_vector_store_query():
     assert "entry 3" not in result.stdout
 
 
-def test_vector_store_list_json():
+def test_vector_store_list_json(cli_runner: CliRunner):
     autoregister()
-    runner = CliRunner(mix_stderr=False)
+    runner = cli_runner
     result = runner.invoke(
         root_app,
         [
@@ -223,9 +223,9 @@ def test_vector_store_list_json():
     cli_state.output_type = CliState.output_type
 
 
-def test_vector_store_query_json():
+def test_vector_store_query_json(cli_runner: CliRunner):
     autoregister()
-    runner = CliRunner(mix_stderr=False)
+    runner = cli_runner
     result = runner.invoke(
         root_app,
         [
