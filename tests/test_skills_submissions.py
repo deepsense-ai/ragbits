@@ -132,17 +132,27 @@ async def test_publish_refused_when_another_author_has_name(
         await submissions.publish(tenant, "alice", "review")
 
 
-async def test_publish_refused_while_one_is_open(
-    submissions: Submissions, service: SkillService, publisher: FakePublisher, tenant: str
+@pytest.mark.parametrize("state", ["open", "changes_requested", "checks_failed"])
+async def test_author_publishes_again_into_their_open_pr(
+    submissions: Submissions, service: SkillService, publisher: FakePublisher, tenant: str, state: SubmissionState
 ) -> None:
     await service.import_files(tenant, "alice", "review", FILES)
+    await service.import_files(tenant, "bob", "review", FILES)
     await submissions.publish(tenant, "alice", "review")
-    publisher.states[1] = "changes_requested"
+    publisher.states[1] = state
     await submissions.refresh(tenant)
+    fixed = {**FILES, "references/checklist.md": b"- tests\n- lint"}
+    record = await service.import_files(tenant, "alice", "review", fixed, replace_existing=True)
 
-    with pytest.raises(SkillAlreadyExists):
-        await submissions.publish(tenant, "alice", "review")
-    assert len(publisher.proposed) == 1
+    assert await submissions.check(tenant, "alice", "review") == "publish"
+    again = await submissions.publish(tenant, "alice", "review", notes="fixed the checks")
+
+    assert len(publisher.proposed) == 2 and publisher.proposed[1]["files"] == fixed
+    assert (again.revision, again.notes, again.pull.state) == (record.revision, "fixed the checks", "open")
+    assert await submissions.for_user(tenant, "alice") == {"review": again}
+    with pytest.raises(NameTaken):
+        await submissions.publish(tenant, "bob", "review")
+    assert len(publisher.proposed) == 2
 
 
 async def test_publish_refused_while_someone_else_has_the_name_in_review(

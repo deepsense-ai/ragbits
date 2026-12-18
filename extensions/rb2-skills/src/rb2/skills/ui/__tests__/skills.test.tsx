@@ -260,11 +260,11 @@ describe('SkillsPanel publishing', () => {
         expect(screen.getByTestId('publish-refund')).toBeInTheDocument()
     })
 
-    it('hides publish new version while a version with failed checks is still open', () => {
-        panel({ company: [company({ mine: true, draft: true, submission: submission({ state: 'checks_failed', kind: 'version' }) })], onPublish: vi.fn() })
+    it.each(['changes_requested', 'checks_failed'] as const)('keeps publish new version on a version whose %s', (state) => {
+        panel({ company: [company({ mine: true, draft: true, submission: submission({ state, kind: 'version' }) })], onPublish: vi.fn() })
         openCompany()
-        expect(screen.getByTestId('submission-refund')).toHaveAttribute('data-state', 'checks_failed')
-        expect(screen.queryByTestId('publish-version-refund')).toBeNull()
+        expect(screen.getByTestId('submission-refund')).toHaveAttribute('data-state', state)
+        expect(screen.getByTestId('publish-version-refund')).toBeInTheDocument()
     })
 
     it('contrib add toggles to remove', async () => {

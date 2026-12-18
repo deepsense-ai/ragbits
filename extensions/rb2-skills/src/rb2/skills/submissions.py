@@ -6,8 +6,10 @@ Publishing a skill for the first time and publishing a new version of one's own 
 one action, :meth:`Submissions.publish`; :meth:`Submissions.edit` gives the author a personal
 working copy of their company skill to change first.
 
-A name is in review for one person at a time: publishing is refused while anyone has a pull
-request of that name open, and a first publish of a name the mirror holds is refused too.
+A name is in review for one person at a time: publishing is refused while anyone else has a pull
+request of that name open, and a first publish of a name the mirror holds is refused too. The
+author may always publish again into their own open pull request (in review, changes requested or
+checks failed), which is how they answer the review or fix the checks.
 
 The dev team merges, closes or reopens the pull request on GitHub; its checks (the repo's CI
 validating the skill) can fail, which the author fixes by publishing again. A poller syncs the repos, then
@@ -40,12 +42,13 @@ SubmissionState = Literal["open", "changes_requested", "checks_failed", "merged"
 #: ``remove`` is reserved for a pull request that deletes a company skill; nothing opens one yet.
 SubmissionKind = Literal["publish", "version", "remove"]
 
-#: States in which the pull request may still change, and which block another publish of the name.
+#: States in which the pull request may still change; they block anyone else's publish of the name,
+#: while its author may publish into it again.
 OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested", "checks_failed"})
 #: States :meth:`Submissions.refresh` reads again: open ones, and closed ones, which can be reopened.
 #: A ``merged`` row is one the mirror has not caught up with yet; it settles without reading GitHub.
 FOLLOWED_STATES: frozenset[str] = OPEN_STATES | {"closed", "merged"}
-#: States that keep anyone else from publishing the name, and its author from publishing it again.
+#: States that keep anyone else from publishing the name; of these only ``merged`` also stops its author.
 BLOCKING_STATES: frozenset[str] = OPEN_STATES | {"merged"}
 
 
@@ -182,12 +185,17 @@ class Submissions:
 
     @staticmethod
     def _refuse_blocked(view: ReadView, tenant_id: str, user_id: str, name: str) -> None:
-        """Refuse a publish of ``name`` while a pull request of it is in review, the caller's or anyone's."""
+        """Refuse a publish of ``name`` while someone else's pull request of it is in review, or the caller's is merged.
+
+        The caller's own open pull request does not block: publishing again updates it.
+        """
         for key, row in view.prefix(SUBMISSIONS, tenant_id):
             if key[2] != name or row["state"] not in BLOCKING_STATES:
                 continue
             if key[1] == user_id:
-                raise SkillAlreadyExists(f"{name!r} is already in review")
+                if row["state"] in OPEN_STATES:
+                    continue
+                raise SkillAlreadyExists(f"{name!r} is merged and not in the company skills yet")
             raise NameTaken(f"someone else's skill called {name!r} is already in review")
 
     async def for_user(self, tenant_id: str, user_id: str) -> dict[str, Submission]:

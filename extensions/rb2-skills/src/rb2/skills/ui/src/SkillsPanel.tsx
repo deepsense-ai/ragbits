@@ -214,7 +214,8 @@ function CompanyRow({ skill, busy, publishing, onEditCompany, onPublish, onSetAd
 }) {
     const [notes, setNotes] = useState('')
     const submission = skill.submission
-    const inReview = submission != null && submission.state !== 'closed'
+    // The author may publish into their own pull request again unless it is waiting for a reviewer or merged.
+    const inReview = submission?.state === 'open' || submission?.state === 'merged'
     return (
         <li className="agui-card p-3" data-testid={`company-skill-${skill.name}`} data-tier={skill.tier}>
             <div className="flex items-start gap-3">
