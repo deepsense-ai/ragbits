@@ -22,8 +22,8 @@ def add_numbers(a: int, b: int) -> int:
     return a + b
 
 
-def test_add_numbers_cli_trace_handler_with_verbose():
-    runner = CliRunner(mix_stderr=False)
+def test_add_numbers_cli_trace_handler_with_verbose(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(root_app, ["--verbose", "mock", "add-numbers", "4", "2"])
     if os.getenv("RAGBITS_VERBOSE"):
         assert os.getenv("RAGBITS_VERBOSE") == "0", "Should run test with RAGBITS_VERBOSE=0"
@@ -34,9 +34,9 @@ def test_add_numbers_cli_trace_handler_with_verbose():
     clear_trace_handlers()
 
 
-def test_add_numbers_cli_trace_handler_with_set_cli():
+def test_add_numbers_cli_trace_handler_with_set_cli(cli_runner: CliRunner):
     set_trace_handlers("cli")
-    runner = CliRunner(mix_stderr=False)
+    runner = cli_runner
     result = runner.invoke(root_app, ["mock", "add-numbers", "4", "2"])
     if os.getenv("RAGBITS_VERBOSE"):
         assert os.getenv("RAGBITS_VERBOSE") == "0", "Should run test with RAGBITS_VERBOSE=0"
@@ -47,9 +47,9 @@ def test_add_numbers_cli_trace_handler_with_set_cli():
     clear_trace_handlers()
 
 
-def test_no_cli_trace_handler():
+def test_no_cli_trace_handler(cli_runner: CliRunner):
     clear_trace_handlers()
-    runner = CliRunner(mix_stderr=False)
+    runner = cli_runner
     result = runner.invoke(root_app, ["mock", "add-numbers", "4", "2"])
     if os.getenv("RAGBITS_VERBOSE"):
         assert os.getenv("RAGBITS_VERBOSE") == "0", "Should run test with RAGBITS_VERBOSE=0"
