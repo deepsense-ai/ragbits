@@ -27,3 +27,11 @@ from ragbits.core.utils.helpers import batched
 def test_batched(input_data: list[int], batch_size: int, expected: list[list[int]]) -> None:
     result = list(batched(input_data, batch_size))
     assert result == expected
+
+
+@pytest.mark.parametrize("batch_size", [0, -1])
+def test_batched_rejects_non_positive_size(batch_size: int) -> None:
+    items = iter([1, 2])
+    with pytest.raises(ValueError, match="batch_size must be positive"):
+        list(batched(items, batch_size))
+    assert list(items) == [1, 2]

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Raise an error for non-positive batch sizes. A zero batch size previously skipped every input item.
 - Added support for pydantic models in `convert_function_to_function_schema`
 
 ## 1.6.2 (2026-03-26)
