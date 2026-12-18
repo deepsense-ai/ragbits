@@ -126,19 +126,18 @@ class HookManager(Generic[LLMClientOptionsT, PromptInputT, PromptOutputT]):
     def _find_confirmation(
         tool_confirmations: list[dict[str, Any]],
         confirmation_id: str,
-        tool_name: str,
     ) -> dict[str, Any] | None:
         """
-        Find a matching confirmation entry.
+        Find the confirmation entry for this exact tool call.
 
-        Tries exact confirmation_id match first, then falls back to tool_name match.
-        The tool_name fallback handles cross-turn scenarios where the LLM regenerates
-        arguments with cosmetic differences, changing the hash.
+        Only an exact `confirmation_id` match counts: the id covers the tool name and its arguments,
+        so approving one call never approves the same tool with different arguments. Chat layers
+        avoid argument drift across turns by replaying the approved call
+        (see `Agent.execute_tool_directly`), not by loosening this match.
 
         Args:
             tool_confirmations: List of confirmation entries from context
             confirmation_id: The computed confirmation ID for this tool call
-            tool_name: The name of the tool being called
 
         Returns:
             The matching confirmation entry, or None if not found
@@ -146,11 +145,6 @@ class HookManager(Generic[LLMClientOptionsT, PromptInputT, PromptOutputT]):
         for conf in tool_confirmations:
             if conf.get("confirmation_id") == confirmation_id:
                 return conf
-
-        for conf in tool_confirmations:
-            if conf.get("tool_name") == tool_name:
-                return conf
-
         return None
 
     async def execute_pre_tool(
@@ -189,7 +183,7 @@ class HookManager(Generic[LLMClientOptionsT, PromptInputT, PromptOutputT]):
                 return result, None
 
             elif result.decision == "ask":
-                matched = self._find_confirmation(context.tool_confirmations, confirmation_id, tool_call.name)
+                matched = self._find_confirmation(context.tool_confirmations, confirmation_id)
 
                 if matched is not None:
                     if matched.get("confirmed"):
