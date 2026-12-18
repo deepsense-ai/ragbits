@@ -6,12 +6,14 @@ pass, and the conventions the repository holds itself to.
 ## Set up
 
 You need [mise](https://mise.jdx.dev), which installs the pinned Python, Node and uv, and a Rust
-toolchain (`rustup`) for the launcher and the storage wheel.
+toolchain (`rustup`), which builds the launcher and the `rb2-db` storage wheel. ragbits v2 lives on
+the `v2` branch; `main` is ragbits v1.
 
 ```sh
 git clone https://github.com/deepsense-ai/ragbits.git
 cd ragbits
-mise install
+git switch v2
+mise install                    # the pinned Python, Node and uv
 uv sync                         # every workspace package, editable, in one venv
 (cd channels/web && npm ci)     # the web channel's workspace
 ```
@@ -20,11 +22,25 @@ No database service is needed: storage is an embedded file created on first run.
 Rust in `core/rb2-db`, run `mise run db:dev`; a plain `uv sync` can leave a stale native module in
 the venv.
 
-Run an example to see everything working:
+## Run it
 
 ```sh
-mise run examples               # pick one interactively
+echo PYDANTIC_AI_MODEL=test > .env    # or OPENAI_API_KEY=... for real answers
+mise run dev                          # trip_concierge behind the launcher
 ```
+
+`mise run dev` builds the launcher (`target/debug/ragbits`, which mise puts on your PATH), the chat
+and the operator console, then runs `examples/trip_concierge` behind the launcher with a
+development sign-in server. It prints its addresses: the chat at <http://localhost:8000/>, the
+console at <http://localhost:8000/admin/> and the issuer on :9000. When a port is taken it takes
+the next free one and says so. Open the one-time **Create the application owner** link it prints to
+create your account.
+
+Run another example with `mise run dev <example>`, for example `mise run dev extension_tour`.
+`mise run examples` lists the examples that run on their own, without the launcher.
+
+Write only the values you need into `.env`. Copying `.env.example` whole brings in values of `0` and
+`1`, and mise then masks every `0` and `1` in task output, including the ports and the owner link.
 
 ## Checks
 
