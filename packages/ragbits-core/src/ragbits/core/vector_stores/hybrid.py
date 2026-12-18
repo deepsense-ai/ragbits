@@ -66,8 +66,9 @@ class HybridSearchVectorStore(VectorStore):
         """
         retrieve_tasks = (vector_store.retrieve(text, options) for vector_store in self.vector_stores)
         results = await asyncio.gather(*retrieve_tasks)
+        joined = self.retrieval_strategy.join(results)
 
-        return self.retrieval_strategy.join(results)
+        return joined if options is None else joined[: options.k]
 
     @traceable
     async def remove(self, ids: list[UUID]) -> None:

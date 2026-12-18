@@ -3,8 +3,9 @@ import uuid
 import pytest
 
 from ragbits.core.embeddings.dense import NoopEmbedder
-from ragbits.core.vector_stores.base import VectorStoreEntry
+from ragbits.core.vector_stores.base import VectorStoreEntry, VectorStoreOptions, VectorStoreResult
 from ragbits.core.vector_stores.hybrid import HybridSearchVectorStore
+from ragbits.core.vector_stores.hybrid_strategies import ReciprocalRankFusion
 from ragbits.core.vector_stores.in_memory import InMemoryVectorStore
 
 
@@ -124,3 +125,39 @@ async def test_hybrid_retrieve(entries: list[VectorStoreEntry]):
     entries_order = [2, 5, 3, 1, 4, 0]
     assert [r.entry for r in results] == [entries[i] for i in entries_order]
     assert [r.score for r in results] == [max(s.score for s in r.subresults) for r in results]
+
+
+def _fixed_score_store(entries: list[VectorStoreEntry], scores: list[float]) -> InMemoryVectorStore:
+    class FixedScoreStore(InMemoryVectorStore):
+        async def retrieve(  # noqa: PLR6301
+            self, text: str, options: VectorStoreOptions | None = None
+        ) -> list[VectorStoreResult]:
+            return [
+                VectorStoreResult(entry=entry, vector=[0.0], score=score)
+                for entry, score in zip(entries, scores, strict=False)
+            ]
+
+    return FixedScoreStore(embedder=NoopEmbedder())
+
+
+async def test_hybrid_retrieve_returns_at_most_k_after_fusion(entries: list[VectorStoreEntry]):
+    vs_hybrid = HybridSearchVectorStore(
+        _fixed_score_store(entries[:3], [0.9, 0.8, 0.7]),
+        _fixed_score_store(entries[3:6], [0.95, 0.85, 0.75]),
+    )
+
+    results = await vs_hybrid.retrieve("query", VectorStoreOptions(k=2))
+
+    assert [r.score for r in results] == [0.95, 0.9]
+
+
+async def test_hybrid_retrieve_keeps_fused_scores_that_passed_child_thresholds(entries: list[VectorStoreEntry]):
+    vs_hybrid = HybridSearchVectorStore(
+        _fixed_score_store(entries[:3], [0.9, 0.8, 0.7]),
+        _fixed_score_store(entries[:3], [0.9, 0.8, 0.7]),
+        retrieval_strategy=ReciprocalRankFusion(),
+    )
+
+    results = await vs_hybrid.retrieve("query", VectorStoreOptions(k=2, score_threshold=0.5))
+
+    assert [r.entry for r in results] == entries[:2]
