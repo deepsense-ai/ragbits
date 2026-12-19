@@ -42,8 +42,8 @@ def add_custom_source_to_path():
         ("test*.txt", 4),
     ],
 )
-def test_ingest(pattern: str, num_expected: int) -> None:
-    runner = CliRunner(mix_stderr=False)
+def test_ingest(pattern: str, num_expected: int, cli_runner: CliRunner) -> None:
+    runner = cli_runner
     with tempfile.TemporaryDirectory() as temp_dir:
         # Create multiple test files
         test_files = [

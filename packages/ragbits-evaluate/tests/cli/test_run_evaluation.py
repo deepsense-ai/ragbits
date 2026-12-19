@@ -33,8 +33,8 @@ def document_search_metrics() -> MetricSet:
     return MetricSet(DocumentSearchPrecisionRecallF1(matching_strategy=RougeChunkMatch(threshold=0.5)))
 
 
-def test_run_evaluation() -> None:
-    runner = CliRunner(mix_stderr=False)
+def test_run_evaluation(cli_runner: CliRunner) -> None:
+    runner = cli_runner
     result = runner.invoke(
         eval_app,
         [

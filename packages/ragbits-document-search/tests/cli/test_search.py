@@ -18,20 +18,20 @@ sys.path.append(str(projects_dir))
 factory_path = "project_with_instance_factory.factories:create_document_search_instance_with_documents"
 
 
-def test_no_object():
+def test_no_object(cli_runner: CliRunner):
     """
     Test the document-search CLI command with no DocumentSearch object.
 
     Args:
         cli_runner: A CLI runner fixture.
     """
-    runner = CliRunner(mix_stderr=False)
+    runner = cli_runner
     result = runner.invoke(ds_app, ["search"])
     assert "You need to provide the document search instance to be used" in result.stderr
 
 
-def test_search():
-    runner = CliRunner(mix_stderr=False)
+def test_search(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         ds_app,
         ["--factory-path", factory_path, "search", "example query"],
@@ -42,8 +42,8 @@ def test_search():
     assert "Baz document" in result.stdout
 
 
-def test_search_limit():
-    runner = CliRunner(mix_stderr=False)
+def test_search_limit(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         ds_app,
         ["--factory-path", factory_path, "search", "--k", "2", "example query"],
@@ -54,8 +54,8 @@ def test_search_limit():
     assert "Baz document" not in result.stdout
 
 
-def test_search_columns():
-    runner = CliRunner(mix_stderr=False)
+def test_search_columns(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         ds_app,
         ["--factory-path", factory_path, "search", "example query", "--columns", "document_meta,location"],
@@ -69,8 +69,8 @@ def test_search_columns():
     assert "<DocumentType.TXT: 'txt'>" in result.stdout
 
 
-def test_search_nested_columns():
-    runner = CliRunner(mix_stderr=False)
+def test_search_nested_columns(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         ds_app,
         [
@@ -92,8 +92,8 @@ def test_search_nested_columns():
     assert "Location Page Number" in result.stdout
 
 
-def test_search_columns_non_existent():
-    runner = CliRunner(mix_stderr=False)
+def test_search_columns_non_existent(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         ds_app,
         [
@@ -109,8 +109,8 @@ def test_search_columns_non_existent():
     assert "Unknown column: non_existent" in result.stderr
 
 
-def test_search_nested_columns_non_existent():
-    runner = CliRunner(mix_stderr=False)
+def test_search_nested_columns_non_existent(cli_runner: CliRunner):
+    runner = cli_runner
     result = runner.invoke(
         ds_app,
         [
@@ -126,9 +126,9 @@ def test_search_nested_columns_non_existent():
     assert "Unknown column: location.non_existent" in result.stderr
 
 
-def test_search_json():
+def test_search_json(cli_runner: CliRunner):
     autoregister()
-    runner = CliRunner(mix_stderr=False)
+    runner = cli_runner
     result = runner.invoke(
         root_app,
         [
