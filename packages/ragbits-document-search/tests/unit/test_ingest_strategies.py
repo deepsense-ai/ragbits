@@ -124,5 +124,5 @@ async def test_batched_ingest_strategy_fails_documents_on_zero_index_batch_size(
     # Indexing errors per doc
     assert len(results.successful) == 0
     assert len(results.failed) == 2
-    assert all(result.error.type is ValueError for result in results.failed)
+    assert all(result.error is not None and result.error.type is ValueError for result in results.failed)
     assert await vector_store.list() == []
