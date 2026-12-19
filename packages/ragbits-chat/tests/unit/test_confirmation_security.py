@@ -45,8 +45,8 @@ class ConfirmingChat(ChatInterface):
             hooks=[confirmation_hook],
             history=history,
         )
-        for response in await self.resolve_pending_confirmations(agent, context):
-            yield response
+        for update in await self.resolve_pending_confirmations(agent, context):
+            yield update
         yield self.create_text_response("done")
 
 
@@ -90,7 +90,7 @@ class DriftingChat(ChatInterface):
         self, message: str, history: ChatFormat, context: ChatContext
     ) -> AsyncGenerator[ChatResponseUnion, None]:
         DriftingChat.turn += 1
-        path = "/tmp/report.txt" if DriftingChat.turn == 1 else "/tmp/report.txt "  # drifted on turn 2
+        path = "report.txt" if DriftingChat.turn == 1 else "report.txt "  # drifted on turn 2
         agent: Agent = Agent(
             llm=MockLLM(
                 default_options=MockLLMOptions(
@@ -109,8 +109,8 @@ class DriftingChat(ChatInterface):
             hooks=[confirmation_hook],
             history=history,
         )
-        for response in await self.resolve_pending_confirmations(agent, context):
-            yield response
+        for update in await self.resolve_pending_confirmations(agent, context):
+            yield update
         async for response in agent.run_streaming(message):
             if isinstance(response, ConfirmationRequest):
                 yield self.create_state_update(self.create_pending_confirmation_state(response))
@@ -150,5 +150,5 @@ def test_confirmed_tool_runs_once_with_approved_arguments_despite_llm_drift() ->
         )
     )
 
-    assert executed == ["/tmp/report.txt"]
+    assert executed == ["report.txt"]
     assert not any(e["type"] == "confirmation_request" for e in second)

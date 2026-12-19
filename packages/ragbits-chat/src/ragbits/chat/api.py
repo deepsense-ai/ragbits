@@ -325,7 +325,11 @@ class RagbitsAPI:
         if "state" in request.context or "signature" in request.context:
             state = request.context.get("state", {})
             signature = request.context.get("signature", "")
-            if not ChatInterface.verify_state(state, signature):
+            if (
+                not isinstance(signature, str)
+                or not signature.isascii()
+                or not ChatInterface.verify_state(state, signature)
+            ):
                 logger.warning(f"Invalid state signature received for message {chat_context.message_id}")
                 record_metric(
                     ChatCounterMetric.API_ERROR_COUNT,

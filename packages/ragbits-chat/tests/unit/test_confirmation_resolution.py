@@ -145,3 +145,33 @@ async def test_resolve_pending_confirmations_unknown_confirmation_id_is_ignored(
 @pytest.fixture(autouse=True)
 def _secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RAGBITS_SECRET_KEY", "test-secret")
+
+
+async def test_multiple_pending_calls_consume_each_decision_once() -> None:
+    iface = _Dummy()
+    agent = AsyncMock()
+    agent.history = []
+    agent.execute_tool_directly.return_value = ToolCallResult(id="a", name="send", arguments={}, result="ok")
+    state: dict = {"topic": "hello"}
+    for key in ("a", "b"):
+        request = ConfirmationRequest(
+            confirmation_id=key, tool_call_id=key, tool_name="send", tool_description="send", arguments={"text": key}
+        )
+        state = iface.create_pending_confirmation_state(request, state)
+    decision = {"confirmation_id": "a", "confirmed": True}
+    context = ChatContext(
+        state=state, tool_confirmations=[decision, decision, {"confirmation_id": "b", "confirmed": "false"}]
+    )
+
+    responses = await iface.resolve_pending_confirmations(agent, context)
+
+    agent.execute_tool_directly.assert_awaited_once()
+    assert agent.execute_tool_directly.await_args.kwargs["arguments"] == {"text": "a"}
+    assert context.state == {"topic": "hello", "pending_confirmations": {"b": state["pending_confirmations"]["b"]}}
+    assert responses[-1] == iface.create_state_update(context.state)
+    assert await iface.resolve_pending_confirmations(agent, context) == []
+
+    context.tool_confirmations = [{"confirmation_id": "b", "confirmed": False}]
+    responses = await iface.resolve_pending_confirmations(agent, context)
+    assert responses[-1] == iface.create_state_update({"topic": "hello"})
+    agent.execute_tool_directly.assert_awaited_once()

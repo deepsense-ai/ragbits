@@ -148,13 +148,15 @@ class TestPreToolExecution:
         ctx: AgentRunContext = AgentRunContext(
             tool_confirmations=[{"confirmation_id": approved_id, "tool_name": "test_tool", "confirmed": True}]
         )
-        other_call = ToolCall(id="call_2", type="function", name="test_tool", arguments='{"arg1": "rm -rf /"}')
+        other_call = ToolCall.model_validate(
+            {"id": "call_2", "type": "function", "name": "test_tool", "arguments": '{"arg1": "other"}'}
+        )
 
         result, confirmation = await manager.execute_pre_tool(other_call, ctx)
 
         assert result.decision == "ask"
         assert confirmation is not None
-        assert confirmation.arguments == {"arg1": "rm -rf /"}
+        assert confirmation.arguments == {"arg1": "other"}
 
     @pytest.mark.asyncio
     async def test_tool_name_fallback_does_not_match_different_tool(

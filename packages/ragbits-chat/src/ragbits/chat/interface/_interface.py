@@ -293,25 +293,18 @@ class ChatInterface(ABC):
         return PlanItemResponse(content=PlanItemContent(task=task))
 
     @staticmethod
-    def create_pending_confirmation_state(request: ConfirmationRequest) -> dict[str, Any]:
-        """
-        Build the state-dict fragment that records a pending confirmation.
-
-        Merge this into ``ChatContext.state`` (via ``create_state_update``) whenever a
-        ``ConfirmationRequest`` is streamed to the frontend. On the continuation turn,
-        ``resolve_pending_confirmations`` uses this fragment to replay the approved
-        tool with its original arguments — avoiding LLM regeneration and the fragile
-        confirmation_id hash match.
-        """
-        return {
-            "pending_confirmations": {
-                request.confirmation_id: {
-                    "tool_call_id": request.tool_call_id,
-                    "tool_name": request.tool_name,
-                    "arguments": request.arguments,
-                }
-            }
+    def create_pending_confirmation_state(
+        request: ConfirmationRequest, state: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Return a new chat state with this request added to any pending confirmations."""
+        state = state or {}
+        pending = dict(state.get("pending_confirmations", {}))
+        pending[request.confirmation_id] = {
+            "tool_call_id": request.tool_call_id,
+            "tool_name": request.tool_name,
+            "arguments": request.arguments,
         }
+        return {**state, "pending_confirmations": pending}
 
     async def resolve_pending_confirmations(
         self,
@@ -342,17 +335,19 @@ class ChatInterface(ABC):
             UI responses (e.g. LiveUpdates) the caller should yield before continuing
             the agent run. Empty list if there are no pending confirmations to resolve.
         """
-        pending_map: dict[str, dict[str, Any]] = context.state.get("pending_confirmations", {}) or {}
+        pending_map = dict(context.state.get("pending_confirmations") or {})
         confirmations = context.tool_confirmations or []
         if not pending_map or not confirmations:
             return []
 
-        agent_context: AgentRunContext = AgentRunContext(tool_confirmations=list(confirmations))
         responses: list[ChatResponseUnion] = []
 
         for entry in confirmations:
             confirmation_id = entry.get("confirmation_id")
-            pending = pending_map.get(confirmation_id) if confirmation_id else None
+            if not isinstance(confirmation_id, str) or not isinstance(entry.get("confirmed"), bool):
+                continue
+            # Consume each decision once, even if the client repeats it in this turn.
+            pending = pending_map.pop(confirmation_id, None)
             if pending is None:
                 continue
 
@@ -365,7 +360,7 @@ class ChatInterface(ABC):
                     tool_call_id=tool_call_id,
                     tool_name=tool_name,
                     arguments=arguments,
-                    context=agent_context,
+                    context=AgentRunContext(tool_confirmations=[entry]),
                 )
                 responses.append(
                     self.create_live_update(
@@ -390,6 +385,12 @@ class ChatInterface(ABC):
                     result=decline_msg,
                 )
 
+        if responses:
+            if pending_map:
+                context.state["pending_confirmations"] = pending_map
+            else:
+                context.state.pop("pending_confirmations", None)
+            responses.append(self.create_state_update(dict(context.state)))
         return responses
 
     @staticmethod

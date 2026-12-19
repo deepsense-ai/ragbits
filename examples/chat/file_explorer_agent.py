@@ -597,17 +597,8 @@ class FileExplorerChat(ChatInterface):
         for response in await self.resolve_pending_confirmations(agent, context):
             yield response
 
-        # Forward tool_confirmations to the agent context — supports any legacy
-        # hash-matched confirmations for tools not routed through direct execution.
-        agent_context: AgentRunContext = AgentRunContext()
-        if context.tool_confirmations:
-            agent_context.tool_confirmations = context.tool_confirmations
-
-        # Run agent in streaming mode with the message and history
-        async for response in agent.run_streaming(
-            message,
-            context=agent_context,
-        ):
+        # A new model-generated call needs its own approval.
+        async for response in agent.run_streaming(message):
             # Pattern match on response types
             match response:
                 case str():
@@ -623,7 +614,8 @@ class FileExplorerChat(ChatInterface):
                     # Persist the pending confirmation so the next turn can resolve it
                     # directly (via resolve_pending_confirmations) instead of asking
                     # the LLM to regenerate the tool call.
-                    yield self.create_state_update(self.create_pending_confirmation_state(response))
+                    context.state = self.create_pending_confirmation_state(response, context.state)
+                    yield self.create_state_update(context.state)
                     yield ConfirmationRequestResponse(content=ConfirmationRequestContent(confirmation_request=response))
 
                 case ToolCallResult():
