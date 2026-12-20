@@ -6,18 +6,14 @@ The launcher hands the bind address in via AGUI_PORT (or AGUI_UDS for the unix-s
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from typing import Any
-
 import extensions
 import rb2
 from agent import build_agent
-from agents import Runner
 from config import config
-from rb2.adapters.openai import build_input
 from rb2.web import WebChannel
 
 app = rb2.create_app()
+app.add_agent(factory=build_agent, name="{{name}}", framework="openai_agents")
 # Every value this project reads is in config.py. The console's App config page lists them and
 # changes the editable ones while the server runs.
 app.set_app_config(config)
@@ -37,26 +33,6 @@ app.add_channel(
     .set_welcome(title=config.welcome.title, message=config.welcome.message)
     .set_conversation_starters(config.welcome.conversation_starters)
 )
-
-
-@app.agent(name="{{name}}", framework="openai_agents")
-async def handle_turn(
-    user_input: str,
-    agui_history: list[Any],
-    agent_history: list,  # the SDK's opaque input-item list
-    user_context: rb2.UserContext,
-    settings: dict,
-) -> AsyncIterator[Any]:
-    """One turn, as a native OpenAI Agents event stream — the adapter does the AG-UI translation.
-
-    Continuation is input-list replay: append the new user turn to the prior items; the adapter
-    harvests the updated list for memory off the final yielded result handle."""
-    content = build_input(user_input, user_context)
-    input_items = [*agent_history, {"role": "user", "content": content}] if content else list(agent_history)
-    result = Runner.run_streamed(build_agent(), input_items)
-    async for event in result.stream_events():
-        yield event
-    yield result  # the adapter reads memory/usage off the RunResultStreaming handle
 
 
 if __name__ == "__main__":

@@ -630,8 +630,9 @@ mod tests {
                 let dir = tempfile::tempdir().unwrap();
                 render(name, framework, dir.path(), &checkout(), &[]).unwrap();
                 let server = fs::read_to_string(dir.path().join("server.py")).unwrap();
-                assert!(server.contains("async def handle_turn("));
-                assert!(server.contains(&format!("name=\"{name}\"")));
+                let source =
+                    if framework == "pydantic_ai" { "agent" } else { "factory=build_agent" };
+                assert!(server.contains(&format!("app.add_agent({source}, name=\"{name}\"")));
                 assert_eq!(crate::config::sniff_framework(dir.path()).as_deref(), Some(framework));
             }
         }

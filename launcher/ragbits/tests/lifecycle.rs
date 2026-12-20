@@ -13,6 +13,12 @@ use tempfile::TempDir;
 
 struct Project(TempDir);
 
+fn free_ports() -> (u16, u16) {
+    let bind = || TcpListener::bind("127.0.0.1:0").unwrap();
+    let (a, b) = (bind(), bind());
+    (a.local_addr().unwrap().port(), b.local_addr().unwrap().port())
+}
+
 impl Project {
     fn new(command: &str) -> Self {
         let project = Self(tempfile::tempdir().unwrap());
@@ -35,14 +41,11 @@ impl Project {
     }
 
     fn configure(&self, command: &str) {
-        let port = || TcpListener::bind("127.0.0.1:0").unwrap();
-        let (server, project) = (port(), port());
+        let (server, project) = free_ports();
         fs::write(
             self.0.path().join("ragbits.toml"),
             format!(
-                "[server]\nport={}\n[project]\nname='probe'\nport={}\ncommand={command}\n",
-                server.local_addr().unwrap().port(),
-                project.local_addr().unwrap().port()
+                "[server]\nport={server}\n[project]\nname='probe'\nport={project}\ncommand={command}\n"
             ),
         )
         .unwrap();
@@ -278,9 +281,12 @@ fn a_health_check_cannot_forget_a_worker_when_its_wrapper_has_exited() {
 #[test]
 fn wait_requires_every_local_revision_even_when_one_is_serving() {
     let project = Project::healthy();
-    project.append(
-        "[[project.revisions]]\nid='stable'\n[[project.revisions]]\nid='canary'\ncommand=['false']",
-    );
+    // Automatic allocation tries adjacent ports, which parallel tests may be about to bind.
+    let (stable, canary) = free_ports();
+    project.append(&format!(
+        "[[project.revisions]]\nid='stable'\nports=[{stable}]\n\
+         [[project.revisions]]\nid='canary'\nports=[{canary}]\ncommand=['false']"
+    ));
     let result = project.cmd(&["up", "-d", "--wait", "--timeout", "5"]).output().unwrap();
     assert!(!result.status.success(), "a dead canary was reported as ready");
     assert_eq!(project.status()["launcher"], "stopped");

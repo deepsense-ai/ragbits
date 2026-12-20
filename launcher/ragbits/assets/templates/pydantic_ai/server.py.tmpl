@@ -6,19 +6,14 @@ The launcher hands the bind address in via AGUI_PORT (or AGUI_UDS for the unix-s
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from typing import Any
-
 import extensions
 import rb2
 from agent import agent
 from config import config
-from pydantic_ai import AgentRunResultEvent
-from pydantic_ai.messages import AgentStreamEvent, ModelMessage
-from rb2.adapters.pydantic import build_input
 from rb2.web import WebChannel
 
 app = rb2.create_app()
+app.add_agent(agent, name="{{name}}")
 # Every value this project reads is in config.py. The console's App config page lists them and
 # changes the editable ones while the server runs.
 app.set_app_config(config)
@@ -38,20 +33,6 @@ app.add_channel(
     .set_welcome(title=config.welcome.title, message=config.welcome.message)
     .set_conversation_starters(config.welcome.conversation_starters)
 )
-
-
-@app.agent(name="{{name}}")
-async def handle_turn(
-    user_input: str,
-    agui_history: list[Any],
-    agent_history: list[ModelMessage],
-    user_context: rb2.UserContext,
-    settings: dict,
-) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
-    """One turn, as a native Pydantic AI event stream — the adapter does the AG-UI translation."""
-    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
-        async for event in events:
-            yield event
 
 
 if __name__ == "__main__":
