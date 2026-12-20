@@ -27,10 +27,10 @@ The adapter passes each new message and the stored SDK history to the agent. It 
 | An SDK object you can reuse | `app.add_agent(agent, name="helpdesk")` | The app |
 | A fresh SDK object per turn | `app.add_agent(factory=build_agent, name="helpdesk")` | The app |
 | A function you are writing | `@app.agent` or `@app.agent(name="helpdesk")` | The original function |
-| An existing function | `app.agent(name="helpdesk", handler=handle_turn)` | The app |
+| An existing function | `app.add_agent(handler=handle_turn, name="helpdesk")` | The app |
 | An adapter instance, including Claude or Pi | `app.add_adapter(adapter)` | The app |
 
-**The name identifies the agent across turns.** Keep it stable, even if you switch between `add_agent` and a custom function. `add_agent` requires `name=`. A function uses its Python name unless you pass `name=`. An adapter uses `adapter.sdk`. Both `add_agent` and `@app.agent` default to `framework="pydantic_ai"`. Set `framework=` for [other SDKs](#per-sdk).
+**The name identifies the agent across turns.** Keep it stable, even if you switch between `add_agent` and a custom function. `add_agent` requires `name=` and exactly one of an SDK object, `factory=` or `handler=`. A decorated function uses its Python name unless you pass `name=`. An adapter uses `adapter.sdk`. Both `add_agent` and `@app.agent` default to `framework="pydantic_ai"`. Set `framework=` for [other SDKs](#per-sdk).
 
 ### Build a fresh agent per turn {#build-a-fresh-agent-per-turn}
 
@@ -291,8 +291,10 @@ With `app.add_agent`, Pydantic AI and OpenAI Agents forward accepted files to th
 Register the default handler first. The second handler serves only Slack and shares the agent's framework, roster and conversations. Use `app.add_agent(slack_agent, name="helpdesk", channel="slack")` to serve another SDK object, or register a custom function that can request a different set of inputs. Add this call before `app.run()` once you have defined `handle_slack`.
 
 ```python
-app.agent(name="helpdesk", channel="slack", handler=handle_slack)
+app.add_agent(handler=handle_slack, name="helpdesk", channel="slack")
 ```
+
+`app.agent(name="helpdesk", channel="slack", handler=handle_slack)` registers the same handler.
 
 ## Running and deploying
 

@@ -13,6 +13,16 @@ from rb2.adapter import TurnContext
 from rb2.core.registration import build_adapters_for
 
 
+def _echo(user_input):
+    from rb2.adapters.pydantic import stream_run
+
+    return stream_run(Agent(TestModel(custom_output_text=f"echo {user_input}")).run_stream_events(user_input))
+
+
+async def _not_a_stream(user_input):
+    return user_input
+
+
 def _turn(text, *, channel="web", memory=None, conversation="chat"):
     return TurnContext(
         tenant_id="test",
@@ -219,6 +229,11 @@ async def test_v1_requires_a_factory_and_injects_history_only_into_fresh_agents(
         ({"agent": object(), "framework": "pi"}, ValueError, "add_adapter"),
         ({"agent": object(), "framework": "not_installed"}, ImportError, "support.*not_installed"),
         ({"agent": object(), "framework": ""}, ValueError, "framework"),
+        ({"agent": object(), "handler": _echo}, TypeError, "exactly one.*agent and handler="),
+        ({"factory": lambda: None, "handler": _echo}, TypeError, "exactly one.*factory= and handler="),
+        ({"agent": object(), "factory": lambda: None, "handler": _echo}, TypeError, "exactly one"),
+        ({"handler": _not_a_stream}, TypeError, "support.*async iterator"),
+        ({"handler": _echo, "framework": ""}, ValueError, "framework"),
     ],
 )
 def test_invalid_native_declaration_does_not_mutate_the_registry(options, error, match):
@@ -252,3 +267,37 @@ async def test_invalid_factory_result_names_the_agent_and_does_not_persist():
     with pytest.raises(TypeError, match="support.*factory.*coroutine"):
         await _reply(adapter, ctx)
     assert ctx.memory_outcome is None
+
+
+async def test_add_agent_handler_matches_the_agent_decorator():
+    via_add = rb2.create_app()
+    assert via_add.add_agent(handler=_echo, name="echo", extensions=["files"], rest="skip") is via_add
+    via_decorator = rb2.create_app().agent(handler=_echo, name="echo", extensions=["files"], rest="skip")
+
+    added, decorated = via_add.agents()["echo"], via_decorator.agents()["echo"]
+    assert added.framework == decorated.framework == "pydantic_ai"
+    assert added.roster == decorated.roster
+    adapter = build_adapters_for(via_add.agents())["echo"]
+    assert await _reply(adapter, _turn("hi")) == "echo hi"
+
+
+async def test_add_agent_handler_serves_a_channel_of_a_native_agent():
+    app = rb2.create_app()
+    app.add_agent(Agent(TestModel(custom_output_text="web")), name="support")
+    assert app.add_agent(handler=_echo, name="support", channel="slack") is app
+    with pytest.raises(ValueError, match="already"):
+        app.add_agent(handler=_echo, name="support", channel="slack")
+
+    adapter = build_adapters_for(app.agents())["support"]
+    assert await _reply(adapter, _turn("hi")) == "web"
+    assert await _reply(adapter, _turn("hi", channel="slack", conversation="other")) == "echo hi"
+
+
+def test_add_agent_handler_channel_needs_a_default_and_keeps_its_framework():
+    app = rb2.create_app()
+    with pytest.raises(ValueError, match="no handler"):
+        app.add_agent(handler=_echo, name="support", channel="slack")
+    app.add_agent(handler=_echo, name="support")
+    with pytest.raises(ValueError, match="framework"):
+        app.add_agent(handler=_echo, name="support", channel="slack", framework="openai_agents")
+    assert app.agents()["support"].channel_handlers == {}

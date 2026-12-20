@@ -334,6 +334,7 @@ class RagbitsApp:
         *,
         name: str,
         factory: None = None,
+        handler: None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
@@ -347,6 +348,21 @@ class RagbitsApp:
         *,
         name: str,
         factory: Callable[[], object],
+        handler: None = None,
+        framework: str | None = None,
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement | None = None,
+        channel: str | None = None,
+    ) -> RagbitsApp: ...
+
+    @overload
+    def add_agent(
+        self,
+        agent: None = None,
+        *,
+        name: str,
+        factory: None = None,
+        handler: Callable[..., AsyncIterator[Any]],
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
@@ -359,25 +375,35 @@ class RagbitsApp:
         *,
         name: str,
         factory: Callable[[], object] | None = None,
+        handler: Callable[..., AsyncIterator[Any]] | None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
     ) -> RagbitsApp:
-        """Serve an SDK object under a stable name, with the same options as ``@app.agent``.
+        """Serve an agent under a stable name, with the same options as ``@app.agent``.
 
-        Pass a reusable agent or a synchronous zero-argument ``factory`` called once per turn.
-        The adapter supplies the new input and stored history and records memory and usage.
-        Use ``@app.agent`` when you need to customize the SDK call.
+        Pass exactly one of a reusable SDK agent, a synchronous zero-argument ``factory`` called
+        once per turn, or an agent function as ``handler=``. For an SDK agent or a factory the
+        adapter supplies the new input and stored history and records memory and usage. A
+        ``handler`` is registered exactly as ``@app.agent(name=...)`` registers it — use it when
+        you need to customize the SDK call without a decorator.
 
             app.add_agent(agent, name="helpdesk")  # defaults to Pydantic AI
             app.add_agent(factory=build_agent, name="travel", framework="openai_agents")
+            app.add_agent(handler=stream_travel, name="travel_custom")
 
-        A channel override inherits its default agent's framework and extension roster.
+        A channel override inherits its default agent's framework and extension roster, whichever
+        form registered either of them.
         """
+        forms = (("agent", agent), ("factory=", factory), ("handler=", handler))
+        supplied = [label for label, value in forms if value is not None]
+        if len(supplied) != 1:
+            given = f"got {' and '.join(supplied)}" if supplied else "got none"
+            raise TypeError(f"add_agent() for {name!r} takes exactly one of agent, factory= or handler=; {given}")
         register_agent(
             self._registry,
-            NativeAgent(agent, factory),
+            NativeAgent(agent, factory) if handler is None else handler,
             name=name,
             framework=framework,
             extensions=extensions,

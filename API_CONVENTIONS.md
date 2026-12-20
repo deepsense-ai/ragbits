@@ -44,7 +44,9 @@ adapter, extension, channel, theme, provider or app hook belongs.
   pass a synchronous zero-argument `factory=` instead. Validate the object at registration
   or when the factory returns. Both forms use the selected adapter's `agent_runner`
   (`rb2.adapter.AgentRunner`) and share the function adapter's memory and channel routing.
-- Register functions with `app.agent` and ready-made adapters with `app.add_adapter`. An adapter
+- Register functions with `app.agent`, or imperatively with `app.add_agent(handler=fn, name=...)`,
+  and ready-made adapters with `app.add_adapter`. `add_agent` takes exactly one of an SDK
+  object, `factory=` or `handler=`. An adapter
   needs an `sdk` name and a callable `stream`. Check both at `add_adapter` and wherever an
   adapter map is injected, without calling `stream`. `inspect_features()` checks each agent
   function's `framework` against adapter entry-point metadata without importing the adapter. A handler
