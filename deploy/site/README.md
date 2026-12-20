@@ -23,7 +23,25 @@ HTTPS proxy with global external managed forwarding rules on port 443. Before ch
 A and AAAA records, verify the certificate and the release using
 `curl --resolve "ragbits.dev:443:$IPV4" https://ragbits.dev/revision.txt`. Keep DNS proxying disabled.
 
-## Deploy or roll back a public release
+## Deploy a v2 tag with GitHub Actions
+
+Download the successful tag run's `site` artifact as described below. Render it in a clean
+checkout of the tag, scan the directory and unpacked downloads for secrets, then submit the
+reviewed manifest digest. The `documentation` environment's base64-encoded `GCP_KEY` needs
+access to the v2 backend bucket, release objects, URL map and CDN cache.
+
+```sh
+gh run download "$RUN_ID" -n site -D dist/site/public
+bin/cloud_site.py --render-to dist/review --origin https://ragbits.dev
+# Scan and review dist/review before dispatching.
+gh workflow run deploy-docs.yml --ref "$TAG" -f project="$PROJECT" -f run_id="$RUN_ID" \
+  -f manifest_sha256="$(deploy/site/manifest.sh dist/review)"
+```
+
+The workflow checks the rendered files against the digest and GitHub release, compares the
+uploaded files byte for byte, validates the URL map and smoke-tests the public installer.
+
+## Deploy or roll back a public release manually
 
 Use the matching installer artifact described below. Run the following in a clean checkout
 of its revision. Render into a fresh directory, scan the output and unpacked archives for secrets,

@@ -1,0 +1,70 @@
+name: Deploy documentation
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Google Cloud project hosting ragbits.dev
+        required: true
+      run_id:
+        description: Successful Packages run for this release tag
+        required: true
+      manifest_sha256:
+        description: SHA-256 of the reviewed site manifest
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency: ragbits-dev-deployment
+
+jobs:
+  deploy:
+    if: github.repository == 'deepsense-ai/ragbits' && startsWith(github.ref, 'refs/tags/v2.')
+    runs-on: ubuntu-latest
+    environment: documentation
+    timeout-minutes: 30
+    env:
+      PROJECT: ${{ inputs.project }}
+      ORIGIN: https://ragbits.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Verify the tag, workflow and reviewed site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          MANIFEST: ${{ inputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$PROJECT" =~ ^[a-z][a-z0-9-]+$ && "$RUN_ID" =~ ^[0-9]+$ && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e '.path == ".github/workflows/packages.yml" and .event == "push" and
+              .head_sha == env.GITHUB_SHA and .head_branch == env.GITHUB_REF_NAME and .conclusion == "success"'
+          gh run download "$RUN_ID" -n site -D dist/site/public
+          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -D dist
+          bin/cloud_site.py --render-to dist/public --origin "$ORIGIN"
+          (cd dist/public && sha256sum --check SHA256SUMS)
+          while read -r hash file; do
+            grep -Fxq "$hash  ${file##*/}" dist/SHA256SUMS
+          done < dist/public/SHA256SUMS
+          test "$(deploy/site/manifest.sh dist/public)" = "$MANIFEST"
+      - name: Deploy the verified directory through Cloud CDN
+        env:
+          GCP_KEY: ${{ secrets.GCP_KEY }}
+          CLOUDSDK_CONFIG: ${{ runner.temp }}/gcloud
+        run: |
+          set -euo pipefail
+          trap 'rm -rf "$CLOUDSDK_CONFIG"' EXIT
+          mkdir -m 700 "$CLOUDSDK_CONFIG"
+          printf '%s' "$GCP_KEY" | base64 --decode > "$CLOUDSDK_CONFIG/account.json"
+          unset GCP_KEY
+          gcloud auth activate-service-account --key-file="$CLOUDSDK_CONFIG/account.json"
+          deploy/site/promote.sh
+      - name: Smoke-test the public installer without cloud credentials
+        run: deploy/site/smoke.sh "$ORIGIN"
