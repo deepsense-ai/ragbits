@@ -32,10 +32,12 @@ from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from typing import Any, Literal, TypeVar, overload
 
+from fastapi import APIRouter, FastAPI
 from pydantic import BaseModel
 
+from rb2.core.adapter import AgentAdapter
 from rb2.core.after_reply import AfterReplyProducer
 from rb2.core.app_config import AppConfig
 from rb2.core.artifacts import UploadLimits
@@ -43,8 +45,10 @@ from rb2.core.background import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import (
     Extension,
+    ExtensionRoster,
     ExtensionSource,
     RestPlacement,
+    Roster,
     as_extension,
     load_channel,
     resolve_roster,
@@ -52,6 +56,7 @@ from rb2.core.extension import (
     validate_extension_id,
 )
 from rb2.core.feature_flags import refuse_unflaggable
+from rb2.core.persistence import PersistencePolicy
 from rb2.core.registration import (
     AdapterRegistration,
     NativeAgent,
@@ -64,26 +69,21 @@ from rb2.core.registration import (
     validate_declared_frameworks,
 )
 from rb2.core.subagents import SubagentDeclaration, SubagentDriver, declare_subagent
+from rb2.db import Database
+from rb2.history.memory_journal import PayloadCipher
 
-# The web channel's UI payload, defined beside it and re-exported here.
+# The web channel and its UI payload, defined beside it; UIConfig is re-exported here.
+# Every name a public signature below uses is a runtime import, not a TYPE_CHECKING one, so
+# ``typing.get_type_hints`` resolves each RagbitsApp method. None of them costs an import: the
+# web channel already brings FastAPI in, and the rest are core modules the runtime loads anyway.
+from rb2.web import WebChannel
 from rb2.web.ui import UIConfig as UIConfig
 from rb2.web.ui import display_name as display_name
 
+from .feature_plan import FeaturePlan
 from .mounts import LifespanFactory, Mount, MountRegistry, StaticSite
 
-if TYPE_CHECKING:
-    from fastapi import APIRouter, FastAPI
-
-    from rb2.core.adapter import AgentAdapter
-    from rb2.core.extension import ExtensionRoster, Roster
-    from rb2.core.persistence import PersistencePolicy
-    from rb2.db import Database
-    from rb2.history.memory_journal import PayloadCipher
-    from rb2.web import WebChannel
-
-    from .feature_plan import FeaturePlan
-    from .options import ServeOptions
-
+from .options import ServeOptions
 
 #: Where the admin console is unless the application says otherwise: the launcher's console path,
 #: relative, because the launcher serves the console and the app it proxies at its root on one
@@ -969,7 +969,6 @@ class RagbitsApp:
         check reads package metadata only, so no adapter module, SDK agent or factory is created.
         """
         from .configuration import ApplicationConfig
-        from .feature_plan import FeaturePlan
 
         config = ApplicationConfig.resolve(
             application=self, extensions=None, adapters=None, erase_usage="tombstone", classify_inline=False

@@ -114,7 +114,7 @@ app.configure(
 )
 ```
 
-Here the app ships a directory of procedures and lets an operator switch skills off. Search stays out of the app even if installed. To choose between two entries at build time, use `in_debug(normal, debug=development)` from `rb2` and pass `debug=True` to `app.configure` for the development branch.
+Here the app ships a directory of procedures and lets an operator switch skills off. Search stays out of the app even if installed. To choose between two entries at build time, use `in_debug(normal, debug=development)` from `rb2` and pass `debug=True` to `app.configure` for the development branch. To build the list elsewhere, annotate it as `list[rb2.FeatureEntry]`.
 
 ### Declare every extension yourself {#declared-only}
 

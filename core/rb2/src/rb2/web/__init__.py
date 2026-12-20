@@ -50,7 +50,6 @@ from rb2.core.extension import Extension, Server
 from rb2.core.registration import CONNECTIONS_FEATURE_KEY
 from rb2.core.runtime import AgentRuntime
 from rb2.core.theme import Theme, chat_stylesheet, split_theme_name, themes_of
-from rb2.serve.client_config import client_config
 from rb2.web.host_app import host_app_dir
 from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, runtime_modules, verify_ui_manifest, web_plugin_ids
 from rb2.web.ui import UIConfig, _logo_url, _optional_text, _theme_cycle, _ui_strings
@@ -323,6 +322,11 @@ class WebChannel:
 
     def router(self, runtime: AgentRuntime) -> APIRouter:
         """The channel's API routes over ``runtime`` — mountable on any app, testable on none."""
+        # Imported here, not at module level: importing ``rb2.serve.client_config`` runs the
+        # ``rb2.serve`` package, whose application module names ``WebChannel`` at runtime, so a
+        # top-level import would make ``import rb2.web`` re-enter this half-initialized module.
+        from rb2.serve.client_config import client_config
+
         router = APIRouter()
         ui_plugins = web_plugin_ids(runtime.extensions)
         modules = runtime_modules(runtime.extensions)

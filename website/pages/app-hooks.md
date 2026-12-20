@@ -38,6 +38,8 @@ Start with `app = rb2.create_app()`. Pass `discover_extensions=False` to build o
 
 Read back declarations with `agents()`, `subagents()`, `channels()`, `routers()`, `mounts()`, `tasks()`, `themes()`, `feature_flags()` and `app_config()`.
 
+Every type these methods take or return can be imported, so you can annotate your own helpers and `typing.get_type_hints` resolves each method. From `rb2`: `FeatureEntry` (one `configure` entry) and the `Disabled`, `FeatureFlagged` and `InDebug` entries `disabled`, `behind_feature_flag` and `in_debug` return; `Registration` (a value of `agents()`), `ExtensionRoster` and `RestPlacement`; `TaskWork`; and the `fastapi()` policies `PersistencePolicy`, `TurnRecord` and `PayloadCipher`. From `rb2.serve`: `Mount`, `StaticSite` and `LifespanFactory`.
+
 Use `app.inspect_features().explain("settings")` to see why a feature appears. `installed` reports package discovery, `enabled` means the feature is included in this build, and `available_by_default` also checks the feature payload and the flag default. An installed feature can be inactive until configured. The running server applies live flag changes to `/api/config`. Inspection checks policy conflicts, reserved agent names, agent rosters, feature payloads, flags and any explicitly configured frontend manifest before opening the database. It also checks that an installed adapter distribution declares each agent function's `framework`, reading package metadata only: no adapter module is imported and no SDK agent or factory is built, so a misspelled framework fails here with the same `ImportError` a build would raise.
 
 ## Add your own routes

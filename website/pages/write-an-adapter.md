@@ -265,7 +265,7 @@ An adapter imports `rb2.adapter` and nothing else from `rb2`. `rb2.adapter.demo`
 
 | For | Names |
 | --- | --- |
-| The turn | `TurnContext`, `AgentRegistration`, `AgentFunction`, `user_context_from`, `settings_for` |
+| The turn | `TurnContext`, `AgentRegistration`, `ExtensionRoster`, `AgentFunction`, `user_context_from`, `settings_for` |
 | Reading the run input | `last_user_message`, `newest_user_messages`, `attachment_parts`, `replayed_attachment_parts`, `reject_attachments`, `resume_approved` |
 | Memory | `MemoryPolicy`, `MemoryOutcome`, `AppCut`, `AdapterCut`, `Rewritten`, `SelfManaged`, `NoMemory`, `NoMemoryReason`, `MemoryStamp`, `journal_delta`, `sdk_version` |
 | The capability | `Capability`, `Placement`, `build_context`, `current_capabilities`, `resolve_capability`, `ToolSpec`, `ToolDeclaration`, `declare_tool`, `UNSPECIFIED`, `tool_call_scope` |

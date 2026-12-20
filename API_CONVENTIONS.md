@@ -18,6 +18,10 @@ adapter, extension, channel, theme, provider or app hook belongs.
 - Declare Python exports in `__all__` and TypeScript exports in the package entry module. Keep
   implementation modules private. Re-export a shared implementation when several SDKs promise
   the same behavior.
+- Export every type a public signature names from a public namespace, aliases included. Import
+  those names at runtime in the defining module, not under `TYPE_CHECKING`, so
+  `typing.get_type_hints` resolves the signature. Keep `rb2` itself lazy and keep HTTP types
+  out of `rb2.core`.
 - Use Python snake_case and TypeScript camelCase. Keep existing wire keys and event names stable.
   Translate names at the client boundary. Do not rename an extension id or adapter `sdk` casually.
   Deployments use them for configuration, stored state and conversation routing.

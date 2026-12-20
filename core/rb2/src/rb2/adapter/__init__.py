@@ -47,6 +47,7 @@ from rb2.core.events import (
     usage_by_model_from_calls,
     usage_event,
 )
+from rb2.core.extension import ExtensionRoster
 from rb2.core.limits import FixedWindowLimit
 from rb2.core.registration import (
     AgentFunction,
@@ -84,6 +85,7 @@ __all__ = [
     "Capability",
     "ClaudeAgentStore",
     "ContextWindowExceededError",
+    "ExtensionRoster",
     "FunctionAdapter",
     "MemoryOutcome",
     "MemoryPolicy",

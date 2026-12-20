@@ -149,7 +149,7 @@ def email(*, imap_url: str | None = None) -> Extension:
 email = "rb2.email:email"
 ```
 
-- The `AgentRuntime` is the channel's entire surface: run a turn and stream its events; read, list, rename and erase conversations; resolve who a message is for with `principal_for_identity`; reach other features' state with `extension_state(id)`.
+- The `AgentRuntime` is the channel's entire surface: run a turn and stream its events (`run_turn` returns a `TurnHandle`, also from `rb2.ext.channel`); read, list, rename and erase conversations; resolve who a message is for with `principal_for_identity`; reach other features' state with `extension_state(id)`.
 - A channel never touches `app.state` and never vouches for a principal itself.
 - Channels mount last, after the core routes, every extension's routers and the app's routers, so a catch-all cannot shadow them. A route the server already serves is refused at boot.
 - A channel declared under `rb2.extensions` instead of `rb2.channels` is a boot error.

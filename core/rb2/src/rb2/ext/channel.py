@@ -21,7 +21,7 @@ from rb2.core.channel import (
 from rb2.core.events import new_id
 from rb2.core.extension import CHANNEL_GROUP
 from rb2.core.limits import FixedWindowLimit
-from rb2.core.runtime import AgentRuntime, ConversationBusy, RuntimeClosing
+from rb2.core.runtime import AgentRuntime, ConversationBusy, RuntimeClosing, TurnHandle
 
 __all__ = [
     "CHANNEL_GROUP",
@@ -41,6 +41,7 @@ __all__ = [
     "LocationPage",
     "LocationReads",
     "RuntimeClosing",
+    "TurnHandle",
     "UploadLimits",
     "new_id",
 ]

@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from .core.background import BackgroundTaskFailed as BackgroundTaskFailed
     from .core.background import TaskContext as TaskContext
     from .core.background import TaskState as TaskState
+    from .core.background import TaskWork as TaskWork
     from .core.capability import Capability as Capability
     from .core.capability import ContextBlock as ContextBlock
     from .core.capability import current_capabilities as current_capabilities
@@ -65,8 +66,13 @@ if TYPE_CHECKING:
     from .core.events import document_source_event as document_source_event
     from .core.events import text_message as text_message
     from .core.extension import Roster as Roster
+    from .core.extension import ExtensionRoster as ExtensionRoster
+    from .core.extension import RestPlacement as RestPlacement
+    from .core.persistence import PersistencePolicy as PersistencePolicy
+    from .core.persistence import TurnRecord as TurnRecord
     from .core.registration import AdapterRegistration as AdapterRegistration
     from .core.registration import AgentRegistration as AgentRegistration
+    from .core.registration import Registration as Registration
     from .core.registration import UserContext as UserContext
     from .core.subagents import SubagentDeclaration as SubagentDeclaration
     from .core.subagents import SubagentDriver as SubagentDriver
@@ -84,6 +90,11 @@ if TYPE_CHECKING:
     from .core.tools import current_tool_call_id as current_tool_call_id
     from .core.turn_events import emit_event as emit_event
     from .core.usage import record_llm_calls as record_llm_calls
+    from .history.memory_journal import PayloadCipher as PayloadCipher
+    from .serve.application import Disabled as Disabled
+    from .serve.application import FeatureEntry as FeatureEntry
+    from .serve.application import FeatureFlagged as FeatureFlagged
+    from .serve.application import InDebug as InDebug
     from .serve.application import RagbitsApp as RagbitsApp
     from .serve.application import UIConfig as UIConfig
     from .serve.application import behind_feature_flag as behind_feature_flag
@@ -107,6 +118,11 @@ _PUBLIC: dict[str, str] = {
     "disabled": "rb2.serve.application",
     "in_debug": "rb2.serve.application",
     "ServeOptions": "rb2.serve.options",
+    # what a ``configure`` list holds and what ``disabled``/``behind_feature_flag``/``in_debug`` return
+    "FeatureEntry": "rb2.serve.application",
+    "Disabled": "rb2.serve.application",
+    "FeatureFlagged": "rb2.serve.application",
+    "InDebug": "rb2.serve.application",
     # the project's app config and extensions package
     "AppConfig": "rb2.core.app_config",
     "Editable": "rb2.core.app_config",
@@ -125,10 +141,18 @@ _PUBLIC: dict[str, str] = {
     "BackgroundTaskFailed": "rb2.core.background",
     "TaskContext": "rb2.core.background",
     "TaskState": "rb2.core.background",
+    "TaskWork": "rb2.core.background",
     "AgentAdapter": "rb2.core.adapter",
     "Roster": "rb2.core.extension",
     "AdapterRegistration": "rb2.core.registration",
     "AgentRegistration": "rb2.core.registration",
+    "Registration": "rb2.core.registration",
+    "ExtensionRoster": "rb2.core.extension",
+    "RestPlacement": "rb2.core.extension",
+    # what ``RagbitsApp.fastapi()`` takes beyond the declarations: content and memory policies
+    "PersistencePolicy": "rb2.core.persistence",
+    "TurnRecord": "rb2.core.persistence",
+    "PayloadCipher": "rb2.history.memory_journal",
     "UserContext": "rb2.core.registration",
     "Artifact": "rb2.core.artifacts",
     "emit_artifact": "rb2.core.artifacts",
