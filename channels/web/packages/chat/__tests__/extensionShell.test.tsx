@@ -105,6 +105,7 @@ describe('feature availability', () => {
     it('a feature is on when its key is present and it did not switch itself off', () => {
         expect(featureEnabled(undefined)).toBe(false)
         expect(featureEnabled(null)).toBe(false)
+        expect(featureEnabled([])).toBe(false)
         expect(featureEnabled('yes')).toBe(false)
         expect(featureEnabled({})).toBe(true)
         expect(featureEnabled({ enabled: true, kinds: ['bug'] })).toBe(true)
@@ -121,7 +122,7 @@ describe('feature availability', () => {
         expect(result.current).toEqual({ enabled: true, config: { kinds: ['bug'] } })
         rerender({ featureConfig: undefined })
         expect(result.current).toEqual({ enabled: false, config: { kinds: [] } })
-        rerender({ featureConfig: { enabled: false, kinds: 7 } })
+        rerender({ featureConfig: { enabled: false, kinds: ['bug'] } })
         expect(result.current).toEqual({ enabled: false, config: { kinds: [] } })
     })
 
@@ -132,6 +133,7 @@ describe('feature availability', () => {
         expect(available.has('skills')).toBe(false)
         expect(available.config('shares')).toEqual({ org_links: false })
         expect(available.config('skills')).toEqual({})
+        expect(available.config('memory')).toEqual({})
     })
 })
 

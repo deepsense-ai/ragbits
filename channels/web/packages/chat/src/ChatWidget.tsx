@@ -662,12 +662,8 @@ function ChatWidgetSession({
             readOnly={readOnly}
             sharedWithMe={sharedWithMe}
             liveConversationIds={liveConversationIds}
-            // Two conditions, and both are the server's. Sharing needs real per-user auth (it's
-            // 503'd under the dev escape hatch), and it needs the `rb2-shares` extension to be
-            // installed at all — without it every share route 404s, so offering the affordance
-            // would hand the user a button that cannot work. Key presence in `features` is how a
-            // surface learns an extension is on.
-            sharingEnabled={(!!token || uiConfig.authEnabled) && 'shares' in uiConfig.features}
+            // Sharing needs per-user auth and an available feature, including its live flag.
+            sharingEnabled={(!!token || uiConfig.authEnabled) && featureEnabled(uiConfig.features.shares)}
             shareNotice={shareNotice}
             onDismissShareNotice={controller.dismissNotice}
             authExpired={authExpired}

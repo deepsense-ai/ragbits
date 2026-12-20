@@ -2,10 +2,8 @@
  * Feature availability, read from `/api/config`'s `features` map.
  *
  * The rule: a feature is *available* when its extension is enabled on the server —
- * `features[id]` is present — and the payload does not say `enabled: false`. An installed but
- * undeclared extension (one the main file never registered through `use(...)` / `register(...)`)
- * publishes `enabled: false` or an empty payload, and its UI renders nothing. A plugin gates its
- * whole UI on this, so an affordance never appears for an endpoint that would 404.
+ * `features[id]` must be an object without an explicit `enabled: false`. An empty object
+ * represents an active feature without settings. Inert features publish `enabled: false`.
  */
 import { useMemo } from 'react'
 import type { UiConfig } from '@ragbits/agui'
@@ -14,7 +12,7 @@ import type { ChatPluginUiContext } from '../plugins'
 /** Whether one feature payload says the feature is on. */
 export function featureEnabled(featureConfig: unknown): boolean {
     if (featureConfig === undefined || featureConfig === null) return false
-    if (typeof featureConfig !== 'object') return false
+    if (typeof featureConfig !== 'object' || Array.isArray(featureConfig)) return false
     return (featureConfig as { enabled?: unknown }).enabled !== false
 }
 
@@ -36,8 +34,8 @@ export function useFeature<T>(
 ): Feature<T> {
     const raw = ctx.featureConfig
     return useMemo(() => {
-        const payload = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-        return { enabled: featureEnabled(raw), config: parse(payload) }
+        const enabled = featureEnabled(raw)
+        return { enabled, config: parse(enabled ? (raw as Record<string, unknown>) : {}) }
     }, [raw, parse])
 }
 
@@ -53,7 +51,7 @@ export function featureAvailability(uiConfig: Pick<UiConfig, 'features'>): Featu
         has: (id) => featureEnabled(features[id]),
         config: (id) => {
             const raw = features[id]
-            return raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+            return featureEnabled(raw) ? (raw as Record<string, unknown>) : {}
         },
     }
 }
