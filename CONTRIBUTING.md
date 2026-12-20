@@ -3,6 +3,9 @@
 Thank you for taking the time. This page covers setting up a checkout, the checks a change has to
 pass, and the conventions the repository holds itself to.
 
+Read the [public API conventions](API_CONVENTIONS.md) before changing an import, signature,
+feature payload, HTTP client or CLI command.
+
 ## Set up
 
 You need [mise](https://mise.jdx.dev), which installs the pinned Python, Node and uv, and a Rust

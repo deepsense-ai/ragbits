@@ -11,6 +11,12 @@ current stays in the tree unedited except for the banner that says what replaced
 implementation that meets a version this build does not support fails at boot naming both integers
 (`rb2.contracts`, `launcher/ragbits/src/provider/contract.rs`).
 
+## Public API snapshots
+
+The [Python signatures](public-api/python.txt) and [TypeScript exports](public-api/typescript.txt)
+track the language bindings separately from versioned wire contracts. The
+[public API conventions](../API_CONVENTIONS.md) explain their scope and how to regenerate them.
+
 ## Execution provider
 
 - The launcher requires **version 2** at `GET /v1/info` and uses `/v1/` for project

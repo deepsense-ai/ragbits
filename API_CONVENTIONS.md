@@ -1,0 +1,105 @@
+# Public API conventions
+
+Use these rules when adding or changing a Ragbits interface. The [context map](CONTEXT-MAP.md)
+defines the vocabulary. The [integration guide](website/pages/docs.md) explains where a new
+adapter, extension, channel, theme, provider or app hook belongs.
+
+## Imports and names
+
+| Audience | Public entry point |
+| --- | --- |
+| App authors | `rb2` for app construction, tools, sub-agents and turn context |
+| Adapter authors | `rb2.adapter` for `AgentAdapter`, `AgentFunction` and shared helpers |
+| Extension authors | `rb2.ext` and its topic modules, including `rb2.ext.identity` for `AccessPolicy`, `ScopeSource` and `LinkedIdentities` |
+| SDK users | `rb2.adapters.<sdk>` for framework-specific types and helpers |
+| Feature users | `from rb2.<feature> import <feature>` for a configured factory |
+| Web clients | The package root or a subpath in the npm package's `exports` map |
+
+- Declare Python exports in `__all__` and TypeScript exports in the package entry module. Keep
+  implementation modules private. Re-export a shared implementation when several SDKs promise
+  the same behavior.
+- Use Python snake_case and TypeScript camelCase. Keep existing wire keys and event names stable.
+  Translate names at the client boundary. Do not rename an extension id or adapter `sdk` casually.
+  Deployments use them for configuration, stored state and conversation routing.
+- Publish named factories such as `pets()`, `annotations()` and `otel()`. Keep existing entry-point
+  factories and documented imports working. Discovery calls the zero-argument factory.
+- Resolve entry points by group and name with `unique_entry_points`. Identical targets can arise
+  from overlapping installations. Conflicting targets must fail before loading either factory.
+  A returned extension, channel, theme or named sign-in provider must match its registered id.
+
+## Python calls and validation
+
+- Return the app or channel from a fluent configuration method. A decorator returns the decorated
+  function. A declaration or lookup returns the object it names. Use keyword-only options for new
+  settings and keep existing positional arguments working.
+- Validate declarations before mutating a registry. Use `TypeError` for incompatible call shapes
+  and `ValueError` for invalid values or conflicting declarations. Include the relevant id or
+  parameter in the error. A collection of names requires a collection, even for one item.
+- Preserve omitted settings in partial updates. In `set_uploads()`, omitted or `None` limits
+  retain the previous caps. The separate `enabled` switch defaults to true.
+  `reset_upload_limits()` restores all caps without changing that switch.
+- Register functions with `app.agent` and ready-made adapters with `app.add_adapter`. Functions
+  accept `user_input`, `agui_history`, `agent_history`, `user_context` and `settings` by keyword
+  and return an async iterator. All SDKs use `build_context(placement=None, capability=None)`.
+  Render system blocks before turn blocks. An explicit capability takes precedence.
+- Validate each tool or sub-agent invocation once. Pass the validated model through to consumers
+  that accept a model so aliases and validators retain their meaning. Omitting `output_type`
+  infers the output schema. Passing `rb2.UNSPECIFIED` explicitly suppresses it.
+- Await `Database.aread` and `Database.awrite` with synchronous callbacks. Finish work on the
+  view inside the callback. Never keep a write view across an await or open another write
+  transaction from inside it. A callback returning an awaitable must fail before commit.
+
+## Features and lifecycle
+
+Run the same declaration checks during `inspect_features()` and HTTP construction. Resolve
+identity, access, scope source and agent assignment once per runtime. Each slot accepts at most
+one contributor. Configuration and diagnostics must work before the database opens.
+
+| Question | Read |
+| --- | --- |
+| Did package discovery find this id? | `FeatureDecision.installed` |
+| Did this build include the extension? | `enabled` |
+| Did the app supply an override or the extension supply a configuration hook? | `configured` |
+| Does the payload allow use with the declared flag default? | `available_by_default` |
+| Is the UI in the checked frontend bundle? | `bundled`, with `None` for an unchecked bundle |
+| Is the feature available now? | `await runtime.feature_enabled(id)` or the live `/api/config` entry |
+
+An absent feature has no entry. An inert or switched-off feature publishes `{"enabled": false}`.
+An empty object means an active feature with no extra settings. Web plugins use `featureEnabled`
+or `useFeature` and pass an empty object to parsers when disabled. Availability alone grants no
+access to a route.
+
+## HTTP, streams and CLI
+
+- Describe the request, response media type and expected failures in OpenAPI. Keep size limits
+  and admission checks ahead of parsing a streamed body. `POST /agui` accepts JSON and returns
+  `text/event-stream`.
+- Use the common web transport and `requireApiSuccess` for ordinary requests. When a client
+  throws for an HTTP refusal, derive its error from `ApiError`. Keep the status, readable
+  response, string detail when present and retry delay in seconds. Preserve operation-specific
+  error classes. Callers branch on fields, never on message wording.
+- Deliver `RUN_FINISHED` and `RUN_ERROR` through `onEvent`. Report malformed or prematurely
+  closed streams through `onError`. Deliberate cancellation skips that callback. Call
+  `onClose` exactly once in all cases.
+- Keep CLI help accurate for terminals and pipes. Document flags and output modes only when
+  implemented. Keep diagnostics separate from machine-readable output.
+
+## Compatibility checks
+
+The [Python snapshot](contract/public-api/python.txt) records public package and SDK exports,
+runtime signatures and methods declared on exported classes. The
+[TypeScript snapshot](contract/public-api/typescript.txt) records exported names, including
+re-exports. Neither snapshot establishes behavioral compatibility. Test behavior, overloads,
+serialized shapes and migration paths separately.
+
+Run the same checks as CI from the repository root with the workspace Python and Node 22.
+
+```sh
+uv run python bin/public_api.py --check
+(cd channels/web && node scripts/public-api.mjs --check)
+```
+
+For an intentional change, run the relevant command without `--check`, review the diff, and
+include the snapshot, tests and corresponding website changes together. Prefer an additive
+change or a compatibility alias. Explain any unavoidable break and its migration in the release
+notes and mark the commit as breaking.

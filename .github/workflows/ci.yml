@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --group dev --group website
 
+      - name: Public Python signatures
+        run: uv run python bin/public_api.py --check
+
       - name: Ruff lint
         run: uv run ruff check .
 
@@ -123,6 +126,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Public TypeScript exports
+        run: node scripts/public-api.mjs --check
 
       - name: Typecheck
         run: npm run typecheck
