@@ -27,6 +27,7 @@ Core never imports an SDK. Adapters supply these keywords and a handler declares
     agent_history  framework-native memory   e.g. Pydantic AI ``list[ModelMessage]`` ([] on turn one)
     user_context   UserContext               tenant/conversation/run ids, the channel, raw forwardedProps
     settings       dict                      saved settings with per-turn overrides, {} if none
+                   or a pydantic model        when the handler annotates ``settings: Model`` (opt-in)
 
 An agent may serve one channel differently from the rest: a second registration under
 the same name with ``channel=`` adds a handler that serves only the turns that channel admits, and
@@ -56,6 +57,7 @@ from ag_ui.core import (
     RunAgentInput,
     VideoInputContent,
 )
+from pydantic import BaseModel, RootModel, ValidationError
 
 from .adapter import AgentAdapter, TurnContext, attachment_kinds_of, memory_policy_of, normalize_attachment_kinds
 from .artifacts import attachment_parts
@@ -104,17 +106,92 @@ def _declared_inputs(fn: Callable[..., Any], names: tuple[str, ...]) -> tuple[st
 
 
 class _SelectedInputs:
-    """Expose the adapter contract while keeping the original handler available to inspection."""
+    """Expose the adapter contract while keeping the original handler available to inspection.
 
-    def __init__(self, handler: _Handler, inputs: tuple[str, ...]) -> None:
+    ``settings_model`` is the pydantic model a handler annotated ``settings`` with, if any: the
+    adapter still passes the published dict, and this wrapper hands the handler a validated model.
+    """
+
+    def __init__(
+        self,
+        handler: _Handler,
+        inputs: tuple[str, ...],
+        settings_model: type[BaseModel] | None = None,
+        name: str = "",
+    ) -> None:
         update_wrapper(self, handler, updated=())
         self.handler = handler
         self.inputs = inputs
         # A native agent's runner declaration rides the handler (NativeAgent.bind); keep it visible.
         self._attachment_kinds = getattr(handler, _ATTACHMENT_KINDS_ATTR, None)
+        self.settings_model = settings_model
+        self.name = name
 
     def __call__(self, **kwargs: Any) -> AsyncIterator[Any]:
-        return self.handler(**{key: kwargs[key] for key in self.inputs})
+        selected = {key: kwargs[key] for key in self.inputs}
+        if self.settings_model is not None and "settings" in selected:
+            selected["settings"] = typed_settings(self.settings_model, selected["settings"], agent=self.name)
+        return self.handler(**selected)
+
+
+def _settings_model(handler: _Handler, param: inspect.Parameter | None) -> type[BaseModel] | None:
+    """The pydantic model class ``settings`` is annotated with, or ``None`` for the dict contract.
+
+    Only a concrete ``BaseModel`` subclass opts in. A string annotation (``from __future__ import
+    annotations``) is evaluated alone, in the handler's module, so another parameter annotated with
+    a ``TYPE_CHECKING``-only import cannot break registration. An annotation that does not resolve
+    keeps the dict, as it did before typed settings existed.
+    """
+    if param is None:
+        return None
+    annotation = param.annotation
+    if isinstance(annotation, str):
+        target = inspect.unwrap(handler)
+        if not hasattr(target, "__globals__"):
+            target = getattr(type(target), "__call__", target)
+        namespace = dict(getattr(target, "__globals__", {}))
+        try:
+            annotation = eval(annotation, namespace)  # noqa: S307 — the app's own annotation, as get_type_hints does
+        except Exception:  # noqa: BLE001 — an unresolvable annotation keeps the dict contract
+            return None
+    if (
+        isinstance(annotation, type)
+        and issubclass(annotation, BaseModel)
+        and annotation is not BaseModel
+        and not issubclass(annotation, RootModel)
+    ):
+        return annotation
+    return None
+
+
+_ModelT = TypeVar("_ModelT", bound=BaseModel)
+
+
+def typed_settings(model: type[_ModelT], values: Any, *, agent: str = "") -> _ModelT:
+    """This turn's settings dict validated as ``model``, dropping only the fields it refuses.
+
+    The values reaching a handler were already checked field by field against the declared form,
+    but a model can be stricter than its JSON Schema (a validator, a pattern, ``extra="forbid"``),
+    and without the settings extension they are the client's raw values. Refusing the whole turn
+    over one stale or unexpected value would be the all-or-nothing behavior the extension avoids, so
+    each refused field is dropped and its model default applies. A field that is required and
+    still missing cannot be filled, and raises ``ValueError`` naming the agent.
+    """
+    if isinstance(values, model):
+        return values
+    data = dict(values) if isinstance(values, Mapping) else {}
+    while True:
+        try:
+            return model.model_validate(data)
+        except ValidationError as exc:
+            refused = {err["loc"][0] for err in exc.errors() if err["loc"] and err["loc"][0] in data}
+            if not refused:
+                where = f"agent {agent!r}: " if agent else ""
+                raise ValueError(
+                    f"{where}settings cannot be read as {model.__name__}; give every field a default "
+                    f"so a person who saved nothing still has settings. {exc}"
+                ) from exc
+            data = {key: value for key, value in data.items() if key not in refused}
 
 
 def _agent_function(handler: _Handler, name: str) -> AgentFunction:
@@ -131,7 +208,10 @@ def _agent_function(handler: _Handler, name: str) -> AgentFunction:
     for target in (handler, getattr(handler, "__call__", None)):
         if inspect.iscoroutinefunction(target) or inspect.isgeneratorfunction(target):
             raise TypeError(f"agent {name!r} must return an async iterator. Yield events inside async def")
-    return handler if inputs == _AGENT_ARGUMENTS else _SelectedInputs(handler, inputs)
+    settings_model = _settings_model(handler, params.get("settings"))
+    if inputs == _AGENT_ARGUMENTS and settings_model is None:
+        return handler
+    return _SelectedInputs(handler, inputs, settings_model, name)
 
 
 @dataclass

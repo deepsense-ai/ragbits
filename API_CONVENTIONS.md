@@ -52,7 +52,9 @@ adapter, extension, channel, theme, provider or app hook belongs.
   adapter map is injected, without calling `stream`. `inspect_features()` checks each agent
   function's `framework` against adapter entry-point metadata without importing the adapter. A handler
   declares only the inputs it uses from `user_input`, `agui_history`, `agent_history`, `user_context`
-  and `settings`. Supply them by name. A handler with `**kwargs` receives all five. Adapters can
+  and `settings`. Supply them by name. A handler with `**kwargs` receives all five. Adapters pass
+  `settings` as a dict. A handler that annotates `settings` with a pydantic model class receives
+  that model instead; a field the model refuses falls back to its default. Adapters can
   still call `registration.fn` with all five keywords or use `rb2.adapter.FunctionAdapter`.
 - A regular function returns an async iterator. An async generator yields native events.
   Close the iterator before leaving the turn. Pydantic AI, OpenAI Agents and Ragbits v1

@@ -259,7 +259,9 @@ A handler that returns an async iterator of SDK events. With `app.agent` the aut
 the turn inputs the handler uses by name. With `app.add_agent` the SDK adapter supplies the
 handler for a reusable object or a per-turn factory; a reusable object registered without
 `framework` takes the one installed adapter whose `agent_runner` accepts it. The adapter can call either function with
-`user_input`, `agui_history`, `agent_history`, `user_context` and `settings`.
+`user_input`, `agui_history`, `agent_history`, `user_context` and `settings`. Adapters always pass
+`settings` as a dict; a handler that annotates it with a pydantic model class receives that model, validated
+by the wrapper registration puts around the handler.
 
 **Reserved sdk**:
 An `sdk` an extension declares (`Extension.reserved_sdks`, spelled under `ragbits.`) for conversations

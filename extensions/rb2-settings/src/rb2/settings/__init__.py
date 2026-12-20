@@ -10,7 +10,11 @@ The feature is **off until an application declares a form**::
 
     from rb2.settings import settings
 
-    app.configure([settings(form=MyPreferences.model_json_schema())])
+    app.configure([settings(form=MyPreferences)])
+
+``form`` is a pydantic model class or the JSON Schema object it produces (a v1 bridge, or a form
+written by hand). A handler that annotates ``settings: MyPreferences`` receives a validated model
+instead of the dict — that conversion is the core registration's, so it works with either form.
 
 Without a form the payload says ``{"enabled": false}``, the panel stays hidden and no per-turn read happens —
 an app that never asked for settings pays nothing for the extension being installed. Adapters read
@@ -29,6 +33,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from weakref import WeakKeyDictionary
+
+from pydantic import BaseModel, RootModel
 
 from rb2.db import Database
 from rb2.ext import Data, Erasure, Extension, Server, Turn, TurnHooks, WebSurface
@@ -111,17 +117,49 @@ class _SettingsHooks(TurnHooks):
         ctx.extras[EXTENSION_ID] = {"values": {**salvage_values(self.form, stored), **forwarded}}
 
 
-def settings(*, form: dict[str, Any] | None) -> Extension:
+#: What ``form=`` accepts: a pydantic model class, the JSON Schema object one produces, or ``None``.
+_SettingsForm = dict[str, Any] | type[BaseModel] | None
+
+
+def _form_schema(form: _SettingsForm) -> dict[str, Any] | None:
+    """``form`` as the JSON Schema object the panel, validation and storage work from.
+
+    A model class is turned into its ``model_json_schema()`` here, once, so everything downstream
+    keeps the one dict shape it always had. A model *instance*, ``BaseModel`` itself or a
+    ``RootModel`` (whose schema is not an object of fields) is refused with ``TypeError``.
+    """
+    if form is None:
+        return None
+    if isinstance(form, dict):
+        return deepcopy(form)
+    if (
+        isinstance(form, type)
+        and issubclass(form, BaseModel)
+        and form is not BaseModel
+        and not issubclass(form, RootModel)
+    ):
+        try:
+            return form.model_json_schema()
+        except Exception as exc:  # pydantic raises its own error types for undescribable fields
+            raise ValueError(f"settings form {form.__name__} has no JSON Schema: {exc}") from exc
+    hint = " — pass the class, not an instance" if isinstance(form, BaseModel) else ""
+    raise TypeError(
+        f"settings form must be a pydantic model class or a JSON Schema object, got {type(form).__name__}{hint}"
+    )
+
+
+def settings(*, form: _SettingsForm) -> Extension:
     """The settings feature serving ``form`` — hand it to ``app.configure([...])``.
+
+    ``form`` is a pydantic model class (``settings(form=Preferences)``) or its JSON Schema object.
     ``form=None`` leaves the feature installed but off."""
-    if form is not None and not isinstance(form, dict):
-        raise TypeError("settings form must be a JSON Schema object")
-    return extension(form=deepcopy(form))
+    return extension(form=form)
 
 
-def extension(*, form: dict[str, Any] | None = None) -> Extension:
+def extension(*, form: _SettingsForm = None) -> Extension:
     from .router import router
 
+    form = _form_schema(form)
     hooks = _SettingsHooks()
 
     def _configure(app: Any) -> None:

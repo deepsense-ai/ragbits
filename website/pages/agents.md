@@ -92,7 +92,7 @@ Use a regular `def` to return an async iterator. The SDK package's `stream_run()
 | `agui_history` | Inspect the messages the client sent for display. |
 | `agent_history` | Pass the SDK's restored memory into the next run. LangGraph receives a state dictionary. The other function adapters start with an empty list. |
 | `user_context` | Read the caller, tenant, conversation and channel from `rb2.UserContext`. |
-| `settings` | Read the user's [settings](ext-settings.html) for this turn. |
+| `settings` | Read the user's [settings](ext-settings.html) for this turn as a dictionary, or as a model instance when you annotate it with a pydantic model class. |
 
 ## Per SDK {#per-sdk}
 

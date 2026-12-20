@@ -475,8 +475,8 @@ through the `settings` slot — the agent function's argument, never a context b
 _Avoid_: preferences (bare), capability, options
 
 **Settings form**:
-The JSON-Schema form an app supplies through `settings(form=...)`; until one is declared the extension is
-inert.
+The JSON-Schema form an app supplies through `settings(form=...)`, as a pydantic model class or the
+schema object it produces; until one is declared the extension is inert.
 _Avoid_: schema (bare), config form
 
 ### skills

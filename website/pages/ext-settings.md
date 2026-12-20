@@ -39,27 +39,29 @@ class Preferences(BaseModel):
     cite_sources: bool = Field(True, title="Cite help-centre articles")
 ```
 
-Hand the extension the model's JSON Schema. The example imports the factory as `settings_form`, which keeps the name `settings` for the agent function's argument.
+Hand the extension the model class. The example imports the factory as `settings_form`, which keeps the name `settings` for the agent function's argument.
 
 ```python title="server.py"
 from rb2.settings import settings as settings_form
 
-app.use(settings_form(form=Preferences.model_json_schema()))
+app.use(settings_form(form=Preferences))
 ```
 
-Request `settings` in the agent function. The extension combines saved answers with valid overrides for this turn. Read missing fields with a default.
+The extension reads the class's JSON Schema once, when the app is configured. Passing that schema yourself, as `form=Preferences.model_json_schema()`, declares the same form.
+
+Request `settings` in the agent function and annotate it with the model. The extension combines saved answers with valid overrides for this turn, and the function receives them as a `Preferences` instance. A field the person never saved has the model's default.
 
 ```python title="server.py"
 from rb2.adapters.pydantic import stream_run
 
 
 @app.agent
-def helpdesk(user_input, agent_history, settings: dict):
-    language = settings.get("language", "English")
-    tone = settings.get("tone", "friendly")
-    prompt = f"{user_input}\n\n(Answer in {language}, {tone} tone.)"
+def helpdesk(user_input, agent_history, settings: Preferences):
+    prompt = f"{user_input}\n\n(Answer in {settings.language}, {settings.tone} tone.)"
     return stream_run(agent.run_stream_events(prompt, message_history=agent_history))
 ```
+
+Typed settings are opt-in. Without an annotation, or with `settings: dict`, the function receives a dictionary of the answers, and a field the person never saved is missing from it. Read it with `settings.get("language", "English")`.
 
 ## What people see {#what-people-see}
 
@@ -73,7 +75,7 @@ def helpdesk(user_input, agent_history, settings: dict):
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `form` | required | The settings form as a JSON Schema object, which is what `Model.model_json_schema()` returns. `None` leaves the extension installed but off. |
+| `form` | required | The settings form: a pydantic model class, or the JSON Schema object `Model.model_json_schema()` returns. `None` leaves the extension installed but off. A model instance is refused with `TypeError`. |
 
 The form must be flat. These field types are rendered and validated:
 
@@ -91,11 +93,12 @@ Anything else (a nested model, a list of something other than strings) is left o
 
 - **Storage.** One row per tenant and person in the app's own database: the answers and when they were saved. They are not tied to a conversation, so the same answers apply to all of them. A caller with no user id is refused with 401.
 - **Before the turn.** A hook loads the person's stored answers and overlays any settings the client sent with that run, which win for that run only. Both are checked against the form field by field, and a value the form does not accept is dropped. The adapter then passes the result to the agent function as the `settings` argument.
+- **Typed settings.** A function that annotates `settings` with a pydantic model class receives the answers validated as that model. A model can be stricter than its form, for example with a validator. If it refuses a value, that field falls back to its default and the other answers stay. Give every field a default: a required field that nobody saved fails the turn with a `ValueError` naming the agent. The annotation is resolved when the agent is registered; one that cannot be resolved there, such as a class defined inside a function under `from __future__ import annotations`, leaves the function receiving a dictionary.
 - **Not a context block.** The extension gives the model no tools and adds nothing to the prompt. The model sees a setting only if your function puts it there.
 - **Routes.** `GET /api/settings` returns the caller's answers, `PUT` replaces them and `PATCH` updates only the fields sent. A write with a field the form does not declare, or a value of the wrong type, is refused with 422. The row is keyed by who is asking, never by the payload.
 - **When the form changes.** Stored answers are checked again on every read. Remove a field from the model and only that answer is dropped; the rest of the person's answers stay.
 - **Erasure.** Erasing a conversation removes nothing, because the answers were never that conversation's content. Erasing a tenant removes every person's answers in it.
-- **When it is off.** If the agent roster or a feature flag skips the installed hook, the agent receives an empty `settings` dictionary. With an active hook and no form, `features.settings` publishes `{"enabled": false}`, the dialog stays hidden and all settings routes return 404. In that case, as when the extension is absent, clients can forward unchecked values for compatibility.
+- **When it is off.** If the agent roster or a feature flag skips the installed hook, the agent receives an empty `settings` dictionary, or a typed function receives the model's defaults. With an active hook and no form, `features.settings` publishes `{"enabled": false}`, the dialog stays hidden and all settings routes return 404. In that case, as when the extension is absent, clients can forward unchecked values for compatibility.
 - **What an operator can switch.** `RAGBITS_DISABLE_EXTENSIONS=settings` removes it at deploy. Wrap the entry in `behind_feature_flag(...)` to let an operator switch it from the console's Plugins page.
 
 ## Related {#related}
