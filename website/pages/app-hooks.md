@@ -298,7 +298,7 @@ Reading the page needs `admin:config:read`, which the built-in Viewer role holds
 import rb2
 
 options = rb2.ServeOptions(erase_usage="delete", cors_origins=["https://app.example"])
-app.run(options=options)        # or: api = app.fastapi(options=options)
+app.run(options=options)  # or: api = app.fastapi(options=options)
 ```
 
 | Field | Default when unset | Effect |

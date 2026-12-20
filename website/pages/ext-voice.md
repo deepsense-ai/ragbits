@@ -31,7 +31,9 @@ from rb2.voice_elevenlabs import elevenlabs
 from rb2.voice_mistral import mistral
 
 app.use(
-    voice(transcriber=mistral(), synthesizer=elevenlabs(voice_id="..."))  # keys from MISTRAL_API_KEY and ELEVENLABS_API_KEY
+    voice(
+        transcriber=mistral(), synthesizer=elevenlabs(voice_id="...")
+    )  # keys from MISTRAL_API_KEY and ELEVENLABS_API_KEY
 )
 ```
 

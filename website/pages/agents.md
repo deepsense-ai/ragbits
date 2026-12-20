@@ -75,9 +75,7 @@ def handle_turn(user_input, agent_history, user_context):
     results = deferred_tool_results(agent_history)
     if results is not None and not prompt:
         prompt = None  # answering an ask_user form: the answers are the input
-    return stream_run(
-        agent.run_stream_events(prompt, message_history=agent_history, deferred_tool_results=results)
-    )
+    return stream_run(agent.run_stream_events(prompt, message_history=agent_history, deferred_tool_results=results))
 ```
 
 `deferred_tool_results` passes the user's answers to an `ask_user_tool()` form back to the model. The agent's `output_type` must include `DeferredToolRequests` for that tool. The helper returns `None` unless the previous run ended on a form, so an agent without the tool can leave it out. `app.add_agent` makes the same call for a shared agent and a factory.

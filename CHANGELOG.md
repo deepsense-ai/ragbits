@@ -10,8 +10,20 @@ Ragbits v1 has its own history on the `v1` branch.
 ### Added
 
 - `app.add_agent(agent, name="helpdesk")` serves an existing Pydantic AI agent, OpenAI
-  agent or compiled LangGraph graph. Use `factory=` for a fresh agent each turn, including
-  Ragbits v1 agents with string prompts. Adapter packages can opt in with `rb2.adapter.AgentRunner`.
+  agent or compiled LangGraph graph. Ragbits infers the framework when a single adapter
+  matches. Use `factory=` for a fresh agent each turn, including Ragbits v1 agents with
+  string prompts. Factories can request `user_context` and `settings` by keyword.
+- Register a function with `app.add_agent(handler=fn, name="helpdesk")`. A Pydantic model
+  can define both the settings form and the handler's `settings` parameter.
+- Use `create_app(discover_extensions=False)` to load only declared extensions, and
+  `rb2.Roster.only(...)`, `.first(...)` or `.last(...)` to choose their order per agent.
+- `rb2.ServeOptions` carries shared options for `app.run()` and `app.fastapi()`.
+  `rb2.testing.TestClient` runs conversations in process with temporary storage.
+- Adapters can declare `attachment_kinds` to reject unsupported uploads before storage.
+  `declare_tool()` can infer a function's name, and `DeclaredToolCatalog.from_handlers()`
+  builds a catalog from functions.
+- `@ragbits/agui` provides `createClient()` for shared credentials and transport,
+  `streamAgent()` for async iteration and typed responses to chat interrupts.
 - Agent functions can declare just the turn inputs they use. A regular `def` can return
   `stream_run(...)` from the Pydantic AI, OpenAI Agents or Ragbits v1 adapter. LangGraph
   handlers can return `graph.astream(...)` directly. Existing async generators still work.
@@ -36,6 +48,10 @@ Ragbits v1 has its own history on the `v1` branch.
   token endpoint in another format unless asked.
 
 ### Fixed
+
+- Pydantic AI agents registered with `add_agent()` can resume `ask_user` questionnaires.
+- App inspection reports missing adapter frameworks before startup. The web channel and
+  `UIConfig` now validate the same settings.
 
 - Closing a function adapter waits for the handler's cleanup. The OpenAI adapter and
   `stream_run()` cancel unfinished SDK runs on early exit.
@@ -64,6 +80,9 @@ Ragbits v1 has its own history on the `v1` branch.
   list.
 
 ### Changed
+
+- With a persistence policy, Ragbits now waits to save the conversation title until the
+  first turn is ready to persist. Set `defer_title=False` to restore the earlier timing.
 
 - Registration rejects blank names, invalid extension IDs and incompatible adapter overrides
   immediately. Omit `name` or `framework` to use defaults. Pass booleans to `configure(debug=...)`

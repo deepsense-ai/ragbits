@@ -28,9 +28,7 @@ The example app sets the consent line, the sentence the filer ticks before any t
 ```python title="server.py"
 from rb2.bugreports import bugreports
 
-app.use(
-    bugreports(consent_label="This conversation contains no customer passwords or card numbers.")
-)
+app.use(bugreports(consent_label="This conversation contains no customer passwords or card numbers."))
 ```
 
 A delivery is an outlet a stored report is handed to. Two that ship open a GitHub issue and post to a Slack channel. Each takes its token as an async function, so a rotating token is fetched fresh for every report, and an optional function that turns a conversation id into a link a person can open:
