@@ -4,7 +4,7 @@ from typing import TypedDict
 
 from langchain_core.messages import BaseMessage
 
-from .adapter import LangGraphFunctionAdapter, build_adapter
+from .adapter import LangGraphFunctionAdapter, agent_runner, build_adapter
 from .tools import build_context, build_tools, render_tool
 
 
@@ -14,4 +14,12 @@ class AgentHistory(TypedDict):
     messages: list[BaseMessage]
 
 
-__all__ = ["AgentHistory", "LangGraphFunctionAdapter", "build_adapter", "build_context", "build_tools", "render_tool"]
+__all__ = [
+    "AgentHistory",
+    "LangGraphFunctionAdapter",
+    "agent_runner",
+    "build_adapter",
+    "build_context",
+    "build_tools",
+    "render_tool",
+]

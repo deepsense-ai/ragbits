@@ -23,6 +23,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
+import rb2
 from ag_ui.core import EventType, RunAgentInput
 from memory_helpers import memory_full
 from pydantic import BaseModel
@@ -32,6 +33,7 @@ from ragbits.core.llms.base import LLM, LLMOptions
 from ragbits.core.prompt import Prompt
 from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter, prepare_agent, run_context
 from rb2.core.adapter import TurnContext
+from rb2.core.registration import build_adapters_for
 
 USAGE = {"usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}}
 #: What an exhausted script falls back to — billed, so a caller that cannot know how many calls it
@@ -250,6 +252,16 @@ async def test_the_class_adapter_refuses_a_prompt_class_agent_readably():
         await _collect(adapter, _ctx())
 
 
+@pytest.mark.parametrize("instance", [False, True])
+async def test_direct_registration_refuses_prompts_that_cannot_take_text_and_history(instance):
+    llm = FakeLLM([])
+    prompt = QuestionPrompt(QuestionInput(question="fixed")) if instance else QuestionPrompt
+    app = rb2.create_app().add_agent(factory=lambda: Agent(llm=llm, prompt=prompt), name="qa", framework="ragbits")
+    with pytest.raises(TypeError, match="qa.*@app.agent"):
+        await _collect(build_adapters_for(app.agents())["qa"], _ctx())
+    assert not llm.seen_prompts
+
+
 async def test_an_input_factory_lets_the_class_adapter_serve_a_prompt_class_agent():
     llm = FakeLLM([[{"response": "Paris."}, USAGE]])
     adapter = RagbitsAgentAdapter(
@@ -300,20 +312,25 @@ async def test_a_real_tool_call_streams_and_lands_in_memory():
 # --- confirmation, driven by v1's own hook ------------------------------------------------------
 
 
-async def test_confirmation_asks_then_runs_once_approved():
+@pytest.mark.parametrize("via_app", [False, True])
+async def test_confirmation_asks_then_runs_once_approved(via_app):
     """The whole point of the round-trip: the tool must NOT run on the ask turn and MUST run on the
     resume, with v1's deterministic id carrying the approval across."""
     BOOKED.clear()
     call = {"tool_calls": [{"id": "c1", "type": "function", "name": "book", "arguments": '{"airline": "LOT"}'}]}
 
-    def build(llm):
-        return lambda: Agent(
-            llm=llm, prompt="Terse.", tools=[book], hooks=[create_confirmation_hook(tool_names=["book"])]
-        )
+    def adapter(llm):
+        def build():
+            return Agent(llm=llm, prompt="Terse.", tools=[book], hooks=[create_confirmation_hook(tool_names=["book"])])
+
+        if via_app:
+            app = rb2.create_app().add_agent(factory=build, name="travel", framework="ragbits")
+            return build_adapters_for(app.agents())["travel"]
+        return RagbitsAgentAdapter(agent_factory=build)
 
     ask_llm = FakeLLM([[call, USAGE], [{"response": "I need your OK."}, USAGE]])
     ask = _ctx(_run_input("book LOT"))
-    events = await _collect(RagbitsAgentAdapter(agent_factory=build(ask_llm)), ask)
+    events = await _collect(adapter(ask_llm), ask)
 
     assert BOOKED == []  # the tool was gated, not run
     outcome = next(e for e in events if e.type == EventType.RUN_FINISHED).outcome
@@ -331,7 +348,7 @@ async def test_confirmation_asks_then_runs_once_approved():
             resume=[{"interruptId": outcome.interrupts[0].id, "status": "resolved", "payload": {"approved": True}}],
         )
     )
-    events = await _collect(RagbitsAgentAdapter(agent_factory=build(resume_llm)), resumed)
+    events = await _collect(adapter(resume_llm), resumed)
 
     assert BOOKED == [("LOT",)]  # approved, and actually executed
     assert next(e for e in events if e.type == EventType.RUN_FINISHED).outcome is None

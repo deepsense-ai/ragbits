@@ -33,32 +33,32 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
 from ag_ui.core import BaseEvent, RunStartedEvent
 from rb2.adapter import (
     AdapterCut,
-    AgentFunction,
     AgentRegistration,
+    AgentRunner,
     AppCut,
     ArtifactSink,
     ContextWindowExceededError,
+    FunctionAdapter,
     MemoryStamp,
     NoMemory,
     NoMemoryReason,
     Rewritten,
     TurnContext,
+    UserContext,
     drain_artifacts,
     journal_delta,
     last_user_message,
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
-    settings_for,
     usage_event,
-    user_context_from,
 )
 
 from ragbits.agents import Agent, AgentResultStreaming, AgentRunContext
@@ -69,6 +69,7 @@ from .confirmations import (
     confirmations_from_resume,
     guard_repeated_calls,
     reset_pending_confirmations,
+    run_context,
     run_finished,
     set_pending_confirmations,
     unanswered_user_text,
@@ -343,6 +344,7 @@ class RagbitsAgentAdapter:
         # Uploads ride the history as their own user message: v1's run_streaming takes a str and
         # nothing else, so they cannot ride the input (see ``uploads``). The stored history is
         # conversation only; the agent supplies its own instructions.
+        # prepare_agent() receives the uploads through the SDK history.
         base = _with_attachments(without_instructions(prior), run_input, resuming=bool(approvals))
         mapper = RagbitsAguiMapper()
         token = set_artifact_sink(ArtifactSink())
@@ -440,21 +442,19 @@ class RagbitsAgentAdapter:
 
 
 @dataclass
-class RagbitsFunctionAdapter:
+class RagbitsFunctionAdapter(FunctionAdapter):
     """Serves a function registered with ``@app.agent(framework="ragbits")``.
 
-    The function receives the five-argument contract documented on ``app.agent`` — with
+    The function declares the inputs it needs from ``app.agent`` — with
     ``agent_history`` already decoded to a v1 ``ChatFormat`` list — builds and runs its agent
-    however it likes, and yields the native items ``Agent.run_streaming()`` produces. It must
-    terminate by yielding the ``AgentResultStreaming`` handle itself: v1 carries no result-bearing
-    terminal event, so that is how the adapter recovers memory and usage (the same contract as the
-    OpenAI adapter's ``RunResultStreaming``).
+    however it likes, and yields the native items ``Agent.run_streaming()`` produces. Return
+    ``stream_run(agent.run_streaming(...))`` to include the final ``AgentResultStreaming`` handle
+    automatically. When streaming manually, yield that handle last for memory and usage.
 
     The function is responsible for passing ``agent_history`` into its agent — see
     :func:`prepare_agent`, which the examples call.
     """
 
-    fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
     framework = "ragbits"
     sdk: str = "ragbits"
@@ -486,16 +486,8 @@ class RagbitsFunctionAdapter:
         approvals = confirmations_from_resume(run_input)
         text = user[1] if user else (unanswered_user_text(run_input) if approvals else "")
 
+        # prepare_agent() receives the uploads through the SDK history.
         base = _with_attachments(without_instructions(prior), run_input, resuming=bool(approvals))
-        native_items = self.fn(
-            user_input=text,
-            agui_history=list(run_input.messages or []),
-            # Uploads are folded into the history the function is handed, so a function that does
-            # the documented `prepare_agent(agent, agent_history)` gets them with no extra step.
-            agent_history=base,
-            user_context=user_context_from(ctx),
-            settings=settings_for(ctx),
-        )
 
         mapper = RagbitsAguiMapper()
         handles = 0
@@ -504,17 +496,18 @@ class RagbitsFunctionAdapter:
         approvals_token = set_pending_confirmations(approvals)
         try:
             try:
-                async for item in native_items:
-                    # The function terminates by yielding its AgentResultStreaming handle; harvest
-                    # it (it is not displayable content) and map everything else. A function that
-                    # runs several agents in sequence yields one handle per run, so each is folded
-                    # in as it arrives — usage accumulates, memory is last-wins.
-                    if isinstance(item, AgentResultStreaming):
-                        handles += 1
-                        _finalize(ctx, item, mapper)
-                        continue
-                    for event in mapper.map(item):
-                        yield event
+                async with self.agent_stream(ctx, agent_history=base, user_input=text) as native_items:
+                    async for item in native_items:
+                        # The function terminates by yielding its AgentResultStreaming handle; harvest
+                        # it (it is not displayable content) and map everything else. A function that
+                        # runs several agents in sequence yields one handle per run, so each is folded
+                        # in as it arrives — usage accumulates, memory is last-wins.
+                        if isinstance(item, AgentResultStreaming):
+                            handles += 1
+                            _finalize(ctx, item, mapper)
+                            continue
+                        for event in mapper.map(item):
+                            yield event
             except Exception as exc:
                 if not self.autocompact or not is_context_limit_error(exc):
                     raise
@@ -577,6 +570,32 @@ class RagbitsFunctionAdapter:
             reset_artifact_sink(token)
             reset_pending_confirmations(approvals_token)
         yield run_finished(run_input, mapper.confirmations, mapper.confirmation_calls)
+
+
+async def stream_run(run: AgentResultStreaming) -> AsyncGenerator[Any, None]:
+    """Return ``stream_run(agent.run_streaming(...))`` from a regular agent function.
+
+    Forward the native items, then supply the completed handle for memory and usage.
+    """
+    async for item in run:
+        yield item
+    yield run
+
+
+def _validate_prompt(agent: Agent) -> None:
+    if isinstance(agent.prompt, Prompt):
+        raise TypeError(
+            "A v1 Prompt instance ignores conversation history. Use a string prompt or a Prompt class with @app.agent."
+        )
+    if needs_structured_input(agent):
+        raise TypeError("This v1 Prompt class needs structured input. Use @app.agent to build its input model.")
+
+
+def _run_agent(agent: Agent, text: str, history: list[dict], _context: UserContext) -> AsyncIterator[Any]:
+    return stream_run(prepare_agent(agent, history).run_streaming(text, context=run_context()))
+
+
+agent_runner = AgentRunner(Agent, _run_agent, factory_required=True, validate=_validate_prompt)
 
 
 def build_adapter(registration: AgentRegistration) -> RagbitsFunctionAdapter:

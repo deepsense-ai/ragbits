@@ -9,9 +9,11 @@ from pydantic_ai.messages import ModelMessage
 from .adapter import (
     PydanticAgentAdapter,
     PydanticFunctionAdapter,
+    agent_runner,
     build_adapter,
     build_input,
     build_pydantic_adapter,
+    stream_run,
 )
 from .connected_tools import RagbitsTools, build_context, build_tools, render_tool
 from .declarations import bind_pydantic_tool, declare_pydantic_tool
@@ -29,6 +31,7 @@ __all__ = [
     "QUESTIONNAIRE_REASON",
     "Question",
     "RecordingModel",
+    "agent_runner",
     "RagbitsTools",
     "ask_user_tool",
     "bind_pydantic_tool",
@@ -41,6 +44,7 @@ __all__ = [
     "llm_call_rows",
     "build_pydantic_adapter",
     "render_tool",
+    "stream_run",
     "subagent_driver",
     "subagent_tool",
 ]

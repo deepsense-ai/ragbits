@@ -55,7 +55,13 @@ def test_tool_signature_distinguishes_inference_from_no_schema():
 def test_registration_rejects_bad_signatures_without_mutating_the_registry():
     app = rb2.create_app()
 
-    async def wrong(user_input):
+    async def wrong(user_input, agent_histroy):
+        yield agent_histroy
+
+    async def positional(user_input, /):
+        yield user_input
+
+    def synchronous(user_input):
         yield user_input
 
     async def coroutine(**kwargs):
@@ -64,16 +70,71 @@ def test_registration_rejects_bad_signatures_without_mutating_the_registry():
     async def handler(**kwargs):
         yield kwargs
 
-    with pytest.raises(TypeError, match="agui_history"):
+    with pytest.raises(TypeError, match="wrong.*agent_histroy.*agent_history"):
         app.agent(wrong)
+    with pytest.raises(TypeError, match="positional[ -]only"):
+        app.agent(positional)
+    with pytest.raises(TypeError, match="async iterator"):
+        app.agent(synchronous)
     with pytest.raises(TypeError, match="async iterator"):
         app.agent(handler=coroutine)
     with pytest.raises(TypeError, match="extensions"):
         app.agent(handler=handler, extensions="search")
     assert app.agents() == {}
     assert app.agent(handler=handler) is app
-    with pytest.raises(TypeError, match="agui_history"):
+    with pytest.raises(TypeError, match="agent_histroy"):
         app.agent(name="handler", channel="web", handler=wrong)
+    assert app.agents()["handler"].channel_handlers == {}
+
+
+async def test_short_handlers_keep_the_decorated_function_and_the_full_adapter_contract():
+    app = rb2.create_app()
+
+    async def answer(user_input, *, settings, prefix="reply"):
+        yield prefix, user_input, settings
+
+    assert app.agent(answer) is answer
+
+    @app.agent(name="answer", channel="slack")
+    async def on_slack(*, user_context):
+        yield user_context.channel_id
+
+    async def full(user_input, **other):
+        yield user_input, other
+
+    assert app.agent(handler=full) is app
+    assert app.agents()["full"].fn is full
+    inputs = dict(
+        user_input="hi",
+        agent_history=[],
+        agui_history=[],
+        settings={"tone": "brief"},
+        user_context=rb2.UserContext("tenant", "conversation", channel_id="slack"),
+    )
+    registration = app.agents()["answer"]
+    assert inspect.unwrap(registration.fn) is answer
+    assert inspect.unwrap(registration.for_channel("slack").fn) is on_slack
+    assert [item async for item in registration.fn(**inputs)] == [("reply", "hi", {"tone": "brief"})]
+    assert [item async for item in registration.for_channel("slack").fn(**inputs)] == ["slack"]
+    assert [item async for item in full(**inputs)] == [("hi", {k: v for k, v in inputs.items() if k != "user_input"})]
+
+
+def test_openai_build_input_distinguishes_content_from_a_complete_input_list():
+    from ag_ui.core import ImageInputContent
+    from rb2.adapters.openai import build_input
+
+    who = rb2.UserContext("tenant", "conversation")
+    assert build_input("hello", who) == "hello"
+    assert build_input("hello", who, agent_history=[]) == [{"role": "user", "content": "hello"}]
+    prior = [{"role": "assistant", "content": "previous"}]
+    resume = build_input("", who, agent_history=prior)
+    assert resume == prior and resume is not prior
+
+    who.attachments = (ImageInputContent(source={"type": "url", "value": "https://example.org/a.png"}),)
+    parts = build_input("", who)
+    assert parts == [{"type": "input_image", "image_url": "https://example.org/a.png"}]
+    assert build_input("", who, agent_history=prior) == [*prior, {"role": "user", "content": parts}]
+    assert len(prior) == 1
 
 
 def test_partial_upload_updates_and_explicit_reset():

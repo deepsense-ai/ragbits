@@ -38,12 +38,15 @@ class Epilogue(tenant_id: 'str', conversation_id: 'str', turn_index: 'int', user
 EpilogueProducer
 class RagbitsApp() -> 'None'
   add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
+  overload add_agent(self, agent: object, *, name: str, factory: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  overload add_agent(self, agent: None=None, *, name: str, factory: Callable[[], object], framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  add_agent(self, agent: 'object | None' = None, *, name: 'str', factory: 'Callable[[], object] | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
   add_channel(self, channel: 'WebChannel | Extension | str') -> 'RagbitsApp'
   add_theme(self, theme: 'Extension | str') -> 'RagbitsApp'
-  overload agent(self, fn: None=None, *, handler: AgentFunction, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  overload agent(self, fn: None=None, *, handler: Callable[..., AsyncIterator[Any]], name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
   overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> _Agent
   overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> Callable[[_Agent], _Agent]
-  agent(self, fn: 'AgentFunction | None' = None, *, handler: 'AgentFunction | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
+  agent(self, fn: 'Callable[..., AsyncIterator[Any]] | None' = None, *, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
   agents(self) -> 'dict[str, Registration]'
   app_config(self) -> 'AppConfig | None'
   background(self, name: 'str', work: 'TaskWork') -> 'RagbitsApp'
@@ -169,6 +172,7 @@ class AgentFunction
   __call__(self, *, user_input: 'str', agui_history: 'list[Any]', agent_history: 'Any', user_context: 'UserContext', settings: 'dict[str, Any]') -> 'AsyncIterator[Any]'
 class AgentRegistration(name: 'str', framework: 'str', fn: 'AgentFunction', roster: 'ExtensionRoster' = <factory>, channel_handlers: 'Mapping[str, AgentFunction]' = <factory>) -> None
   for_channel(self, channel_id: 'str') -> 'AgentRegistration'
+class AgentRunner(agent_type: 'type[_AgentT]', run: 'Callable[[_AgentT, str, Any, UserContext], AsyncIterator[Any]]', factory_required: 'bool' = False, validate: 'Callable[[_AgentT], None] | None' = None) -> None
 class AppCut(full: 'bytes', stamp: 'MemoryStamp') -> None
 class ArtifactSink(items: 'list[Artifact]' = <factory>) -> None
   add(self, artifact: 'Artifact') -> 'None'
@@ -189,6 +193,9 @@ class FixedWindowLimit(limit: 'int | Callable[[], int]', window_seconds: 'int' =
   check(self, key: 'str', *, now: 'float | None' = None) -> 'int'
   clear(self) -> 'None'
   refund(self, key: 'str', *, now: 'float | None' = None) -> 'None'
+class FunctionAdapter(fn: 'Callable[..., AsyncIterator[Any]]', sdk: 'str') -> None
+  agent_stream(self, ctx: 'TurnContext', *, agent_history: 'Any', user_input: 'str | None' = None) -> 'AsyncIterator[AsyncIterator[Any]]'
+  stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 MemoryOutcome
 class MemoryPolicy
   JOURNALLED = 'journalled'
@@ -298,8 +305,9 @@ subagent_tool(subagent: 'SubagentDeclaration') -> 'SdkMcpTool[Any]'
 
 [rb2.adapters.langgraph]
 class AgentHistory
-class LangGraphFunctionAdapter(fn: 'AgentFunction', sdk: 'str' = 'langgraph') -> None
+class LangGraphFunctionAdapter(fn: 'Callable[..., AsyncIterator[Any]]', sdk: 'str' = 'langgraph') -> None
   async stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
+agent_runner
 build_adapter(registration: 'AgentRegistration') -> 'LangGraphFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
 build_tools(*, capability: rb2.core.capability.Capability | None = None) -> list[langchain_core.tools.structured.StructuredTool]
@@ -311,17 +319,21 @@ class OpenAIAgentAdapter(model: 'str', agent: 'Agent | None' = None, autocompact
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 class OpenAIAguiMapper() -> 'None'
   map(self, event: 'object') -> 'Iterator[BaseEvent]'
-class OpenAIFunctionAdapter(fn: 'AgentFunction', sdk: 'str' = 'openai_agents') -> None
+class OpenAIFunctionAdapter(fn: 'Callable[..., AsyncIterator[Any]]', sdk: 'str' = 'openai_agents') -> None
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 class OpenAISubagentDriver()
   accepts(self, agent: 'Any') -> 'bool'
   output_type(self, agent: 'Any') -> 'Any'
   async stream(self, agent: 'Any', prompt: 'str', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome]'
+agent_runner
 build_adapter(registration: 'AgentRegistration') -> 'OpenAIFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
-build_input(text: 'str', user_context: 'UserContext') -> 'str | list[dict[str, Any]]'
+overload build_input(text: str, user_context: UserContext, *, agent_history: None=None) -> str | list[dict[str, Any]]
+overload build_input(text: str, user_context: UserContext, *, agent_history: Sequence[TResponseInputItem]) -> list[TResponseInputItem]
+build_input(text: 'str', user_context: 'UserContext', *, agent_history: 'Sequence[TResponseInputItem] | None' = None) -> 'str | list[dict[str, Any]] | list[TResponseInputItem]'
 build_openai_adapter(model: 'str', agent: 'Agent | None' = None) -> 'OpenAIAgentAdapter'
 build_tools(*, capability: 'Capability | None' = None) -> 'list[FunctionTool]'
+async stream_run(run: 'RunResultStreaming') -> 'AsyncGenerator[StreamEvent | RunResultStreaming, None]'
 subagent_driver
 subagent_tool(subagent: 'SubagentDeclaration') -> 'FunctionTool'
 
@@ -353,7 +365,7 @@ tool_manifest(specs: 'Iterable[ToolSpec]') -> 'list[dict[str, Any]]'
 AgentHistory
 class PydanticAgentAdapter(agent: 'Agent', autocompact: 'bool' = True, compaction_model: 'Any' = None, sdk: 'str' = 'pydantic_ai') -> None
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
-class PydanticFunctionAdapter(fn: 'AgentFunction', sdk: 'str' = 'pydantic_ai', compaction_model: 'Any' = None) -> None
+class PydanticFunctionAdapter(fn: 'Callable[..., AsyncIterator[Any]]', sdk: 'str' = 'pydantic_ai', compaction_model: 'Any' = None) -> None
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 class PydanticSubagentDriver()
   accepts(self, agent: 'Any') -> 'bool'
@@ -369,6 +381,7 @@ class RagbitsTools(context: 'bool' = False, *, id: 'str | None' = None, descript
 class RecordingModel(wrapped: 'Model | str', *, purpose: 'str', agent_id: 'str | None' = None) -> 'None'
   async request(self, messages: 'list[ModelMessage]', model_settings: 'ModelSettings | None', model_request_parameters: 'ModelRequestParameters') -> 'ModelResponse'
   request_stream(self, messages: 'list[ModelMessage]', model_settings: 'ModelSettings | None', model_request_parameters: 'ModelRequestParameters', run_context: 'RunContext[Any] | None' = None) -> 'AsyncIterator[StreamedResponse]'
+agent_runner
 ask_user_tool(*, name: 'str' = 'ask_user', description: 'str' = 'Ask the user one or more questions on a form, and wait for their answers. Use it whenever you need facts from the user before you can go on (more than a quick yes/no): put every question you need right now in one call. The result lists each question with what the user picked (`selected`) and wrote (`text`); a question they left blank is `answered: false`. If the result says they replied in the chat instead, read their message.') -> 'Tool'
 bind_pydantic_tool(tool: 'Tool[Any]', run_ctx: 'RunContext[Any] | None' = None, **declare_kwargs: 'Any') -> 'ToolSpec'
 build_adapter(registration: 'AgentRegistration') -> 'PydanticFunctionAdapter'
@@ -380,6 +393,7 @@ declare_pydantic_tool(tool: 'Tool[Any]', *, name: 'str | None' = None, descripti
 deferred_tool_results(agent_history: 'Sequence[ModelMessage]') -> 'DeferredToolResults | None'
 llm_call_rows(responses: 'Sequence[ModelResponse]', *, purpose: 'str | None' = None, agent_id: 'str | None' = None) -> 'list[dict]'
 render_tool(spec: 'ToolSpec') -> 'Tool[Any]'
+async stream_run(run: 'AbstractAsyncContextManager[AsyncIterator[_Event]]') -> 'AsyncGenerator[_Event, None]'
 subagent_driver
 subagent_tool(subagent: 'SubagentDeclaration') -> 'Tool[Any]'
 
@@ -447,13 +461,14 @@ class RagbitsAguiMapper() -> 'None'
   property tool_calls(self) -> 'int'
 class RagbitsChatAdapter(interface: 'ChatInterface', sdk: 'str' = 'ragbits_chat', autocompact: 'bool' = True, history_persistence: 'Any' = None, capture_legacy_record: 'bool' = False, attachments_in_context: 'bool' = False) -> None
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
-class RagbitsFunctionAdapter(fn: 'AgentFunction', sdk: 'str' = 'ragbits', autocompact: 'bool' = True, compaction_llm: 'Any' = None) -> None
+class RagbitsFunctionAdapter(fn: 'Callable[..., AsyncIterator[Any]]', sdk: 'str' = 'ragbits', autocompact: 'bool' = True, compaction_llm: 'Any' = None) -> None
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 class RagbitsSubagentDriver()
   accepts(self, agent: 'Any') -> 'bool'
   output_type(self, agent: 'Any') -> 'Any'
   async stream(self, agent: 'Any', prompt: 'str | BaseModel', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome]'
   stream_input(self, agent: 'Any', value: 'BaseModel', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome] | None'
+agent_runner
 build_adapter(registration: 'AgentRegistration') -> 'RagbitsFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
 build_ragbits_adapter(model: 'str') -> 'RagbitsAgentAdapter'
@@ -464,6 +479,7 @@ needs_structured_input(agent: 'Agent[Any, Any, Any]') -> 'bool'
 prepare_agent(agent: 'Agent[Any, Any, Any]', history: 'list[dict]') -> 'Agent[Any, Any, Any]'
 run_context(**kwargs: 'Any') -> 'AgentRunContext'
 serve_chat_interface(app: 'Any', interface: 'type[ChatInterface] | ChatInterface', *, name: 'str' = 'chat', attachments_in_context: 'bool' = False, bridge_settings_and_feedback: 'bool' = True) -> 'Any'
+async stream_run(run: 'AgentResultStreaming') -> 'AsyncGenerator[Any, None]'
 subagent_driver
 subagent_tool(subagent: 'SubagentDeclaration') -> 'Tool'
 v1_routes(api: 'Any', *, exclude: 'set[str] | None' = None) -> 'APIRouter'
@@ -1889,12 +1905,15 @@ class FeaturePlan(features: 'tuple[FeatureDecision, ...]', schema_version: 'int'
   validate_frontend(self, manifest: 'str | Path', *, runtime_ids: 'Callable[[], Iterable[str]] | None' = None) -> 'FeaturePlan'
 class RagbitsApp() -> 'None'
   add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
+  overload add_agent(self, agent: object, *, name: str, factory: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  overload add_agent(self, agent: None=None, *, name: str, factory: Callable[[], object], framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  add_agent(self, agent: 'object | None' = None, *, name: 'str', factory: 'Callable[[], object] | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
   add_channel(self, channel: 'WebChannel | Extension | str') -> 'RagbitsApp'
   add_theme(self, theme: 'Extension | str') -> 'RagbitsApp'
-  overload agent(self, fn: None=None, *, handler: AgentFunction, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  overload agent(self, fn: None=None, *, handler: Callable[..., AsyncIterator[Any]], name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
   overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> _Agent
   overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> Callable[[_Agent], _Agent]
-  agent(self, fn: 'AgentFunction | None' = None, *, handler: 'AgentFunction | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
+  agent(self, fn: 'Callable[..., AsyncIterator[Any]] | None' = None, *, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
   agents(self) -> 'dict[str, Registration]'
   app_config(self) -> 'AppConfig | None'
   background(self, name: 'str', work: 'TaskWork') -> 'RagbitsApp'

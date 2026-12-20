@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import aclosing
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
 from ag_ui.core import (
     BaseEvent,
@@ -20,14 +19,23 @@ from ag_ui.core import (
     ToolCallResultEvent,
     ToolCallStartEvent,
 )
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage, messages_from_dict, messages_to_dict
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    HumanMessage,
+    ToolMessage,
+    messages_from_dict,
+    messages_to_dict,
+)
 from rb2.adapter import (
-    AgentFunction,
     AgentRegistration,
+    AgentRunner,
     ArtifactSink,
+    FunctionAdapter,
     MemoryStamp,
     Rewritten,
     TurnContext,
+    UserContext,
     attachment_parts,
     drain_artifacts,
     last_user_message,
@@ -35,11 +43,11 @@ from rb2.adapter import (
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
-    settings_for,
     usage_by_model_from_calls,
     usage_event,
-    user_context_from,
 )
+
+from langgraph.graph.state import CompiledStateGraph
 
 
 def _load(memory: bytes | None) -> dict[str, Any]:
@@ -64,14 +72,13 @@ def _text(content: Any) -> str:
 
 
 @dataclass
-class LangGraphFunctionAdapter:
+class LangGraphFunctionAdapter(FunctionAdapter):
     """Serve a function yielding graph.astream(..., stream_mode=['messages', 'values']).
 
     agent_history is a state dict with native messages. Other state fields must be JSON values.
     The graph must have no checkpointer: ragbits commits state only after a completed turn.
     """
 
-    fn: AgentFunction
     framework = "langgraph"
     sdk: str = "langgraph"
 
@@ -81,13 +88,6 @@ class LangGraphFunctionAdapter:
         user = last_user_message(ctx.run_input)
         if user and attachment_parts(ctx.run_input):
             raise ValueError("The LangGraph adapter currently accepts text input only")
-        native = self.fn(
-            user_input=user[1] if user else "",
-            agui_history=list(ctx.run_input.messages or []),
-            agent_history=state,
-            user_context=user_context_from(ctx),
-            settings=settings_for(ctx),
-        )
         started: set[str] = set()
         ended: set[str] = set()
         calls: set[str] = set()
@@ -97,7 +97,7 @@ class LangGraphFunctionAdapter:
         token = set_artifact_sink(ArtifactSink())
         try:
             yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
-            async with aclosing(cast(AsyncGenerator[Any, None], native)):
+            async with self.agent_stream(ctx, agent_history=state, user_input=user[1] if user else "") as native:
                 async for item in native:
                     if isinstance(item, BaseEvent):
                         yield item
@@ -194,6 +194,23 @@ class LangGraphFunctionAdapter:
             )
         finally:
             reset_artifact_sink(token)
+
+
+def _validate_graph(graph: CompiledStateGraph) -> None:
+    if graph.checkpointer is not None and graph.checkpointer is not False:
+        raise ValueError("Compile the graph without a checkpointer. Ragbits persists the completed state.")
+    if "messages" not in graph.channels:
+        raise ValueError("LangGraph state must have a messages field, for example MessagesState")
+
+
+def _run_agent(graph: CompiledStateGraph, text: str, history: dict, _context: UserContext) -> AsyncIterator[Any]:
+    state = dict(history)
+    if text:
+        state["messages"] = [*state["messages"], HumanMessage(content=text)]
+    return graph.astream(state, stream_mode=["messages", "values"])
+
+
+agent_runner = AgentRunner(CompiledStateGraph, _run_agent, validate=_validate_graph)
 
 
 def build_adapter(registration: AgentRegistration) -> LangGraphFunctionAdapter:

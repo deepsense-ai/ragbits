@@ -1,20 +1,20 @@
-"""``app.agent`` registration flow: the five-argument function contract, served over TestModel.
+"""``app.agent`` registration flow: named turn inputs and SDK streams, served offline.
 
 Covers the whole in-code registration path — decorator → registry → adapter-package resolution →
-native-event translation → memory round-trip — without network or DB. The Pydantic case runs over
-``TestModel``; the OpenAI case (which has no offline model) drives a hand-fed native-event sequence
-plus a stub ``RunResultStreaming`` so the same registration → mapper → memory path is exercised.
+native-event translation → memory round-trip — without network or DB. Pydantic AI runs over
+``TestModel``. OpenAI uses both ``ScriptedModel`` and hand-fed native events.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import rb2
-from ag_ui.core import RunAgentInput
+from ag_ui.core import RunAgentInput, TextMessageStartEvent
 from ag_ui.core.types import UserMessage as AguiUserMessage
 from agents import RunResultStreaming
 from agents.stream_events import RawResponsesStreamEvent
@@ -124,9 +124,141 @@ def _raw(**data) -> RawResponsesStreamEvent:
     return RawResponsesStreamEvent(data=SimpleNamespace(**data))
 
 
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize(
+    ("framework", "adapter_name"),
+    [
+        ("pydantic_ai", "PydanticFunctionAdapter"),
+        ("openai_agents", "OpenAIFunctionAdapter"),
+        ("langgraph", "LangGraphFunctionAdapter"),
+        ("ragbits", "RagbitsFunctionAdapter"),
+    ],
+)
+async def test_closing_adapter_closes_the_short_handler_before_returning(framework, adapter_name, direct):
+    app = rb2.create_app()
+    closed = []
+
+    async def answer(user_input, *, agent_history):
+        try:
+            assert user_input == "hi"
+            assert agent_history == ({"messages": []} if framework == "langgraph" else [])
+            if framework == "openai_agents":
+                yield _raw(type="response.output_item.added", item=SimpleNamespace(id="msg", type="message"))
+            elif framework == "ragbits":
+                yield "hello"
+            else:
+                yield TextMessageStartEvent(message_id="msg", role="assistant")
+            pytest.fail("closing a stream must not run the rest of the handler")
+        finally:
+            await asyncio.sleep(0)
+            closed.append(framework)
+
+    ctx = TurnContext(
+        tenant_id="t",
+        conversation_id="c1",
+        run_input=_run_input([AguiUserMessage(id="u1", role="user", content="hi")]),
+    )
+    if direct:
+        adapter = getattr(adapter_module(framework), adapter_name)(fn=answer)
+    else:
+        app.agent(handler=answer, framework=framework)
+        adapter = build_adapters_for(app.agents())["answer"]
+    stream = adapter.stream(ctx)
+    assert (await anext(stream)).type == "RUN_STARTED"
+    assert (await anext(stream)).type == "TEXT_MESSAGE_START"
+    await stream.aclose()
+    assert closed == [framework]
+
+
+async def test_handler_can_return_a_plain_async_iterator_but_not_a_coroutine():
+    from rb2.adapters.pydantic import PydanticFunctionAdapter
+
+    class Events:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    ctx = TurnContext(tenant_id="t", conversation_id="c", run_input=_run_input([]))
+    adapter = PydanticFunctionAdapter(fn=Events)
+    async with adapter.agent_stream(ctx, agent_history=[]) as events:
+        assert [event async for event in events] == []
+
+    invalid = PydanticFunctionAdapter(fn=lambda: asyncio.sleep(0), sdk="oops")
+    with pytest.raises(TypeError, match="oops.*async iterator.*coroutine"):
+        async with invalid.agent_stream(ctx, agent_history=[]):
+            pytest.fail("invalid result reached the adapter")
+
+
+async def test_openai_stream_run_keeps_real_sdk_memory_and_usage_across_turns():
+    from agents import Agent as OpenAIAgent
+    from agents import RunConfig, Runner
+    from agents.testing import ModelStep, ScriptedModel, assistant_message
+    from agents.usage import Usage
+    from rb2.adapters.openai import build_input, stream_run
+
+    model = ScriptedModel(
+        [
+            ModelStep(
+                output=[assistant_message(text)],
+                usage=Usage(requests=1, input_tokens=5, output_tokens=3, total_tokens=8),
+            )
+            for text in ("one", "two")
+        ]
+    )
+    agent = OpenAIAgent(name="support", model=model)
+    config = RunConfig(tracing_disabled=True)
+    app = rb2.create_app()
+
+    @app.agent(framework="openai_agents")
+    def support(user_input, agent_history, user_context):
+        items = build_input(user_input, user_context, agent_history=agent_history)
+        assert items[:-1] == agent_history
+        return stream_run(Runner.run_streamed(agent, items, run_config=config))
+
+    adapter = build_adapters_for(app.agents())["support"]
+    memory = None
+    for text in ("first", "next"):
+        ctx = TurnContext(
+            tenant_id="t",
+            conversation_id="c1",
+            run_input=_run_input([AguiUserMessage(id=text, role="user", content=text)], run_id=text),
+            memory=memory,
+        )
+        events = [event async for event in adapter.stream(ctx)]
+        assert events[-1].type == "RUN_FINISHED"
+        assert ctx.usage["output_tokens"] == 3 and len(ctx.llm_calls) == 1
+        memory = memory_full(ctx)
+    items = json.loads(memory)
+    assert [item["role"] for item in items] == ["user", "assistant"] * 2
+    assert [item["content"] for item in items[::2]] == ["first", "next"]
+
+
+async def test_openai_stream_run_cancels_the_producer_before_closing_the_consumer():
+    from rb2.adapters.openai import stream_run
+
+    result = MagicMock(spec=RunResultStreaming)
+    result.is_complete = False
+    stopped = []
+
+    async def events():
+        try:
+            yield "partial"
+            pytest.fail("the stream should not be drained")
+        finally:
+            result.cancel.assert_called_once_with()
+            stopped.append(True)
+
+    result.stream_events.return_value = events()
+    stream = stream_run(result)
+    assert await anext(stream) == "partial"
+    await stream.aclose()
+    assert stopped == [True]
+
+
 def _stub_result(input_list, response_id="resp_1", model="gpt-stub"):
-    """A stand-in RunResultStreaming: the OpenAI SDK ships no offline model, so the adapter's
-    post-drain finalisation (to_input_list / raw_responses / context_wrapper.usage) is stubbed.
+    """Provide deterministic input items, responses and usage after a hand-fed event stream.
 
     MagicMock(spec=...) keeps ``isinstance(x, RunResultStreaming)`` true so the function adapter
     recognises the terminal handle the registered function yields.

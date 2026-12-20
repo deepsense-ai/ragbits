@@ -31,20 +31,21 @@ import json
 import logging
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast, overload
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent, RunStartedEvent
-from agents import Agent, Runner, RunResultStreaming
+from agents import Agent, Runner, RunResultStreaming, TResponseInputItem
 
 # Shared with the history runner on purpose: agent shape and per-(turn, model) usage normalisation
 # (OpenAI's cache-token billing semantics) must not fork.
 from rb2.adapter import (
     AdapterCut,
-    AgentFunction,
     AgentRegistration,
+    AgentRunner,
     AppCut,
     ArtifactSink,
     ContextWindowExceededError,
+    FunctionAdapter,
     MemoryStamp,
     NoMemory,
     NoMemoryReason,
@@ -58,15 +59,14 @@ from rb2.adapter import (
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
-    settings_for,
     usage_by_model_from_calls,
     usage_event,
-    user_context_from,
 )
 
 from .compaction import compact_input_items, is_context_limit_error
 from .mapper import OpenAIAguiMapper
 from .runner import _build_agent, _llm_calls, _usage_dict
+from .streaming import run_events, stream_run
 
 logger = logging.getLogger("serve")
 
@@ -102,11 +102,32 @@ def _user_content(run_input: RunAgentInput, text: str) -> str | list[dict[str, A
     return _content(text, attachment_parts(run_input))
 
 
-def build_input(text: str, user_context: UserContext) -> str | list[dict[str, Any]]:
-    """Build OpenAI Responses content from this turn's text, images and documents."""
+@overload
+def build_input(text: str, user_context: UserContext, *, agent_history: None = None) -> str | list[dict[str, Any]]: ...
+
+
+@overload
+def build_input(
+    text: str, user_context: UserContext, *, agent_history: Sequence[TResponseInputItem]
+) -> list[TResponseInputItem]: ...
+
+
+def build_input(
+    text: str, user_context: UserContext, *, agent_history: Sequence[TResponseInputItem] | None = None
+) -> str | list[dict[str, Any]] | list[TResponseInputItem]:
+    """Build the new user content, or the complete input list when given ``agent_history``.
+
+    An empty history starts a new list. A resume with no new content just copies the history.
+    """
     if any(part.type not in ("image", "document") for part in user_context.attachments):
         raise ValueError("OpenAI input supports images and documents only")
-    return _content(text, user_context.attachments)
+    content = _content(text, user_context.attachments)
+    if agent_history is None:
+        return content
+    items = list(agent_history)
+    if content:
+        items.append(cast(TResponseInputItem, {"role": "user", "content": content}))
+    return items
 
 
 def _content(text: str, parts: Sequence[Any]) -> str | list[dict[str, Any]]:
@@ -224,10 +245,11 @@ class OpenAIAgentAdapter:
             while True:
                 try:
                     result = Runner.run_streamed(agent, input_items)
-                    async for event in result.stream_events():
-                        for agui_event in mapper.map(event):
-                            streamed_content = True
-                            yield agui_event
+                    async with run_events(result) as events:
+                        async for event in events:
+                            for agui_event in mapper.map(event):
+                                streamed_content = True
+                                yield agui_event
                     break
                 except Exception as exc:
                     if not self.autocompact or compacted or not is_context_limit_error(exc):
@@ -279,19 +301,17 @@ class OpenAIAgentAdapter:
 
 
 @dataclass
-class OpenAIFunctionAdapter:
+class OpenAIFunctionAdapter(FunctionAdapter):
     """Serves a function registered with ``app.agent`` (framework="openai_agents").
 
-    The function receives the five-argument contract documented on ``app.agent`` — with
+    The function declares the inputs it needs from ``app.agent`` — with
     ``agent_history`` already decoded to the SDK's native input-item list — runs its agent however it
     likes, and yields the *native* objects ``Runner.run_streamed(...).stream_events()`` produces. It
-    must terminate by yielding the ``RunResultStreaming`` handle itself: the OpenAI SDK carries no
-    result-bearing terminal event (unlike Pydantic's ``AgentRunResultEvent``), so this is how the
-    adapter recovers the handle to harvest memory/usage. This adapter maps the events to AG-UI and
-    finalises the turn from that handle.
+    can return ``stream_run(Runner.run_streamed(...))`` to include the final ``RunResultStreaming``
+    handle automatically. When streaming manually, yield that handle last so the adapter can
+    record memory and usage.
     """
 
-    fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
     framework = "openai_agents"
     sdk: str = "openai_agents"
@@ -312,29 +332,21 @@ class OpenAIFunctionAdapter:
         # source (never derived from the AG-UI event log — *Agent memory* in `core/CONTEXT.md`). The
         # function decides how to feed it to the runner; the adapter just decodes and hands it over.
         prior: list = json.loads(ctx.memory) if ctx.memory else []
-        user = last_user_message(run_input)
-
-        native_events = self.fn(
-            user_input=user[1] if user else "",
-            agui_history=list(run_input.messages or []),
-            agent_history=prior,
-            user_context=user_context_from(ctx),
-            settings=settings_for(ctx),
-        )
 
         mapper = OpenAIAguiMapper()
         result: RunResultStreaming | None = None
         token = set_artifact_sink(ArtifactSink())
         try:
             try:
-                async for event in native_events:
-                    # The function terminates by yielding its RunResultStreaming handle; capture it
-                    # (it is not displayable content) and map everything else through the mapper.
-                    if isinstance(event, RunResultStreaming):
-                        result = event
-                        continue
-                    for agui_event in mapper.map(event):
-                        yield agui_event
+                async with self.agent_stream(ctx, agent_history=prior) as native_events:
+                    async for event in native_events:
+                        # The function terminates by yielding its RunResultStreaming handle; capture it
+                        # (it is not displayable content) and map everything else through the mapper.
+                        if isinstance(event, RunResultStreaming):
+                            result = event
+                            continue
+                        for agui_event in mapper.map(event):
+                            yield agui_event
             except Exception as exc:
                 # A consumer function cannot be safely re-run (its side effects already happened),
                 # so the rescue here is memory-only: compact the stored history so the user's NEXT
@@ -374,6 +386,14 @@ class OpenAIFunctionAdapter:
         finally:
             reset_artifact_sink(token)
         yield RunFinishedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
+
+
+def _run_agent(agent: Agent, text: str, history: list[TResponseInputItem], context: UserContext) -> AsyncIterator[Any]:
+    items = build_input(text, context, agent_history=history)
+    return stream_run(Runner.run_streamed(agent, items))
+
+
+agent_runner = AgentRunner(Agent, _run_agent)
 
 
 def build_adapter(registration: AgentRegistration) -> OpenAIFunctionAdapter:

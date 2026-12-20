@@ -231,6 +231,24 @@ async def test_run_context_carries_the_turns_approvals_into_a_registered_functio
     assert seen["input"] == "book it"
 
 
+async def test_returning_a_v1_stream_carries_confirmations_memory_and_usage():
+    from rb2.adapters.ragbits import stream_run
+
+    history = [{"role": "assistant", "content": "sent"}]
+
+    def send(user_input):
+        assert user_input == "book it"
+        assert list(run_context().tool_confirmations) == [{"confirmation_id": "c-1", "confirmed": True}]
+        return stream_run(_handle(["sent"], history, _usage()))
+
+    resume = [{"interruptId": "c-1", "status": "resolved", "payload": {"approved": True}}]
+    ctx = _ctx(_run_input(text="book it", resume=resume))
+    events = await _collect(RagbitsFunctionAdapter(fn=send), ctx)
+    assert events[-1].type == EventType.RUN_FINISHED
+    assert json.loads(memory_full(ctx)) == history
+    assert ctx.usage["output_tokens"] == 5
+
+
 async def test_run_context_is_empty_outside_a_served_turn():
     """The same agent code has to run standalone, where nothing published approvals."""
     assert run_context().tool_confirmations == []

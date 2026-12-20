@@ -6,8 +6,8 @@ imports ragbits v1; ``rb2.core.registration`` resolves this module for ``framewo
 Two levels of compatibility:
 
 - **agent level** — a v1 ``ragbits.agents.Agent`` (its tools, prompts, LLM config, MCP servers) is
-  reused verbatim and served with ``@app.agent(framework="ragbits")`` (``RagbitsFunctionAdapter``)
-  or ``app.add_adapter(adapter)`` (``RagbitsAgentAdapter``).
+  served with ``app.add_agent(factory=build_agent, name="assistant", framework="ragbits")``,
+  a custom ``@app.agent`` function or an explicit ``RagbitsAgentAdapter``.
 - **application level** — a whole unmodified ``ragbits.chat.interface.ChatInterface`` subclass is
   mounted with :func:`serve_chat_interface`. That path additionally needs ``ragbits-chat``
   installed (the ``chat`` extra); importing it without is a clear ``ImportError``, not a mystery.
@@ -31,6 +31,7 @@ __all__ = [
     "RagbitsChatAdapter",
     "RagbitsFunctionAdapter",
     "RagbitsSubagentDriver",
+    "agent_runner",
     "build_adapter",
     "build_context",
     "build_ragbits_adapter",
@@ -41,6 +42,7 @@ __all__ = [
     "prepare_agent",
     "run_context",
     "serve_chat_interface",
+    "stream_run",
     "subagent_driver",
     "subagent_tool",
     "v1_routes",
@@ -51,9 +53,11 @@ __all__ = [
 _EXPORTS = {
     "RagbitsAgentAdapter": "adapter",
     "RagbitsFunctionAdapter": "adapter",
+    "agent_runner": "adapter",
     "build_adapter": "adapter",
     "build_ragbits_adapter": "adapter",
     "prepare_agent": "adapter",
+    "stream_run": "adapter",
     "needs_structured_input": "adapter",
     "without_instructions": "adapter",
     "build_context": "connections",

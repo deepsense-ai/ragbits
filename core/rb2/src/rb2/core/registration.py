@@ -3,14 +3,15 @@
 This is how an application hands its own agent to the serving layer:
 
     import rb2
+    from pydantic_ai import Agent
+    from rb2.adapters.pydantic import stream_run
 
     app = rb2.create_app()
+    my_agent = Agent("test")
 
-    @app.agent(name="flight_search")
-    async def flight_search(user_input, agui_history, agent_history, user_context, settings):
-        async with my_agent.run_stream_events(user_input, message_history=agent_history) as events:
-            async for event in events:
-                yield event
+    @app.agent
+    def flight_search(user_input, agent_history):
+        return stream_run(my_agent.run_stream_events(user_input, message_history=agent_history))
 
     app.run()
 
@@ -19,13 +20,13 @@ The registered function yields **framework-native** events (for Pydantic AI: wha
 framework-specific — translating those events to AG-UI, deserializing the stored agent memory into
 ``agent_history``, capturing the new memory and usage after the run — lives in a separate adapter
 package (``rb2-adapters-pydantic`` etc.), resolved here by the registration's ``framework``.
-Core therefore never imports an SDK; it only carries the registry and this contract:
+Core never imports an SDK. Adapters supply these keywords and a handler declares the ones it uses:
 
     user_input     str                       newest user message text from the run input
     agui_history   list[ag_ui Message]       the frontend's replayed AG-UI conversation, verbatim
     agent_history  framework-native memory   e.g. Pydantic AI ``list[ModelMessage]`` ([] on turn one)
     user_context   UserContext               tenant/conversation/run ids, the channel, raw forwardedProps
-    settings       dict                      user settings sent by the UI (forwardedProps), {} if none
+    settings       dict                      saved settings with per-turn overrides, {} if none
 
 An agent may serve one channel differently from the rest: a second registration under
 the same name with ``channel=`` adds a handler that serves only the turns that channel admits, and
@@ -39,9 +40,12 @@ from __future__ import annotations
 
 import importlib.metadata
 import inspect
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from typing import Any, Protocol
+from functools import update_wrapper
+from typing import Any, Generic, Protocol, TypeVar
 
 from ag_ui.core import (
     AudioInputContent,
@@ -55,13 +59,13 @@ from ag_ui.core import (
 from .adapter import AgentAdapter, TurnContext, memory_policy_of
 from .artifacts import attachment_parts
 from .discovery import unique_entry_points
-from .events import is_resume
+from .events import is_resume, last_user_message
 from .extension import ExtensionRoster, RestPlacement, roster_from, validate_extension_id
 from .scopes import scopes_of
 
 
 class AgentFunction(Protocol):
-    """The five named inputs passed by function adapters."""
+    """The adapter side of the contract. Registration handles shorter application signatures."""
 
     def __call__(
         self,
@@ -74,7 +78,41 @@ class AgentFunction(Protocol):
     ) -> AsyncIterator[Any]: ...
 
 
-_AGENT_ARGUMENTS = {key: None for key in inspect.signature(AgentFunction.__call__).parameters if key != "self"}
+_AGENT_ARGUMENTS = tuple(key for key in inspect.signature(AgentFunction.__call__).parameters if key != "self")
+_Handler = Callable[..., AsyncIterator[Any]]
+
+
+class _SelectedInputs:
+    """Expose the adapter contract while keeping the original handler available to inspection."""
+
+    def __init__(self, handler: _Handler, inputs: tuple[str, ...]) -> None:
+        update_wrapper(self, handler, updated=())
+        self.handler = handler
+        self.inputs = inputs
+
+    def __call__(self, **kwargs: Any) -> AsyncIterator[Any]:
+        return self.handler(**{key: kwargs[key] for key in self.inputs})
+
+
+def _agent_function(handler: _Handler, name: str) -> AgentFunction:
+    """Check the signature once and keep the five-keyword call stable for every adapter."""
+    if isinstance(handler, _SelectedInputs):
+        return handler
+    try:
+        signature = inspect.signature(handler)
+        params = signature.parameters
+        accepts_all = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
+        inputs = tuple(key for key in _AGENT_ARGUMENTS if accepts_all or key in params)
+        signature.bind(**dict.fromkeys(inputs))
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            f"agent {name!r}: {exc}. Declare the inputs you use by keyword: {', '.join(_AGENT_ARGUMENTS)}"
+        ) from exc
+
+    for target in (handler, getattr(handler, "__call__", None)):
+        if inspect.iscoroutinefunction(target) or inspect.isgeneratorfunction(target):
+            raise TypeError(f"agent {name!r} must return an async iterator. Yield events inside async def")
+    return handler if inputs == _AGENT_ARGUMENTS else _SelectedInputs(handler, inputs)
 
 
 @dataclass
@@ -135,6 +173,91 @@ class UserContext:
         from .console_permissions import permits
 
         return permits(self.console_permissions, self.console_denies, permission)
+
+
+_AgentT = TypeVar("_AgentT")
+
+
+@dataclass(frozen=True)
+class AgentRunner(Generic[_AgentT]):
+    """An adapter package's optional ``agent_runner`` for ``app.add_agent``.
+
+    ``run`` receives the SDK object, new text, decoded SDK history and caller context.
+    It returns the same native stream as an agent function. Require a factory for
+    SDKs that keep mutable conversation state on the agent itself.
+    """
+
+    agent_type: type[_AgentT]
+    run: Callable[[_AgentT, str, Any, UserContext], AsyncIterator[Any]]
+    factory_required: bool = False
+    validate: Callable[[_AgentT], None] | None = None
+
+
+@dataclass(frozen=True)
+class NativeAgent:
+    """An app's choice of a shared SDK object or a new one per turn."""
+
+    agent: object | None
+    factory: Callable[[], object] | None
+
+    def bind(self, name: str, framework: str) -> _Handler:
+        if (self.agent is None) == (self.factory is None):
+            raise TypeError(f"agent {name!r}: pass exactly one of agent or factory=")
+        try:
+            runner = getattr(adapter_module(framework), "agent_runner", None)
+        except ImportError as exc:
+            raise ImportError(f"agent {name!r}: {exc}") from exc
+        if runner is None:
+            raise ValueError(
+                f"agent {name!r}: {framework!r} does not support add_agent(). "
+                "Use app.add_adapter() or an agent function supported by that SDK."
+            )
+        if not isinstance(runner, AgentRunner):
+            raise TypeError(f"agent {name!r}: {framework!r} must export an AgentRunner as agent_runner")
+
+        def checked(value: object) -> Any:
+            if not isinstance(value, runner.agent_type):
+                if inspect.iscoroutine(value):
+                    value.close()
+                supplied = "factory returned" if self.factory is not None else "got"
+                expected = runner.agent_type
+                raise TypeError(
+                    f"agent {name!r} ({framework}) expects {expected.__module__}.{expected.__name__}, "
+                    f"{supplied} {type(value).__module__}.{type(value).__name__}. Check framework= and factory=."
+                )
+            if runner.validate is not None:
+                try:
+                    runner.validate(value)
+                except TypeError as exc:
+                    raise TypeError(f"agent {name!r} ({framework}): {exc}") from exc
+                except ValueError as exc:
+                    raise ValueError(f"agent {name!r} ({framework}): {exc}") from exc
+            return value
+
+        factory = self.factory
+        if factory is None:
+            if runner.factory_required:
+                raise TypeError(f"agent {name!r}: {framework!r} needs a fresh agent per turn. Pass factory=...")
+            checked(self.agent)
+        else:
+            _validate_factory(factory, name)
+
+        def handle_turn(user_input: str, agent_history: Any, user_context: UserContext) -> AsyncIterator[Any]:
+            agent = self.agent if factory is None else checked(factory())
+            return runner.run(agent, user_input, agent_history, user_context)
+
+        return handle_turn
+
+
+def _validate_factory(factory: Callable[[], object], name: str) -> None:
+    """Check the call shape without reading per-turn state or constructing an agent."""
+    for fn in (factory, getattr(factory, "__call__", None)):
+        if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn) or inspect.isgeneratorfunction(fn):
+            raise TypeError(f"agent {name!r}: factory must return an SDK object synchronously")
+    try:
+        inspect.signature(factory).bind()
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"agent {name!r}: factory must be callable without arguments: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -213,14 +336,14 @@ def validate_adapter_names(adapters: Mapping[str, AgentAdapter]) -> None:
 
 #: Entry-point group an adapter distribution declares itself under. The entry-point *name* is the
 #: framework id (``pydantic_ai``, ``claude_agent``, ``openai_agents``, ...); the value is a module
-#: exporting ``build_adapter`` (and optionally ``build_connection_tools``). Installing the
+#: exporting ``build_adapter`` (and optionally ``agent_runner`` or ``build_connection_tools``). Installing the
 #: distribution is what makes the framework servable — core carries no framework list.
 ADAPTER_GROUP = "rb2.adapters"
 
 
 def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed through from app.agent
     registry: dict[str, Registration],
-    fn: AgentFunction | None = None,
+    fn: _Handler | NativeAgent | None = None,
     *,
     name: str | None = None,
     framework: str | None = None,
@@ -234,34 +357,34 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     registration adds a handler to an agent registered before it: it takes the agent's
     framework and roster, so it refuses a different ``framework`` and any roster of its own."""
 
-    def register(func: AgentFunction) -> AgentFunction:
+    def register(func: _Handler | NativeAgent) -> _Handler | NativeAgent:
         agent_name = getattr(func, "__name__", type(func).__name__) if name is None else name
+        if isinstance(func, NativeAgent) and name is None:
+            raise TypeError("add_agent() requires an agent name")
         _validate_name(agent_name)
         if framework is not None:
             _validate_name(framework, parameter="framework")
         if channel is not None:
             validate_extension_id(channel, parameter="channel")
-        try:
-            inspect.signature(func).bind(**_AGENT_ARGUMENTS)
-        except (TypeError, ValueError) as exc:
-            raise TypeError(
-                f"agent {agent_name!r} must accept keyword arguments {', '.join(_AGENT_ARGUMENTS)}: {exc}"
-            ) from exc
-        if inspect.iscoroutinefunction(func) or inspect.iscoroutinefunction(getattr(func, "__call__", None)):
-            raise TypeError(f"agent {agent_name!r} must return an async iterator. Yield events inside async def")
+
+        def handler(framework_id: str) -> AgentFunction:
+            fn = func.bind(agent_name, framework_id) if isinstance(func, NativeAgent) else func
+            return _agent_function(fn, agent_name)
+
         if channel is not None:
             if rest is not None:
                 raise ValueError("a channel handler takes the agent's extensions; declare rest= on the agent")
             registry[agent_name] = _with_channel_handler(
-                registry.get(agent_name), agent_name, channel, func, framework=framework, roster=extensions
+                registry.get(agent_name), agent_name, channel, handler, framework=framework, roster=extensions
             )
             return func
         if agent_name in registry:
             raise ValueError(f"agent {agent_name!r} is already registered")
+        framework_id = "pydantic_ai" if framework is None else framework
         registry[agent_name] = AgentRegistration(
             name=agent_name,
-            framework="pydantic_ai" if framework is None else framework,
-            fn=func,
+            framework=framework_id,
+            fn=handler(framework_id),
             roster=roster_from(extensions, "after" if rest is None else rest),
         )
         return func
@@ -273,16 +396,16 @@ def _with_channel_handler(  # noqa: PLR0913
     registration: Registration | None,
     name: str,
     channel: str,
-    func: AgentFunction,
+    handler: Callable[[str], AgentFunction],
     *,
     framework: str | None,
     roster: Sequence[str] | None,
 ) -> AgentRegistration:
-    """``registration`` with ``func`` serving ``channel``'s turns — or why it cannot."""
+    """Bind the channel's handler to the default registration's framework and roster."""
     if registration is None:
         raise ValueError(
             f"agent {name!r} has no handler to add a {channel!r} one to — "
-            f"register it first: app.agent(name={name!r}, handler=...)"
+            f"register it first with app.add_agent(..., name={name!r}) or @app.agent(name={name!r})"
         )
     if isinstance(registration, AdapterRegistration):
         raise ValueError(f"agent {name!r} uses a class adapter; use add_adapter(..., channel=...)")
@@ -295,7 +418,9 @@ def _with_channel_handler(  # noqa: PLR0913
         raise ValueError(f"agent {name!r}: a channel handler takes the agent's extensions; declare them on the agent")
     if channel in registration.channel_handlers:
         raise ValueError(f"agent {name!r} already has a {channel!r} handler")
-    return replace(registration, channel_handlers={**registration.channel_handlers, channel: func})
+    return replace(
+        registration, channel_handlers={**registration.channel_handlers, channel: handler(registration.framework)}
+    )
 
 
 def installed_frameworks() -> list[str]:
@@ -476,3 +601,52 @@ def settings_for(ctx: TurnContext) -> dict:
         values = published.get("values")
         return values if isinstance(values, dict) else {}
     return user_settings(ctx.run_input)
+
+
+@dataclass
+class FunctionAdapter(ABC):
+    """Optional base for SDK adapters serving agent functions, registered or supplied directly.
+
+    Implement ``stream(ctx)`` to decode SDK memory, translate ``self.agent_stream(...)`` events
+    and record the result. The public ``AgentAdapter`` protocol also accepts independent classes.
+    """
+
+    fn: Callable[..., AsyncIterator[Any]]
+    sdk: str
+
+    def __post_init__(self) -> None:
+        self.fn = _agent_function(self.fn, self.sdk)
+
+    @abstractmethod
+    def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]: ...
+
+    @asynccontextmanager
+    async def agent_stream(
+        self, ctx: TurnContext, *, agent_history: Any, user_input: str | None = None
+    ) -> AsyncIterator[AsyncIterator[Any]]:
+        """Run a registered function with the SDK's decoded memory and this turn's inputs.
+
+        Pass ``user_input`` only when the SDK needs to override the new message, for example on
+        a confirmation resume. An explicit empty string stays empty. Enter with ``async with``
+        so the handler finishes cleanup before the turn ends, even on cancellation.
+        """
+        if user_input is None:
+            user = last_user_message(ctx.run_input)
+            user_input = user[1] if user else ""
+        events = self.fn(
+            user_input=user_input,
+            agui_history=list(ctx.run_input.messages or []),
+            agent_history=agent_history,
+            user_context=user_context_from(ctx),
+            settings=settings_for(ctx),
+        )
+        if not isinstance(events, AsyncIterator):
+            if inspect.iscoroutine(events):
+                events.close()
+            raise TypeError(f"agent {self.sdk!r} must return an async iterator, got {type(events).__name__}")
+        try:
+            yield events
+        finally:
+            close = getattr(events, "aclose", None)
+            if close is not None:
+                await close()

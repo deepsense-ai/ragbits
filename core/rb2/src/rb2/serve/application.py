@@ -14,12 +14,7 @@ that ship UI; see ``rb2.core.extension``.)
 
     app = rb2.create_app()
     agent = Agent("test")
-
-    @app.agent(name="flight_search")
-    async def flight_search(user_input, agui_history, agent_history, user_context, settings):
-        async with agent.run_stream_events(user_input, message_history=agent_history) as events:
-            async for event in events:
-                yield event
+    app.add_agent(agent, name="flight_search")
 
     app.add_channel(
         rb2.WebChannel()
@@ -33,7 +28,7 @@ that ship UI; see ``rb2.core.extension``.)
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -58,7 +53,7 @@ from rb2.core.extension import (
 from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import (
     AdapterRegistration,
-    AgentFunction,
+    NativeAgent,
     Registration,
     adapter_name,
     build_adapters_for,
@@ -154,7 +149,7 @@ def in_debug(
     )
 
 
-_Agent = TypeVar("_Agent", bound=AgentFunction)
+_Agent = TypeVar("_Agent", bound=Callable[..., AsyncIterator[Any]])
 
 
 class RagbitsApp:
@@ -258,7 +253,7 @@ class RagbitsApp:
         self,
         fn: None = None,
         *,
-        handler: AgentFunction,
+        handler: Callable[..., AsyncIterator[Any]],
         name: str | None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
@@ -294,9 +289,9 @@ class RagbitsApp:
 
     def agent(
         self,
-        fn: AgentFunction | None = None,
+        fn: Callable[..., AsyncIterator[Any]] | None = None,
         *,
-        handler: AgentFunction | None = None,
+        handler: Callable[..., AsyncIterator[Any]] | None = None,
         name: str | None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
@@ -304,6 +299,11 @@ class RagbitsApp:
         channel: str | None = None,
     ) -> Any:
         """Register an agent function on this app with an optional extension roster.
+
+        Declare only the inputs you use. Ragbits supplies ``user_input``, ``agent_history``,
+        ``user_context``, ``settings`` and ``agui_history`` by name. A function accepting
+        ``**kwargs`` receives all five. Yield the SDK's events from an async generator or
+        return an async iterator from a regular function.
 
         Usable bare (``@app.agent``) or with arguments (``@app.agent(name=..., framework=...)``).
         Without a decorator, ``handler=`` registers the function and returns the app, so it chains
@@ -325,6 +325,65 @@ class RagbitsApp:
             register_agent(self._registry, handler, **keywords)
             return self
         return register_agent(self._registry, fn, **keywords)
+
+    @overload
+    def add_agent(
+        self,
+        agent: object,
+        *,
+        name: str,
+        factory: None = None,
+        framework: str | None = None,
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement | None = None,
+        channel: str | None = None,
+    ) -> RagbitsApp: ...
+
+    @overload
+    def add_agent(
+        self,
+        agent: None = None,
+        *,
+        name: str,
+        factory: Callable[[], object],
+        framework: str | None = None,
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement | None = None,
+        channel: str | None = None,
+    ) -> RagbitsApp: ...
+
+    def add_agent(
+        self,
+        agent: object | None = None,
+        *,
+        name: str,
+        factory: Callable[[], object] | None = None,
+        framework: str | None = None,
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement | None = None,
+        channel: str | None = None,
+    ) -> RagbitsApp:
+        """Serve an SDK object under a stable name, with the same options as ``@app.agent``.
+
+        Pass a reusable agent or a synchronous zero-argument ``factory`` called once per turn.
+        The adapter supplies the new input and stored history and records memory and usage.
+        Use ``@app.agent`` when you need to customize the SDK call.
+
+            app.add_agent(agent, name="helpdesk")  # defaults to Pydantic AI
+            app.add_agent(factory=build_agent, name="travel", framework="openai_agents")
+
+        A channel override inherits its default agent's framework and extension roster.
+        """
+        register_agent(
+            self._registry,
+            NativeAgent(agent, factory),
+            name=name,
+            framework=framework,
+            extensions=extensions,
+            rest=rest,
+            channel=channel,
+        )
+        return self
 
     def add_adapter(
         self,

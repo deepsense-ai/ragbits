@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AbstractAsyncContextManager, aclosing
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from ag_ui.core import (
     BaseEvent,
@@ -47,11 +48,12 @@ from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 # normalisation (cache reads subtracted from OpenAI input) must not fork.
 from rb2.adapter import (
     AdapterCut,
-    AgentFunction,
     AgentRegistration,
+    AgentRunner,
     AppCut,
     ArtifactSink,
     ContextWindowExceededError,
+    FunctionAdapter,
     MemoryStamp,
     Rewritten,
     RunFailure,
@@ -59,15 +61,12 @@ from rb2.adapter import (
     UserContext,
     drain_artifacts,
     journal_delta,
-    last_user_message,
     newest_user_messages,
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
-    settings_for,
     usage_by_model_from_calls,
     usage_event,
-    user_context_from,
 )
 
 from .compaction import CompactionFailed, compact_history, is_context_limit
@@ -364,10 +363,10 @@ class PydanticAgentAdapter:
 
 
 @dataclass
-class PydanticFunctionAdapter:
+class PydanticFunctionAdapter(FunctionAdapter):
     """Serves a function registered with ``app.agent``.
 
-    The function receives the five-argument contract documented on ``app.agent`` — with
+    The function declares the inputs it needs from ``app.agent`` — with
     ``agent_history`` already deserialized to a native ``ModelMessage`` list — runs its agent
     however it likes, and yields the native stream from ``Agent.run_stream_events``. This adapter
     translates that stream to AG-UI events and harvests memory/usage from each
@@ -382,7 +381,6 @@ class PydanticFunctionAdapter:
     live subagent-activity card) instead of leaving the sub-runs invisible.
     """
 
-    fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
     framework = "pydantic_ai"
     sdk: str = "pydantic_ai"
@@ -404,17 +402,8 @@ class PydanticFunctionAdapter:
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         history = list(ModelMessagesTypeAdapter.validate_json(ctx.memory)) if ctx.memory else []
         run_input = ctx.run_input
-        user = last_user_message(run_input)
         # The answers to an `ask_user` form the previous run ended on, for `deferred_tool_results`.
         resume_token = set_resume_entries(getattr(run_input, "resume", None))
-
-        native_events = self.fn(
-            user_input=user[1] if user else "",
-            agui_history=list(run_input.messages or []),
-            agent_history=history,
-            user_context=user_context_from(ctx),
-            settings=settings_for(ctx),
-        )
 
         async def on_complete(result: AgentRunResult) -> AsyncIterator[BaseEvent]:
             _finalize(ctx, result)
@@ -429,28 +418,37 @@ class PydanticFunctionAdapter:
         token = set_artifact_sink(ArtifactSink())
         rescue_model: Any = None
         try:
-            stream = event_stream.transform_stream(native_events, on_complete=on_complete)
-            async for event in stream:
-                if isinstance(event, RunErrorEvent) and is_context_limit(event_stream.run_error, event.message):
-                    # A consumer function cannot be safely re-run (its side effects already
-                    # happened), so the rescue is memory-only: compact the stored history so the
-                    # user's NEXT message fits, and fail this turn readably. The summarizer is
-                    # ``compaction_model``, else the model name of the newest stored response; a
-                    # first-turn failure has no history to fold, and falls through to the SDK's
-                    # own RUN_ERROR.
-                    rescue_model = (
-                        self.compaction_model
-                        if self.compaction_model is not None and history
-                        else next(
-                            (m.model_name for m in reversed(history) if isinstance(m, ModelResponse) and m.model_name),
-                            None,
+            async with (
+                self.agent_stream(ctx, agent_history=history) as native_events,
+                aclosing(
+                    cast(AsyncGenerator[BaseEvent, None], event_stream.transform_stream(native_events, on_complete))
+                ) as stream,
+            ):
+                async for event in stream:
+                    if isinstance(event, RunErrorEvent) and is_context_limit(event_stream.run_error, event.message):
+                        # A consumer function cannot be safely re-run (its side effects already
+                        # happened), so the rescue is memory-only: compact the stored history so the
+                        # user's NEXT message fits, and fail this turn readably. The summarizer is
+                        # ``compaction_model``, else the model name of the newest stored response; a
+                        # first-turn failure has no history to fold, and falls through to the SDK's
+                        # own RUN_ERROR.
+                        rescue_model = (
+                            self.compaction_model
+                            if self.compaction_model is not None and history
+                            else next(
+                                (
+                                    m.model_name
+                                    for m in reversed(history)
+                                    if isinstance(m, ModelResponse) and m.model_name
+                                ),
+                                None,
+                            )
                         )
-                    )
-                    if rescue_model:
-                        async for _ in stream:  # drain the SDK's error tail (aclose would RuntimeError)
-                            pass
-                        break
-                yield event
+                        if rescue_model:
+                            async for _ in stream:  # drain the SDK's error tail (aclose would RuntimeError)
+                                pass
+                            break
+                    yield event
         finally:
             reset_artifact_sink(token)
             reset_resume_entries(resume_token)
@@ -483,6 +481,19 @@ class PydanticFunctionAdapter:
             raise ContextWindowExceededError(_COMPACTED_MID_REPLY)
 
 
+_Event = TypeVar("_Event")
+
+
+async def stream_run(run: AbstractAsyncContextManager[AsyncIterator[_Event]]) -> AsyncGenerator[_Event, None]:
+    """Return ``stream_run(agent.run_stream_events(...))`` from a regular agent function.
+
+    Keep the SDK context open while streaming, including the final result event.
+    """
+    async with run as events:
+        async for event in events:
+            yield event
+
+
 def build_input(text: str, user_context: UserContext) -> str | list[UserContent]:
     """Combine the current turn's text and files using Pydantic AI's native AG-UI conversion."""
     if not user_context.attachments:
@@ -503,6 +514,13 @@ def build_input(text: str, user_context: UserContext) -> str | list[UserContent]
     if not isinstance(prompt, UserPromptPart):
         raise ValueError("Expected a user prompt from the AG-UI adapter")
     return prompt.content if isinstance(prompt.content, str) else list(prompt.content)
+
+
+def _run_agent(agent: Agent, text: str, history: list, context: UserContext) -> AsyncIterator[Any]:
+    return stream_run(agent.run_stream_events(build_input(text, context), message_history=history))
+
+
+agent_runner = AgentRunner(Agent, _run_agent)
 
 
 def build_adapter(registration: AgentRegistration) -> PydanticFunctionAdapter:

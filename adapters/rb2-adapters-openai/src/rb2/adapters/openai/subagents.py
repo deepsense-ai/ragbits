@@ -23,6 +23,7 @@ from rb2.adapter import UNSPECIFIED, SubagentDeclaration, SubagentOutcome, tool_
 
 from .mapper import OpenAIAguiMapper
 from .runner import _llm_calls
+from .streaming import run_events
 
 
 class OpenAISubagentDriver:
@@ -44,14 +45,10 @@ class OpenAISubagentDriver:
     async def stream(self, agent: Any, prompt: str, *, name: str) -> AsyncIterator[BaseEvent | SubagentOutcome]:
         mapper = OpenAIAguiMapper()
         result = Runner.run_streamed(agent, prompt)
-        try:
-            async for event in result.stream_events():
+        async with run_events(result) as events:
+            async for event in events:
                 for agui_event in mapper.map(event):
                     yield agui_event
-        finally:
-            # A torn-down caller must not leave the SDK's background run going.
-            if not result.is_complete:
-                result.cancel()
         calls = _llm_calls(result, mapper.last_model or str(agent.model or ""))
         for call in calls:
             call["model"] = mapper.models_by_response.get(call.get("provider_response_id")) or call["model"]
