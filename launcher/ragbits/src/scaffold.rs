@@ -348,13 +348,19 @@ pub fn render(
     Ok(())
 }
 
+// uv refuses --refresh in offline mode, even with a local wheel index.
+fn refresh_index(packages: &Packages, offline: &str) -> bool {
+    matches!(packages, Packages::Index(_))
+        && !matches!(offline.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+}
+
 /// `uv sync` in a new project. From the site's index it revalidates uv's cache (`--refresh`): the
 /// site's builds keep one version number for now, and without it uv installs the wheel it cached
 /// under that name from an earlier build, however old.
 pub fn uv_sync(target: &Path, packages: &Packages) -> Result<std::process::ExitStatus> {
     let mut command = std::process::Command::new("uv");
     command.arg("sync").current_dir(target);
-    if matches!(packages, Packages::Index(_)) {
+    if refresh_index(packages, &std::env::var("UV_OFFLINE").unwrap_or_default()) {
         command.arg("--refresh");
     }
     command.status().context("running uv sync — is uv installed?")
@@ -400,6 +406,18 @@ mod tests {
 
     fn checkout() -> Packages {
         Packages::Checkout("/checkout".into())
+    }
+
+    #[test]
+    fn only_online_index_installs_refresh_the_cache() {
+        let index = Packages::Index("file:///wheels".into());
+        for offline in ["1", "true", "TRUE", "yes", "on"] {
+            assert!(!refresh_index(&index, offline));
+        }
+        for online in ["", "false", "0"] {
+            assert!(refresh_index(&index, online));
+            assert!(!refresh_index(&checkout(), online));
+        }
     }
 
     /// Every framework the wizard offers, so a new one cannot be added without rendering.
