@@ -53,7 +53,7 @@ from rb2.core.theme import Theme, chat_stylesheet, split_theme_name, themes_of
 from rb2.serve.client_config import client_config
 from rb2.web.host_app import host_app_dir
 from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, runtime_modules, verify_ui_manifest, web_plugin_ids
-from rb2.web.ui import UIConfig
+from rb2.web.ui import UIConfig, _logo_url, _optional_text, _theme_cycle, _ui_strings
 
 logger = logging.getLogger("serve")
 
@@ -127,19 +127,6 @@ def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:
     return frontend_dir
 
 
-def _ui_strings(values: Sequence[str], parameter: str) -> list[str]:
-    """Copy and check all entries before a setter changes the published settings."""
-    if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
-        raise TypeError(f"{parameter} must be a sequence of strings")
-    result = list(values)
-    for index, value in enumerate(result):
-        if not isinstance(value, str):
-            raise TypeError(f"{parameter}[{index}] must be a string")
-        if not value.strip():
-            raise ValueError(f"{parameter}[{index}] must be nonempty")
-    return result
-
-
 @dataclass
 class WebChannel:
     """The web channel's configuration: what the application serves to a browser.
@@ -175,6 +162,12 @@ class WebChannel:
     # console link.
     _console_url: str | None = field(default=None, init=False, repr=False)
 
+    def __post_init__(self) -> None:
+        # The setters below validate what they are given; a `UIConfig` was validated by its own
+        # constructor, so only its type is left to check here.
+        if not isinstance(self.ui, UIConfig):
+            raise TypeError(f"ui must be a UIConfig, not {type(self.ui).__name__}")
+
     @property
     def id(self) -> str:
         """The extension id this channel is served under — ``web``."""
@@ -199,7 +192,7 @@ class WebChannel:
     def set_title(self, title: str | None) -> WebChannel:
         """What the chat header calls this deployment. Unset, it is the name the launcher serves
         this agent under — set it only to show something other than that."""
-        self._ui_config().title = title
+        self._ui_config().title = _optional_text(title, "title")
         return self
 
     def set_logo(self, url: str | None) -> WebChannel:
@@ -209,31 +202,30 @@ class WebChannel:
         is found behind the launcher's prefix and from an embedded widget alike. ``None`` shows
         none. Never read from the environment: an application that wants a per-deployment mark
         passes what it reads, as it does for the dist."""
-        if url is not None and not url.strip():
-            raise ValueError("a logo URL must not be empty — pass None to show no logo")
-        self._ui_config().logo_url = url
+        self._ui_config().logo_url = _logo_url(url, "url")
         return self
 
     def set_welcome(self, title: str | None = None, message: str | None = None) -> WebChannel:
         """The empty-state header the frontend shows before the first message."""
+        title = _optional_text(title, "title")
+        message = _optional_text(message, "message")
         ui = self._ui_config()
         ui.welcome_title = title
         ui.welcome_message = message
         return self
 
     def set_conversation_starters(self, starters: Sequence[str]) -> WebChannel:
-        """The clickable prompt chips under the welcome message."""
+        """The clickable prompt chips under the welcome message. A sequence of nonempty strings —
+        a single prompt still goes in a list, since a bare string would be split into characters."""
         self._ui_config().conversation_starters = _ui_strings(starters, "starters")
         return self
 
     def set_themes(self, themes: Sequence[str], *, default: str | None = None) -> WebChannel:
-        """Which themes the frontend's switcher offers (and which one a fresh browser starts on)."""
-        themes = _ui_strings(themes, "themes")
-        if not themes:
-            raise ValueError("at least one theme is required")
-        chosen = default if default is not None else themes[0]
-        if chosen not in themes:
-            raise ValueError(f"default theme {chosen!r} is not in {themes!r}")
+        """Which themes the frontend's switcher offers (and which one a fresh browser starts on).
+
+        ``themes`` is a nonempty sequence of nonempty names; ``default`` must be one of them, and
+        unset is the first. The same rules as ``UIConfig(themes=..., default_theme=...)``."""
+        themes, chosen = _theme_cycle(themes, default, default_parameter="default")
         ui = self._ui_config()
         ui.themes = themes
         ui.default_theme = chosen
@@ -357,7 +349,7 @@ class WebChannel:
 
         ui_config = self.ui_payload()
         themes = themes_of(runtime.extensions)
-        _check_theme_names(self.ui.themes, themes)
+        _check_theme_names(ui_config["themes"]["available"], themes)
         ui_config["themes"]["custom"] = {
             theme_id: {
                 "label": theme.label or theme_id,

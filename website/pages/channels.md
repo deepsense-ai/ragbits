@@ -44,7 +44,9 @@ The web channel serves the shared chat app and publishes its configuration on `G
 | `set_conversation_starters([...])` | Clickable prompt chips. |
 | `set_themes([...], default=)` | The switcher's cycle and a fresh browser's theme, from `deepsense`, `deepsense-dark`, `deepsense-system`, `default`, or a [theme](themes.html) you install or write. |
 
-Pass a list of nonempty strings for starters and themes, even for one item. The first theme becomes the default unless you name another entry with `default=`. To remove all starters, pass `[]`. Each call to `set_welcome` replaces both fields.
+Pass a list of nonempty strings for starters and themes, even for one item: a bare string is refused, never split into characters. The first theme becomes the default unless you name another entry with `default=`. To remove all starters, pass `[]`. An empty logo URL is refused; pass `None` to show no mark. Each call to `set_welcome` replaces both fields.
+
+`WebChannel(ui=UIConfig(...))` applies the same rules when the `UIConfig` is constructed: `conversation_starters`, `themes`, `default_theme` and `logo_url` fail the same way as their setters, and `default_theme` left unset is the first theme. A field assigned directly afterwards is checked again when the server builds `/api/config`. An invalid value raises `TypeError` for the wrong type and `ValueError` otherwise, naming the parameter.
 
 Set attachments and the *Admin console* link on the app. `app.set_uploads(allowed_mime_types=["image/png"])` enables uploads with a list of allowed types. `app.set_uploads(False)` disables uploads and keeps the limits. `app.set_console_url(None)` hides the console link.
 

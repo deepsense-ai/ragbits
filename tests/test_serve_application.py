@@ -430,3 +430,94 @@ def test_api_config_serves_the_ui_section(db_conn, tenant, monkeypatch):
     # Derived from installed extensions that ship UI — none of the discovered set does yet here.
     assert isinstance(config["ui"]["plugins"], list)
     assert config["conversation_history"] is True  # the pre-existing flags are still there
+
+
+# --- UI configuration validation: constructor and setters agree --------------------------------
+
+
+def test_ui_config_defaults_are_unchanged():
+    ui = rb2.UIConfig()
+    assert ui.themes == ["deepsense", "deepsense-dark", "deepsense-system", "default"]
+    assert ui.default_theme == "deepsense"
+    assert ui.to_payload()["themes"] == {"available": ui.themes, "default": "deepsense"}
+
+
+@pytest.mark.parametrize("starters", ["hello", b"hello", {"hello"}, 3])
+def test_a_bare_string_of_starters_is_refused_everywhere(starters):
+    with pytest.raises(TypeError, match="sequence of strings"):
+        rb2.UIConfig(conversation_starters=starters)
+    web = WebChannel().set_conversation_starters(["Hi"])
+    with pytest.raises(TypeError, match="sequence of strings"):
+        web.set_conversation_starters(starters)
+    assert web.ui.conversation_starters == ["Hi"]
+
+
+@pytest.mark.parametrize(
+    ("themes", "default", "error", "message"),
+    [
+        ("deepsense", None, TypeError, "sequence of strings"),
+        ([], None, ValueError, "at least one theme"),
+        (["deepsense", " "], None, ValueError, r"themes\[1\]"),
+        (["deepsense", 1], None, TypeError, r"themes\[1\]"),
+        (["deepsense"], "ragbits", ValueError, "not in"),
+        (["deepsense"], 1, TypeError, "default"),
+    ],
+)
+def test_invalid_themes_fail_alike_in_the_constructor_and_the_setter(themes, default, error, message):
+    with pytest.raises(error, match=message):
+        rb2.UIConfig(themes=themes, default_theme=default)
+    web = WebChannel()
+    with pytest.raises(error, match=message):
+        web.set_themes(themes, default=default)
+    assert web.ui.themes == ["deepsense", "deepsense-dark", "deepsense-system", "default"]
+    assert web.ui.default_theme == "deepsense"
+
+
+def test_the_constructor_copies_sequences_and_defaults_to_the_first_theme():
+    themes = ("acme", "acme-dark")
+    starters = ("one", "two")
+    ui = rb2.UIConfig(themes=themes, conversation_starters=starters)
+    assert ui.themes == ["acme", "acme-dark"] and ui.default_theme == "acme"
+    assert ui.conversation_starters == ["one", "two"]
+    payload = ui_payload(rb2.create_app().add_channel(WebChannel(ui=ui)))
+    assert payload["conversation_starters"] == ["one", "two"]
+    assert payload["themes"] == {"available": ["acme", "acme-dark"], "default": "acme"}
+
+
+@pytest.mark.parametrize(("logo", "error"), [("  ", ValueError), (3, TypeError)])
+def test_an_invalid_logo_is_refused_everywhere(logo, error):
+    with pytest.raises(error):
+        rb2.UIConfig(logo_url=logo)
+    web = WebChannel().set_logo("brand/logo.svg")
+    with pytest.raises(error):
+        web.set_logo(logo)
+    assert web.ui.logo_url == "brand/logo.svg"
+
+
+def test_text_fields_must_be_strings():
+    with pytest.raises(TypeError, match="title"):
+        rb2.UIConfig(title=3)
+    with pytest.raises(TypeError, match="welcome_message"):
+        rb2.UIConfig(welcome_message=["hi"])
+    web = WebChannel().set_welcome(title="Hello", message="There")
+    with pytest.raises(TypeError, match="message"):
+        web.set_welcome(title="Other", message=3)
+    assert (web.ui.welcome_title, web.ui.welcome_message) == ("Hello", "There")
+    with pytest.raises(TypeError, match="title"):
+        web.set_title(3)
+
+
+def test_web_channel_requires_a_ui_config():
+    with pytest.raises(TypeError, match="UIConfig"):
+        WebChannel(ui={"themes": ["deepsense"]})
+
+
+def test_a_field_assigned_after_construction_is_checked_when_serialized():
+    web = WebChannel()
+    web.ui.conversation_starters = "hello"
+    with pytest.raises(TypeError, match="sequence of strings"):
+        web.ui_payload()
+    web.ui.conversation_starters = []
+    web.ui.default_theme = "missing"
+    with pytest.raises(ValueError, match="not in"):
+        web.ui_payload()
