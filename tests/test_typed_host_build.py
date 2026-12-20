@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import inspect
+from dataclasses import fields
+from typing import get_type_hints
 
 import pytest
 import rb2
@@ -12,7 +14,10 @@ def test_host_signature_covers_public_builder_options() -> None:
     signature = inspect.signature(RagbitsApp.fastapi)
     assert not any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values())
     public = set(inspect.signature(build_fastapi_app).parameters) - {"_application"}
-    assert set(signature.parameters) - {"self"} == public
+    # The app expands ServeOptions into existing builder keywords before delegating.
+    assert set(signature.parameters) - {"self"} == public | {"options"}
+    assert get_type_hints(RagbitsApp.fastapi)["options"] == rb2.ServeOptions | None
+    assert {field.name for field in fields(rb2.ServeOptions)} <= public
     assert all(
         parameter.annotation is not inspect.Parameter.empty
         for name, parameter in signature.parameters.items()
