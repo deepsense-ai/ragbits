@@ -127,6 +127,9 @@ class Turn:
     hooks: TurnHooks | None = None
     #: What the model gets each turn — tool specs and context blocks.
     capability: CapabilityProvider | None = None
+    #: Allow a compatibility hook when the static feature payload says ``enabled: false``.
+    #: A roster exclusion or an operator switching the feature off always takes precedence.
+    hooks_when_unavailable: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)

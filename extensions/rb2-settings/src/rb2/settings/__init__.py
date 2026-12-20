@@ -149,7 +149,8 @@ def extension(*, form: dict[str, Any] | None = None) -> Extension:
 
     return Extension(
         EXTENSION_ID,
-        turn=Turn(hooks=hooks),
+        # Without a form the dialog is unavailable, but v1 still forwards per-request settings.
+        turn=Turn(hooks=hooks, hooks_when_unavailable=True),
         data=Data(schema=SCHEMA, erasure=Erasure(tenant=erase_tenant)),
         server=Server(routers=(router,), config=_config, configure=_configure),
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},

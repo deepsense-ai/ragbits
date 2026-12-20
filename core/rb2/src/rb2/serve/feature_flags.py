@@ -67,7 +67,7 @@ def feature_flags_router() -> APIRouter:
     async def list_features(request: Request) -> dict:
         runtime = request.app.state.runtime
         states = await runtime.feature_flag_states()
-        off = {state.id for state in states if not state.enabled}
+        off = await runtime.switched_off()
         panels = {
             name: extension.console.panel
             for name, extension in runtime.extensions.items()

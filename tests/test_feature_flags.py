@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext
 from rb2.core.capability import Capability
 from rb2.core.channel import Channel
-from rb2.core.extension import Extension, Policy, Server, Turn
+from rb2.core.extension import Console, ConversationReads, Extension, ExtensionRoster, Policy, Server, Turn
 from rb2.core.feature_flags import FeatureFlags
 from rb2.core.hooks import TurnHooks
 from rb2.core.principal import Principal
@@ -208,8 +208,127 @@ async def test_another_writer_is_seen_once_the_snapshot_expires(tmp_path: Path) 
         db.close()
 
 
+async def test_flag_cache_only_belongs_to_one_database_lifespan(tmp_path: Path) -> None:
+    runtime = AgentRuntime(extensions={"probe": Extension("probe")}, feature_flags={"probe": False})
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "first.redb")):
+        assert not await runtime.feature_enabled("probe")
+        await runtime.set_feature_enabled("probe", True, by="operator")
+        assert await runtime.feature_enabled("probe")
+    assert not await runtime.feature_enabled("probe")
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "second.redb")):
+        assert not await runtime.feature_enabled("probe")
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "first.redb")):
+        assert await runtime.feature_enabled("probe")
+
+
+async def test_build_snapshot_is_isolated_from_both_writer_and_reader() -> None:
+    payload = {"enabled": True, "options": ["first"]}
+    runtime = AgentRuntime(extensions={"probe": Extension("probe", server=Server(config=lambda: payload))})
+    payload["enabled"] = False
+    payload["options"].append("second")
+    runtime.feature_config()["probe"]["options"].clear()
+    assert await runtime.feature_enabled("probe")
+    assert await runtime.current_feature_config() == {"probe": {"enabled": True, "options": ["first"]}}
+
+
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        ([], TypeError),
+        ({"enabled": 0}, TypeError),
+        ({"value": object()}, ValueError),
+        ({"value": float("nan")}, ValueError),
+    ],
+)
+def test_invalid_public_payload_fails_at_build(payload, error) -> None:
+    extension = Extension("probe", server=Server(config=lambda: payload))
+    with pytest.raises(error, match="probe"):
+        rb2.create_app().fastapi(extensions={"probe": extension})
+
+
+def test_unavailable_payload_cannot_silence_a_policy_hook() -> None:
+    extension = Extension("probe", server=Server(config=lambda: {"enabled": False}), policy=Policy(scope_source=object))
+    with pytest.raises(ValueError, match="probe.*scope_source"):
+        AgentRuntime(extensions={"probe": extension})
+
+
+def test_direct_feature_plan_resolution_observes_static_unavailability() -> None:
+    from rb2.serve import FeaturePlan
+
+    extension = Extension("probe", server=Server(config=lambda: {"enabled": False}))
+    decision = FeaturePlan.resolve(None, {"probe": extension}).explain("probe")
+    assert decision.enabled and not decision.available_by_default
+
+
+@pytest.mark.parametrize("flagged", [True, False])
+def test_static_unavailability_hides_routes_and_panels_even_with_a_positive_flag(tmp_path, launcher, flagged):
+    extension = Extension(
+        "probe",
+        server=Server(routers=probe_extension().routers, config=lambda: {"enabled": False}),
+        console=Console(panel="<b>Private</b>"),
+    )
+    app = rb2.create_app()
+    if flagged:
+        app.configure([rb2.behind_feature_flag(extension, default=True)])
+    server = app.fastapi(db_factory=lambda: Database.open(tmp_path / "flags.redb"), extensions={"probe": extension})
+    with TestClient(server) as client:
+        assert client.get("/api/probe").status_code == 404
+        assert client.get("/api/client-config").json()["features"]["probe"] == {"enabled": False}
+        assert "panels" not in client.get(FEATURES, headers=launcher.headers("features-read")).json()
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_static_unavailability_applies_to_hooks_capabilities_and_reads(tmp_path: Path, pinned: bool) -> None:
+    hooks, provider = Recorder(), Provider()
+
+    class Reads(ConversationReads):
+        async def augment_conversation_list(self, principal, db, payload):
+            return {**payload, "probe": True}
+
+    extension = Extension(
+        "probe",
+        turn=Turn(hooks=hooks, capability=provider),
+        server=Server(config=lambda: {"enabled": False}, conversation_reads=Reads()),
+    )
+    runtime = AgentRuntime(
+        extensions={"probe": extension},
+        rosters={"echo": ExtensionRoster(("probe",))} if pinned else {},
+    )
+    owner = Principal("owner", "tenant")
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "turns.redb"), {"echo": Echo()}):
+        assert await runtime.switched_off() == {"probe"}
+        events = [event async for event in await runtime.run_turn(owner, turn("a"), channel="web")]
+        assert any(isinstance(event, RunFinishedEvent) for event in events)
+        assert hooks.phases == [] and provider.turns == 0
+        assert "probe" not in await runtime.list_conversations(owner)
+
+
+async def test_no_form_preserves_forwarded_settings_only_for_an_active_hook(tmp_path: Path) -> None:
+    from rb2.core.registration import settings_for
+    from rb2.settings import settings
+
+    seen = []
+
+    class Capture(Echo):
+        async def stream(self, ctx):
+            seen.append(settings_for(ctx))
+            async for event in super().stream(ctx):
+                yield event
+
+    runtime = AgentRuntime(extensions={"settings": settings(form=None)}, feature_flags={"settings": True})
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "settings.redb"), {"echo": Capture()}):
+        assert not await runtime.feature_enabled("settings")
+        for thread in ("first", "second"):
+            query = turn(thread)
+            query.forwarded_props["settings"] = {"language": "fr"}
+            run = await runtime.run_turn(Principal("owner", "tenant"), query, channel="web")
+            _ = [event async for event in run]
+            await runtime.set_feature_enabled("settings", False, by=None)
+    assert seen == [{"language": "fr"}, {}]
+
+
 def test_installed_interfaces_follow_the_flag_and_keep_console_private(tmp_path: Path, launcher) -> None:
-    from rb2.ext import Console, WebSurface
+    from rb2.ext import WebSurface
 
     root = tmp_path / "dist/runtime"
     root.mkdir(parents=True)

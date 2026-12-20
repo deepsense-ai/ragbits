@@ -15,6 +15,7 @@ seen here within that TTL; one made through this instance is seen immediately.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -38,6 +39,24 @@ FEATURE_FLAG_TTL_S = 5.0
 #: remove a feature, it would change who is let in. A channel is the surface a turn arrives
 #: through; switching it is unmounting a transport, which the flag does not do.
 UNFLAGGABLE_PARTS = ("identity", "access", "scope_source", "channel")
+
+
+def feature_payload(extension: Extension) -> dict:
+    """Keep the public JSON value isolated from the extension that supplied it."""
+    payload = extension.config() if extension.config else {}
+    if not isinstance(payload, dict):
+        raise TypeError(f"extension {extension.id!r} config() must return a JSON object")
+    if "enabled" in payload and not isinstance(payload["enabled"], bool):
+        raise TypeError(f"extension {extension.id!r} config 'enabled' must be a boolean")
+    if payload.get("enabled") is False:
+        # A policy's turn hooks must agree with the policy that still governs every route.
+        for part in UNFLAGGABLE_PARTS:
+            if getattr(extension, part) is not None:
+                raise ValueError(f"extension {extension.id!r} contributes {part} and cannot set enabled=False")
+    try:
+        return json.loads(json.dumps(payload, allow_nan=False))
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError(f"extension {extension.id!r} config() must return a JSON object: {exc}") from exc
 
 
 class UnknownFeatureFlag(KeyError):
@@ -101,7 +120,8 @@ class FeatureFlags:
         return frozenset(self.defaults)
 
     def invalidate(self) -> None:
-        """Forget the snapshot: the next read goes to the table."""
+        """Forget the current database's snapshot before refreshing or detaching it."""
+        self._rows = {}
         self._loaded_at = None
 
     async def enabled(self, db: Database | None) -> dict[str, bool]:
@@ -111,8 +131,9 @@ class FeatureFlags:
         """
         if not self.defaults:
             return {}
-        if db is not None:
-            await self._refresh(db)
+        if db is None:
+            return self.defaults.copy()
+        await self._refresh(db)
         return {ext_id: self._enabled(ext_id) for ext_id in self.defaults}
 
     async def is_enabled(self, db: Database | None, extension_id: str) -> bool:

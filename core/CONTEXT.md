@@ -155,6 +155,8 @@ _Avoid_: nested turn (it records nothing of its own), sub-turn, child run; test 
 **Sub-agent driver**:
 An adapter's way to run its SDK's agent as a sub-agent: its events as AG-UI, then the structured
 output and the model calls it made. Exposed as `subagent_driver` by the adapter module.
+A driver can take the validated input model directly through `stream_input`. An explicit
+application prompt always goes through `stream`.
 _Avoid_: runner (that is the history path's), sub-agent adapter
 
 **Document source**:
@@ -253,9 +255,10 @@ _Avoid_: `sdk` (the column name), project, model, bot
 
 **Reserved sdk**:
 An `sdk` an extension declares (`Extension.reserved_sdks`, spelled under `ragbits.`) for conversations
-no agent may continue, such as a report excerpt. The runtime refuses a turn on one
-(`read_only`) before any adapter is looked up and refuses to open with an agent registered under
-one; every read reports such a conversation as `read`, its owner's included.
+no agent may continue, such as a report excerpt. Inspection and server construction reject agents
+registered under a reserved name before opening storage. The runtime refuses a turn on one
+(`read_only`) before looking up an adapter. Every read reports such a conversation as `read`,
+its owner's included.
 _Avoid_: read-only agent, disabled agent, archived conversation
 
 **Model provider**:

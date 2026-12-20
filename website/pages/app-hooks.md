@@ -37,7 +37,7 @@ Every method below exists on `RagbitsApp` today. The ones that configure somethi
 
 Each declaration can be read back: `agents()`, `subagents()`, `channels()`, `routers()`, `mounts()`, `tasks()`, `themes()`, `feature_flags()` and `app_config()`.
 
-Use `app.inspect_features().explain("settings")` to see why a feature appears. `installed` reports package discovery, `enabled` means the feature is included in this build, and `available_by_default` also checks the feature payload and the flag default. An installed feature can be inactive until configured. The running server applies live flag changes to `/api/config`. Inspection checks policy conflicts, agent rosters, flags and any explicitly configured frontend manifest before opening the database.
+Use `app.inspect_features().explain("settings")` to see why a feature appears. `installed` reports package discovery, `enabled` means the feature is included in this build, and `available_by_default` also checks the feature payload and the flag default. An installed feature can be inactive until configured. The running server applies live flag changes to `/api/config`. Inspection checks policy conflicts, reserved agent names, agent rosters, feature payloads, flags and any explicitly configured frontend manifest before opening the database.
 
 ## Add your own routes
 
@@ -61,6 +61,8 @@ app.use_router(router)
 
 - Your routers are included after every route the server and its extensions serve, and before the channels.
 - A method and path the server already serves, or that two of your routers both declare, is refused when the app is built. The error lists every conflict at once. Pass `prefix=` to move a router out of the way.
+- Extension routers undergo the same collision check even when the application has no channels.
+- For cross-origin clients, `app.fastapi(cors_origins=["https://app.example"])` permits credentialed requests from the listed origin using GET, POST, PUT, PATCH, DELETE and OPTIONS.
 - The server adds no authentication to your routes. Depend on `get_principal` to require a recognised caller: it returns the same `Principal` the built-in routes use and answers `401` when no caller is recognised.
 - A `Principal` carries `user_id`, `tenant_key`, `email`, `email_verified`, `roles`, `groups`, `anonymous` and `kind`. Decide on `roles`, which your project's administrator assigns. `groups` holds the identity provider's names.
 

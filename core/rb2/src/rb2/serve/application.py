@@ -800,7 +800,7 @@ class RagbitsApp:
         from .feature_plan import FeaturePlan
 
         config = ApplicationConfig.resolve(
-            application=self, extensions=None, adapters={}, erase_usage="tombstone", classify_inline=False
+            application=self, extensions=None, adapters=None, erase_usage="tombstone", classify_inline=False
         )
         runtime = config.build_runtime(self, rosters=rosters_for(self.agents()))
         return FeaturePlan.resolve(

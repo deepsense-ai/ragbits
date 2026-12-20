@@ -86,7 +86,7 @@ Weights are read from `ragbits.toml` when the launcher starts. The console and t
 | 5. Retire | `v2: 100` | Nobody. Delete the `v1` table. |
 
 1. Edit the weights in `ragbits.toml`, keeping the three rules.
-2. Restart the launcher: `ragbits down` then `ragbits up --daemon`, or whatever restarts it in your deployment.
+2. Restart the launcher with `ragbits restart --wait` or your deployment’s service manager.
 3. Check the result. Before assigning cohorts to a revision, ask its instance directly. On a local run, request `/health` on the replica's port (pin it with `ports`), and read its log in `state/agents/<instance>.log`. The answer names the instance. Once it has weight, read `x-ragbits-revision` on real responses.
 
 ```bash

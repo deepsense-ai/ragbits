@@ -9,7 +9,7 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from rb2.core.channel import Channel
-from rb2.core.extension import Extension
+from rb2.core.extension import Extension, Server
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.mounts import Mount, attach_mounts
 from rb2.serve.routes import api_endpoints, http_routes, mount_claims, route_key
@@ -131,6 +131,31 @@ def test_a_collision_deep_inside_nested_routers_is_refused_naming_the_full_path(
         build_fastapi_app(adapters={}, db=db_conn, extensions={}, extra_routers=[(_nested(), "/outer"), (flat, "")])
     assert "GET /outer/mid/inner/leaf/items/{other}" in str(exc.value)
     assert "POST" not in str(exc.value)
+
+
+def test_extension_routes_cannot_shadow_core_even_without_a_channel():
+    router = APIRouter()
+
+    @router.get("/health")
+    async def duplicate() -> dict:
+        return {}
+
+    with pytest.raises(ValueError, match="GET /health"):
+        build_fastapi_app(extensions={"probe": Extension("probe", server=Server(routers=(router,)))})
+
+
+def test_settings_put_accepts_preflight_only_from_an_allowed_origin():
+    from rb2.settings import settings
+
+    origin = "https://app.example"
+    server = build_fastapi_app(extensions={"settings": settings(form={"type": "object"})}, cors_origins=[origin])
+    assert "put" in server.openapi()["paths"]["/api/settings"]
+    headers = {"Access-Control-Request-Method": "PUT", "Access-Control-Request-Headers": "content-type"}
+    client = TestClient(server)
+    allowed = client.options("/api/settings", headers={**headers, "Origin": origin})
+    assert allowed.status_code == 200 and allowed.headers["access-control-allow-origin"] == origin
+    refused = client.options("/api/settings", headers={**headers, "Origin": "https://other.example"})
+    assert refused.status_code == 400
 
 
 def test_a_channel_route_that_duplicates_an_application_route_is_refused(db_conn):

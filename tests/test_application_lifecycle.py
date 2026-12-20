@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import rb2
 from rb2.core.channel import Channel
-from rb2.core.extension import Extension, Policy, Server, Turn
+from rb2.core.extension import Data, Extension, Policy, Server, Turn
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Database
 from rb2.serve import configuration, lifecycle
@@ -73,6 +73,33 @@ def test_explicit_adapters_do_not_build_replaced_registrations(monkeypatch):
         yield
 
     assert app.fastapi(adapters={}, extensions={}).state.configuration.adapters == {}
+
+
+def test_reserved_agent_names_fail_inspection_and_build_before_acquiring_resources(monkeypatch):
+    reserve = Extension("archive", data=Data(reserved_sdks=("excerpt",)))
+    monkeypatch.setattr(configuration, "discover_extensions", lambda: {"archive": reserve})
+    app = rb2.create_app().add_adapter(SimpleNamespace(sdk="excerpt"))
+    with pytest.raises(ValueError, match="excerpt.*reserved"):
+        app.inspect_features()
+    with pytest.raises(ValueError, match="excerpt.*reserved"):
+        app.fastapi()
+    assert app.fastapi(adapters={}).state.configuration.adapters == {}
+
+    async def excerpt(**kwargs):
+        yield
+
+    app = rb2.create_app().agent(handler=excerpt, framework="intentionally_uninstalled")
+    with pytest.raises(ValueError, match="excerpt.*reserved"):
+        app.inspect_features()
+
+
+async def test_reserved_agent_names_fail_before_headless_schema_application():
+    runtime = AgentRuntime(extensions={"archive": Extension("archive", data=Data(reserved_sdks=("excerpt",)))})
+    with pytest.raises(ValueError, match="excerpt.*reserved"):
+        async with runtime.lifespan(
+            lambda: pytest.fail("database opened"), {"excerpt": SimpleNamespace(sdk="excerpt")}
+        ):
+            pytest.fail("entered lifespan")
 
 
 async def test_extensions_are_resolved_and_configured_once_before_parts_are_read(db, monkeypatch):

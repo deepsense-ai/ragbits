@@ -23,11 +23,12 @@ from rb2.core.extension import (
     warn_unknown_surfaces,
 )
 from rb2.core.identity import IdentityContribution, IdentityProvider, LinkedIdentities, UserDirectory
-from rb2.core.registration import validate_adapter_names
+from rb2.core.registration import validate_adapter_names, validate_reserved_names
 from rb2.core.runtime import AgentRuntime
 from rb2.core.schemas import installed_schemas, schema_owners
 from rb2.db import Database, Schema
 
+from .adapters import resolve_adapters
 from .identity import LauncherIdentityProvider, NoAuthProvider, no_auth_enabled
 
 if TYPE_CHECKING:
@@ -79,7 +80,8 @@ class ApplicationConfig:
         erase_usage: str,
         classify_inline: bool,
     ) -> ApplicationConfig:
-        validate_adapter_names(adapters or {})
+        effective = resolve_adapters(adapters or {})
+        validate_adapter_names(effective)
         if extensions is not None:
             resolved = normalize_extensions(extensions)
         elif application is not None:
@@ -90,6 +92,11 @@ class ApplicationConfig:
             for extension in resolved.values():
                 if extension.configure is not None:
                     extension.configure(application)
+        # Inspection can check declared names without importing or instantiating any SDK.
+        names = set(effective)
+        if adapters is None and application is not None:
+            names.update(application.agents())
+        validate_reserved_names(names, (sdk for ext in resolved.values() for sdk in ext.reserved_sdks))
         # A surface names a channel, installed whether or not this app added it.
         warn_unknown_surfaces(resolved, installed_channel_ids())
         identity = resolve_identity(resolved)
@@ -107,7 +114,7 @@ class ApplicationConfig:
             user_directory=identity.directory if identity is not None else None,
             linked_identities=identity.linked_identities if identity is not None else None,
             no_auth=no_auth,
-            adapters=dict(adapters or {}),
+            adapters=effective,
             erase_usage=erase_usage,
             classify_inline=classify_inline,
         )

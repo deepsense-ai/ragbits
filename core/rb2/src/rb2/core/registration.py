@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import inspect
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
@@ -173,6 +173,16 @@ class AdapterRegistration:
 
 
 Registration = AgentRegistration | AdapterRegistration
+
+
+def validate_reserved_names(names: Iterable[str], reserved_sdks: Iterable[str]) -> None:
+    """Reject read-only conversation types even when inspection has only agent declarations."""
+    reserved = sorted(set(names).intersection(reserved_sdks))
+    if reserved:
+        raise ValueError(
+            f"agent name {', '.join(map(repr, reserved))} is reserved by an installed extension for "
+            "conversations no agent may continue"
+        )
 
 
 def validate_adapter_names(adapters: Mapping[str, AgentAdapter]) -> None:

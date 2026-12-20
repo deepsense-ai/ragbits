@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from rb2.core.discovery import unique_entry_points
 from rb2.core.extension import EXTENSION_GROUP, Extension, surface_extension_ids
+from rb2.core.feature_flags import feature_payload
 
 if TYPE_CHECKING:
     from .application import RagbitsApp
@@ -58,7 +59,8 @@ class FeaturePlan:
         flags = application.feature_flags() if application is not None else {}
         env_disabled = {name.strip() for name in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if name.strip()}
         required = set(surface_extension_ids(extensions, "web"))
-        payloads = payloads or {}
+        if payloads is None:
+            payloads = {name: feature_payload(ext) for name, ext in extensions.items()}
         decisions = []
         for name in sorted(set(installed) | set(extensions) | set(overrides) | disabled | env_disabled):
             sources = []

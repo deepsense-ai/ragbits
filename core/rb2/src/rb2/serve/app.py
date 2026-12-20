@@ -192,6 +192,18 @@ def _attach_extra_routers(app: FastAPI, extra_routers: list[tuple[APIRouter, str
         app.include_router(router, prefix=prefix)
 
 
+def _check_routes(app: FastAPI, source: str) -> None:
+    """Check all included routers, even on a headless server with no channel mounts."""
+    counts = Counter(route_key(path, method) for path, method in api_endpoints(app.routes))
+    duplicated = sorted(f"{method} {path}" for (method, path), n in counts.items() if n > 1)
+    if duplicated:
+        listed = "\n  ".join(duplicated)
+        raise ValueError(
+            f"{source} registers routes this server already serves:\n  {listed}\n"
+            "FastAPI matches in registration order, so one of the two would silently never run."
+        )
+
+
 def _mount_channels(app: FastAPI, runtime: AgentRuntime, extensions: dict[str, Extension]) -> None:
     """Mount every enabled channel — last of all, in extension-id order.
 
@@ -204,16 +216,7 @@ def _mount_channels(app: FastAPI, runtime: AgentRuntime, extensions: dict[str, E
         if ext.channel is None or ext.channel.mount is None:
             continue
         ext.channel.mount(runtime, app)
-        # A route registered twice is exactly a collision: count every (method, path) the whole
-        # server now serves, included routers descended into.
-        counts = Counter(route_key(path, method) for path, method in api_endpoints(app.routes))
-        duplicated = sorted(f"{method} {path}" for (method, path), n in counts.items() if n > 1)
-        if duplicated:
-            listed = "\n  ".join(duplicated)
-            raise ValueError(
-                f"channel {ext.id!r} registers routes this server already serves:\n  {listed}\n"
-                "FastAPI matches in registration order, so one of the two would silently never run."
-            )
+        _check_routes(app, f"channel {ext.id!r}")
 
 
 class RenameConversationRequest(BaseModel):
@@ -306,8 +309,9 @@ def build_fastapi_app(
         upload_limits=_application.upload_limits() if _application is not None else None,
     )
 
+    payloads = runtime.feature_config()
     feature_plan = FeaturePlan.resolve(
-        _application, resolved_extensions, exact=extensions is not None, payloads=runtime.feature_config()
+        _application, resolved_extensions, exact=extensions is not None, payloads=payloads
     )
     lifecycle = ApplicationLifecycle(
         runtime,
@@ -361,12 +365,13 @@ def build_fastapi_app(
         allow_credentials=True,
         # The methods this API actually serves (plus the CORS preflight OPTIONS) — narrower than "*"
         # with credentialed CORS, for free.
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
     for _ext in resolved_extensions.values():
-        # A flagged extension's routes answer 404 while it is switched off.
-        _gate = [Depends(route_gate(_ext.id))] if _ext.id in runtime.feature_flags.flagged else []
+        # A statically unavailable feature stays off even if its flag is switched on.
+        gated = _ext.id in runtime.feature_flags.flagged or payloads[_ext.id].get("enabled") is False
+        _gate = [Depends(route_gate(_ext.id))] if gated else []
         for _router in _ext.routers:
             app.include_router(_router, dependencies=_gate)
     # The console's switch for them, launcher-only; served on every server, empty without flags.
@@ -565,6 +570,7 @@ def build_fastapi_app(
 
     # The application's own surface, last of the routes and ahead of the SPA mount: every ragbits
     # endpoint is registered by now, so the collision check below sees the complete server.
+    _check_routes(app, "an extension")
     if extra_routers:
         _attach_extra_routers(app, extra_routers)
 

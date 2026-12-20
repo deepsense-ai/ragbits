@@ -25,6 +25,7 @@ Extension(
 | --- | --- | --- | --- |
 | `Turn` | `hooks` | `TurnHooks` | the turn, in roster order |
 | `Turn` | `capability` | `CapabilityProvider` → `Capability(tools, context)` | the turn, merged for the adapter |
+| `Turn` | `hooks_when_unavailable` | keyword-only `bool`, default `False` | retains compatibility hooks when the static payload declares the feature unavailable |
 | `Data` | `schema` | `rb2.db.Schema` | boot |
 | `Data` | `erasure` | `Erasure(conversation, tenant, dependents, retains)` | conversation and tenant erase |
 | `Data` | `reserved_sdks` | `tuple[str, ...]` | the runtime, refusing turns on read-only copies |
@@ -42,6 +43,10 @@ Extension(
 | — | `channel` | `Channel` | the runtime, once the app adds it |
 
 A zero-config extension is on once installed. One that needs configuration is inert until the app lists it; `rb2.ext.inert` builds that state.
+
+`Server.config` returns a public JSON object. The server validates and copies it at build time. An optional top-level `enabled` must be a boolean. With `{"enabled": false}`, routes answer 404 and the runtime skips turn hooks, capabilities, conversation reads, agent assignment and console panels. Schemas, erasure and lifespans remain active. Extensions contributing identity, access, a scope source or a channel cannot declare themselves unavailable.
+
+For a compatibility hook that must still run, use `Turn(hooks=hooks, hooks_when_unavailable=True)`. The settings extension uses this to forward v1 settings when the app has no form. The exception applies only to turn hooks. A roster exclusion or a feature flag switched off still skips them.
 
 ## What each shipped extension contributes {#shipped-parts}
 

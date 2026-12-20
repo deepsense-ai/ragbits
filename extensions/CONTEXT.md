@@ -195,7 +195,10 @@ publicly by the web channel in `/api/config`, so nothing per-user goes in it.
 An absent id or an explicit `{"enabled": false}` means unavailable. An empty object means
 available without extra settings. The feature plan records build membership in `enabled` and
 the payload and flag default together in `available_by_default`. At run time,
-`AgentRuntime.feature_enabled(id)` applies the current flag value.
+`AgentRuntime.feature_enabled(id)` applies the current flag value. Static unavailability suppresses
+routes, turn hooks, capabilities, conversation reads, agent assignment and console panels.
+`Turn.hooks_when_unavailable` explicitly retains a compatibility hook, such as forwarding v1
+settings when the application declares no form. Roster exclusions and operator switches still apply.
 _Avoid_: config (bare), extension config
 
 **Feature flag**:

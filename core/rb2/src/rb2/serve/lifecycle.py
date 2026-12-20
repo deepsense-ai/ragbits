@@ -43,7 +43,6 @@ from rb2.history.eviction import EvictionSweep
 from rb2.history.local_first import AggregateReader
 from rb2.history.local_first import install as install_aggregate_reader
 
-from .adapters import resolve_adapters
 from .configuration import ApplicationConfig
 from .identity import user_directory
 from .mounts import Mount
@@ -353,7 +352,7 @@ class ApplicationLifecycle:
         """The compatibility aliases existing extensions and request handlers consume."""
         app.state.db = database
         app.state.runtime = self.runtime
-        app.state.adapters = resolve_adapters(self.config.adapters)
+        app.state.adapters = dict(self.config.adapters)
         app.state.background_tasks = _BackgroundTasks()
         app.state.epilogue = self.runtime.epilogue
         app.state.epilogue_classify_inline = self.config.classify_inline

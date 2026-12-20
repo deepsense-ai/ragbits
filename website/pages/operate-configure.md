@@ -14,7 +14,7 @@ The configuration file is the first of these:
 2. `ragbits.toml` in the project directory. Check this one in beside the code.
 3. `config.toml` in the deployment home. `ragbits init` writes this one.
 
-None of them has to exist: a directory with a `server.py` runs on defaults. Every command reads the file again, and `ragbits up` never writes it. To change a setting, edit the file and restart the launcher (`ragbits down && ragbits up -d`, or ctrl-c and `ragbits up`). [Run a project](operate.html) describes what the launcher does with these settings.
+None of them has to exist: a directory with a `server.py` runs on defaults. `ragbits up` reads the file at startup. To change a setting, edit the file and run `ragbits restart` for a daemon, or press Ctrl-C and run `ragbits up` in the foreground. Local shutdown uses the running deployment’s state, so it still works after a port change. [Run a project](operate.html) describes what the launcher does with these settings.
 
 ```toml title="ragbits.toml"
 [project]

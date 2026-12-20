@@ -91,7 +91,7 @@ from .events import (
     user_message_event,
 )
 from .extension import ConversationReads, Extension, ExtensionRoster, as_extension, resolve_identity
-from .feature_flags import FeatureFlags, FeatureFlagState, refuse_unflaggable
+from .feature_flags import FeatureFlags, FeatureFlagState, feature_payload, refuse_unflaggable
 from .hooks import TurnHooks
 from .identity import (
     IdentityContribution,
@@ -116,7 +116,7 @@ from .persistence import (
     journal_turn_memory,
 )
 from .principal import Principal, Speaker
-from .registration import SETTINGS_EXTRA_KEY, user_context_from, validate_adapter_names
+from .registration import SETTINGS_EXTRA_KEY, user_context_from, validate_adapter_names, validate_reserved_names
 from .schemas import installed_schemas, schema_owners
 from .scopes import (
     DirectScopes,
@@ -441,10 +441,14 @@ class AgentSpace:
 
     __slots__ = ("capability_providers", "turn_hooks")
 
-    def __init__(self, extensions: Sequence[Extension]) -> None:
-        self.turn_hooks: list[tuple[str, TurnHooks]] = [(e.id, e.hooks) for e in extensions if e.hooks is not None]
+    def __init__(self, extensions: Sequence[Extension], unavailable: frozenset[str] = frozenset()) -> None:
+        self.turn_hooks: list[tuple[str, TurnHooks]] = [
+            (e.id, e.hooks)
+            for e in extensions
+            if e.hooks is not None and (e.id not in unavailable or e.turn.hooks_when_unavailable)
+        ]
         self.capability_providers: list[tuple[str, Any]] = [
-            (e.id, e.capability) for e in extensions if e.capability is not None
+            (e.id, e.capability) for e in extensions if e.capability is not None and e.id not in unavailable
         ]
 
     def without(self, extension_ids: frozenset[str]) -> AgentSpace:
@@ -543,15 +547,15 @@ class AgentRuntime:
         # Snapshotted at construction, not per call: the payload is public and an extension
         # config() that raises must fail the boot that can fix it, not every client's boot
         # config forever after (one payload, whichever channel serves it).
-        self._feature_config: dict[str, dict] = {
-            ext.id: (ext.config() if ext.config else {}) for ext in self.extensions.values()
-        }
+        self._feature_config = {ext.id: feature_payload(ext) for ext in self.extensions.values()}
+        self._unavailable = frozenset(k for k, v in self._feature_config.items() if v.get("enabled") is False)
         # Agent space, per agent: every installed extension in id order is what an
         # undeclared agent — and the read paths, which have no agent — get; a declared roster is
         # resolved once here, where a bad pin is a boot error rather than a turn-time surprise.
-        self._every_extension = AgentSpace(list(self.extensions.values()))
+        self._every_extension = AgentSpace(list(self.extensions.values()), self._unavailable)
         self._agent_spaces: dict[str, AgentSpace] = {
-            name: AgentSpace(roster.order(self.extensions, agent=name)) for name, roster in (rosters or {}).items()
+            name: AgentSpace(roster.order(self.extensions, agent=name), self._unavailable)
+            for name, roster in (rosters or {}).items()
         }
         self.epilogue = list(epilogue)
         self.epilogue_budget_s = epilogue_budget_s
@@ -612,9 +616,7 @@ class AgentRuntime:
         registered under an extension's reserved sdk raises ``ValueError``."""
         if self.is_open:
             raise RuntimeError("AgentRuntime is already open")
-        effective = (self._pending_adapters or {}) if adapters is None else adapters
-        self._refuse_reserved(effective)
-        validate_adapter_names(effective)
+        effective = self._validated_adapters(adapters)
         self._closing = False
         self._db = db
         self._adapters = effective
@@ -622,16 +624,14 @@ class AgentRuntime:
         if user_names is not None:
             self._user_names = user_names
 
+    def _validated_adapters(self, adapters: dict[str, AgentAdapter] | None) -> dict[str, AgentAdapter]:
+        effective = (self._pending_adapters or {}) if adapters is None else adapters
+        self._refuse_reserved(effective)
+        validate_adapter_names(effective)
+        return effective
+
     def _refuse_reserved(self, adapters: Mapping[str, AgentAdapter]) -> None:
-        reserved = sorted(
-            {name for name in adapters if name in self._reserved_sdks}
-            | {adapter.sdk for adapter in adapters.values() if adapter.sdk in self._reserved_sdks}
-        )
-        if reserved:
-            raise ValueError(
-                f"agent name {', '.join(map(repr, reserved))} is reserved by an installed extension for "
-                "conversations no agent may continue"
-            )
+        validate_reserved_names(adapters.keys() | {a.sdk for a in adapters.values()}, self._reserved_sdks)
 
     def close(self) -> None:
         """Detach lifespan resources after the caller has stopped all runtime work.
@@ -640,6 +640,7 @@ class AgentRuntime:
         a later :meth:`open` may attach a new database and adapter registry.
         """
         self._db = None
+        self.feature_flags.invalidate()
         self._pending_adapters = None
         self._adapters = None
         self._directory = None
@@ -688,6 +689,8 @@ class AgentRuntime:
         """
         if self.is_open:
             raise RuntimeError("AgentRuntime is already open")
+        # A declaration error must not create a database or apply schema upgrades.
+        self._validated_adapters(adapters)
         async with contextlib.AsyncExitStack() as resources:
             database = db_factory()
             resources.callback(database.close)
@@ -786,7 +789,7 @@ class AgentRuntime:
 
     def feature_config(self) -> dict[str, dict]:
         """``features[id]`` for every enabled extension — one payload, snapshotted at build.
-        Key presence is how a surface learns a feature is on; a channel serves
+        A feature with an explicit false ``enabled`` is unavailable. A channel serves
         it (the web channel under ``/api/config``) or reads it in-process. A fresh copy each
         call, so a caller editing it cannot poison the snapshot. What a channel publishes is
         :meth:`current_feature_config`, which applies the feature flags on top."""
@@ -797,7 +800,7 @@ class AgentRuntime:
         ``{"enabled": False}`` and nothing else (the availability rule): the
         payload is public, so it says on or off and never who switched it or when."""
         features = self.feature_config()
-        for ext_id in await self.switched_off():
+        for ext_id in await self._flagged_off():
             features[ext_id] = {"enabled": False}
         return features
 
@@ -805,14 +808,15 @@ class AgentRuntime:
 
     async def feature_enabled(self, extension_id: str) -> bool:
         """True for a loaded, active feature whose runtime flag permits it."""
-        config = self._feature_config.get(extension_id)
-        if config is None or config.get("enabled") is False:
+        if extension_id not in self._feature_config or extension_id in self._unavailable:
             return False
         return await self.feature_flags.is_enabled(self._db, extension_id)
 
     async def switched_off(self) -> frozenset[str]:
-        """The extensions a feature flag currently switches off — one decision a caller applies to
-        everything it is about to run."""
+        """Features unavailable through their static payload or a live operator switch."""
+        return self._unavailable | await self._flagged_off()
+
+    async def _flagged_off(self) -> frozenset[str]:
         enabled = await self.feature_flags.enabled(self._db)
         return frozenset(ext_id for ext_id, on in enabled.items() if not on)
 
@@ -1568,7 +1572,8 @@ class AgentRuntime:
             # Narrowed once, here, by the feature flags, so every phase of this turn —
             # before_turn, capabilities, turn_scope, on_turn_error, in_commit, after_commit — sees
             # one decision even if an operator switches an extension mid-turn.
-            space = self.agent_space(sdk).without(await self.switched_off())
+            # The roster already accounts for static availability, including compatibility hooks.
+            space = self.agent_space(sdk).without(await self._flagged_off())
 
             blobs = RecordBlobStore(db)
             ctx = TurnContext(
