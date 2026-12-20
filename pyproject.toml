@@ -168,7 +168,7 @@ root_packages = [
 name = "rb2 layers"
 type = "layers"
 layers = [
-    "rb2.ui_build | rb2.conform | rb2.history_cli | rb2.demo",
+    "rb2.ui_build | rb2.conform | rb2.history_cli | rb2.demo | rb2.testing",
     "rb2.web",
     "rb2.serve",
     # The host's own surfaces: the runtime-facing conversation-session service

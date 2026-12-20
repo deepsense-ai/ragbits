@@ -304,6 +304,12 @@ What a consumer leaving after the reply does to its turn: stops the after-reply 
 stream, never the commit.
 _Avoid_: cancel (that is leaving before the reply)
 
+**Test client**:
+`rb2.testing.TestClient`: an application's turns run in-process for a test, as one fixed
+principal, through the same runtime seam a channel uses, on a temporary database. It starts no
+HTTP host, sign-in, channel task, extension lifespan or background task.
+_Avoid_: test server, fake app, mock runtime
+
 ### Files
 
 **Blob**:

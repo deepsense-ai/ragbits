@@ -313,6 +313,48 @@ app.add_agent(handler=handle_slack, name="helpdesk", channel="slack")
 
 `app.agent(name="helpdesk", channel="slack", handler=handle_slack)` registers the same handler.
 
+## Test your agent {#test-your-agent}
+
+`rb2.testing.TestClient` talks to your app in a test. It needs no server, network or sign-in. Each client runs turns as a fixed user. It uses a new embedded database in a temporary directory and deletes it when the `async with` block ends. Turns go through the same runtime as `POST /agui`. They are authorized, recorded, given the agent's memory and stored for replay.
+
+```python title="tests/test_helpdesk.py"
+from rb2.testing import TestClient
+
+from server import app
+
+
+async def test_helpdesk_answers_and_remembers():
+    async with TestClient(app) as client:
+        reply = (await client.send("Hi!")).raise_for_error()
+        assert reply.text
+
+        follow_up = await client.send("And again?", conversation_id=reply.conversation_id)
+        assert follow_up.finished
+
+        record = await client.replay(reply.conversation_id)
+        assert len(record["turns"]) == 2
+```
+
+| Call | What it does |
+| --- | --- |
+| `await client.send(text, conversation_id=None, agent=None)` | Runs one turn and returns a `Reply`. Without `conversation_id`, it starts a new conversation. |
+| `await client.resume(conversation_id=None, approved=True, answers=None)` | Answers the interrupts the last turn stopped on, as the chat UI does. `answers` maps an interrupt id to its payload. |
+| `await client.replay(conversation_id)` | Returns the record that `GET /api/conversations/replay` serves, or `None` if this user cannot read it. |
+| `await client.conversations()` | Lists this user's conversations, newest first. |
+| `await client.erase(conversation_id)` | Erases a conversation as its owner. |
+
+A `Reply` keeps the typed AG-UI `events` in delivery order. `types` lists the event types. `text` joins the assistant messages, and `messages` has one string per message. `error` is the `RUN_ERROR`, if any. `finished` is true once `RUN_FINISHED` arrives without an error. `interrupts` lists the questions the run stopped on, and `custom(name)` returns a custom event's values. A failed or refused turn is returned, not raised. Call `raise_for_error()` to make the test fail on it.
+
+Options are keyword-only:
+
+- `adapters={"helpdesk": stub}` replaces a registration, as `app.fastapi(adapters=...)` does. The stub's `sdk` must match the name. Use it to swap a model for a canned adapter.
+- `agent=` chooses the default agent. You can leave it out when the app registers only one.
+- `user_id=` and `tenant=` set who the turns run as. A client with another `user_id` sees only its own conversations. No environment variable changes, so clients with different users can run in one process.
+- `database=path` keeps the database file instead of a temporary one. A second client opened on the same path continues where the first stopped. It can resume an interrupt that the first client received.
+- The client runs only the extensions your app declares with `use`, `configure`, `add_channel` or `set_app_config`, plus installed ones that an agent pins or a feature flag names. Other packages installed in the test environment are left out. Pass `installed=True` to resolve extensions as the server does, or `extensions=` to choose an exact set.
+
+The client never starts channel tasks such as a Slack socket connection, extension or mount lifespans, or [background tasks](app-hooks.html). Test a hook that reads an extension's lifespan state against the HTTP app from `app.fastapi()` instead.
+
 ## Running and deploying
 
 | How | What happens |

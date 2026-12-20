@@ -19,7 +19,7 @@ SNAPSHOT = ROOT / "contract/public-api/python.txt"
 
 def modules() -> Iterator[str]:
     yield "rb2"
-    for name in ("adapter", "db", "ext", "history", "serve", "web"):
+    for name in ("adapter", "db", "ext", "history", "serve", "testing", "web"):
         yield f"rb2.{name}"
     for package in ("adapter", "ext"):
         for path in (ROOT / "core/rb2/src/rb2" / package).glob("[!_]*.py"):
