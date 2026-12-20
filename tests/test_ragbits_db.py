@@ -189,6 +189,27 @@ async def test_async_callbacks_are_rejected_before_commit(db):
     assert await db.aread(lambda view: view.get(table, ("key",))) is None
 
 
+async def test_generator_callbacks_cannot_defer_transaction_work(db):
+    table = CORE.table("rows")
+
+    def lazy(view):
+        yield view.get(table, ("key",))
+
+    def writes_then_returns_generator(txn):
+        txn.put(table, ("key",), {"v": 1})
+        return lazy(txn)
+
+    with pytest.raises(TypeError, match="synchronous"):
+        await db.awrite(lazy, "core")
+    with pytest.raises(TypeError, match="synchronous"):
+        await db.aread(lazy)
+    with pytest.raises(TypeError, match="generator"):
+        await db.aread(lambda view: lazy(view))
+    with pytest.raises(TypeError, match="generator"):
+        await db.awrite(writes_then_returns_generator, "core")
+    assert await db.aread(lambda view: view.get(table, ("key",))) is None
+
+
 async def test_awrite_and_aread(db):
     t = CORE.table("rows")
     await db.awrite(lambda txn: txn.put(t, ("k",), {"v": 1}), "core")
@@ -218,6 +239,29 @@ async def test_a_cancelled_awrite_ends_only_after_its_worker_thread_does(db):
     with pytest.raises(asyncio.CancelledError):
         await write
     assert await db.aread(lambda view: view.get(t, ("k",))) == {"v": 1}
+
+
+async def test_cancelled_write_preserves_cancellation_when_the_worker_fails(db):
+    table = CORE.table("rows")
+    entered, release = threading.Event(), threading.Event()
+
+    def fail(txn):
+        txn.put(table, ("key",), {"v": 1})
+        entered.set()
+        release.wait(5)
+        raise ValueError("late worker failure")
+
+    write = asyncio.create_task(db.awrite(fail, "core"))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        write.cancel()
+        await asyncio.sleep(0)
+        assert not write.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+    assert await db.aread(lambda view: view.get(table, ("key",))) is None
 
 
 def test_second_process_open_fails(tmp_path):

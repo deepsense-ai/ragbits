@@ -59,11 +59,16 @@ DB_FILE_MODE = 0o600
 DB_DIR_MODE = 0o700
 
 
+def _check_callback(fn: Callable[..., Any], method: str) -> None:
+    if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn) or inspect.isgeneratorfunction(fn):
+        raise TypeError(f"Database.{method} requires a synchronous callback that finishes inside the transaction")
+
+
 def _sync_result(result: T) -> T:
-    if inspect.isawaitable(result) or inspect.isasyncgen(result):
-        if inspect.iscoroutine(result):
+    if inspect.isawaitable(result) or inspect.isasyncgen(result) or inspect.isgenerator(result):
+        if inspect.iscoroutine(result) or inspect.isgenerator(result):
             result.close()
-        raise TypeError("Database callbacks must be synchronous and must not return an awaitable or async generator")
+        raise TypeError("Database callbacks must be synchronous and must not return an awaitable or generator")
     return result
 
 
@@ -349,7 +354,8 @@ async def _joined_write(run: Callable[[], T]) -> T:
     except asyncio.CancelledError:
         while not task.done():
             try:
-                await asyncio.shield(task)
+                # Wait for completion without propagating a late worker failure over cancellation.
+                await asyncio.wait({task})
             except asyncio.CancelledError:
                 continue
         if not task.cancelled():
@@ -648,8 +654,7 @@ class Database:
         instead of stacking blocked threads inside Rust. ``replicate`` as in :meth:`write_sync`.
         Cancellation waits for a started transaction to finish before it propagates.
         """
-        if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
-            raise TypeError("Database.awrite requires a synchronous callback")
+        _check_callback(fn, "awrite")
         async with self._state()["write_gate"]:
 
             def run() -> T:
@@ -661,8 +666,7 @@ class Database:
     async def aread(self, fn: Callable[[ReadView], T]) -> T:
         """Run synchronous ``fn(view)`` over one read snapshot on a worker thread."""
 
-        if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
-            raise TypeError("Database.aread requires a synchronous callback")
+        _check_callback(fn, "aread")
 
         def run() -> T:
             with self.read() as view:
