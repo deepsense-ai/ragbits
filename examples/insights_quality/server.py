@@ -36,8 +36,7 @@ from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from rb2.analytics import Column, Dataset, DatasetResult, DefaultPanel, InsightsLayout, analytics
-from rb2.annotations import Annotator, TurnText, single_label
-from rb2.annotations.serve import annotations
+from rb2.annotations import Annotator, TurnText, annotations, single_label
 from rb2.evaluations import Conversation, JudgeRequest, Metric, evaluations, llm_judge
 from rb2.feedback import feedback
 from rb2.simulations import ScriptedSimulatedUser, SimulationTarget, TargetReply, TargetRequest, simulations

@@ -38,9 +38,10 @@ the agent's first registration serves every other channel::
 from __future__ import annotations
 
 import importlib.metadata
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+import inspect
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Protocol
 
 from ag_ui.core import (
     AudioInputContent,
@@ -53,11 +54,27 @@ from ag_ui.core import (
 
 from .adapter import AgentAdapter, TurnContext, memory_policy_of
 from .artifacts import attachment_parts
+from .discovery import unique_entry_points
 from .events import is_resume
 from .extension import ExtensionRoster, RestPlacement, roster_from
 from .scopes import scopes_of
 
-AgentFunction = Callable[..., AsyncIterator[Any]]
+
+class AgentFunction(Protocol):
+    """The five named inputs passed by function adapters."""
+
+    def __call__(
+        self,
+        *,
+        user_input: str,
+        agui_history: list[Any],
+        agent_history: Any,
+        user_context: UserContext,
+        settings: dict[str, Any],
+    ) -> AsyncIterator[Any]: ...
+
+
+_AGENT_ARGUMENTS = {key: None for key in inspect.signature(AgentFunction.__call__).parameters if key != "self"}
 
 
 @dataclass
@@ -189,7 +206,15 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     framework and roster, so it refuses a different ``framework`` and any roster of its own."""
 
     def register(func: AgentFunction) -> AgentFunction:
-        agent_name = name or getattr(func, "__name__")
+        agent_name = name or getattr(func, "__name__", type(func).__name__)
+        try:
+            inspect.signature(func).bind(**_AGENT_ARGUMENTS)
+        except (TypeError, ValueError) as exc:
+            raise TypeError(
+                f"agent {agent_name!r} must accept keyword arguments {', '.join(_AGENT_ARGUMENTS)}: {exc}"
+            ) from exc
+        if inspect.iscoroutinefunction(func) or inspect.iscoroutinefunction(getattr(func, "__call__", None)):
+            raise TypeError(f"agent {agent_name!r} must return an async iterator. Yield events inside async def")
         if channel is not None:
             if rest is not None:
                 raise ValueError("a channel handler takes the agent's extensions; declare rest= on the agent")
@@ -239,17 +264,6 @@ def _with_channel_handler(  # noqa: PLR0913
     return replace(registration, channel_handlers={**registration.channel_handlers, channel: func})
 
 
-def _entry_point_source(ep: importlib.metadata.EntryPoint) -> str:
-    """``distribution (module:attr)`` for an entry point, degrading to the target alone.
-
-    ``EntryPoint.dist`` is not guaranteed across the versions we support, hence the defensive read —
-    this only ever builds an error message, so a missing distribution name must not itself raise.
-    """
-    dist = getattr(ep, "dist", None)
-    name = getattr(dist, "name", None) if dist is not None else None
-    return f"{name} ({ep.value})" if name else ep.value
-
-
 def installed_frameworks() -> list[str]:
     """Every framework id an installed distribution declares — what :func:`adapter_module` can serve.
 
@@ -282,13 +296,10 @@ def adapter_module(framework: str) -> Any:
     target are not a conflict: one distribution discovered twice (an editable install shadowing a
     regular one) is a messy venv, not an ambiguous one.
     """
-    matches = list(importlib.metadata.entry_points(group=ADAPTER_GROUP, name=framework))
-    if len({ep.value for ep in matches}) > 1:
-        declared = ", ".join(sorted(_entry_point_source(ep) for ep in matches))
-        raise ImportError(
-            f"framework {framework!r} is declared by more than one adapter distribution: {declared} "
-            f"— uninstall the one you do not want; refusing to pick arbitrarily"
-        )
+    try:
+        matches = unique_entry_points(ADAPTER_GROUP, name=framework)
+    except ValueError as exc:
+        raise ImportError(f"framework {framework!r} is declared by more than one adapter distribution: {exc}") from exc
     if matches:
         return matches[0].load()
     installed = ", ".join(installed_frameworks())

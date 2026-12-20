@@ -26,8 +26,7 @@ Pets works as soon as it is installed and needs no configuration. With the defau
 Acme adds an achievement: a rule that lets a person earn a pet in one turn. Here the first message containing the word "refund" unlocks the whale.
 
 ```python title="server.py"
-from rb2.pets import Achievement
-from rb2.pets import extension as pets
+from rb2.pets import Achievement, pets
 
 app.configure(
     [

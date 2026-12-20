@@ -78,8 +78,8 @@ from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.messages import AgentStreamEvent, BinaryContent, ModelMessage
 from rb2 import ConsoleTool, Epilogue, ToolSpec, annotations_card, emit_artifact, text_message
 from rb2.adapters.pydantic import build_tools
-from rb2.annotations import Annotator, TurnText, single_label
-from rb2.annotations.serve import annotations, before_labels
+from rb2.annotations import Annotator, TurnText, annotations, single_label
+from rb2.annotations.serve import before_labels
 from rb2.auth import DeveloperSignInProvider, auth, installed_providers_from_env
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
 from rb2.connections.config import google_client_id, google_client_secret

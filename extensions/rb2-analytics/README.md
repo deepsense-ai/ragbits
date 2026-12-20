@@ -9,7 +9,7 @@ agent it registers included.
 The distribution ships one extension, `analytics`. Write-time annotation is a distribution of its
 own, [`rb2-annotations`](../rb2-annotations/README.md).
 Install it explicitly to enable write-time annotations. The `annotations(...)` factory is
-`rb2.annotations.serve.annotations`, and nothing here exports it.
+`rb2.annotations.annotations`, and nothing here exports it.
 
 ```bash
 python -m rb2.analytics --db /tmp/analytics.redb seed --conversations 400 --days 45

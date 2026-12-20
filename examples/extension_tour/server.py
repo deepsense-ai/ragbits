@@ -36,8 +36,7 @@ from rb2.adapters.pydantic import RagbitsTools, build_input
 
 # --- the extensions, one import each ---------------------------------------------------------------
 from rb2.analytics import analytics
-from rb2.annotations import Annotator, TurnText, single_label
-from rb2.annotations.serve import annotations
+from rb2.annotations import Annotator, TurnText, annotations, single_label
 from rb2.auth import DeveloperSignInProvider, auth
 from rb2.breakdown import Section, Template, breakdown
 from rb2.bugreports import bugreports
@@ -48,8 +47,7 @@ from rb2.files import files, register_generated_file
 from rb2.memory import FernetMemoryCipher, MemoryPolicy, explicit_request_extractor, memory
 from rb2.onboarding import onboarding
 from rb2.permissions import permissions
-from rb2.pets import Achievement
-from rb2.pets import extension as pets
+from rb2.pets import Achievement, pets
 from rb2.search import search
 from rb2.settings import settings as settings_form
 from rb2.shares import shares

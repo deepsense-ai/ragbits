@@ -198,7 +198,23 @@ def agui_router(runtime: AgentRuntime) -> APIRouter:
     # (every test that does) must not share one.
     turn_cap = FixedWindowLimit(turns_per_hour)
 
-    @router.post("/agui")
+    # Document the manually bounded request body without asking FastAPI to buffer it.
+    schema = RunAgentInput.model_json_schema(
+        by_alias=True, ref_template="#/paths/~1agui/post/requestBody/content/application~1json/schema/$defs/{model}"
+    )
+
+    @router.post(
+        "/agui",
+        response_class=StreamingResponse,
+        openapi_extra={"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}},
+        responses={
+            200: {"description": "AG-UI events", "content": {"text/event-stream": {"schema": {"type": "string"}}}},
+            401: {"description": "Authentication required"},
+            413: {"description": "Request body too large"},
+            422: {"description": "Invalid RunAgentInput"},
+            429: {"description": "Turn limit reached"},
+        },
+    )
     async def agui(request: Request, principal: Principal = Depends(get_principal)) -> StreamingResponse:
         # Ahead of reading the body: a turn is the priciest thing an authenticated caller can
         # ask for — a provider call the tenant pays for — and a refusal should cost neither the

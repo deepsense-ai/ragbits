@@ -22,10 +22,11 @@ rules keep it a provider of *this* extension and nothing more:
 
 from __future__ import annotations
 
-import importlib.metadata
 import logging
 import re
 from collections.abc import Mapping, Sequence
+
+from rb2.ext import unique_entry_points
 
 from .datasets import Dataset, DatasetDefinitionError, validate_datasets
 
@@ -53,7 +54,7 @@ def provided_datasets(owner: str, datasets: Sequence[Dataset]) -> tuple[Dataset,
 def discover_dataset_providers() -> dict[str, tuple[Dataset, ...]]:
     """Every installed provider's datasets, by provider (extension) id."""
     found: dict[str, tuple[Dataset, ...]] = {}
-    for ep in sorted(importlib.metadata.entry_points(group=DATASET_PROVIDER_GROUP), key=lambda e: e.name):
+    for ep in unique_entry_points(DATASET_PROVIDER_GROUP):
         try:
             found[ep.name] = provided_datasets(ep.name, ep.load()())
         except Exception:  # noqa: BLE001 — one broken provider is left out, with its cause logged

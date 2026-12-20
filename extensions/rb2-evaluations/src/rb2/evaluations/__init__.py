@@ -9,12 +9,21 @@ by an installed **metric provider** — a distribution that declares, under the
 model and credential.
 """
 
-import importlib.metadata
 import logging
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 
-from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Server, ServerContext, Turn
+from rb2.ext import (
+    Console,
+    ConsolePermission,
+    Data,
+    Erasure,
+    Extension,
+    Server,
+    ServerContext,
+    Turn,
+    unique_entry_points,
+)
 
 from .judge import Judge, JudgeRequest, llm_judge
 from .model import Conversation, Definition, Filters, Message, Metric, MetricError, MetricSpec
@@ -33,7 +42,7 @@ def discover_metrics() -> list[Metric]:
     """Every installed metric provider's metrics, in provider-name order. A provider that fails to
     load or answers something other than metrics is logged and left out."""
     found: list[Metric] = []
-    for ep in sorted(importlib.metadata.entry_points(group=METRIC_PROVIDER_GROUP), key=lambda e: e.name):
+    for ep in unique_entry_points(METRIC_PROVIDER_GROUP):
         try:
             answer = ep.load()()
             metrics = [answer] if isinstance(answer, Metric) else list(answer)

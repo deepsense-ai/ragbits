@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 from .capability import CapabilityProvider
 from .channel import Channel
 from .console_permissions import ConsolePermission
+from .discovery import unique_entry_points
 from .hooks import TurnHooks
 
 if TYPE_CHECKING:
@@ -461,13 +462,16 @@ def installed_channel_ids() -> set[str]:
 def load_channel(channel_id: str) -> Any:
     """The installed channel ``channel_id``'s default — its zero-argument factory, called. What
     ``app.add_channel("<id>")`` adds; a channel configured in code is added as the object itself."""
-    found = list(importlib.metadata.entry_points(group=CHANNEL_GROUP, name=channel_id))
+    found = unique_entry_points(CHANNEL_GROUP, name=channel_id)
     if not found:
         raise ValueError(
             f"no installed channel {channel_id!r} (installed: {sorted(installed_channel_ids())}) — "
             "install its distribution, or add the configured channel object"
         )
-    return found[0].load()()
+    channel = found[0].load()()
+    if getattr(channel, "id", None) != channel_id:
+        raise ValueError(f"channel entry point {channel_id!r} must return a channel with the same id")
+    return channel
 
 
 def discover_extensions() -> dict[str, Extension]:
@@ -477,7 +481,7 @@ def discover_extensions() -> dict[str, Extension]:
     itself. A stale entry point whose own module was removed is skipped so an environment awaiting
     its next sync can still boot."""
     extensions: dict[str, Extension] = {}
-    for ep in sorted(importlib.metadata.entry_points(group=EXTENSION_GROUP), key=lambda e: e.name):
+    for ep in unique_entry_points(EXTENSION_GROUP):
         try:
             factory = ep.load()
         except ModuleNotFoundError as exc:
@@ -514,7 +518,7 @@ def extension_distribution(extension_id: str) -> str | None:
     """The distribution that declares ``extension_id``'s entry point — the owner ``apply_schemas``
     stamps next to the module's format version. ``None`` for an extension no installed
     distribution declares (a ``use()``-only object, a test double)."""
-    for ep in importlib.metadata.entry_points(group=EXTENSION_GROUP, name=extension_id):
+    for ep in unique_entry_points(EXTENSION_GROUP, name=extension_id):
         dist = getattr(ep, "dist", None)
         if dist is not None:
             return dist.name
@@ -609,6 +613,8 @@ class ExtensionRoster:
 
 def roster_from(extensions: Sequence[str] | None = None, rest: RestPlacement = "after") -> ExtensionRoster:
     """The ``app.agent`` keywords as a roster (``extensions=None`` is an undeclared pin)."""
+    if isinstance(extensions, str):
+        raise TypeError("extensions must be a sequence of ids")
     return ExtensionRoster(extensions=tuple(extensions or ()), rest=rest)
 
 

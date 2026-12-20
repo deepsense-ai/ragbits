@@ -26,7 +26,6 @@ from rb2.core.config import shutdown_budget_s
 from rb2.core.extension import Extension, ServerContext
 from rb2.core.identity import UserDirectory
 from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs, start_channel
-from rb2.core.scopes import resolve_scopes
 from rb2.db import Database, apply_schemas
 from rb2.history import replication
 from rb2.history.config import (
@@ -368,7 +367,7 @@ class ApplicationLifecycle:
         # travels on `ctx.extras` and needs no state; a route holds a request and nothing else, so
         # the one contributor is published here. `None` — nobody installed — is the fail-closed
         # answer every gate reads as "holds nothing".
-        app.state.scope_source = resolve_scopes(self.config.extensions)
+        app.state.scope_source = self.runtime.scope_source
         app.state.replication_drain = None
 
     def _release_database(self, database: Database, app: FastAPI) -> None:

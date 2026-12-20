@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rb2.core.access import AccessPolicy
 from rb2.core.identity import (
     ACCOUNT_ORIGINS,
     ORIGIN_AUTOMATIC,
@@ -14,6 +15,7 @@ from rb2.core.identity import (
     IdentityContribution,
     IdentityOutcome,
     IdentityProvider,
+    LinkedIdentities,
     LinkRefused,
     LocationCreated,
     Rejected,
@@ -36,6 +38,7 @@ from rb2.core.scopes import (
     AccountAccess,
     DirectScopes,
     ScopeProvenance,
+    ScopeSource,
     apply_account_authority,
     grant_user_scopes,
     held_scopes,
@@ -53,6 +56,7 @@ __all__ = [
     "SCOPE_ID_PATTERN",
     "SERVICE_ACCOUNT",
     "Absent",
+    "AccessPolicy",
     "AccountAccess",
     "AccountRecord",
     "DirectScopes",
@@ -61,11 +65,13 @@ __all__ = [
     "IdentityOutcome",
     "IdentityProvider",
     "LinkRefused",
+    "LinkedIdentities",
     "LocationCreated",
     "Principal",
     "Rejected",
     "Resolved",
     "ScopeProvenance",
+    "ScopeSource",
     "SERVICE_ACCOUNT_KEY_PREFIX",
     "ServiceAccount",
     "ServiceAccountKey",

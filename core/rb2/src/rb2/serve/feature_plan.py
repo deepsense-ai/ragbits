@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.metadata
 import json
 import os
 from collections.abc import Callable, Iterable, Mapping
@@ -10,6 +9,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from rb2.core.discovery import unique_entry_points
 from rb2.core.extension import EXTENSION_GROUP, Extension, surface_extension_ids
 
 if TYPE_CHECKING:
@@ -28,6 +28,7 @@ class FeatureDecision:
     ui_required: bool
     bundled: bool | None
     sources: tuple[str, ...]
+    available_by_default: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,17 +41,24 @@ class FeaturePlan:
 
     @classmethod
     def resolve(
-        cls, application: RagbitsApp | None, extensions: Mapping[str, Extension], *, exact: bool = False
+        cls,
+        application: RagbitsApp | None,
+        extensions: Mapping[str, Extension],
+        *,
+        exact: bool = False,
+        payloads: Mapping[str, dict] | None = None,
+        frontend_manifest: str | Path | None = None,
     ) -> FeaturePlan:
         installed = {
             entry.name: f"entry point {entry.value} ({entry.dist.name if entry.dist else 'unknown distribution'})"
-            for entry in importlib.metadata.entry_points(group=EXTENSION_GROUP)
+            for entry in unique_entry_points(EXTENSION_GROUP)
         }
         overrides = application._extension_overrides if application is not None else {}
         disabled = application._disabled_extensions if application is not None else set()
         flags = application.feature_flags() if application is not None else {}
         env_disabled = {name.strip() for name in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if name.strip()}
         required = set(surface_extension_ids(extensions, "web"))
+        payloads = payloads or {}
         decisions = []
         for name in sorted(set(installed) | set(extensions) | set(overrides) | disabled | env_disabled):
             sources = []
@@ -70,19 +78,36 @@ class FeaturePlan:
             extension = extensions.get(name)
             if extension is not None and extension.configure is not None:
                 sources.append("extension.configure")
+            available = payloads.get(name, {}).get("enabled") is not False
+            if extension is not None and not available:
+                sources.append("feature payload disabled")
             decisions.append(
                 FeatureDecision(
                     id=name,
                     installed=name in installed,
                     enabled=extension is not None,
                     overridden=name in overrides and not exact,
-                    configured=extension is not None and (name in overrides or extension.configure is not None),
+                    configured=extension is not None
+                    and ((name in overrides and not exact) or extension.configure is not None),
                     ui_required=name in required,
                     bundled=None,
                     sources=tuple(sources),
+                    available_by_default=extension is not None and flags.get(name, True) and available,
                 )
             )
-        return cls(tuple(decisions))
+        plan = cls(tuple(decisions))
+        if application is not None and frontend_manifest is None:
+            from rb2.web import WEB_CHANNEL_ID, WebChannel
+
+            # An environment-supplied dist belongs to the launcher and is checked at mount.
+            web = application.channels().get(WEB_CHANNEL_ID)
+            if isinstance(web, WebChannel) and web.frontend_dir is not None:
+                frontend_manifest = web.frontend_dir / "ragbits-ui.json"
+        if frontend_manifest is None:
+            return plan
+        from rb2.web import runtime_modules
+
+        return plan.validate_frontend(frontend_manifest, runtime_ids=lambda: runtime_modules(extensions).keys())
 
     def explain(self, feature_id: str) -> FeatureDecision:
         """Return one feature's full diagnostic record, or raise KeyError for an unknown id."""

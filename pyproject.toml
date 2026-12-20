@@ -189,7 +189,7 @@ ignore_imports = [
     # These concrete-channel bridges stay in serve; core and history remain channel-free.
     "rb2.serve.application -> rb2.web",
     "rb2.serve.application -> rb2.web.ui",
-    "rb2.serve.app -> rb2.web",
+    "rb2.serve.feature_plan -> rb2.web",
 ]
 
 [[tool.importlinter.contracts]]

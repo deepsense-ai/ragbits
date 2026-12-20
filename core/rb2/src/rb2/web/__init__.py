@@ -208,11 +208,15 @@ class WebChannel:
 
     def set_conversation_starters(self, starters: Sequence[str]) -> WebChannel:
         """The clickable prompt chips under the welcome message."""
+        if isinstance(starters, str):
+            raise TypeError("starters must be a sequence of strings")
         self._ui_config().conversation_starters = list(starters)
         return self
 
     def set_themes(self, themes: Sequence[str], *, default: str | None = None) -> WebChannel:
         """Which themes the frontend's switcher offers (and which one a fresh browser starts on)."""
+        if isinstance(themes, str):
+            raise TypeError("themes must be a sequence of strings")
         if not themes:
             raise ValueError("at least one theme is required")
         chosen = default if default is not None else themes[0]

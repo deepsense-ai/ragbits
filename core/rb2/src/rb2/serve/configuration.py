@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from rb2.core.adapter import AgentAdapter
 from rb2.core.extension import (
@@ -22,8 +22,9 @@ from rb2.core.extension import (
     resolve_identity,
     warn_unknown_surfaces,
 )
-from rb2.core.identity import IdentityProvider, LinkedIdentities, UserDirectory
+from rb2.core.identity import IdentityContribution, IdentityProvider, LinkedIdentities, UserDirectory
 from rb2.core.registration import validate_adapter_names
+from rb2.core.runtime import AgentRuntime
 from rb2.core.schemas import installed_schemas, schema_owners
 from rb2.db import Database, Schema
 
@@ -109,4 +110,14 @@ class ApplicationConfig:
             adapters=dict(adapters or {}),
             erase_usage=erase_usage,
             classify_inline=classify_inline,
+        )
+
+    def build_runtime(self, application: RagbitsApp | None, **options: Any) -> AgentRuntime:
+        """Validate flags, policy slots, rosters and public payloads without opening the database."""
+        return AgentRuntime(
+            extensions=self.extensions,
+            identity=IdentityContribution(self.identity_providers, self.user_directory, self.linked_identities),
+            erase_usage=self.erase_usage,
+            feature_flags=application.feature_flags() if application is not None else None,
+            **options,
         )

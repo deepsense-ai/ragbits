@@ -53,7 +53,7 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal, Protocol, cast
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 
 logger = logging.getLogger("rb2.annotations")
 
@@ -63,6 +63,7 @@ __all__ = [
     "AppliedAnnotation",
     "TurnText",
     "annotate_turn",
+    "annotations",
     "classify_annotations",
     "merge_annotations",
     "normalize_stored_annotations",
@@ -343,3 +344,14 @@ async def annotate_turn(
     except Exception:
         logger.exception("annotation store failed (conversation=%s)", conversation_id)
     return {name: item.labels for name, item in applied.items()}
+
+
+if TYPE_CHECKING:
+    from rb2.ext import Extension
+
+
+def annotations(*, classify_inline: bool | None = None, **annotators: Annotator) -> Extension:
+    """Configure annotation dimensions. Keep the serving layer lazy for record readers."""
+    from .serve import annotations as configure
+
+    return configure(classify_inline=classify_inline, **annotators)

@@ -153,8 +153,7 @@ labels you declare, so stored annotations never leak conversation text. Inert un
 registered (in code, or by an operator in the console).
 
 ```python
-from rb2.annotations import Annotator, TurnText
-from rb2.annotations.serve import annotations
+from rb2.annotations import Annotator, TurnText, annotations
 
 
 def classify_topic(text: TurnText) -> str | None:

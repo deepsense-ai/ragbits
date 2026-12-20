@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from pydantic import BaseModel
 
@@ -138,6 +138,9 @@ def in_debug(
         as_extension(normal) if isinstance(normal, ExtensionSource) else normal,
         as_extension(debug) if isinstance(debug, ExtensionSource) else debug,
     )
+
+
+_Agent = TypeVar("_Agent", bound=AgentFunction)
 
 
 class RagbitsApp:
@@ -252,7 +255,7 @@ class RagbitsApp:
     @overload
     def agent(
         self,
-        fn: AgentFunction | None = None,
+        fn: _Agent,
         *,
         handler: None = None,
         name: str | None = None,
@@ -260,7 +263,20 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
-    ) -> Any: ...
+    ) -> _Agent: ...
+
+    @overload
+    def agent(
+        self,
+        fn: None = None,
+        *,
+        handler: None = None,
+        name: str | None = None,
+        framework: str | None = None,
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement | None = None,
+        channel: str | None = None,
+    ) -> Callable[[_Agent], _Agent]: ...
 
     def agent(
         self,
@@ -513,20 +529,28 @@ class RagbitsApp:
 
         The keyword arguments are the application's attachment caps: the request gate
         refuses what exceeds them and ``ui.upload_limits`` publishes them so the composer refuses
-        the same thing first. Each one falls back to core's default; passing none of them leaves
-        limits set earlier untouched, so an adapter that merely turns uploads on
+        the same thing first. Omitted limits keep their previous values. Use reset_upload_limits() to restore
+        core defaults. A bare call keeps existing limits, so an adapter that merely turns uploads on
         (``serve_chat_interface``) never resets what the application configured.
         """
         if isinstance(allowed_mime_types, str):
             raise ValueError("upload limit allowed_mime_types must be a sequence of types, not one string")
         if any(value is not None for value in (max_bytes, max_count, max_total_bytes, allowed_mime_types)):
+            previous = self._upload_limits or UploadLimits()
             self._upload_limits = UploadLimits(
-                max_bytes=UploadLimits.max_bytes if max_bytes is None else max_bytes,
-                max_count=UploadLimits.max_count if max_count is None else max_count,
-                max_total_bytes=UploadLimits.max_total_bytes if max_total_bytes is None else max_total_bytes,
-                allowed_mime_types=tuple(allowed_mime_types) if allowed_mime_types is not None else None,
+                max_bytes=previous.max_bytes if max_bytes is None else max_bytes,
+                max_count=previous.max_count if max_count is None else max_count,
+                max_total_bytes=previous.max_total_bytes if max_total_bytes is None else max_total_bytes,
+                allowed_mime_types=tuple(allowed_mime_types)
+                if allowed_mime_types is not None
+                else previous.allowed_mime_types,
             )
         self._uploads = enabled
+        return self
+
+    def reset_upload_limits(self) -> RagbitsApp:
+        """Restore all default attachment limits without changing whether uploads are enabled."""
+        self._upload_limits = None
         return self
 
     def uploads_enabled(self) -> bool:
@@ -721,6 +745,8 @@ class RagbitsApp:
         ``normal`` side otherwise; a :func:`disabled` entry turns that extension off; a
         :func:`behind_feature_flag` entry uses the extension and records its flag and default.
         """
+        if isinstance(features, str):
+            raise TypeError("features must be an iterable of feature entries")
         for entry in features:
             chosen = (entry.debug if debug else entry.normal) if isinstance(entry, InDebug) else entry
             if isinstance(chosen, Disabled):
@@ -776,14 +802,10 @@ class RagbitsApp:
         config = ApplicationConfig.resolve(
             application=self, extensions=None, adapters={}, erase_usage="tombstone", classify_inline=False
         )
-        plan = FeaturePlan.resolve(self, config.extensions)
-        if frontend_manifest is not None:
-            from rb2.web import runtime_modules
-
-            plan = plan.validate_frontend(
-                frontend_manifest, runtime_ids=lambda: runtime_modules(config.extensions).keys()
-            )
-        return plan
+        runtime = config.build_runtime(self, rosters=rosters_for(self.agents()))
+        return FeaturePlan.resolve(
+            self, config.extensions, payloads=runtime.feature_config(), frontend_manifest=frontend_manifest
+        )
 
     # --- serving ---------------------------------------------------------------------------
 

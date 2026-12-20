@@ -23,7 +23,10 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import Span, Status, StatusCode
 from opentelemetry.util.types import AttributeValue
+from rb2.ext import Extension
 from rb2.otel.config import otlp_endpoint, service_name
+
+__all__ = ["otel", "record_error", "setup_otel", "shutdown_otel", "turn_span"]
 
 _TRACER_NAME = "rb2.otel"
 _provider: TracerProvider | None = None
@@ -115,3 +118,10 @@ def _set(span: Span, key: str, value: AttributeValue | None) -> None:
     """Set an attribute, skipping ``None`` (OTel rejects null attribute values)."""
     if value is not None:
         span.set_attribute(key, value)
+
+
+def otel() -> Extension:
+    """Configure the OpenTelemetry extension using the deployment environment."""
+    from .extension import extension
+
+    return extension()

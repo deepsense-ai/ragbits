@@ -19,8 +19,7 @@ Annotations feed the other two: evaluations filter by label, and the console's a
 An annotation dimension is a **closed label set** and a classifier. Classifiers can only pick from the labels you declared, so stored annotations never leak conversation text.
 
 ```python title="server.py"
-from rb2.annotations import Annotator, TurnText
-from rb2.annotations.serve import annotations
+from rb2.annotations import Annotator, TurnText, annotations
 
 
 def classify_topic(turn: TurnText) -> list[str]:

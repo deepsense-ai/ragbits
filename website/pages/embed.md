@@ -14,6 +14,10 @@ The web chat is three packages in [`channels/web/packages`](https://github.com/d
 | `@ragbits/agui-react` | The React components that render a conversation, and the stylesheets. |
 | `@ragbits/agui` | The protocol core with no framework in it: event types, the streaming transport, the conversation store. |
 
+When using `runAgent` from `@ragbits/agui` directly, pass the run input described by `POST /agui` in the server's OpenAPI document. The response is a stream of server-sent events. Both `RUN_FINISHED` and `RUN_ERROR` reach `onEvent`. Malformed event data or a connection that ends without either event calls `onError`, followed by `onClose`. Cancelling a run only closes it.
+
+Catch `ApiError` to inspect an HTTP failure across clients. Its `status`, `response`, `detail` and `retryAfterSeconds` fields let you handle refusals and throttling without parsing the message. A network failure can occur before any response arrives.
+
 To see every AG-UI event type as it travels and as these components draw it, run [`examples/agui-components`](https://github.com/deepsense-ai/ragbits/tree/main/examples/agui-components): a mock server with no SDK behind it, driving an event browser.
 
 <div class="note warn"><span class="glyph">!</span><p>The packages are not on the npm registry. Until they are, a host takes them from a checkout of the repository, as npm workspace members, and builds them itself.</p></div>

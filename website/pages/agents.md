@@ -6,7 +6,7 @@ lede: Register an agent written with any supported SDK, read who the turn is for
 
 ## The agent function
 
-An agent is a registered function that runs one turn. It receives the same five arguments whatever the SDK, and yields that SDK's *native* events. The adapter installed for the framework translates them into AG-UI, restores and stores memory, and records usage.
+An agent is a registered function that runs one turn. It accepts the same five arguments by keyword whatever the SDK, and yields that SDK's *native* events. The adapter installed for the framework translates them into AG-UI, restores and stores memory, and records usage.
 
 | Argument | What it holds |
 | --- | --- |
@@ -27,6 +27,8 @@ async def travel(user_input, agui_history, agent_history, user_context, settings
 ```
 
 `@app.agent` also works without a decorator: `app.agent(name="travel", handler=travel)` returns the app, so it chains with `add_channel` and the other setters.
+
+Registration checks the five keyword names. Use an async generator that yields events or a function that returns an async iterator. Register an already built adapter with `app.add_adapter(adapter)`.
 
 ## Per SDK {#per-sdk}
 
@@ -203,7 +205,7 @@ async with agent.run_stream_events(
         yield event
 ```
 
-Both read the current turn and return nothing outside a served one, so the same agent code runs standalone. Without `build_tools()` the model is offered no extension tool. Without `build_context()` a tool such as `skills__read_skill` is offered but its menu is not, and remembered facts never reach the model. `build_context("system")` or `build_context("turn")` returns one placement only. For OpenAI Agents and Ragbits, build the agent per turn with `tools=[*your_tools, *build_tools()]` and add `build_context()` to its instructions. A Pydantic AI agent built once can attach `capabilities=[RagbitsTools(context=True)]` instead: it offers the turn's tools and hands the model its context blocks on every run, so the function passes neither (do not combine the two, or the model reads every block twice).
+Both read the current turn and return nothing outside a served one, so the same agent code runs standalone. Without `build_tools()` the model is offered no extension tool. Without `build_context()` a tool such as `skills__read_skill` is offered but its menu is not, and remembered facts never reach the model. `build_context("system")` or `build_context("turn")` returns one placement only. All six SDK packages accept `build_context(capability=capability)` to render a specific capability outside a turn. For OpenAI Agents and Ragbits, build the agent per turn with `tools=[*your_tools, *build_tools()]` and add `build_context()` to its instructions. A Pydantic AI agent built once can attach `capabilities=[RagbitsTools(context=True)]` instead: it offers the turn's tools and hands the model its context blocks on every run, so the function passes neither (do not combine the two, or the model reads every block twice).
 
 ## Files and events from tools
 

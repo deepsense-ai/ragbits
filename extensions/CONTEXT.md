@@ -192,6 +192,10 @@ The runtime's map of `features[id]` payloads (`AgentRuntime.current_feature_conf
 for a feature flag's on/off: it names where a feature's data lives, never the data. Served to the
 launcher by core at `/api/console/feature-config` whatever channels the app has, and published
 publicly by the web channel in `/api/config`, so nothing per-user goes in it.
+An absent id or an explicit `{"enabled": false}` means unavailable. An empty object means
+available without extra settings. The feature plan records build membership in `enabled` and
+the payload and flag default together in `available_by_default`. At run time,
+`AgentRuntime.feature_enabled(id)` applies the current flag value.
 _Avoid_: config (bare), extension config
 
 **Feature flag**:

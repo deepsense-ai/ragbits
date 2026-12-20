@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from rb2.core.discovery import unique_entry_points
 from rb2.core.extension import (
     CHANNEL_GROUP,
     EXTENSION_GROUP,
@@ -88,7 +89,7 @@ def installed_factories(
     """``(group, name, factory)`` for every installed extension, channel and theme entry point."""
     found = []
     for group in groups:
-        for ep in sorted(importlib.metadata.entry_points(group=group), key=lambda e: e.name):
+        for ep in unique_entry_points(group):
             found.append((group, ep.name, ep.load()))
     return found
 

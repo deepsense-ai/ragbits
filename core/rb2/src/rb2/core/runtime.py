@@ -575,10 +575,9 @@ class AgentRuntime:
         # from `identity`, like the directory, unless a caller passes the chain outright (tests).
         self._linked_override = list(linked_identities) if linked_identities is not None else None
         self._linked: list[LinkedIdentities] | None = None
-        # Resolved on first use, not here: a caller building a runtime over hand-made extensions
-        # (every test that does) should not pay for — or trip over — a seam it never asks.
-        self._scope_source: ScopeSource | None = None
-        self._scope_source_resolved = False
+        # Resolve every single-contributor policy before admitting requests.
+        self._scope_source: ScopeSource | None = resolve_scopes(self.extensions)
+        self._assignment: tuple[str, AgentAssignment] | None = resolve_agent_assignment(self.extensions)
         # The one access decision, resolved once at construction: which
         # extension answers "may this caller reach a conversation they do not own". Resolved from
         # the extension set unless a caller passes one outright (tests, an embedding host); with
@@ -597,9 +596,6 @@ class AgentRuntime:
         self._late_bills: set[asyncio.Task] = set()
         self._closing = False
         self._identity = identity if identity is not None else resolve_identity(self.extensions)
-        # The agent-assignment contributor, resolved on first use like the scope source.
-        self._assignment: tuple[str, AgentAssignment] | None = None
-        self._assignment_resolved = False
         self._directory: UserDirectory | None = None
         if db is not None:
             self.open(db)
@@ -808,9 +804,10 @@ class AgentRuntime:
     # --- feature flags ----------------------------------------------------------------
 
     async def feature_enabled(self, extension_id: str) -> bool:
-        """Whether ``extension_id`` is on right now. An extension that is not behind a feature flag
-        is always on; a flagged one answers from a snapshot at most a few seconds old. Long-running
-        work an extension started (a lifespan loop) is not stopped by a switch — it asks here."""
+        """True for a loaded, active feature whose runtime flag permits it."""
+        config = self._feature_config.get(extension_id)
+        if config is None or config.get("enabled") is False:
+            return False
         return await self.feature_flags.is_enabled(self._db, extension_id)
 
     async def switched_off(self) -> frozenset[str]:
@@ -857,14 +854,16 @@ class AgentRuntime:
 
     # --- who a message is for, when there is no request --------------------------------
 
+    @property
+    def scope_source(self) -> ScopeSource | None:
+        """The policy shared by this runtime and its HTTP routes."""
+        return self._scope_source
+
     async def held_scopes(self, principal: Principal) -> frozenset[str] | None:
         """What ``principal`` holds, asked of the extension that decides scopes
         — the request-free twin of :func:`rb2.core.scopes.held_scopes`, for a channel that holds
         the runtime and no app. ``None`` when no installed extension decides scopes, or when the one
         that does fails to answer; every gate reads that as holding nothing (fail closed)."""
-        if not self._scope_source_resolved:
-            self._scope_source = resolve_scopes(self.extensions)
-            self._scope_source_resolved = True
         if self._scope_source is None:
             return None
         try:
@@ -884,9 +883,6 @@ class AgentRuntime:
         hand :meth:`run_turn`, tenant and roles included).
         """
         outcome = await resolve_linked_identity(self.linked_identities, provider, subject)
-        if not self._scope_source_resolved:
-            self._scope_source = resolve_scopes(self.extensions)
-            self._scope_source_resolved = True
         # The same last word as `get_principal`: a message is held to the record too.
         return await apply_account_authority(self._scope_source, outcome, self.db)
 
@@ -1075,9 +1071,6 @@ class AgentRuntime:
     async def explain_scopes(self, principal: Principal) -> list[ScopeProvenance] | None:
         """Why ``principal`` holds each scope, as the scope source itself says
         (:class:`~rb2.core.scopes.ScopeExplanation`) — ``None`` when it does not say."""
-        if not self._scope_source_resolved:
-            self._scope_source = resolve_scopes(self.extensions)
-            self._scope_source_resolved = True
         source = self._scope_source
         if not isinstance(source, ScopeExplanation):
             return None
@@ -1090,9 +1083,6 @@ class AgentRuntime:
         return await source.role_names(tenant_key, self.db) if source is not None else None
 
     def _scope_administration(self) -> ScopeAdministration | None:
-        if not self._scope_source_resolved:
-            self._scope_source = resolve_scopes(self.extensions)
-            self._scope_source_resolved = True
         source = self._scope_source
         return source if isinstance(source, ScopeAdministration) else None
 
@@ -1443,9 +1433,6 @@ class AgentRuntime:
 
         Advisory: no contributor, a switched-off one, an unregistered answer, a failure or a late
         answer all keep ``(sdk, adapter)``. Never raises but on cancellation."""
-        if not self._assignment_resolved:
-            self._assignment = resolve_agent_assignment(self.extensions)
-            self._assignment_resolved = True
         if self._assignment is None:
             return sdk, adapter
         ext_id, assigner = self._assignment

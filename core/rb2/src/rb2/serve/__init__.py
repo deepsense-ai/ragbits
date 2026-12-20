@@ -13,5 +13,6 @@ See ``core/rb2/README.md`` for the design decisions.
 from __future__ import annotations
 
 from .application import RagbitsApp, UIConfig, create_app
+from .feature_plan import FeatureDecision, FeaturePlan
 
-__all__ = ["RagbitsApp", "UIConfig", "create_app"]
+__all__ = ["FeatureDecision", "FeaturePlan", "RagbitsApp", "UIConfig", "create_app"]

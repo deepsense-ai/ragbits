@@ -41,6 +41,8 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from .discovery import unique_entry_points
+
 if TYPE_CHECKING:
     from .extension import Extension
 
@@ -335,7 +337,7 @@ def load_theme(theme_id: str) -> Extension:
     ``app.add_theme("<id>")`` adds; a theme configured in code is added as the object itself."""
     from .extension import Extension
 
-    found = list(importlib.metadata.entry_points(group=THEME_GROUP, name=theme_id))
+    found = unique_entry_points(THEME_GROUP, name=theme_id)
     if not found:
         raise ValueError(
             f"no installed theme {theme_id!r} (installed: {sorted(installed_theme_ids())}) — "

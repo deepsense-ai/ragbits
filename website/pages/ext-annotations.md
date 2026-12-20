@@ -53,8 +53,7 @@ async def classify_sensitive(turn: TurnText) -> str:
 Then declare the dimensions in the app's one `app.configure([...])` call. The keyword is the dimension's name.
 
 ```python title="server.py"
-from rb2.annotations import Annotator, single_label
-from rb2.annotations.serve import annotations
+from rb2.annotations import Annotator, annotations, single_label
 
 app.configure(
     [

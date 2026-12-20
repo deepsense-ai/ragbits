@@ -43,7 +43,7 @@ async def test_empty_and_populated_apps_never_inherit_global_or_other_app_agents
 
     monkeypatch.setattr(registration, "adapter_module", lambda framework: SimpleNamespace(build_adapter=build))
 
-    async def agent(*args):
+    async def agent(**kwargs):
         yield
 
     first = rb2.create_app()
@@ -69,7 +69,7 @@ def test_explicit_adapters_do_not_build_replaced_registrations(monkeypatch):
     app = rb2.create_app()
 
     @app.agent(framework="intentionally_uninstalled")
-    async def unused(*args):
+    async def unused(**kwargs):
         yield
 
     assert app.fastapi(adapters={}, extensions={}).state.configuration.adapters == {}
@@ -493,7 +493,7 @@ async def test_agent_rosters_are_app_owned_and_do_not_disable_core_space(db):
     }
     first, second = rb2.create_app(), rb2.create_app()
 
-    async def agent(*args):
+    async def agent(**kwargs):
         yield
 
     first.agent(agent, name="same", extensions=["b", "a"], rest="skip")

@@ -23,7 +23,8 @@ Every method below exists on `RagbitsApp` today. The ones that configure somethi
 | `configure([...])` | Lists the configured extensions. An entry is a factory's result, `rb2.disabled(id)`, `rb2.behind_feature_flag(ext)` or `rb2.in_debug(normal, debug=...)`. See [Extensions](extensions.html). |
 | `use(extension)`<br>`disable(id)` | One entry at a time. `configure` calls these for each item of its list. |
 | `set_app_config(config)` | Serves the project's values to the console. [Below](#app-config). |
-| `set_uploads(...)` | Accepts attachments on every channel, with optional `max_bytes`, `max_count`, `max_total_bytes` and `allowed_mime_types`. Off by default. |
+| `set_uploads(...)` | Accepts attachments on every channel, with optional `max_bytes`, `max_count`, `max_total_bytes` and `allowed_mime_types`. Uploads start off. Omitted limits keep their previous values. |
+| `reset_upload_limits()` | Restores all default limits and leaves the upload switch unchanged. |
 | `set_console_url(url)` | Where the chat's *Admin console* link points. Defaults to `/admin/`; `None` hides the link. |
 | `withhold_conversations()` | Stops serving conversation content to the console. It takes no argument and cannot be undone at run time. |
 | `add_theme(theme)`<br>`set_console_theme(name)` | Adds a look, and picks the one the console wears. See [Themes](themes.html). |
@@ -35,6 +36,8 @@ Every method below exists on `RagbitsApp` today. The ones that configure somethi
 | `fastapi(...)`<br>`run(...)` | Builds the HTTP application, or builds it and serves it. |
 
 Each declaration can be read back: `agents()`, `subagents()`, `channels()`, `routers()`, `mounts()`, `tasks()`, `themes()`, `feature_flags()` and `app_config()`.
+
+Use `app.inspect_features().explain("settings")` to see why a feature appears. `installed` reports package discovery, `enabled` means the feature is included in this build, and `available_by_default` also checks the feature payload and the flag default. An installed feature can be inactive until configured. The running server applies live flag changes to `/api/config`. Inspection checks policy conflicts, agent rosters, flags and any explicitly configured frontend manifest before opening the database.
 
 ## Add your own routes
 

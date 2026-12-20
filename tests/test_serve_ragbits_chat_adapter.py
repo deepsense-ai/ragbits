@@ -403,7 +403,7 @@ async def test_serve_chat_interface_registers_the_agent_and_mirrors_the_v1_ui_co
 
     registration = app.agents()["desk"]
     assert registration.framework == "ragbits_chat"
-    assert isinstance(registration.fn, RagbitsChatAdapter)
+    assert isinstance(registration.adapter, RagbitsChatAdapter)
     ui = app.channel("web").ui
     assert ui.welcome_title == "Knowledge Desk"
     assert ui.welcome_message == "Ask me about the docs."
@@ -1198,7 +1198,8 @@ async def test_an_interface_without_a_settings_form_declares_nothing():
     extension = app._resolve_extensions()["settings"]
     extension.configure(app)
 
-    assert extension.config() == {}
+    assert extension.config() == {"enabled": False}
+    assert not app.inspect_features().explain("settings").available_by_default
 
 
 # --- chunked content: the one place the chat path accumulates ---------------------------------

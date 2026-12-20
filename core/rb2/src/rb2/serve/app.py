@@ -69,7 +69,6 @@ from rb2.core.extension import (
     Extension,
     ExtensionRoster,
 )
-from rb2.core.identity import IdentityContribution
 from rb2.core.persistence import PersistencePolicy
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
@@ -260,7 +259,7 @@ def build_fastapi_app(
     ``erase_usage`` is the consumer's policy for a deleted conversation's billing rows —
     ``"tombstone"`` (anonymize, keep sums stable) or ``"delete"``
     (see ``rb2.history.retention.erase_conversation``). Write-time annotation is a serve
-    extension now (``rb2.annotations.serve.annotations``), riding the generic ``TurnHooks``
+    extension now (``rb2.annotations.annotations``), riding the generic ``TurnHooks``
     phases like any other installed feature. ``memory_cipher`` is the at-rest encryption seam
     for memory-journal payloads — ``None`` stores them as
     plain bytes. ``extra_routers`` is the application's own HTTP surface (``RagbitsApp.use_router``)
@@ -287,17 +286,6 @@ def build_fastapi_app(
         classify_inline=classify_inline,
     )
     resolved_extensions = config.extensions
-    feature_plan = FeaturePlan.resolve(_application, resolved_extensions, exact=extensions is not None)
-    if _application is not None:
-        from rb2.web import WEB_CHANNEL_ID, WebChannel, runtime_modules
-
-        # Only a dist the app named itself: an environment-handed one is the launcher's, checked
-        # (and ignored with a warning when unbuilt) by the web channel at mount.
-        web = _application.channels().get(WEB_CHANNEL_ID)
-        if isinstance(web, WebChannel) and web.frontend_dir is not None:
-            feature_plan = feature_plan.validate_frontend(
-                web.frontend_dir / "ragbits-ui.json", runtime_ids=lambda: runtime_modules(resolved_extensions).keys()
-            )
     no_auth = config.no_auth
     # The runtime: the whole turn lifecycle and the reads over it. Constructed
     # here so the channels can mount against it; opened in the lifespan, once the server owns
@@ -305,11 +293,9 @@ def build_fastapi_app(
     # raise fails the boot that can fix it. The user directory it needs for display names comes
     # from whichever extension contributes identity, handed in as a callable because core imports
     # no feature distribution.
-    runtime = AgentRuntime(
-        extensions=resolved_extensions,
-        identity=IdentityContribution(config.identity_providers, config.user_directory, config.linked_identities),
+    runtime = config.build_runtime(
+        _application,
         rosters=rosters,
-        erase_usage=config.erase_usage,
         epilogue=epilogue or [],
         epilogue_budget_s=epilogue_budget_s,
         after_reply=after_reply or [],
@@ -318,9 +304,11 @@ def build_fastapi_app(
         defer_title=defer_title,
         uploads_enabled=_application.uploads_enabled() if _application is not None else False,
         upload_limits=_application.upload_limits() if _application is not None else None,
-        feature_flags=_application.feature_flags() if _application is not None else None,
     )
 
+    feature_plan = FeaturePlan.resolve(
+        _application, resolved_extensions, exact=extensions is not None, payloads=runtime.feature_config()
+    )
     lifecycle = ApplicationLifecycle(
         runtime,
         config,
@@ -343,6 +331,8 @@ def build_fastapi_app(
     # origin — AGUI_ALLOWED_ORIGINS must name every origin (e.g. the Vite dev server) explicitly.
     # Browsers reject `*` + credentials client-side with no server-visible signal, so fail loudly
     # here instead of silently constructing a CORS config that can never actually work.
+    if isinstance(cors_origins, str):
+        raise TypeError("cors_origins must be a sequence of origins")
     origins = list(cors_origins) if cors_origins is not None else allowed_origins()
     if "*" in origins:
         raise RuntimeError(

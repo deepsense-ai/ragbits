@@ -60,10 +60,10 @@ Factories are keyword-only unless shown. "installed" means on with defaults.
 | `settings` | `rb2-settings` | `rb2.settings.settings(form=...)` | a per-user settings form (JSON schema) |
 | `onboarding` | `rb2-onboarding` | `rb2.onboarding.onboarding(tour=False, release_notes=None)` | first-run tour and release notes |
 | `breakdown` | `rb2-breakdown` | `rb2.breakdown.breakdown(free="both", templates=(), specialists=(), channels=("web",))` | a canvas of sections, each worked in a deep dive nested under its home in the sidebar |
-| `pets` | `rb2-pets` | `rb2.pets.extension(achievements=None, pets=(), workspace_entry=True)` | the ragbits rabbit and friends, earned by using the chat |
+| `pets` | `rb2-pets` | `rb2.pets.pets(achievements=None, pets=(), workspace_entry=True)` | the ragbits rabbit and friends, earned by using the chat |
 | `otel` | `rb2-otel` | entry point only; set `OTEL_ENABLED` and the OTLP endpoint in the environment | an OpenTelemetry span per turn |
 | `analytics` | `rb2-analytics` | installed | the console's cross-conversation read model |
-| `annotations` | `rb2-annotations` | `rb2.annotations.serve.annotations(classify_inline=None, **annotators)` | write-time labels per turn (see `ragbits-evaluation`) |
+| `annotations` | `rb2-annotations` | `rb2.annotations.annotations(classify_inline=None, **annotators)` | write-time labels per turn (see `ragbits-evaluation`) |
 | `evaluations` | `rb2-evaluations` | `rb2.evaluations.evaluations(*metrics, ...)` | operator-run evaluations (see `ragbits-evaluation`) |
 | `simulations` | `rb2-simulations` | `rb2.simulations.simulations(*targets, ...)` | simulated users against targets; inert until configured |
 | `vector_store` | `rb2-vector-store` | `rb2.vector_store.vector_store(store=None, embedding_strategy=None, tenants=None)` | vector indexes with a replaceable backend |

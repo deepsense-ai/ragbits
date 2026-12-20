@@ -3,8 +3,7 @@
 The ``rb2-annotations`` distribution carries this extension and its read API. The
 ``rb2.annotations`` contract module retains its standard-library-only implementation::
 
-    from rb2.annotations import Annotator
-    from rb2.annotations.serve import annotations
+    from rb2.annotations import Annotator, annotations
 
     app.use(annotations(
         topic=Annotator(labels=("billing", "other"), classify=classify_topic),

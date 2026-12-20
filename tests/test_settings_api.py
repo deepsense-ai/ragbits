@@ -133,10 +133,10 @@ def undeclared_client(db_conn, tenant, monkeypatch):
         yield test_client
 
 
-def test_no_declared_form_announces_an_empty_payload(undeclared_client):
-    """An installed extension always gets a `features` key, so "off" is an empty payload — the
-    panel mounts only when it sees a `form`."""
-    assert undeclared_client.get("/api/config").json()["features"]["settings"] == {}
+def test_no_declared_form_announces_disabled_settings(undeclared_client):
+    config = undeclared_client.get("/api/config").json()
+    assert config["features"]["settings"] == {"enabled": False}
+    assert "settings" not in config["ui"]["plugins"]
 
 
 def test_no_declared_form_accepts_nothing(undeclared_client):

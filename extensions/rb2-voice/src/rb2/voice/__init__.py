@@ -19,10 +19,9 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from importlib.metadata import entry_points
 from typing import Any, Protocol, runtime_checkable
 
-from rb2.ext import Extension, Server, inert
+from rb2.ext import Extension, Server, inert, unique_entry_points
 
 logger = logging.getLogger("serve")
 
@@ -110,7 +109,7 @@ def installed_providers_from_env() -> dict[str, Any]:
     """Every installed provider its environment configures, by entry-point name. One installed but
     not configured answers ``None`` and is left out."""
     found: dict[str, Any] = {}
-    for entry in sorted(entry_points(group=PROVIDERS_ENTRY_POINT), key=lambda e: e.name):
+    for entry in unique_entry_points(PROVIDERS_ENTRY_POINT):
         provider = entry.load()()
         if provider is not None:
             found[entry.name] = provider

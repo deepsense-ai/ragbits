@@ -41,7 +41,7 @@ class PetHooks(TurnHooks):
             )
 
 
-def extension(
+def pets(
     *,
     achievements: Mapping[str, Achievement] | None = None,
     pets: Sequence[Pet] = (),
@@ -66,4 +66,6 @@ def extension(
     )
 
 
-__all__ = ["Achievement", "Pet", "PetStore", "extension"]
+extension = pets
+
+__all__ = ["Achievement", "Pet", "PetStore", "extension", "pets"]

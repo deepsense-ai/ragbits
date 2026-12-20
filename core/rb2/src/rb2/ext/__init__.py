@@ -32,6 +32,7 @@ from rb2.core.adapter import TurnContext
 from rb2.core.assignment import AgentAssignment, AgentRequest
 from rb2.core.capability import Capability, CapabilityProvider, ContextBlock, Placement, current_capabilities
 from rb2.core.console_permissions import ConsolePermission
+from rb2.core.discovery import unique_entry_points
 from rb2.core.extension import (
     Console,
     ConversationReads,
@@ -92,4 +93,5 @@ __all__ = [
     "as_extension",
     "current_capabilities",
     "inert",
+    "unique_entry_points",
 ]

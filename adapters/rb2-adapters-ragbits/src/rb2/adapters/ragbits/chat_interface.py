@@ -1051,11 +1051,7 @@ def serve_chat_interface(
         if customization.starter_questions:
             web.set_conversation_starters(list(customization.starter_questions))
 
-    # A ChatInterface is not an agent *function*, so the already-built adapter rides the
-    # registration's ``fn`` slot and ``build_adapter`` below hands it straight back. Registering
-    # through ``app.agent`` rather than touching the registry keeps the duplicate-name check and
-    # the framework -> entry-point resolution exactly as they are for every other framework.
-    app.agent(name=name, framework="ragbits_chat")(adapter)
+    app.add_adapter(adapter)
     return adapter
 
 

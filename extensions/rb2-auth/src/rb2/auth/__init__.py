@@ -13,11 +13,20 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from importlib.metadata import entry_points
 from typing import Any
 
 from pydantic import ValidationError
-from rb2.ext import Console, ConsolePermission, Data, Erasure, Extension, Policy, Server, ServerContext
+from rb2.ext import (
+    Console,
+    ConsolePermission,
+    Data,
+    Erasure,
+    Extension,
+    Policy,
+    Server,
+    ServerContext,
+    unique_entry_points,
+)
 from rb2.ext.identity import IdentityContribution
 
 from .authorization_server import OAuthAccessTokenProvider, authorization_server_router
@@ -115,10 +124,11 @@ def installed_providers_from_env() -> list[SignInProvider]:
     another order states the list itself. An issuer that is installed but not configured answers
     ``None`` and is left out — installing ``rb2-auth-github`` alone offers nobody GitHub.
     """
-    found = {entry.name: entry for entry in entry_points(group=PROVIDERS_ENTRY_POINT)}
     providers: list[SignInProvider] = []
-    for name in sorted(found):
-        provider = found[name].load()()
+    for entry in unique_entry_points(PROVIDERS_ENTRY_POINT):
+        provider = entry.load()()
+        if provider is not None and provider.name != entry.name:
+            raise ValueError(f"sign-in entry point {entry.name!r} returned provider {provider.name!r}")
         if provider is not None:
             providers.append(provider)
     return providers

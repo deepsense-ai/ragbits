@@ -12,7 +12,7 @@ The feature is **off until an application declares a form**::
 
     app.configure([settings(form=MyPreferences.model_json_schema())])
 
-Without that the announcement is empty, the panel never mounts, and no per-turn read happens —
+Without a form the payload says ``{"enabled": false}``, the panel stays hidden and no per-turn read happens —
 an app that never asked for settings pays nothing for the extension being installed. Adapters read
 the published answers through one seam, ``rb2.core.registration.settings_for``, so a compatibility
 layer that already owns a form declaration can mirror it through ``_register`` and change nothing
@@ -138,14 +138,10 @@ def extension(*, form: dict[str, Any] | None = None) -> Extension:
             )
 
     def _config() -> dict:
-        # An installed extension always gets a `features` key (`build_fastapi_app` builds the map
-        # from the resolved set), so "off" cannot be expressed by omitting it — an empty payload is
-        # the signal, and the panel mounts only when it sees a `form`.
-        #
         # Only the *supported* fields are published: the panel is never handed a field it cannot
         # render, and `unsupported` tells it what to list as unrendered instead.
         if hooks.form is None:
-            return {}
+            return {"enabled": False}
         return {
             "form": {**hooks.form, "properties": supported_fields(hooks.form)},
             "unsupported": unsupported_fields(hooks.form),

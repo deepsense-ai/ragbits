@@ -92,7 +92,7 @@ Anything else (a nested model, a list of something other than strings) is left o
 - **Routes.** `GET /api/settings` returns the caller's answers, `PUT` replaces them and `PATCH` updates only the fields sent. A write with a field the form does not declare, or a value of the wrong type, is refused with 422. The row is keyed by who is asking, never by the payload.
 - **When the form changes.** Stored answers are checked again on every read. Remove a field from the model and only that answer is dropped; the rest of the person's answers stay.
 - **Erasure.** Erasing a conversation removes nothing, because the answers were never that conversation's content. Erasing a tenant removes every person's answers in it.
-- **When it is off.** If the agent roster or a feature flag skips the installed hook, the agent receives an empty `settings` dictionary. With an active hook and no form, the dialog stays hidden and writes return 404. In that case, as when the extension is absent, clients can forward unchecked values for compatibility.
+- **When it is off.** If the agent roster or a feature flag skips the installed hook, the agent receives an empty `settings` dictionary. With an active hook and no form, `features.settings` publishes `{"enabled": false}`, the dialog stays hidden and writes return 404. In that case, as when the extension is absent, clients can forward unchecked values for compatibility.
 - **What an operator can switch.** `RAGBITS_DISABLE_EXTENSIONS=settings` removes it at deploy. Wrap the entry in `behind_feature_flag(...)` to let an operator switch it from the console's Plugins page.
 
 ## Related {#related}
