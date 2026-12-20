@@ -69,7 +69,7 @@ from rb2.adapter import (
     usage_event,
 )
 
-from .connected_tools import CALL_TITLE, EXTENSION_PATH, MANIFEST_ENV, ToolBridge, tool_manifest
+from .connected_tools import CALL_TITLE, EXTENSION_PATH, MANIFEST_ENV, ToolBridge, build_tools
 from .mapper import PiAguiMapper
 from .rpc import PiProcess, PiProcessError
 from .session import Entries, interrupted_entries, load_entries, read_session, session_id, turn_outcome, write_session
@@ -285,7 +285,7 @@ class PiAgentAdapter:
         env: dict[str, str] = {**os.environ, **(self.env or {})}
         env.pop(MANIFEST_ENV, None)
         if bridge:
-            manifest = tool_manifest(ctx.capabilities.tools)
+            manifest = build_tools(capability=ctx.capabilities)
             env[MANIFEST_ENV] = str(_write(workspace.scratch / "tools.json", json.dumps(manifest)))
             logger.info("Attaching %d capability tool(s) to the Pi turn: %s", len(manifest), bridge.names)
         return argv, env

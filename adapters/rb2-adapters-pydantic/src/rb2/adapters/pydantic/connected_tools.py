@@ -26,7 +26,7 @@ from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import AgentDepsT
 from pydantic_ai.toolsets import AbstractToolset, DynamicToolset, FunctionToolset
-from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import Capability, ToolSpec, current_capabilities, resolve_capability, tool_call_scope
 from rb2.adapter import build_context as build_context
 
 
@@ -58,15 +58,14 @@ def _toolset(specs: Sequence[ToolSpec]) -> FunctionToolset[Any]:
     return FunctionToolset([render_tool(spec) for spec in specs])
 
 
-def build_tools() -> list[FunctionToolset]:
+def build_tools(*, capability: Capability | None = None) -> list[FunctionToolset]:
     """This turn's capability tools as toolsets, ready for ``Agent.run_stream_events(..., toolsets=...)``.
 
-    Catalog-free: reads the ambient ``rb2.current_capabilities()``; ``[]`` when the turn has no
-    tools or outside a served turn (pass ``toolsets=build_tools() or None``). One toolset carries
-    the whole set — a toolset *groups* tools but does not namespace them, so grouping by producer
-    would buy nothing. Each tool is rendered by :func:`render_tool`, the same as :class:`RagbitsTools`.
+    Pass ``capability=`` to select tools explicitly. Otherwise use the current turn.
+    Returns one toolset containing all tools, or an empty list when there are none.
+    Each tool is rendered by :func:`render_tool`, the same as :class:`RagbitsTools`.
     """
-    specs = current_capabilities().tools
+    specs = resolve_capability(capability).tools
     if not specs:
         return []
     return [_toolset(specs)]

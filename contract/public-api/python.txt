@@ -261,6 +261,7 @@ record_llm_calls(rows: 'Sequence[Mapping[str, Any]]') -> 'None'
 reject_attachments(parts: 'list[Any]', limits: 'UploadLimits | None' = None) -> 'tuple[str, str] | None'
 replayed_attachment_parts(run_input: 'RunAgentInput') -> 'list[Any]'
 reset_artifact_sink(token: 'contextvars.Token') -> 'None'
+resolve_capability(capability: 'Capability | None' = None) -> 'Capability'
 resume_approved(entry: 'ResumeEntry') -> 'bool'
 sdk_version(*dist_names: 'str') -> 'str | None'
 set_artifact_sink(sink: 'ArtifactSink') -> 'contextvars.Token'
@@ -301,7 +302,7 @@ class LangGraphFunctionAdapter(fn: 'AgentFunction', sdk: 'str' = 'langgraph') ->
   async stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 build_adapter(registration: 'AgentRegistration') -> 'LangGraphFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
-build_tools() -> list[langchain_core.tools.structured.StructuredTool]
+build_tools(*, capability: rb2.core.capability.Capability | None = None) -> list[langchain_core.tools.structured.StructuredTool]
 render_tool(spec: rb2.core.tools.ToolSpec) -> langchain_core.tools.structured.StructuredTool
 
 [rb2.adapters.openai]
@@ -320,7 +321,7 @@ build_adapter(registration: 'AgentRegistration') -> 'OpenAIFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
 build_input(text: 'str', user_context: 'UserContext') -> 'str | list[dict[str, Any]]'
 build_openai_adapter(model: 'str', agent: 'Agent | None' = None) -> 'OpenAIAgentAdapter'
-build_tools() -> 'list[FunctionTool]'
+build_tools(*, capability: 'Capability | None' = None) -> 'list[FunctionTool]'
 subagent_driver
 subagent_tool(subagent: 'SubagentDeclaration') -> 'FunctionTool'
 
@@ -345,6 +346,7 @@ class ToolBridge(specs: 'Iterable[ToolSpec]') -> 'None'
   property names(self) -> 'list[str]'
 build_adapter(registration: 'AgentRegistration')
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
+build_tools(*, capability: 'Capability | None' = None) -> 'list[dict[str, Any]]'
 tool_manifest(specs: 'Iterable[ToolSpec]') -> 'list[dict[str, Any]]'
 
 [rb2.adapters.pydantic]
@@ -373,7 +375,7 @@ build_adapter(registration: 'AgentRegistration') -> 'PydanticFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
 build_input(text: 'str', user_context: 'UserContext') -> 'str | list[UserContent]'
 build_pydantic_adapter(model: 'str') -> 'PydanticAgentAdapter'
-build_tools() -> 'list[FunctionToolset]'
+build_tools(*, capability: 'Capability | None' = None) -> 'list[FunctionToolset]'
 declare_pydantic_tool(tool: 'Tool[Any]', *, name: 'str | None' = None, description: 'str | None' = None, hidden_parameters: 'Collection[str]' = (), output_type: 'Any' = <object object>, **declare_kwargs: 'Any') -> 'ToolDeclaration'
 deferred_tool_results(agent_history: 'Sequence[ModelMessage]') -> 'DeferredToolResults | None'
 llm_call_rows(responses: 'Sequence[ModelResponse]', *, purpose: 'str | None' = None, agent_id: 'str | None' = None) -> 'list[dict]'
@@ -455,7 +457,7 @@ class RagbitsSubagentDriver()
 build_adapter(registration: 'AgentRegistration') -> 'RagbitsFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
 build_ragbits_adapter(model: 'str') -> 'RagbitsAgentAdapter'
-build_tools() -> 'list[Tool]'
+build_tools(*, capability: 'Capability | None' = None) -> 'list[Tool]'
 connected_tools() -> 'list[Tool]'
 extension() -> 'Extension'
 needs_structured_input(agent: 'Agent[Any, Any, Any]') -> 'bool'

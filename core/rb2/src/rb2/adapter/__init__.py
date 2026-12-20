@@ -33,7 +33,7 @@ from rb2.core.artifacts import (
     reset_artifact_sink,
     set_artifact_sink,
 )
-from rb2.core.capability import Capability, Placement, build_context, current_capabilities
+from rb2.core.capability import Capability, Placement, build_context, current_capabilities, resolve_capability
 from rb2.core.events import (
     SubagentProgress,
     compaction_event,
@@ -117,6 +117,7 @@ __all__ = [
     "reject_attachments",
     "replayed_attachment_parts",
     "reset_artifact_sink",
+    "resolve_capability",
     "resume_approved",
     "sdk_version",
     "set_artifact_sink",

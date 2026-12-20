@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .adapter import PiAgentAdapter, PiTurnError
-from .connected_tools import ToolBridge, build_context, tool_manifest
+from .connected_tools import ToolBridge, build_context, build_tools, tool_manifest
 from .mapper import PiAguiMapper
 from .rpc import PiProcess, PiProcessError
 
@@ -40,5 +40,6 @@ __all__ = [
     "ToolBridge",
     "build_adapter",
     "build_context",
+    "build_tools",
     "tool_manifest",
 ]

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import Capability, ToolSpec, resolve_capability, tool_call_scope
 from rb2.adapter import build_context as build_context
 
 from ragbits.agents.tool import Tool
@@ -26,18 +26,18 @@ from .tool_calls import install, take
 install()
 
 
-def build_tools() -> list[Tool]:
+def build_tools(*, capability: Capability | None = None) -> list[Tool]:
     """A flat list of v1 tools for every tool in this turn's capability set.
 
-    Attach in an agent function: ``Agent(..., tools=[*base_tools, *build_tools()])``. Catalog-free:
-    reads the ambient ``rb2.current_capabilities()``; ``[]`` when the turn has no tools or outside
-    a served turn — so the same agent code still runs standalone.
+    Attach in an agent function: ``Agent(..., tools=[*base_tools, *build_tools()])``.
+    Pass ``capability=`` to select tools explicitly. Otherwise use the current turn.
+    Without either, the result is an empty list.
 
     Each tool keeps core's qualified ``spec.name`` rather than the bare method name: v1 flattens
     every tool into one namespace keyed by name and raises ``AgentToolDuplicateError`` on a
     collision, so two producers exposing e.g. ``list_events`` would otherwise take down the turn.
     """
-    return [to_tool(spec) for spec in current_capabilities().tools]
+    return [to_tool(spec) for spec in resolve_capability(capability).tools]
 
 
 def connected_tools() -> list[Tool]:

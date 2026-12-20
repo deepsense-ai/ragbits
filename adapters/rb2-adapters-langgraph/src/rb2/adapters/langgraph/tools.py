@@ -3,7 +3,7 @@
 from typing import Any
 
 from langchain_core.tools import StructuredTool
-from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import Capability, ToolSpec, resolve_capability, tool_call_scope
 from rb2.adapter import build_context as build_context
 
 
@@ -20,6 +20,6 @@ def render_tool(spec: ToolSpec) -> StructuredTool:
     )
 
 
-def build_tools() -> list[StructuredTool]:
-    """The current turn's tools, for both model.bind_tools() and ToolNode()."""
-    return [render_tool(spec) for spec in current_capabilities().tools]
+def build_tools(*, capability: Capability | None = None) -> list[StructuredTool]:
+    """Build tools for model.bind_tools() and ToolNode() from a capability or the current turn."""
+    return [render_tool(spec) for spec in resolve_capability(capability).tools]

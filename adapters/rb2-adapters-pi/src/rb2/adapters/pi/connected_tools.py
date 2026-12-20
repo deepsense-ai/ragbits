@@ -26,7 +26,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from rb2.adapter import ToolSpec
+from rb2.adapter import Capability, ToolSpec, resolve_capability
 from rb2.adapter import build_context as build_context
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,11 @@ def tool_manifest(specs: Iterable[ToolSpec]) -> list[dict[str, Any]]:
     strip (unlike Claude's ``mcp__{server}__``).
     """
     return [{"name": spec.name, "description": spec.description, "parameters": spec.parameters} for spec in specs]
+
+
+def build_tools(*, capability: Capability | None = None) -> list[dict[str, Any]]:
+    """Build the Pi tool manifest from an explicit capability or the current turn."""
+    return tool_manifest(resolve_capability(capability).tools)
 
 
 class ToolBridge:

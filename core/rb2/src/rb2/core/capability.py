@@ -165,9 +165,14 @@ def current_capabilities() -> Capability:
     return _current.get() or Capability()
 
 
+def resolve_capability(capability: Capability | None = None) -> Capability:
+    """Use the supplied capability, even when empty. Only None selects the current turn."""
+    return current_capabilities() if capability is None else capability
+
+
 def build_context(placement: Placement | None = None, capability: Capability | None = None) -> str:
     """Render one placement or both in system-first order for an SDK prompt."""
-    source = current_capabilities() if capability is None else capability
+    source = resolve_capability(capability)
     if placement is not None:
         return source.render(placement)
     return "\n\n".join(filter(None, (source.render("system"), source.render("turn"))))

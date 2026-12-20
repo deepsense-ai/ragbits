@@ -7,7 +7,7 @@ from typing import Any
 
 from agents import FunctionTool
 from agents.tool_context import ToolContext
-from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import Capability, ToolSpec, resolve_capability, tool_call_scope
 from rb2.adapter import build_context as build_context
 
 
@@ -34,14 +34,14 @@ def render_tool(spec: ToolSpec) -> FunctionTool:
     )
 
 
-def build_tools() -> list[FunctionTool]:
+def build_tools(*, capability: Capability | None = None) -> list[FunctionTool]:
     """A flat list of OpenAI function tools for every tool in this turn's capability set.
 
-    Attach in an agent function: ``Agent(..., tools=[*base_tools, *build_tools()])``. Catalog-free:
-    reads the ambient ``rb2.current_capabilities()``; ``[]`` when the turn has no tools or outside
-    a served turn.
+    Attach in an agent function: ``Agent(..., tools=[*base_tools, *build_tools()])``.
+    Pass ``capability=`` to select tools explicitly. Otherwise use the current turn.
+    Without either, the result is an empty list.
 
     Core's qualified ``spec.name`` keeps tools from different producers distinct
     even when their methods share a name.
     """
-    return [render_tool(spec) for spec in current_capabilities().tools]
+    return [render_tool(spec) for spec in resolve_capability(capability).tools]

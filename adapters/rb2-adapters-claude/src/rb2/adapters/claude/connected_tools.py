@@ -16,7 +16,7 @@ import logging
 from collections.abc import Sequence
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
-from rb2.adapter import Capability, ToolSpec, current_capabilities
+from rb2.adapter import Capability, ToolSpec, resolve_capability
 from rb2.adapter import build_context as build_context
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,7 @@ def build_tools(
     ``tools`` are the ones the application hands its agent itself — a sub-agent's ``tool_spec()``.
     They come first; a capability tool with the same name is refused, not shadowed.
     """
-    specs = [*tools, *(capability if capability is not None else current_capabilities()).tools]
+    specs = [*tools, *resolve_capability(capability).tools]
     names = [spec.name for spec in specs]
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:

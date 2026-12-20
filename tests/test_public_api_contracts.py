@@ -149,3 +149,169 @@ def test_agui_openapi_describes_bounded_input_and_event_stream():
         assert "role" in target["properties"]
     assert set(post["responses"]["200"]["content"]) == {"text/event-stream"}
     assert {"413", "422", "429"} <= post["responses"].keys()
+
+
+@pytest.mark.parametrize("sdk", ["claude", "langgraph", "openai", "pi", "pydantic", "ragbits"])
+def test_adapter_tools_and_context_select_the_same_capability(sdk):
+    from rb2.core.capability import reset_turn_capabilities, set_turn_capabilities
+
+    adapter = importlib.import_module(f"rb2.adapters.{sdk}")
+
+    def double(value: int) -> int:
+        return value * 2
+
+    def capability(name):
+        spec = rb2.declare_tool(double, name=name, description="Double").bind(double)
+        return rb2.Capability(tools=[spec], context=[rb2.ContextBlock("test.fact", name, str)])
+
+    def names(result):
+        if sdk == "claude":
+            server, allowed = result
+            assert (server is None) == (not allowed)
+            return [name.removeprefix("mcp__capabilities__") for name in allowed]
+        if sdk == "pi":
+            return [item["name"] for item in result]
+        if sdk == "pydantic":
+            return [name for toolset in result for name in toolset.tools]
+        return [tool.name for tool in result]
+
+    explicit = capability("explicit")
+    assert names(adapter.build_tools()) == []
+    assert names(adapter.build_tools(capability=explicit)) == ["explicit"]
+    token = set_turn_capabilities(capability("ambient"))
+    try:
+        assert names(adapter.build_tools()) == ["ambient"]
+        assert names(adapter.build_tools(capability=None)) == ["ambient"]
+        assert names(adapter.build_tools(capability=explicit)) == ["explicit"]
+        assert adapter.build_context(capability=explicit) == "explicit"
+        assert names(adapter.build_tools(capability=rb2.Capability())) == []
+        assert adapter.build_context(capability=rb2.Capability()) == ""
+    finally:
+        reset_turn_capabilities(token)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "parameter"),
+    [
+        ({"name": ""}, "agent name"),
+        ({"name": "  "}, "agent name"),
+        ({"framework": ""}, "framework"),
+        ({"channel": " "}, "channel"),
+        ({"extensions": ["files", "bad-id"]}, r"extensions\[1\]"),
+    ],
+)
+def test_invalid_agent_options_never_register_a_fallback(kwargs, parameter):
+    async def handler(**kwargs):
+        yield kwargs
+
+    app = rb2.create_app()
+    with pytest.raises(ValueError, match=parameter):
+        app.agent(handler=handler, **kwargs)
+    assert app.agents() == {}
+
+
+def test_invalid_adapter_override_leaves_the_channel_free():
+    from types import SimpleNamespace
+
+    from rb2.adapter import MemoryPolicy
+
+    primary = SimpleNamespace(sdk="travel")
+    app = rb2.create_app().add_adapter(primary)
+    with pytest.raises(ValueError, match="memory policy"):
+        app.add_adapter(SimpleNamespace(sdk="travel", memory_policy=MemoryPolicy.SELF_MANAGED), channel="web")
+    with pytest.raises(ValueError, match="channel"):
+        app.add_adapter(primary, channel="")
+    app.add_adapter(primary, channel="web")
+    assert app.agents()["travel"].by_channel == {"web": primary}
+
+
+def test_configuration_batch_is_atomic_and_identifies_the_bad_entry(monkeypatch):
+    from rb2.ext.channel import Channel
+    from rb2.ext.theme import Palette, Theme
+
+    monkeypatch.setattr("rb2.serve.configuration.discover_extensions", lambda: {})
+    original = Extension("original")
+    app = rb2.create_app().use(original)
+    batch = [
+        rb2.disabled("original"),
+        rb2.behind_feature_flag(Extension("flagged")),
+        Extension("branded", channel=Channel(), theme=Theme(light=Palette())),
+    ]
+    with pytest.raises(ValueError, match=r"features\[3\].*channel"):
+        app.configure([*batch, rb2.behind_feature_flag(Extension("invalid", channel=Channel()))])
+    with pytest.raises(ValueError, match=r"features\[3\].*bad-id"):
+        app.configure([*batch, Extension("bad-id")])
+    with pytest.raises(TypeError, match=r"features\[3\].*str"):
+        app.configure([*batch, "search"])
+
+    def broken():
+        yield from batch
+        raise RuntimeError("source stopped")
+
+    with pytest.raises(RuntimeError, match="source stopped"):
+        app.configure(broken())
+    assert app.feature_flags() == app.channels() == app.themes() == {}
+    plan = app.inspect_features()
+    assert plan.explain("original").enabled
+    assert {feature.id for feature in plan.features if feature.overridden} == {"original"}
+
+
+def test_configuration_resolves_once_and_replaces_all_parts():
+    from rb2.ext.channel import Channel
+    from rb2.ext.theme import Palette, Theme
+
+    combined = Extension("custom", channel=Channel(), theme=Theme(light=Palette()))
+
+    class Source:
+        calls = 0
+
+        def as_extension(self):
+            self.calls += 1
+            return combined
+
+    source = Source()
+    app = rb2.create_app()
+    assert app.configure(iter([source])) is app
+    assert source.calls == 1
+    assert app.channel("custom") is app.themes()["custom"] is combined
+    app.use(Extension("custom"))
+    assert app.channels() == app.themes() == {}
+    app.add_theme(combined)
+    assert app.channel("custom") is combined
+    app.configure([Extension("custom")])
+    assert app.channels() == app.themes() == {}
+    app.add_channel(combined)
+    assert app.themes()["custom"] is combined
+
+
+def test_boolean_switches_refuse_truthy_strings_before_applying_changes():
+    app = rb2.create_app()
+    with pytest.raises(TypeError, match="enabled"):
+        app.set_uploads("false", max_count=1)
+    assert not app.uploads_enabled() and app.upload_limits() is None
+    with pytest.raises(TypeError, match="debug"):
+        app.configure([rb2.in_debug(Extension("normal"), debug=rb2.disabled("normal"))], debug="false")
+
+
+def test_invalid_adapter_has_the_same_diagnostic_at_both_entry_points():
+    app = rb2.create_app()
+    with pytest.raises(TypeError, match="adapter.sdk"):
+        app.add_adapter(object())
+    with pytest.raises(TypeError, match="adapter.sdk"):
+        app.fastapi(adapters={"demo": object()}, extensions={})
+    assert app.agents() == {}
+
+
+@pytest.mark.parametrize(("invalid", "error"), [(None, TypeError), ("  ", ValueError)])
+def test_bad_list_entries_identify_the_index_and_keep_prior_settings(invalid, error):
+    web = rb2.WebChannel().set_themes(["default"]).set_conversation_starters(["Hi"])
+    app = rb2.create_app().set_uploads(allowed_mime_types=["image/png"])
+    with pytest.raises(error, match=r"starters\[1\]"):
+        web.set_conversation_starters(["Hello", invalid])
+    with pytest.raises(error, match=r"themes\[1\]"):
+        web.set_themes(["other", invalid])
+    with pytest.raises(error, match=r"allowed_mime_types\[1\]"):
+        app.set_uploads(False, allowed_mime_types=["image/jpeg", invalid])
+    assert web.ui.conversation_starters == ["Hi"]
+    assert web.ui.themes == ["default"] and web.ui.default_theme == "default"
+    assert app.uploads_enabled() and app.upload_limits().allowed_mime_types == ("image/png",)
