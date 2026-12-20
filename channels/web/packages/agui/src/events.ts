@@ -263,7 +263,7 @@ export interface AguiFilePart {
 
 export type AguiContentPart = AguiTextPart | AguiFilePart
 
-/** A message in MESSAGES_SNAPSHOT / RunAgentInput (camelCase wire format). */
+/** An incoming MESSAGES_SNAPSHOT entry. Use RunInputMessage for outgoing requests. */
 export interface AguiMessage {
     id?: string
     role?: 'user' | 'assistant' | 'system' | 'tool' | 'developer' | string

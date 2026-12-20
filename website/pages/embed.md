@@ -14,7 +14,25 @@ The web chat is three packages in [`channels/web/packages`](https://github.com/d
 | `@ragbits/agui-react` | The React components that render a conversation, and the stylesheets. |
 | `@ragbits/agui` | The protocol core with no framework in it: event types, the streaming transport, the conversation store. |
 
-When using `runAgent` from `@ragbits/agui` directly, pass the run input described by `POST /agui` in the server's OpenAPI document. The response is a stream of server-sent events. Both `RUN_FINISHED` and `RUN_ERROR` reach `onEvent`. Malformed event data or a connection that ends without either event calls `onError`, followed by `onClose`. Cancelling a run only closes it.
+For a custom client, call `runAgent` from `@ragbits/agui` with a `RunAgentInput`. The server describes this JSON body under `POST /agui` in OpenAPI. Use `RunInputMessage[]` for outgoing messages and keep `AguiMessage` for replay. Every outgoing message needs an `id` and a `role`. An inline attachment needs `mimeType` on its `data` source. A `url` source may omit it.
+
+```ts
+import { newId, type RunAgentInput } from '@ragbits/agui'
+
+const input: RunAgentInput = {
+    threadId: newId(),
+    runId: newId(),
+    messages: [{ id: newId(), role: 'user', content: 'Where is my order?' }],
+    tools: [],
+    context: [],
+    state: {},
+    forwardedProps: {},
+}
+```
+
+Reuse the thread ID across turns and generate a fresh run ID for each request. To have Ragbits allocate a thread, send an empty `threadId` and keep the ID returned by `RUN_STARTED`. When lifecycle events include IDs, they must match the requested run and the chosen thread. The client also accepts older streams that omit the IDs.
+
+The response uses `text/event-stream`. Both `RUN_FINISHED` and `RUN_ERROR` reach `onEvent`. Keep listening after the reply finishes to receive follow-up suggestions or a late save failure. A mismatched ID, malformed event or stream ending without a terminal event calls `onError`, followed by `onClose`. Calling the returned cancel function stops delivery immediately, including buffered events, and calls `onClose` without `onError`.
 
 Catch `ApiError` to inspect an HTTP failure across clients. Its `status`, `response`, `detail` and `retryAfterSeconds` fields let you handle refusals and throttling without parsing the message. A network failure can occur before any response arrives.
 

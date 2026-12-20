@@ -10,10 +10,10 @@
  * the containers above it get new identities, so memoized item components
  * skip re-rendering untouched blocks.
  */
+import type { RunInputMessage, RunInputPart } from './input'
 import type {
     ActivityDeltaEvent,
     ActivitySnapshotEvent,
-    AguiContentPart,
     AguiEvent,
     AguiMessage,
     AnnotationsPayload,
@@ -1654,9 +1654,9 @@ function openCompaction(conv: Conversation, reason: CompactionReason): Compactio
 function userContent(
     text: string,
     attachments?: UserAttachment[]
-): string | AguiContentPart[] {
+): string | RunInputPart[] {
     if (!attachments?.length) return text
-    const parts: AguiContentPart[] = [{ type: 'text', text }]
+    const parts: RunInputPart[] = [{ type: 'text', text }]
     for (const att of attachments) {
         const source =
             att.data !== undefined
@@ -1668,7 +1668,7 @@ function userContent(
 }
 
 /** Chat history for the next RunAgentInput, derived from the conversation. */
-export function messagesOfConversation(conv: Conversation): AguiMessage[] {
+export function messagesOfConversation(conv: Conversation): RunInputMessage[] {
     // Attachment bytes ride only the trailing user message: the backend consumes uploads from that
     // message alone, so carrying the (base64) data on earlier messages would resend
     // every prior upload on every turn for nothing. Send earlier user messages as plain text.
@@ -1676,7 +1676,7 @@ export function messagesOfConversation(conv: Conversation): AguiMessage[] {
     for (let i = 0; i < conv.items.length; i++) {
         if (conv.items[i].kind === 'user') lastUserIndex = i
     }
-    const messages: AguiMessage[] = []
+    const messages: RunInputMessage[] = []
     for (let i = 0; i < conv.items.length; i++) {
         const item = conv.items[i]
         if (item.kind === 'user') {
