@@ -157,7 +157,10 @@ _Agent = TypeVar("_Agent", bound=Callable[..., AsyncIterator[Any]])
 class RagbitsApp:
     """Agents + UI config + the server that exposes both. Build with :func:`create_app`."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, discover_extensions: bool = True) -> None:
+        if not isinstance(discover_extensions, bool):
+            raise TypeError("discover_extensions must be a boolean")
+        self._discover_extensions = discover_extensions
         self._registry: dict[str, Registration] = {}
         self._build_registry: ContextVar[dict[str, Registration] | None] = ContextVar("build_registry", default=None)
         self._subagents: dict[str, SubagentDeclaration] = {}
@@ -951,7 +954,11 @@ class RagbitsApp:
     def _resolve_extensions(self) -> dict[str, Extension]:
         from .configuration import resolve_extensions
 
-        return resolve_extensions(overrides=self._extension_overrides, disabled=self._disabled_extensions)
+        return resolve_extensions(
+            overrides=self._extension_overrides,
+            disabled=self._disabled_extensions,
+            discover=self._discover_extensions,
+        )
 
     def inspect_features(self, frontend_manifest: str | Path | None = None) -> FeaturePlan:
         """Resolve and validate features without opening resources; optionally verify their UI bundle.
@@ -1052,6 +1059,14 @@ class RagbitsApp:
         uvicorn.run(self.fastapi(), **bind, **serve_shutdown_kwargs())
 
 
-def create_app() -> RagbitsApp:
-    """Build a :class:`RagbitsApp` — no agents and no channels until the main file adds them."""
-    return RagbitsApp()
+def create_app(*, discover_extensions: bool = True) -> RagbitsApp:
+    """Build a :class:`RagbitsApp` — no agents and no channels until the main file adds them.
+
+    By default every installed ``rb2.extensions`` factory runs at build and the app's declarations
+    replace or disable entries by id. ``discover_extensions=False`` makes the extension set
+    deterministic: only what the app declares (``use``, ``configure``, ``add_channel``,
+    ``add_theme``, ``set_app_config``) is built, and no undeclared factory is loaded or called.
+    ``disable()`` and ``RAGBITS_DISABLE_EXTENSIONS`` still remove declared ids, and
+    ``fastapi(extensions=...)`` still pins an exact set either way.
+    """
+    return RagbitsApp(discover_extensions=discover_extensions)

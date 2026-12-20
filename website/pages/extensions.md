@@ -116,9 +116,25 @@ app.configure(
 
 Here the app ships a directory of procedures and lets an operator switch skills off. Search stays out of the app even if installed. To choose between two entries at build time, use `in_debug(normal, debug=development)` from `rb2` and pass `debug=True` to `app.configure` for the development branch.
 
+### Declare every extension yourself {#declared-only}
+
+Automatic discovery is the default. To make the extension set depend only on your code, not on what happens to be installed, build the app with `rb2.create_app(discover_extensions=False)`. The build then contains exactly what the app declares: entries in `app.use(...)` and `app.configure([...])`, channels from `add_channel`, themes from `add_theme`, and the app config from `set_app_config`. Ragbits does not load or call any other installed `rb2.extensions` factory. This applies to `app.inspect_features()` too.
+
+```python title="server.py"
+import rb2
+from rb2.search import search
+from rb2.web import WebChannel
+
+app = rb2.create_app(discover_extensions=False)
+app.configure([search()])
+app.add_channel(WebChannel())
+```
+
+In this mode, `app.disable(...)` and `RAGBITS_DISABLE_EXTENSIONS` still remove declared IDs, and `app.fastapi(extensions={...})` still builds exactly the set it is given. `app.inspect_features().explain(id)` reports an installed but undeclared extension as `installed` and not `enabled`, with the source `discovery off: not declared`. An agent roster that pins an undeclared ID fails the build, as it would for a disabled one.
+
 ## What the operator controls
 
-`RAGBITS_DISABLE_EXTENSIONS=search,pets` removes extensions at deploy, whatever the code says. The console’s **Plugins** page can switch only entries wrapped in `behind_feature_flag`. Switching one off makes its routes return 404, skips turn hooks and capabilities, and publishes `{"enabled": false}`. Its schema, erasure hooks, startup configuration and lifespan remain active. Identity, access, scope sources and channels cannot be flagged.
+`RAGBITS_DISABLE_EXTENSIONS=search,pets` removes extensions at deploy, whatever the code says. It applies whether or not the app discovers extensions. The console’s **Plugins** page can switch only entries wrapped in `behind_feature_flag`. Switching one off makes its routes return 404, skips turn hooks and capabilities, and publishes `{"enabled": false}`. Its schema, erasure hooks, startup configuration and lifespan remain active. Identity, access, scope sources and channels cannot be flagged.
 
 ## How the tour combines extensions {#all-together}
 

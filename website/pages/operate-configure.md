@@ -131,7 +131,7 @@ These are the variables the Python server reads. Set them in the project's `.env
 | `AGUI_AGENT` | the first registered agent | The agent that serves a request which names none. |
 | `RAGBITS_TENANT_ID` | `demo-tenant` | The tenant a request belongs to when its identity supplies none. |
 | `RAGBITS_AUTH_DISABLED` | unset | `1`, `true` or `yes` answers every request as one synthetic user (`RAGBITS_USER_ID`, default `dev`). For local development only. A boot error when `BASE_URL` is a non-localhost `http://` address. |
-| `RAGBITS_DISABLE_EXTENSIONS` | unset | Comma-separated extension ids to turn off in this process. |
+| `RAGBITS_DISABLE_EXTENSIONS` | unset | Comma-separated extension ids to turn off in this process. Also applies to an app built with `create_app(discover_extensions=False)`. |
 | `RAGBITS_TURNS_PER_HOUR` | `120` | Turns one user may start on `POST /agui` per hour. `0` lifts the cap. |
 | `RAGBITS_SHARE_ACTIONS_PER_HOUR` | `60` | Invites and share links one user may create per hour. `0` lifts the cap. |
 | `RAGBITS_SHARE_LOOKUPS_PER_HOUR` | `600` | Share links one user may open per hour. `0` lifts the cap. |

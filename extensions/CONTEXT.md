@@ -12,8 +12,9 @@ of `extensions/`; also speaks for `rb2.ext` (the SDK), `rb2.core.extension`, `ca
 
 **Extension**:
 One installed feature under one id that is its only name everywhere; installed means on (unless
-the application put it behind a feature flag an operator switched off), and it reaches the core
-only through declared parts.
+the application put it behind a feature flag an operator switched off, or built itself with
+`create_app(discover_extensions=False)`, where only the extensions it declares are on), and it
+reaches the core only through declared parts.
 _Avoid_: plugin, module, feature (bare), add-on
 
 **Extension id**:

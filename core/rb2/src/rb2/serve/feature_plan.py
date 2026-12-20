@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -12,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 from rb2.core.discovery import unique_entry_points
 from rb2.core.extension import EXTENSION_GROUP, Extension, surface_extension_ids
 from rb2.core.feature_flags import feature_payload
+
+from .configuration import env_disabled_extensions
 
 if TYPE_CHECKING:
     from .application import RagbitsApp
@@ -57,7 +58,8 @@ class FeaturePlan:
         overrides = application._extension_overrides if application is not None else {}
         disabled = application._disabled_extensions if application is not None else set()
         flags = application.feature_flags() if application is not None else {}
-        env_disabled = {name.strip() for name in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if name.strip()}
+        discovering = application._discover_extensions if application is not None else True
+        env_disabled = env_disabled_extensions()
         required = set(surface_extension_ids(extensions, "web"))
         if payloads is None:
             payloads = {name: feature_payload(ext) for name, ext in extensions.items()}
@@ -69,6 +71,8 @@ class FeaturePlan:
             if exact:
                 sources.append("build extensions: included" if name in extensions else "build extensions: omitted")
             else:
+                if not discovering and name in installed and name not in overrides:
+                    sources.append("discovery off: not declared")
                 if name in overrides:
                     sources.append("app.use")
                 if name in disabled:

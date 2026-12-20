@@ -1,7 +1,9 @@
 """Resolve one application's extension configuration before acquiring any resources.
 
 The HTTP factory and RagbitsApp share this path. Explicit extension maps keep their historical
-meaning (an exact set); discovery applies app overrides and disable switches. Stateful extension
+meaning (an exact set); discovery applies app overrides and disable switches. An app built with
+``create_app(discover_extensions=False)`` starts from its own declarations instead of the installed
+factories, and the same disable switches apply. Stateful extension
 objects are configured once per build, before identity, schemas, feature config or channels read
 any of their parts.
 """
@@ -35,17 +37,23 @@ if TYPE_CHECKING:
     from .application import RagbitsApp
 
 
+def env_disabled_extensions() -> set[str]:
+    """The ids ``RAGBITS_DISABLE_EXTENSIONS`` turns off, read on every resolution."""
+    return {ext.strip() for ext in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if ext.strip()}
+
+
 def resolve_extensions(
-    *, overrides: Mapping[str, Extension] | None = None, disabled: Iterable[str] = ()
+    *, overrides: Mapping[str, Extension] | None = None, disabled: Iterable[str] = (), discover: bool = True
 ) -> dict[str, Extension]:
     """Resolve installed factories, explicit replacements and both disable switches.
 
+    With ``discover=False`` no ``rb2.extensions`` factory is loaded or called: the set is exactly
+    the declared ``overrides`` (extensions, channels and themes) less both disable switches.
     Individual extensions still decide which capabilities their configuration enables.
     """
-    resolved = discover_extensions()
+    resolved = discover_extensions() if discover else {}
     resolved.update(overrides or {})
-    env_disabled = {ext.strip() for ext in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if ext.strip()}
-    for ext_id in set(disabled) | env_disabled:
+    for ext_id in set(disabled) | env_disabled_extensions():
         resolved.pop(ext_id, None)
     return normalize_extensions(resolved)
 

@@ -12,7 +12,7 @@ Use one for anything specific to this deployment: a route your product calls, yo
 
 ## The app object
 
-Start with `app = rb2.create_app()`. Most configuration methods return the app so you can chain them. A decorator returns your function, `subagent()` returns its declaration, and a lookup such as `channel("web")` returns the object you asked for.
+Start with `app = rb2.create_app()`. Pass `discover_extensions=False` to build only the extensions, channels and themes the app declares, instead of every installed extension (see [Declare every extension yourself](extensions.html#declared-only)). Most configuration methods return the app so you can chain them. A decorator returns your function, `subagent()` returns its declaration, and a lookup such as `channel("web")` returns the object you asked for.
 
 | Method | What it does |
 | --- | --- |
