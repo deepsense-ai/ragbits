@@ -125,6 +125,16 @@ async fn join_stop(mut stop: Stopping) -> Result<()> {
     result.as_ref().expect("finished").clone().map_err(anyhow::Error::msg)
 }
 
+/// Wait for a teardown, then stop tracking it whether or not it succeeded. A failed one is
+/// forgotten too, or every later start or stop of the instance would replay its error until the
+/// launcher restarted. The pid file outlives a failed stop, so the next start's `claim_address`
+/// reclaims whatever is left of the group.
+async fn settle_stop(supervisor: &Mutex<Supervisor>, id: &str, stop: Stopping) -> Result<()> {
+    let result = join_stop(stop.clone()).await;
+    supervisor.lock().await.forget_stop(id, &stop);
+    result
+}
+
 pub struct LocalProvider {
     supervisor: Mutex<Supervisor>,
     client: crate::proxy::HttpClient,
@@ -231,9 +241,8 @@ impl LocalProvider {
             };
             let stop = stop.clone();
             drop(supervisor);
-            join_stop(stop.clone()).await?;
+            settle_stop(&self.supervisor, &instance.id, stop).await?;
             supervisor = self.supervisor.lock().await;
-            supervisor.forget_stop(&instance.id, &stop);
         }
         let pid_path = agent_pid_path(&instance.id)?;
         claim_address(instance, record.socket.as_deref(), &pid_path).await?;
@@ -412,8 +421,7 @@ impl LocalProvider {
         let Some(stop) = self.supervisor.lock().await.begin_stop(id) else {
             return Ok(false);
         };
-        join_stop(stop.clone()).await?;
-        self.supervisor.lock().await.forget_stop(id, &stop);
+        settle_stop(&self.supervisor, id, stop).await?;
         Ok(true)
     }
 
@@ -741,6 +749,24 @@ mod tests {
         assert_eq!(exit.unwrap().signal(), Some(libc::SIGTERM), "the orphan was torn down");
         assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "and its port is free");
         assert!(!pid_path.exists());
+    }
+
+    /// A failed teardown reports its error once and is then forgotten, so the next start or stop
+    /// of the instance tries again rather than failing on the old error forever.
+    #[tokio::test]
+    async fn a_failed_stop_is_reported_once_and_then_forgotten() {
+        let supervisor = Mutex::new(Supervisor::default());
+        let (tx, rx) = watch::channel(None);
+        tx.send_replace(Some(Err("process group 42 survived SIGKILL".to_string())));
+        supervisor.lock().await.children.insert("stuck".to_string(), InstanceProcess::Stopping(rx));
+
+        let stop = supervisor.lock().await.begin_stop("stuck").expect("tracked");
+        let err = settle_stop(&supervisor, "stuck", stop).await.unwrap_err();
+        assert!(err.to_string().contains("survived SIGKILL"), "{err:#}");
+
+        let mut supervisor = supervisor.lock().await;
+        assert!(supervisor.begin_stop("stuck").is_none(), "nothing left to replay");
+        assert!(!supervisor.running("stuck").unwrap());
     }
 
     /// The other half: everything layer 1 leaves overridable still comes through, so the refusal
