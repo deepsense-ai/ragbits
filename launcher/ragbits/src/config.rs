@@ -1399,11 +1399,17 @@ fn complete_local_project(record: &mut ProjectRecord) {
 
 /// An unnamed project's name: its `pyproject.toml`'s `[project] name`, else its directory's, both
 /// folded into the name charset (`internal_rag` → `internal-rag`).
-fn infer_name(dir: &Path) -> Result<String> {
-    let declared = fs::read_to_string(dir.join("pyproject.toml"))
+pub(crate) fn infer_name(dir: &Path) -> Result<String> {
+    let table = fs::read_to_string(dir.join("pyproject.toml"))
         .ok()
-        .and_then(|raw| toml::from_str::<toml::Table>(&raw).ok())
-        .and_then(|table| table.get("project")?.get("name")?.as_str().map(str::to_owned));
+        .and_then(|raw| toml::from_str::<toml::Table>(&raw).ok());
+    if let Some(name) =
+        table.as_ref().and_then(|t| t.get("tool")?.get("ragbits")?.get("project-name")?.as_str())
+    {
+        validate_name(name)?;
+        return Ok(name.to_owned());
+    }
+    let declared = table.and_then(|t| t.get("project")?.get("name")?.as_str().map(str::to_owned));
     let raw = declared
         .or_else(|| dir.file_name().map(|name| name.to_string_lossy().into_owned()))
         .unwrap_or_default();

@@ -90,6 +90,13 @@ fn bundled() -> Vec<(&'static str, &'static Dir<'static>)> {
         .collect()
 }
 
+/// Files and whole directories that an initial install would replace.
+pub fn destinations(tool: Tool) -> Vec<PathBuf> {
+    let mut paths = vec![PathBuf::from(tool.guidance_file())];
+    paths.extend(bundled().into_iter().map(|(name, _)| Path::new(tool.skills_dir()).join(name)));
+    paths
+}
+
 /// Install guidance and every bundled skill for `tool` into the project at `dir`. Returns the
 /// paths written, relative to `dir` (one line per skill folder).
 pub fn install(dir: &Path, framework: &str, tool: Tool) -> Result<Vec<String>> {

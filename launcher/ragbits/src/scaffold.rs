@@ -2,6 +2,7 @@
 //! for the creative part afterwards, not for scaffolding.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -226,7 +227,46 @@ pub fn parse_extensions(list: &str) -> Result<Vec<String>> {
     Ok(chosen)
 }
 
-/// Render the project into `target` (must not already contain a pyproject/server.py).
+/// Refuse collisions before writing even the first template. A symlinked parent
+/// could otherwise redirect a nested file into an unrelated project.
+fn check_destination(root: &Path, relative: &Path, keep_file: bool) -> Result<()> {
+    let target = root.join(relative);
+    let mut path = root.to_path_buf();
+    for component in relative {
+        path.push(component);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.into()),
+            Ok(meta) if path != target && meta.is_dir() => {}
+            Ok(meta) if path == target && keep_file && meta.is_file() => {}
+            Ok(_) => bail!("refusing to scaffold over {}", path.display()),
+        }
+    }
+    Ok(())
+}
+
+pub fn preflight_tools(root: &Path, tools: &[crate::skills::Tool]) -> Result<()> {
+    for &tool in tools {
+        for path in crate::skills::destinations(tool) {
+            check_destination(root, &path, false)?;
+        }
+        if tool == crate::skills::Tool::Claude {
+            check_destination(root, Path::new(".claude/settings.json"), true)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_new(path: &Path, contents: &[u8]) -> Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(contents))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// Render the project into `target` without replacing existing files.
 /// `packages` says where uv resolves ragbits from: path sources into a checkout, or the site's index.
 /// `extensions` are the ids from [`EXTENSIONS`] to configure: each is a dependency and a file in
 /// `extensions/`.
@@ -251,7 +291,6 @@ pub fn render(
         dependencies.push_str(&format!("    \"{distribution}\",\n"));
         per_extension.push((format!("extensions/{id}.py"), content));
     }
-    fs::create_dir_all(target)?;
     let slug = adapter_slug(framework)?;
     let (model_env, model_default) = model_setting(framework)?;
     let (house_style_type, house_style_doc) = house_style(framework);
@@ -264,6 +303,13 @@ pub fn render(
         .map(|template| (template.relative_path.to_string(), template.content))
         .collect();
     all.extend(per_extension);
+    for (relative, _) in &all {
+        check_destination(target, Path::new(relative), false)?;
+    }
+    for path in [".ragbits/config.toml", "uv.lock", ".venv"] {
+        check_destination(target, Path::new(path), false)?;
+    }
+    check_destination(target, Path::new(".env"), true)?;
     for (relative_path, template) in all {
         let content = match (relative_path.as_str(), packages) {
             ("pyproject.toml", Packages::Index(_)) => {
@@ -297,7 +343,7 @@ pub fn render(
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, rendered).with_context(|| format!("writing {}", path.display()))?;
+        write_new(&path, rendered.as_bytes())?;
     }
     Ok(())
 }
@@ -321,7 +367,7 @@ pub fn ensure_env(target: &Path) -> Result<()> {
     let env = target.join(".env");
     let example = target.join(".env.example");
     if !env.exists() && example.is_file() {
-        fs::copy(&example, &env).with_context(|| format!("writing {}", env.display()))?;
+        write_new(&env, &fs::read(&example)?)?;
     }
     Ok(())
 }
@@ -570,6 +616,38 @@ mod tests {
                 assert!(server.contains(&format!("name=\"{name}\"")));
                 assert_eq!(crate::config::sniff_framework(dir.path()).as_deref(), Some(framework));
             }
+        }
+    }
+
+    #[test]
+    fn preflight_protects_every_generated_path_before_rendering() {
+        for (file, _) in rendered_with("pydantic_ai", &every_extension()) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "original").unwrap();
+            let ids = every_extension().iter().map(|id| id.to_string()).collect::<Vec<_>>();
+            assert!(render("demo", "pydantic_ai", dir.path(), &checkout(), &ids).is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"original");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".agents/skills/ragbits-v2")).unwrap();
+        assert!(preflight_tools(dir.path(), &crate::skills::Tool::all()).is_err());
+    }
+
+    #[test]
+    fn distribution_names_do_not_shadow_dependencies() {
+        for name in ["rb2", "pydantic", "fastapi", "openai", "a--b"] {
+            let dir = tempfile::tempdir().unwrap();
+            render(name, "pydantic_ai", dir.path(), &checkout(), &[]).unwrap();
+            let text = fs::read_to_string(dir.path().join("pyproject.toml")).unwrap();
+            let parsed: toml::Value = toml::from_str(&text).unwrap();
+            assert_eq!(
+                parsed["project"]["name"].as_str().unwrap(),
+                format!("ragbits-project-{name}")
+            );
+            assert_eq!(crate::config::infer_name(dir.path()).unwrap(), name);
         }
     }
 

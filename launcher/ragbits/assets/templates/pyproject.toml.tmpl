@@ -1,5 +1,5 @@
 [project]
-name = "{{name}}"
+name = "ragbits-project-{{name}}"
 version = "0.1.0"
 description = "A ragbits agent"
 requires-python = ">=3.10"
@@ -9,6 +9,9 @@ dependencies = [
 ]
 
 # The agent is a script directory, not an installable package.
+[tool.ragbits]
+project-name = "{{name}}"
+
 [tool.uv]
 package = false
 

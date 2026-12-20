@@ -64,18 +64,19 @@ pub async fn create_new() -> Result<()> {
         .collect();
 
     let packages = Packages::locate()?;
+    let tools: Vec<_> = Tool::all()
+        .into_iter()
+        .filter(|&candidate| Some(candidate) == tool || coding_agent::available(candidate))
+        .collect();
+    scaffold::preflight_tools(&dir, &tools)?;
     scaffold::render(&name, framework, &dir, &packages, &extensions)?;
     scaffold::ensure_env(&dir)?;
     println!("scaffolded {} (packages from {})", dir.display(), packages.describe());
     scaffold::ensure_chat_dist(&packages)?;
 
-    for install_tool in Tool::all() {
-        // Install guidance for every tool the user has (cheap, and a later `ragbits dev` with a
-        // different tool just works); always include the chosen one.
-        if Some(install_tool) == tool || coding_agent::available(install_tool) {
-            for file in crate::skills::install(&dir, framework, install_tool)? {
-                println!("installed {file}");
-            }
+    for install_tool in tools {
+        for file in crate::skills::install(&dir, framework, install_tool)? {
+            println!("installed {file}");
         }
     }
 
@@ -154,6 +155,7 @@ pub async fn create_scripted(
         None => std::env::current_dir()?.join(name),
     };
     let packages = Packages::locate()?;
+    scaffold::preflight_tools(&dir, &Tool::all())?;
     scaffold::render(name, framework, &dir, &packages, extensions)?;
     scaffold::ensure_env(&dir)?;
     scaffold::ensure_chat_dist(&packages)?;
