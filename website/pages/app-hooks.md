@@ -63,7 +63,7 @@ app.use_router(router)
 - Your routers are included after every route the server and its extensions serve, and before the channels.
 - A method and path the server already serves, or that two of your routers both declare, is refused when the app is built. The error lists every conflict at once. Pass `prefix=` to move a router out of the way.
 - Extension routers undergo the same collision check even when the application has no channels.
-- For cross-origin clients, `app.fastapi(cors_origins=["https://app.example"])` permits credentialed requests from the listed origin using GET, POST, PUT, PATCH, DELETE and OPTIONS.
+- For cross-origin clients, `app.run(options=rb2.ServeOptions(cors_origins=["https://app.example"]))` (or the same `cors_origins=` on `app.fastapi()`) permits credentialed requests from the listed origin using GET, POST, PUT, PATCH, DELETE and OPTIONS.
 - The server adds no authentication to your routes. Depend on `get_principal` to require a recognised caller: it returns the same `Principal` the built-in routes use and answers `401` when no caller is recognised.
 - A `Principal` carries `user_id`, `tenant_key`, `email`, `email_verified`, `roles`, `groups`, `anonymous` and `kind`. Decide on `roles`, which your project's administrator assigns. `groups` holds the identity provider's names.
 
@@ -286,6 +286,29 @@ Reading the page needs `admin:config:read`, which the built-in Viewer role holds
 | --- | --- |
 | `app.run()` | Builds the application and serves it with uvicorn. It binds `AGUI_HOST` (default `127.0.0.1`) and `AGUI_PORT` (default `8100`), or the unix socket in `AGUI_UDS` when the launcher passes one. `host=`, `port=` and `uds=` win over the environment. |
 | `app.fastapi()` | Returns the FastAPI application without serving it, for your own server process or a test client. |
+
+### Serving options {#serving-options}
+
+`rb2.ServeOptions` holds the server settings that are not declarations on the app. Both calls take it as `options=`:
+
+```python title="server.py"
+import rb2
+
+options = rb2.ServeOptions(erase_usage="delete", cors_origins=["https://app.example"])
+app.run(options=options)        # or: api = app.fastapi(options=options)
+```
+
+| Field | Default when unset | Effect |
+| --- | --- | --- |
+| `erase_usage` | `"tombstone"` | Whether deleting a conversation anonymises its usage rows or removes them. See [Retention and erasure](retention.html). |
+| `cors_origins` | `AGUI_ALLOWED_ORIGINS` | The origins allowed to make credentialed cross-origin requests. An empty list allows none. |
+| `persistence_policy` | none | Prepares each turn's buffered content before it is written. See [The conversation record](conversation-record.html). |
+| `defer_title` | the server default | Whether a new conversation's title is written with its first turn instead of on first contact. |
+| `memory_cipher` | none | Encrypts the agent's memory payloads at rest. |
+
+- Every field defaults to `None`, meaning unset. An unset field keeps the server default, including a default that changes in a later release.
+- `app.fastapi()` also accepts each field as a direct keyword, as before. A direct keyword wins over the same field in `options`. A direct keyword left at `None` defers to `options`.
+- An unknown `erase_usage` raises `ValueError` and a bare string for `cors_origins` raises `TypeError` when the options are created, before the server binds a port.
 
 ### Override a build in tests
 

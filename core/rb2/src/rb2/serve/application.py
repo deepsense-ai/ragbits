@@ -82,6 +82,7 @@ if TYPE_CHECKING:
     from rb2.web import WebChannel
 
     from .feature_plan import FeaturePlan
+    from .options import ServeOptions
 
 
 #: Where the admin console is unless the application says otherwise: the launcher's console path,
@@ -372,6 +373,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> RagbitsApp: ...
 
     @overload
@@ -986,7 +988,7 @@ class RagbitsApp:
         *,
         adapters: dict[str, AgentAdapter] | None = None,
         db: Database | None = None,
-        erase_usage: Literal["tombstone", "delete"] = "tombstone",
+        erase_usage: Literal["tombstone", "delete"] | None = None,
         memory_cipher: PayloadCipher | None = None,
         epilogue: list[EpilogueProducer] | None = None,
         classify_inline: bool | None = None,
@@ -1000,6 +1002,7 @@ class RagbitsApp:
         persistence_policy: PersistencePolicy | None = None,
         defer_title: bool | None = None,
         mounts: Sequence[Mount] | None = None,
+        options: ServeOptions | None = None,
     ) -> FastAPI:
         """Build the HTTP host with explicit, statically checked options.
 
@@ -1011,11 +1014,27 @@ class RagbitsApp:
         Sign-in remains an identity extension configured through ``use()``.
         An omitted ``defer_title`` defers the first-turn title exactly when ``persistence_policy``
         is passed; an explicit ``True`` or ``False`` is kept as given.
+
+        ``options`` carries the serving settings shared with :meth:`run` (``rb2.ServeOptions``).
+        The direct keywords ``erase_usage``, ``cors_origins``, ``persistence_policy``,
+        ``defer_title`` and ``memory_cipher`` take precedence over the same field on ``options``;
+        left at ``None`` they defer to it. A setting set in neither keeps the server default.
         """
         from .app import build_fastapi_app
+        from .options import resolve_serve_options
 
         if db is not None and db_factory is not None:
             raise ValueError("Pass either db or db_factory, not both")
+        serving = resolve_serve_options(
+            options,
+            {
+                "erase_usage": erase_usage,
+                "cors_origins": cors_origins,
+                "persistence_policy": persistence_policy,
+                "defer_title": defer_title,
+                "memory_cipher": memory_cipher,
+            },
+        )
         registry = dict(self._registry)
         if adapters is not None:
             if not adapters:
@@ -1031,8 +1050,6 @@ class RagbitsApp:
                 rosters=rosters_for(registry) if rosters is None else rosters,
                 db=db,
                 db_factory=db_factory,
-                erase_usage=erase_usage,
-                memory_cipher=memory_cipher,
                 extensions=extensions,
                 extra_routers=list(self._routers) if extra_routers is None else extra_routers,
                 mounts=self._mounts.resolve() if mounts is None else mounts,
@@ -1040,23 +1057,38 @@ class RagbitsApp:
                 classify_inline=self._epilogue_classify_inline if classify_inline is None else classify_inline,
                 epilogue_budget_s=self._epilogue_budget_s if epilogue_budget_s is None else epilogue_budget_s,
                 after_reply=list(self._after_reply) if after_reply is None else after_reply,
-                cors_origins=cors_origins,
-                persistence_policy=persistence_policy,
-                defer_title=defer_title,
+                **serving,
                 _application=self,
             )
         finally:
             self._build_registry.reset(token)
 
-    def run(self, host: str | None = None, port: int | None = None, uds: str | None = None) -> None:
+    def run(
+        self,
+        host: str | None = None,
+        port: int | None = None,
+        uds: str | None = None,
+        *,
+        options: ServeOptions | None = None,
+    ) -> None:
         """Serve with uvicorn — the ``app.run()`` entry point. Binds a unix socket instead of
-        host/port when ``uds`` is passed or the launcher hands one down via ``AGUI_UDS``."""
+        host/port when ``uds`` is passed or the launcher hands one down via ``AGUI_UDS``.
+
+        ``options`` (``rb2.ServeOptions``) is passed to :meth:`fastapi` unchanged; its unset
+        fields keep the server defaults.
+
+            app.run(options=rb2.ServeOptions(erase_usage="delete"))
+        """
         import uvicorn
 
         from rb2.core.config import serve_bind_kwargs, serve_shutdown_kwargs
 
+        from .options import resolve_serve_options
+
+        # Reject a wrong options object before binding a socket.
+        resolve_serve_options(options, {})
         bind: dict[str, Any] = serve_bind_kwargs(host, port, uds)
-        uvicorn.run(self.fastapi(), **bind, **serve_shutdown_kwargs())
+        uvicorn.run(self.fastapi(options=options), **bind, **serve_shutdown_kwargs())
 
 
 def create_app(*, discover_extensions: bool = True) -> RagbitsApp:

@@ -65,7 +65,7 @@ A failed turn stores only the exception's class name; the full text goes to the 
 - **It was stopped during setup.** A disconnect before the agent starts running records no turn. On a first turn the conversation's row may already exist, and so may its title unless the title is deferred (see below).
 - **The process died mid-run.** The buffered events are lost with it. Earlier turns are untouched.
 - **The conversation was erased, or the writer's access revoked, while the agent was replying.** Writing late would bring an erased conversation back, so the turn is dropped.
-- **Your persistence policy refused it.** A policy passed as `app.fastapi(persistence_policy=...)` that raises while preparing the turn's content drops the turn.
+- **Your persistence policy refused it.** A policy passed as `rb2.ServeOptions(persistence_policy=...)` or `app.fastapi(persistence_policy=...)` that raises while preparing the turn's content drops the turn.
 
 In the last two cases the person has already read the reply, so the server says so: a `RUN_ERROR` with code `turn_not_saved` arrives *after* `RUN_FINISHED`. Read `RUN_FINISHED` as "the reply is complete", not "the turn is saved". If the writer had already left, their next turn in that conversation carries a `CUSTOM` event named `ragbits.turn_not_saved` with a message.
 

@@ -91,6 +91,7 @@ if TYPE_CHECKING:
     from .serve.application import disabled as disabled
     from .serve.application import in_debug as in_debug
     from .serve.extension_package import load_extensions as load_extensions
+    from .serve.options import ServeOptions as ServeOptions
     from .serve.tool_console import ConsoleTool as ConsoleTool
     from .serve.tool_console import DeclaredToolCatalog as DeclaredToolCatalog
     from .serve.tool_console import ToolCatalog as ToolCatalog
@@ -105,6 +106,7 @@ _PUBLIC: dict[str, str] = {
     "create_app": "rb2.serve.application",
     "disabled": "rb2.serve.application",
     "in_debug": "rb2.serve.application",
+    "ServeOptions": "rb2.serve.options",
     # the project's app config and extensions package
     "AppConfig": "rb2.core.app_config",
     "Editable": "rb2.core.app_config",

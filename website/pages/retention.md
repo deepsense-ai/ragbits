@@ -69,14 +69,15 @@ Three things stay, each for a reason:
 | **Usage rows** | Tokens, model, provider, cost and timestamps, moved under a random `deleted:…` key that cannot be traced back to the conversation. The error text, the raw payload, the provider's response id and the ids of the agent and the person are cleared. | The tenant's cost totals stay correct. Who spent what in that conversation can no longer be answered. |
 | **Some extension records** | A [rating](ext-feedback.html) keeps its thumb and reason and loses its comment and author. A [bug report](ext-bugreports.html) keeps its description and loses its link to the conversation, the selection and the filer. | They are the team's operational records, not the conversation's content. |
 
-To delete usage rows outright instead of anonymising them, build the server with `erase_usage="delete"`:
+To delete usage rows outright instead of anonymising them, serve the app with `erase_usage="delete"`:
 
 ```python title="server.py"
-import uvicorn
-from rb2.core.config import serve_host, serve_port
+import rb2
 
-uvicorn.run(app.fastapi(erase_usage="delete"), host=serve_host(), port=serve_port())  # default: "tombstone"
+app.run(options=rb2.ServeOptions(erase_usage="delete"))  # default: "tombstone"
 ```
+
+If you build the FastAPI application yourself, pass the same options to it: `app.fastapi(options=rb2.ServeOptions(erase_usage="delete"))`. See [Serving options](app-hooks.html#serving-options).
 
 Choose `delete` only when another system is your record of usage. It applies to every delete on that server.
 
@@ -165,7 +166,7 @@ The command works on a file backend only. With the PostgreSQL backend it has no 
 | `RAGBITS_DB_PATH` | unset | The database file the server and the purge open. |
 | `RAGBITS_STATE_DIR` | set by the launcher | The directory holding the database file when `RAGBITS_DB_PATH` is unset. |
 | `RAGBITS_DB_BACKEND` | `redb` | Which backend the command opens: `redb` or `sqlite`. See [Configure a deployment](operate-configure.html). |
-| `app.fastapi(erase_usage=…)` | `"tombstone"` | Whether a delete anonymises usage rows or removes them. |
+| `rb2.ServeOptions(erase_usage=…)` | `"tombstone"` | Whether a delete anonymises usage rows or removes them. |
 | `RAGBITS_PENDING_SHARE_TTL_DAYS` | `30` | How long a share to an address with no account yet waits before it lapses. |
 | `RAGBITS_EVICTION_IDLE_DAYS` | unset: never | Only for a server that replicates its record to an aggregate store. Drops the local copy of an idle conversation's replay class once the aggregate has acknowledged it. Fractions allowed; `0` means as soon as acknowledged. |
 | `RAGBITS_EVICTION_SWEEP_INTERVAL_S` | `300` | How often that sweep runs. |
