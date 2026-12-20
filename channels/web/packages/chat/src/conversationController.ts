@@ -175,6 +175,8 @@ export class ConversationController implements KeptTitleSource {
         // are exactly what just changed. Whoever is signed in now must not inherit a stream — nor
         // the transcript it is still writing into — from whoever was signed in before.
         this.discardLive()
+        // Stop the visible run before navigation can retain it or the next user is named.
+        this.state.store.stop()
         this.newConversation()
     }
 
@@ -224,6 +226,13 @@ export class ConversationController implements KeptTitleSource {
             if (this.disposed || this.onScreen().store !== store || store.getState().conversation !== before)
                 return false
             store.loadLog(mergeReplay(replay, kept))
+            // A shared conversation can change permissions between reads. Keep this
+            // store and the writer's draft, but update the composer and owner controls.
+            const accessChanged = this.state.readOnly !== (replay.permission !== 'write') ||
+                this.state.sharedWithMe !== !replay.owned
+            if (accessChanged && !this.disposed && this.state.store === store) {
+                this.replace(store, { id, replay })
+            }
             return true
         } catch {
             return false
@@ -362,6 +371,8 @@ export class ConversationController implements KeptTitleSource {
                 this.settle(live)
                 return 'opened'
             }
+            const visible = this.onScreen()
+            const before = ConversationController.idOf(visible) === id ? visible.store.getState() : null
             const local = this.local
             const [replay, keptBefore] = await Promise.all([
                 this.config.history.load(id, request.signal),
@@ -370,6 +381,13 @@ export class ConversationController implements KeptTitleSource {
             // A user named while this was loading: read their copy, not the one read for nobody.
             const kept = current() && this.local !== local ? await this.keptTurns(id) : keptBefore
             if (!current()) return 'superseded'
+            // A send may have started and even finished while this same conversation
+            // was reloading. The replay predates it, so keep the visible store.
+            if (before && this.state.store === visible.store && visible.store.getState() !== before) {
+                this.pending = null
+                this.publish({ ...this.state, loading: false })
+                return 'opened'
+            }
             const store = this.makeStore()
             try {
                 store.loadLog(mergeReplay(replay, kept))

@@ -378,6 +378,28 @@ describe('conversations left mid-reply', () => {
         expect(controller.getState().liveConversationIds).toEqual(['beta', 'gamma'])
     })
 
+    it.each([true, false])('keeps a send made during a reload (finished=%s)', async finished => {
+        const { controller, history } = setup()
+        const runs = captureRuns()
+        await controller.open('alpha')
+        const store = controller.getState().store
+        const load = deferred<ConversationReplay>()
+        history.load.mockReturnValueOnce(load.promise)
+        const loading = controller.reload('alpha')
+        const run = await beginTurn(store, runs, 'alpha')
+        if (finished) {
+            run.push({ type: 'RUN_FINISHED', threadId: 'alpha', runId: 'run-alpha' })
+            run.close()
+            await vi.waitFor(() => expect(store.getState().connection).toBe('idle'))
+        }
+        load.resolve(replay('alpha'))
+        expect(await loading).toBe(true)
+        expect(controller.getState().store).toBe(store)
+        expect(controller.getState().liveConversationIds).toEqual([])
+        expect(controller.getState().loading).toBe(false)
+        expect(store.getState().log).toContainEqual(expect.objectContaining({ content: 'question for alpha' }))
+    })
+
     it('never disposes the conversation on screen when it is reopened', async () => {
         const { controller } = setup()
         const runs = captureRuns()
@@ -404,11 +426,19 @@ describe('conversations left mid-reply', () => {
         await controller.open('beta')
         const beta = await beginTurn(controller.getState().store, runs, 'beta')
         await controller.open('gamma')
+        const previous = controller.getState().store
+        const gamma = await beginTurn(previous, runs, 'gamma')
 
         act(controller)
 
         expect(alpha.signal.aborted).toBe(true)
         expect(beta.signal.aborted).toBe(true)
+        expect(gamma.signal.aborted).toBe(true)
+        if (_name === 'a change of session') {
+            expect(controller.getState().liveConversationIds).toEqual([])
+            await controller.open('gamma')
+            expect(controller.getState().store).not.toBe(previous)
+        }
     })
 })
 
@@ -429,6 +459,19 @@ describe('ConversationController.refresh', () => {
 
         expect(controller.getState().store).toBe(store)
         expect(store.getState().conversation.items.length).toBeGreaterThan(1)
+    })
+
+    it('applies changed share permissions to the same visible store', async () => {
+        const { controller, history } = setup()
+        history.load.mockResolvedValueOnce(replay('shared', false, 'write'))
+        await controller.open('shared')
+        const store = controller.getState().store
+        const updated = replay('shared', false, 'read')
+        history.load.mockResolvedValueOnce(updated)
+        expect(await controller.refresh('shared')).toBe(true)
+        expect(controller.getState().store).toBe(store)
+        expect(controller.getState().readOnly).toBe(true)
+        expect(controller.getState().openedConversation?.replay).toBe(updated)
     })
 
     it('drops a replay that loaded while the conversation changed on screen', async () => {
