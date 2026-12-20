@@ -85,3 +85,44 @@ async def test_ingest_strategy_call_fail(ingest_strategy: IngestStrategy) -> Non
         assert result.error.stacktrace.startswith("Traceback")
         assert "No parser found for the document type" in result.error.stacktrace
         assert "No parser found for the document type" in result.error.message
+
+
+async def test_batched_ingest_strategy_rejects_zero_batch_size() -> None:
+    documents = [
+        DocumentMeta.from_literal("Name of Peppa's brother is George"),
+        DocumentMeta.from_literal("Name of Peppa's mother is Mummy Pig"),
+    ]
+    vector_store = InMemoryVectorStore(embedder=NoopEmbedder())
+    ingest_strategy = BatchedIngestStrategy(batch_size=0, num_retries=0)
+
+    with pytest.raises(ValueError, match="batch_size must be positive"):
+        await ingest_strategy(
+            documents=documents,
+            vector_store=vector_store,
+            parser_router=DocumentParserRouter({DocumentType.TXT: TextDocumentParser()}),
+            enricher_router=ElementEnricherRouter(),
+        )
+
+    assert await vector_store.list() == []
+
+
+async def test_batched_ingest_strategy_fails_documents_on_zero_index_batch_size() -> None:
+    documents = [
+        DocumentMeta.from_literal("Name of Peppa's brother is George"),
+        DocumentMeta.from_literal("Name of Peppa's mother is Mummy Pig"),
+    ]
+    vector_store = InMemoryVectorStore(embedder=NoopEmbedder())
+    ingest_strategy = BatchedIngestStrategy(index_batch_size=0, num_retries=0)
+
+    results = await ingest_strategy(
+        documents=documents,
+        vector_store=vector_store,
+        parser_router=DocumentParserRouter({DocumentType.TXT: TextDocumentParser()}),
+        enricher_router=ElementEnricherRouter(),
+    )
+
+    # Indexing errors per doc
+    assert len(results.successful) == 0
+    assert len(results.failed) == 2
+    assert all(result.error is not None and result.error.type is ValueError for result in results.failed)
+    assert await vector_store.list() == []

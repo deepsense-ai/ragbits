@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Raise an error for non-positive batch sizes. A zero batch size previously skipped every input item.
 - Added support for pydantic models in `convert_function_to_function_schema`
 - Fixed `HybridSearchVectorStore.retrieve` returning more than `k` results after fusion (#984)
 

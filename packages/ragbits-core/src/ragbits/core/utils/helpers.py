@@ -25,12 +25,16 @@ def batched(data: Iterable[T], batch_size: int | None = None) -> Iterator[list[T
 
     Args:
         data: The data to batch.
-        batch_size: The size of the batch. If None, no batching is performed.
+        batch_size: The positive size of the batch. If None, all items are returned in one batch.
 
     Returns:
-        An iterator of batches of the data when batch_size is provided,
-        or the original iterator when batch_size is None.
+        An iterator of non-empty batches.
+
+    Raises:
+        ValueError: If batch_size is zero or negative.
     """
+    if batch_size is not None and batch_size < 1:
+        raise ValueError("batch_size must be positive")
     it = iter(data)
     while batch := list(islice(it, batch_size)):
         yield batch
