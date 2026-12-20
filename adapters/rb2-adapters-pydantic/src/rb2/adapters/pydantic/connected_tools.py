@@ -26,7 +26,8 @@ from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import AgentDepsT
 from pydantic_ai.toolsets import AbstractToolset, DynamicToolset, FunctionToolset
-from rb2.adapter import Placement, ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import build_context as build_context
 
 
 def render_tool(spec: ToolSpec) -> Tool[Any]:
@@ -145,15 +146,3 @@ class RagbitsTools(AbstractCapability[AgentDepsT]):
         if turn_context and isinstance(last, ModelRequest):
             request_context.messages[-1] = _with_turn_context(last, turn_context)
         return request_context
-
-
-def build_context(placement: Placement | None = None) -> str:
-    """This turn's context blocks rendered as prose — ``"system"``, ``"turn"``, or both (system first).
-
-    For an agent function to splice into its instructions or ahead of the user message. Empty
-    string when there is nothing to say. ``RagbitsTools(context=True)`` does the splicing instead.
-    """
-    capability = current_capabilities()
-    if placement is not None:
-        return capability.render(placement)
-    return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)

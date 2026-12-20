@@ -163,3 +163,11 @@ def current_capabilities() -> Capability:
     that runs standalone sees no tools and no context, not an exception.
     """
     return _current.get() or Capability()
+
+
+def build_context(placement: Placement | None = None, capability: Capability | None = None) -> str:
+    """Render one placement or both in system-first order for an SDK prompt."""
+    source = current_capabilities() if capability is None else capability
+    if placement is not None:
+        return source.render(placement)
+    return "\n\n".join(filter(None, (source.render("system"), source.render("turn"))))

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from rb2.adapter import Placement, ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import build_context as build_context
 
 from ragbits.agents.tool import Tool
 
@@ -50,18 +51,6 @@ def connected_tools() -> list[Tool]:
     The same list as :func:`build_tools`; kept under the name the ChatInterface path learned.
     """
     return build_tools()
-
-
-def build_context(placement: Placement | None = None) -> str:
-    """This turn's context blocks rendered as prose — ``"system"``, ``"turn"``, or both (system first).
-
-    A ``ChatInterface`` owns its prompt end to end, so the adapter cannot splice these in; the
-    interface reads them here and places them itself. Empty string when there is nothing to say.
-    """
-    capability = current_capabilities()
-    if placement is not None:
-        return capability.render(placement)
-    return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)
 
 
 def to_tool(spec: ToolSpec) -> Tool:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from rb2.core.adapter import (
     AdapterCut,
+    AgentAdapter,
     AppCut,
     ContextWindowExceededError,
     MemoryOutcome,
@@ -32,7 +33,7 @@ from rb2.core.artifacts import (
     reset_artifact_sink,
     set_artifact_sink,
 )
-from rb2.core.capability import Capability, Placement, current_capabilities
+from rb2.core.capability import Capability, Placement, build_context, current_capabilities
 from rb2.core.events import (
     SubagentProgress,
     compaction_event,
@@ -64,6 +65,7 @@ __all__ = [
     "FixedWindowLimit",
     "now_utc",
     "AdapterCut",
+    "AgentAdapter",
     "AgentFunction",
     "AgentRegistration",
     "UserContext",
@@ -96,6 +98,7 @@ __all__ = [
     "compaction_event",
     "compaction_started_event",
     "context_usage_event",
+    "build_context",
     "current_capabilities",
     "declare_tool",
     "drain_artifacts",

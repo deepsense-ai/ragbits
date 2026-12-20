@@ -4,6 +4,7 @@ from typing import Any
 
 from langchain_core.tools import StructuredTool
 from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import build_context as build_context
 
 
 class _CapabilityTool(StructuredTool):
@@ -22,9 +23,3 @@ def render_tool(spec: ToolSpec) -> StructuredTool:
 def build_tools() -> list[StructuredTool]:
     """The current turn's tools, for both model.bind_tools() and ToolNode()."""
     return [render_tool(spec) for spec in current_capabilities().tools]
-
-
-def build_context() -> str:
-    """Render current context ahead of the user prompt or in a system message."""
-    capability = current_capabilities()
-    return "\n\n".join(filter(None, (capability.render("system"), capability.render("turn"))))

@@ -7,7 +7,8 @@ from typing import Any
 
 from agents import FunctionTool
 from agents.tool_context import ToolContext
-from rb2.adapter import Placement, ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import ToolSpec, current_capabilities, tool_call_scope
+from rb2.adapter import build_context as build_context
 
 
 def render_tool(spec: ToolSpec) -> FunctionTool:
@@ -44,15 +45,3 @@ def build_tools() -> list[FunctionTool]:
     even when their methods share a name.
     """
     return [render_tool(spec) for spec in current_capabilities().tools]
-
-
-def build_context(placement: Placement | None = None) -> str:
-    """This turn's context blocks rendered as prose — ``"system"``, ``"turn"``, or both (system first).
-
-    For an agent function to splice into its instructions or ahead of the user message. Empty
-    string when there is nothing to say.
-    """
-    capability = current_capabilities()
-    if placement is not None:
-        return capability.render(placement)
-    return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)

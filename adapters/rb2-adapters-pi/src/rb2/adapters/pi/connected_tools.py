@@ -26,7 +26,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from rb2.adapter import Capability, Placement, ToolSpec, current_capabilities
+from rb2.adapter import ToolSpec
+from rb2.adapter import build_context as build_context
 
 logger = logging.getLogger(__name__)
 
@@ -90,15 +91,3 @@ class ToolBridge:
             return {"text": f"Tool {name} failed: {type(exc).__name__}", "isError": True}
         text = result if isinstance(result, str) else json.dumps(result, default=str)
         return {"text": text, "isError": False}
-
-
-def build_context(placement: Placement | None = None, capability: Capability | None = None) -> str:
-    """This turn's context blocks rendered as prose — ``"system"``, ``"turn"``, or both (system first).
-
-    Catalog-free like the other adapters' ``build_context``: with no ``capability`` it reads the
-    ambient ``rb2.current_capabilities()``. Empty string when there is nothing to say.
-    """
-    capability = capability if capability is not None else current_capabilities()
-    if placement is not None:
-        return capability.render(placement)
-    return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)

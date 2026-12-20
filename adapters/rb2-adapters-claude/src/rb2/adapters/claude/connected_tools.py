@@ -16,7 +16,8 @@ import logging
 from collections.abc import Sequence
 
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
-from rb2.adapter import Capability, Placement, ToolSpec, current_capabilities
+from rb2.adapter import Capability, ToolSpec, current_capabilities
+from rb2.adapter import build_context as build_context
 
 logger = logging.getLogger(__name__)
 
@@ -131,15 +132,3 @@ def build_tools(
         return None, []
     logger.info("Attaching %d tool(s) to the Claude turn: %s", len(allowed), allowed)
     return create_sdk_mcp_server(name=SERVER_NAME, version="1.0.0", tools=sdk_tools), allowed
-
-
-def build_context(placement: Placement | None = None) -> str:
-    """This turn's context blocks rendered as prose — ``"system"``, ``"turn"``, or both (system first).
-
-    Catalog-free like :func:`build_tools`; reads the ambient capability set. Empty string when
-    there is nothing to say, so a caller can test it before splicing.
-    """
-    capability = current_capabilities()
-    if placement is not None:
-        return capability.render(placement)
-    return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)
