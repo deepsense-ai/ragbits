@@ -12,6 +12,10 @@ from rb2.ext import Extension, Policy, Server, unique_entry_points
 from rb2.ext.identity import AccessPolicy, LinkedIdentities, ScopeSource
 
 
+def _unstreamed(ctx):  # a structural adapter stub never asked for a turn
+    raise AssertionError("not streamed")
+
+
 def test_author_imports_and_named_factories():
     from rb2.annotations import annotations
     from rb2.otel import otel
@@ -276,14 +280,86 @@ def test_invalid_adapter_override_leaves_the_channel_free():
 
     from rb2.adapter import MemoryPolicy
 
-    primary = SimpleNamespace(sdk="travel")
+    primary = SimpleNamespace(sdk="travel", stream=_unstreamed)
     app = rb2.create_app().add_adapter(primary)
     with pytest.raises(ValueError, match="memory policy"):
-        app.add_adapter(SimpleNamespace(sdk="travel", memory_policy=MemoryPolicy.SELF_MANAGED), channel="web")
+        app.add_adapter(
+            SimpleNamespace(sdk="travel", stream=_unstreamed, memory_policy=MemoryPolicy.SELF_MANAGED), channel="web"
+        )
     with pytest.raises(ValueError, match="channel"):
         app.add_adapter(primary, channel="")
     app.add_adapter(primary, channel="web")
     assert app.agents()["travel"].by_channel == {"web": primary}
+
+
+def test_adapters_without_a_callable_stream_fail_at_registration_and_build(monkeypatch):
+    from types import SimpleNamespace
+
+    from rb2.serve.app import build_fastapi_app
+
+    monkeypatch.setattr("rb2.serve.configuration.discover_extensions", lambda: {})
+
+    class ThirdParty:  # structural, inherits nothing from ragbits
+        sdk = "third"
+
+        def stream(self, ctx):
+            raise AssertionError("not streamed")
+
+    broken = {
+        "no stream": SimpleNamespace(sdk="travel"),
+        "stream of type str": SimpleNamespace(sdk="travel", stream="run"),
+    }
+    app = rb2.create_app()
+    for found, adapter in broken.items():
+        with pytest.raises(TypeError, match=f"adapter 'travel'.*callable stream.*{found}"):
+            app.add_adapter(adapter)
+        with pytest.raises(TypeError, match="adapter 'travel'.*callable stream"):
+            app.fastapi(adapters={"travel": adapter}, extensions={})
+        with pytest.raises(TypeError, match="adapter 'travel'.*callable stream"):
+            build_fastapi_app(adapters={"travel": adapter}, extensions={})
+    third = type("Third", (ThirdParty,), {"sdk": "travel"})
+    with pytest.raises(TypeError, match="adapter 'travel' is the class .*Third; pass an instance"):
+        app.add_adapter(third)
+    assert app.agents() == {}
+
+    app.add_adapter(ThirdParty())
+    primary = SimpleNamespace(sdk="third", stream=_unstreamed)
+    with pytest.raises(TypeError, match="callable stream"):
+        app.add_adapter(SimpleNamespace(sdk="third"), channel="web")
+    assert app.agents()["third"].by_channel == {}
+    app.add_adapter(primary, channel="web")
+    assert app.fastapi(extensions={}).state.configuration.adapters["third"].by_channel == {"web": primary}
+
+
+def test_inspection_checks_declared_frameworks_from_metadata_without_loading(monkeypatch):
+    from rb2.core.registration import ADAPTER_GROUP
+
+    monkeypatch.setattr("rb2.serve.configuration.discover_extensions", lambda: {})
+    # Loading this target would fail, so passing inspection proves nothing was imported.
+    declared = [EntryPoint("present", "rb2_tests_absent_adapter_module", ADAPTER_GROUP)]
+    real = importlib.metadata.entry_points
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda *, group: declared if group == ADAPTER_GROUP else real(group=group),
+    )
+
+    async def orphan(user_input):
+        yield  # pragma: no cover
+
+    built = []
+    app = rb2.create_app().agent(handler=orphan, name="orphan", framework="present")
+    app.add_adapter(type("Ready", (), {"sdk": "ready", "stream": lambda self, ctx: built.append(ctx)})())
+    app.inspect_features()
+    assert built == []
+
+    app.agent(handler=orphan, name="typo", framework="presnet")
+    with pytest.raises(ImportError, match="agent 'typo': no adapter for framework 'presnet'.*installed: present"):
+        app.inspect_features()
+
+    declared.append(EntryPoint("present", "rb2_tests_other_adapter_module", ADAPTER_GROUP))
+    with pytest.raises(ImportError, match="agent 'orphan'.*more than one adapter distribution"):
+        rb2.create_app().agent(handler=orphan, name="orphan", framework="present").inspect_features()
 
 
 def test_configuration_batch_is_atomic_and_identifies_the_bad_entry(monkeypatch):

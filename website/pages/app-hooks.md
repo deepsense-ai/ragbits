@@ -18,7 +18,7 @@ Start with `app = rb2.create_app()`. Most configuration methods return the app s
 | --- | --- |
 | `add_agent(agent, name=...)` | Registers an SDK object. Use `factory=` for a fresh object each turn. Pydantic AI is the default, with `framework=` selecting another SDK. |
 | `agent(...)` | Use `@app.agent` to keep the function or `app.agent(handler=fn)` to continue chaining. See [Setting up an agent](agents.html). |
-| `add_adapter(adapter)` | Registers a class adapter alongside agent functions. The adapter’s `sdk` is the agent name. |
+| `add_adapter(adapter)` | Registers a class adapter alongside agent functions. The adapter’s `sdk` is the agent name, and its `stream` must be callable. |
 | `subagent(...)` | Registers an agent another agent can call. Returns the declaration. See [Sub-agents](subagents.html). |
 | `add_channel(channel)`<br>`channel(channel_id)` | Serves a channel, and reads one back to configure it. See [Channels](channels.html). |
 | `configure([...])` | Applies a batch of feature declarations together. An entry is a factory's result, `rb2.disabled(id)`, `rb2.behind_feature_flag(ext)` or `rb2.in_debug(normal, debug=...)`. See [Extensions](extensions.html). |
@@ -38,7 +38,7 @@ Start with `app = rb2.create_app()`. Most configuration methods return the app s
 
 Read back declarations with `agents()`, `subagents()`, `channels()`, `routers()`, `mounts()`, `tasks()`, `themes()`, `feature_flags()` and `app_config()`.
 
-Use `app.inspect_features().explain("settings")` to see why a feature appears. `installed` reports package discovery, `enabled` means the feature is included in this build, and `available_by_default` also checks the feature payload and the flag default. An installed feature can be inactive until configured. The running server applies live flag changes to `/api/config`. Inspection checks policy conflicts, reserved agent names, agent rosters, feature payloads, flags and any explicitly configured frontend manifest before opening the database.
+Use `app.inspect_features().explain("settings")` to see why a feature appears. `installed` reports package discovery, `enabled` means the feature is included in this build, and `available_by_default` also checks the feature payload and the flag default. An installed feature can be inactive until configured. The running server applies live flag changes to `/api/config`. Inspection checks policy conflicts, reserved agent names, agent rosters, feature payloads, flags and any explicitly configured frontend manifest before opening the database. It also checks that an installed adapter distribution declares each agent function's `framework`, reading package metadata only: no adapter module is imported and no SDK agent or factory is built, so a misspelled framework fails here with the same `ImportError` a build would raise.
 
 ## Add your own routes
 

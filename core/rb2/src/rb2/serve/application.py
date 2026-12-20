@@ -55,11 +55,12 @@ from rb2.core.registration import (
     AdapterRegistration,
     NativeAgent,
     Registration,
-    adapter_name,
     build_adapters_for,
     register_agent,
     rosters_for,
+    validate_adapter,
     validate_channel_adapter,
+    validate_declared_frameworks,
 )
 from rb2.core.subagents import SubagentDeclaration, SubagentDriver, declare_subagent
 
@@ -395,9 +396,10 @@ class RagbitsApp:
     ) -> RagbitsApp:
         """Serve a ready-made adapter alongside function agents, under its stable sdk name.
 
-        A channel override must use the same SDK and memory format as the default.
+        The adapter needs an ``sdk`` name and a callable ``stream(ctx)``; it is checked here, not
+        on the first turn. A channel override must use the same SDK and memory format as the default.
         """
-        name = adapter_name(adapter)
+        name = validate_adapter(adapter)
         existing = self._registry.get(name)
         if channel is None:
             if existing is not None:
@@ -895,13 +897,19 @@ class RagbitsApp:
         return resolve_extensions(overrides=self._extension_overrides, disabled=self._disabled_extensions)
 
     def inspect_features(self, frontend_manifest: str | Path | None = None) -> FeaturePlan:
-        """Resolve and validate features without opening resources; optionally verify their UI bundle."""
+        """Resolve and validate features without opening resources; optionally verify their UI bundle.
+
+        Each function agent's framework must be declared by an installed adapter distribution. The
+        check reads package metadata only, so no adapter module, SDK agent or factory is created.
+        """
         from .configuration import ApplicationConfig
         from .feature_plan import FeaturePlan
 
         config = ApplicationConfig.resolve(
             application=self, extensions=None, adapters=None, erase_usage="tombstone", classify_inline=False
         )
+        # After configure hooks, which may declare agents of their own.
+        validate_declared_frameworks(self.agents())
         runtime = config.build_runtime(self, rosters=rosters_for(self.agents()))
         return FeaturePlan.resolve(
             self, config.extensions, payloads=runtime.feature_config(), frontend_manifest=frontend_manifest

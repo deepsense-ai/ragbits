@@ -343,11 +343,27 @@ def adapter_name(adapter: AgentAdapter) -> str:
     return name
 
 
+def validate_adapter(adapter: AgentAdapter) -> str:
+    """Check the structural ``AgentAdapter`` shape before serving it, and return its name.
+
+    Only ``sdk`` and a callable ``stream`` are required, so third-party classes that do not inherit
+    from any ragbits base still pass. Nothing is called: the stream is checked, not started.
+    """
+    name = adapter_name(adapter)
+    stream = getattr(adapter, "stream", None)
+    if not callable(stream):
+        found = "no stream" if stream is None else f"stream of type {type(stream).__name__}"
+        raise TypeError(f"adapter {name!r} must define a callable stream(ctx), found {found}")
+    if isinstance(adapter, type) and inspect.isfunction(stream):
+        raise TypeError(f"adapter {name!r} is the class {adapter.__qualname__}; pass an instance")
+    return name
+
+
 def validate_adapter_names(adapters: Mapping[str, AgentAdapter]) -> None:
-    """Both first contact and continuation must resolve to the same adapter."""
+    """Both first contact and continuation must resolve to the same adapter, which must be servable."""
     for name, adapter in adapters.items():
         _validate_name(name)
-        sdk = adapter_name(adapter)
+        sdk = validate_adapter(adapter)
         if name != sdk:
             raise ValueError(f"agent name {name!r} must match adapter.sdk {sdk!r}")
         attachment_kinds_of(adapter)  # a malformed declaration fails here, not on the first upload
@@ -451,6 +467,37 @@ def installed_frameworks() -> list[str]:
     return sorted({ep.name for ep in importlib.metadata.entry_points(group=ADAPTER_GROUP)})
 
 
+def validate_declared_frameworks(registry: Mapping[str, Registration]) -> None:
+    """Check that every function agent's framework resolves to one adapter distribution.
+
+    Reads entry-point metadata only: no adapter module is imported and no SDK agent or factory is
+    built, so inspection reports a misspelled or missing framework with the same message a build
+    would, without the build's side effects. Ready-made adapters need no framework entry point.
+    """
+    for name, registration in registry.items():
+        if isinstance(registration, AgentRegistration):
+            try:
+                _framework_entry_point(registration.framework)
+            except ImportError as exc:
+                raise ImportError(f"agent {name!r}: {exc}") from exc
+
+
+def _framework_entry_point(framework: str) -> importlib.metadata.EntryPoint:
+    """The one entry point declaring ``framework``, without loading it."""
+    try:
+        matches = unique_entry_points(ADAPTER_GROUP, name=framework)
+    except ValueError as exc:
+        raise ImportError(f"framework {framework!r} is declared by more than one adapter distribution: {exc}") from exc
+    if matches:
+        return matches[0]
+    installed = ", ".join(installed_frameworks())
+    raise ImportError(
+        f"no adapter for framework {framework!r}: install a distribution that declares the "
+        f'[project.entry-points."{ADAPTER_GROUP}"] {framework} entry point '
+        f"(e.g. rb2-adapters-{framework.split('_')[0]}); installed: {installed or 'none'}"
+    )
+
+
 def rosters_for(registry: dict[str, Registration]) -> dict[str, ExtensionRoster]:
     """``{agent name: roster}`` — what the runtime resolves each agent's agent space from."""
     return {name: registration.roster for name, registration in registry.items()}
@@ -474,18 +521,7 @@ def adapter_module(framework: str) -> Any:
     target are not a conflict: one distribution discovered twice (an editable install shadowing a
     regular one) is a messy venv, not an ambiguous one.
     """
-    try:
-        matches = unique_entry_points(ADAPTER_GROUP, name=framework)
-    except ValueError as exc:
-        raise ImportError(f"framework {framework!r} is declared by more than one adapter distribution: {exc}") from exc
-    if matches:
-        return matches[0].load()
-    installed = ", ".join(installed_frameworks())
-    raise ImportError(
-        f"no adapter for framework {framework!r}: install a distribution that declares the "
-        f'[project.entry-points."{ADAPTER_GROUP}"] {framework} entry point '
-        f"(e.g. rb2-adapters-{framework.split('_')[0]}); installed: {installed or 'none'}"
-    )
+    return _framework_entry_point(framework).load()
 
 
 def build_adapters_for(registry: dict[str, Registration]) -> dict[str, AgentAdapter]:

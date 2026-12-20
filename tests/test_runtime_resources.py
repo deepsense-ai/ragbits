@@ -17,6 +17,10 @@ from rb2.permissions import permissions, permissions_for
 from rb2.serve.resources import resources_of, runtime_of
 
 
+def _unstreamed(ctx):  # a structural adapter stub never asked for a turn
+    raise AssertionError("not streamed")
+
+
 async def test_headless_lifespan_binds_feature_services_and_closes_store(tmp_path: Path) -> None:
     extension = permissions(scopes=["reports:read"])
     runtime = AgentRuntime(extensions={extension.id: extension})
@@ -172,7 +176,7 @@ async def test_headless_shutdown_drains_only_its_own_turns(tmp_path: Path) -> No
 def test_deferred_open_preserves_constructor_adapters_unless_overridden(db_conn):
     from types import SimpleNamespace
 
-    adapter = SimpleNamespace(sdk="primary")
+    adapter = SimpleNamespace(sdk="primary", stream=_unstreamed)
     runtime = AgentRuntime(adapters={"primary": adapter})
     with pytest.raises(ValueError, match="adapter.sdk"):
         runtime.open(db_conn, {"alias": adapter})

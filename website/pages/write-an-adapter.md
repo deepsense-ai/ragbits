@@ -34,6 +34,8 @@ class AgentAdapter(Protocol):
 - `sdk` is the name the adapter is served under. A conversation is pinned to it on its first turn, and its usage rows carry it. An adapter built for a registered agent function takes the agent's registered name.
 - `stream(ctx)` returns an async iterator of AG-UI events for one turn, from `RUN_STARTED` to `RUN_FINISHED`. Make it an async generator, so the runtime can close it.
 
+`app.add_adapter()`, `app.fastapi(adapters=...)`, `build_fastapi_app(adapters=...)` and a runtime opened with an adapter map all check this shape before serving: an adapter without an `sdk` name or a callable `stream` fails with a `TypeError` that names it, as does a class passed where an instance belongs. The check reads the attributes and never calls `stream`.
+
 ### What the turn context gives you
 
 | Field | What it holds |
@@ -183,7 +185,7 @@ Re-export `build_adapter` from `ragbits_adapters_acme/__init__.py` so the entry 
 
 `decode`, `encode`, `AcmeMapper`, `AcmeResult`, `calls_of` and `totals_of` stand for the parts specific to your SDK. Pydantic AI supplies a native final result event. The OpenAI Agents and Ragbits v1 packages provide `stream_run()` to forward the completed handle after the events. A failed or cancelled run must never produce a success result.
 
-An SDK that runs its own loop, with no agent object for a function to drive, can skip the function form. The Claude and Pi adapters do: their `build_adapter` raises, and an app serves the adapter object with `app.add_adapter(adapter)`. For an explicit `fastapi(adapters=...)` map, each key must equal the adapter’s `sdk` or the server refuses to build. See [Setting up an agent](agents.html).
+An SDK that runs its own loop, with no agent object for a function to drive, can skip the function form. The Claude and Pi adapters do: their `build_adapter` raises, and an app serves the adapter object with `app.add_adapter(adapter)`. For an explicit `fastapi(adapters=...)` map, each key must equal the adapter’s `sdk` and each adapter must have a callable `stream`, or the server refuses to build. See [Setting up an agent](agents.html).
 
 ### Serve SDK objects and factories
 

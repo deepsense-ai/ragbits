@@ -17,6 +17,10 @@ from rb2.serve import configuration, lifecycle
 from rb2.serve.app import build_fastapi_app
 
 
+def _unstreamed(ctx):  # a structural adapter stub never asked for a turn
+    raise AssertionError("not streamed")
+
+
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch):
     for name in (
@@ -39,7 +43,7 @@ async def test_empty_and_populated_apps_never_inherit_global_or_other_app_agents
 
     def build(reg):
         builds.append(reg.name)
-        return SimpleNamespace(sdk=reg.name)
+        return SimpleNamespace(sdk=reg.name, stream=_unstreamed)
 
     monkeypatch.setattr(registration, "adapter_module", lambda framework: SimpleNamespace(build_adapter=build))
 
@@ -78,7 +82,7 @@ def test_explicit_adapters_do_not_build_replaced_registrations(monkeypatch):
 def test_reserved_agent_names_fail_inspection_and_build_before_acquiring_resources(monkeypatch):
     reserve = Extension("archive", data=Data(reserved_sdks=("excerpt",)))
     monkeypatch.setattr(configuration, "discover_extensions", lambda: {"archive": reserve})
-    app = rb2.create_app().add_adapter(SimpleNamespace(sdk="excerpt"))
+    app = rb2.create_app().add_adapter(SimpleNamespace(sdk="excerpt", stream=_unstreamed))
     with pytest.raises(ValueError, match="excerpt.*reserved"):
         app.inspect_features()
     with pytest.raises(ValueError, match="excerpt.*reserved"):
@@ -97,7 +101,7 @@ async def test_reserved_agent_names_fail_before_headless_schema_application():
     runtime = AgentRuntime(extensions={"archive": Extension("archive", data=Data(reserved_sdks=("excerpt",)))})
     with pytest.raises(ValueError, match="excerpt.*reserved"):
         async with runtime.lifespan(
-            lambda: pytest.fail("database opened"), {"excerpt": SimpleNamespace(sdk="excerpt")}
+            lambda: pytest.fail("database opened"), {"excerpt": SimpleNamespace(sdk="excerpt", stream=_unstreamed)}
         ):
             pytest.fail("entered lifespan")
 
@@ -531,14 +535,17 @@ async def test_agent_rosters_are_app_owned_and_do_not_disable_core_space(db):
     first.agent(agent, name="same", extensions=["b", "a"], rest="skip")
     second.agent(agent, name="same", extensions=["a"], rest="skip")
     for owner, expected in ((first, ["b", "a"]), (second, ["a"])):
-        app = owner.fastapi(db=db, adapters={"same": SimpleNamespace(sdk="same")}, extensions=extensions)
+        adapters = {"same": SimpleNamespace(sdk="same", stream=_unstreamed)}
+        app = owner.fastapi(db=db, adapters=adapters, extensions=extensions)
         async with app.router.lifespan_context(app):
             assert [name for name, _ in app.state.runtime.agent_space("same").turn_hooks] == expected
             assert set(app.state.extensions) == {"a", "b"}
     assert entered == ["b", "b"]
     second.disable("a")
     with pytest.raises(ValueError, match="pins extension"):
-        second.fastapi(adapters={"same": SimpleNamespace(sdk="same")}, extensions={"b": extensions["b"]})
+        second.fastapi(
+            adapters={"same": SimpleNamespace(sdk="same", stream=_unstreamed)}, extensions={"b": extensions["b"]}
+        )
 
 
 async def test_channel_start_accepts_a_future_and_cancels_it_on_shutdown(db):
@@ -576,7 +583,7 @@ async def test_overlapping_apps_can_stop_in_either_order_without_leaking_signal_
 
 
 def test_runtime_close_detaches_resources_without_closing_the_callers_database(db):
-    first = {"first": SimpleNamespace(sdk="first")}
+    first = {"first": SimpleNamespace(sdk="first", stream=_unstreamed)}
     runtime = AgentRuntime(db, first)
     assert runtime.is_open
     runtime.close()
@@ -593,7 +600,7 @@ def test_runtime_close_detaches_resources_without_closing_the_callers_database(d
     assert runtime.is_open
     assert runtime.adapters == {}
     runtime.close()
-    second = {"second": SimpleNamespace(sdk="second")}
+    second = {"second": SimpleNamespace(sdk="second", stream=_unstreamed)}
     runtime.open(db, second)
     assert runtime.db is db
     assert runtime.adapters == second
