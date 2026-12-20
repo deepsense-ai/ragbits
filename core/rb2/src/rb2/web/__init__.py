@@ -326,6 +326,7 @@ class WebChannel:
         # ``rb2.serve`` package, whose application module names ``WebChannel`` at runtime, so a
         # top-level import would make ``import rb2.web`` re-enter this half-initialized module.
         from rb2.serve.client_config import client_config
+        from rb2.serve.openapi_models import WEB_CONFIG_RESPONSES
 
         router = APIRouter()
         ui_plugins = web_plugin_ids(runtime.extensions)
@@ -375,7 +376,7 @@ class WebChannel:
                 raise StarletteHTTPException(status_code=404, detail="no such theme")
             return Response(sheet, media_type="text/css", headers={"Cache-Control": "no-cache"})
 
-        @router.get("/api/config")
+        @router.get("/api/config", response_model=None, responses=WEB_CONFIG_RESPONSES)
         async def api_config(request: Request) -> dict:
             payload = copy.deepcopy(_CONFIG_RESPONSE)
             common = await client_config(request.app, runtime)

@@ -90,6 +90,14 @@ from .launcher import INSTANCE_ENV
 from .lifecycle import ApplicationLifecycle
 from .mounts import Mount, attach_mounts
 from .observability import observability_router
+from .openapi_models import (
+    BLOB_RESPONSES,
+    CONVERSATION_ACTIVITY_RESPONSES,
+    CONVERSATION_LIST_RESPONSES,
+    CONVERSATION_REPLAY_RESPONSES,
+    CONVERSATION_USAGE_RESPONSES,
+    HEALTH_RESPONSES,
+)
 from .routes import api_endpoints, route_key
 from .subagent_console import subagent_console_router
 from .welcome import welcome_router
@@ -409,13 +417,15 @@ def build_fastapi_app(
         _configure_observability()
 
     # --- history endpoints ---------------------------------------------------------------------
+    # Schemas and expected refusals are documented in `openapi_models`, without validating the
+    # payloads: extensions add keys to them on the way out.
 
-    @app.get("/api/conversations")
+    @app.get("/api/conversations", response_model=None, responses=CONVERSATION_LIST_RESPONSES)
     async def list_conversations(request: Request, principal: Principal = Depends(get_principal)) -> dict:
         """The caller's conversations, latest first — see ``AgentRuntime.list_conversations``."""
         return await request.app.state.runtime.list_conversations(principal)
 
-    @app.get("/api/conversations/replay")
+    @app.get("/api/conversations/replay", response_model=None, responses=CONVERSATION_REPLAY_RESPONSES)
     async def get_conversation(
         conversation_id: Annotated[str, Query(min_length=1)],
         request: Request,
@@ -429,7 +439,7 @@ def build_fastapi_app(
             raise HTTPException(status_code=404, detail="unknown conversation")
         return payload
 
-    @app.get("/api/conversations/activity")
+    @app.get("/api/conversations/activity", response_model=None, responses=CONVERSATION_ACTIVITY_RESPONSES)
     async def get_conversation_activity(
         conversation_id: Annotated[str, Query(min_length=1)],
         request: Request,
@@ -442,7 +452,7 @@ def build_fastapi_app(
             raise HTTPException(status_code=404, detail="unknown conversation")
         return payload
 
-    @app.get("/api/conversations/usage")
+    @app.get("/api/conversations/usage", response_model=None, responses=CONVERSATION_USAGE_RESPONSES)
     async def get_conversation_usage(
         conversation_id: Annotated[str, Query(min_length=1)],
         request: Request,
@@ -458,7 +468,7 @@ def build_fastapi_app(
 
     # --- artifact download -----------------------------------------------------------------------
 
-    @app.get("/blobs/{blob_id}")
+    @app.get("/blobs/{blob_id}", response_class=Response, responses=BLOB_RESPONSES)
     async def get_blob(blob_id: str, request: Request, principal: Principal = Depends(get_principal)) -> Response:
         """Download an artifact's bytes — see ``AgentRuntime.read_blob``; anything it will not hand
         over 404s. Sharing this download is what lets images and artifacts in a shared
@@ -547,7 +557,7 @@ def build_fastapi_app(
 
     # --- liveness ----------------------------------------------------------------------------
 
-    @app.get("/health")
+    @app.get("/health", response_model=None, responses=HEALTH_RESPONSES)
     async def health() -> dict:
         """Liveness, plus *whose* liveness.
 

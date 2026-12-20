@@ -16,6 +16,8 @@ The web chat is three packages in [`channels/web/packages`](https://github.com/d
 
 For a custom client, call `runAgent` from `@ragbits/agui` with a `RunAgentInput`. The server describes this JSON body under `POST /agui` in OpenAPI. Use `RunInputMessage[]` for outgoing messages and keep `AguiMessage` for replay. Every outgoing message needs an `id` and a `role`. An inline attachment needs `mimeType` on its `data` source. A `url` source may omit it.
 
+The read routes a client calls besides it are described there too: the conversation list, replay, activity and usage, `GET /api/config`, `GET /health` and `GET /blobs/{blob_id}`. Each names its response schema and the refusals to expect, such as `401` before sign-in and `404` for a conversation or blob the caller may not read. Extensions add keys to these payloads, so the schemas allow extra properties: ignore the keys you do not know. A blob downloads as binary in the media type it was stored with, always as an attachment.
+
 ```ts
 import { newId, type RunAgentInput } from '@ragbits/agui'
 

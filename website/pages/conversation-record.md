@@ -95,6 +95,7 @@ Opening an old conversation does not call the model. `GET /api/conversations/rep
 - `user` is the turn's input. The live stream never echoes the user's message, so the log keeps it apart.
 - A replay requested right after a reply waits, up to 75 seconds, for a turn still being saved, so a reload does not miss it.
 - A conversation the caller may not read is a `404`, the same as a wrong id.
+- Extensions add keys, such as `feedback`, `conversation_rating` and `files`. The server's OpenAPI document describes the payload as `ConversationReplay` and leaves room for them.
 
 **What does not replay:** events added after the commit. Epilogue cards, after-reply suggestions and anything an `after_commit` hook emits are live only and gone on reload. State that must survive belongs in an extension's own tables.
 

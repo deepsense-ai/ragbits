@@ -216,6 +216,38 @@ def test_agui_openapi_describes_bounded_input_and_event_stream():
     assert {"413", "422", "429"} <= post["responses"].keys()
 
 
+def test_core_read_routes_document_responses_and_refusals():
+    from rb2.web import WebChannel
+
+    doc = rb2.create_app().fastapi(extensions={"web": WebChannel().extension()}).openapi()
+    schemas = doc["components"]["schemas"]
+
+    def body(path, status="200", media="application/json"):
+        return doc["paths"][path]["get"]["responses"][status]["content"][media]["schema"]
+
+    for path, model in {
+        "/api/conversations": "ConversationList",
+        "/api/conversations/replay": "ConversationReplay",
+        "/api/conversations/activity": "ConversationActivity",
+        "/api/conversations/usage": "ConversationUsage",
+        "/health": "Health",
+        "/api/config": "WebConfig",
+    }.items():
+        assert body(path) == {"$ref": f"#/components/schemas/{model}"}
+        # Extensions add keys on the way out, so every documented payload stays open.
+        assert schemas[model]["additionalProperties"] is True
+    for path in ("/api/conversations/replay", "/api/conversations/activity", "/api/conversations/usage"):
+        responses = doc["paths"][path]["get"]["responses"]
+        assert {"401", "404", "422"} <= responses.keys()
+        assert body(path, "404") == {"$ref": "#/components/schemas/ErrorResponse"}
+    assert "sections" not in schemas["ConversationList"]["required"]
+
+    blob = doc["paths"]["/blobs/{blob_id}"]["get"]["responses"]
+    assert blob["200"]["content"] == {"*/*": {"schema": {"type": "string", "format": "binary"}}}
+    assert {"Content-Disposition", "X-Content-Type-Options"} <= blob["200"]["headers"].keys()
+    assert {"401", "404"} <= blob.keys()
+
+
 @pytest.mark.parametrize("sdk", ["claude", "langgraph", "openai", "pi", "pydantic", "ragbits"])
 def test_adapter_tools_and_context_select_the_same_capability(sdk):
     from rb2.core.capability import reset_turn_capabilities, set_turn_capabilities
