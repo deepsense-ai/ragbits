@@ -106,11 +106,7 @@ List the extension with the registrations and the two stores. The in-memory ones
 from ops import registrations as ops_workflows
 from rb2.workflows import MemoryConfigStore, MemoryRunHistory, workflows
 
-app.configure(
-    [
-        workflows(*ops_workflows(), configs=MemoryConfigStore(), history=MemoryRunHistory()),
-    ]
-)
+app.use(workflows(*ops_workflows(), configs=MemoryConfigStore(), history=MemoryRunHistory()))
 ```
 
 ## What people see {#what-people-see}

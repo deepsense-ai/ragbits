@@ -21,7 +21,7 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-settings
 ```
 
-Installing the package changes nothing. Until the app declares a form there is no <i>Settings</i> entry, nothing is read per turn and nothing can be saved. It is on once the app lists `settings(form=...)` in `app.configure([...])`.
+Installing the package changes nothing. Until the app declares a form there is no <i>Settings</i> entry, nothing is read per turn and nothing can be saved. It is on once the app passes `settings(form=...)` to `app.use(...)`.
 
 Write the form as a pydantic model. Each field becomes one control; its `title` is the label and its default is what the form shows before the person saves anything.
 
@@ -44,7 +44,7 @@ Hand the extension the model's JSON Schema. The example imports the factory as `
 ```python title="server.py"
 from rb2.settings import settings as settings_form
 
-app.configure([settings_form(form=Preferences.model_json_schema())])
+app.use(settings_form(form=Preferences.model_json_schema()))
 ```
 
 Request `settings` in the agent function. The extension combines saved answers with valid overrides for this turn. Read missing fields with a default.

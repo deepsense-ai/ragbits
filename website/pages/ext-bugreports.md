@@ -21,17 +21,15 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-bugreports
 ```
 
-Bug reports work as soon as the package is installed: the button appears, reports are stored and the console lists them. List it in `app.configure([...])` only to change the wording or to send reports somewhere else.
+Bug reports work as soon as the package is installed: the button appears, reports are stored and the console lists them. Pass it to `app.use(...)` only to change the wording or to send reports somewhere else.
 
 The example app sets the consent line, the sentence the filer ticks before any turn is shared:
 
 ```python title="server.py"
 from rb2.bugreports import bugreports
 
-app.configure(
-    [
-        bugreports(consent_label="This conversation contains no customer passwords or card numbers."),
-    ]
+app.use(
+    bugreports(consent_label="This conversation contains no customer passwords or card numbers.")
 )
 ```
 

@@ -28,11 +28,7 @@ Acme lists it to state its choice in code. An organisation link is one link per 
 ```python title="server.py"
 from rb2.shares import shares
 
-app.configure(
-    [
-        shares(org_links=True),
-    ]
-)
+app.use(shares(org_links=True))
 ```
 
 Two optional functions connect sharing to systems outside the server. A user suggester answers "who could I mean" while the owner types. A share notifier is told after a share is stored, so you can post a message. Here `acme_directory` and `acme_slack` stand for your own clients.

@@ -22,7 +22,7 @@ uv add rb2-auth
 uv add rb2-auth-google     # one package per identity provider you sign people in with
 ```
 
-Auth works as soon as it is installed: with nothing listed, it accepts whoever the launcher signed in. List it in `app.configure([...])` to say which providers the app admits and who gets a console role.
+Auth works as soon as it is installed: with nothing listed, it accepts whoever the launcher signed in. Pass it to `app.use(...)` to say which providers the app admits and who gets a console role.
 
 For local work, use the developer sign-in: a page where you describe the person you want to be. Declare it for the launcher in `ragbits.toml`:
 
@@ -38,13 +38,11 @@ Then admit it in the app. `console_role` is a function from the signed-in user t
 ```python title="server.py"
 from rb2.auth import DeveloperSignInProvider, auth
 
-app.configure(
-    [
-        auth(
-            providers=[DeveloperSignInProvider()],
-            console_role=lambda user: "admin" if "admin" in user.metadata.get("roles", ()) else None,
-        )
-    ]
+app.use(
+    auth(
+        providers=[DeveloperSignInProvider()],
+        console_role=lambda user: "admin" if "admin" in user.metadata.get("roles", ()) else None,
+    )
 )
 ```
 
@@ -74,7 +72,7 @@ On the app side, install the provider's package. Each one offers itself when its
 ```python title="server.py"
 from rb2.auth import auth, installed_providers_from_env
 
-app.configure([auth(providers=installed_providers_from_env())])  # every installed provider whose variables are set
+app.use(auth(providers=installed_providers_from_env()))  # every installed provider whose variables are set
 ```
 
 A stated list is closed: a sign-in through a provider that is not on it is refused, and if no provider's variables are set the list is empty and nobody gets in. To keep the developer sign-in out of production, pick the list by build with `in_debug(...)`, shown in [Configure in one place](extensions.html#configure-in-one-place).

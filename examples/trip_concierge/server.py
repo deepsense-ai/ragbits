@@ -99,13 +99,11 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     # be answered and be read as.
     slack_conns = conns if conns is not None else connections()
     if conns is None:
-        app.configure([slack_conns])
+        app.use(slack_conns)
     declare_slack_link(
         slack_conns, client_id=SLACK["SLACK_CLIENT_ID"] or "", client_secret=SLACK["SLACK_CLIENT_SECRET"] or ""
     )
-    app.configure(
-        [rb2.permissions.permissions(scopes=[*slack_conns.scopes()], role_names=[SLACK_SERVICE_ACCOUNT_ROLE])]
-    )
+    app.use(rb2.permissions.permissions(scopes=[*slack_conns.scopes()], role_names=[SLACK_SERVICE_ACCOUNT_ROLE]))
 
 
 if __name__ == "__main__":

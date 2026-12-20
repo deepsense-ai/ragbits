@@ -34,12 +34,12 @@ async def cites_a_source(conversation: Conversation) -> float:
     return float(any(m.role == "assistant" and "Source:" in m.text for m in conversation.messages))
 ```
 
-Register it under an id and a title. Listing the extension in `app.configure([...])` replaces the installed default with one that also knows your metric.
+Register it under an id and a title. Passing the extension to `app.use(...)` replaces the installed default with one that also knows your metric.
 
 ```python title="server.py"
 from rb2.evaluations import Metric, evaluations
 
-app.configure([evaluations(Metric("cites_source", "Cites a help-centre source", cites_a_source, version="1"))])
+app.use(evaluations(Metric("cites_source", "Cites a help-centre source", cites_a_source, version="1")))
 ```
 
 The rest happens in the console. Under <i>Evaluations</i>, choose <i>New evaluation</i>, select conversations whose `topic` label is `refunds`, add the metric `cites_source` with a minimum score of 1, save, and press <i>Queue run</i>. The `topic` label comes from [annotations](ext-annotations.html).

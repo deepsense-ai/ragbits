@@ -7,7 +7,7 @@ row per support conversation, with a channel, a queue, satisfaction and handling
 it may open. Compare :mod:`shop_orders`, which is a different domain with native analytics off.
 
 Nothing here is launcher, console or frontend code: the dataset is a descriptor plus a provider, and
-``app.configure([analytics(datasets=[...])])`` is the whole integration.
+``app.use(analytics(datasets=[...]))`` is the whole integration.
 
 Run it under the launcher — the dataset routes answer only a launcher-signed call. The steps are
 in ``README.md`` next to this file.
@@ -147,7 +147,7 @@ SUPPORT = Dataset(
 def build_app() -> rb2.RagbitsApp:
     app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Support desk"))
     # Native conversation analytics stays on; the support dataset is added beside it.
-    app.configure([analytics(datasets=[SUPPORT])])
+    app.use(analytics(datasets=[SUPPORT]))
     return app
 
 

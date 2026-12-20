@@ -53,7 +53,7 @@ app.add_channel(WebChannel())
 
 HERE = Path(__file__).resolve().parent
 
-app.configure([skills(HERE / "skills")])
+app.use(skills(HERE / "skills"))
 ```
 
 The model opens a skill through a tool, and it learns which skills exist from the skill menu, a context block. A `/skill` the person picks arrives as a context block too. So the agent must get both the turn's tools and its context blocks. The Claude and Pi adapters attach both themselves. Acme Helpdesk is a Pydantic AI agent, and `RagbitsTools(context=True)` gives it both. Use your own `MODEL` and `INSTRUCTIONS` here.
@@ -98,7 +98,7 @@ from rb2.skills import SkillPublisher
 
 def install_company_skills(tenant_id: str, read_main, publisher: SkillPublisher):
     procedures = skills(HERE / "skills", publisher=publisher)
-    app.configure([procedures])
+    app.use(procedures)
 
     async def sync_company(task):
         db = task.runtime.db

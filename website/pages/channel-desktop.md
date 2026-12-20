@@ -31,7 +31,7 @@ from rb2.auth import auth
 from rb2.desktop import desktop
 
 app = rb2.create_app()
-app.configure([auth(authorization_server=True)])  # lets the app sign people in
+app.use(auth(authorization_server=True))  # lets the app sign people in
 app.add_channel(  # enables Open in browser
     WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST")).set_title("Acme Helpdesk")
 )

@@ -133,7 +133,7 @@ meta:
 Install it, then give it a `cipher`. See [Configure in one place](extensions.html#configure-in-one-place).
 
 ```python title="server.py"
-app.configure([memory(cipher=...)])
+app.use(memory(cipher=...))
 ```
 
 | Option | What it does |

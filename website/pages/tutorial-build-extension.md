@@ -140,7 +140,7 @@ def notes(*, max_notes: int = 20) -> Extension:
 
 
 app = rb2.create_app()
-app.configure([notes(max_notes=10)])</code></pre>
+app.use(notes(max_notes=10))</code></pre>
 <ul>
 <li><code>Turn(capability=...)</code> runs on every turn of every agent whose roster includes <code>notes</code>.</li>
 <li><code>Data(...)</code> creates the table at boot and erases it with conversations and tenants.</li>
@@ -191,7 +191,7 @@ notes = "rb2.notes:extension"</code></pre>
 <pre data-lang="python" data-file="src/rb2/notes/__init__.py"><code>from .router import NotesCapability, NotesSettings, router
 from .store import EXTENSION_ID, SCHEMA, erase_conversation, erase_tenant</code></pre>
 <p>In the root <code>pyproject.toml</code>, add <code>"rb2-notes"</code> to <code>project.dependencies</code> and <code>rb2-notes = { workspace = true }</code> under <code>[tool.uv.sources]</code>. The workspace already includes <code>extensions/*</code>. Run <code>uv sync</code>. For a server-only extension, run <code>uv build --wheel extensions/rb2-notes</code> now. With <code>--ui</code>, build the browser assets first as shown in the last step.</p>
-<p>In the application replace the inline definitions with <code>from rb2.notes import notes</code> and keep <code>import rb2</code>, <code>app = rb2.create_app()</code> and <code>app.configure([notes(max_notes=10)])</code>. Use a fresh database for this exercise. The packaged extension has a different schema owner from the inline version.</p>
+<p>In the application replace the inline definitions with <code>from rb2.notes import notes</code> and keep <code>import rb2</code>, <code>app = rb2.create_app()</code> and <code>app.use(notes(max_notes=10))</code>. Use a fresh database for this exercise. The packaged extension has a different schema owner from the inline version.</p>
 </li>
 
 <li class="step">

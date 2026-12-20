@@ -21,7 +21,7 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-voice rb2-voice-mistral rb2-voice-elevenlabs   # the extension, and the providers you want
 ```
 
-Voice stays off until it has a voice provider: the object that makes the vendor call. Installed with none, it serves no routes. You give it one in either of two ways: pass it to `voice(...)` in `app.configure([...])`, or install a provider package and set its API key, with nothing in code.
+Voice stays off until it has a voice provider: the object that makes the vendor call. Installed with none, it serves no routes. You give it one in either of two ways: pass it to `voice(...)` in `app.use(...)`, or install a provider package and set its API key, with nothing in code.
 
 Voxtral (Mistral), ElevenLabs and VoxType ship as packages. One provider can do both directions, or you can split them: a transcriber for speech to text, a synthesizer for text to speech.
 
@@ -30,12 +30,8 @@ from rb2.voice import voice
 from rb2.voice_elevenlabs import elevenlabs
 from rb2.voice_mistral import mistral
 
-app.configure(
-    [
-        voice(
-            transcriber=mistral(), synthesizer=elevenlabs(voice_id="...")
-        ),  # keys from MISTRAL_API_KEY and ELEVENLABS_API_KEY
-    ]
+app.use(
+    voice(transcriber=mistral(), synthesizer=elevenlabs(voice_id="..."))  # keys from MISTRAL_API_KEY and ELEVENLABS_API_KEY
 )
 ```
 
@@ -62,7 +58,7 @@ class SilentVoice:
         return Audio(data=out.getvalue(), media_type="audio/wav")
 
 
-app.configure([voice(provider=SilentVoice())])
+app.use(voice(provider=SilentVoice()))
 ```
 
 To configure nothing in code, leave `voice` out of the list and set `MISTRAL_API_KEY` or `ELEVENLABS_API_KEY`. Each installed provider package turns itself on where its key is set.

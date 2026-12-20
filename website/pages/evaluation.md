@@ -32,13 +32,11 @@ def classify_topic(turn: TurnText) -> list[str]:
     return labels or ["other"]
 
 
-app.configure(
-    [
-        annotations(
-            topic=Annotator(labels=("billing", "shipping", "other"), classify=classify_topic, version="1"),
-            sensitive=Annotator(labels=("sensitive", "other"), classify=classify_sensitive, phase="before"),
-        )
-    ]
+app.use(
+    annotations(
+        topic=Annotator(labels=("billing", "shipping", "other"), classify=classify_topic, version="1"),
+        sensitive=Annotator(labels=("sensitive", "other"), classify=classify_sensitive, phase="before"),
+    )
 )
 ```
 
@@ -86,15 +84,13 @@ async def used_order_lookup(conversation: Conversation) -> float:
     return 1.0 if "order_status" in conversation.tools else 0.0
 
 
-app.configure(
-    [
-        evaluations(
-            Metric("helpfulness", "Helpfulness (LLM judge)", helpfulness, version="1"),
-            Metric("order_lookup", "Looked the order up", used_order_lookup, version="1"),
-            concurrency=2,
-            metric_timeout=60,
-        )
-    ]
+app.use(
+    evaluations(
+        Metric("helpfulness", "Helpfulness (LLM judge)", helpfulness, version="1"),
+        Metric("order_lookup", "Looked the order up", used_order_lookup, version="1"),
+        concurrency=2,
+        metric_timeout=60,
+    )
 )
 ```
 
@@ -133,13 +129,11 @@ async def respond(request: TargetRequest) -> TargetReply:
     )
 
 
-app.configure(
-    [
-        simulations(
-            SimulationTarget(id="support-staging", title="Support agent (staging)", respond=respond),
-            simulated_user=ScriptedSimulatedUser(),
-        )
-    ]
+app.use(
+    simulations(
+        SimulationTarget(id="support-staging", title="Support agent (staging)", respond=respond),
+        simulated_user=ScriptedSimulatedUser(),
+    )
 )
 ```
 

@@ -50,20 +50,18 @@ async def classify_sensitive(turn: TurnText) -> str:
     return "sensitive" if any(w in text for w in ("password", "card number", "iban", "pesel")) else "other"
 ```
 
-Then declare the dimensions in the app's one `app.configure([...])` call. The keyword is the dimension's name.
+Then declare the dimensions in `app.use(annotations(...))`. The keyword is the dimension's name.
 
 ```python title="server.py"
 from rb2.annotations import Annotator, annotations, single_label
 
-app.configure(
-    [
-        annotations(
-            topic=Annotator(labels=TOPICS, classify=classify_topic, render=single_label, version="v1"),
-            sensitive=Annotator(
-                labels=("other", "sensitive"), classify=classify_sensitive, render=single_label, version="v1"
-            ),
-        )
-    ]
+app.use(
+    annotations(
+        topic=Annotator(labels=TOPICS, classify=classify_topic, render=single_label, version="v1"),
+        sensitive=Annotator(
+            labels=("other", "sensitive"), classify=classify_sensitive, render=single_label, version="v1"
+        ),
+    )
 )
 ```
 

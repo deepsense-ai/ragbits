@@ -8,7 +8,7 @@ Two application workflows served through `rb2-workflows` to the launcher console
 | `reindex` | `ReindexJobs` background adapter with `cancel` | `202` run handle, status polling, cancellation, disabled until an operator enables it |
 
 `ops.py` holds the registrations and executors (plain application code); `server.py` composes
-them with in-memory storage adapters through `app.configure([workflows(...)])`.
+them with in-memory storage adapters through `app.use(workflows(...))`.
 
 ```sh
 uv run examples/workflow_ops/server.py

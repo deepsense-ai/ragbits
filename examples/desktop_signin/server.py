@@ -35,7 +35,7 @@ agent = Agent(
 
 
 app = rb2.create_app()
-app.configure([auth(authorization_server=True)])
+app.use(auth(authorization_server=True))
 app.add_channel(desktop(title="Desktop sign-in", hotkey="Ctrl+Shift+Space", agent="desk"))
 
 

@@ -21,7 +21,7 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-onboarding
 ```
 
-Installing the package changes nothing. Both parts are off until the app declares them: the chat shows nothing and the routes answer 404. Turn on either or both by listing `onboarding(...)` in `app.configure([...])`.
+Installing the package changes nothing. Both parts are off until the app declares them: the chat shows nothing and the routes answer 404. Turn on either or both by passing `onboarding(...)` to `app.use(...)`.
 
 ```python title="server.py"
 from pathlib import Path
@@ -30,7 +30,7 @@ from rb2.onboarding import onboarding
 
 HERE = Path(__file__).resolve().parent
 
-app.configure([onboarding(tour=True, release_notes=HERE / "release_notes")])
+app.use(onboarding(tour=True, release_notes=HERE / "release_notes"))
 ```
 
 The tour needs nothing more. For <i>What's new</i>, put one Markdown file per release in that directory, named `YYYY-MM-DD.md` or `YYYY-MM-DD-slug.md`. A `title:` line between two `---` lines at the top is optional.

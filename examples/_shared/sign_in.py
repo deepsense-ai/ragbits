@@ -3,7 +3,7 @@
 Shared verbatim by ``pydantic_travel``, ``openai_travel`` and ``claude_travel``, the way the
 connected tool classes beside this file are. Adding a provider is a line here and nothing else:
 each of the three servers calls :func:`sign_in_providers` and passes the result to
-``app.configure([auth(...)])``.
+``app.use(auth(...))``.
 
 Sharing it is not only about repetition. Every ``redirect_uri`` below is built from ``BASE_URL``,
 and each one has to be registered at its issuer *character for character* — so three copies of this
@@ -14,7 +14,7 @@ Deleting a provider here removes that way in from the routes, from ``/api/auth/p
 sign-in screen and from the console's create-user form at once, because all four read this one
 registry.
 
-The alternative is to pass nothing (``app.configure([auth()])``) and let the environment decide
+The alternative is to pass nothing (``app.use(auth())``) and let the environment decide
 (each installed issuer's variables — ``GOOGLE_CLIENT_ID``, ``SLACK_CLIENT_ID``, ``GITHUB_CLIENT_ID`` —
 then ``OIDC_ISSUER`` / ``LOCAL_PASSWORD_AUTH``); the two are mutually exclusive,
 because which one wins would otherwise be guesswork.

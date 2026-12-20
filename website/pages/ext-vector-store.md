@@ -48,7 +48,7 @@ class HashingEmbedder:
         return self._embed(text)
 
 
-app.configure([vector_store(embedding_strategy=HashingEmbedder())])
+app.use(vector_store(embedding_strategy=HashingEmbedder()))
 ```
 
 The store exists once the server runs. A background task picks it up, creates the index for the default tenant and stores the articles. A per-tenant lock keeps a turn from searching the index between its creation and its fill. `HELP_CENTRE` is a list of `(slug, title, body)` tuples, and `upsert_text` embeds each text with your strategy.

@@ -21,12 +21,12 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-analytics
 ```
 
-Analytics works as soon as it is installed and needs no configuration: it adds no tables and no step to the turn. Listing it in `app.configure([...])` states that the app runs it.
+Analytics works as soon as it is installed and needs no configuration: it adds no tables and no step to the turn. Passing it to `app.use(...)` states that the app runs it.
 
 ```python title="server.py"
 from rb2.analytics import analytics
 
-app.configure([analytics()])
+app.use(analytics())
 ```
 
 The dashboard is a page of the console, which the launcher serves at `/admin/analytics`. Run the app behind the launcher to see it. A server started on its own announces no panel, because there is no console to draw it in.

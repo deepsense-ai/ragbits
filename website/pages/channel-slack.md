@@ -163,7 +163,7 @@ With `auto_enable_channels=True` the first message addressed to the bot in a pub
 - *Disconnect* forgets the link and the token. The next DM asks the person to connect again.
 - `declare_connection(..., user_scopes=[...])` replaces the read-only default; `tools=False` keeps the link and drops the tools.
 
-To let people connect Slack from the web chat without serving the channel, declare the connection and list `account_link(SlackWorkspace(team_id=...))` in `app.configure([...])` in place of `add_channel(slack(...))`. No signing secret or bot token is needed.
+To let people connect Slack from the web chat without serving the channel, declare the connection and pass `account_link(SlackWorkspace(team_id=...))` to `app.use(...)` in place of `add_channel(slack(...))`. No signing secret or bot token is needed.
 
 ## The Slack tools
 

@@ -32,7 +32,7 @@ async def my_orders(principal: Principal) -> list[dict]:
     ...
 
 
-app.configure([auth(authorization_server=True)])  # lets people connect an OAuth client
+app.use(auth(authorization_server=True))  # lets people connect an OAuth client
 app.add_channel(
     mcp(
         tools=[lookup_order, my_orders],

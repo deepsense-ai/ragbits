@@ -21,18 +21,14 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-pets
 ```
 
-Pets works as soon as it is installed and needs no configuration. With the defaults, everyone has the rabbit and the whale unlocks after ten successful turns. List it in `app.configure([...])` only to change something.
+Pets works as soon as it is installed and needs no configuration. With the defaults, everyone has the rabbit and the whale unlocks after ten successful turns. Pass it to `app.use(...)` only to change something.
 
 Acme adds an achievement: a rule that lets a person earn a pet in one turn. Here the first message containing the word "refund" unlocks the whale.
 
 ```python title="server.py"
 from rb2.pets import Achievement, pets
 
-app.configure(
-    [
-        pets(achievements={"whale": Achievement("Ask about a refund", words=("refund",))}),
-    ]
-)
+app.use(pets(achievements={"whale": Achievement("Ask about a refund", words=("refund",))}))
 ```
 
 The first argument is the hint shown on the locked pet. `words` are whole words looked for in the person's message, in any case. `tools` are names of tools: the pet is earned when the turn called one of them. The ten-turn rule still applies next to the achievement.

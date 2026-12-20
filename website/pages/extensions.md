@@ -1,7 +1,7 @@
 ---
 title: Extensions
 eyebrow: Extensions
-lede: ragbits discovers installed extensions at startup. Use <code>app.configure([...])</code> to customize their defaults, disable features or let operators switch them at runtime.
+lede: ragbits discovers installed extensions at startup. Use <code>app.use(...)</code> to customize one default, or <code>app.configure([...])</code> to apply a batch, disable features or let operators switch them at runtime.
 ---
 
 ## Install an extension {#install}
@@ -87,7 +87,7 @@ The launcher prints a one-time link that creates the owner account. Choose **Con
 
 Install a package with `uv add <distribution>`. At server build time, ragbits calls installed `rb2.extensions` factories, applies the app’s overrides by extension ID, then removes disabled IDs. **An installed extension you never configure still runs its factory defaults.** Each factory decides what that means. For example, [skills](ext-skills.html) supports personal skills immediately, while [connections](ext-connections.html) mounts routes with an empty catalog.
 
-Use `app.use(search())` to replace one default or `app.configure([...])` to apply several declarations together. Both return the app. If an entry fails during `configure()`, the app keeps its previous declarations. An error naming `features[2]` points to the third item.
+Pass one extension to `app.use(...)`, as in `app.use(search())`, to replace its default. Use `app.configure([...])` for several declarations that must apply together, and for the `disabled`, `behind_feature_flag` and `in_debug` entries, which only a list accepts. Both return the app. If an entry fails during `configure()`, the app keeps its previous declarations. An error naming `features[2]` points to the third item.
 
 | Goal | Declaration |
 | --- | --- |

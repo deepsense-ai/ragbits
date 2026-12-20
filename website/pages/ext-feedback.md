@@ -21,7 +21,7 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-feedback
 ```
 
-Feedback works as soon as it is installed: the thumbs appear and ratings are stored. List it in `app.configure([...])` only to change that, here to add a sink.
+Feedback works as soon as it is installed: the thumbs appear and ratings are stored. Pass it to `app.use(...)` only to change that, here to add a sink.
 
 A sink is an async function called after a rating is stored. It receives the request (the conversation and message ids, the rating, the reason and the note) and the principal, which is the signed-in person. The example app logs each one:
 
@@ -38,11 +38,7 @@ async def log_feedback(request: FeedbackRequest, principal: Any) -> None:
     logger.info("feedback %s on %s: %s %s", request.rating, request.message_id, request.category, request.comment or "")
 
 
-app.configure(
-    [
-        feedback(sinks=[log_feedback]),
-    ]
-)
+app.use(feedback(sinks=[log_feedback]))
 ```
 
 To offer only one of the thumbs, pass `config`. It is merged over the defaults, so you state only what changes:

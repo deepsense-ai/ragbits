@@ -31,13 +31,11 @@ import os
 
 from rb2.memory import FernetMemoryCipher, MemoryPolicy, explicit_request_extractor, memory
 
-app.configure(
-    [
-        memory(
-            cipher=FernetMemoryCipher(os.environ["MEMORY_KEY"]),
-            policy=MemoryPolicy(extractor=explicit_request_extractor),
-        )
-    ]
+app.use(
+    memory(
+        cipher=FernetMemoryCipher(os.environ["MEMORY_KEY"]),
+        policy=MemoryPolicy(extractor=explicit_request_extractor),
+    )
 )
 ```
 

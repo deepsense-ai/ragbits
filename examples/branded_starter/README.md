@@ -30,10 +30,10 @@ The example installs and configures none, and runs without any. Each is added to
 an API that exists today:
 
 - **Sign-in** — the launcher signs browsers in by default; an application login hook is
-  `app.configure([auth(...)])` from `rb2-auth`. See Sign users in.
-- **Permissions** — `app.configure([permissions(scopes=[...], roles={...})])`. See
+  `app.use(auth(...))` from `rb2-auth`. See Sign users in.
+- **Permissions** — `app.use(permissions(scopes=[...], roles={...}))`. See
   Gate routes and tools on scopes.
-- **Connections** — `conns = connections()`, `conns.add(...)`, `app.configure([conns])`. See
+- **Connections** — `conns = connections()`, `conns.add(...)`, `app.use(conns)`. See
   Declare a connection.
 
 `tests/test_scaffold_projects.py` boots this example with every optional extension disabled and no

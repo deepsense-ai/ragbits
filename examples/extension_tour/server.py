@@ -92,13 +92,11 @@ app.set_uploads(True)
 # auth — the developer sign-in the launcher offers, and who administers the console
 # --------------------------------------------------------------------------------------------------
 
-app.configure(
-    [
-        auth(
-            providers=[DeveloperSignInProvider()],
-            console_role=lambda user: "admin" if "admin" in user.metadata.get("roles", ()) else None,
-        )
-    ]
+app.use(
+    auth(
+        providers=[DeveloperSignInProvider()],
+        console_role=lambda user: "admin" if "admin" in user.metadata.get("roles", ()) else None,
+    )
 )
 
 # --------------------------------------------------------------------------------------------------

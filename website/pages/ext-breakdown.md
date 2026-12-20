@@ -21,14 +21,14 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-breakdown
 ```
 
-Installing the package changes nothing in the chat. Its tables and routes are there, but the model is offered no tools, `/breakdown` is not offered and the canvas never shows. It is on once the app lists `breakdown(...)` in `app.configure([...])`.
+Installing the package changes nothing in the chat. Its tables and routes are there, but the model is offered no tools, `/breakdown` is not offered and the canvas never shows. It is on once the app passes `breakdown(...)` to `app.use(...)`.
 
 With no templates, every breakdown is a **free breakdown**: the model decides the sections from the conversation. `free` says who may start one.
 
 ```python title="server.py"
 from rb2.breakdown import breakdown
 
-app.configure([breakdown(free="both")])  # the model or the person may start a free breakdown
+app.use(breakdown(free="both"))  # the model or the person may start a free breakdown
 ```
 
 A **template** fixes the sections for one kind of work, so every breakdown of it has the same sections in the same order. Acme adds one for escalations that only a person may start:
@@ -36,27 +36,25 @@ A **template** fixes the sections for one kind of work, so every breakdown of it
 ```python title="server.py"
 from rb2.breakdown import Section, Template, breakdown
 
-app.configure(
-    [
-        breakdown(
-            free="both",
-            templates=[
-                Template(
-                    id="escalation",
-                    title="Escalation",
-                    description="A customer issue that needs more than one team",
-                    invocation="user",  # only on request: /breakdown escalation ...
-                    sections=(
-                        Section(
-                            id="facts", title="What happened", brief="Timeline, order ids, what the customer asked for."
-                        ),
-                        Section(id="owner", title="Who owns it", brief="The team and the person, and their deadline."),
-                        Section(id="reply", title="Reply to the customer", brief="The message, once the fix is known."),
+app.use(
+    breakdown(
+        free="both",
+        templates=[
+            Template(
+                id="escalation",
+                title="Escalation",
+                description="A customer issue that needs more than one team",
+                invocation="user",  # only on request: /breakdown escalation ...
+                sections=(
+                    Section(
+                        id="facts", title="What happened", brief="Timeline, order ids, what the customer asked for."
                     ),
-                )
-            ],
-        )
-    ]
+                    Section(id="owner", title="Who owns it", brief="The team and the person, and their deadline."),
+                    Section(id="reply", title="Reply to the customer", brief="The message, once the fix is known."),
+                ),
+            )
+        ],
+    )
 )
 ```
 

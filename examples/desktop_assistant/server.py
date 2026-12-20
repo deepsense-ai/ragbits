@@ -70,7 +70,7 @@ def voice_providers() -> tuple[Any, Any]:
 
 transcriber, synthesizer = voice_providers()
 if transcriber is not None:
-    app.configure([voice(transcriber=transcriber, synthesizer=synthesizer)])
+    app.use(voice(transcriber=transcriber, synthesizer=synthesizer))
 
 
 @app.agent(name="desk-buddy")

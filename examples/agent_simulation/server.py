@@ -17,16 +17,14 @@ from targets import registrations  # noqa: E402
 def build() -> rb2.RagbitsApp:
     app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Agent simulation lab"))
     # Runs, transcripts and metrics are kept in the server's own database (the default store).
-    app.configure(
-        [
-            simulations(
-                *registrations(os.getenv("SIMULATION_MODEL")),
-                max_concurrent=2,
-                max_queued=2,
-                callback_timeout=30,
-                run_timeout=120,
-            )
-        ]
+    app.use(
+        simulations(
+            *registrations(os.getenv("SIMULATION_MODEL")),
+            max_concurrent=2,
+            max_queued=2,
+            callback_timeout=30,
+            run_timeout=120,
+        )
     )
     return app
 

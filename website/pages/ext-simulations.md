@@ -43,18 +43,16 @@ async def refund_fixture(request: TargetRequest) -> TargetReply:
 List the extension with the target and a simulated user. `ScriptedSimulatedUser` needs no model: it sends the task's goal, then a fixed follow-up until the task passes or the turns run out.
 
 ```python title="server.py"
-app.configure(
-    [
-        simulations(
-            SimulationTarget(
-                id="refund-fixture",
-                title="Refund policy · offline fixture",
-                description="Scripted customers against a deterministic refund agent. No model calls.",
-                respond=refund_fixture,
-                simulated_user=ScriptedSimulatedUser(),
-            )
+app.use(
+    simulations(
+        SimulationTarget(
+            id="refund-fixture",
+            title="Refund policy · offline fixture",
+            description="Scripted customers against a deterministic refund agent. No model calls.",
+            respond=refund_fixture,
+            simulated_user=ScriptedSimulatedUser(),
         )
-    ]
+    )
 )
 ```
 

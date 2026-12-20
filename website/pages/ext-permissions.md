@@ -21,18 +21,16 @@ Acme Helpdesk is the support agent every extension page uses as its example. A s
 uv add rb2-permissions
 ```
 
-Permissions works as soon as it is installed, but with nothing declared its scope catalog (every scope a tenant may hold) contains only `permissions:admin`, held by the `admin` role. List it in `app.configure([...])` to declare the scopes your code checks and the roles that hold them by default:
+Permissions works as soon as it is installed, but with nothing declared its scope catalog (every scope a tenant may hold) contains only `permissions:admin`, held by the `admin` role. Pass it to `app.use(...)` to declare the scopes your code checks and the roles that hold them by default:
 
 ```python title="server.py"
 from rb2.permissions import permissions
 
-app.configure(
-    [
-        permissions(
-            scopes=[("reports:export", "Export support reports"), *conns.scopes()],
-            roles={"team-lead": ["reports:export"]},
-        )
-    ]
+app.use(
+    permissions(
+        scopes=[("reports:export", "Export support reports"), *conns.scopes()],
+        roles={"team-lead": ["reports:export"]},
+    )
 )
 ```
 

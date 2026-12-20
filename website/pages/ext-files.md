@@ -26,7 +26,7 @@ Files works as soon as it is installed: the bytes go in the app's database, noth
 ```python title="server.py"
 from rb2.files import files
 
-app.configure([files(retention_days=30)])
+app.use(files(retention_days=30))
 ```
 
 A tool registers what it produced with `register_generated_file(name, data, mime_type)`. It needs no handle on the turn: the owner and the conversation are taken from the turn that is running.

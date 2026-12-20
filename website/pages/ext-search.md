@@ -21,16 +21,12 @@ Acme Helpdesk is the support agent every extension page uses as its example. Wit
 uv add rb2-search
 ```
 
-Search works as soon as it is installed and needs no configuration. Acme lists it anyway, so the one `app.configure([...])` call names everything the app runs:
+Search works as soon as it is installed and needs no configuration. Acme declares it anyway, so the app's code names everything it runs:
 
 ```python title="server.py"
 from rb2.search import search
 
-app.configure(
-    [
-        search(),
-    ]
-)
+app.use(search())
 ```
 
 Nothing is indexed: each search reads the recent conversations and matches them on the spot. Two limits bound that work. Pass them to reach further back or to return more results:

@@ -86,7 +86,7 @@ TICKETS = Dataset(
     default_limit=1000,
 )
 
-app.configure([analytics(datasets=[TICKETS])])
+app.use(analytics(datasets=[TICKETS]))
 ```
 
 A definition is checked when the app is built. A bad one raises `DatasetDefinitionError`, naming the dataset and the problem, and the server does not start. What reaches the browser is the description only: ids, titles, column types, panels. The provider stays in your process.

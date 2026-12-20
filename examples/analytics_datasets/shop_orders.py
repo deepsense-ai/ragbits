@@ -143,7 +143,7 @@ ORDERS = Dataset(
 def build_app() -> rb2.RagbitsApp:
     app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Shop"))
     # An orders application: its analytics are its datasets, not the conversation read model.
-    app.configure([analytics(datasets=[ORDERS], native=False)])
+    app.use(analytics(datasets=[ORDERS], native=False))
     return app
 
 

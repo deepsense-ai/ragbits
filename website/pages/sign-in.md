@@ -13,7 +13,7 @@ That splits the configuration in two:
 | Where | What it decides |
 | --- | --- |
 | `ragbits.toml`, under `[server.console_auth]` | Which providers the sign-in screen offers, each provider's client and issuer, which address domains are let in, and how long a session lasts. The launcher runs the redirect and verifies the result. |
-| The app's `auth(...)`, in `app.configure([...])` | Which of those providers the app admits, the tenant each person lands in, the roles a sign-in derives, and the console role a new account starts with. It needs no client id, secret or redirect URI. |
+| The app's `auth(...)`, in `app.use(...)` | Which of those providers the app admits, the tenant each person lands in, the roles a sign-in derives, and the console role a new account starts with. It needs no client id, secret or redirect URI. |
 
 After it has verified a sign-in, the launcher asks the app whether it admits that person. An app that lists no providers accepts whoever the launcher verified. A stated `providers` list is closed: a sign-in through a provider that is not on it is refused. The [auth extension](ext-auth.html) page covers `auth(...)` itself, and Google, GitHub and Slack.
 

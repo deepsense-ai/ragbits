@@ -21,7 +21,7 @@ Acme Helpdesk is the support agent every extension page uses as its example. A c
 uv add rb2-connections
 ```
 
-Connections is installed with an empty catalog: its routes exist, but there is nothing to call and the chat shows nothing. It does its work once you declare connections on a catalog object and list that object in `app.configure([...])`.
+Connections is installed with an empty catalog: its routes exist, but there is nothing to call and the chat shows nothing. It does its work once you declare connections on a catalog object and pass that object to `app.use(...)`.
 
 Set `ACME_ORDERS_KEY` in the server environment. The following example uses a small fixture for the order data. In a real client, use `self._key` to authenticate the order request and return only the fields the customer can see.
 
@@ -62,7 +62,7 @@ class OrderTools:
 Configure the catalog before building the server. Startup validates the tool classes and resolvers that implement `validate()`. A missing static key simply leaves out the tool.
 
 ```python title="server.py"
-app.configure([conns])
+app.use(conns)
 ```
 
 Acme Helpdesk attaches `RagbitsTools` to its Pydantic AI agent. It gets `acme-orders__lookup_order` only when the key resolves. Supply your own `MODEL` and `INSTRUCTIONS`. See the [agent function](ext-skills.html#set-it-up) for how to register and run the agent.
@@ -76,7 +76,7 @@ agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(conte
 
 ### Connect a GitHub account {#github}
 
-For a service each person authorizes, add an `OAuth2Resolver` to the same catalog before `app.configure([conns])`. Register `{BASE_URL}/api/connections/callback` with the provider. Use the public URL of your server for `BASE_URL`, or pass an explicit `redirect_uri`.
+For a service each person authorizes, add an `OAuth2Resolver` to the same catalog before `app.use(conns)`. Register `{BASE_URL}/api/connections/callback` with the provider. Use the public URL of your server for `BASE_URL`, or pass an explicit `redirect_uri`.
 
 This example lets the app’s own GitHub client use a GitHub App user token. Set the two environment variables in your deployment and pass them explicitly. The GitHub App’s permissions and installations determine access, so use `scopes=[]`. For a GitHub OAuth App, pass the OAuth scopes you need instead.
 

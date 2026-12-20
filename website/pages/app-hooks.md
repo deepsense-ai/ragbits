@@ -227,7 +227,7 @@ catalog = rb2.DeclaredToolCatalog(
     lambda declared, operator: partial(HANDLERS[declared.name], user=operator or "console"),
 )
 
-app.configure([rb2.tool_console(catalog)])
+app.use(rb2.tool_console(catalog))
 ```
 
 - `declare_tool` reads the schemas from the type annotations and the descriptions from the docstring's `Args:` section, without calling the function.
