@@ -47,15 +47,18 @@ from rb2.settings import settings as settings_form
 app.configure([settings_form(form=Preferences.model_json_schema())])
 ```
 
-Read the answers in the agent function. `settings` is a plain dict that holds only what the person saved, so a field they never saved is missing: read it with a default.
+Request `settings` in the agent function. The extension combines saved answers with valid overrides for this turn. Read missing fields with a default.
 
 ```python title="server.py"
-@app.agent(name="helpdesk")
-async def helpdesk(user_input, agui_history, agent_history, user_context, settings: dict):
-    prompt = (
-        f"{user_input}\n\n(Answer in {settings.get('language', 'English')}, {settings.get('tone', 'friendly')} tone.)"
-    )
-    ...
+from rb2.adapters.pydantic import stream_run
+
+
+@app.agent
+def helpdesk(user_input, agent_history, settings: dict):
+    language = settings.get("language", "English")
+    tone = settings.get("tone", "friendly")
+    prompt = f"{user_input}\n\n(Answer in {language}, {tone} tone.)"
+    return stream_run(agent.run_stream_events(prompt, message_history=agent_history))
 ```
 
 ## What people see {#what-people-see}

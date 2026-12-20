@@ -249,9 +249,16 @@ LangGraph, Pi or ragbits v1. The SDK determines the shape of memory.
 _Avoid_: provider, framework (the code field `framework` names the adapter)
 
 **Agent**:
-The registration name an adapter answers to — registered by `app.agent` or `app.add_adapter`. The name
-identifies the roster and stays pinned to each conversation. The launcher's *agent* is a different word (Serving & Ops).
+The registration name an adapter answers to — registered by `app.add_agent`, `app.agent` or
+`app.add_adapter`. The name identifies the roster and stays pinned to each conversation.
+The launcher's *agent* is a different word (Serving & Ops).
 _Avoid_: `sdk` (the column name), project, model, bot
+
+**Agent function**:
+A handler that returns an async iterator of SDK events. With `app.agent` the author declares
+the turn inputs the handler uses by name. With `app.add_agent` the SDK adapter supplies the
+handler for a reusable object or a per-turn factory. The adapter can call either function with
+`user_input`, `agui_history`, `agent_history`, `user_context` and `settings`.
 
 **Reserved sdk**:
 An `sdk` an extension declares (`Extension.reserved_sdks`, spelled under `ragbits.`) for conversations

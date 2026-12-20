@@ -1,19 +1,8 @@
 """Serve the flight-search agent from ``agent.py`` through the ragbits AG-UI server.
 
-This is the "bring your own agent" flow end to end:
-
-1. ``rb2.create_app()`` builds the application; ``@app.agent`` registers a plain
-   async-generator function as an agent. It receives the turn's ``user_input``, the frontend's
-   replayed ``agui_history``, the conversation's framework-native ``agent_history`` (here: a
-   Pydantic AI ``ModelMessage`` list restored from the embedded database), the ``user_context``
-   (tenant/conversation/run ids + forwardedProps), and the UI's ``settings``.
-2. The function yields the *native* Pydantic AI event stream (``Agent.run_stream_events``); the
-   ``rb2-adapters-pydantic`` package translates it to AG-UI events, streams them over SSE,
-   and captures the new agent memory + usage for persistence.
-3. The ``app.set_*`` calls configure what the frontend renders — the welcome header, the
-   conversation-starter chips, and the theme switcher's options that the
-   chat store enables — all served from ``GET /api/config``.
-4. ``app.run()`` serves it on the same API the ragbits frontend speaks (default :8100).
+The handler receives this turn's text, Pydantic AI memory and caller context. It attaches
+the caller's tools and instructions for the turn. The adapter streams AG-UI events over SSE
+and records the new memory and usage.
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first run):
 
@@ -31,7 +20,6 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
 
 import rb2
 import rb2.onboarding
@@ -42,8 +30,8 @@ import rb2.settings
 from agent import FlightSearchDeps, flight_agent
 from pydantic import BaseModel, Field
 from pydantic_ai import AgentRunResultEvent
-from pydantic_ai.messages import AgentStreamEvent, ModelMessage
-from rb2.adapters.pydantic import build_context, build_input, build_tools
+from pydantic_ai.messages import AgentStreamEvent
+from rb2.adapters.pydantic import AgentHistory, build_context, build_input, build_tools, stream_run
 from rb2.auth import auth
 from rb2.auth.config import declared_roles
 from rb2.config import configured, load_env
@@ -262,37 +250,20 @@ app.configure(
 
 
 @app.agent(name="flight_search")
-async def flight_search(
+def flight_search(
     user_input: str,
-    agui_history: list[Any],
-    agent_history: list[ModelMessage],
+    agent_history: AgentHistory,
     user_context: rb2.UserContext,
-    settings: dict,
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
-    """One turn of the flight-search agent, as a native Pydantic AI event stream.
-
-    Connection tools are attached per turn, and only the ones the current user has actually
-    connected — the framework did the grant lookup + token refresh for each before this function
-    ran, and ``build_tools()`` renders this turn's capability set as ready-to-use toolsets. A user
-    with Google Calendar connected and Gmail not gets the calendar tools and nothing else; this
-    function does not know or care which, and gained no line when the second and third connections
-    were added.
-    """
-    deps = FlightSearchDeps()  # per-turn plan scratchpad; the plan itself streams as tool calls
-    toolsets = build_tools()
-    # An agent function owns its own prompt, so it splices in what the turn's capability set wants
-    # said — here the skills menu (a name and a description per skill). Pydantic AI appends run-level
-    # `instructions` to the agent's own, so `agent.py` stays SDK-only and unaware of ragbits. Without
-    # this line `skills__read_skill` is offered and the menu is not, and the model never calls it.
-    async with flight_agent.run_stream_events(
+    """Use a fresh plan for each turn. The skill menu tells the model which skills it can read."""
+    run = flight_agent.run_stream_events(
         build_input(user_input, user_context),
-        deps=deps,
+        deps=FlightSearchDeps(),
         message_history=agent_history,
-        toolsets=toolsets or None,
+        toolsets=build_tools() or None,
         instructions=build_context("system") or None,
-    ) as events:
-        async for event in events:
-            yield event
+    )
+    return stream_run(run)
 
 
 app.add_channel(

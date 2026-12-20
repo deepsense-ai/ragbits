@@ -85,10 +85,7 @@ uv run examples/openai_travel/server.py     # AG-UI server on http://127.0.0.1:8
 cd channels/web && npm run dev:chat             # ragbits chat UI on http://localhost:5173
 ```
 
-Like the Pydantic example, this registers the agent via `@app.agent(name=..., framework="openai_agents")`
-(served by `OpenAIFunctionAdapter`) rather than the class-adapter "bring your own `agents.Agent`"
-shape — the function path is what lets the agent function build a fresh `agents.Agent` per turn
-(`build_travel_agent(extra_tools=...)`) with that turn's resolved Google Calendar tools attached, which
-a build-once-at-startup class adapter can't do (it can't close over a per-turn credential). The
-`rb2-adapters-openai` package translates the SDK's native event stream to AG-UI events and the
-serving layer streams + persists everything (event log, agent memory, usage) per turn.
+`app.add_agent(factory=flight_search, name="flight_search", framework="openai_agents")`
+builds a fresh OpenAI agent on each turn. The factory calls `build_tools()` after the server
+resolves the caller's connections, so each person gets only their own tools. The adapter
+restores conversation history, streams AG-UI events and records memory and usage.

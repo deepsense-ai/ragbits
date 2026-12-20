@@ -7,38 +7,46 @@ resolves this module through the `rb2.adapters` entry point for `framework="ragb
 
 ## Agent level
 
-Reuse a v1 `ragbits.agents.Agent` verbatim — its tools, prompt, LLM config and MCP servers — and
-serve it from a ragbits app:
+For a v1 agent with a string prompt, pass a factory that creates a fresh agent each turn.
+The adapter restores history, supplies tool approvals and records the result.
 
 ```python
 import rb2
 from ragbits.agents import Agent
 from ragbits.core.llms import LiteLLM
-from rb2.adapters.ragbits import prepare_agent, run_context
+
+
+def build_agent():
+    return Agent(llm=LiteLLM("gpt-4o-mini"), prompt="Answer briefly.")
+
+
+app = rb2.create_app().add_agent(factory=build_agent, name="assistant", framework="ragbits")
+```
+
+To customize the call, replace the registration with an agent function.
+
+```python
+from rb2.adapters.ragbits import prepare_agent, run_context, stream_run
 
 app = rb2.create_app()
 
 
 @app.agent(name="assistant", framework="ragbits")
-async def assistant(user_input, agui_history, agent_history, user_context, settings):
-    agent = prepare_agent(Agent(llm=LiteLLM("gpt-4o-mini"), prompt=SYSTEM_PROMPT, tools=[...]), agent_history)
-    handle = agent.run_streaming(user_input, context=run_context())
-    async for item in handle:
-        yield item
-    yield handle  # terminate with the handle: that is where memory and usage come from
+def assistant(user_input, agent_history):
+    agent = prepare_agent(build_agent(), agent_history)
+    return stream_run(agent.run_streaming(user_input, context=run_context()))
 
 
 app.run()
 ```
 
-Three rules the adapter cannot enforce for you:
+Keep these three details in your handler.
 
 - **Build the agent inside the function.** A v1 `Agent` writes the finished history back onto
   itself and mutates a `Prompt`-instance prompt in place, so one shared instance serving concurrent
   conversations leaks one user's history into another's.
-- **Terminate by yielding the `AgentResultStreaming` handle.** v1 has no result-bearing terminal
-  event; without the handle the turn's memory and usage are lost (the adapter logs loudly when it
-  happens).
+- **Use `stream_run` to include the final handle.** If you process events in your own async generator,
+  finish with `yield handle`. The adapter reads the turn's memory and usage from it.
 - **Pass `run_context()`.** v1 reads tool approvals off the run context, so a function that builds
   its own bare `AgentRunContext` — or passes none — asks the same confirmation on every turn.
 
@@ -145,8 +153,8 @@ Edited arguments require a new proposal. A stale or incomplete batch returns `in
 The server consumes the batch before running tools. If a turn fails after approval, check the
 external action before trying again. After upgrading, request fresh cards for pending actions.
 
-Use `prepare_agent` on a fresh agent for each turn. It guards against repeated calls to the same
-confirmed tool with identical arguments in a single run. A custom `ChatInterface` controls its
+`app.add_agent` calls `prepare_agent` on each fresh agent. In a custom function, call it yourself.
+It guards against repeated calls to the same confirmed tool with identical arguments in a single run. A custom `ChatInterface` controls its
 own execution and must enforce that limit inside its handler.
 
 An interrupted turn deliberately **stores no agent memory** because v1 appends a "⏳ Awaiting user confirmation"

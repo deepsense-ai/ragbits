@@ -1,16 +1,7 @@
 """Serve the OpenAI flight-search agent from ``agent.py`` through the ragbits AG-UI server.
 
-The OpenAI counterpart of ``examples/pydantic_travel/server.py``, and deliberately the *same shape*:
-``@app.agent(framework="openai_agents")`` registers a plain async-generator function that yields the
-SDK's native ``Runner.run_streamed(...).stream_events()`` and terminates by yielding the
-``RunResultStreaming`` handle; ``rb2-adapters-openai`` (``OpenAIFunctionAdapter``) translates
-that to AG-UI, streams it over SSE, and harvests the agent memory + usage for persistence.
-
-Connections are declared and attached exactly as in the Pydantic example — the same
-``conns.add`` + ``conns.tools(GoogleCalendarTools)`` lines, the same shared tool class. The
-only SDK-specific step is the one line the agent function calls to render them
-(``build_tools`` -> OpenAI function tools), because the agent function is inherently
-SDK-specific. This is the write-once-runs-on-every-SDK property, demonstrated end to end.
+The factory builds a fresh agent with the caller's connection tools each turn.
+The OpenAI adapter passes the new input and stored history to the SDK and records usage.
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first run):
 
@@ -25,16 +16,14 @@ Or just run ``mise r examples:openai-travel`` to start both at once.
 from __future__ import annotations
 
 import sys
-from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
 
 import rb2
 import rb2.permissions
 
 # Runnable as a script: examples/openai_travel/ is sys.path[0], so `agent` imports as a sibling.
 from agent import build_travel_agent
-from agents import Runner
+from agents import Agent
 from rb2.adapters.openai import build_tools
 from rb2.auth import auth
 from rb2.auth.config import declared_roles
@@ -148,31 +137,12 @@ app.configure([auth(sign_in_providers(declared_roles()))])
 app.configure([rb2.permissions.permissions(scopes=[*(conns.scopes() if conns else [])])])
 
 
-@app.agent(name="flight_search", framework="openai_agents")
-async def flight_search(
-    user_input: str,
-    agui_history: list[Any],
-    agent_history: list,  # the SDK's opaque input-item list; kept loose like OpenAIAgentAdapter._stream
-    user_context: rb2.UserContext,
-    settings: dict,
-) -> AsyncIterator[Any]:
-    """One turn of the flight-search agent, as a native OpenAI Agents SDK event stream.
-
-    Calendar tools are attached per turn, only when the current user has connected Google Calendar —
-    the framework resolved the grant + refreshed the token before this function ran, and
-    ``build_tools()`` renders this turn's capability set as ready-to-use function tools.
-    """
-    tools = build_tools()
-    agent = build_travel_agent(extra_tools=tools)
-    # OpenAI continuation is input-list replay: the adapter hands back the prior items as
-    # agent_history; append the new user turn and let the adapter harvest the updated list for memory.
-    input_items = [*agent_history, {"role": "user", "content": user_input}] if user_input else list(agent_history)
-    result = Runner.run_streamed(agent, input_items)
-    async for event in result.stream_events():
-        yield event
-    yield result  # terminate by yielding the RunResultStreaming handle (the adapter reads memory/usage off it)
+def flight_search() -> Agent:
+    """Build the agent with the connections available to this caller for this turn."""
+    return build_travel_agent(extra_tools=build_tools())
 
 
+app.add_agent(factory=flight_search, name="flight_search", framework="openai_agents")
 app.add_channel(
     WebChannel()
     .set_welcome(

@@ -3,15 +3,40 @@
 Pydantic AI adapter for the `ragbits` AG-UI serving layer. Imports as `rb2.adapters.pydantic`
 (namespace package — the core `rb2` distribution stays SDK-free).
 
-Two shapes:
+Register a reusable agent directly. Ragbits passes the new input, including accepted files,
+and the stored message history on each turn.
+
+```python
+import rb2
+from pydantic_ai import Agent
+
+agent = Agent("test")
+app = rb2.create_app().add_agent(agent, name="answer")
+```
+
+For a fresh agent each turn, pass `factory=build_agent`. To customize the SDK call, replace
+the registration with `@app.agent`. Both paths use the function adapter.
+
+## Adapter classes
 
 - **`PydanticAgentAdapter`** — wrap an existing `pydantic_ai.Agent`; the SDK's own AG-UI
   integration runs it straight from the AG-UI run input.
-- **`PydanticFunctionAdapter`** — serve a function registered with `app.agent`.
-  The function receives `(user_input, agui_history, agent_history, user_context, settings)` —
-  `agent_history` already deserialized to a native `ModelMessage` list — and yields the native
-  event stream from `Agent.run_stream_events`. This package translates those events to AG-UI and
-  harvests the new memory blob + usage from the terminal `AgentRunResultEvent`.
+- **`PydanticFunctionAdapter`** — serve `app.add_agent` and `@app.agent`.
+  Declare the inputs you use by name. `agent_history` is a list of native model messages.
+  `stream_run` manages the SDK's stream context and forwards the final `AgentRunResultEvent`
+  for memory and usage.
+
+```python
+from rb2.adapters.pydantic import AgentHistory, stream_run
+
+
+@app.agent
+def answer(user_input: str, agent_history: AgentHistory):
+    return stream_run(agent.run_stream_events(user_input, message_history=agent_history))
+```
+
+For file uploads in a custom function, request `user_context` and use `build_input(user_input, user_context)` as
+the prompt. For custom processing use an async generator and yield every SDK event.
 
 ## Turn tools and declared tools
 

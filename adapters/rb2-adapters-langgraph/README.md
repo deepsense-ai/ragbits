@@ -1,15 +1,13 @@
 # LangGraph adapter
 
 Install `rb2-adapters-langgraph` and register with `framework="langgraph"`.
-The registered async generator receives the usual five arguments; `agent_history` is a
-LangGraph state dictionary with native LangChain messages (initially `{"messages": []}`).
-Yield the default tuple format from `astream` with both `messages` and `values` modes.
+Use a compiled graph with a `messages` field and no checkpointer. Ragbits restores the
+graph state, appends the new user text and streams both `messages` and `values`.
 
 ```python
 import rb2
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
-from rb2.adapters.langgraph import build_context
 
 builder = StateGraph(MessagesState)
 builder.add_node("answer", lambda state: {"messages": [AIMessage(content="Hello!")]})
@@ -17,23 +15,31 @@ builder.add_edge(START, "answer")
 builder.add_edge("answer", END)
 graph = builder.compile()  # no checkpointer: ragbits owns persistence
 app = rb2.create_app()
-
-
-@app.agent(name="assistant", framework="langgraph")
-async def assistant(user_input, agui_history, agent_history, user_context, settings):
-    state = dict(agent_history)
-    if user_input:
-        prompt = "\n\n".join(filter(None, (build_context(), user_input)))
-        state["messages"] = [*state["messages"], HumanMessage(content=prompt)]
-    async for event in graph.astream(state, stream_mode=["messages", "values"]):
-        yield event
-
+app.add_agent(graph, name="assistant", framework="langgraph")
 
 if __name__ == "__main__":
     app.run()
 ```
 
-Use `build_tools()` inside the served function to render the current turn's capability tools.
+For per-turn tools, use `factory=build_graph`. To customize the call, replace `app.add_agent`
+with a function. Its `agent_history` is a state dictionary with native LangChain messages
+(initially `{"messages": []}`).
+
+```python
+from langchain_core.messages import HumanMessage
+from rb2.adapters.langgraph import build_context
+
+
+@app.agent(framework="langgraph")
+def assistant(user_input, agent_history):
+    state = dict(agent_history)
+    if user_input:
+        prompt = "\n\n".join(filter(None, (build_context(), user_input)))
+        state["messages"] = [*state["messages"], HumanMessage(content=prompt)]
+    return graph.astream(state, stream_mode=["messages", "values"])
+```
+
+Use `build_tools()` inside the factory or function to render the current turn's capability tools.
 Bind the same tools to your chat model and `ToolNode`; build the graph per turn when its tool
 set changes. `build_context()` renders capability context for your prompt. Forward LangGraph's
 `config` to async model calls on Python 3.10 so token streaming callbacks propagate.

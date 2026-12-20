@@ -9,6 +9,15 @@ Ragbits v1 has its own history on the `v1` branch.
 
 ### Added
 
+- `app.add_agent(agent, name="helpdesk")` serves an existing Pydantic AI agent, OpenAI
+  agent or compiled LangGraph graph. Use `factory=` for a fresh agent each turn, including
+  Ragbits v1 agents with string prompts. Adapter packages can opt in with `rb2.adapter.AgentRunner`.
+- Agent functions can declare just the turn inputs they use. A regular `def` can return
+  `stream_run(...)` from the Pydantic AI, OpenAI Agents or Ragbits v1 adapter. LangGraph
+  handlers can return `graph.astream(...)` directly. Existing async generators still work.
+- OpenAI `build_input(..., agent_history=...)` builds the complete input list for the runner.
+  Omit the history to get just the new user content.
+- Adapter authors can use `rb2.adapter.FunctionAdapter` to supply named inputs and close streams.
 - All six SDK packages accept `build_tools(capability=...)` alongside `build_context(capability=...)`.
   Pi returns its tool manifest. Both helpers use the current turn when called without arguments.
 - `ragbits restart` applies deployment configuration changes. Scripts can use
@@ -28,6 +37,8 @@ Ragbits v1 has its own history on the `v1` branch.
 
 ### Fixed
 
+- Closing a function adapter waits for the handler's cleanup. The OpenAI adapter and
+  `stream_run()` cancel unfinished SDK runs on early exit.
 - A failed `app.configure()` call leaves earlier declarations intact. Replacing an extension
   updates both `app.channels()` and `app.themes()`.
 - Concurrent detached starts share one daemon. Shutdown works during warmup, after a port

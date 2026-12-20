@@ -21,7 +21,7 @@ When the provider rejects a run as over the context window, the adapter compacts
 
 1. **Nothing has reached the person yet, and the adapter owns the run.** The run is repeated once on the compacted memory. The person sees one normal turn.
 2. **Part of the reply already streamed.** Repeating would show it twice. The compacted memory is saved, and the turn fails with `context_limit`.
-3. **The run is your agent function's.** Its side effects have already happened, so it is never repeated. The compacted memory is saved, and the turn fails with `context_limit`.
+3. **The agent uses `app.add_agent` or `@app.agent`.** The function adapter runs it only once because a retry could repeat side effects. The compacted memory is saved, and the turn fails with `context_limit`.
 
 In cases 2 and 3 the compacted memory is committed with the failed turn, so the person's next message runs against the shorter history. There is one rescue per turn: if the repeated run is rejected again, that error goes through as it is.
 
@@ -91,25 +91,20 @@ if __name__ == "__main__":
 
 `compaction_model` is anything a Pydantic AI `Agent` accepts: a name string or a `Model` instance.
 
-An **agent function** registered with `@app.agent` gets its adapter built for it with the defaults in the table, and `@app.agent` has no compaction arguments. To set one, build the function's adapter yourself and pass it under the agent's name. The registration stays: it still supplies the agent's roster.
+Both `app.add_agent` and `@app.agent` use the **agent function** defaults in the table. To choose a compaction model for an **agent function**, register the function adapter directly. Pass any extension roster to `app.add_adapter()`.
 
 ```python title="server.py"
-import uvicorn
-from rb2.adapters.pydantic import PydanticFunctionAdapter
-from rb2.core.config import serve_host, serve_port
+from rb2.adapters.pydantic import PydanticFunctionAdapter, stream_run
 
 
-@app.agent(name="helpdesk")
-async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
-        async for event in events:
-            yield event
+def helpdesk(user_input, agent_history):
+    return stream_run(agent.run_stream_events(user_input, message_history=agent_history))
 
 
-adapter = PydanticFunctionAdapter(fn=helpdesk, sdk="helpdesk", compaction_model=gateway_model)
+app.add_adapter(PydanticFunctionAdapter(fn=helpdesk, sdk="helpdesk", compaction_model=gateway_model))
 
 if __name__ == "__main__":
-    uvicorn.run(app.fastapi(adapters={"helpdesk": adapter}), host=serve_host(), port=serve_port())
+    app.run()
 ```
 
 Two cases call for it:
@@ -117,7 +112,7 @@ Two cases call for it:
 - **A Pydantic AI function whose stored model name does not resolve by itself.** The function adapter finds its summariser from the model name stored with the newest reply, and that name resolves only when it carries a provider prefix. When it does not, for example with a `Model` you built yourself for a gateway or a custom provider, the summary cannot be written and the person is told the conversation "could not be summarized just now". Pass that model as `compaction_model`.
 - **A Ragbits function that should summarise instead of trim.** The equivalent is `RagbitsFunctionAdapter(fn=..., sdk=..., compaction_llm=llm)`.
 
-Each key in `adapters=` must match the adapter's `sdk`. A nonempty map overrides only the names it supplies and leaves the other agents in registration order. An empty map suppresses all agents.
+If you already registered the function with `@app.agent`, you can override its adapter when building the HTTP server with `app.fastapi(adapters={"helpdesk": adapter})`. Each key must match the adapter's `sdk`. A nonempty map preserves the registered rosters and the order of the other agents. An empty map suppresses all agents.
 
 ## Budgeted compaction for Pydantic AI {#budgeted-compaction}
 
@@ -145,7 +140,7 @@ async with agent.run_stream_events(
         yield event
 ```
 
-<div class="note warn"><span class="glyph">!</span><p><code>turn()</code> takes the turn's <code>TurnContext</code>, which an adapter's <code>stream(ctx)</code> receives. The five-argument agent function is handed a <code>UserContext</code> instead, so budgeted compaction cannot be wired from an <code>@app.agent</code> function alone: it needs an adapter of your own around the run. See <a href="write-an-adapter.html">Write an adapter</a>.</p></div>
+<div class="note warn"><span class="glyph">!</span><p><code>turn()</code> takes the turn's <code>TurnContext</code>, which an adapter's <code>stream(ctx)</code> receives. An agent function can request <code>user_context</code>, a <code>UserContext</code>, so budgeted compaction cannot be wired from an <code>@app.agent</code> function alone: it needs an adapter of your own around the run. See <a href="write-an-adapter.html">Write an adapter</a>.</p></div>
 
 ### How it decides
 

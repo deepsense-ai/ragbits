@@ -63,13 +63,7 @@ from pydantic_ai import Agent
 from rb2.adapters.pydantic import RagbitsTools
 
 agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(context=True)])
-
-
-@app.agent(name="helpdesk")
-async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
-        async for event in events:
-            yield event
+app.add_agent(agent, name="helpdesk")
 ```
 
 Another SDK's agent function passes its adapter package's `build_tools()` and splices `build_context()` into its prompt itself. Without the context blocks the read tool is offered and the menu is not, so the model has no list of skills to choose from. See [Tools that work on every SDK](agents.html#tools-that-work-on-every-sdk).

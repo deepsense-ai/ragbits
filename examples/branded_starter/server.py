@@ -14,15 +14,11 @@ Run it behind the launcher (`mise run dev branded_starter`) or bare (`uv run ser
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
 
 import rb2
 from agent import agent
 from config import config
-from pydantic_ai import AgentRunResultEvent
-from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2.ext import Extension
 from rb2.ext.theme import Palette, Theme
 from rb2.web import WebChannel
@@ -32,6 +28,7 @@ import extensions
 HERE = Path(__file__).resolve().parent
 
 app = rb2.create_app()
+app.add_agent(agent, name="branded-starter")
 app.set_app_config(config)
 app.configure(rb2.load_extensions(extensions))
 
@@ -66,20 +63,6 @@ app.add_channel(
     .set_welcome(title=config.welcome.title, message=config.welcome.message)
     .set_conversation_starters(config.welcome.conversation_starters)
 )
-
-
-@app.agent(name="branded-starter")
-async def branded_starter(
-    user_input: str,
-    agui_history: list[Any],
-    agent_history: list[ModelMessage],
-    user_context: rb2.UserContext,
-    settings: dict,
-) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
-    """One turn, as a native Pydantic AI event stream — the adapter does the AG-UI translation."""
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
-        async for event in events:
-            yield event
 
 
 if __name__ == "__main__":

@@ -40,9 +40,20 @@ adapter, extension, channel, theme, provider or app hook belongs.
 - Preserve omitted settings in partial updates. In `set_uploads()`, omitted or `None` limits
   retain the previous caps. The separate `enabled` switch defaults to true.
   `reset_upload_limits()` restores all caps without changing that switch.
-- Register functions with `app.agent` and ready-made adapters with `app.add_adapter`. Functions
-  accept `user_input`, `agui_history`, `agent_history`, `user_context` and `settings` by keyword
-  and return an async iterator. All SDKs use `build_context(placement=None, capability=None)`.
+- Register SDK objects with `app.add_agent(agent, name=...)`. For a fresh agent per turn,
+  pass a synchronous zero-argument `factory=` instead. Validate the object at registration
+  or when the factory returns. Both forms use the selected adapter's `agent_runner`
+  (`rb2.adapter.AgentRunner`) and share the function adapter's memory and channel routing.
+- Register functions with `app.agent` and ready-made adapters with `app.add_adapter`. A handler
+  declares only the inputs it uses from `user_input`, `agui_history`, `agent_history`, `user_context`
+  and `settings`. Supply them by name. A handler with `**kwargs` receives all five. Adapters can
+  still call `registration.fn` with all five keywords or use `rb2.adapter.FunctionAdapter`.
+- A regular function returns an async iterator. An async generator yields native events.
+  Close the iterator before leaving the turn. Pydantic AI, OpenAI Agents and Ragbits v1
+  offer `stream_run(run)` to forward the SDK events and final result. LangGraph's `astream`
+  already carries both. OpenAI `build_input` returns the new content by default. With
+  `agent_history=`, including an empty list, it returns the complete input list.
+- All SDKs use `build_context(placement=None, capability=None)`.
   Render system blocks before turn blocks. Export `build_tools(capability=...)` from the same
   package. Use `rb2.adapter.resolve_capability` so an explicitly empty capability stays empty.
   Only `None` selects the current turn. Keep the SDK's native result shape.

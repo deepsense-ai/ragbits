@@ -16,6 +16,7 @@ Start with `app = rb2.create_app()`. Most configuration methods return the app s
 
 | Method | What it does |
 | --- | --- |
+| `add_agent(agent, name=...)` | Registers an SDK object. Use `factory=` for a fresh object each turn. Pydantic AI is the default, with `framework=` selecting another SDK. |
 | `agent(...)` | Use `@app.agent` to keep the function or `app.agent(handler=fn)` to continue chaining. See [Setting up an agent](agents.html). |
 | `add_adapter(adapter)` | Registers a class adapter alongside agent functions. The adapter’s `sdk` is the agent name. |
 | `subagent(...)` | Registers an agent another agent can call. Returns the declaration. See [Sub-agents](subagents.html). |

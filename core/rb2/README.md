@@ -20,20 +20,10 @@ Save this as `server.py`. Pydantic AI's test model generates synthetic replies.
 ```python
 import rb2
 from pydantic_ai import Agent
-from rb2.adapters.pydantic import AgentHistory, build_input
 
 agent = Agent("test")
 app = rb2.create_app().add_channel(rb2.WebChannel())
-
-
-@app.agent(name="helpdesk")
-async def handle_turn(
-    user_input: str, agui_history, agent_history: AgentHistory, user_context: rb2.UserContext, settings
-):
-    prompt = build_input(user_input, user_context)
-    async with agent.run_stream_events(prompt, message_history=agent_history) as events:
-        async for event in events:
-            yield event
+app.add_agent(agent, name="helpdesk")
 
 
 if __name__ == "__main__":
@@ -65,32 +55,36 @@ The example serves the API headlessly. For the chat UI and console, follow
 
 | SDK | Install with `rb2` | Registration |
 | --- | --- | --- |
-| Pydantic AI | `rb2-adapters-pydantic` | `@app.agent(name="helpdesk")` |
-| OpenAI Agents | `rb2-adapters-openai` | `@app.agent(framework="openai_agents")` |
-| LangGraph | `rb2-adapters-langgraph` | `@app.agent(framework="langgraph")` |
-| Ragbits v1 | `rb2-adapters-ragbits` | `@app.agent(framework="ragbits")` |
+| Pydantic AI | `rb2-adapters-pydantic` | `app.add_agent(agent, name="helpdesk")` |
+| OpenAI Agents | `rb2-adapters-openai` | `app.add_agent(agent, name="helpdesk", framework="openai_agents")` |
+| LangGraph | `rb2-adapters-langgraph` | `app.add_agent(graph, name="helpdesk", framework="langgraph")` |
+| Ragbits v1 | `rb2-adapters-ragbits` | `app.add_agent(factory=build_agent, name="helpdesk", framework="ragbits")` |
 | Claude Agent SDK | `rb2-adapters-claude` | `app.add_adapter(ClaudeAgentAdapter(...))` |
 | Pi | `rb2-adapters-pi` | `app.add_adapter(PiAgentAdapter(...))` |
 
 For a v1 `ChatInterface`, install `rb2-adapters-ragbits[chat]` and use
 [`serve_chat_interface`](https://ragbits.dev/migration.html).
 
-Register functions and adapter instances on the same app. A conversation stays with the
-agent that answered its first turn. Keep the registered name stable across deployments.
-For a class adapter, `sdk=` sets that name. Each channel override shares its default
-agent's roster and memory format.
+Pass a reusable SDK object or a synchronous zero-argument `factory=` that creates an agent
+once per turn. Ragbits v1 requires a fresh agent with a string prompt. For LangGraph, compile
+a graph with a `messages` channel and leave checkpointing off. Ragbits stores the graph state.
 
-The five function arguments are the new text, the UI's AG-UI history, the SDK's own
-history, the caller's context and per-turn settings. Each function adapter exports an
-`AgentHistory` type. The [agent guide](https://ragbits.dev/agents.html) covers streaming,
+A conversation stays with the agent that answered its first turn. Keep the registered name
+stable across deployments. For a class adapter, `sdk=` sets that name. Each channel override
+shares its default agent's roster and memory format.
+
+To control the SDK call, register a function with `@app.agent`. Declare the inputs you use
+by name. Add `settings` for user preferences or `agui_history` for the messages the client
+sent. Each function adapter exports an `AgentHistory` type for the SDK's own memory.
+The [agent guide](https://ragbits.dev/agents.html) covers streaming,
 the final result handle and tool integration for each SDK.
 
 ## Attachments, extensions and storage
 
 Uploads are off by default. Call `app.set_uploads(allowed_mime_types=["image/png"])`
 before building the server to accept PNGs. The server checks uploads before running the
-agent. Pydantic AI and OpenAI Agents provide `build_input(user_input, user_context)`
-to pass the text and files to the SDK together.
+agent. For Pydantic AI and OpenAI Agents, `add_agent` passes the text and files together.
+Use `build_input(user_input, user_context)` to do the same in a custom function.
 
 Install [extensions](https://ragbits.dev/extensions.html) for features such as feedback,
 sign-in and search. Each installed extension contributes its own routes and defaults.

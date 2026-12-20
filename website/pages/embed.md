@@ -258,7 +258,7 @@ from rb2 import document_source_event, text_message
 
 
 @app.agent(name="helpdesk")
-async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
+async def helpdesk():
     for event in text_message("Refunds are paid within fourteen days.", message_id="answer-1"):
         yield event
     yield document_source_event("refund-policy", "answer-1", "Refund policy", metadata={"page": 3})

@@ -93,7 +93,11 @@ That module exports `build_adapter(registration)`, which takes an `AgentRegistra
 
 1. An app registers a function: `@app.agent(name="helpdesk", framework="acme_sdk")`.
 2. When the server is built, the runtime loads the module behind the `acme_sdk` entry point and calls `build_adapter(registration)` once for the agent, and once more for each per-channel handler.
-3. Each turn, the runtime calls `adapter.stream(ctx)`. Your adapter calls the function with the five arguments every agent function takes, and translates what it yields.
+3. Each turn, the runtime calls `adapter.stream(ctx)`. Decode the agent's memory, call the function and translate its native events.
+
+The optional `FunctionAdapter` base class handles the function call. Use `async with self.agent_stream(ctx, agent_history=prior)` to open the handler and close it when the turn ends or stops early. It supplies the new message, a copy of the client messages, your decoded memory, the caller's context and settings. The handler receives only the inputs it declares. Pass `user_input=` to override the new text when an SDK needs a specific resume prompt.
+
+An independent adapter can keep calling `registration.fn` with all five keywords. Registration adapts short signatures for that contract.
 
 ```python title="ragbits_adapters_acme/adapter.py"
 from collections.abc import AsyncIterator
@@ -101,61 +105,46 @@ from dataclasses import dataclass
 
 from ag_ui.core import BaseEvent, RunFinishedEvent, RunStartedEvent
 from rb2.adapter import (
-    AgentFunction,
     AgentRegistration,
     AppCut,
     ArtifactSink,
+    FunctionAdapter,
     MemoryStamp,
     NoMemory,
     NoMemoryReason,
     TurnContext,
     drain_artifacts,
-    last_user_message,
     reset_artifact_sink,
     sdk_version,
     set_artifact_sink,
-    settings_for,
     usage_by_model_from_calls,
     usage_event,
-    user_context_from,
 )
 
 _STAMP = MemoryStamp(sdk="acme_sdk", version=sdk_version("acme-sdk"))
 
 
 @dataclass
-class AcmeFunctionAdapter:
-    fn: AgentFunction
+class AcmeFunctionAdapter(FunctionAdapter):
     framework = "acme_sdk"
     sdk: str = "acme_sdk"
 
-    def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
-        return self._stream(ctx)
-
-    async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
+    async def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         run_input = ctx.run_input
         yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
 
         prior = decode(ctx.memory) if ctx.memory else []  # your SDK's memory format
-        user = last_user_message(run_input)  # (message_id, text), or None on a resume
-        native_events = self.fn(
-            user_input=user[1] if user else "",
-            agui_history=list(run_input.messages or []),
-            agent_history=prior,
-            user_context=user_context_from(ctx),
-            settings=settings_for(ctx),
-        )
-
         mapper = AcmeMapper()  # your SDK events -> AG-UI events
         result = None
         token = set_artifact_sink(ArtifactSink())
         try:
-            async for event in native_events:
-                if isinstance(event, AcmeResult):  # the function's last yield
-                    result = event
-                    continue
-                for agui_event in mapper.map(event):
-                    yield agui_event
+            async with self.agent_stream(ctx, agent_history=prior) as events:
+                async for event in events:
+                    if isinstance(event, AcmeResult):
+                        result = event
+                        continue
+                    for agui_event in mapper.map(event):
+                        yield agui_event
 
             if result is None:
                 ctx.memory_outcome = NoMemory(reason=NoMemoryReason.NOT_HARVESTED)
@@ -178,9 +167,31 @@ def build_adapter(registration: AgentRegistration) -> AcmeFunctionAdapter:
 
 Re-export `build_adapter` from `ragbits_adapters_acme/__init__.py` so the entry point can find it.
 
-`decode`, `encode`, `AcmeMapper`, `AcmeResult`, `calls_of` and `totals_of` stand for the parts that are specific to your SDK. Decide how the function tells you the run is over: the Pydantic AI adapter reads the SDK's own final event, and the OpenAI adapter asks the function to yield its result handle last.
+`decode`, `encode`, `AcmeMapper`, `AcmeResult`, `calls_of` and `totals_of` stand for the parts specific to your SDK. Pydantic AI supplies a native final result event. The OpenAI Agents and Ragbits v1 packages provide `stream_run()` to forward the completed handle after the events. A failed or cancelled run must never produce a success result.
 
 An SDK that runs its own loop, with no agent object for a function to drive, can skip the function form. The Claude and Pi adapters do: their `build_adapter` raises, and an app serves the adapter object with `app.add_adapter(adapter)`. For an explicit `fastapi(adapters=...)` map, each key must equal the adapter’s `sdk` or the server refuses to build. See [Setting up an agent](agents.html).
+
+### Serve SDK objects and factories
+
+To support `app.add_agent(agent, name="helpdesk", framework="acme_sdk")`, export an `agent_runner` alongside `build_adapter` in the entry point module. The runner describes the SDK type and its default streaming call.
+
+```python title="ragbits_adapters_acme/__init__.py"
+from acme_sdk import AcmeAgent
+from rb2.adapter import AgentRunner
+
+from .adapter import build_adapter as build_adapter
+
+
+def run_agent(agent, text, history, context):
+    return agent.astream(text, history=history, attachments=context.attachments)
+
+
+agent_runner = AgentRunner(AcmeAgent, run_agent)
+```
+
+Ragbits loads this module when the app calls `add_agent`. It checks a shared object immediately. With `factory=`, it checks each result inside the turn. Use `factory_required=True` if an SDK stores conversation state on its agent. Pass `validate=check_agent` for extra checks that raise `TypeError` or `ValueError` before the SDK runs.
+
+The runner receives the SDK object, new text, decoded history and `UserContext` in that order. Return the native async iterator, including the final result your adapter expects. Ragbits supplies this call as `registration.fn`, so the same function adapter handles custom functions, shared objects and factories.
 
 ## Render the capability {#the-capability}
 
@@ -211,7 +222,7 @@ Export both helpers from the package root, as all six [built-in adapters](agents
 
 ## Cancellation {#cancellation}
 
-When the person presses stop, or the client goes away before the reply is complete, the runtime cancels the turn and closes your generator. Inside `_stream` that arrives as `asyncio.CancelledError` or `GeneratorExit` at the `yield` you are suspended on.
+When the person presses stop, or the client goes away before the reply is complete, the runtime cancels the turn and closes your generator. Inside `stream` that arrives as `asyncio.CancelledError` or `GeneratorExit` at the `yield` you are suspended on.
 
 - Release what the SDK holds in a `finally`: abort the HTTP stream, cancel the SDK's background run, stop a child process. Nothing may keep spending tokens after the stop.
 - The record keeps only the events the client actually took, and the runtime stores whatever memory outcome you left. Leave none, or one that does not include the unfinished reply.

@@ -46,10 +46,9 @@ evaluations by installing a package.
   memory per conversation: `rb2-adapters-pydantic`, `rb2-adapters-openai`, `rb2-adapters-claude`,
   `rb2-adapters-langgraph`, `rb2-adapters-pi`, and `rb2-adapters-ragbits` for v1 code.
   [Setting up an agent](https://ragbits.dev/agents.html)
-- **Plain SDK code** – For Pydantic AI, OpenAI Agents, LangGraph and v1 agents, you write one async
-  function that receives the message, both histories, who is asking and their settings, and yields
-  the SDK's own events, with no AG-UI code of your own. Claude and pi plug in as a ready-made
-  adapter class.
+- **Plain SDK code** – Register a Pydantic AI agent, OpenAI agent or compiled LangGraph
+  graph directly. Pass a factory for a fresh agent each turn, including Ragbits v1. Use
+  `@app.agent` to customize the SDK call. Claude and Pi use ready-made adapters.
 - **Subagents across SDKs** – One agent can hand part of a turn to another, written in the same SDK
   or a different one, and the person watches the delegated run in the chat.
   [Subagents](https://ragbits.dev/subagents.html)
@@ -168,25 +167,14 @@ folder and `.env`. The coding-agent skills are installed too (see [Documentation
 echo PYDANTIC_AI_MODEL=test >> .env   # synthetic replies, no provider called
 ```
 
-**3. Read the agent function** in `server.py`. It runs one turn and yields Pydantic AI's own
-events. The adapter translates them and stores the agent's memory.
+**3. Find the registration** in `server.py`. The agent comes from `agent.py`.
 
 ```python
-from rb2.adapters.pydantic import build_input
-
-
-@app.agent(name="helpdesk")
-async def handle_turn(
-    user_input: str,
-    agui_history: list[Any],
-    agent_history: list[ModelMessage],
-    user_context: rb2.UserContext,
-    settings: dict,
-) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
-    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
-        async for event in events:
-            yield event
+app.add_agent(agent, name="helpdesk")
 ```
+
+Ragbits passes the new message and stored SDK history to the agent, streams the reply and
+records memory and usage. Keep the name stable so existing conversations can continue.
 
 **4. Run it.**
 
@@ -233,13 +221,9 @@ Any directory with a `server.py` is a project. This is the smallest one, with a 
 
 ```python
 import os
-from collections.abc import AsyncIterator
-from typing import Any
 
 import rb2
 from pydantic_ai import Agent
-from rb2.adapters.pydantic import build_input
-from rb2.web import WebChannel
 
 agent = Agent(
     os.environ.get("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"),
@@ -247,17 +231,8 @@ agent = Agent(
     defer_model_check=True,  # start without OPENAI_API_KEY; the first turn says what is missing
 )
 
-app = rb2.create_app().add_channel(
-    # The launcher passes the built chat UI in RAGBITS_FRONTEND_DIST; without it, the app has no UI.
-    WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
-)
-
-
-@app.agent(name="assistant")
-async def assistant(user_input, agui_history, agent_history, user_context, settings) -> AsyncIterator[Any]:
-    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
-        async for event in events:
-            yield event
+app = rb2.create_app().add_agent(agent, name="assistant")
+app.add_channel(rb2.WebChannel().set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST")))
 
 
 if __name__ == "__main__":
@@ -283,9 +258,10 @@ Then, in that directory:
 > It serves only the AG-UI endpoint (`POST /agui`) on port 8100, with no chat UI or console. Without
 > `RAGBITS_AUTH_DISABLED=1`, every request gets 401.
 
-OpenAI Agents, LangGraph and v1 agents use the same function with `framework=` set
-(`openai_agents`, `langgraph`, `ragbits`). Claude and pi use an adapter class instead. Each SDK's
-shape is in [Setting up an agent](https://ragbits.dev/agents.html).
+Pydantic AI is the default. Set `framework=` to `openai_agents`, `langgraph` or `ragbits`
+for those SDKs. Use `app.add_agent(factory=build_agent, name="assistant")` to build
+a fresh agent each turn, or `@app.agent` to control the SDK call. See
+[Setting up an agent](https://ragbits.dev/agents.html) for each SDK's registration.
 
 ## How it fits together
 

@@ -1,13 +1,12 @@
 ---
 name: ragbits-agent-setup
-description: Set up and serve an agent on ragbits v2 (package rb2) — rb2.create_app(), the @app.agent function contract, the streaming shape for Pydantic AI, OpenAI Agents SDK, Claude Agent SDK, ragbits v1 and pi, the agent's own tools (calculations in code), documents the person attaches, the agent's extension roster, per-channel handlers, artifacts, and running with uv or the ragbits launcher. Use when writing or changing server.py or agent.py, registering a new agent, giving it a tool or uploaded documents to read, switching SDKs, or when a turn loses memory, repeats history or fails to stream.
+description: Set up and serve an agent on ragbits v2 (package rb2) — rb2.create_app(), app.add_agent, the @app.agent function contract, the streaming shape for Pydantic AI, OpenAI Agents SDK, LangGraph, Claude Agent SDK, ragbits v1 and pi, the agent's own tools (calculations in code), documents the person attaches, the agent's extension roster, per-channel handlers, artifacts, and running with uv or the ragbits launcher. Use when writing or changing server.py or agent.py, registering a new agent, giving it a tool or uploaded documents to read, switching SDKs, or when a turn loses memory, repeats history or fails to stream.
 ---
 
 # Set up an agent
 
-Every app is one `RagbitsApp`. An agent is a function the app registers; it yields the SDK's
-**native** events and the installed adapter translates them to AG-UI, stores the SDK's memory and
-attributes usage. 
+Register each agent under a stable name on one `RagbitsApp`. The SDK adapter translates native
+events to AG-UI, stores the SDK's memory and records usage.
 
 ## Scaffold or start by hand
 
@@ -31,7 +30,31 @@ By hand, a project depends on `rb2` plus one adapter distribution
 (`rb2-adapters-pydantic`, `rb2-adapters-openai`, `rb2-adapters-claude`,
 `rb2-adapters-ragbits`, `rb2-adapters-langgraph`, `rb2-adapters-pi`).
 
+## Register an SDK agent
+
+```python
+import rb2
+from pydantic_ai import Agent
+
+app = rb2.create_app().add_channel(rb2.WebChannel())
+app.add_agent(Agent("test"), name="helpdesk")
+
+if __name__ == "__main__":
+    app.run()
+```
+
+Choose one default registration for each name. Use `app.add_agent(agent, name=...)` for a
+reusable object. Use `app.add_agent(factory=build_agent, name=...)` for an agent built with
+the current caller's tools or configuration. Pass a synchronous function that takes no
+arguments. It runs once per turn after identity and capabilities have been resolved.
+
+Pydantic AI is the default. Set `framework="openai_agents"` for OpenAI or `framework="langgraph"`
+for a compiled graph with a `messages` field and no checkpointer. With `framework="ragbits"`,
+pass a factory creating a fresh v1 agent with a string prompt. Use `app.add_adapter` for Claude and Pi.
+
 ## The agent function
+
+Use `@app.agent` in place of `add_agent` when you need to customize the SDK call.
 
 ```python
 from collections.abc import AsyncIterator
@@ -39,7 +62,7 @@ from typing import Any
 
 import rb2
 from pydantic_ai import Agent
-from rb2.adapters.pydantic import build_input
+from rb2.adapters.pydantic import AgentHistory, build_input, stream_run
 from rb2.web import WebChannel
 
 agent = Agent("openai:gpt-4o-mini", instructions="You are a concise helpdesk assistant.", defer_model_check=True)
@@ -49,16 +72,13 @@ app.add_channel(WebChannel().set_title("Helpdesk"))  # no channel serves until y
 
 
 @app.agent(name="helpdesk")  # framework defaults to "pydantic_ai"
-async def helpdesk(
-    user_input: str,  # this turn's user text
-    agui_history: list[Any],  # what the user saw: the replayed AG-UI messages
-    agent_history: list,  # the SDK's own memory, restored ([] on turn one)
-    user_context: rb2.UserContext,  # tenant_id, conversation_id, run_id, user_id, email, roles, scopes, channel_id
-    settings: dict,  # the UI's per-turn settings
+def helpdesk(
+    user_input: str,
+    agent_history: AgentHistory,
+    user_context: rb2.UserContext,
 ) -> AsyncIterator[Any]:
-    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
-        async for event in events:
-            yield event
+    prompt = build_input(user_input, user_context)
+    return stream_run(agent.run_stream_events(prompt, message_history=agent_history))
 
 
 if __name__ == "__main__":
@@ -68,29 +88,34 @@ if __name__ == "__main__":
 `@app.agent` works bare, with keywords (`name=`, `framework=`, `extensions=`, `rest=`, `channel=`),
 or without a decorator: `app.agent(name="helpdesk", handler=helpdesk)` returns the app, so it chains.
 
+Declare only the inputs you use. In addition to the three above, request `agui_history` for the
+client's messages and `settings` for per-turn preferences. A handler with `**kwargs` receives all
+five inputs. A regular `def` returns an async iterator. For custom processing, write an
+`async def` that yields the native events and the final result.
+
 ## Streaming shape per SDK
 
 **Pydantic AI** (`framework="pydantic_ai"`, the default) — stream the run's events; the final
 `AgentRunResultEvent` is where the adapter reads memory and usage. Shown above.
 
-**OpenAI Agents SDK** (`framework="openai_agents"`) — memory is input-list replay. Append the new
-user message, stream, then **yield the result handle last**:
+**OpenAI Agents SDK** (`framework="openai_agents"`) — build the full input list and let
+`stream_run` include the final result for memory and usage.
 
 ```python
 from agents import Runner
-from rb2.adapters.openai import build_input as openai_input, build_tools
+from rb2.adapters.openai import build_input, build_tools, stream_run
 
 
 @app.agent(name="travel", framework="openai_agents")
-async def travel(user_input, agui_history, agent_history, user_context, settings):
-    agent = build_agent(extra_tools=build_tools())  # this turn's capability tools as function tools
-    content = openai_input(user_input, user_context)
-    items = [*agent_history, {"role": "user", "content": content}] if content else list(agent_history)
-    result = Runner.run_streamed(agent, items)
-    async for event in result.stream_events():
-        yield event
-    yield result  # without it the turn's memory and usage are lost
+def travel(user_input, agent_history, user_context):
+    agent = build_agent(extra_tools=build_tools())
+    items = build_input(user_input, user_context, agent_history=agent_history)
+    return stream_run(Runner.run_streamed(agent, items))
 ```
+
+**LangGraph** (`framework="langgraph"`) — return
+`graph.astream(state, stream_mode=["messages", "values"])` directly. The history is the
+graph's state. Build the new state with the new user message and the stored state.
 
 **Claude Agent SDK** (`claude_agent`) — a class adapter, no agent function. It resumes through its
 own session store and attaches capability tools as an in-process MCP server:
@@ -114,21 +139,18 @@ offered every Claude Code tool, shell included, on the machine the server runs o
 parameters are `allowed_tools`, `max_turns` (default 8), `permission_mode` and `max_buffer_bytes`.
 
 **ragbits v1 agent** (`framework="ragbits"`) — build the agent **inside** the function (a shared
-v1 `Agent` leaks history between conversations), pass `run_context()`, yield the handle last:
+v1 `Agent` leaks history between conversations). Pass `run_context()` and return `stream_run(...)`.
 
 ```python
 from ragbits.agents import Agent
 from ragbits.core.llms import LiteLLM
-from rb2.adapters.ragbits import prepare_agent, run_context
+from rb2.adapters.ragbits import prepare_agent, run_context, stream_run
 
 
 @app.agent(name="assistant", framework="ragbits")
-async def assistant(user_input, agui_history, agent_history, user_context, settings):
-    agent = prepare_agent(Agent(llm=LiteLLM("gpt-4o-mini"), prompt=SYSTEM_PROMPT, tools=[...]), agent_history)
-    handle = agent.run_streaming(user_input, context=run_context())
-    async for item in handle:
-        yield item
-    yield handle
+def assistant(user_input, agent_history):
+    agent = prepare_agent(Agent(llm=LiteLLM("gpt-4o-mini"), prompt=SYSTEM_PROMPT), agent_history)
+    return stream_run(agent.run_streaming(user_input, context=run_context()))
 ```
 
 **ragbits v1 `ChatInterface`** — mount an unmodified v1 app in one line. Add the web channel
@@ -237,7 +259,8 @@ Defaults when unset: any type, 10 files, 10 MB each, 25 MB per message.
 **Claude Agent SDK**: nothing more to write. The adapter hands text files and PDFs to the model as
 documents and images as images.
 
-**Pydantic AI and OpenAI Agents** receive text through `user_input` and new files through
+**Pydantic AI and OpenAI Agents** forward accepted files automatically with `app.add_agent`.
+Custom functions receive text through `user_input` and new files through
 `user_context.attachments`. Use the adapter’s `build_input(user_input, user_context)` helper as in
 the examples above. It preserves file-only turns and skips replayed files on resume. The OpenAI
 helper accepts images and documents. Uploads are off by default and the runtime enforces the
@@ -252,8 +275,9 @@ to say which document or value is missing instead of guessing.
 
 - What extensions give the model (connection tools, the skills menu, remembered facts) arrives
   through the turn's capability: tools plus context blocks. The Claude and Pi adapters attach both
-  themselves. With Pydantic AI, OpenAI Agents and Ragbits the agent function passes them in with
-  its adapter package's `build_tools()` and `build_context()`, e.g.
+  themselves. For a shared Pydantic AI agent, add `capabilities=[RagbitsTools(context=True)]`
+  from `rb2.adapters.pydantic`. A factory or custom function can instead call the adapter's
+  `build_tools()` and `build_context()` during the turn, for example
   `agent.run_stream_events(..., toolsets=build_tools() or None, instructions=build_context() or None)`.
   Without `build_context()` a tool such as `skills__read_skill` is offered but its menu is not, and
   memory's entries never reach the model.
@@ -304,12 +328,11 @@ where a turn came from.
 ## Checklist
 
 - [ ] One `rb2.create_app()`; agent registered with a stable `name` (conversations are pinned to it).
-- [ ] `framework=` matches the installed adapter; OpenAI and ragbits functions yield the handle last.
+- [ ] `framework=` matches the installed adapter. Custom OpenAI and v1 functions use `stream_run` or yield the handle last.
 - [ ] `agent_history` passed as SDK memory; nothing reconstructed from `agui_history`.
 - [ ] Identity read from `user_context`.
 - [ ] A channel added (`app.add_channel(WebChannel()...)`) if people should chat in a browser.
 - [ ] Features configured in one `app.configure([...])`.
 - [ ] Figures come from tools in Python; a Claude adapter passes `builtin_tools`.
-- [ ] If people attach documents: `app.set_uploads(...)`, and a Pydantic AI or OpenAI function
-      passes the files on.
+- [ ] If people attach documents, enable `app.set_uploads(...)` and use `add_agent` or forward files in your handler.
 - [ ] Runs with `uv run server.py` and with `ragbits up`.

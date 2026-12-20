@@ -13,7 +13,7 @@ Work in a copy of the project with its own virtual environment and lockfile. Use
 | Existing code | Install in the copy | What you supply |
 | --- | --- | --- |
 | A `ChatInterface` subclass | `uv add rb2 "rb2-adapters-ragbits[chat]"` | A new server entry point that mounts the class or an instance. |
-| A `ragbits.agents.Agent` | `uv add rb2 rb2-adapters-ragbits` | A v2 agent function that creates a fresh v1 agent each turn. |
+| A `ragbits.agents.Agent` | `uv add rb2 rb2-adapters-ragbits` | A factory that creates a fresh v1 agent each turn. |
 
 The adapter requires `ragbits-agents>=1.4.0.dev0`. The chat extra adds `ragbits-chat>=1.4.0.dev0`, `rb2-feedback` and `rb2-settings`. Check the resolved versions against your app's pins and tests. An older pinned SDK needs a separate compatibility review before adoption.
 
@@ -44,19 +44,13 @@ Keep the imports for `rb2` and `WebChannel`, the app creation and the final `app
 
 ```python
 from my_agent import make_agent
-from rb2.adapters.ragbits import prepare_agent, run_context
 
-
-@app.agent(name="assistant", framework="ragbits")
-async def assistant(user_input, agui_history, agent_history, user_context, settings):
-    agent = prepare_agent(make_agent(), agent_history)
-    handle = agent.run_streaming(user_input, context=run_context())
-    async for event in handle:
-        yield event
-    yield handle
+app.add_agent(factory=make_agent, name="assistant", framework="ragbits")
 ```
 
-A shared agent can leak history across conversations. `prepare_agent` supplies the stored memory, `run_context()` carries tool confirmations and the final handle supplies memory and usage. For a `Prompt` class, construct its input model from the text before streaming. A prebuilt prompt instance ignores history. Streaming returns raw text for structured output. See [Setting up an agent](agents.html).
+The adapter supplies the stored history and tool approvals and records the completed run. Sharing a v1 agent can leak history across conversations.
+
+For a `Prompt` class, use `@app.agent` to construct the input model from the text. Call `prepare_agent` on a fresh agent, pass `context=run_context()` and return `stream_run(...)` to preserve memory, approvals and usage. A prebuilt prompt instance ignores history. Streaming returns raw text for structured output. See [Setting up an agent](agents.html).
 
 ## Check the boundaries
 

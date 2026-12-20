@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import re
 import runpy
 from html import unescape
@@ -47,6 +48,7 @@ def test_first_agent_tutorial_runs_offline_with_custom_branding(tmp_path: Path, 
 
     agent = project / "agent.py"
     agent.write_text(agent.read_text() + "\n\n" + example("agent.py", "@agent.tool_plain") + "\n")
+    assert example("server.py", "app.add_agent(") in (project / "server.py").read_text()
     (project / "brand").mkdir()
     (project / "brand/logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     _replace_statement(project / "server.py", "app.add_channel(", example("server.py", "app.add_channel("))
@@ -61,8 +63,8 @@ def test_first_agent_tutorial_runs_offline_with_custom_branding(tmp_path: Path, 
     assert status == 200 and "RUN_FINISHED" in stream and "RUN_ERROR" not in stream
 
 
-@pytest.mark.parametrize("with_tools", [False, True])
-def test_agent_guide_runs_the_documented_handler_offline(tmp_path, monkeypatch, tenant, db_conn, with_tools):
+@pytest.mark.parametrize("variant", ["direct", "function", "tools"])
+def test_agent_guide_runs_the_documented_handler_offline(tmp_path, monkeypatch, tenant, db_conn, variant):
     from fastapi.testclient import TestClient
 
     from tests.test_serve_api import _run_payload, _sse_events
@@ -70,17 +72,19 @@ def test_agent_guide_runs_the_documented_handler_offline(tmp_path, monkeypatch, 
     guide = (REPO_ROOT / "website/pages/agents.md").read_text()
     examples = re.findall(r'^```python title="server.py"\n(.*?)^```', guide, re.M | re.S)
     (source,) = [example for example in examples if "rb2.create_app()" in example]
-    if with_tools:
+    if variant != "direct":
         blocks = re.findall(r"^```python\n(.*?)^```", guide, re.M | re.S)
-        (replacement,) = [block for block in blocks if "toolsets=build_tools()" in block]
-        source = source[: source.index("@app.agent")] + replacement
+        marker = "toolsets=build_tools()" if variant == "tools" else "prompt = build_input("
+        (replacement,) = [block for block in blocks if marker in block]
+        source = source.replace('app.add_agent(agent, name="helpdesk")', replacement)
     path = tmp_path / "server.py"
     path.write_text(source)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     namespace = runpy.run_path(str(path))
     app = namespace["app"]
-    assert app.agents()["helpdesk"].fn is namespace["handle_turn"]
+    if variant != "direct":
+        assert inspect.unwrap(app.agents()["helpdesk"].fn) is namespace["handle_turn"]
     with TestClient(app.fastapi(extensions={}, db=db_conn)) as client:
         for index in range(2):
             payload = _run_payload("guide", "hello", agent="helpdesk", run_id=f"run-{index}")

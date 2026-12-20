@@ -69,16 +69,11 @@ A person starts one by opening a message with the command. The first word picks 
 The model keeps a breakdown through tools, and reads the breakdown itself, and a `/breakdown` request, as context blocks. So the agent must get both the turn's tools and its context blocks. Acme Helpdesk is a Pydantic AI agent, and `RagbitsTools(context=True)` gives it both:
 
 ```python title="server.py"
+from pydantic_ai import Agent
 from rb2.adapters.pydantic import RagbitsTools
 
 agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(context=True)])
-
-
-@app.agent(name="helpdesk")
-async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
-        async for event in events:
-            yield event
+app.add_agent(agent, name="helpdesk")
 ```
 
 Another SDK's agent function passes its adapter package's `build_tools()` and splices `build_context()` into its prompt itself.

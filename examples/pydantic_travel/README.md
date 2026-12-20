@@ -131,10 +131,9 @@ uv run examples/pydantic_travel/server.py   # AG-UI server on http://127.0.0.1:8
 cd channels/web && npm run dev:chat             # ragbits chat UI on http://localhost:5173
 ```
 
-It registers the agent with `@app.agent` on its own `rb2.create_app()` instance: the decorated function gets
-`(user_input, agui_history, agent_history, user_context, settings)` and yields the native
-Pydantic AI event stream; the `rb2-adapters-pydantic` package translates it to AG-UI events
-and the serving layer streams + persists everything (event log, agent memory, usage) per turn.
+The `@app.agent` function requests the new text, SDK memory and caller context. It attaches
+the caller's tools and returns `stream_run(run)`. The adapter translates Pydantic AI events
+to AG-UI and records the agent's memory and usage.
 
 ## Annotations
 

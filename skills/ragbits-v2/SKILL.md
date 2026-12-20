@@ -85,7 +85,7 @@ Use these words exactly; they are the names in the code.
 
 | Word | Meaning |
 | --- | --- |
-| **agent** | A registered name an adapter answers to: `@app.agent(name=...)`. A conversation is pinned to one. |
+| **agent** | A name registered with `app.add_agent`, `@app.agent` or `app.add_adapter`. A conversation is pinned to one. |
 | **adapter** | Translates one SDK's native events into AG-UI and stores that SDK's memory. Found by framework id (`pydantic_ai`, `openai_agents`, `claude_agent`, `ragbits`, `pi`). |
 | **turn** | One user message and everything the agent did in reply. It commits as one transaction. |
 | **the two histories** | `agui_history` is what the user saw (the event log). `agent_history` is the SDK's own memory. Never rebuild one from the other. |
@@ -96,7 +96,7 @@ Use these words exactly; they are the names in the code.
 | **channel** | A transport a person talks through: `web`, `slack`. An extension with a `channel` part. |
 | **surface** | What an extension adds to a channel, keyed by channel id. For `web` it is a `WebSurface` (a chat-UI plugin). |
 | **provider** | Fills a slot one extension defines: a sign-in provider for `auth`, a sink for `feedback`, a backend for `vector_store`. Always qualify the word: sign-in provider, model provider, execution provider. |
-| **app hook** | The application's own code on `RagbitsApp`: `app.agent`, `use_router`, `mount`, `set_epilogue`. Never discovered. |
+| **app hook** | The application's own code on `RagbitsApp`: `app.add_agent`, `app.agent`, `use_router`, `mount`, `set_epilogue`. Never discovered. |
 | **launcher** | The Rust CLI (`ragbits`) that runs one project per deployment, proxies it and serves the operator console at `/admin/`. |
 | **console** | The launcher's operator UI: evaluations, simulations, users, feature flags, tools. |
 
