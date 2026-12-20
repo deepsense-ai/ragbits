@@ -249,7 +249,7 @@ def build_fastapi_app(
     cors_origins: Sequence[str] | None = None,
     db_factory: Callable[[], Database] | None = None,
     persistence_policy: PersistencePolicy | None = None,
-    defer_title: bool = False,
+    defer_title: bool | None = None,
     mounts: Sequence[Mount] | None = None,
     _application: RagbitsApp | None = None,
 ) -> FastAPI:
@@ -273,8 +273,9 @@ def build_fastapi_app(
     is each agent's declared extension roster (``{agent name: ExtensionRoster}``);
     an agent without one gets every installed extension in id order. ``persistence_policy`` prepares
     buffered turn content before the write; ``defer_title`` moves the first-turn
-    title from first contact into the final turn transaction — set it alongside a policy
-    that transforms titles, since a policy alone does not change when the title lands.
+    title from first contact into the final turn transaction. Omitted (``None``), it is on
+    exactly when a policy is passed, so the policy's prepared title is the one stored; pass
+    ``False`` to keep the early title under a policy, or ``True`` to defer without one.
 
     ``mounts`` is the application's ASGI
     sub-applications and static sites (``RagbitsApp.mount`` / ``mount_static``), registered

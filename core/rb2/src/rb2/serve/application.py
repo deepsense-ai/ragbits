@@ -926,7 +926,7 @@ class RagbitsApp:
         cors_origins: Sequence[str] | None = None,
         db_factory: Callable[[], Database] | None = None,
         persistence_policy: PersistencePolicy | None = None,
-        defer_title: bool = False,
+        defer_title: bool | None = None,
         mounts: Sequence[Mount] | None = None,
     ) -> FastAPI:
         """Build the HTTP host with explicit, statically checked options.
@@ -937,6 +937,8 @@ class RagbitsApp:
         declarations. An explicit empty collection replaces them. The database opens only at
         lifespan entry; passing both an open database and a factory is rejected at build time.
         Sign-in remains an identity extension configured through ``use()``.
+        An omitted ``defer_title`` defers the first-turn title exactly when ``persistence_policy``
+        is passed; an explicit ``True`` or ``False`` is kept as given.
         """
         from .app import build_fastapi_app
 

@@ -47,10 +47,11 @@ class PersistencePolicy(Protocol):
     Raising refuses persistence; no plaintext fallback. The policy must bound its
     external work. Cancellation waits for this preparation and the ensuing commit,
     just as it waits for a commit already in flight. The returned record is written
-    back through ``apply_record`` — the one place its fields reach the turn. A policy
-    does not by itself change when the title is written: an application whose policy
-    transforms the title also sets the runtime's ``defer_title`` flag, or the original
-    title lands at first contact and the returned one is ignored as a late duplicate.
+    back through ``apply_record`` — the one place its fields reach the turn. Supplying a
+    policy defers the first-turn title to the final turn transaction unless the runtime's
+    ``defer_title`` flag is passed explicitly, so the returned title is the one stored. With
+    ``defer_title=False`` the original title lands at first contact and the returned one is
+    ignored as a late duplicate.
 
     Applies to buffered turn content, not arbitrary extension writes, independent
     uploads, or SDK-managed sessions. Such writers need their own policy. Encryption

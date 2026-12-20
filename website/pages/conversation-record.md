@@ -62,12 +62,14 @@ A failed turn stores only the exception's class name; the full text goes to the 
 ## When a turn is not recorded
 
 - **It was refused before it ran.** The refusals in the error table below, down to `read_only`, write nothing.
-- **It was stopped during setup.** A disconnect before the agent starts running records no turn. On a first turn the conversation's row and title may already exist.
+- **It was stopped during setup.** A disconnect before the agent starts running records no turn. On a first turn the conversation's row may already exist, and so may its title unless the title is deferred (see below).
 - **The process died mid-run.** The buffered events are lost with it. Earlier turns are untouched.
 - **The conversation was erased, or the writer's access revoked, while the agent was replying.** Writing late would bring an erased conversation back, so the turn is dropped.
 - **Your persistence policy refused it.** A policy passed as `app.fastapi(persistence_policy=...)` that raises while preparing the turn's content drops the turn.
 
 In the last two cases the person has already read the reply, so the server says so: a `RUN_ERROR` with code `turn_not_saved` arrives *after* `RUN_FINISHED`. Read `RUN_FINISHED` as "the reply is complete", not "the turn is saved". If the writer had already left, their next turn in that conversation carries a `CUSTOM` event named `ragbits.turn_not_saved` with a message.
+
+**When the title is written.** Without a persistence policy, a new conversation's title, its first message, is written with its row before the reply streams, so the sidebar lists it even if the run dies. With a policy, the title waits for the turn's final save and is the one the policy prepared, so the raw first message is never stored. `app.fastapi(defer_title=...)` overrides either default: pass `False` to keep the early title under a policy that only redacts events, or `True` to defer it without one.
 
 ## Turns with several runs
 

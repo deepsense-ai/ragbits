@@ -731,3 +731,27 @@ def test_loop_shutdown_joins_schema_worker_before_closing_database(monkeypatch, 
     asyncio.run(main())
     assert order == ["schema", "close"]
     assert not runtime.is_open
+
+
+class _KeepPolicy:
+    async def prepare(self, record):
+        return record
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, False),
+        ({"persistence_policy": _KeepPolicy()}, True),
+        ({"persistence_policy": _KeepPolicy(), "defer_title": False}, False),
+        ({"defer_title": True}, True),
+    ],
+)
+@pytest.mark.parametrize("via_application", [True, False])
+async def test_defer_title_default_propagates_to_the_runtime(db, options, expected, via_application):
+    if via_application:
+        app = rb2.create_app().fastapi(db=db, extensions={}, **options)
+    else:
+        app = build_fastapi_app(db=db, extensions={}, **options)
+    async with app.router.lifespan_context(app):
+        assert app.state.runtime.defer_title is expected

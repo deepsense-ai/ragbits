@@ -508,7 +508,7 @@ class AgentRuntime:
         after_reply: Sequence[AfterReplyProducer] = (),
         memory_cipher: PayloadCipher | None = None,
         persistence_policy: PersistencePolicy | None = None,
-        defer_title: bool = False,
+        defer_title: bool | None = None,
         user_names: UserNames | None = None,
         access: AccessPolicy | None = None,
         linked_identities: Sequence[LinkedIdentities] | None = None,
@@ -564,10 +564,12 @@ class AgentRuntime:
         self.memory_cipher = memory_cipher
         self.persistence_policy = persistence_policy
         # Whether the first-turn title waits for the final turn transaction instead of landing
-        # with the registry row at first contact. Explicit, not implied by a policy:
-        # an application whose policy transforms the title sets it; one that redacts events
-        # only keeps the early title and the sidebar entry it gives a run killed mid-stream.
-        self.defer_title = defer_title
+        # with the registry row at first contact. Omitted (`None`), it follows the policy: with a
+        # policy the title is deferred, so the policy's prepared title is the one stored and the
+        # raw first message never reaches the registry row; without one it lands early. An
+        # explicit value wins either way — `False` with a policy that only redacts events keeps
+        # the early title and the sidebar entry it gives a run killed mid-stream.
+        self.defer_title = persistence_policy is not None if defer_title is None else defer_title
         # The attachment caps the request gate enforces — the application's when it set them
         # (`RagbitsApp.set_uploads`: application-wide, whichever channel admitted the turn),
         # core's otherwise; the same values the web channel publishes as `ui.upload_limits`, so the

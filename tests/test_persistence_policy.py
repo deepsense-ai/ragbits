@@ -80,13 +80,13 @@ class StateHooks(TurnHooks):
         txn.put("probe/state", (ctx.tenant_id,), ctx.extras["probe"])
 
 
-async def begin(db, policy, *, defer_title=True, live=None):
+async def begin(db, policy, *, live=None, **runtime_options):
     install(db)
     runtime = AgentRuntime(
         db,
         adapters={"stub": ReplyAdapter(live)},
         persistence_policy=policy,
-        defer_title=defer_title,
+        **runtime_options,
         extensions={"probe": Extension(id="probe", turn=Turn(hooks=StateHooks(live)))},
     )
     handle = await runtime.run_turn(
@@ -168,8 +168,36 @@ async def test_cancel_during_preparation_waits_for_safe_commit(db_conn):
         assert "private" not in json.dumps(view.prefix(REPLICATION_OUTBOX), default=str)
 
 
-async def test_policy_alone_keeps_the_early_title(db_conn):
-    """A configured policy does not change when the title lands; only the explicit flag does."""
+async def test_policy_defers_the_title_by_default(db_conn):
+    """An omitted flag follows the policy: the raw first message never reaches the registry row."""
+    policy = RedactingPolicy(db_conn)
+    _, consumer = await begin(db_conn, policy)
+    with db_conn.read() as view:
+        assert not view.get(CONVERSATIONS, ("tenant", "conversation"))["title"]
+    policy.release.set()
+    await asyncio.wait_for(consumer, 5)
+    with db_conn.read() as view:
+        assert view.get(CONVERSATIONS, ("tenant", "conversation"))["title"] == "masked title"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, False),
+        ({"persistence_policy": object()}, True),
+        ({"persistence_policy": object(), "defer_title": False}, False),
+        ({"defer_title": True}, True),
+        ({"defer_title": False}, False),
+        ({"defer_title": None}, False),
+        ({"persistence_policy": object(), "defer_title": None}, True),
+    ],
+)
+def test_defer_title_default_follows_the_policy(options, expected):
+    assert AgentRuntime(**options).defer_title is expected
+
+
+async def test_explicit_false_keeps_the_early_title_under_a_policy(db_conn):
+    """An explicit ``defer_title=False`` keeps the early title even with a policy configured."""
     policy = RedactingPolicy(db_conn)
     _, consumer = await begin(db_conn, policy, defer_title=False)
     with db_conn.read() as view:
