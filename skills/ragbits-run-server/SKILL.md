@@ -28,13 +28,13 @@ From the project directory:
 | Command | What it does |
 | --- | --- |
 | `ragbits up` | Start the launcher and the project in the foreground; Ctrl-C stops both. Prints the links. |
-| `ragbits up -d` | The same, in the background. Use this when you are an agent: a foreground `up` never returns. |
-| `ragbits status` | Is the project running, on which port, since when. |
+| `ragbits up -d --wait` | Start in the background and require a healthy project. Add `--timeout 60` to set the deadline in seconds. Use plain `up -d` for a console-only deployment. |
+| `ragbits status --json` | Inspect the live launcher and project state and ports. |
 | `ragbits logs --tail 100` | The project's recent output (`-f` to follow). Read this first when anything fails. |
 | `ragbits stop` / `ragbits start` | Stop or start the project while the launcher keeps running — this is a restart. |
 | `ragbits down` | Stop the background launcher and its project. |
 
-As an agent, restart with `ragbits down` then `ragbits up -d`: both work without signing in.
+Use `ragbits restart --wait` after a configuration change. Failed waits tear down a newly launched daemon. An existing daemon remains available.
 
 Where things are (`ragbits up` prints them; the launcher listens on port 8000 unless
 `.ragbits/config.toml` says otherwise):
@@ -43,9 +43,9 @@ Where things are (`ragbits up` prints them; the launcher listens on port 8000 un
 - operator console: `http://localhost:8000/admin/`
 - the app's configuration, as the chat reads it: `http://localhost:8000/api/config`
 
-`status`, `start` and `stop` talk to the running launcher, which asks who you are: if one answers
+`start` and `stop` require a console session. If one answers
 "refused the call", a person runs `ragbits login --local` once (the same account as the console).
-`up`, `down` and `logs` never ask.
+Local `up`, `down`, `restart`, `status` and `logs` work without signing in.
 
 ### The first admin account
 

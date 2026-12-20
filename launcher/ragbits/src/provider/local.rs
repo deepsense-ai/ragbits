@@ -39,6 +39,7 @@ use crate::provider::{ProjectState, Timeouts};
 use crate::upstream::probe_health;
 
 mod orphan;
+pub(crate) use orphan::Process;
 
 const SIGKILL_GRACE: Duration = Duration::from_secs(5);
 
@@ -325,16 +326,7 @@ impl LocalProvider {
         let Some(pid) = child.id() else {
             return Ok(true); // already reaped
         };
-        orphan::signal_group(pid, libc::SIGTERM);
-        let deadline = tokio::time::timeout(SIGKILL_GRACE, child.wait()).await;
-        if deadline.is_err() {
-            warn!(
-                instance = id,
-                "agent ignored SIGTERM for {SIGKILL_GRACE:?}; escalating to SIGKILL"
-            );
-            orphan::signal_group(pid, libc::SIGKILL);
-            let _ = child.wait().await;
-        }
+        stop_group(id, pid, &mut child).await?;
         if let Ok(pid_path) = agent_pid_path(id) {
             let _ = fs::remove_file(pid_path);
         }
@@ -343,13 +335,19 @@ impl LocalProvider {
     }
 
     /// Stop every child — the launcher's own shutdown path (ctrl-c on `up`).
-    pub async fn stop_all(&self) {
+    pub async fn stop_all(&self) -> Result<()> {
+        let mut failed = Vec::new();
         let ids: Vec<String> = self.children.lock().await.keys().cloned().collect();
         for id in ids {
             if let Err(err) = self.stop_instance(&id).await {
                 warn!(instance = %id, "stop failed: {err:#}");
+                failed.push(id);
             }
         }
+        if !failed.is_empty() {
+            bail!("failed to stop process groups: {}", failed.join(", "));
+        }
+        Ok(())
     }
 
     /// Whether we currently hold a live child for this instance.
@@ -448,6 +446,32 @@ impl LocalProvider {
         self.is_running(&instance.id).await
             && probe_health(&self.client, &instance.upstream, Self::TIMEOUTS.health).await
     }
+}
+
+/// A wrapper can exit before the server it launched. Reap the wrapper while waiting
+/// for the group, or its own zombie would keep the group alive on Linux.
+async fn stop_group(id: &str, pid: u32, child: &mut Child) -> Result<()> {
+    let pgid = i32::try_from(pid)?;
+    anyhow::ensure!(pgid > 1, "invalid process group");
+    let wait = async |child: &mut Child| {
+        child.wait().await?;
+        while orphan::group_alive(pgid) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    orphan::signal_group(pid, libc::SIGTERM);
+    if let Ok(result) = tokio::time::timeout(SIGKILL_GRACE, wait(child)).await {
+        return result;
+    }
+    warn!(
+        instance = id,
+        "process group ignored SIGTERM for {SIGKILL_GRACE:?}; escalating to SIGKILL"
+    );
+    orphan::signal_group(pid, libc::SIGKILL);
+    tokio::time::timeout(SIGKILL_GRACE, wait(child))
+        .await
+        .with_context(|| format!("instance {id}: process group {pgid} survived SIGKILL"))?
 }
 
 /// Make the agent's socket path bindable: the parent dir exists, and a stale socket file (left

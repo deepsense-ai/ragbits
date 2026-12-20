@@ -55,21 +55,26 @@ ragbits up
 
 | Command | Flags | What it does |
 | --- | --- | --- |
-| `ragbits up` | `-d`, `--daemon` | Starts the launcher and its project. In the foreground it echoes the project's log and prints the chat and console addresses. With `-d` it detaches and returns once the background launcher answers. |
-| `ragbits down` |  | Stops the background launcher and its project, and waits for the launcher to exit. |
-| `ragbits status` | <code>--remote [NAME&#124;URL]</code> | Prints the project's name, framework, port, state, URL and path. The state is `healthy`, `starting` or `stopped`, and `unknown` when no launcher is running. |
+| `ragbits up` | `-d`, `--daemon`<br>`--wait`<br>`--timeout <SECONDS>` | Starts the launcher and its project. Foreground mode echoes project logs. With `-d`, starts in the background or reports the existing daemon. Add `--wait` to require a healthy project. |
+| `ragbits down` |  | Stops the background launcher and its local processes. Succeeds if already stopped. Stop a foreground launcher with Ctrl-C. |
+| `ragbits restart` | `--wait`<br>`--timeout <SECONDS>` | Stops the background launcher and starts it with the current configuration. Starts it if absent. |
+| `ragbits status` | `--json`<br><code>--remote [NAME&#124;URL]</code> | Prints the launcher state and the project's name, framework, port, state, URL and path. Local status works without signing in. |
 | `ragbits start`<br>`ragbits stop` | <code>--remote [NAME&#124;URL]</code> | Starts or stops the project's server through the running launcher. The launcher and the console stay up. |
 | `ragbits logs` | `-f`, `--follow`<br>`--tail <N>`<br><code>--remote [NAME&#124;URL]</code> | Prints the last lines of the project's log, 200 by default, and keeps printing new ones with `-f`. Locally it reads the log file, so it works with the launcher stopped. |
 
 ```bash
-ragbits up -d
-ragbits status
-ragbits logs -f --tail 50
+ragbits up -d --wait --timeout 60
+ragbits status --json
+ragbits logs --tail 50
+ragbits restart --wait            # reload launcher configuration and project
+ragbits login --local             # for the project controls below
 ragbits stop && ragbits start      # restart the server, keep the launcher
 ragbits down
 ```
 
-- `status`, `start`, `stop`, `schema` and `users` call the running launcher and need a console session. Without one they fail with a message that names the fix: `ragbits login --local`.
+- `--wait` requires `up -d` or `restart`. Its timeout is a positive number of seconds and defaults to the provider's startup budget plus 15 seconds (45 seconds locally). A failed wait stops the daemon started by this invocation. An existing daemon stays up. Remote workloads have their own lifetime.
+- Local `status --json` returns `launcher` (`starting`, `running` or `stopped`), `pid`, `port` and `project`. The latter contains `name`, `framework`, `port`, `path`, `chat_url` and `state` (`healthy`, `starting`, `stopped` or `unknown`). The PID and project can be null. Remote JSON follows the authenticated `GET /api/agents` response.
+- `start`, `stop`, `schema` and `users` call the running launcher and need a console session. Without one they fail with a message that names the fix: `ragbits login --local`.
 - `ragbits logs` reads `.ragbits/state/agents/<name>.log`. A project with revisions writes one log per instance, `<name>--<revision>-<replica>.log` in the same directory, and `ragbits logs` does not read those. Open the files directly.
 
 ## Access

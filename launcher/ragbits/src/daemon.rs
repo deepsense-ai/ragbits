@@ -1,142 +1,410 @@
-//! Daemon mode: `ragbits up --daemon` detaches the launcher, `ragbits down` stops it.
+//! One lifetime lock per deployment, held by the serving process. A separate command
+//! lock serializes the short handoff from a detached start to its child's lifetime
+//! lock, so a concurrent stop or restart cannot miss a daemon being spawned.
 //!
-//! Not a classic double-fork daemonize — the child is simply this same binary re-executed as
-//! `ragbits up`, spawned into its own process group with stdio pointed at the server log. That keeps
-//! the daemon and the foreground server one code path (same supervisor, same admin surface, same
-//! teardown), survives the terminal closing (a new group is never the terminal's foreground group,
-//! so it sees no SIGHUP), and needs no fork-inside-tokio gymnastics. The pid file under the state
-//! dir is the handle `down` uses; liveness is always re-checked against the health endpoint, so a
-//! stale file from a crashed daemon never blocks the next `up`.
+//! The owner alone publishes and removes server.json and the compatibility pid file.
+//! During warmup the listener cannot answer yet. A shutdown request addresses this
+//! particular generation through its private state directory, even after a port edit.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use tokio::time::{sleep, Instant};
 
+use crate::cli::WaitOptions;
+use crate::provider::{local::Process, remote::RemoteProvider, Timeouts};
 use crate::{brand, config};
 
-/// How long `down` lets a SIGTERM'd daemon finish stopping its agents before SIGKILL. Generous on
-/// purpose: the daemon's own shutdown gives each agent group a 5s grace, serially.
 const DOWN_DEADLINE: Duration = Duration::from_secs(30);
-/// How long `up --daemon` waits for the child to answer `/health` before reporting failure.
-const SPAWN_DEADLINE: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_millis(100);
+pub const STATUS_HEADER: &str = "x-ragbits-local-status";
 
-pub fn pid_path() -> Result<std::path::PathBuf> {
-    Ok(config::home_dir()?.join("state").join("server.pid"))
+fn state_dir() -> Result<PathBuf> {
+    Ok(config::home_dir()?.join("state"))
 }
 
-pub fn server_log_path() -> Result<std::path::PathBuf> {
-    Ok(config::home_dir()?.join("state").join("server.log"))
+fn lock(dir: &Path, name: &str) -> Result<File> {
+    config::create_private_dir(dir)?;
+    Ok(OpenOptions::new().create(true).append(true).mode(0o600).open(dir.join(name))?)
 }
 
-fn read_pid() -> Option<i32> {
-    let raw = fs::read_to_string(pid_path().ok()?).ok()?;
-    raw.trim().parse().ok()
+fn command_lock(dir: &Path) -> Result<File> {
+    let file = lock(dir, "command.lock")?;
+    file.lock()?;
+    Ok(file)
 }
 
-fn alive(pid: i32) -> bool {
-    // Signal 0: existence check only.
-    unsafe { libc::kill(pid, 0) == 0 }
+fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!("tmp-{:x}", rand::random::<u64>()));
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    file.write_all(bytes)?;
+    fs::rename(tmp, path)?;
+    Ok(())
 }
 
-/// Detach a `ragbits up` child and wait until its admin server answers, so "it's running" is a
-/// verified fact by the time this returns, not a hope.
-pub async fn up_detached(cfg: config::Config) -> Result<()> {
-    let port = cfg.server.port;
-    if crate::deployment::probe(port).await?.is_some() {
-        bail!("a {} server already answers on port {port} — nothing to do", brand::BRAND);
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Project {
+    pub name: String,
+    pub framework: String,
+    pub port: u16,
+    pub path: String,
+    pub chat_url: String,
+    pub state: String,
+}
+
+impl Project {
+    fn from_config(cfg: &config::Config) -> Option<Self> {
+        cfg.project.as_ref().map(|project| Self {
+            name: project.name.clone(),
+            framework: project.record.framework.clone(),
+            port: project.record.port,
+            path: project.record.path.display().to_string(),
+            chat_url: format!("{}/", cfg.browser_url()),
+            state: "unknown".into(),
+        })
     }
-    if let Some(pid) = read_pid() {
-        if alive(pid) {
-            bail!("a {} daemon is already running (pid {pid})", brand::BRAND);
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    pub launcher: &'static str,
+    pub pid: Option<u32>,
+    pub port: u16,
+    pub project: Option<Project>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    owner: Process,
+    port: u16,
+    daemon: bool,
+    serving: bool,
+    project: Project,
+    autostart: bool,
+    generation: String,
+}
+
+impl Record {
+    async fn status(&self) -> Result<Status> {
+        let mut project = self.project.clone();
+        let launcher = if self.serving {
+            let state =
+                crate::deployment::project_state(self.port, self.owner.pid, &self.generation)
+                    .await?;
+            project.state = state;
+            "running"
+        } else {
+            project.state = if self.autostart { "starting" } else { "stopped" }.into();
+            "starting"
+        };
+        Ok(Status { launcher, pid: Some(self.owner.pid), port: self.port, project: Some(project) })
+    }
+
+    fn request_stop(&self, dir: &Path) -> Result<()> {
+        publish(&dir.join("server.stop"), self.generation.as_bytes())
+    }
+}
+
+/// A stale record cannot identify a live launcher, even after PID reuse.
+fn current(dir: &Path) -> Result<Option<Record>> {
+    let bytes = match fs::read(dir.join("server.json")) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    let record: Record = serde_json::from_slice(&bytes).context("reading server.json")?;
+    Ok(record.owner.is_running().then_some(record))
+}
+
+pub async fn status(cfg: &config::Config) -> Result<Status> {
+    if let Some(record) = current(&state_dir()?)? {
+        return record.status().await;
+    }
+    let pid = crate::deployment::probe(cfg.server.port).await?;
+    Ok(Status {
+        launcher: if pid.is_some() { "running" } else { "stopped" },
+        pid,
+        port: cfg.server.port,
+        project: Project::from_config(cfg),
+    })
+}
+
+pub struct Owner {
+    _lock: File,
+    dir: PathBuf,
+    record: Record,
+}
+
+impl Owner {
+    pub fn claim(cfg: &config::Config, foreground: bool) -> Result<Self> {
+        let dir = state_dir()?;
+        let file = lock(&dir, "server.lock")?;
+        file.try_lock().context("another launcher owns this deployment")?;
+        let pid = std::process::id();
+        let record = Record {
+            owner: Process::current(pid).context("cannot identify the launcher process")?,
+            port: cfg.server.port,
+            daemon: !foreground,
+            serving: false,
+            autostart: cfg.project.as_ref().is_some_and(|p| p.record.autostart),
+            project: Project::from_config(cfg).context("missing project")?,
+            generation: format!("{:032x}", rand::random::<u128>()),
+        };
+        let owner = Self { _lock: file, dir, record };
+        let _ = fs::remove_file(owner.dir.join("server.failed"));
+        if !foreground {
+            publish(&owner.dir.join("server.pid"), format!("{pid}\n").as_bytes())?;
+        }
+        owner.write()?;
+        Ok(owner)
+    }
+
+    fn write(&self) -> Result<()> {
+        publish(&self.dir.join("server.json"), &serde_json::to_vec(&self.record)?)
+    }
+
+    pub fn serving(&mut self) -> Result<()> {
+        self.record.serving = true;
+        self.write()
+    }
+
+    pub fn generation(&self) -> String {
+        self.record.generation.clone()
+    }
+
+    /// Register both Unix signals synchronously, before any project can be spawned.
+    pub fn shutdown(&self) -> Result<impl std::future::Future<Output = ()> + Send + 'static> {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut term = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let path = self.dir.join("server.stop");
+        let generation = self.generation();
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = term.recv() => {}
+                _ = async {
+                    loop {
+                        if fs::read_to_string(&path).is_ok_and(|value| value == generation) {
+                            break;
+                        }
+                        sleep(Duration::from_millis(200)).await;
+                    }
+                } => {}
+            }
+            tracing::info!("shutting down — stopping agents");
+        })
+    }
+
+    pub fn shutdown_failed(&self) -> Result<()> {
+        publish(&self.dir.join("server.failed"), self.record.generation.as_bytes())
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        for name in ["server.json", "server.pid", "server.stop"] {
+            let _ = fs::remove_file(self.dir.join(name));
         }
     }
+}
 
-    let log_path = server_log_path()?;
-    if let Some(parent) = log_path.parent() {
-        fs::create_dir_all(parent)?;
+fn startup_budget(cfg: &config::Config) -> Duration {
+    let startup = match &cfg.provider {
+        config::ProviderConfig::Local => Timeouts::LOOPBACK.startup,
+        config::ProviderConfig::Remote(remote) => remote
+            .timeouts
+            .startup_s
+            .map(Duration::from_secs)
+            .unwrap_or(RemoteProvider::TIMEOUTS.startup),
+    };
+    startup.saturating_add(Duration::from_secs(15))
+}
+
+pub async fn up_detached(cfg: config::Config, options: WaitOptions, restart: bool) -> Result<()> {
+    let dir = state_dir()?;
+    let guard = command_lock(&dir)?;
+    if restart {
+        ensure!(
+            cfg.project.is_some(),
+            "no project here; run `ragbits restart` in the project directory"
+        );
+        crate::config::validate_revisions(&cfg)?;
+        crate::config::validate_env(&cfg)?;
+        crate::config::validate_ports(&cfg)?;
+        down_locked(&dir).await?;
     }
-    let log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
-    let exe = std::env::current_exe().context("resolving the launcher binary path")?;
-    let mut child = std::process::Command::new(exe)
-        .args(["up", "--detached"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log.try_clone()?))
-        .stderr(Stdio::from(log))
-        .process_group(0)
-        .spawn()
-        .context("spawning the daemon process")?;
-    let pid = child.id();
-    fs::write(pid_path()?, format!("{pid}\n"))?;
+    let budget = options.timeout.map(Duration::from_secs).unwrap_or_else(|| startup_budget(&cfg));
+    let log_path = dir.join("server.log");
+    let start = Instant::now();
+    let (record, mut child) = if let Some(record) = current(&dir)? {
+        ensure!(record.daemon, "this deployment is in the foreground; stop it with Ctrl-C");
+        (record, None)
+    } else {
+        if crate::deployment::probe(cfg.server.port).await?.is_some() {
+            bail!("a launcher already answers on port {} — stop it first", cfg.server.port);
+        }
+        let log = OpenOptions::new().create(true).append(true).mode(0o600).open(&log_path)?;
+        let mut child = std::process::Command::new(std::env::current_exe()?)
+            .args(["up", "--detached"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log.try_clone()?))
+            .stderr(Stdio::from(log))
+            .process_group(0)
+            .spawn()
+            .context("spawning the daemon process")?;
+        loop {
+            if let Some(record) = current(&dir)? {
+                if record.owner.pid == child.id() {
+                    break (record, Some(child));
+                }
+            }
+            if child.try_wait()?.is_some() {
+                bail!("daemon exited during startup — see {}", log_path.display());
+            }
+            if start.elapsed() >= Duration::from_secs(15) {
+                child.kill()?;
+                child.wait()?;
+                bail!("daemon did not claim its deployment — see {}", log_path.display());
+            }
+            sleep(POLL).await;
+        }
+    };
+    // A concurrent down may now interrupt startup, including the health wait.
+    drop(guard);
+    let result = wait_for_start(&dir, &record, options.wait, start, budget).await;
+    if let Err(err) = result {
+        if let Some(child) = child.as_mut() {
+            if child.try_wait()?.is_none() {
+                let _guard = command_lock(&dir)?;
+                if current(&dir)?.is_some_and(|r| r.generation == record.generation) {
+                    stop(&dir, &record).await?;
+                }
+            }
+        }
+        return Err(err).with_context(|| format!("startup failed — see {}", log_path.display()));
+    }
+    let state = result?;
+    println!(
+        "{} daemon running (pid {}) — {}, project: {}, log at {}",
+        brand::BRAND_DISPLAY,
+        record.owner.pid,
+        record.project.chat_url,
+        state,
+        log_path.display()
+    );
+    println!(
+        "stop it with `{} down`; follow the project with `{} logs -f`",
+        brand::BRAND,
+        brand::BRAND
+    );
+    if child.is_some() && record.autostart && state == "stopped" {
+        bail!(
+            "the project exited; the launcher remains available for diagnosis — see `ragbits logs`"
+        );
+    }
+    Ok(())
+}
 
-    let started = tokio::time::Instant::now();
+async fn wait_for_start(
+    dir: &Path,
+    owner: &Record,
+    wait: bool,
+    start: Instant,
+    budget: Duration,
+) -> Result<String> {
     loop {
-        // During startup the bound listener queues requests while instances warm up.
-        // A probe timeout is not startup failure; keep waiting within the overall deadline.
-        if matches!(crate::deployment::probe(port).await, Ok(Some(found)) if found == pid) {
-            println!(
-                "{} daemon running (pid {pid}) — http://127.0.0.1:{port}, log at {}",
-                brand::BRAND_DISPLAY,
-                log_path.display()
-            );
-            println!(
-                "stop it with `{} down`; follow the project with `{} logs -f`",
-                brand::BRAND,
-                brand::BRAND
-            );
+        ensure!(start.elapsed() < budget, "startup timed out after {budget:?}");
+        let record = current(dir)?
+            .filter(|r| r.generation == owner.generation)
+            .context("daemon exited during startup")?;
+        if record.serving {
+            let result =
+                tokio::time::timeout(budget.saturating_sub(start.elapsed()), record.status())
+                    .await
+                    .with_context(|| format!("startup timed out after {budget:?}"))?;
+            if let Ok(status) = result {
+                let project = status.project.context("missing project")?;
+                if !wait || project.state == "healthy" {
+                    return Ok(project.state);
+                }
+                ensure!(
+                    project.state != "stopped",
+                    "project is stopped; see `ragbits logs` or check autostart"
+                );
+            }
+        }
+        sleep(POLL).await;
+    }
+}
+
+pub async fn down() -> Result<()> {
+    let dir = state_dir()?;
+    let _guard = command_lock(&dir)?;
+    down_locked(&dir).await
+}
+
+async fn down_locked(dir: &Path) -> Result<()> {
+    if let Some(record) = current(dir)? {
+        ensure!(record.daemon, "launcher is in the foreground; stop it with Ctrl-C");
+        stop(dir, &record).await?;
+    } else {
+        // Older daemons only wrote a PID. Never signal that number without live
+        // confirmation from the deployment, and never accept a process-group ID.
+        let path = dir.join("server.pid");
+        let file = lock(dir, "server.lock")?;
+        file.try_lock().context("launcher is changing state; try again")?;
+        if path.exists() {
+            let pid: i32 =
+                fs::read_to_string(&path)?.trim().parse().context("invalid daemon PID")?;
+            ensure!(pid > 1, "invalid daemon PID");
+            if let Some(process) = Process::current(pid as u32).filter(Process::is_running) {
+                ensure!(
+                    crate::deployment::probe(config::load()?.server.port).await?
+                        == Some(process.pid),
+                    "pid file does not identify this deployment; refusing to signal pid {pid}"
+                );
+                if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+                wait_for_exit(&process).await?;
+            }
+            fs::remove_file(path)?;
+        } else {
+            println!("{} daemon already stopped", brand::BRAND_DISPLAY);
             return Ok(());
         }
-        if child.try_wait()?.is_some() {
-            let _ = fs::remove_file(pid_path()?);
-            bail!("daemon exited during startup — see {}", log_path.display());
-        }
-        if started.elapsed() > SPAWN_DEADLINE {
-            bail!(
-                "daemon (pid {pid}) did not answer /health within {SPAWN_DEADLINE:?} — see {}",
-                log_path.display()
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    println!("{} daemon stopped", brand::BRAND_DISPLAY);
+    Ok(())
 }
 
-/// SIGTERM the daemon and wait for it to exit — its graceful-shutdown path stops every agent
-/// before the process ends, so waiting is what guarantees nothing is leaked.
-pub async fn down() -> Result<()> {
-    let Some(pid) = read_pid() else {
-        bail!("no daemon pid file — is the {} daemon running?", brand::BRAND);
-    };
-    if !alive(pid) {
-        let _ = fs::remove_file(pid_path()?);
-        bail!("daemon (pid {pid}) is not running — removed the stale pid file");
+async fn stop(dir: &Path, record: &Record) -> Result<()> {
+    record.request_stop(dir)?;
+    wait_for_exit(&record.owner).await?;
+    ensure!(
+        !fs::read_to_string(dir.join("server.failed")).is_ok_and(|v| v == record.generation),
+        "launcher exited but one or more process groups failed to stop; see server.log"
+    );
+    Ok(())
+}
+
+async fn wait_for_exit(process: &Process) -> Result<()> {
+    let started = Instant::now();
+    while process.is_running() {
+        ensure!(
+            started.elapsed() < DOWN_DEADLINE,
+            "daemon (pid {}) did not exit within {DOWN_DEADLINE:?}; shutdown incomplete",
+            process.pid
+        );
+        sleep(POLL).await;
     }
-    let cfg = config::load()?;
-    if crate::deployment::probe(cfg.server.port).await? != Some(pid as u32) {
-        bail!("pid file does not identify this deployment; refusing to signal pid {pid}");
-    }
-    unsafe {
-        libc::kill(pid, libc::SIGTERM);
-    }
-    let started = tokio::time::Instant::now();
-    while alive(pid) {
-        if started.elapsed() > DOWN_DEADLINE {
-            eprintln!("daemon ignored SIGTERM for {DOWN_DEADLINE:?}; escalating to SIGKILL");
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
-            }
-            // SIGKILL skips the daemon's shutdown path, so agent process groups it supervised
-            // are orphaned, not stopped — say so instead of pretending this was clean.
-            eprintln!(
-                "note: force-killed — agents it supervised may still be running (`{} list`)",
-                brand::BRAND
-            );
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let _ = fs::remove_file(pid_path()?);
-    println!("{} daemon stopped", brand::BRAND_DISPLAY);
     Ok(())
 }

@@ -109,7 +109,7 @@ pub(super) fn signal_group(pid: u32, signal: libc::c_int) {
 /// Whether any process in the group is still running. A group of nothing but zombies answers
 /// EPERM on macOS, but success on Linux until they are reaped — which init or launchd does at once
 /// for an orphan.
-fn group_alive(pgid: libc::pid_t) -> bool {
+pub(super) fn group_alive(pgid: libc::pid_t) -> bool {
     kill_group(pgid, 0)
 }
 
@@ -129,19 +129,19 @@ struct Record {
 
 /// A pid with the start the kernel reported for it.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Process {
-    pid: u32,
+pub(crate) struct Process {
+    pub(crate) pid: u32,
     start: String,
 }
 
 impl Process {
-    fn current(pid: u32) -> Option<Self> {
+    pub(crate) fn current(pid: u32) -> Option<Self> {
         let stat = process_stat(libc::pid_t::try_from(pid).ok()?)?;
         Some(Self { pid, start: stat.start })
     }
 
     /// Whether this exact process is still running: same pid, same start, not a zombie.
-    fn is_running(&self) -> bool {
+    pub(crate) fn is_running(&self) -> bool {
         libc::pid_t::try_from(self.pid)
             .ok()
             .and_then(process_stat)

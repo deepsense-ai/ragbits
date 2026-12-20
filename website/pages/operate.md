@@ -95,11 +95,11 @@ The console at `/admin/` is this one project's console. Its sidebar lists a page
 
 ## Operate it from a second terminal
 
-Commands that act through the running launcher need a console session, like the browser does. Run them in the project directory:
+Run these commands in the project directory. Local status and logs work without signing in. Starting or stopping the project through the console API requires a session.
 
 ```bash
-ragbits login --local     # sign in with a console account; the session goes to .ragbits/credentials.toml
-ragbits status            # name, framework, port, state, URL and path
+ragbits status --json     # launcher and project states, including the live ports
+ragbits login --local     # sign in with a console account for start and stop
 ragbits logs -f           # the project's log, read from the file; works with the launcher stopped
 ragbits stop              # stop the server, keep the launcher and the console up
 ragbits start
@@ -121,17 +121,23 @@ ragbits status
 ragbits down
 ```
 
-`ragbits up -d` starts the same launcher detached from the terminal. It returns once the background process answers, and prints its pid, its address and its log path. It gives up after 15 seconds, and it refuses to start when a launcher for this deployment already answers on the port. A daemon does not echo the project's log. Read it with `ragbits logs`.
+`ragbits up -d` starts the launcher in the background and prints its PID, address, log path and project state. Repeating it keeps the same daemon. If the project exits during startup, the command fails and leaves the console running for diagnosis. Use `ragbits logs` to see the project's output.
+
+For a script that needs a healthy project, run `ragbits up -d --wait --timeout 60`. If startup fails or times out, the command stops the daemon it just started. A daemon already running when the command began stays up. Use `ragbits restart --wait` to apply a configuration edit, including a change to the launcher's port. A deployment with `autostart = false` should use plain `ragbits up -d` to start only its console.
 
 | File under `.ragbits/` | What it holds |
 | --- | --- |
-| `state/server.pid` | The daemon's pid, which `ragbits down` signals. A stale file from a crashed daemon does not block the next start. |
+| `state/server.json` | Private launcher record, including the process start time, bound port and startup state. |
+| `state/server.pid` | The daemon's numeric PID for compatibility with local tools. |
+| `state/server.lock`, `state/command.lock` | Ownership and command locks. The operating system releases each lock when its holder exits. |
 | `state/server.log` | The launcher's own output when it runs as a daemon. |
 | `state/agents/<name>.log` | The project server's stdout and stderr, appended across restarts. |
 | `state/agents/<name>.pid` | The server's process group leader and the launcher that started it, each with the start time the kernel reports for it. Removed on a clean stop. |
 | `credentials.toml` | Your CLI sessions, readable by the owner only. |
 
-`ragbits down` sends SIGTERM to the daemon and waits up to 30 seconds for it to exit, because the daemon stops the project before it ends. If the daemon ignores SIGTERM that long, `down` kills it and says that the project may still be running. The next `ragbits up`, on Linux and macOS alike, finds the leftover process group through its pid file and stops it before checking the project's port and starting a new one. It does so only when the launcher that started the group is gone and the group's leader is still the process it recorded. A group it cannot verify is left running, and the warning says how to stop it.
+`ragbits down` requests shutdown of this particular daemon, even during startup, and waits up to 30 seconds for exit. It succeeds if already stopped and reports incomplete shutdown as an error. Local project process groups receive SIGTERM and then SIGKILL if needed. A remote execution provider owns its workloads and can keep them running after the launcher exits.
+
+The next `ragbits up`, on Linux and macOS alike, finds the leftover process group through its pid file and stops it before checking the project's port and starting a new one. It does so only when the launcher that started the group is gone and the group's leader is still the process it recorded. A group it cannot verify is left running, and the warning says how to stop it.
 
 ## What the server process receives
 

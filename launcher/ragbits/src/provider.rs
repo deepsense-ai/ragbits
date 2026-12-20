@@ -228,10 +228,10 @@ impl Provider {
 
     /// Terminate everything this provider owns — the launcher's own shutdown path. Only the local
     /// provider owns anything: a remote environment's workloads outlive the launcher by design.
-    pub async fn stop_all(&self) {
+    pub async fn stop_all(&self) -> Result<()> {
         match self {
             Self::Local(local) => local.stop_all().await,
-            Self::Remote(_) => {}
+            Self::Remote(_) => Ok(()),
         }
     }
 }

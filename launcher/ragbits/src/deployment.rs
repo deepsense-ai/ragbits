@@ -30,17 +30,32 @@ pub async fn guard(
 
 /// None means no listener; an occupied port belonging to anything else is an error.
 pub async fn probe(port: u16) -> Result<Option<u32>> {
+    Ok(discover(port, None).await?.map(|(pid, _)| pid))
+}
+
+pub async fn project_state(port: u16, pid: u32, generation: &str) -> Result<String> {
+    anyhow::ensure!(probe(port).await? == Some(pid), "launcher identity changed");
+    let (found, response) =
+        discover(port, Some(generation)).await?.context("launcher is not listening")?;
+    anyhow::ensure!(found == pid, "a different launcher is running");
+    Ok(response["state"].as_str().context("missing local project state")?.to_owned())
+}
+
+async fn discover(port: u16, generation: Option<&str>) -> Result<Option<(u32, serde_json::Value)>> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(2))
+        .timeout(std::time::Duration::from_secs(if generation.is_some() { 10 } else { 2 }))
         .build()?;
-    let response =
-        match client.get(format!("http://127.0.0.1:{port}/ragbits/deployment")).send().await {
-            Ok(response) => response,
-            Err(err) if err.is_connect() => return Ok(None),
-            Err(err) => return Err(err).context("checking the local deployment"),
-        };
+    let mut request = client.get(format!("http://127.0.0.1:{port}/ragbits/deployment"));
+    if let Some(generation) = generation {
+        request = request.header(crate::daemon::STATUS_HEADER, generation);
+    }
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(err) if err.is_connect() => return Ok(None),
+        Err(err) => return Err(err).context("checking the local deployment"),
+    };
     if !response.status().is_success() {
         bail!("port {port} does not identify this deployment; set a separate server.port");
     }
@@ -56,7 +71,7 @@ pub async fn probe(port: u16) -> Result<Option<u32>> {
         .as_u64()
         .and_then(|pid| u32::try_from(pid).ok())
         .context("deployment did not identify its process")?;
-    Ok(Some(pid))
+    Ok(Some((pid, value)))
 }
 
 pub async fn require(port: u16) -> Result<()> {

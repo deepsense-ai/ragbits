@@ -113,6 +113,9 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             file.display()
         );
     }
+    let deployment_id = crate::deployment::id()?;
+    let mut owner = crate::daemon::Owner::claim(&config, foreground)?;
+    let mut shutdown = Box::pin(owner.shutdown()?);
     let registry = Arc::new(Registry::open(&config.storage)?);
     tracing::info!(backend = config.storage.backend().as_str(), "launcher store opened");
     crate::config::validate_ports(&config)?;
@@ -241,7 +244,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         Arc::new(crate::scheduler::ViewFleet::new(instances.clone())),
         Arc::new(crate::scheduler::state::RegistryOwnership::new(registry.clone())),
         identity.clone(),
-        crate::deployment::id()?,
+        deployment_id.clone(),
         modes,
     ));
     let autostart: Option<(String, crate::config::ProjectRecord)> = config
@@ -283,30 +286,48 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             mirror_project_log(name, record)?;
         }
     }
-    if let Some((name, record)) = &autostart {
-        match provider.start(name, record).await {
-            Ok(()) => {
-                if let Err(err) = provider.await_healthy(name, record).await {
-                    warn!(agent = %name, "not healthy: {err:#}");
-                } else {
-                    // The launcher route, not the upstream — a unix-socket agent has no port of
-                    // its own to browse to.
-                    info!(agent = %name, "chat at {}", crate::config::chat_url_at(
-                        server_port, state.config.read().await.server.public_url.as_deref()
-                    ));
+    // Teardown runs for cancellation during warmup as well as late startup errors.
+    let startup = async {
+        if let Some((name, record)) = &autostart {
+            match provider.start(name, record).await {
+                Ok(()) => {
+                    if let Err(err) = provider.await_healthy(name, record).await {
+                        warn!(agent = %name, "not healthy: {err:#}");
+                    } else {
+                        // The launcher route, not the upstream — a unix-socket agent has no port of
+                        // its own to browse to.
+                        info!(agent = %name, "chat at {}", crate::config::chat_url_at(
+                            server_port, state.config.read().await.server.public_url.as_deref()
+                        ));
+                    }
                 }
+                Err(err) => warn!(agent = %name, "failed to start: {err:#}"),
             }
-            Err(err) => warn!(agent = %name, "failed to start: {err:#}"),
         }
-    }
 
-    if foreground {
-        print_addresses(&*state.config.read().await)?;
-    }
+        if foreground {
+            print_addresses(&*state.config.read().await)?;
+        }
 
-    // Seed the routing view before the listener opens, so the very first request routes from a
-    // populated view rather than paying for a miss.
-    state.instances.refresh_all(&state.provider, &*state.config.read().await).await;
+        // Seed the routing view before the listener opens, so the very first request routes from a
+        // populated view rather than paying for a miss.
+        state.instances.refresh_all(&state.provider, &*state.config.read().await).await;
+        owner.serving()?;
+        Ok::<(), anyhow::Error>(())
+    };
+    let ready = tokio::select! {
+        biased;
+        _ = &mut shutdown => Ok(false),
+        result = startup => result.map(|()| true),
+    };
+    if !matches!(ready, Ok(true)) {
+        if let Err(err) = provider.stop_all().await {
+            owner.shutdown_failed()?;
+            return Err(err);
+        }
+        ready?;
+        return Ok(());
+    }
     tokio::spawn(refresh_instances(state.clone()));
     tokio::spawn(sweep_console_sessions(state.clone()));
     tokio::spawn(sweep_runtimes(state.clone()));
@@ -327,8 +348,9 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     // comes from `/api/*`, which is gated.
     let console_router = crate::admin_ui::routes();
 
-    let deployment_id = crate::deployment::id()?;
     let reported_id = deployment_id.clone();
+    let generation = owner.generation();
+    let status_state = state.clone();
     // Readiness and liveness, open like `/health` and beside it. `/health` stays what it
     // always was — "something is listening" — and `/ragbits/readyz` is the one that says whether to
     // send this launcher work and, when not, which of the store, the provider or a budget is the
@@ -358,13 +380,24 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         .merge(if open_metrics { crate::metrics::routes() } else { Router::new() })
         .route(
             "/ragbits/deployment",
-            get(move || {
+            get(move |headers: axum::http::HeaderMap| {
                 let id = reported_id.clone();
+                // Only readers of this launcher's private state may request a live
+                // provider check. Nothing else from the admin listing is exposed.
+                let local = headers
+                    .get(crate::daemon::STATUS_HEADER)
+                    .is_some_and(|value| value.as_bytes() == generation.as_bytes());
+                let state = status_state.clone();
                 async move {
-                    axum::Json(serde_json::json!({
-                        "id": id,
-                        "pid": std::process::id(),
-                    }))
+                    let mut answer = serde_json::json!({"id": id, "pid": std::process::id()});
+                    if local {
+                        let project = state.config.read().await.project.clone();
+                        if let Some(crate::config::Project { name, record }) = project {
+                            answer["state"] =
+                                serde_json::json!(state.provider.state(&name, &record).await);
+                        }
+                    }
+                    axum::Json(answer)
                 }
             }),
         )
@@ -426,25 +459,16 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
 
     let served =
         axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .with_graceful_shutdown(async {
-                // SIGTERM alongside ctrl-c: `ragbits down` (and any service manager) stops the daemon
-                // with SIGTERM, and that path must run the same agent teardown — a launcher exit that
-                // leaks agent process groups violates the cancellation rule.
-                let mut term =
-                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                        .expect("installing a SIGTERM handler");
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
-                }
-                info!("shutting down — stopping agents");
-            })
+            .with_graceful_shutdown(shutdown)
             .await;
     // After the listener winds down, tear every agent's process group down (cancellation rule:
     // launcher exit never leaks agent processes) — on *every* exit path, not just the clean one.
     // `serve` returning an error is still a launcher exit, and propagating it with `?` before this
     // line would leak exactly what the graceful-shutdown path above exists to prevent.
-    provider.stop_all().await;
+    if let Err(err) = provider.stop_all().await {
+        owner.shutdown_failed()?;
+        return Err(err);
+    }
     served?;
     Ok(())
 }

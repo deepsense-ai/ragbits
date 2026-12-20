@@ -20,6 +20,16 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+#[derive(Args, Clone, Default)]
+pub struct WaitOptions {
+    /// Require a healthy project. Stop a newly launched daemon on failure.
+    #[arg(long)]
+    pub wait: bool,
+    /// Maximum seconds to wait for readiness (default: provider startup budget plus 15s).
+    #[arg(long, requires = "wait", value_parser = clap::value_parser!(u64).range(1..))]
+    pub timeout: Option<u64>,
+}
+
 #[derive(Subcommand)]
 pub enum Command {
     /// Fuzzy-search local launcher users and change their console role (including admin access).
@@ -29,6 +39,8 @@ pub enum Command {
         /// Detach and run in the background (stop with `down`; logs land in the state dir).
         #[arg(short, long)]
         daemon: bool,
+        #[command(flatten)]
+        readiness: WaitOptions,
         /// Set on the process `--daemon` detaches: nobody is watching its terminal, so the
         /// project's log is not echoed into it.
         #[arg(long, hide = true)]
@@ -36,6 +48,11 @@ pub enum Command {
     },
     /// Stop the background launcher and its project.
     Down,
+    /// Restart the background launcher and its project with the current configuration.
+    Restart {
+        #[command(flatten)]
+        readiness: WaitOptions,
+    },
     /// Print the execution provider's configuration schema.
     Schema,
     /// Create a sample project: scaffold, coding-agent skills, `uv sync` and its configuration.
@@ -75,6 +92,9 @@ pub enum Command {
     },
     /// Show the configured project's live status.
     Status {
+        /// Print machine-readable launcher and project status.
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         remote: RemoteArg,
     },
@@ -270,53 +290,49 @@ async fn remote_project(client: &RemoteClient) -> Result<String> {
         .with_context(|| format!("{} serves no project", client.remote.name))
 }
 
-pub async fn list(remote: &RemoteArg) -> Result<()> {
+pub async fn list(remote: &RemoteArg, json: bool) -> Result<()> {
     let cfg = config::load()?;
     if let Some(remote) = remote.resolve(&cfg)? {
-        return list_remote(RemoteClient::open(remote)?).await;
+        return list_remote(RemoteClient::open(remote)?, json).await;
     }
-    let Some(config::Project { name, record }) = &cfg.project else {
-        println!("no project here — run `{}` in a directory with a server.py", brand::BRAND);
-        return Ok(());
-    };
-    // Only the deployment can attest to process ownership. An unrelated listener on a
-    // stored port must not make a stopped project appear healthy in the CLI either.
-    let live = match admin_call(&cfg, hyper::Method::GET, "/api/agents", None).await? {
-        Some((status, body)) if status.is_success() => {
-            serde_json::from_slice::<serde_json::Value>(&body)?
+    let status = crate::daemon::status(&cfg).await?;
+    if json {
+        println!("{}", serde_json::to_string(&status)?);
+    } else {
+        println!("Launcher: {} (port {})", status.launcher, status.port);
+        if let Some(project) = status.project {
+            println!(
+                "{:<20} {:<15} {:<6} {:<9} {:<40} path",
+                "NAME", "FRAMEWORK", "PORT", "STATE", "URL"
+            );
+            println!(
+                "{:<20} {:<15} {:<6} {:<9} {:<40} {}",
+                project.name,
+                project.framework,
+                project.port,
+                project.state,
+                project.chat_url,
+                project.path
+            );
+        } else {
+            println!("no project here — run `{}` in a directory with a server.py", brand::BRAND);
         }
-        Some((status, _)) => bail!("the launcher answered {status} while reading project status"),
-        None => serde_json::Value::Null,
-    };
-    println!("{:<20} {:<15} {:<6} {:<9} {:<40} path", "NAME", "FRAMEWORK", "PORT", "STATE", "URL");
-    let state = live["agents"]
-        .as_array()
-        .and_then(|agents| {
-            agents.iter().find(|agent| agent["name"].as_str() == Some(name.as_str()))
-        })
-        .and_then(|agent| agent["state"].as_str())
-        .unwrap_or("unknown");
-    println!(
-        "{:<20} {:<15} {:<6} {:<9} {:<40} {}",
-        name,
-        record.framework,
-        record.port,
-        state,
-        // `up` serves its one project at the launcher's root.
-        format!("{}/", cfg.browser_url()),
-        record.path.display()
-    );
+    }
     Ok(())
 }
 
 /// `ragbits status --remote`: what the launcher's own console sees (`GET /api/agents`), with the
 /// state the provider reports — no health probes from here, the project is not on this machine.
-pub async fn list_remote(client: RemoteClient) -> Result<()> {
+pub async fn list_remote(client: RemoteClient, json: bool) -> Result<()> {
     let answer = client.get("/api/agents").await?;
     if !answer.status.is_success() {
         bail!("{}: {}: {}", client.remote.name, answer.status, answer.text());
     }
     let answer = answer.json()?;
+    if json {
+        println!("{answer}");
+        return Ok(());
+    }
     let agents = answer["agents"].as_array().cloned().unwrap_or_default();
     if agents.is_empty() {
         println!("no project registered on {}", client.remote.name);

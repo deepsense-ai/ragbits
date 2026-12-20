@@ -57,6 +57,7 @@ async fn main() -> Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "info,hyper=warn".into()),
         )
+        .with_writer(std::io::stderr)
         .init();
 
     let cli = Cli::parse();
@@ -69,7 +70,13 @@ async fn main() -> Result<()> {
     match cli.command {
         Some(Command::Users) => cli::users::run().await,
         None => server::up(config::load()?, true).await,
-        Some(Command::Up { daemon: true, .. }) => daemon::up_detached(config::load()?).await,
+        Some(Command::Up { daemon: true, readiness, .. }) => {
+            daemon::up_detached(config::load()?, readiness, false).await
+        }
+        Some(Command::Restart { readiness }) => {
+            daemon::up_detached(config::load()?, readiness, true).await
+        }
+        Some(Command::Up { readiness, .. }) if readiness.wait => bail!("--wait requires --daemon"),
         Some(Command::Up { detached, .. }) => server::up(config::load()?, !detached).await,
         Some(Command::Down) => daemon::down().await,
         Some(Command::Schema) => cli::schema().await,
@@ -85,7 +92,7 @@ async fn main() -> Result<()> {
         }
         Some(Command::Dev { tool }) => cli::dev(tool.as_deref()).await,
         Some(Command::Skills { path, tool }) => cli::skills_install(path, tool.as_deref()),
-        Some(Command::Status { remote }) => cli::list(&remote).await,
+        Some(Command::Status { remote, json }) => cli::list(&remote, json).await,
         Some(Command::Start { remote }) => cli::server_action("start", &remote).await,
         Some(Command::Stop { remote }) => cli::server_action("stop", &remote).await,
         Some(Command::Logs { follow, tail, remote, browser }) => {

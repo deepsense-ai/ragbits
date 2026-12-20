@@ -213,7 +213,8 @@ Then stop the launcher with Ctrl+C, install a feature and start it in the backgr
 
 ```sh
 uv add rb2-feedback
-ragbits up -d          # later restarts: ragbits down && ragbits up -d
+ragbits up -d --wait   # apply later edits with ragbits restart --wait
+ragbits status --json  # launcher and project status
 ragbits logs           # its log, while it runs in the background
 ```
 
