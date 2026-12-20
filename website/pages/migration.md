@@ -17,6 +17,8 @@ Work in a copy of the project with its own virtual environment and lockfile. Use
 
 The adapter requires `ragbits-agents>=1.4.0.dev0`. The chat extra adds `ragbits-chat>=1.4.0.dev0`, `rb2-feedback` and `rb2-settings`. Check the resolved versions against your app's pins and tests. An older pinned SDK needs a separate compatibility review before adoption.
 
+Installing the v1 adapter also installs the v1 SDK and its LiteLLM dependency. A native v2 app can omit the adapter. Run `uv tree --invert --package litellm` and `uv audit --locked` in the migration copy before switching traffic. If v1 pins a version with unresolved advisories, keep that deployment isolated until you can use a compatible fix or a native adapter.
+
 ## Mount an existing chat
 
 If your v1 class is `KnowledgeDesk` in `chat.py`, use this entry point. Substitute your module and class, and use a stable agent name.

@@ -5,8 +5,8 @@ description = "Ragbits V2 development workspace"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-# The workspace root depends on every first-party package so a plain `uv sync` installs the
-# whole workspace (editable) into one shared venv — see `core/rb2`.
+# A plain `uv sync` includes the dev group and the v1 adapter. Native deployments
+# use `uv sync --no-dev` to leave the legacy SDK out.
 dependencies = [
     "rb2",
     "rb2-db",
@@ -18,7 +18,6 @@ dependencies = [
     "rb2-adapters-pydantic",
     "rb2-adapters-claude",
     "rb2-adapters-openai",
-    "rb2-adapters-ragbits",
     "rb2-adapters-pi",
     "rb2-adapters-langgraph",
     "rb2-otel",
@@ -124,6 +123,8 @@ dev = [
     "ty>=0.0.1a6",
     "httpx>=0.27",  # FastAPI TestClient
     "respx>=0.21",  # tests/test_serve_auth.py — mocks Google's token/userinfo endpoints
+    # Keep the v1 SDK and its pinned LiteLLM out of native production installs.
+    "rb2-adapters-ragbits",
     "ragbits-chat>=1.6",  # tests/test_serve_ragbits_chat_adapter.py — the application-level v1 path
     "ddgs>=9",  # examples/{pydantic,openai}_travel/agent.py (web_search tool)
     "import-linter>=2",

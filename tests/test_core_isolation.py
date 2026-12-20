@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 BLOCKED_PREFIXES = (
     # the three SDKs (and their client libs' top-level packages)
@@ -90,7 +91,7 @@ def test_core_imports_without_sdks_or_adapters():
 def test_ragbits_adapter_boot_does_not_import_ragbits():
     """Loading the ``ragbits_chat`` extension must not drag upstream ragbits into a server that never uses it.
 
-    ``rb2-adapters-ragbits`` is a workspace dependency of every ragbits app, and
+    The development workspace installs ``rb2-adapters-ragbits``, and
     ``discover_extensions()`` loads every installed ``rb2.extensions`` entry point at *every*
     server boot. An eager import in the adapter package's ``__init__`` would therefore pull ragbits
     — and LiteLLM behind it — into the import graph of servers that have nothing to do with v1.
@@ -339,3 +340,28 @@ def test_importing_the_serve_module_never_builds_an_app(tmp_path):
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env)
     assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
     assert "LAZY-APP-OK" in result.stdout
+
+
+def test_native_workspace_excludes_v1_dependencies():
+    """Check transitive dependencies as well as direct requirements, without installing them."""
+    requirements = subprocess.check_output(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--package",
+            "ragbits-workspace",
+            "--no-dev",
+            "--no-hashes",
+            "--no-annotate",
+            "--no-header",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        text=True,
+    ).splitlines()
+    assert "-e ./core/rb2" in requirements
+    assert not any(
+        line.startswith(("litellm==", "ragbits-core==", "ragbits-agents==", "ragbits-chat=="))
+        or "rb2-adapters-ragbits" in line
+        for line in requirements
+    )
