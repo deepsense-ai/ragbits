@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2",
+    "rb2>=2.0.0rc1,<3",
 ]
 
 # Installing it makes the theme available; an application wears it with app.add_theme("forest")

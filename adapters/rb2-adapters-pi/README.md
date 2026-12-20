@@ -7,7 +7,7 @@
 
 - **`PiAgentAdapter`** — runs one `pi --mode rpc` process per turn and streams token-level AG-UI
   events: text deltas, reasoning, tool calls with streamed arguments, tool results, usage per model
-  call. Serve it with `app.fastapi(adapters={"pi": PiAgentAdapter(...)})`.
+  call. Serve it with `app.add_adapter(PiAgentAdapter(...))`.
 - **`PiAguiMapper`** — the hand-written Pi-RPC-event → AG-UI event state machine.
 - **`ToolBridge`** + `extension/ragbits_tools.ts` — the turn's capability tools as Pi custom tools.
   The shipped Pi extension registers them inside Pi; each call comes back to the ragbits process over
@@ -24,7 +24,8 @@ adapter = PiAgentAdapter(
     thinking="low",
     system_prompt="You are a concise assistant.",
 )
-fastapi_app = app.fastapi(adapters={"pi": adapter})
+app.add_adapter(adapter)
+app.run()
 ```
 
 ## Logins and models

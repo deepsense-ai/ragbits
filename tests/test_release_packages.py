@@ -68,3 +68,20 @@ def test_release_requires_runtime_assets_in_web_surface_wheels(release, tmp_path
     with ZipFile(path, "a") as wheel:
         wheel.writestr("rb2/probe/ui/dist/runtime/index.js", "export default {name:'probe'}")
     release(tmp_path)
+
+
+def test_first_party_requirements_allow_current_version_and_exclude_next_major(monkeypatch):
+    from packaging.requirements import Requirement
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bin"))
+    from build_site import workspace_projects
+
+    projects = workspace_projects()
+    for name, (_, project) in projects.items():
+        groups = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values()]
+        for dependencies in groups:
+            for requirement in map(Requirement, dependencies):
+                if requirement.name in projects:
+                    versions = requirement.specifier
+                    assert projects[requirement.name][1]["version"] in versions, (name, requirement)
+                    assert "1.99.0" not in versions and "3.0.0" not in versions, (name, requirement)

@@ -27,11 +27,11 @@ def build_adapter(registration: AgentRegistration):
 
     The Claude Agent SDK's orchestration (session resume, the database session store) lives inside
     the adapter, not the agent function — serve ``ClaudeAgentAdapter`` directly via
-    ``app.fastapi(adapters=...)`` instead.
+    ``app.add_adapter(adapter)`` instead.
     """
     raise NotImplementedError(
         f"agent {registration.name!r}: framework='claude_agent' does not support app.agent yet; "
-        "use ClaudeAgentAdapter with app.fastapi(adapters=...)"
+        "use ClaudeAgentAdapter with app.add_adapter(adapter)"
     )
 
 

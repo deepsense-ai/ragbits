@@ -67,13 +67,11 @@ Each adapter uses its SDK's own way of shortening a history. How you serve the a
 
 ## Configure the rescue
 
-An agent served as a **class adapter** takes its options where you build the adapter. The key under `adapters` is the name conversations are pinned to and must equal the adapter's `sdk`:
+Set compaction options when you build a **class adapter**. Its `sdk` is the stable name stored on conversations.
 
 ```python title="server.py"
 import rb2
-import uvicorn
 from pydantic_ai import Agent
-from rb2.core.config import serve_host, serve_port
 from rb2.adapters.pydantic import PydanticAgentAdapter
 
 app = rb2.create_app()
@@ -85,8 +83,10 @@ adapter = PydanticAgentAdapter(
     # autocompact=False,                     # let the provider's error through untouched
 )
 
+app.add_adapter(adapter)
+
 if __name__ == "__main__":
-    uvicorn.run(app.fastapi(adapters={"pydantic_ai": adapter}), host=serve_host(), port=serve_port())
+    app.run()
 ```
 
 `compaction_model` is anything a Pydantic AI `Agent` accepts: a name string or a `Model` instance.
@@ -94,7 +94,9 @@ if __name__ == "__main__":
 An **agent function** registered with `@app.agent` gets its adapter built for it with the defaults in the table, and `@app.agent` has no compaction arguments. To set one, build the function's adapter yourself and pass it under the agent's name. The registration stays: it still supplies the agent's roster.
 
 ```python title="server.py"
+import uvicorn
 from rb2.adapters.pydantic import PydanticFunctionAdapter
+from rb2.core.config import serve_host, serve_port
 
 
 @app.agent(name="helpdesk")
@@ -115,7 +117,7 @@ Two cases call for it:
 - **A Pydantic AI function whose stored model name does not resolve by itself.** The function adapter finds its summariser from the model name stored with the newest reply, and that name resolves only when it carries a provider prefix. When it does not, for example with a `Model` you built yourself for a gateway or a custom provider, the summary cannot be written and the person is told the conversation "could not be summarized just now". Pass that model as `compaction_model`.
 - **A Ragbits function that should summarise instead of trim.** The equivalent is `RagbitsFunctionAdapter(fn=..., sdk=..., compaction_llm=llm)`.
 
-Passing `adapters=` replaces every adapter the app would have built from its `@app.agent` registrations, so list all the agents you serve.
+Each key in `adapters=` must match the adapter's `sdk`. A nonempty map overrides only the names it supplies and leaves the other agents in registration order. An empty map suppresses all agents.
 
 ## Budgeted compaction for Pydantic AI {#budgeted-compaction}
 

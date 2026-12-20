@@ -13,6 +13,7 @@ import json
 from collections.abc import AsyncGenerator
 
 import pytest
+import rb2
 from fastapi.testclient import TestClient
 from ragbits.chat.interface import ChatInterface
 from ragbits.chat.interface.types import ChatContext, ChatResponseUnion
@@ -156,7 +157,11 @@ def test_rejected_upload_never_reaches_chat_or_changes_continuation(db_conn, ten
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    app = build_fastapi_app(adapters={"desk": RagbitsChatAdapter(interface=Validated(), sdk="desk")}, db=db_conn)
+    app = (
+        rb2.create_app()
+        .set_uploads()
+        .fastapi(adapters={"desk": RagbitsChatAdapter(interface=Validated(), sdk="desk")}, db=db_conn)
+    )
     with TestClient(app) as client:
         assert _reply(client.post("/agui", json=_payload("validated", "first", "one"))) == "turn 1, history 0"
         payload = _payload("validated", "bad upload", "two")

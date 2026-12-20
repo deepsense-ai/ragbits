@@ -32,7 +32,7 @@ import pkgutil
 # so a tool that reads it instead of importing (import-linter's grimp) sees every sibling too.
 __path__ = pkgutil.extend_path(__path__, __name__)
 if __spec__ is not None:
-    __spec__.submodule_search_locations = __path__
+    __spec__.submodule_search_locations = list(__path__)
 
 import importlib  # noqa: E402
 from typing import TYPE_CHECKING, Any  # noqa: E402
@@ -40,11 +40,49 @@ from typing import TYPE_CHECKING, Any  # noqa: E402
 from ._brand import BRAND, BRAND_DISPLAY, EVENT_NAMESPACE  # noqa: E402
 
 if TYPE_CHECKING:
+    from .core.adapter import AgentAdapter as AgentAdapter
+    from .core.after_reply import AfterReply as AfterReply
+    from .core.after_reply import AfterReplyProducer as AfterReplyProducer
     from .core.app_config import AppConfig as AppConfig
     from .core.app_config import ConfigGroup as ConfigGroup
     from .core.app_config import Editable as Editable
     from .core.app_config import Env as Env
     from .core.app_config import Secret as Secret
+    from .core.artifacts import Artifact as Artifact
+    from .core.artifacts import emit_artifact as emit_artifact
+    from .core.background import BackgroundTask as BackgroundTask
+    from .core.background import BackgroundTaskFailed as BackgroundTaskFailed
+    from .core.background import TaskContext as TaskContext
+    from .core.background import TaskState as TaskState
+    from .core.capability import Capability as Capability
+    from .core.capability import ContextBlock as ContextBlock
+    from .core.capability import current_capabilities as current_capabilities
+    from .core.context import current_context as current_context
+    from .core.epilogue import Epilogue as Epilogue
+    from .core.epilogue import EpilogueProducer as EpilogueProducer
+    from .core.epilogue import annotations_card as annotations_card
+    from .core.events import SubagentProgress as SubagentProgress
+    from .core.events import SubagentRow as SubagentRow
+    from .core.events import document_source_event as document_source_event
+    from .core.events import text_message as text_message
+    from .core.registration import AdapterRegistration as AdapterRegistration
+    from .core.registration import AgentRegistration as AgentRegistration
+    from .core.registration import UserContext as UserContext
+    from .core.subagents import SubagentDeclaration as SubagentDeclaration
+    from .core.subagents import SubagentDriver as SubagentDriver
+    from .core.subagents import SubagentOutcome as SubagentOutcome
+    from .core.subagents import declare_subagent as declare_subagent
+    from .core.tool_declaration import UNSPECIFIED as UNSPECIFIED
+    from .core.tool_declaration import ToolDeclaration as ToolDeclaration
+    from .core.tool_declaration import declare_tool as declare_tool
+    from .core.tool_schema import validate_declarations as validate_declarations
+    from .core.tools import ToolAnnotations as ToolAnnotations
+    from .core.tools import ToolDescriptor as ToolDescriptor
+    from .core.tools import ToolSpec as ToolSpec
+    from .core.tools import annotate_tool as annotate_tool
+    from .core.tools import current_tool_call_id as current_tool_call_id
+    from .core.turn_events import emit_event as emit_event
+    from .core.usage import record_llm_calls as record_llm_calls
     from .serve.application import RagbitsApp as RagbitsApp
     from .serve.application import UIConfig as UIConfig
     from .serve.application import behind_feature_flag as behind_feature_flag
@@ -52,6 +90,10 @@ if TYPE_CHECKING:
     from .serve.application import disabled as disabled
     from .serve.application import in_debug as in_debug
     from .serve.extension_package import load_extensions as load_extensions
+    from .serve.tool_console import ConsoleTool as ConsoleTool
+    from .serve.tool_console import DeclaredToolCatalog as DeclaredToolCatalog
+    from .serve.tool_console import ToolCatalog as ToolCatalog
+    from .serve.tool_console import tool_console as tool_console
     from .web import WebChannel as WebChannel
 
 _PUBLIC: dict[str, str] = {
@@ -80,6 +122,8 @@ _PUBLIC: dict[str, str] = {
     "BackgroundTaskFailed": "rb2.core.background",
     "TaskContext": "rb2.core.background",
     "TaskState": "rb2.core.background",
+    "AgentAdapter": "rb2.core.adapter",
+    "AdapterRegistration": "rb2.core.registration",
     "AgentRegistration": "rb2.core.registration",
     "UserContext": "rb2.core.registration",
     "Artifact": "rb2.core.artifacts",

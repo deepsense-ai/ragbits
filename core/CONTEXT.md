@@ -238,12 +238,12 @@ _Avoid_: framework, integration, driver, connector
 
 **SDK**:
 The agent framework family an adapter serves — Claude Agent SDK, OpenAI Agents, Pydantic AI,
-ragbits v1; the shape of memory belongs to it.
+LangGraph, Pi or ragbits v1. The SDK determines the shape of memory.
 _Avoid_: provider, framework (the code field `framework` names the adapter)
 
 **Agent**:
-The registration name an adapter answers to — what `app.agent` registers, what a conversation
-is pinned to, the roster unit. The launcher's *agent* is a different word (Serving & Ops).
+The registration name an adapter answers to — registered by `app.agent` or `app.add_adapter`. The name
+identifies the roster and stays pinned to each conversation. The launcher's *agent* is a different word (Serving & Ops).
 _Avoid_: `sdk` (the column name), project, model, bot
 
 **Reserved sdk**:
@@ -314,7 +314,7 @@ _Avoid_: blob store (that is the content-addressed one), bucket (an implementati
 **Upload limits**:
 The per-message caps on attachments — bytes per file, files, bytes in total, accepted declared
 types — that the application sets, the request gate enforces and `ui.upload_limits` publishes;
-core's caps when the application sets none.
+uploads are off until enabled. Enabling them without custom limits uses the core defaults.
 _Avoid_: composer cap (the browser's copy is advisory), size limit (bare)
 
 ### Lifecycle

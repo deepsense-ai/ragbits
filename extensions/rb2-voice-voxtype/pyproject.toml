@@ -5,7 +5,7 @@ description = "Local VoxType transcription provider for rb2-voice"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-dependencies = ["rb2-voice"]
+dependencies = ["rb2-voice>=2.0.0rc1,<3"]
 
 [project.entry-points."rb2.voice.providers"]
 voxtype = "rb2.voice_voxtype:provider_from_env"

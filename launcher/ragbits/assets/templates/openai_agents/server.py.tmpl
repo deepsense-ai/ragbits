@@ -14,6 +14,7 @@ import rb2
 from agent import build_agent
 from agents import Runner
 from config import config
+from rb2.adapters.openai import build_input
 from rb2.web import WebChannel
 
 app = rb2.create_app()
@@ -39,7 +40,7 @@ app.add_channel(
 
 
 @app.agent(name="{{name}}", framework="openai_agents")
-async def {{fn_name}}(
+async def handle_turn(
     user_input: str,
     agui_history: list[Any],
     agent_history: list,  # the SDK's opaque input-item list
@@ -50,7 +51,8 @@ async def {{fn_name}}(
 
     Continuation is input-list replay: append the new user turn to the prior items; the adapter
     harvests the updated list for memory off the final yielded result handle."""
-    input_items = [*agent_history, {"role": "user", "content": user_input}] if user_input else list(agent_history)
+    content = build_input(user_input, user_context)
+    input_items = [*agent_history, {"role": "user", "content": content}] if content else list(agent_history)
     result = Runner.run_streamed(build_agent(), input_items)
     async for event in result.stream_events():
         yield event

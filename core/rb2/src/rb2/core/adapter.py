@@ -260,12 +260,11 @@ MemoryOutcome = AppCut | AdapterCut | Rewritten | SelfManaged | NoMemory
 
 @runtime_checkable
 class AgentAdapter(Protocol):
-    """One per SDK. ``sdk`` tags the conversation and its usage rows.
+    """One per agent. ``sdk`` is its stable serving name on conversations and usage rows.
 
     An adapter may also declare ``memory_policy: MemoryPolicy`` to say who persists its agent
-    memory; omitting it means :data:`MemoryPolicy.JOURNALLED`, which is what four of the five
-    shipped framework ids want. It is deliberately *not* a member of this protocol: it is optional
-    by design, and a required data member would make ``isinstance(x, AgentAdapter)`` false for
+    memory; omitting it means :data:`MemoryPolicy.JOURNALLED`. The runtime reads this optional attribute
+    separately. A required data member would make ``isinstance(x, AgentAdapter)`` false for
     every adapter that correctly omits it. Read it through :func:`memory_policy_of`, never directly.
     """
 

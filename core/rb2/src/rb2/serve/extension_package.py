@@ -28,7 +28,7 @@ import importlib
 import pkgutil
 from types import ModuleType
 
-from rb2.core.extension import Extension, ExtensionSource
+from rb2.core.extension import Extension, ExtensionSource, as_extension
 
 from .application import Disabled, FeatureEntry, FeatureFlagged, InDebug
 
@@ -66,6 +66,8 @@ def load_extensions(package: ModuleType | str) -> list[FeatureEntry]:
                 f"{where}: `{ENTRY_NAME}` is a {type(entry).__name__}, not a configured extension — "
                 "call the extension's factory, or use rb2.disabled() / rb2.behind_feature_flag()"
             )
+        if isinstance(entry, ExtensionSource):
+            entry = as_extension(entry)
         for extension_id in _ids(entry):
             if extension_id in configured:
                 raise ValueError(

@@ -23,6 +23,7 @@ from rb2.core.extension import (
     warn_unknown_surfaces,
 )
 from rb2.core.identity import IdentityProvider, LinkedIdentities, UserDirectory
+from rb2.core.registration import validate_adapter_names
 from rb2.core.schemas import installed_schemas, schema_owners
 from rb2.db import Database, Schema
 
@@ -77,6 +78,7 @@ class ApplicationConfig:
         erase_usage: str,
         classify_inline: bool,
     ) -> ApplicationConfig:
+        validate_adapter_names(adapters or {})
         if extensions is not None:
             resolved = normalize_extensions(extensions)
         elif application is not None:

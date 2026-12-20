@@ -14,7 +14,7 @@ Everything ragbits-v1-specific about serving lives here, behind the SDK-agnostic
 
 Two shapes are supported, mirroring the other adapters:
 
-- ``RagbitsAgentAdapter`` — bring your own v1 ``Agent``, served via ``app.fastapi(adapters=...)``.
+- ``RagbitsAgentAdapter`` — bring your own v1 ``Agent``, registered via ``app.add_adapter(adapter)``.
 - ``RagbitsFunctionAdapter`` — bring a function registered with
   ``@app.agent(framework="ragbits")`` that runs the agent itself and yields the native items.
 
@@ -297,8 +297,10 @@ class RagbitsAgentAdapter:
     # agent's own LLM.
     autocompact: bool = True
 
-    sdk = "ragbits"
+    framework = "ragbits"
+    sdk: str = "ragbits"
     single_use_resumes = True
+
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -455,6 +457,7 @@ class RagbitsFunctionAdapter:
 
     fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
+    framework = "ragbits"
     sdk: str = "ragbits"
     single_use_resumes = True
     # Context-window rescue. A consumer function cannot be safely re-run — its side

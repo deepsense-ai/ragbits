@@ -5,11 +5,11 @@ description = "A/B experiments: split a base agent's new conversations across va
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-dependencies = ["rb2", "fastapi>=0.115", "pydantic>=2.7"]
+dependencies = ["rb2>=2.0.0rc1,<3", "fastapi>=0.115", "pydantic>=2.7"]
 
 [project.optional-dependencies]
 # The Analytics datasets are a provider of rb2-analytics, loaded only by it.
-analytics = ["rb2-analytics"]
+analytics = ["rb2-analytics>=2.0.0rc1,<3"]
 
 [project.entry-points."rb2.extensions"]
 experiments = "rb2.experiments:extension"

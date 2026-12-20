@@ -71,6 +71,7 @@ class LangGraphFunctionAdapter:
     """
 
     fn: AgentFunction
+    framework = "langgraph"
     sdk: str = "langgraph"
 
     async def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:

@@ -130,7 +130,8 @@ class ClaudeAgentAdapter:
     tools: list[ToolSpec] = field(default_factory=list)
     builtin_tools: list[str] | None = None
     max_buffer_bytes: int = 64 * 1024 * 1024
-    sdk = "claude_agent"
+    framework = "claude_agent"
+    sdk: str = "claude_agent"
     # The SDK writes its own transcript: the app hands it a database-backed SessionStore per run
     # (ctx.session_store) and materializes no memory journal for it.
     memory_policy = MemoryPolicy.SELF_MANAGED

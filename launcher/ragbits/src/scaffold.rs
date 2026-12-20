@@ -74,6 +74,12 @@ fn model_setting(framework: &str) -> Result<(&'static str, &'static str)> {
 }
 
 pub fn framework_display(framework: &str) -> &'static str {
+    match framework {
+        "pi" => return "Pi",
+        "langgraph" => return "LangGraph",
+        "ragbits" | "ragbits_chat" => return "Ragbits v1",
+        _ => {}
+    }
     FRAMEWORKS
         .iter()
         .find(|(id, _, _)| *id == framework)
@@ -249,7 +255,6 @@ pub fn render(
     let slug = adapter_slug(framework)?;
     let (model_env, model_default) = model_setting(framework)?;
     let (house_style_type, house_style_doc) = house_style(framework);
-    let fn_name = name.replace('-', "_");
     let (ragbits_repo, dist_url) = match packages {
         Packages::Checkout(repo) => (repo.display().to_string(), String::new()),
         Packages::Index(url) => (String::new(), url.clone()),
@@ -280,7 +285,6 @@ pub fn render(
         };
         let rendered = content
             .replace("{{name}}", name)
-            .replace("{{fn_name}}", &fn_name)
             .replace("{{adapter_slug}}", slug)
             .replace("{{ragbits_repo}}", &ragbits_repo)
             .replace("{{dist_url}}", &dist_url)
@@ -398,7 +402,7 @@ mod tests {
     #[test]
     fn no_placeholder_survives_rendering_for_any_framework() {
         // A placeholder added to one template and not to the substitution map ships as literal
-        // `{{fn_name}}` in someone's server.py — a syntax error on the first run, and one nothing
+        // `{{name}}` in someone's server.py — a syntax error on the first run, and one nothing
         // here was watching for.
         for framework in frameworks() {
             for (name, content) in rendered_with(framework, &every_extension()) {
@@ -556,15 +560,17 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_name_becomes_a_python_identifier_where_one_is_needed() {
-        // The name is a URL segment (`[a-z0-9-]+`) and the function name is derived from it, so a
-        // hyphen has to survive into the URL and not into the `def`.
-        let dir = tempfile::tempdir().expect("tempdir");
-        render("trip-concierge", "pydantic_ai", dir.path(), &checkout(), &[]).expect("render");
-        let server = fs::read_to_string(dir.path().join("server.py")).expect("server.py");
-
-        assert!(server.contains("trip_concierge"), "the function name is the underscored form");
-        assert!(server.contains("\"trip-concierge\""), "the agent is served under its own name");
+    fn project_names_never_become_python_bindings() {
+        for framework in ["pydantic_ai", "openai_agents"] {
+            for name in ["3d-search", "class", "app", "agent", "build-agent", "trip-concierge"] {
+                let dir = tempfile::tempdir().unwrap();
+                render(name, framework, dir.path(), &checkout(), &[]).unwrap();
+                let server = fs::read_to_string(dir.path().join("server.py")).unwrap();
+                assert!(server.contains("async def handle_turn("));
+                assert!(server.contains(&format!("name=\"{name}\"")));
+                assert_eq!(crate::config::sniff_framework(dir.path()).as_deref(), Some(framework));
+            }
+        }
     }
 
     #[test]

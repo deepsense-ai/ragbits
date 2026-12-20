@@ -29,7 +29,7 @@ What `ragbits init` leaves, and where a change goes:
 
 By hand, a project depends on `rb2` plus one adapter distribution
 (`rb2-adapters-pydantic`, `rb2-adapters-openai`, `rb2-adapters-claude`,
-`rb2-adapters-ragbits`, `rb2-adapters-pi`).
+`rb2-adapters-ragbits`, `rb2-adapters-langgraph`, `rb2-adapters-pi`).
 
 ## The agent function
 
@@ -39,6 +39,7 @@ from typing import Any
 
 import rb2
 from pydantic_ai import Agent
+from rb2.adapters.pydantic import build_input
 from rb2.web import WebChannel
 
 agent = Agent("openai:gpt-4o-mini", instructions="You are a concise helpdesk assistant.", defer_model_check=True)
@@ -55,7 +56,7 @@ async def helpdesk(
     user_context: rb2.UserContext,  # tenant_id, conversation_id, run_id, user_id, email, roles, scopes, channel_id
     settings: dict,  # the UI's per-turn settings
 ) -> AsyncIterator[Any]:
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
         async for event in events:
             yield event
 
@@ -77,13 +78,14 @@ user message, stream, then **yield the result handle last**:
 
 ```python
 from agents import Runner
-from rb2.adapters.openai import build_tools
+from rb2.adapters.openai import build_input as openai_input, build_tools
 
 
 @app.agent(name="travel", framework="openai_agents")
 async def travel(user_input, agui_history, agent_history, user_context, settings):
     agent = build_agent(extra_tools=build_tools())  # this turn's capability tools as function tools
-    items = [*agent_history, {"role": "user", "content": user_input}] if user_input else list(agent_history)
+    content = openai_input(user_input, user_context)
+    items = [*agent_history, {"role": "user", "content": content}] if content else list(agent_history)
     result = Runner.run_streamed(agent, items)
     async for event in result.stream_events():
         yield event
@@ -94,8 +96,6 @@ async def travel(user_input, agui_history, agent_history, user_context, settings
 own session store and attaches capability tools as an in-process MCP server:
 
 ```python
-import uvicorn
-from rb2.core.config import serve_host, serve_port
 from rb2.adapters.claude import ClaudeAgentAdapter
 
 adapter = ClaudeAgentAdapter(
@@ -104,7 +104,8 @@ adapter = ClaudeAgentAdapter(
     tools=[],  # the agent's own tools, see "The agent's own tools"
     builtin_tools=[],  # none of Claude Code's Bash, Read, Write, WebFetch
 )
-uvicorn.run(app.fastapi(adapters={"claude_agent": adapter}), host=serve_host(), port=serve_port())
+app.add_adapter(adapter)
+app.run()
 ```
 
 It answers through Claude Code's sign-in on the machine (`claude` signed in once), or through
@@ -146,7 +147,8 @@ serve_chat_interface(app, KnowledgeDesk, name="knowledge_desk")
 from rb2.adapters.pi import PiAgentAdapter
 
 adapter = PiAgentAdapter(provider="anthropic", model="claude-sonnet-4-5", system_prompt="Be concise.")
-fastapi_app = app.fastapi(adapters={"pi": adapter})
+app.add_adapter(adapter)
+app.run()
 ```
 
 ## Rules the adapter cannot enforce
@@ -235,45 +237,11 @@ Defaults when unset: any type, 10 files, 10 MB each, 25 MB per message.
 **Claude Agent SDK**: nothing more to write. The adapter hands text files and PDFs to the model as
 documents and images as images.
 
-**Pydantic AI, OpenAI Agents**: `user_input` is the message's text only. The files are parts of the
-last message in `agui_history`, and the agent function passes them to the SDK itself. Without this
-an attached file is dropped without an error:
-
-```python
-import base64
-
-from pydantic_ai import BinaryContent
-
-
-def attached(agui_history: list) -> list[str | BinaryContent]:
-    """The files on this turn's message: text files as text, PDFs and images as binary content."""
-    message = agui_history[-1] if agui_history else None
-    content = getattr(message, "content", None)
-    if getattr(message, "role", None) != "user" or not isinstance(content, list):
-        return []
-    files: list[str | BinaryContent] = []
-    for part in content:
-        source = getattr(part, "source", None)
-        if getattr(source, "type", None) != "data":
-            continue
-        data = base64.b64decode(source.value.split(";base64,", 1)[-1])
-        mime = source.mime_type or "application/octet-stream"
-        name = (getattr(part, "metadata", None) or {}).get("name", "attachment")
-        if mime.startswith("text/"):
-            files.append(f"[document: {name}]\n{data.decode('utf-8', 'replace')}")
-        else:
-            files.append(BinaryContent(data=data, media_type=mime))
-    return files
-
-
-# in the agent function:
-files = attached(agui_history)
-async with agent.run_stream_events(
-    [user_input, *files] if files else user_input, message_history=agent_history
-) as events:
-    async for event in events:
-        yield event
-```
+**Pydantic AI and OpenAI Agents** receive text through `user_input` and new files through
+`user_context.attachments`. Use the adapter’s `build_input(user_input, user_context)` helper as in
+the examples above. It preserves file-only turns and skips replayed files on resume. The OpenAI
+helper accepts images and documents. Uploads are off by default and the runtime enforces the
+same limits as the composer.
 
 In the instructions, tell the agent what to do with documents: which ones it expects, to name the
 document and the line or clause each value was read from, which document wins when two disagree

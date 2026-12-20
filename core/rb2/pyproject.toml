@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2-db",
+    "rb2-db>=2.0.0rc1,<3",
     "pydantic>=2.12",  # typed tool declarations and JSON Schema
     "python-dotenv>=1.0",
     # Ed25519 verification for launcher tokens (rb2.serve.launcher). Came in transitively

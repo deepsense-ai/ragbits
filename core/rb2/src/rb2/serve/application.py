@@ -31,7 +31,8 @@ that ship UI; see ``rb2.core.extension``.)
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 
@@ -42,11 +43,12 @@ from rb2.core.app_config import AppConfig
 from rb2.core.artifacts import UploadLimits
 from rb2.core.background import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from rb2.core.extension import Extension, ExtensionSource, RestPlacement, as_extension, load_channel
+from rb2.core.extension import Extension, ExtensionSource, RestPlacement, as_extension, load_channel, roster_from
 from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import (
+    AdapterRegistration,
     AgentFunction,
-    AgentRegistration,
+    Registration,
     build_adapters_for,
     register_agent,
     rosters_for,
@@ -126,16 +128,24 @@ def behind_feature_flag(extension: Extension | ExtensionSource, *, default: bool
     return FeatureFlagged(extension, default)
 
 
-def in_debug(normal: Extension | Disabled | FeatureFlagged, *, debug: Extension | Disabled | FeatureFlagged) -> InDebug:
+def in_debug(
+    normal: Extension | ExtensionSource | Disabled | FeatureFlagged,
+    *,
+    debug: Extension | ExtensionSource | Disabled | FeatureFlagged,
+) -> InDebug:
     """Use ``normal``, or ``debug`` in its place when ``configure`` runs with ``debug=True``."""
-    return InDebug(normal, debug)
+    return InDebug(
+        as_extension(normal) if isinstance(normal, ExtensionSource) else normal,
+        as_extension(debug) if isinstance(debug, ExtensionSource) else debug,
+    )
 
 
 class RagbitsApp:
     """Agents + UI config + the server that exposes both. Build with :func:`create_app`."""
 
     def __init__(self) -> None:
-        self._registry: dict[str, AgentRegistration] = {}
+        self._registry: dict[str, Registration] = {}
+        self._build_registry: ContextVar[dict[str, Registration] | None] = ContextVar("build_registry", default=None)
         self._subagents: dict[str, SubagentDeclaration] = {}
         self._epilogue: list[EpilogueProducer] = []
         self._epilogue_classify_inline: bool = False
@@ -235,7 +245,7 @@ class RagbitsApp:
         name: str | None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
-        rest: RestPlacement = "after",
+        rest: RestPlacement | None = None,
         channel: str | None = None,
     ) -> RagbitsApp: ...
 
@@ -248,7 +258,7 @@ class RagbitsApp:
         name: str | None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
-        rest: RestPlacement = "after",
+        rest: RestPlacement | None = None,
         channel: str | None = None,
     ) -> Any: ...
 
@@ -260,7 +270,7 @@ class RagbitsApp:
         name: str | None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
-        rest: RestPlacement = "after",
+        rest: RestPlacement | None = None,
         channel: str | None = None,
     ) -> Any:
         """Register an agent function on this app with an optional extension roster.
@@ -286,8 +296,41 @@ class RagbitsApp:
             return self
         return register_agent(self._registry, fn, **keywords)
 
-    def agents(self) -> dict[str, AgentRegistration]:
-        return dict(self._registry)
+    def add_adapter(
+        self,
+        adapter: AgentAdapter,
+        *,
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement | None = None,
+        channel: str | None = None,
+    ) -> RagbitsApp:
+        """Serve a ready-made adapter alongside function agents, under its stable sdk name.
+
+        A channel override must use the same SDK and memory format as the default.
+        """
+        name = adapter.sdk
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("adapter.sdk must be nonempty")
+        existing = self._registry.get(name)
+        if channel is None:
+            if existing is not None:
+                raise ValueError(f"agent {name!r} is already registered")
+            roster = roster_from(extensions, "after" if rest is None else rest)
+            self._registry[name] = AdapterRegistration(name, adapter, roster)
+        else:
+            if not isinstance(existing, AdapterRegistration):
+                raise ValueError(f"register a default adapter for {name!r} first")
+            if extensions is not None or rest is not None:
+                raise ValueError("declare extensions and rest on the default adapter")
+            if channel in existing.by_channel:
+                raise ValueError(f"agent {name!r} already has a {channel!r} handler")
+            self._registry[name] = replace(existing, by_channel={**existing.by_channel, channel: adapter})
+        return self
+
+    def agents(self) -> dict[str, Registration]:
+        """Return the declarations, including explicit adapter overrides during server configuration."""
+        effective = self._build_registry.get()
+        return dict(self._registry if effective is None else effective)
 
     # --- sub-agents ---------------------------------------------------------------
 
@@ -474,19 +517,16 @@ class RagbitsApp:
         limits set earlier untouched, so an adapter that merely turns uploads on
         (``serve_chat_interface``) never resets what the application configured.
         """
-        self._uploads = enabled
-        given = {
-            name: value
-            for name, value in (
-                ("max_bytes", max_bytes),
-                ("max_count", max_count),
-                ("max_total_bytes", max_total_bytes),
-                ("allowed_mime_types", tuple(allowed_mime_types) if allowed_mime_types is not None else None),
+        if isinstance(allowed_mime_types, str):
+            raise ValueError("upload limit allowed_mime_types must be a sequence of types, not one string")
+        if any(value is not None for value in (max_bytes, max_count, max_total_bytes, allowed_mime_types)):
+            self._upload_limits = UploadLimits(
+                max_bytes=UploadLimits.max_bytes if max_bytes is None else max_bytes,
+                max_count=UploadLimits.max_count if max_count is None else max_count,
+                max_total_bytes=UploadLimits.max_total_bytes if max_total_bytes is None else max_total_bytes,
+                allowed_mime_types=tuple(allowed_mime_types) if allowed_mime_types is not None else None,
             )
-            if value is not None
-        }
-        if given:
-            self._upload_limits = UploadLimits(**given)
+        self._uploads = enabled
         return self
 
     def uploads_enabled(self) -> bool:
@@ -769,6 +809,8 @@ class RagbitsApp:
     ) -> FastAPI:
         """Build the HTTP host with explicit, statically checked options.
 
+        An explicit adapter overrides the corresponding registration without building it.
+        Other agents keep their registration order. An empty adapter map suppresses all agents.
         Optional routers, mounts, rosters and epilogue settings default to this application's
         declarations. An explicit empty collection replaces them. The database opens only at
         lifespan entry; passing both an open database and a factory is rejected at build time.
@@ -778,25 +820,37 @@ class RagbitsApp:
 
         if db is not None and db_factory is not None:
             raise ValueError("Pass either db or db_factory, not both")
-        return build_fastapi_app(
-            adapters=build_adapters_for(self._registry) if adapters is None else adapters,
-            rosters=rosters_for(self._registry) if rosters is None else rosters,
-            db=db,
-            db_factory=db_factory,
-            erase_usage=erase_usage,
-            memory_cipher=memory_cipher,
-            extensions=extensions,
-            extra_routers=list(self._routers) if extra_routers is None else extra_routers,
-            mounts=self._mounts.resolve() if mounts is None else mounts,
-            epilogue=list(self._epilogue) if epilogue is None else epilogue,
-            classify_inline=self._epilogue_classify_inline if classify_inline is None else classify_inline,
-            epilogue_budget_s=self._epilogue_budget_s if epilogue_budget_s is None else epilogue_budget_s,
-            after_reply=list(self._after_reply) if after_reply is None else after_reply,
-            cors_origins=cors_origins,
-            persistence_policy=persistence_policy,
-            defer_title=defer_title,
-            _application=self,
-        )
+        registry = dict(self._registry)
+        if adapters is not None:
+            if not adapters:
+                registry.clear()
+            for name, adapter in adapters.items():
+                previous = registry.get(name)
+                registry[name] = AdapterRegistration(name, adapter, previous.roster if previous else roster_from())
+        # Let synchronous configure hooks see the effective agents on the original app.
+        token = self._build_registry.set(registry)
+        try:
+            return build_fastapi_app(
+                adapters=build_adapters_for(registry),
+                rosters=rosters_for(self._registry) if rosters is None else rosters,
+                db=db,
+                db_factory=db_factory,
+                erase_usage=erase_usage,
+                memory_cipher=memory_cipher,
+                extensions=extensions,
+                extra_routers=list(self._routers) if extra_routers is None else extra_routers,
+                mounts=self._mounts.resolve() if mounts is None else mounts,
+                epilogue=list(self._epilogue) if epilogue is None else epilogue,
+                classify_inline=self._epilogue_classify_inline if classify_inline is None else classify_inline,
+                epilogue_budget_s=self._epilogue_budget_s if epilogue_budget_s is None else epilogue_budget_s,
+                after_reply=list(self._after_reply) if after_reply is None else after_reply,
+                cors_origins=cors_origins,
+                persistence_policy=persistence_policy,
+                defer_title=defer_title,
+                _application=self,
+            )
+        finally:
+            self._build_registry.reset(token)
 
     def run(self, host: str | None = None, port: int | None = None, uds: str | None = None) -> None:
         """Serve with uvicorn — the ``app.run()`` entry point. Binds a unix socket instead of

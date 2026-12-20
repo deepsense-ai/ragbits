@@ -6,8 +6,8 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2",
-    "rb2-db",
+    "rb2>=2.0.0rc1,<3",
+    "rb2-db>=2.0.0rc1,<3",
     "fastapi>=0.115",
     "pydantic>=2.7",
 ]
@@ -17,7 +17,7 @@ dependencies = [
 # extra only documents the version the helper is tested against.
 pydantic-ai = ["pydantic-ai-slim>=2.1.0,<3"]
 # The simulation-runs dataset is a provider of rb2-analytics, loaded only by it.
-analytics = ["rb2-analytics"]
+analytics = ["rb2-analytics>=2.0.0rc1,<3"]
 
 # The entry point is inert on purpose: a simulation drives an agent with generated
 # traffic, so nothing turns on by installation. A main file hands explicitly registered test

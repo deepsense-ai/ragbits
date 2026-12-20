@@ -676,6 +676,7 @@ def _uploads_world(db_conn, world, **limits) -> RecordingAdapter:
         adapters={"stub": adapter},
         extensions={"scopes": SCOPES},
         linked_identities=[world["linked"]],
+        uploads_enabled=True,
         upload_limits=UploadLimits(**limits) if limits else None,
     )
     return adapter

@@ -4,10 +4,13 @@ Installed as its own distribution (``rb2-adapters-pydantic``) so the core servin
 imports the SDK; ``rb2.core.registration`` resolves this module for ``framework="pydantic_ai"``.
 """
 
+from pydantic_ai.messages import ModelMessage
+
 from .adapter import (
     PydanticAgentAdapter,
     PydanticFunctionAdapter,
     build_adapter,
+    build_input,
     build_pydantic_adapter,
 )
 from .connected_tools import RagbitsTools, build_context, build_tools, render_tool
@@ -16,7 +19,10 @@ from .questions import QUESTIONNAIRE_REASON, Question, ask_user_tool, deferred_t
 from .recording import RecordingModel, llm_call_rows
 from .subagents import PydanticSubagentDriver, subagent_driver, subagent_tool
 
+AgentHistory = list[ModelMessage]
+
 __all__ = [
+    "AgentHistory",
     "PydanticAgentAdapter",
     "PydanticFunctionAdapter",
     "PydanticSubagentDriver",
@@ -27,6 +33,7 @@ __all__ = [
     "ask_user_tool",
     "bind_pydantic_tool",
     "build_adapter",
+    "build_input",
     "build_context",
     "build_tools",
     "declare_pydantic_tool",

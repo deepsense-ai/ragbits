@@ -17,6 +17,7 @@ Every method below exists on `RagbitsApp` today. The ones that configure somethi
 | Method | What it does |
 | --- | --- |
 | `agent(...)` | Registers an agent function, as a decorator or with `handler=`. See [Setting up an agent](agents.html). |
+| `add_adapter(adapter)` | Registers a class adapter alongside agent functions. The adapter’s `sdk` is the agent name. |
 | `subagent(...)` | Registers an agent another agent can call. Returns the declaration. See [Sub-agents](subagents.html). |
 | `add_channel(channel)`<br>`channel(id)` | Serves a channel, and reads one back to configure it. See [Channels](channels.html). |
 | `configure([...])` | Lists the configured extensions. An entry is a factory's result, `rb2.disabled(id)`, `rb2.behind_feature_flag(ext)` or `rb2.in_debug(normal, debug=...)`. See [Extensions](extensions.html). |
@@ -278,7 +279,7 @@ Reading the page needs `admin:config:read`, which the built-in Viewer role holds
 | Call | What it does |
 | --- | --- |
 | `app.run()` | Builds the application and serves it with uvicorn. It binds `AGUI_HOST` (default `127.0.0.1`) and `AGUI_PORT` (default `8100`), or the unix socket in `AGUI_UDS` when the launcher passes one. `host=`, `port=` and `uds=` win over the environment. |
-| `app.fastapi()` | Returns the FastAPI application without serving it, for your own server process or a test client. Pass `adapters={agent name: adapter}` to serve a class adapter such as Claude's or Pi's. |
+| `app.fastapi()` | Returns the FastAPI application without serving it, for your own server process or a test client. Use `add_adapter` for class adapters. For test injection, `adapters={adapter.sdk: adapter}` replaces the named registration or adds one. Other registrations stay in order. An explicit `adapters={}` suppresses all agents. |
 
 The build is where everything declared above is checked: the extension set is resolved, route conflicts and shadowing mounts are refused, and a missing required static site fails by name. The database opens later, when the server starts.
 

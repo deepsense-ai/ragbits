@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("serve")
 
 # The non-text multimodal part types AG-UI models on user content (``TextInputContent`` aside).
-MULTIMODAL_PART_TYPES = ("image", "audio", "video", "document")
+MULTIMODAL_PART_TYPES = ("image", "audio", "video", "document", "binary")
 
 # Server-side backstop on an uploaded file's size, independent of the composer's own cap: uploads
 # ride the request body as base64 and are buffered in memory, so an oversized one is rejected before
@@ -291,7 +291,11 @@ def reject_attachments(parts: list[Any], limits: UploadLimits | None = None) -> 
         return (f"a message may carry at most {limits.max_count} attachments", "too_many_attachments")
     total = 0
     for index, part in enumerate(parts):
+        if getattr(part, "type", None) == "binary":
+            return ("Use an image, audio, video or document source for this attachment", "attachment_invalid")
         source = getattr(part, "source", None)
+        if source is None:
+            return ("Missing attachment source", "attachment_invalid")
         source_type = getattr(source, "type", None)
         mime = getattr(source, "mime_type", None)
         if limits.allowed_mime_types is not None and mime not in limits.allowed_mime_types:
@@ -345,6 +349,8 @@ def dehydrate_attachments(
     stored: list[str] = []
     for index, part in enumerate(parts):
         source = getattr(part, "source", None)
+        if source is None:
+            continue
         kind = getattr(part, "type", "document")
         mime = getattr(source, "mime_type", None) or "application/octet-stream"
         name = _attachment_name(part, index)

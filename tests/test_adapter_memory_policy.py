@@ -162,7 +162,7 @@ async def test_an_unharvested_turn_is_recorded_as_such_not_as_a_free_success(db_
     class LosesItsHandle:
         """Answers the user, then ends the run without ever harvesting memory or usage."""
 
-        sdk = "loses_handle"
+        sdk = "lost"
 
         def stream(self, ctx):
             return self._gen(ctx)

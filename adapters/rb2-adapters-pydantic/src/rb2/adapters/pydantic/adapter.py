@@ -27,10 +27,18 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from ag_ui.core import BaseEvent, EventType, RunErrorEvent, RunFinishedEvent, RunFinishedInterruptOutcome
+from ag_ui.core import (
+    BaseEvent,
+    EventType,
+    RunErrorEvent,
+    RunFinishedEvent,
+    RunFinishedInterruptOutcome,
+    TextInputContent,
+    UserMessage,
+)
 from pydantic_ai import Agent, AgentRunResultEvent, CapabilityEvent, DeferredToolRequests, ModelMessagesTypeAdapter
 from pydantic_ai.agent import AgentRunResult
-from pydantic_ai.messages import ModelResponse
+from pydantic_ai.messages import ModelResponse, UserContent, UserPromptPart
 from pydantic_ai.ui import NativeEvent
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 
@@ -47,6 +55,7 @@ from rb2.adapter import (
     Rewritten,
     RunFailure,
     TurnContext,
+    UserContext,
     drain_artifacts,
     last_user_message,
     newest_user_messages,
@@ -254,7 +263,8 @@ class PydanticAgentAdapter:
     autocompact: bool = True
     compaction_model: Any = None
 
-    sdk = "pydantic_ai"
+    framework = "pydantic_ai"
+    sdk: str = "pydantic_ai"
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -379,6 +389,7 @@ class PydanticFunctionAdapter:
 
     fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
+    framework = "pydantic_ai"
     sdk: str = "pydantic_ai"
     # The summarizer of the overflow rescue. Without it the rescue falls back to the model name of
     # the newest stored response, which only resolves when it carries a provider prefix
@@ -475,6 +486,26 @@ class PydanticFunctionAdapter:
                 stamp=MemoryStamp(sdk="pydantic_ai", version=_SDK_VERSION),
             )
             raise ContextWindowExceededError(_COMPACTED_MID_REPLY)
+
+
+def build_input(text: str, user_context: UserContext) -> str | list[UserContent]:
+    """Combine the current turn's text and files using Pydantic AI's native AG-UI conversion."""
+    if not user_context.attachments:
+        return text
+    # Only the content and its declared media type are input. Keep client metadata
+    # out of SDK-specific download options and normalize inline data URIs.
+    files = []
+    for part in user_context.attachments:
+        source = part.source
+        if source.type == "data" and source.value.startswith("data:") and ";base64," in source.value:
+            source = source.model_copy(update={"value": source.value.split(";base64,", 1)[1]})
+        files.append(part.model_copy(update={"source": source, "metadata": None}))
+    message = UserMessage(id="input", content=[TextInputContent(text=text), *files] if text else files)
+    (request,) = AGUIAdapter.load_messages([message])
+    (prompt,) = request.parts
+    if not isinstance(prompt, UserPromptPart):
+        raise ValueError("Expected a user prompt from the AG-UI adapter")
+    return prompt.content if isinstance(prompt.content, str) else list(prompt.content)
 
 
 def build_adapter(registration: AgentRegistration) -> PydanticFunctionAdapter:

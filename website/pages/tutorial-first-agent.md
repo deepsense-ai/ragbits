@@ -40,16 +40,16 @@ cd helpdesk</code></pre>
 
 <li class="step">
 <h2>Read the agent function</h2>
-<p><code>agent.py</code> is ordinary Pydantic AI. <code>server.py</code> registers a function that runs one turn and yields the SDK's native events:</p>
+<p><code>agent.py</code> is ordinary Pydantic AI. <code>server.py</code> imports <code>build_input</code> from <code>rb2.adapters.pydantic</code> to combine new text and files. The registered function runs one turn and yields the SDK’s native events.</p>
 <pre data-lang="python" data-file="server.py"><code>@app.agent(name="helpdesk")
-async def helpdesk(
+async def handle_turn(
     user_input: str,
     agui_history: list[Any],
     agent_history: list[ModelMessage],
     user_context: rb2.UserContext,
     settings: dict,
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
         async for event in events:
             yield event</code></pre>
 <p>Every agent function receives the same five arguments. <code>agent_history</code> is the agent's own memory, restored from the record; you pass it straight back to the SDK. The adapter catches the final <code>AgentRunResultEvent</code> and stores the new memory and the token usage. You never build AG-UI events by hand.</p>

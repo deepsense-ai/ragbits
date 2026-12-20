@@ -43,7 +43,7 @@ from agent import FlightSearchDeps, flight_agent
 from pydantic import BaseModel, Field
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
-from rb2.adapters.pydantic import build_context, build_tools
+from rb2.adapters.pydantic import build_context, build_input, build_tools
 from rb2.auth import auth
 from rb2.auth.config import declared_roles
 from rb2.config import configured, load_env
@@ -285,7 +285,7 @@ async def flight_search(
     # `instructions` to the agent's own, so `agent.py` stays SDK-only and unaware of ragbits. Without
     # this line `skills__read_skill` is offered and the menu is not, and the model never calls it.
     async with flight_agent.run_stream_events(
-        user_input,
+        build_input(user_input, user_context),
         deps=deps,
         message_history=agent_history,
         toolsets=toolsets or None,

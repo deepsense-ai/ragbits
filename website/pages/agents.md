@@ -12,7 +12,7 @@ An agent is a registered function that runs one turn. It receives the same five 
 | --- | --- |
 | `user_input` | The text of this turn's user message. |
 | `agui_history` | What the user saw so far, as AG-UI messages. For display logic, not for the model. |
-| `agent_history` | The SDK's own memory, restored from the record (`[]` on the first turn). Pass it straight back to the SDK. |
+| `agent_history` | The SDK's own memory, restored from the record (an empty list initially, or a state dictionary for LangGraph). Pass it straight back to the SDK. |
 | `user_context` | A `rb2.UserContext`: `tenant_id`, `conversation_id`, `user_id`, `email`, `roles`, `scopes`, `channel_id` and more. |
 | `settings` | The UI's per-user settings for this turn (see the `settings` extension). |
 
@@ -36,13 +36,14 @@ Stream the run's own events. The final `AgentRunResultEvent` is where the adapte
 
 ```python
 from pydantic_ai import Agent
+from rb2.adapters.pydantic import build_input
 
 agent = Agent("openai:gpt-4o-mini", instructions=INSTRUCTIONS, defer_model_check=True)
 
 
 @app.agent(name="helpdesk")
 async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
         async for event in events:
             yield event
 ```
@@ -55,12 +56,14 @@ Continuation is input-list replay. Append the new user message, stream, then yie
 
 ```python
 from agents import Runner
+from rb2.adapters.openai import build_input as openai_input
 
 
 @app.agent(name="flight_search", framework="openai_agents")
 async def flight_search(user_input, agui_history, agent_history, user_context, settings):
     agent = build_travel_agent()
-    input_items = [*agent_history, {"role": "user", "content": user_input}] if user_input else list(agent_history)
+    content = openai_input(user_input, user_context)
+    input_items = [*agent_history, {"role": "user", "content": content}] if content else list(agent_history)
     result = Runner.run_streamed(agent, input_items)
     async for event in result.stream_events():
         yield event
@@ -74,14 +77,13 @@ The same flight-search agent as the Pydantic AI one, tool for tool, is [`example
 Claude uses a class adapter rather than an agent function. It resumes through its own session store, mirrored into the embedded database. The `claude` CLI must be installed and signed in.
 
 ```python
-import uvicorn
-from rb2.core.config import serve_host, serve_port
 from rb2.adapters.claude import ClaudeAgentAdapter
 
-adapter = ClaudeAgentAdapter(model="claude-haiku-4-5", system_prompt=SYSTEM_PROMPT)
+adapter = ClaudeAgentAdapter(model="claude-haiku-4-5", system_prompt=SYSTEM_PROMPT, builtin_tools=[])
+app.add_adapter(adapter)
 
 if __name__ == "__main__":
-    uvicorn.run(app.fastapi(adapters={"claude_agent": adapter}), host=serve_host(), port=serve_port())
+    app.run()
 ```
 
 [`examples/claude_travel`](https://github.com/deepsense-ai/ragbits/tree/main/examples/claude_travel) is that agent again, with its connection tools wrapped as an in-process MCP server.
@@ -144,7 +146,7 @@ Do not attach a checkpointer: its writes would bypass the turn's atomic commit a
 
 ### Pi
 
-`PiAgentAdapter` drives the `pi` CLI over RPC, one process per turn, on the user's own Claude or ChatGPT subscription or an API key. Serve it like Claude: `app.fastapi(adapters={"pi": adapter})`. See [`examples/pi_travel`](https://github.com/deepsense-ai/ragbits/tree/main/examples/pi_travel).
+`PiAgentAdapter` drives the `pi` CLI over RPC, one process per turn, on the user's own Claude or ChatGPT subscription or an API key. Register it with `app.add_adapter(adapter)` and serve with `app.run()`. See [`examples/pi_travel`](https://github.com/deepsense-ai/ragbits/tree/main/examples/pi_travel).
 
 | Framework id | Distribution | Shape |
 | --- | --- | --- |
@@ -154,6 +156,14 @@ Do not attach a checkpointer: its writes would bypass the turn's atomic commit a
 | `ragbits`, `ragbits_chat` | `rb2-adapters-ragbits` | agent function, or a whole `ChatInterface` |
 | `langgraph` | `rb2-adapters-langgraph` | agent function, yield the graph's stream |
 | `pi` | `rb2-adapters-pi` | class adapter |
+
+Each function adapter exports `AgentHistory` for the third argument. Import it from `rb2.adapters.pydantic` for a list of model messages, `rb2.adapters.openai` for a list of response input items, `rb2.adapters.ragbits` for v1 chat dictionaries or `rb2.adapters.langgraph` for graph state with a `messages` field.
+
+### Combining agents
+
+Call `app.add_adapter(adapter)` alongside decorated functions. Registration order determines the default when no agent is selected. The adapter's `sdk` field holds the stable agent name used to resume a conversation. Set it explicitly to serve two agents built with the same SDK, for example `ClaudeAgentAdapter(model=model, sdk="support", builtin_tools=[])`. Keep this name and its memory format stable across deployments.
+
+Both forms accept `extensions=` and `rest=` on the default registration. A channel override inherits that roster. For an adapter instance use `app.add_adapter(slack_adapter, channel="slack")` with the same serving name, framework and memory policy.
 
 ## Who the turn is for
 
@@ -181,10 +191,10 @@ async def travel(...): ...
 The Claude and Pi adapters attach the capability to the run themselves. With Pydantic AI, OpenAI Agents and Ragbits the agent function owns its run, so it passes the capability in with its adapter package's `build_tools()` and `build_context()`:
 
 ```python title="server.py"
-from rb2.adapters.pydantic import build_context, build_tools
+from rb2.adapters.pydantic import build_context, build_input, build_tools
 
 async with agent.run_stream_events(
-    user_input,
+    build_input(user_input, user_context),
     message_history=agent_history,
     toolsets=build_tools() or None,  # this turn's extension tools
     instructions=build_context() or None,  # this turn's context blocks, as text
@@ -208,7 +218,9 @@ def export_itinerary(markdown: str) -> str:
     return "saved"
 ```
 
-`rb2.current_context()` gives a tool the turn's identity without threading it through arguments. To accept uploads in the composer, call `app.set_uploads(True, max_bytes=..., allowed_mime_types=[...])`; files ride the user message as native multimodal content.
+`rb2.current_context()` gives a tool the turn's identity without threading it through arguments. Uploads default to off. Enable them before serving with `app.set_uploads(max_bytes=5_000_000, allowed_mime_types=["image/png"])`. Disabled uploads return `uploads_disabled` before the agent runs, including files on a confirmation resume.
+
+`user_input` stays text. `user_context.attachments` contains the new message’s file parts in order and is empty on a resume. Pydantic AI and OpenAI Agents expose `build_input(user_input, user_context)` for the SDK calls above. The OpenAI helper accepts images and documents. Restrict the allowed MIME types to those your model supports.
 
 ## One agent, a handler per channel
 

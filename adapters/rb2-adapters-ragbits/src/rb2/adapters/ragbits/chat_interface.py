@@ -500,6 +500,7 @@ class RagbitsChatAdapter:
     """Serves one ragbits v1 ``ChatInterface`` instance as a ragbits agent."""
 
     interface: ChatInterface
+    framework = "ragbits_chat"
     sdk: str = "ragbits_chat"
     single_use_resumes = True
     # Context-window rescue, memory-only: the interface owns its agent, so a failed

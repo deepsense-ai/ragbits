@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2 import annotations_card
-from rb2.adapters.pydantic import RagbitsTools
+from rb2.adapters.pydantic import RagbitsTools, build_input
 
 # --- the extensions, one import each ---------------------------------------------------------------
 from rb2.analytics import analytics
@@ -287,7 +287,7 @@ async def helpdesk(
         f"{user_input}\n\n(Answer in {settings.get('language', 'English')}, {settings.get('tone', 'friendly')} tone.)"
     )
     async with agent.run_stream_events(
-        prompt if os.getenv("PYDANTIC_AI_MODEL") else user_input,
+        build_input(prompt if os.getenv("PYDANTIC_AI_MODEL") else user_input, user_context),
         message_history=agent_history,
     ) as events:
         async for event in events:

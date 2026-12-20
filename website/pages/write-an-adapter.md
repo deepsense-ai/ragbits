@@ -176,7 +176,7 @@ Re-export `build_adapter` from `ragbits_adapters_acme/__init__.py` so the entry 
 
 `decode`, `encode`, `AcmeMapper`, `AcmeResult`, `calls_of` and `totals_of` stand for the parts that are specific to your SDK. Decide how the function tells you the run is over: the Pydantic AI adapter reads the SDK's own final event, and the OpenAI adapter asks the function to yield its result handle last.
 
-An SDK that runs its own loop, with no agent object for a function to drive, can skip the function form. The Claude and Pi adapters do: their `build_adapter` raises, and an app serves the adapter object directly with `app.fastapi(adapters={adapter.sdk: adapter})`. The key must equal the adapter's `sdk`, because that is the name a conversation is pinned to. See [Setting up an agent](agents.html).
+An SDK that runs its own loop, with no agent object for a function to drive, can skip the function form. The Claude and Pi adapters do: their `build_adapter` raises, and an app serves the adapter object with `app.add_adapter(adapter)`. For an explicit `fastapi(adapters=...)` map, each key must equal the adapter’s `sdk` or the server refuses to build. See [Setting up an agent](agents.html).
 
 ## Render the capability {#the-capability}
 

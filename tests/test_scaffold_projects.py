@@ -73,7 +73,6 @@ def render(name: str, framework: str, target: Path) -> Path:
     model_env, model_default = MODEL_SETTINGS[framework]
     values = {
         "name": name,
-        "fn_name": name.replace("-", "_"),
         "adapter_slug": slug,
         "ragbits_repo": str(REPO_ROOT),
         "framework_display": display,
@@ -105,8 +104,7 @@ os.environ["RAGBITS_DISABLE_EXTENSIONS"] = ",".join(sorted(discover_extensions()
 from fastapi.testclient import TestClient
 import server
 
-adapter = getattr(server, "adapter", None)  # the Claude template's class adapter
-built = server.app.fastapi(adapters={"claude_agent": adapter}) if adapter is not None else server.app.fastapi()
+built = server.app.fastapi()
 out = {}
 with TestClient(built) as client:
     out["health"] = client.get("/health").status_code
@@ -267,10 +265,11 @@ def test_the_app_configs_limits_are_ragbitss_own_defaults():
     assert bound == expected
 
 
-def test_the_model_is_chosen_in_the_environment(tmp_path):
+@pytest.mark.parametrize("name", ["my-agent", "3d-search", "class", "app", "agent"])
+def test_the_model_is_chosen_in_the_environment(tmp_path, name):
     """`PYDANTIC_AI_MODEL` selects the model with no code change: Pydantic AI's offline `test`
     model answers a real turn through the scaffolded server."""
-    project = render("my-agent", "pydantic_ai", tmp_path / "my-agent")
+    project = render(name, "pydantic_ai", tmp_path / name)
 
     result = boot(project, tmp_path, "TURN", PYDANTIC_AI_MODEL="test")
 

@@ -6,9 +6,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2",
+    "rb2>=2.0.0rc1,<3",
     "fastapi>=0.115",
-    "rb2-db",
+    "rb2-db>=2.0.0rc1,<3",
 ]
 
 [project.entry-points."rb2.extensions"]

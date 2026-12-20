@@ -116,7 +116,7 @@ from .persistence import (
     journal_turn_memory,
 )
 from .principal import Principal, Speaker
-from .registration import user_context_from
+from .registration import user_context_from, validate_adapter_names
 from .schemas import installed_schemas, schema_owners
 from .scopes import (
     DirectScopes,
@@ -504,6 +504,7 @@ class AgentRuntime:
         access: AccessPolicy | None = None,
         linked_identities: Sequence[LinkedIdentities] | None = None,
         erase_usage: str = "tombstone",
+        uploads_enabled: bool = False,
         upload_limits: UploadLimits | None = None,
         identity: IdentityContribution | None = None,
         feature_flags: Mapping[str, bool] | None = None,
@@ -512,6 +513,7 @@ class AgentRuntime:
             raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
         self._erase_usage = erase_usage
         self._db: Database | None = None
+        self._pending_adapters = adapters
         self._adapters: dict[str, AgentAdapter] | None = None
         # A configured catalog (an ExtensionSource) is produced into its extension here.
         self.extensions: dict[str, Extension] = {key: as_extension(ext) for key, ext in (extensions or {}).items()}
@@ -560,6 +562,7 @@ class AgentRuntime:
         # (`RagbitsApp.set_uploads`: application-wide, whichever channel admitted the turn),
         # core's otherwise; the same values the web channel publishes as `ui.upload_limits`, so the
         # composer refuses what this gate would refuse.
+        self.uploads_enabled = uploads_enabled
         self.upload_limits: UploadLimits = upload_limits or UploadLimits()
         self._user_names: UserNames = user_names or _no_user_names
         # The request-free half of the identity seam, in precedence order — the
@@ -594,7 +597,7 @@ class AgentRuntime:
         self._assignment_resolved = False
         self._directory: UserDirectory | None = None
         if db is not None:
-            self.open(db, adapters)
+            self.open(db)
 
     # --- lifecycle -------------------------------------------------------------------------------
 
@@ -602,20 +605,19 @@ class AgentRuntime:
         self, db: Database, adapters: dict[str, AgentAdapter] | None = None, *, user_names: UserNames | None = None
     ) -> None:
         """Attach the database (and the adapters) the runtime runs over — the app lifespan's
-        call, once the server owns its database. ``adapters`` left ``None`` keeps whatever the
-        constructor was given; a runtime with neither raises at the first turn, not silently.
+        call, once the server owns its database. The first open uses the constructor's
+        adapters unless explicitly overridden. Closing detaches them until supplied again.
         ``user_names`` replaces the directory lookup when it, too, needs the database. An agent
         registered under an extension's reserved sdk raises ``ValueError``."""
         if self.is_open:
             raise RuntimeError("AgentRuntime is already open")
-        if adapters is not None:
-            self._refuse_reserved(adapters)
+        effective = (self._pending_adapters or {}) if adapters is None else adapters
+        self._refuse_reserved(effective)
+        validate_adapter_names(effective)
         self._closing = False
         self._db = db
-        if adapters is not None:
-            self._adapters = adapters
-        elif self._adapters is None:
-            self._adapters = {}
+        self._adapters = effective
+        self._pending_adapters = None
         if user_names is not None:
             self._user_names = user_names
 
@@ -637,6 +639,7 @@ class AgentRuntime:
         a later :meth:`open` may attach a new database and adapter registry.
         """
         self._db = None
+        self._pending_adapters = None
         self._adapters = None
         self._directory = None
         self._linked = None
@@ -1610,16 +1613,20 @@ class AgentRuntime:
                 ctx.pending_resumes = {}
 
             user = last_user_message(payload)
+            parts = (
+                attachment_parts(payload) if user else replayed_attachment_parts(payload) if is_resume(payload) else []
+            )
+            if parts and not self.uploads_enabled:
+                await emit(RunErrorEvent(message="Uploads are disabled", code="uploads_disabled"))
+                return
+            # Resume files come from replayed history. Apply the same caps before any
+            # storage or adapter call, but only persist attachments on a new message.
+            rejection = reject_attachments(parts, self.upload_limits)
+            if rejection is not None:
+                message, code = rejection
+                await emit(RunErrorEvent(message=message, code=code))
+                return
             if user:
-                parts = attachment_parts(payload)
-                # Reject abusive uploads before running the agent — oversized parts, inline data
-                # smuggled through a url source, too many/too large in aggregate. The client cap is
-                # advisory; this is the server-side backstop. Nothing is streamed, persisted, or run.
-                rejection = reject_attachments(parts, self.upload_limits)
-                if rejection is not None:
-                    message, code = rejection
-                    await emit(RunErrorEvent(message=message, code=code))
-                    return
                 # Uploaded files are dehydrated to tenant blob refs so the log carries references,
                 # not base64 (*Blob* in `core/CONTEXT.md`); the live model still sees the inline bytes via the
                 # adapter's run_input. Done off-thread — dehydration writes blob rows. The stored
@@ -1640,15 +1647,6 @@ class AgentRuntime:
                     )
                 )
             elif is_resume(payload):
-                # A resume's file sits on the replayed user message, not the tail, and that message
-                # is client-supplied history this gate never judged: a fabricated resume must not be
-                # the one path around the application's limits. Judged, not stored — nothing new to
-                # dehydrate or log. The adapters walk to the same message for the file they hand on.
-                rejection = reject_attachments(replayed_attachment_parts(payload), self.upload_limits)
-                if rejection is not None:
-                    message, code = rejection
-                    await emit(RunErrorEvent(message=message, code=code))
-                    return
                 if ctx.pending_resumes is not None:
                     entries = payload.resume or []
                     # v1 can only authorize the exact proposed call. Never silently execute the

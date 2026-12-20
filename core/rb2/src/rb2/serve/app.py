@@ -314,6 +314,7 @@ def build_fastapi_app(
         memory_cipher=memory_cipher,
         persistence_policy=persistence_policy,
         defer_title=defer_title,
+        uploads_enabled=_application.uploads_enabled() if _application is not None else False,
         upload_limits=_application.upload_limits() if _application is not None else None,
         feature_flags=_application.feature_flags() if _application is not None else None,
     )

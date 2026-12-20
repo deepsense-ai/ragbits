@@ -53,6 +53,8 @@ class StubAdapter:
     sdk = "stub"
 
     def __init__(self, fail: bool = False) -> None:
+        if fail:
+            self.sdk = "boom"
         self.fail = fail
         self.seen_memory: list[bytes | None] = []
 
@@ -99,11 +101,15 @@ def client(db_conn, tenant, monkeypatch):
     # No auth configured for this stub-adapter suite: exercise the pipeline via the explicit dev
     # escape hatch (get_principal then resolves the dev principal's tenant from RAGBITS_TENANT_ID).
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    app = build_fastapi_app(
-        adapters={"stub": StubAdapter(), "boom": StubAdapter(fail=True), "eraser": EraseMidStreamAdapter(db_conn)},
-        db=db_conn,
-        # Every installed extension plus the web channel, which nothing discovers.
-        extensions={**resolve_extensions(), "web": WebChannel().extension()},
+    app = (
+        rb2.create_app()
+        .set_uploads()
+        .fastapi(
+            adapters={"stub": StubAdapter(), "boom": StubAdapter(fail=True), "eraser": EraseMidStreamAdapter(db_conn)},
+            db=db_conn,
+            # Every installed extension plus the web channel, which nothing discovers.
+            extensions={**resolve_extensions(), "web": WebChannel().extension()},
+        )
     )
     with TestClient(app) as test_client:
         yield test_client
@@ -2350,3 +2356,31 @@ def test_the_shutdown_budget_clips_what_teardown_may_still_spend(monkeypatch: py
 
     monkeypatch.setattr(serve_app, "_shutdown_deadline", time.monotonic() - 1.0)
     assert serve_app._remaining(20.0) == 0.0, "past the deadline nothing more may be spent"
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_disabled_uploads_reject_new_and_resumed_files_before_running_or_storing(
+    db_conn, tenant, monkeypatch, explicit
+):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    agent = StubAdapter()
+    app = rb2.create_app().add_channel(WebChannel()).add_adapter(agent)
+    if explicit:
+        app.set_uploads(True).set_uploads(False)
+    with TestClient(app.fastapi(db=db_conn)) as client:
+        assert client.get("/api/config").json()["supports_upload"] is False
+        upload = _upload_payload("disabled", "look", b"test")
+        resume = _resume_payload("resumed", [upload["messages"][0]["content"][1]])
+        for payload in (upload, resume):
+            events = _sse_events(client.post("/agui", json=payload).text)
+            assert [event["code"] for event in events] == ["uploads_disabled"]
+            assert _replay(client, payload["threadId"]).status_code == 404
+        assert agent.seen_memory == []
+
+
+def test_invalid_mime_list_does_not_enable_uploads():
+    app = rb2.create_app()
+    with pytest.raises(ValueError, match="sequence"):
+        app.set_uploads(allowed_mime_types="image/png")
+    assert not app.uploads_enabled()

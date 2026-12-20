@@ -23,11 +23,11 @@ def build_adapter(registration: AgentRegistration):
     """``app.agent``-style function registration is not implemented for Pi.
 
     Pi runs its own agent loop in its own process — there is no agent object for a function to drive
-    — so serve ``PiAgentAdapter`` directly via ``app.fastapi(adapters=...)`` instead.
+    — so serve ``PiAgentAdapter`` directly via ``app.add_adapter(adapter)`` instead.
     """
     raise NotImplementedError(
         f"agent {registration.name!r}: framework='pi' does not support app.agent; "
-        "use PiAgentAdapter with app.fastapi(adapters=...)"
+        "use PiAgentAdapter with app.add_adapter(adapter)"
     )
 
 

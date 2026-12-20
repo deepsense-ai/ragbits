@@ -240,6 +240,7 @@ async def test_a_second_conversation_commits_while_the_first_agent_streams(db_co
     park = asyncio.Event()
     parked = ObservingAdapter(probe, park=park)
     free = ObservingAdapter(probe)
+    parked.sdk, free.sdk = "parked", "free"
     # Same reason as above: no unrelated extension background writers while the probe is armed.
     app = build_fastapi_app(
         adapters={"parked": parked, "free": free},

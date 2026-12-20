@@ -47,7 +47,7 @@ from rb2.core.events import (
     usage_event,
 )
 from rb2.core.limits import FixedWindowLimit
-from rb2.core.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
+from rb2.core.registration import AgentFunction, AgentRegistration, UserContext, settings_for, user_context_from
 from rb2.core.subagents import SubagentDeclaration, SubagentOutcome
 from rb2.core.tool_declaration import UNSPECIFIED, ToolDeclaration, declare_tool
 from rb2.core.tools import ToolSpec, tool_call_scope
@@ -66,6 +66,7 @@ __all__ = [
     "AdapterCut",
     "AgentFunction",
     "AgentRegistration",
+    "UserContext",
     "AppCut",
     "ArtifactSink",
     "BlobStore",

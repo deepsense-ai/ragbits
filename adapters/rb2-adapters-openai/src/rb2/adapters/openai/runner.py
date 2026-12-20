@@ -40,7 +40,7 @@ def _build_agent(model: str, name: str = "Assistant") -> Agent:
     return Agent(name=name, instructions=SYSTEM_PROMPT, model=model, tools=[_get_weather])
 
 
-def _llm_calls(result, model: str) -> list[dict]:
+def _llm_calls(result, model: str | None) -> list[dict]:
     """One normalised usage dict per model HTTP call (result.raw_responses), for ``llm_calls``.
 
     OpenAI reports cached prompt tokens as a *subset* of ``input_tokens``; the common table uses

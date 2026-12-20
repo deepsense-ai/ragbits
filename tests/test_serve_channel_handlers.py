@@ -85,7 +85,12 @@ def test_a_channel_handler_needs_the_agent_registered_first():
 
 @pytest.mark.parametrize(
     ("keywords", "refusal"),
-    [({"framework": "openai_agents"}, "cannot use"), ({"extensions": ["memory"]}, "takes the agent's extensions")],
+    [
+        ({"framework": "openai_agents"}, "cannot use"),
+        ({"extensions": ["memory"]}, "takes the agent's extensions"),
+        ({"rest": "skip"}, "takes the agent's extensions"),
+        ({"rest": "after"}, "takes the agent's extensions"),
+    ],
 )
 def test_a_channel_handler_takes_the_agents_framework_and_roster(keywords, refusal):
     app = rb2.create_app().agent(name="travel", handler=recording("default", []))
@@ -101,3 +106,59 @@ def test_a_channel_has_one_handler_per_agent():
     )
     with pytest.raises(ValueError, match="already has a 'slack' handler"):
         app.agent(name="travel", channel="slack", handler=recording("again", []))
+
+
+def test_ready_made_adapters_share_registration_order_rosters_and_channels():
+    from rb2.adapters.pydantic import PydanticFunctionAdapter
+
+    primary = PydanticFunctionAdapter(recording("default", []), sdk="direct")
+    slack = PydanticFunctionAdapter(recording("slack", []), sdk="direct")
+    app = rb2.create_app().agent(handler=recording("first", []), name="first")
+    app.add_adapter(primary, rest="skip").add_adapter(slack, channel="slack")
+    app.agent(handler=recording("last", []), name="last")
+    assert list(app.agents()) == ["first", "direct", "last"]
+    assert app.agents()["direct"].roster.rest == "skip"
+    adapters = app.fastapi(extensions={}).state.configuration.adapters
+    assert list(adapters) == ["first", "direct", "last"]
+    assert adapters["direct"].adapter_for("web") is primary
+    assert adapters["direct"].adapter_for("slack") is slack
+    with pytest.raises(ValueError, match="already registered"):
+        app.add_adapter(primary)
+    with pytest.raises(ValueError, match="already registered"):
+        app.agent(name="direct", handler=recording("collision", []))
+    with pytest.raises(ValueError, match="default adapter"):
+        app.add_adapter(slack, channel="web", rest="skip")
+
+
+def test_fastapi_adapter_injection_preserves_other_agents_and_rejects_aliases():
+    from rb2.adapters.pydantic import PydanticFunctionAdapter
+
+    direct = PydanticFunctionAdapter(recording("direct", []), sdk="direct")
+    app = rb2.create_app().agent(name="first", handler=recording("first", []))
+    from rb2.core.extension import Extension, Server
+
+    configured = []
+    ext = Extension(
+        id="observer", server=Server(configure=lambda owner: configured.append((owner, list(owner.agents()))))
+    )
+    built = app.fastapi(adapters={"direct": direct}, extensions={"observer": ext})
+    assert configured == [(app, ["first", "direct"])]
+    assert list(built.state.configuration.adapters) == ["first", "direct"]
+    assert list(app.agents()) == ["first"]
+    with pytest.raises(ValueError, match="adapter.sdk"):
+        app.fastapi(adapters={"alias": direct}, extensions={})
+    assert list(app.agents()) == ["first"]
+
+
+def test_class_adapters_can_serve_distinct_agents_of_the_same_framework():
+    from rb2.adapters.claude import ClaudeAgentAdapter
+    from rb2.adapters.pi import PiAgentAdapter
+
+    first = ClaudeAgentAdapter(model="test", sdk="one")
+    second = ClaudeAgentAdapter(model="test", sdk="two")
+    app = rb2.create_app().add_adapter(first).add_adapter(second)
+    assert app.agents()["one"].framework == "claude_agent"
+    assert app.fastapi(extensions={}).state.configuration.adapters == {"one": first, "two": second}
+    app.add_adapter(PiAgentAdapter(model="test", provider="test", sdk="one"), channel="slack")
+    with pytest.raises(ValueError, match="framework"):
+        app.fastapi(extensions={})

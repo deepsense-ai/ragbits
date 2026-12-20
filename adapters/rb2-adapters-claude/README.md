@@ -10,4 +10,4 @@ Claude Agent SDK adapter for the `ragbits` AG-UI serving layer. Imports as
   (the SDK has no native AG-UI support).
 
 `app.agent`-style function registration is not implemented for this SDK yet — serve
-`ClaudeAgentAdapter` directly via `app.fastapi(adapters=...)`.
+`ClaudeAgentAdapter` directly via `app.add_adapter(adapter)` and `app.run()`.

@@ -7,7 +7,7 @@ Two levels of compatibility:
 
 - **agent level** — a v1 ``ragbits.agents.Agent`` (its tools, prompts, LLM config, MCP servers) is
   reused verbatim and served with ``@app.agent(framework="ragbits")`` (``RagbitsFunctionAdapter``)
-  or ``app.fastapi(adapters=...)`` (``RagbitsAgentAdapter``).
+  or ``app.add_adapter(adapter)`` (``RagbitsAgentAdapter``).
 - **application level** — a whole unmodified ``ragbits.chat.interface.ChatInterface`` subclass is
   mounted with :func:`serve_chat_interface`. That path additionally needs ``ragbits-chat``
   installed (the ``chat`` extra); importing it without is a clear ``ImportError``, not a mystery.
@@ -22,7 +22,10 @@ from __future__ import annotations
 
 from typing import Any
 
+AgentHistory = list[dict[str, Any]]
+
 __all__ = [
+    "AgentHistory",
     "RagbitsAgentAdapter",
     "RagbitsAguiMapper",
     "RagbitsChatAdapter",

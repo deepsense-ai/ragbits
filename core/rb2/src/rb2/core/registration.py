@@ -42,9 +42,18 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ag_ui.core import BaseEvent, RunAgentInput
+from ag_ui.core import (
+    AudioInputContent,
+    BaseEvent,
+    DocumentInputContent,
+    ImageInputContent,
+    RunAgentInput,
+    VideoInputContent,
+)
 
 from .adapter import AgentAdapter, TurnContext, memory_policy_of
+from .artifacts import attachment_parts
+from .events import is_resume
 from .extension import ExtensionRoster, RestPlacement, roster_from
 from .scopes import scopes_of
 
@@ -100,6 +109,11 @@ class UserContext:
     console_denies: list[str] = field(default_factory=list)
     console_role: str | None = None
 
+    #: Files on the new user message, in order. Resumes never duplicate a prior upload.
+    attachments: tuple[ImageInputContent | AudioInputContent | VideoInputContent | DocumentInputContent, ...] = field(
+        default=(), repr=False
+    )
+
     def has_console_permission(self, permission: str) -> bool:
         from .console_permissions import permits
 
@@ -126,6 +140,31 @@ class AgentRegistration:
         return replace(self, fn=self.channel_handlers[channel_id], channel_handlers={})
 
 
+@dataclass(frozen=True)
+class AdapterRegistration:
+    """A ready-made adapter registered under its persistent agent name (adapter.sdk)."""
+
+    name: str
+    adapter: AgentAdapter
+    roster: ExtensionRoster = field(default_factory=ExtensionRoster)
+    by_channel: Mapping[str, AgentAdapter] = field(default_factory=dict)
+
+    @property
+    def framework(self) -> str | None:
+        """SDK id when the adapter declares it independently of the serving name."""
+        return getattr(self.adapter, "framework", None)
+
+
+Registration = AgentRegistration | AdapterRegistration
+
+
+def validate_adapter_names(adapters: Mapping[str, AgentAdapter]) -> None:
+    """Both first contact and continuation must resolve to the same adapter."""
+    for name, adapter in adapters.items():
+        if not isinstance(name, str) or not name.strip() or name != adapter.sdk:
+            raise ValueError(f"agent name {name!r} must be nonempty and match adapter.sdk {adapter.sdk!r}")
+
+
 #: Entry-point group an adapter distribution declares itself under. The entry-point *name* is the
 #: framework id (``pydantic_ai``, ``claude_agent``, ``openai_agents``, ...); the value is a module
 #: exporting ``build_adapter`` (and optionally ``build_connection_tools``). Installing the
@@ -134,13 +173,13 @@ ADAPTER_GROUP = "rb2.adapters"
 
 
 def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed through from app.agent
-    registry: dict[str, AgentRegistration],
+    registry: dict[str, Registration],
     fn: AgentFunction | None = None,
     *,
     name: str | None = None,
     framework: str | None = None,
     extensions: Sequence[str] | None = None,
-    rest: RestPlacement = "after",
+    rest: RestPlacement | None = None,
     channel: str | None = None,
 ) -> Any:
     """The shared decorator implementation; the caller owns the registry.
@@ -152,6 +191,8 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     def register(func: AgentFunction) -> AgentFunction:
         agent_name = name or getattr(func, "__name__")
         if channel is not None:
+            if rest is not None:
+                raise ValueError("a channel handler takes the agent's extensions; declare rest= on the agent")
             registry[agent_name] = _with_channel_handler(
                 registry.get(agent_name), agent_name, channel, func, framework=framework, roster=extensions
             )
@@ -159,7 +200,10 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
         if agent_name in registry:
             raise ValueError(f"agent {agent_name!r} is already registered")
         registry[agent_name] = AgentRegistration(
-            name=agent_name, framework=framework or "pydantic_ai", fn=func, roster=roster_from(extensions, rest)
+            name=agent_name,
+            framework=framework or "pydantic_ai",
+            fn=func,
+            roster=roster_from(extensions, "after" if rest is None else rest),
         )
         return func
 
@@ -167,7 +211,7 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
 
 
 def _with_channel_handler(  # noqa: PLR0913
-    registration: AgentRegistration | None,
+    registration: Registration | None,
     name: str,
     channel: str,
     func: AgentFunction,
@@ -181,6 +225,8 @@ def _with_channel_handler(  # noqa: PLR0913
             f"agent {name!r} has no handler to add a {channel!r} one to — "
             f"register it first: app.agent(name={name!r}, handler=...)"
         )
+    if isinstance(registration, AdapterRegistration):
+        raise ValueError(f"agent {name!r} uses a class adapter; use add_adapter(..., channel=...)")
     if framework is not None and framework != registration.framework:
         raise ValueError(
             f"agent {name!r} is served by framework {registration.framework!r}; "
@@ -213,7 +259,7 @@ def installed_frameworks() -> list[str]:
     return sorted({ep.name for ep in importlib.metadata.entry_points(group=ADAPTER_GROUP)})
 
 
-def rosters_for(registry: dict[str, AgentRegistration]) -> dict[str, ExtensionRoster]:
+def rosters_for(registry: dict[str, Registration]) -> dict[str, ExtensionRoster]:
     """``{agent name: roster}`` — what the runtime resolves each agent's agent space from."""
     return {name: registration.roster for name, registration in registry.items()}
 
@@ -253,11 +299,18 @@ def adapter_module(framework: str) -> Any:
     )
 
 
-def build_adapters_for(registry: dict[str, AgentRegistration]) -> dict[str, AgentAdapter]:
+def build_adapters_for(registry: dict[str, Registration]) -> dict[str, AgentAdapter]:
     """Resolve each registration through its framework's adapter package — one adapter per
     handler, behind a :class:`ChannelRoutedAdapter` when the agent has channel handlers."""
     adapters: dict[str, AgentAdapter] = {}
     for name, registration in registry.items():
+        if isinstance(registration, AdapterRegistration):
+            adapters[name] = (
+                ChannelRoutedAdapter(registration.adapter, dict(registration.by_channel))
+                if registration.by_channel
+                else registration.adapter
+            )
+            continue
         try:
             module = adapter_module(registration.framework)
         except ImportError as exc:
@@ -272,6 +325,7 @@ def build_adapters_for(registry: dict[str, AgentRegistration]) -> dict[str, Agen
                 },
             )
         adapters[name] = adapter
+    validate_adapter_names(adapters)
     return adapters
 
 
@@ -283,6 +337,12 @@ class ChannelRoutedAdapter:
     between channels keeps its memory, and only the function serving each turn changes."""
 
     def __init__(self, default: AgentAdapter, by_channel: Mapping[str, AgentAdapter]) -> None:
+        for channel, adapter in by_channel.items():
+            validate_adapter_names({default.sdk: adapter})
+            if getattr(default, "framework", None) != getattr(adapter, "framework", None):
+                raise ValueError(f"channel {channel!r} must share the default adapter's framework")
+            if memory_policy_of(adapter) != memory_policy_of(default):
+                raise ValueError(f"channel {channel!r} must share the default adapter's memory policy")
         self.default = default
         self.by_channel = dict(by_channel)
         self.sdk = default.sdk
@@ -320,6 +380,7 @@ def user_context_from(ctx: TurnContext) -> UserContext:
         # extension that owns the catalog, and core only carries the answer to whoever gates on it.
         scopes=sorted(scopes_of(ctx) or ()),
         forwarded_props=forwarded,
+        attachments=() if is_resume(run_input) else tuple(attachment_parts(run_input)),
         principal_kind=principal.kind if principal else "person",
         speaker=ctx.speaker.as_record() if ctx.speaker is not None else None,
     )

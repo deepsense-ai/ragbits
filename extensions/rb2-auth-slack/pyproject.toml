@@ -6,8 +6,8 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2",
-    "rb2-auth",
+    "rb2>=2.0.0rc1,<3",
+    "rb2-auth>=2.0.0rc1,<3",
 ]
 
 # Installing the distribution offers Slack wherever SLACK_CLIENT_ID/SLACK_CLIENT_SECRET are set and

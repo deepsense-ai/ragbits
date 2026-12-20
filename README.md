@@ -157,7 +157,7 @@ ragbits init --name helpdesk --framework pydantic_ai
 cd helpdesk
 ```
 
-`ragbits init` with no flags runs a wizard instead. The other frameworks are `openai_agents` and
+`ragbits init` with no flags runs a wizard instead. The other scaffold options are `openai_agents` and
 `claude_agent`; Claude needs the `claude` CLI installed and signed in. You get `server.py` (the
 app), `agent.py` (plain Pydantic AI), `config.py` (every value the project reads), an `extensions/`
 folder and `.env`. The coding-agent skills are installed too (see [Documentation](#documentation)).
@@ -169,18 +169,21 @@ echo PYDANTIC_AI_MODEL=test >> .env   # synthetic replies, no provider called
 ```
 
 **3. Read the agent function** in `server.py`. It runs one turn and yields Pydantic AI's own
-events; the adapter translates them and stores the agent's memory.
+events. The adapter translates them and stores the agent's memory.
 
 ```python
+from rb2.adapters.pydantic import build_input
+
+
 @app.agent(name="helpdesk")
-async def helpdesk(
+async def handle_turn(
     user_input: str,
     agui_history: list[Any],
     agent_history: list[ModelMessage],
     user_context: rb2.UserContext,
     settings: dict,
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
         async for event in events:
             yield event
 ```
@@ -234,6 +237,7 @@ from typing import Any
 
 import rb2
 from pydantic_ai import Agent
+from rb2.adapters.pydantic import build_input
 from rb2.web import WebChannel
 
 agent = Agent(
@@ -250,7 +254,7 @@ app = rb2.create_app().add_channel(
 
 @app.agent(name="assistant")
 async def assistant(user_input, agui_history, agent_history, user_context, settings) -> AsyncIterator[Any]:
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
         async for event in events:
             yield event
 

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,6 +50,7 @@ from rb2.adapter import (
     NoMemoryReason,
     Rewritten,
     TurnContext,
+    UserContext,
     attachment_parts,
     drain_artifacts,
     journal_delta,
@@ -98,7 +99,17 @@ def _user_content(run_input: RunAgentInput, text: str) -> str | list[dict[str, A
     plus one part per uploaded file (``input_image`` / ``input_file``). Audio/video parts are dropped
     with a warning — the Responses input has no equivalent. Uploads ride the trailing user message.
     """
-    parts = attachment_parts(run_input)
+    return _content(text, attachment_parts(run_input))
+
+
+def build_input(text: str, user_context: UserContext) -> str | list[dict[str, Any]]:
+    """Build OpenAI Responses content from this turn's text, images and documents."""
+    if any(part.type not in ("image", "document") for part in user_context.attachments):
+        raise ValueError("OpenAI input supports images and documents only")
+    return _content(text, user_context.attachments)
+
+
+def _content(text: str, parts: Sequence[Any]) -> str | list[dict[str, Any]]:
     if not parts:
         return text
     content: list[dict[str, Any]] = [{"type": "input_text", "text": text}] if text.strip() else []
@@ -176,7 +187,8 @@ class OpenAIAgentAdapter:
     # compact the item list via the Responses API's native compaction and retry the run once.
     autocompact: bool = True
 
-    sdk = "openai_agents"
+    framework = "openai_agents"
+    sdk: str = "openai_agents"
     # memory_policy stays JOURNALLED: agent memory is an opaque input-item list, not a native session.
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
@@ -279,6 +291,7 @@ class OpenAIFunctionAdapter:
 
     fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
+    framework = "openai_agents"
     sdk: str = "openai_agents"
 
     # The function shape journals too — but the delta cut happens in the serve layer (a prefix

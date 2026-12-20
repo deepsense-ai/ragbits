@@ -108,8 +108,7 @@ cd channels/web && npm run dev:chat            # ragbits chat UI on http://local
 ```
 
 Claude's adapter is a *class* adapter (`ClaudeAgentAdapter`), served via
-`app.fastapi(adapters={"claude_agent": adapter})` — not the `@app.agent` function-registration path
-the Pydantic and OpenAI examples use. Its session-resume orchestration (mirrored to an
+`app.add_adapter(adapter)` and `app.run()`. Its session-resume orchestration (mirrored to an
 embedded-database `SessionStore`) lives inside the adapter itself, so a `@app.agent(framework="claude_agent")` function
 would have nowhere to plug into that state; `build_adapter` for that framework is a deliberate
 `NotImplementedError`.

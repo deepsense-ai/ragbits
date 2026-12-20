@@ -32,13 +32,11 @@ from pathlib import Path
 
 import rb2
 import rb2.permissions
-import uvicorn
 from rb2.adapters.pi import PiAgentAdapter
 from rb2.auth import auth
 from rb2.auth.config import declared_roles
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
 from rb2.connections.config import google_client_id, google_client_secret
-from rb2.core.config import serve_host, serve_port
 from rb2.skills import skills
 from rb2.web import WebChannel
 
@@ -198,6 +196,7 @@ app.add_channel(
     )
     .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
 )
+app.add_adapter(adapter)
 
 if __name__ == "__main__":
-    uvicorn.run(app.fastapi(adapters={"pi": adapter}), host=serve_host(), port=serve_port())
+    app.run()

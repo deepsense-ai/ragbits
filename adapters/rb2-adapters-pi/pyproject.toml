@@ -8,7 +8,7 @@ license = "MIT"
 # No Python SDK: Pi is driven as a subprocess (`pi --mode rpc`), so the only runtime requirement
 # beyond ragbits is the `pi` CLI on PATH (npm i -g @earendil-works/pi-coding-agent).
 dependencies = [
-    "rb2",
+    "rb2>=2.0.0rc1,<3",
     "ag-ui-protocol>=0.1.19",
 ]
 

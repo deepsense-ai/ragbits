@@ -171,6 +171,7 @@ def _blob_ids(replay: dict) -> list[str]:
 
 
 async def test_a_file_attached_in_a_location_is_the_locations_and_a_dm_file_is_the_persons(world):
+    world["runtime"].uploads_enabled = True
     world["settings"] = replace(world["settings"], uploads=True)
     alice, alice_p = await _linked_person(world, "alice")
     world["slack"].files = {

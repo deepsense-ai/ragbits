@@ -162,3 +162,22 @@ def test_claude_anthropic_source_url_base64_and_text():
         "media_type": "text/plain",
         "data": "BYTES",
     }
+
+
+def test_function_input_helpers_use_only_current_attachments():
+    from rb2.adapter import TurnContext, user_context_from
+    from rb2.adapters.openai import build_input as openai_input
+    from rb2.adapters.pydantic import build_input as pydantic_input
+
+    payload = _run_input([{"type": "image", "source": {**_data("image/png"), "value": f"data:image/png;base64,{B64}"}}])
+    turn = TurnContext(tenant_id="t", conversation_id="c", run_input=payload)
+    context = user_context_from(turn)
+    assert len(context.attachments) == 1
+    assert openai_input("", context) == _user_content(payload, "")
+    text, image = pydantic_input("look", context)
+    assert text == "look" and image.data == b"BYTES"
+    assert pydantic_input("", context) == [image]
+    turn.run_input = payload.model_copy(update={"resume": [object()]})
+    resumed = user_context_from(turn)
+    assert not resumed.attachments
+    assert pydantic_input("hi", resumed) == openai_input("hi", resumed) == "hi"

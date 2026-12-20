@@ -99,3 +99,10 @@ def test_a_module_is_not_a_package(package) -> None:
     name = package({"alpha": PROBE.format(id="alpha")})
     with pytest.raises(TypeError, match="not a package"):
         rb2.load_extensions(f"{name}.alpha")
+
+
+def test_catalogs_cannot_silently_replace_another_files_extension(package):
+    source = "from rb2.connections import connections\nextension = connections()\n"
+    name = package({"one": source, "two": source})
+    with pytest.raises(ValueError, match=r"'connections' is configured twice: .*one.py and .*two.py"):
+        rb2.load_extensions(name)

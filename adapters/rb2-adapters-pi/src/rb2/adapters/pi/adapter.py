@@ -148,7 +148,8 @@ class PiAgentAdapter:
     #: How long closing waits after EOF and again after SIGTERM before SIGKILL.
     shutdown_grace: float = 3.0
 
-    sdk = "pi"
+    framework = "pi"
+    sdk: str = "pi"
     # memory_policy stays JOURNALLED: the journal holds the Pi session's lines (session.py).
 
     _locks: weakref.WeakValueDictionary[str, asyncio.Lock] = field(

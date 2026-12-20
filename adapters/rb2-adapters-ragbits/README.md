@@ -76,7 +76,7 @@ one after. (v1's own client has the same rule for the same reason.) Editing your
 deploys is therefore invisible to stored conversations.
 
 For the bring-your-own-object shape, construct `RagbitsAgentAdapter(agent_factory=...)` — a factory
-returning a **new** agent per call — and pass it to `app.fastapi(adapters=...)`.
+returning a **new** agent per call — and register it with `app.add_adapter(adapter)`.
 
 ## Application level
 

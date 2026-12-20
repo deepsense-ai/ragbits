@@ -1,7 +1,7 @@
 """Serve a Claude Agent SDK travel agent through the ragbits AG-UI server.
 
 The Claude counterpart of ``examples/{pydantic,openai}_travel``. Claude's adapter is a *class* adapter
-(``ClaudeAgentAdapter``) served via ``app.fastapi(adapters=...)``, not the ``@app.agent`` function
+(``ClaudeAgentAdapter``) served via ``app.add_adapter(adapter)``, not the ``@app.agent`` function
 path the other two use — its session-resume orchestration (mirrored to the server's embedded database) lives inside the
 adapter, not in an agent function.
 
@@ -30,13 +30,11 @@ from pathlib import Path
 
 import rb2
 import rb2.permissions
-import uvicorn
 from rb2.adapters.claude import ClaudeAgentAdapter
 from rb2.auth import auth
 from rb2.auth.config import declared_roles
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
 from rb2.connections.config import google_client_id, google_client_secret
-from rb2.core.config import serve_host, serve_port
 from rb2.demo import claude_agent_model
 from rb2.skills import skills
 from rb2.web import WebChannel
@@ -190,7 +188,7 @@ app.add_channel(
     )
     .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
 )
-
+app.add_adapter(adapter)
 
 if __name__ == "__main__":
-    uvicorn.run(app.fastapi(adapters={"claude_agent": adapter}), host=serve_host(), port=serve_port())
+    app.run()

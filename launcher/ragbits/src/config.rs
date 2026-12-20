@@ -1615,17 +1615,48 @@ pub fn allocate_port(config: &Config) -> Result<u16> {
 /// Checks the project's dependency declarations first, then how server.py registers its agent —
 /// workspace-member examples have no pyproject of their own.
 pub fn sniff_framework(path: &Path) -> Option<String> {
-    let pyproject = fs::read_to_string(path.join("pyproject.toml")).unwrap_or_default();
+    let frameworks = [
+        ("pydantic", "pydantic_ai"),
+        ("claude", "claude_agent"),
+        ("openai", "openai_agents"),
+        ("ragbits", "ragbits"),
+        ("pi", "pi"),
+        ("langgraph", "langgraph"),
+    ];
+    // Checkout scaffolds list all six adapters under tool.uv.sources, even for one agent.
+    let project = fs::read_to_string(path.join("pyproject.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Value>().ok());
+    if let Some(deps) = project
+        .as_ref()
+        .and_then(|v| v.get("project"))
+        .and_then(|v| v.get("dependencies"))
+        .and_then(toml::Value::as_array)
+    {
+        for dep in deps.iter().filter_map(toml::Value::as_str) {
+            let name = dep
+                .trim_start()
+                .split(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c))
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .replace(['_', '.'], "-");
+            if let Some(slug) = name.strip_prefix("rb2-adapters-") {
+                if let Some((_, id)) = frameworks.iter().find(|(candidate, _)| *candidate == slug) {
+                    return Some((*id).into());
+                }
+            }
+        }
+    }
     let server = fs::read_to_string(path.join("server.py")).unwrap_or_default();
-    for (needles, framework) in [
-        (["rb2-adapters-pydantic", "pydantic_ai"].as_slice(), "pydantic_ai"),
-        (["rb2-adapters-claude", "claude_agent"].as_slice(), "claude_agent"),
-        (["rb2-adapters-openai", "openai_agents"].as_slice(), "openai_agents"),
-        // ragbits v1 apps: a project that leaves `framework` unset is recognised by this entry.
-        (["rb2-adapters-ragbits", "ragbits"].as_slice(), "ragbits"),
-    ] {
-        if needles.iter().any(|n| pyproject.contains(n) || server.contains(n)) {
-            return Some(framework.to_string());
+    for (slug, id) in frameworks {
+        if server.contains(&format!("rb2.adapters.{slug}"))
+            || server.contains(&format!("ragbits_adapters_{slug}"))
+            || server.contains(&format!("\"{id}\""))
+            || server.contains(&format!("'{id}'"))
+            || (id == "pydantic_ai" && server.contains("pydantic_ai"))
+        {
+            return Some(id.into());
         }
     }
     None
@@ -2326,5 +2357,19 @@ mod tests {
         assert_eq!(sniff_framework(&dir).as_deref(), Some("ragbits"));
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn detect_all_installed_adapters_from_requirements() {
+        let dir = tempfile::tempdir().unwrap();
+        for (dep, id) in [
+            ("rb2-adapters-pi>=2", "pi"),
+            ("rb2_adapters_langgraph", "langgraph"),
+            ("rb2-adapters-ragbits[chat]", "ragbits"),
+            ("rb2-adapters-claude", "claude_agent"),
+        ] {
+            fs::write(dir.path().join("pyproject.toml"), format!("[project]\ndependencies = [\"{dep}\"]\n[tool.uv.sources]\nrb2-adapters-pydantic = {{ workspace = true }}")).unwrap();
+            assert_eq!(sniff_framework(dir.path()).as_deref(), Some(id));
+        }
     }
 }

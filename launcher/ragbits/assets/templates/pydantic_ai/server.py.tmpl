@@ -15,6 +15,7 @@ from agent import agent
 from config import config
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
+from rb2.adapters.pydantic import build_input
 from rb2.web import WebChannel
 
 app = rb2.create_app()
@@ -40,7 +41,7 @@ app.add_channel(
 
 
 @app.agent(name="{{name}}")
-async def {{fn_name}}(
+async def handle_turn(
     user_input: str,
     agui_history: list[Any],
     agent_history: list[ModelMessage],
@@ -48,7 +49,7 @@ async def {{fn_name}}(
     settings: dict,
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
     """One turn, as a native Pydantic AI event stream — the adapter does the AG-UI translation."""
-    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
         async for event in events:
             yield event
 

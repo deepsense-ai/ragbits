@@ -6,8 +6,8 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2",
-    "rb2-connections",
+    "rb2>=2.0.0rc1,<3",
+    "rb2-connections>=2.0.0rc1,<3",
     "ag-ui-protocol>=0.1.19",
     # 1.4 is the floor, not 1.6: every API this adapter touches exists there, and the two
     # load-bearing internals (`_get_prompt_with_history`, `_prepare_synthesized_prompt`) are
@@ -22,7 +22,7 @@ dependencies = [
 # so installing this distribution does not drag in ragbits-chat's FastAPI/UI stack. rb2-feedback
 # rides the same extra: mounting a ChatInterface bridges its feedback_config/save_feedback onto
 # that extension, and only that path needs it — an adapter must not hard-require a feature.
-chat = ["ragbits-chat>=1.4.0.dev0", "rb2-feedback", "rb2-settings"]
+chat = ["ragbits-chat>=1.4.0.dev0", "rb2-feedback>=2.0.0rc1,<3", "rb2-settings>=2.0.0rc1,<3"]
 
 [project.entry-points."rb2.adapters"]
 ragbits = "rb2.adapters.ragbits"

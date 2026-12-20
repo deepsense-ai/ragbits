@@ -157,3 +157,20 @@ async def test_headless_shutdown_drains_only_its_own_turns(tmp_path: Path) -> No
         assert not second_handle.done
         assert second.is_open
     assert second_handle.done
+
+
+def test_deferred_open_preserves_constructor_adapters_unless_overridden(db_conn):
+    from types import SimpleNamespace
+
+    adapter = SimpleNamespace(sdk="primary")
+    runtime = AgentRuntime(adapters={"primary": adapter})
+    with pytest.raises(ValueError, match="adapter.sdk"):
+        runtime.open(db_conn, {"alias": adapter})
+    assert not runtime.is_open
+    runtime.open(db_conn)
+    assert runtime.adapters == {"primary": adapter}
+    runtime.close()
+    runtime = AgentRuntime(adapters={"primary": adapter})
+    runtime.open(db_conn, {})
+    assert runtime.adapters == {}
+    runtime.close()

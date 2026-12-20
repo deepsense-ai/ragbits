@@ -119,11 +119,14 @@ A Claude parent served by the adapter takes sub-agents next to the tools extensi
 from rb2.adapters.claude import ClaudeAgentAdapter
 
 helpdesk = ClaudeAgentAdapter(
+    sdk="helpdesk",
+    builtin_tools=[],
     model="claude-haiku-4-5",
     system_prompt="Call `researcher` once per angle, then answer.",
     tools=[researcher.tool_spec()],
 )
-api = app.fastapi(adapters={"helpdesk": helpdesk})  # keyed by agent name
+app.add_adapter(helpdesk)
+api = app.fastapi()
 ```
 
 - If the adapter sets `allowed_tools`, the sub-agents are added to it. Two tools with one name are refused.

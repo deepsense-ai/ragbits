@@ -5,7 +5,7 @@ description = "Selectable animated pets with per-user grants and achievements"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-dependencies = ["rb2", "rb2-db", "fastapi>=0.115"]
+dependencies = ["rb2>=2.0.0rc1,<3", "rb2-db>=2.0.0rc1,<3", "fastapi>=0.115"]
 
 [project.entry-points."rb2.extensions"]
 pets = "rb2.pets:extension"

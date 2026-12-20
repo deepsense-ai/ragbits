@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import rb2
 from ag_ui.core import (
     RunFinishedEvent,
     RunStartedEvent,
@@ -109,10 +110,14 @@ def probe(db_conn) -> ProbingAdapter:
 def client(db_conn, tenant, monkeypatch, probe):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    app = build_fastapi_app(
-        adapters={"probe": probe, "delta": DeltaAdapter()},
-        db=db_conn,
-        extensions={"feedback": feedback_extension()},
+    app = (
+        rb2.create_app()
+        .set_uploads()
+        .fastapi(
+            adapters={"probe": probe, "delta": DeltaAdapter()},
+            db=db_conn,
+            extensions={"feedback": feedback_extension()},
+        )
     )
     with TestClient(app) as test_client:
         yield test_client

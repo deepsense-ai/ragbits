@@ -6,8 +6,8 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2",
-    "rb2-connections",
+    "rb2>=2.0.0rc1,<3",
+    "rb2-connections>=2.0.0rc1,<3",
     "ag-ui-protocol>=0.1.19",
     "openai-agents>=0.17.7"
 ]
