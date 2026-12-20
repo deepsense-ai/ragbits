@@ -31,6 +31,8 @@ class _Unspecified:
         return "UNSPECIFIED"
 
 
+_INFER_OUTPUT: Final = object()
+
 UNSPECIFIED: Final = _Unspecified()
 """``declare_tool(..., output_type=UNSPECIFIED)``: the tool declares no output schema.
 
@@ -59,13 +61,21 @@ class ToolDeclaration(ToolDescriptor):
         """
 
         @functools.wraps(handler)
-        async def invoke(**arguments: Any) -> Any:
-            values = self.input_model.model_validate(arguments)
+        async def invoke(values: BaseModel) -> Any:
             kwargs = {key: getattr(values, key) for key in type(values).model_fields}
             if inspect.iscoroutinefunction(handler):
                 return await handler(**kwargs)
             result = await asyncio.to_thread(handler, **kwargs)
             return await result if inspect.isawaitable(result) else result
+
+        return self._bind_validated(invoke)
+
+    def _bind_validated(self, handler: Callable[[BaseModel], Any]) -> ToolSpec:
+        """Keep the original validated instance for consumers that take a model."""
+
+        @functools.wraps(handler)
+        async def invoke(**arguments: Any) -> Any:
+            return await handler(self.input_model.model_validate(arguments))
 
         raw = screened(invoke, tool_name=self.name)
         return ToolSpec(
@@ -86,7 +96,7 @@ def declare_tool(
     name: str,
     description: str | None = None,
     hidden_parameters: Collection[str] = frozenset(),
-    output_type: Any = inspect.Signature.empty,
+    output_type: Any = _INFER_OUTPUT,
     annotations: ToolAnnotations | None = None,
 ) -> ToolDeclaration:
     """Declare a callable as a tool without invoking it or constructing its owner.
@@ -100,6 +110,8 @@ def declare_tool(
     """
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
         raise ValueError(f"Invalid tool name: {name!r}")
+    if isinstance(hidden_parameters, str):
+        raise TypeError("hidden_parameters must be a collection of parameter names")
     hidden = frozenset(hidden_parameters)
     signature = inspect.signature(handler)
     unknown = hidden - signature.parameters.keys()
@@ -123,9 +135,7 @@ def declare_tool(
         default = ... if parameter.default is inspect.Parameter.empty else parameter.default
         fields[key] = (hints[key], Field(default=default, description=docs.get(key)))
     model = create_model(f"{name}Input", __config__=ConfigDict(extra="forbid"), **fields)
-    result_type = (
-        hints.get("return", inspect.Signature.empty) if output_type is inspect.Signature.empty else output_type
-    )
+    result_type = hints.get("return", inspect.Signature.empty) if output_type is _INFER_OUTPUT else output_type
     if result_type is inspect.Signature.empty:
         raise TypeError(f"{name}: a return annotation or output_type is required")
     output_schema = None if result_type is UNSPECIFIED else TypeAdapter(result_type).json_schema(mode="serialization")

@@ -24,7 +24,7 @@ from ag_ui.core import (
     TextMessageEndEvent,
     TextMessageStartEvent,
 )
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from rb2.core.subagents import (
     SUBAGENT_EVENT,
     SubagentDeclaration,
@@ -452,6 +452,22 @@ async def test_a_validated_input_reaches_the_sdk_agent_as_its_rendered_prompt(tu
 
     assert driver.prompts == ["why (depth 3)"]
     assert _envelopes(turn[0])[0]["input"] == {"question": "why", "depth": 3}
+
+
+async def test_direct_and_tool_runs_validate_aliased_input_once() -> None:
+    class Question(BaseModel):
+        place: str = Field(alias="placeName")
+
+        @field_validator("place")
+        @classmethod
+        def emphasize(cls, value: str) -> str:
+            return value + "!"
+
+    driver = ScriptedDriver()
+    declaration = _declare(driver, input_type=Question, prompt=lambda value: value.place)
+    await declaration.run({"placeName": "Rome"})
+    await declaration.tool_spec().handler(placeName="Rome")
+    assert driver.prompts == ["Rome!", "Rome!"]
 
 
 # --- nesting --------------------------------------------------------------------------------------

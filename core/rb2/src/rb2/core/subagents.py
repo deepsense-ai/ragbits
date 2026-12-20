@@ -270,11 +270,11 @@ class SubagentDeclaration:
         that call.
         """
 
-        async def delegate(**arguments: Any) -> Any:
-            output = await _run(self, self.input_model.model_validate(arguments))
+        async def delegate(value: BaseModel) -> Any:
+            output = await _run(self, value)
             return _JSON.dump_python(output, mode="json", fallback=repr)
 
-        return self.tool_declaration().bind(delegate)
+        return self.tool_declaration()._bind_validated(delegate)
 
     def wire(self) -> dict[str, Any]:
         """The sub-agent as the console lists it."""

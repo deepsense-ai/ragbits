@@ -20,7 +20,7 @@ from pydantic_ai import RunContext, Tool
 from pydantic_ai.messages import ToolReturn
 from rb2.adapter import UNSPECIFIED, ToolDeclaration, ToolSpec, declare_tool
 
-_NOT_GIVEN: Any = inspect.Signature.empty
+_NOT_GIVEN: Any = object()
 
 
 def declare_pydantic_tool(
@@ -45,17 +45,20 @@ def declare_pydantic_tool(
     An explicit ``output_type`` always wins. Any other keyword goes to ``rb2.declare_tool``.
     """
     function = tool.function
+    if isinstance(hidden_parameters, str):
+        raise TypeError("hidden_parameters must be a collection of parameter names")
     hidden = set(hidden_parameters)
     if tool.takes_ctx:
         hidden.update(list(inspect.signature(function).parameters)[:1])
     if output_type is _NOT_GIVEN:
         output_type = _model_visible_output(function)
+    if output_type is not _NOT_GIVEN:
+        declare_kwargs["output_type"] = output_type
     return declare_tool(
         function,
         name=name if name is not None else tool.name,
         description=description if description is not None else tool.description,
         hidden_parameters=frozenset(hidden),
-        output_type=output_type,
         **declare_kwargs,
     )
 
