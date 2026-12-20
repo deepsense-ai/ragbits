@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import inspect
+import re
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -197,6 +198,9 @@ class AgentRunner(Generic[_AgentT]):
     ``AgentAdapter``). It applies to agents registered with ``app.add_agent`` only: a function
     registered with ``app.agent`` reads ``user_context.attachments`` itself and keeps accepting
     every kind. ``None``, the default, declares nothing.
+
+    ``agent_type`` also lets ``add_agent`` infer the framework of a shared object registered
+    without ``framework=``: see :func:`infer_framework`.
     """
 
     agent_type: type[_AgentT]
@@ -265,6 +269,66 @@ class NativeAgent:
 
         setattr(handle_turn, _ATTACHMENT_KINDS_ATTR, runner.attachment_kinds)
         return handle_turn
+
+
+def infer_framework(agent: object, name: str) -> str | None:
+    """The one installed framework whose ``agent_runner`` accepts ``agent``, or ``None``.
+
+    Only adapters whose distribution is, or directly requires, a distribution that provides a
+    module in ``type(agent)``'s MRO are loaded, so registering a Pydantic AI agent does not load
+    the OpenAI or Claude adapter. The runner's ``agent_type`` then decides. An adapter that cannot be
+    loaded here cannot serve the agent either, and is skipped. ``None`` leaves the caller's
+    default in place, so an object no runner accepts fails exactly as it did before inference.
+
+    Raises:
+        ValueError: More than one framework accepts ``agent``. The choice also names the
+            conversations' memory format, so it is never guessed.
+    """
+    matches = []
+    for framework in _frameworks_for_type(type(agent)):
+        try:
+            runner = getattr(adapter_module(framework), "agent_runner", None)
+        except Exception:  # an adapter whose SDK is broken here cannot be the one wanted
+            continue
+        if isinstance(runner, AgentRunner) and isinstance(agent, runner.agent_type):
+            matches.append(framework)
+    if len(matches) > 1:
+        raise ValueError(
+            f"agent {name!r}: a {type(agent).__module__}.{type(agent).__name__} is accepted by more than one "
+            f"framework ({', '.join(matches)}). Pass framework= to choose one."
+        )
+    return matches[0] if matches else None
+
+
+def _normalized_distribution(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _frameworks_for_type(cls: type) -> list[str]:
+    """Framework ids whose adapter distribution metadata relates to the SDK that defines ``cls``.
+
+    Reads distribution metadata only. An entry point without distribution metadata stays a
+    candidate, so the runner type still decides for it.
+    """
+    providers = importlib.metadata.packages_distributions()
+    roots = {(getattr(klass, "__module__", None) or "").partition(".")[0] for klass in inspect.getmro(cls)}
+    sdks = {_normalized_distribution(dist) for root in roots for dist in providers.get(root, ())}
+    if not sdks:
+        return []
+    frameworks = set()
+    for entry_point in importlib.metadata.entry_points(group=ADAPTER_GROUP):
+        dist = getattr(entry_point, "dist", None)
+        if dist is None:
+            frameworks.add(entry_point.name)
+            continue
+        related = {_normalized_distribution(dist.metadata["Name"] or "")}
+        for requirement in dist.requires or ():
+            match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
+            if match:
+                related.add(_normalized_distribution(match.group()))
+        if related & sdks:
+            frameworks.add(entry_point.name)
+    return sorted(frameworks)
 
 
 def _validate_factory(factory: Callable[[], object], name: str) -> None:
@@ -388,9 +452,12 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
 ) -> Any:
     """The shared decorator implementation; the caller owns the registry.
 
-    ``framework`` unset is ``"pydantic_ai"`` for an agent's first registration. A ``channel``
-    registration adds a handler to an agent registered before it: it takes the agent's
-    framework and roster, so it refuses a different ``framework`` and any roster of its own."""
+    ``framework`` unset is ``"pydantic_ai"`` for an agent's first registration, except that a
+    shared SDK object exactly one installed ``agent_runner`` accepts selects that framework
+    (:func:`infer_framework`). A factory is never called to find out, and a function always takes
+    the default. A ``channel`` registration adds a handler to an agent registered before it: it
+    takes the agent's framework and roster, so it refuses a different ``framework`` and any roster
+    of its own."""
 
     def register(func: _Handler | NativeAgent) -> _Handler | NativeAgent:
         agent_name = getattr(func, "__name__", type(func).__name__) if name is None else name
@@ -415,7 +482,11 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
             return func
         if agent_name in registry:
             raise ValueError(f"agent {agent_name!r} is already registered")
-        framework_id = "pydantic_ai" if framework is None else framework
+        framework_id = framework
+        if framework_id is None and isinstance(func, NativeAgent) and func.factory is None and func.agent is not None:
+            framework_id = infer_framework(func.agent, agent_name)
+        if framework_id is None:
+            framework_id = "pydantic_ai"
         registry[agent_name] = AgentRegistration(
             name=agent_name,
             framework=framework_id,

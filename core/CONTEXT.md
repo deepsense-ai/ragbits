@@ -257,7 +257,8 @@ _Avoid_: `sdk` (the column name), project, model, bot
 **Agent function**:
 A handler that returns an async iterator of SDK events. With `app.agent` the author declares
 the turn inputs the handler uses by name. With `app.add_agent` the SDK adapter supplies the
-handler for a reusable object or a per-turn factory. The adapter can call either function with
+handler for a reusable object or a per-turn factory; a reusable object registered without
+`framework` takes the one installed adapter whose `agent_runner` accepts it. The adapter can call either function with
 `user_input`, `agui_history`, `agent_history`, `user_context` and `settings`.
 
 **Reserved sdk**:

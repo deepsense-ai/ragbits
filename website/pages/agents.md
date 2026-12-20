@@ -30,7 +30,9 @@ The adapter passes each new message and the stored SDK history to the agent. It 
 | An existing function | `app.add_agent(handler=handle_turn, name="helpdesk")` | The app |
 | An adapter instance, including Claude or Pi | `app.add_adapter(adapter)` | The app |
 
-**The name identifies the agent across turns.** Keep it stable, even if you switch between `add_agent` and a custom function. `add_agent` requires `name=` and exactly one of an SDK object, `factory=` or `handler=`. A decorated function uses its Python name unless you pass `name=`. An adapter uses `adapter.sdk`. Both `add_agent` and `@app.agent` default to `framework="pydantic_ai"`. Set `framework=` for [other SDKs](#per-sdk).
+**The name identifies the agent across turns.** Keep it stable, even if you switch between `add_agent` and a custom function. `add_agent` requires `name=` and exactly one of an SDK object, `factory=` or `handler=`. A decorated function uses its Python name unless you pass `name=`. An adapter uses `adapter.sdk`.
+
+**The framework is inferred for a reusable SDK object.** Without `framework=`, `add_agent(agent, ...)` picks the one installed adapter whose `agent_runner` accepts the object, so a Pydantic AI agent, an OpenAI agent and a compiled LangGraph graph need no `framework=`. Ragbits loads only the adapters whose package depends on the object's SDK. If two adapters accept the object, registration fails with `ValueError` and you choose with `framework=`. If none does, Pydantic AI is the default. A factory is never called early to find out, so `factory=` and `@app.agent` default to `framework="pydantic_ai"`. Set `framework=` for [other SDKs](#per-sdk). A channel handler always uses its agent's framework.
 
 ### Build a fresh agent per turn {#build-a-fresh-agent-per-turn}
 
@@ -104,7 +106,7 @@ The full agent, with sign-in and the Gmail and Drive connections, is [`examples/
 
 ### OpenAI Agents SDK
 
-Use `app.add_agent(agent, name="flight_search", framework="openai_agents")` for a reusable OpenAI agent. For per-user tools, use the [factory above](#build-a-fresh-agent-per-turn).
+Use `app.add_agent(agent, name="flight_search")` for a reusable OpenAI agent. Ragbits infers `framework="openai_agents"` from the object. For per-user tools, use the [factory above](#build-a-fresh-agent-per-turn).
 
 In a custom handler, pass `agent_history=` to `build_input()` for the complete input list. It copies the prior items and appends the new text and files once. An empty list starts a conversation. A resume with no new content keeps the prior items. Omit `agent_history` when you only want the new user content.
 
@@ -171,7 +173,7 @@ serve_chat_interface(app, KnowledgeDesk, name="knowledge_desk")
 
 ### LangGraph
 
-Register a compiled graph with `app.add_agent(graph, name="assistant", framework="langgraph")`. Ragbits appends the new text as a `HumanMessage`, runs both the `messages` and `values` streams and stores the completed state. Compile without a checkpointer and include a `messages` field in the state.
+Register a compiled graph with `app.add_agent(graph, name="assistant")`. Ragbits infers `framework="langgraph"` from the graph. Ragbits appends the new text as a `HumanMessage`, runs both the `messages` and `values` streams and stores the completed state. Compile without a checkpointer and include a `messages` field in the state.
 
 To customize the prompt, return `graph.astream()` from a handler. The `agent_history` parameter receives the graph's state, a dictionary with native LangChain messages (`{"messages": []}` on the first turn).
 

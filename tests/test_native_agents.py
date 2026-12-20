@@ -205,6 +205,8 @@ async def test_v1_requires_a_factory_and_injects_history_only_into_fresh_agents(
     app = rb2.create_app()
     with pytest.raises(TypeError, match="factory"):
         app.add_agent(LegacyAgent(llm=llm, prompt="Be brief."), name="support", framework="ragbits")
+    with pytest.raises(TypeError, match="ragbits.*factory"):
+        app.add_agent(LegacyAgent(llm=llm, prompt="Be brief."), name="support")
     app.add_agent(factory=build, name="support", framework="ragbits")
     adapter = build_adapters_for(app.agents())["support"]
     assert built == [] and adapter.single_use_resumes
@@ -301,3 +303,86 @@ def test_add_agent_handler_channel_needs_a_default_and_keeps_its_framework():
     with pytest.raises(ValueError, match="framework"):
         app.add_agent(handler=_echo, name="support", channel="slack", framework="openai_agents")
     assert app.agents()["support"].channel_handlers == {}
+
+def test_shared_sdk_objects_infer_their_framework():
+    from agents import Agent as OpenAIAgent
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("respond", lambda state: {"messages": []})
+    builder.add_edge(START, "respond")
+    builder.add_edge("respond", END)
+    app = (
+        rb2.create_app()
+        .add_agent(Agent("test"), name="pydantic")
+        .add_agent(OpenAIAgent(name="Support"), name="openai")
+        .add_agent(builder.compile(), name="graph")
+    )
+    frameworks = {name: registration.framework for name, registration in app.agents().items()}
+    assert frameworks == {"pydantic": "pydantic_ai", "openai": "openai_agents", "graph": "langgraph"}
+
+
+def test_inference_reads_adapter_metadata_before_loading_adapters():
+    from agents import Agent as OpenAIAgent
+    from rb2.core.registration import _frameworks_for_type
+
+    assert "pydantic_ai" in _frameworks_for_type(Agent)
+    assert "openai_agents" not in _frameworks_for_type(Agent)
+    assert "openai_agents" in _frameworks_for_type(OpenAIAgent)
+    assert "pydantic_ai" not in _frameworks_for_type(OpenAIAgent)
+    assert _frameworks_for_type(str) == []
+
+
+def test_explicit_framework_is_never_replaced_by_inference():
+    from agents import Agent as OpenAIAgent
+
+    app = rb2.create_app()
+    with pytest.raises(TypeError, match="support.*pydantic_ai.*agents"):
+        app.add_agent(OpenAIAgent(name="Support"), name="support", framework="pydantic_ai")
+    assert app.agents() == {}
+
+
+def test_factories_and_functions_keep_the_pydantic_default_without_calling_the_factory():
+    calls = []
+
+    def build():
+        calls.append(1)
+        raise AssertionError("factory called during registration")
+
+    async def handler(user_input):
+        yield user_input
+
+    app = rb2.create_app().add_agent(factory=build, name="built").agent(name="custom", handler=handler)
+    assert {name: r.framework for name, r in app.agents().items()} == {"built": "pydantic_ai", "custom": "pydantic_ai"}
+    assert calls == []
+
+
+def test_channel_handler_inherits_the_inferred_framework():
+    from agents import Agent as OpenAIAgent
+
+    app = rb2.create_app().add_agent(OpenAIAgent(name="Web"), name="support")
+    original = app.agents()
+    with pytest.raises(TypeError, match="support.*openai_agents.*pydantic_ai"):
+        app.add_agent(Agent("test"), name="support", channel="slack")
+    assert app.agents() == original
+    app.add_agent(OpenAIAgent(name="Slack"), name="support", channel="slack")
+    registration = app.agents()["support"]
+    assert registration.framework == "openai_agents" and set(registration.channel_handlers) == {"slack"}
+
+
+def test_ambiguous_inference_is_refused_without_changing_the_registry(monkeypatch):
+    from types import SimpleNamespace
+
+    from rb2.adapter import AgentRunner
+    from rb2.core import registration
+
+    class Shared:
+        pass
+
+    runner = AgentRunner(Shared, lambda *args: None)
+    monkeypatch.setattr(registration, "_frameworks_for_type", lambda cls: ["alpha", "beta"])
+    monkeypatch.setattr(registration, "adapter_module", lambda framework: SimpleNamespace(agent_runner=runner))
+    app = rb2.create_app()
+    with pytest.raises(ValueError, match="support.*alpha, beta.*framework="):
+        app.add_agent(Shared(), name="support")
+    assert app.agents() == {}

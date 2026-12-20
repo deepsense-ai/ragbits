@@ -389,12 +389,14 @@ class RagbitsApp:
         ``handler`` is registered exactly as ``@app.agent(name=...)`` registers it — use it when
         you need to customize the SDK call without a decorator.
 
-            app.add_agent(agent, name="helpdesk")  # defaults to Pydantic AI
+            app.add_agent(agent, name="helpdesk")  # framework inferred from the object
             app.add_agent(factory=build_agent, name="travel", framework="openai_agents")
             app.add_agent(handler=stream_travel, name="travel_custom")
 
-        A channel override inherits its default agent's framework and extension roster, whichever
-        form registered either of them.
+        Without ``framework=``, a shared object selects the one installed adapter whose
+        ``agent_runner`` accepts it; two matches raise ``ValueError``, and no match keeps the
+        Pydantic AI default. A factory is never called early, so it defaults to Pydantic AI.
+        A channel override inherits its default agent's framework and extension roster.
         """
         forms = (("agent", agent), ("factory=", factory), ("handler=", handler))
         supplied = [label for label, value in forms if value is not None]
