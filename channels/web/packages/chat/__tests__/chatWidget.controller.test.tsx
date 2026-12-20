@@ -231,17 +231,18 @@ describe('server-enabled plugins', () => {
             }
             registerChatPlugin(plugin)
 
-            const events = [
-                { type: 'RUN_STARTED', threadId: 'thread', runId: 'run' },
-                { type: 'TEXT_MESSAGE_START', messageId: 'reply', role: 'assistant' },
-                { type: 'TEXT_MESSAGE_CONTENT', messageId: 'reply', delta: 'Agent reply' },
-                { type: 'TEXT_MESSAGE_END', messageId: 'reply' },
-                { type: 'CUSTOM', name: 'autostart.suggestion', value: {} },
-                { type: 'RUN_FINISHED', threadId: 'thread', runId: 'run' },
-            ]
-            const fetchMock = vi.fn(async (url: string) => {
+            const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
                 if (url.endsWith('/api/config')) return json({ ui: { plugins: [plugin.name] } })
                 if (url === '/agui') {
+                    const { threadId, runId } = JSON.parse(String(init.body))
+                    const events = [
+                        { type: 'RUN_STARTED', threadId, runId },
+                        { type: 'TEXT_MESSAGE_START', messageId: 'reply', role: 'assistant' },
+                        { type: 'TEXT_MESSAGE_CONTENT', messageId: 'reply', delta: 'Agent reply' },
+                        { type: 'TEXT_MESSAGE_END', messageId: 'reply' },
+                        { type: 'CUSTOM', name: 'autostart.suggestion', value: {} },
+                        { type: 'RUN_FINISHED', threadId, runId },
+                    ]
                     return new Response(
                         events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
                         { headers: { 'content-type': 'text/event-stream' } }

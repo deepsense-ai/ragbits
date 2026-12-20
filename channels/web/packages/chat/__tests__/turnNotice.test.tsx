@@ -497,12 +497,15 @@ function showsText(needle: string): Promise<void> {
 describe('ChatWidget — the notice is wired to the conversation-open path', () => {
     it('reloads from the server on click, and surfaces a reload that fails', async () => {
         let history: () => FakeResponse = () => jsonResponse({}, 500)
-        const fetchMock = vi.fn(async (input: unknown) => {
+        let threadId: string
+        const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
             const url = String(input)
             if (url.endsWith('/api/config')) return jsonResponse({})
             if (url.endsWith('/agui')) {
+                const inputIds = JSON.parse(String(init?.body))
+                threadId = inputIds.threadId
                 return droppedStream([
-                    { type: 'RUN_STARTED', threadId: 'conv-1', runId: 'run-1' },
+                    { type: 'RUN_STARTED', threadId, runId: inputIds.runId },
                     { type: 'TEXT_MESSAGE_START', messageId: 'm1', role: 'assistant' },
                     {
                         type: 'TEXT_MESSAGE_CONTENT',
@@ -511,7 +514,7 @@ describe('ChatWidget — the notice is wired to the conversation-open path', () 
                     },
                 ])
             }
-            if (url.includes('/api/conversations/replay?conversation_id=conv-1')) return history()
+            if (url.includes(`/api/conversations/replay?conversation_id=${threadId}`)) return history()
             return jsonResponse({}, 404)
         })
         vi.stubGlobal('fetch', fetchMock)

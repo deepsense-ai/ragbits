@@ -232,10 +232,15 @@ describe('ChatWidget', () => {
         const wire = scenarioLog().filter((entry) => entry.type !== 'USER_MESSAGE')
         vi.stubGlobal(
             'fetch',
-            vi.fn(async (input: unknown) => {
+            vi.fn(async (input: unknown, init?: RequestInit) => {
                 const url = String(input)
                 if (url.endsWith('/api/config')) return jsonResponse({})
-                if (url.endsWith('/agui')) return sse(wire)
+                if (url.endsWith('/agui')) {
+                    const { threadId, runId } = JSON.parse(String(init?.body))
+                    return sse(wire.map(event => event.type === 'RUN_STARTED' || event.type === 'RUN_FINISHED'
+                        ? { ...event, threadId, runId }
+                        : event))
+                }
                 return jsonResponse({}, 404)
             })
         )

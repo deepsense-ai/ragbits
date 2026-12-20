@@ -30,6 +30,62 @@ export class RunAgentError extends ApiError {
     }
 }
 
+// Keep unknown event types visible to plugins. Validate the fields the live fold relies on
+// independently of the more permissive event shapes used for replay.
+function parseEvent(payload: string, runId: string, threadId: string): AguiEvent {
+    let event: AguiEvent
+    try {
+        event = JSON.parse(payload) as AguiEvent
+    } catch {
+        throw new RunAgentError('Malformed AG-UI event data')
+    }
+    if (!event || typeof event.type !== 'string' || !event.type.trim()) {
+        throw new RunAgentError('AG-UI event has no type')
+    }
+    const invalid = () => new RunAgentError(`Malformed AG-UI ${event.type} event`)
+    switch (event.type) {
+        case 'RUN_STARTED':
+        case 'RUN_FINISHED':
+        case 'RUN_ERROR':
+            // Legacy servers omit IDs. In particular RUN_ERROR can be the sole frame of a refusal.
+            if (('runId' in event && event.runId !== runId) ||
+                ('threadId' in event && (typeof event.threadId !== 'string' || (threadId && event.threadId !== threadId)))) {
+                throw new RunAgentError(`AG-UI ${event.type} does not match the requested run or thread`)
+            }
+            if (event.type === 'RUN_ERROR' && (typeof event.message !== 'string' ||
+                (event.code != null && typeof event.code !== 'string'))) throw invalid()
+            if (event.type === 'RUN_FINISHED' && event.outcome != null) {
+                const { type, interrupts } = event.outcome
+                if (type !== 'success' && type !== 'interrupt') throw invalid()
+                if (type === 'interrupt' && (!Array.isArray(interrupts) || !interrupts.length ||
+                    interrupts.some(i => !i || typeof i.id !== 'string' || typeof i.reason !== 'string'))) throw invalid()
+            }
+            break
+        case 'TEXT_MESSAGE_CONTENT':
+        case 'REASONING_MESSAGE_CONTENT':
+        case 'THINKING_TEXT_MESSAGE_CONTENT':
+        case 'TOOL_CALL_ARGS':
+            if (typeof event.delta !== 'string') throw invalid()
+            break
+        case 'TEXT_MESSAGE_CHUNK':
+            if (event.delta != null && typeof event.delta !== 'string') throw invalid()
+            break
+        case 'MESSAGES_SNAPSHOT':
+            if (!Array.isArray(event.messages) || event.messages.some(m => !m || typeof m.role !== 'string')) throw invalid()
+            break
+        case 'STATE_DELTA':
+            if (!Array.isArray(event.delta)) throw invalid()
+            break
+        case 'ACTIVITY_DELTA':
+            if (!Array.isArray(event.patch)) throw invalid()
+            break
+        case 'CUSTOM':
+            if (typeof event.name !== 'string') throw invalid()
+            break
+    }
+    return event
+}
+
 /**
  * Run an agent turn. Returns a cancel function that aborts the stream
  * (onClose still fires; no onError for a deliberate abort).
@@ -46,6 +102,8 @@ export function runAgent(
     )
     const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
 
+    const { runId } = input
+    let threadId = input.threadId
     let closed = false
     const close = () => {
         if (!closed) {
@@ -55,6 +113,8 @@ export function runAgent(
     }
 
     void (async () => {
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+        const cancelReader = () => { void reader?.cancel?.().catch(() => {}) }
         try {
             const response = await fetchApiResponse(url, {
                 method: 'POST',
@@ -76,24 +136,28 @@ export function runAgent(
                     response.status, response, detail
                 )
             }
+            const mediaType = response.headers?.get('content-type')?.split(';')[0].trim().toLowerCase()
+            if (mediaType && mediaType !== 'text/event-stream') {
+                throw new RunAgentError('AG-UI endpoint did not return text/event-stream')
+            }
             if (!response.body) {
                 throw new RunAgentError('AG-UI endpoint returned no response body')
             }
 
             const parser = new SseParser()
             const decoder = new TextDecoder()
-            const reader = response.body.getReader()
-
+            reader = response.body.getReader()
+            signal.addEventListener('abort', cancelReader, { once: true })
             let terminal = false
             const emit = (payload: string) => {
-                let event: AguiEvent
-                try {
-                    event = JSON.parse(payload) as AguiEvent
-                } catch {
-                    throw new RunAgentError('Malformed AG-UI event data')
-                }
-                if (!event || typeof event.type !== 'string' || !event.type) {
-                    throw new RunAgentError('AG-UI event has no type')
+                // A single read can contain many frames. onEvent can synchronously cancel the run.
+                signal.throwIfAborted()
+                const event = parseEvent(payload, runId, threadId)
+                // An empty request threadId asks the runtime to allocate one. Pin that ID
+                // for the rest of the stream, just as if the client had supplied it.
+                if (!threadId && event.type === 'RUN_STARTED' && event.threadId) threadId = event.threadId
+                if (terminal && (event.type === 'RUN_STARTED' || event.type === 'RUN_FINISHED')) {
+                    throw new RunAgentError('AG-UI stream contains another run after its terminal event')
                 }
                 if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR') {
                     terminal = true
@@ -102,6 +166,7 @@ export function runAgent(
             }
 
             for (;;) {
+                signal.throwIfAborted()
                 const { done, value } = await reader.read()
                 if (done) break
                 for (const payload of parser.push(
@@ -118,6 +183,8 @@ export function runAgent(
             if (!(error instanceof RunAgentError && error.response)) controller.abort()
             handlers.onError(error instanceof Error ? error : new Error(String(error)))
         } finally {
+            signal.removeEventListener('abort', cancelReader)
+            reader?.releaseLock?.()
             close()
         }
     })()

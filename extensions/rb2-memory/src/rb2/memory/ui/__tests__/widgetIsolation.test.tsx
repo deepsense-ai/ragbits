@@ -28,7 +28,7 @@ function network(
     proposals: unknown[] | ((read: number) => Response) = [],
     consent?: unknown,
     replayed: unknown[] = [],
-    turn: unknown[] = [],
+    turn: { type: string; [key: string]: unknown }[] = [],
 ) {
     const writes: { url: string; token: string | undefined }[] = []
     const reads: { url: string; token: string | undefined }[] = []
@@ -40,7 +40,11 @@ function network(
             return typeof proposals === 'function' ? proposals(reads.length) : json({ proposals })
         }
         if (url.endsWith('/agui')) {
-            return new Response(turn.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+            const { threadId, runId } = JSON.parse(String(init?.body))
+            const events = turn.map(event => event.type === 'RUN_STARTED' || event.type === 'RUN_FINISHED'
+                ? { ...event, threadId, runId }
+                : event)
+            return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
                 headers: { 'content-type': 'text/event-stream' },
             })
         }
@@ -172,11 +176,11 @@ describe('memory renderer services', () => {
             ASK,
             [],
             [
-                { type: 'RUN_STARTED', threadId: 'conversation', runId: 'run-2' },
+                { type: 'RUN_STARTED' },
                 { type: 'TEXT_MESSAGE_START', messageId: 'reply-2', role: 'assistant' },
                 { type: 'TEXT_MESSAGE_CONTENT', messageId: 'reply-2', delta: 'Noted' },
                 { type: 'TEXT_MESSAGE_END', messageId: 'reply-2' },
-                { type: 'RUN_FINISHED', threadId: 'conversation', runId: 'run-2' },
+                { type: 'RUN_FINISHED' },
                 proposed('fresh'),
             ],
         )

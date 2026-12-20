@@ -44,7 +44,14 @@ function openStream() {
         status: 200,
         headers: { 'content-type': 'text/event-stream' },
     })
-    return { response, push, close }
+    let ids: { threadId: string; runId: string }
+    function respond(init: RequestInit) {
+        const { threadId, runId } = JSON.parse(String(init.body))
+        ids = { threadId, runId }
+        return response
+    }
+    const lifecycle = (type: 'RUN_STARTED' | 'RUN_FINISHED') => push(JSON.stringify({ type, ...ids }))
+    return { respond, push, close, lifecycle }
 }
 
 afterEach(() => {
@@ -58,9 +65,9 @@ describe('the widget shows what the turn is waiting for', () => {
         const stream = openStream()
         vi.stubGlobal(
             'fetch',
-            vi.fn(async (url: string) => {
+            vi.fn(async (url: string, init: RequestInit) => {
                 if (url.endsWith('/api/config')) return json({})
-                if (url.includes('/agui')) return stream.response
+                if (url.includes('/agui')) return stream.respond(init)
                 return json({})
             })
         )
@@ -80,7 +87,7 @@ describe('the widget shows what the turn is waiting for', () => {
         expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
 
         await act(async () => {
-            stream.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
+            stream.lifecycle('RUN_STARTED')
             stream.push(JSON.stringify({ type: 'TEXT_MESSAGE_START', messageId: 'm1' }))
             stream.push(
                 JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: 'hi' })
@@ -92,7 +99,7 @@ describe('the widget shows what the turn is waiting for', () => {
 
         await act(async () => {
             stream.push(JSON.stringify({ type: 'TEXT_MESSAGE_END', messageId: 'm1' }))
-            stream.push(JSON.stringify({ type: 'RUN_FINISHED', threadId: 'c1', runId: 'r1' }))
+            stream.lifecycle('RUN_FINISHED')
         })
         // The reply is complete but the server still holds the conversation: say so, and stop
         // offering to stop a reply that already finished.
@@ -109,7 +116,7 @@ describe('the widget shows what the turn is waiting for', () => {
         const stream = openStream()
         vi.stubGlobal(
             'fetch',
-            vi.fn(async (url: string) => (url.includes('/agui') ? stream.response : json({})))
+            vi.fn(async (url: string, init: RequestInit) => (url.includes('/agui') ? stream.respond(init) : json({})))
         )
         const observer = observePlugin()
         render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
@@ -125,7 +132,7 @@ describe('the widget shows what the turn is waiting for', () => {
         await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/saving previous reply/i))
 
         await act(async () => {
-            stream.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
+            stream.lifecycle('RUN_STARTED')
         })
         await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/working on it/i))
     })
@@ -138,10 +145,10 @@ describe('the widget once the reply is done but its stream is still open', () =>
         const signals: AbortSignal[] = []
         vi.stubGlobal(
             'fetch',
-            vi.fn(async (url: string, init?: RequestInit) => {
+            vi.fn(async (url: string, init: RequestInit) => {
                 if (!url.includes('/agui')) return json({})
                 signals.push(init?.signal as AbortSignal)
-                return signals.length === 1 ? first.response : second.response
+                return signals.length === 1 ? first.respond(init) : second.respond(init)
             })
         )
         const observer = observePlugin()
@@ -151,7 +158,7 @@ describe('the widget once the reply is done but its stream is still open', () =>
 
         await act(async () => {
             store.sendMessage('hello')
-            first.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
+            first.lifecycle('RUN_STARTED')
             first.push(JSON.stringify({ type: 'TEXT_MESSAGE_START', messageId: 'm1' }))
             first.push(JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: 'hi' }))
             first.push(
@@ -164,7 +171,7 @@ describe('the widget once the reply is done but its stream is still open', () =>
 
         await act(async () => {
             first.push(JSON.stringify({ type: 'TEXT_MESSAGE_END', messageId: 'm1' }))
-            first.push(JSON.stringify({ type: 'RUN_FINISHED', threadId: 'c1', runId: 'r1' }))
+            first.lifecycle('RUN_FINISHED')
             first.push(
                 JSON.stringify({ type: 'CUSTOM', name: 'ragbits.followup_messages', value: { messages: ['Tell me more'] } })
             )
@@ -185,7 +192,7 @@ describe('the widget once the reply is done but its stream is still open', () =>
         const stream = openStream()
         vi.stubGlobal(
             'fetch',
-            vi.fn(async (url: string) => (url.includes('/agui') ? stream.response : json({})))
+            vi.fn(async (url: string, init: RequestInit) => (url.includes('/agui') ? stream.respond(init) : json({})))
         )
         const observer = observePlugin()
         render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
@@ -194,8 +201,8 @@ describe('the widget once the reply is done but its stream is still open', () =>
 
         await act(async () => {
             store.sendMessage('hello')
-            stream.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
-            stream.push(JSON.stringify({ type: 'RUN_FINISHED', threadId: 'c1', runId: 'r1' }))
+            stream.lifecycle('RUN_STARTED')
+            stream.lifecycle('RUN_FINISHED')
         })
         await waitFor(() => expect(store.getState().replyFinished).toBe(true))
         fireEvent.change(screen.getByLabelText('Message the agent'), { target: { value: 'next' } })

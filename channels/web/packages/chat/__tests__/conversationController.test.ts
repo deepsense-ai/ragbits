@@ -51,7 +51,13 @@ function captureRuns() {
 /** Start a turn on `store` and let its RUN_STARTED fold, so the conversation has an id. */
 async function beginTurn(store: ChatStore, runs: ReturnType<typeof captureRuns>, threadId: string) {
     const index = runs.length
+    // Give fresh conversations the predictable IDs used for navigation assertions.
+    const uuid = vi.spyOn(crypto, 'randomUUID')
+    uuid.mockReturnValueOnce(crypto.randomUUID())
+    if (!store.getState().conversation.threadId) uuid.mockReturnValueOnce(threadId as ReturnType<typeof crypto.randomUUID>)
+    uuid.mockReturnValueOnce(`run-${threadId}` as ReturnType<typeof crypto.randomUUID>)
     store.sendMessage(`question for ${threadId}`)
+    uuid.mockRestore()
     await vi.waitFor(() => expect(runs).toHaveLength(index + 1))
     runs[index].push({ type: 'RUN_STARTED', threadId, runId: `run-${threadId}` })
     await vi.waitFor(() => expect(store.getState().conversation.threadId).toBe(threadId))

@@ -13,6 +13,10 @@ const INPUT: RunAgentInput = {
     forwardedProps: {},
 }
 
+function stream(body: string) {
+    return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } })
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('runAgent transport failures reach the handlers', () => {
@@ -129,7 +133,7 @@ describe('a run that cannot reach the server is visible in the conversation', ()
 
 
 it('streams through the shared fetch policy with case-insensitive header overrides', async () => {
-    const fetchFn = vi.fn(async () => new Response('data: {"type":"RUN_FINISHED"}\n\n'))
+    const fetchFn = vi.fn(async () => stream('data: {"type":"RUN_FINISHED"}\n\n'))
     const onEvent = vi.fn()
     const onError = vi.fn()
     const onClose = vi.fn()
@@ -151,7 +155,7 @@ it.each(['{broken', 'null', '{}', '{"type":"RUN_STARTED"}'])(
         const onError = vi.fn()
         const onClose = vi.fn()
         runAgent('/agui', INPUT, { onEvent: vi.fn(), onError, onClose }, {
-            fetchFn: async () => new Response(`: heartbeat\n\ndata: ${data}\n\n`),
+            fetchFn: async () => stream(`: heartbeat\n\ndata: ${data}\n\n`),
         })
         await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
         expect(onError).toHaveBeenCalledOnce()
@@ -164,9 +168,98 @@ it('delivers an in-band failure and closes without a second transport error', as
     const onError = vi.fn()
     const onClose = vi.fn()
     runAgent('/agui', INPUT, { onEvent, onError, onClose }, {
-        fetchFn: async () => new Response(': heartbeat\n\ndata: {"type":"RUN_ERROR","message":"failed"}\n\n'),
+        fetchFn: async () => stream(': heartbeat\n\ndata: {"type":"RUN_ERROR","message":"failed"}\n\n'),
     })
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(onEvent).toHaveBeenCalledOnce()
     expect(onError).not.toHaveBeenCalled()
+})
+
+describe('live event validation', () => {
+    const started = { type: 'RUN_STARTED', threadId: 't1', runId: 'r1' }
+    const finished = { type: 'RUN_FINISHED', threadId: 't1', runId: 'r1' }
+    const frames = (...events: unknown[]) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')
+
+    it.each([
+        { ...started, runId: 'foreign' },
+        { ...finished, threadId: 'other' },
+        { ...finished, runId: 'other' },
+        { ...finished, outcome: { type: 'interrupt', interrupts: [] } },
+        { type: 'RUN_ERROR', runId: 'other', message: 'error' },
+        { type: 'RUN_ERROR', message: 123 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta: 123 },
+        { type: 'MESSAGES_SNAPSHOT', messages: [null] },
+        { type: 'STATE_DELTA', delta: {} },
+    ])('refuses a malformed or unrelated $type before delivering it (%j)', async event => {
+        const onEvent = vi.fn()
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        runAgent('/agui', INPUT, { onEvent, onError, onClose }, {
+            fetchFn: async () => stream(frames(started, event, finished)),
+        })
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(onEvent.mock.calls).toEqual([[started]])
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError.mock.calls[0][0]).toBeInstanceOf(RunAgentError)
+    })
+
+    it.each(['t1', 'changed'])('tracks a server-assigned thread through finish (%s)', async threadId => {
+        const onEvent = vi.fn()
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        runAgent('/agui', { ...INPUT, threadId: '' }, { onEvent, onError, onClose }, {
+            fetchFn: async () => stream(frames(started, { ...finished, threadId })),
+        })
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(onEvent.mock.calls[0][0]).toEqual(started)
+        expect(onEvent).toHaveBeenCalledTimes(threadId === 't1' ? 2 : 1)
+        expect(onError).toHaveBeenCalledTimes(threadId === 't1' ? 0 : 1)
+    })
+
+    it('keeps post-reply events and a late persistence failure', async () => {
+        const events = [
+            started, finished,
+            { type: 'CUSTOM', name: 'ragbits.followup_messages', value: { messages: ['more?'] } },
+            { type: 'RUN_ERROR', message: 'not saved', code: 'turn_not_saved' },
+        ]
+        const onEvent = vi.fn()
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        runAgent('/agui', INPUT, { onEvent, onError, onClose }, {
+            fetchFn: async () => stream(frames(...events)),
+        })
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(onEvent.mock.calls).toEqual(events.map(event => [event]))
+        expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('stops within a buffered chunk and cancels an injected reader', async () => {
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        const cancelReader = vi.fn()
+        const body = new ReadableStream({
+            start(sink) { sink.enqueue(new TextEncoder().encode(frames(started, finished))) },
+            cancel: cancelReader,
+        })
+        const onEvent = vi.fn(() => cancel())
+        const cancel = runAgent('/agui', INPUT, { onEvent, onError, onClose }, {
+            fetchFn: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+        })
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(onEvent.mock.calls).toEqual([[started]])
+        expect(cancelReader).toHaveBeenCalledOnce()
+        expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('rejects a JSON response even if its body looks like SSE', async () => {
+        const onEvent = vi.fn()
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        runAgent('/agui', INPUT, { onEvent, onError, onClose }, {
+            fetchFn: async () => new Response(frames(finished), { headers: { 'content-type': 'application/json' } }),
+        })
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(onEvent).not.toHaveBeenCalled()
+        expect(onError.mock.calls[0][0].message).toContain('text/event-stream')
+    })
 })
