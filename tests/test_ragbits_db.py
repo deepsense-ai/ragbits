@@ -168,6 +168,27 @@ def test_delete_prefix_counts(db):
         assert len(view.prefix(t, "b")) == 1
 
 
+async def test_async_callbacks_are_rejected_before_commit(db):
+    table = CORE.table("rows")
+
+    async def invalid(view):
+        raise AssertionError("an async callback must never run")
+
+    def writes_then_returns_coroutine(txn):
+        txn.put(table, ("key",), {"v": 1})
+        return invalid(txn)
+
+    with pytest.raises(TypeError, match="synchronous"):
+        await db.awrite(invalid, "core")
+    with pytest.raises(TypeError, match="synchronous"):
+        await db.aread(invalid)
+    with pytest.raises(TypeError, match="awaitable"):
+        await db.aread(lambda view: invalid(view))
+    with pytest.raises(TypeError, match="awaitable"):
+        await db.awrite(writes_then_returns_coroutine, "core")
+    assert await db.aread(lambda view: view.get(table, ("key",))) is None
+
+
 async def test_awrite_and_aread(db):
     t = CORE.table("rows")
     await db.awrite(lambda txn: txn.put(t, ("k",), {"v": 1}), "core")

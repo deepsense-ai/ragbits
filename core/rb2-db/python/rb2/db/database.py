@@ -21,6 +21,7 @@ The write discipline (fundamental to the serving layer):
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import threading
@@ -56,6 +57,14 @@ SLOW_WRITE_TXN_SECONDS = 1.0
 #: explicitly rather than left to the process umask (which yields a world-readable 0644).
 DB_FILE_MODE = 0o600
 DB_DIR_MODE = 0o700
+
+
+def _sync_result(result: T) -> T:
+    if inspect.isawaitable(result) or inspect.isasyncgen(result):
+        if inspect.iscoroutine(result):
+            result.close()
+        raise TypeError("Database callbacks must be synchronous and must not return an awaitable or async generator")
+    return result
 
 
 class DatabaseLockedError(RuntimeError):
@@ -633,26 +642,31 @@ class Database:
     async def awrite(
         self, fn: Callable[[WriteView], T], module_id: str | None = None, *, replicate: Context | bool = True
     ) -> T:
-        """Run ``fn(view)`` inside one write transaction on a worker thread.
+        """Run synchronous ``fn(view)`` inside one write transaction on a worker thread.
 
         The per-loop gate queues concurrent writers on the event loop (fair, cancellable)
         instead of stacking blocked threads inside Rust. ``replicate`` as in :meth:`write_sync`.
         Cancellation waits for a started transaction to finish before it propagates.
         """
+        if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+            raise TypeError("Database.awrite requires a synchronous callback")
         async with self._state()["write_gate"]:
 
             def run() -> T:
                 with self.write_sync(module_id, replicate=replicate) as view:
-                    return fn(view)
+                    return _sync_result(fn(view))
 
             return await _joined_write(run)
 
     async def aread(self, fn: Callable[[ReadView], T]) -> T:
-        """Run ``fn(view)`` over one read snapshot on a worker thread."""
+        """Run synchronous ``fn(view)`` over one read snapshot on a worker thread."""
+
+        if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+            raise TypeError("Database.aread requires a synchronous callback")
 
         def run() -> T:
             with self.read() as view:
-                return fn(view)
+                return _sync_result(fn(view))
 
         return await asyncio.to_thread(run)
 
