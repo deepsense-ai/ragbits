@@ -219,7 +219,7 @@ class PgVectorStore(VectorStoreWithEmbedder[VectorStoreOptions]):
         where_clauses = []
 
         if query_options.score_threshold is not None:
-            where_clauses.append("score >= $" + str(len(values) + 1))
+            where_clauses.append(f"{score_formula} >= ${len(values) + 1}")
             values.append(query_options.score_threshold)
 
         if query_options.where:
