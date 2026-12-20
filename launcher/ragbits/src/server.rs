@@ -114,7 +114,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         );
     }
     let deployment_id = crate::deployment::id()?;
-    let mut owner = crate::daemon::Owner::claim(&config, foreground)?;
+    let mut owner = crate::daemon::Owner::claim(&config, foreground).await?;
     let mut shutdown = Box::pin(owner.shutdown()?);
     let registry = Arc::new(Registry::open(&config.storage)?);
     tracing::info!(backend = config.storage.backend().as_str(), "launcher store opened");
@@ -393,8 +393,14 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
                     if local {
                         let project = state.config.read().await.project.clone();
                         if let Some(crate::config::Project { name, record }) = project {
-                            answer["state"] =
-                                serde_json::json!(state.provider.state(&name, &record).await);
+                            answer["state"] = match state.provider.as_ref() {
+                                Provider::Local(local) => {
+                                    serde_json::json!(local.readiness(&name, &record).await)
+                                }
+                                Provider::Remote(remote) => {
+                                    serde_json::json!(remote.state(&name, &record).await)
+                                }
+                            };
                         }
                     }
                     axum::Json(answer)
@@ -457,10 +463,30 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         state.provider.name()
     );
 
-    let served =
+    // Start the drain clock only after a shutdown request. A streaming
+    // response or incomplete request body can otherwise prevent teardown forever.
+    let (closing, draining) = tokio::sync::oneshot::channel();
+    let serving = async move {
         axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .with_graceful_shutdown(shutdown)
-            .await;
+            .with_graceful_shutdown(async move {
+                shutdown.await;
+                let _ = closing.send(());
+            })
+            .await
+    };
+    tokio::pin!(serving);
+    let served = tokio::select! {
+        result = &mut serving => result,
+        Ok(()) = draining => {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), serving).await {
+                Ok(result) => result,
+                Err(_) => {
+                    warn!("HTTP drain timed out, stopping remaining project processes");
+                    Ok(())
+                }
+            }
+        }
+    };
     // After the listener winds down, tear every agent's process group down (cancellation rule:
     // launcher exit never leaks agent processes) — on *every* exit path, not just the clean one.
     // `serve` returning an error is still a launcher exit, and propagating it with `?` before this

@@ -181,6 +181,51 @@ impl PidFile {
     }
 }
 
+/// The caller holds the deployment lifetime lock. Only reclaim records tied
+/// to this exact departed owner, even if the project or its revisions changed.
+pub(crate) async fn reclaim_after_crash(dir: &Path, owner: &Process) -> Result<()> {
+    anyhow::ensure!(!owner.is_running(), "the previous launcher is still running");
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let mut groups = tokio::task::JoinSet::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "pid") || !entry.file_type()?.is_file() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_slice::<Record>(&fs::read(&path)?) else {
+            continue;
+        };
+        if record.launcher != *owner {
+            continue;
+        }
+        // Each group gets its own grace period within the startup deadline.
+        groups.spawn(async move {
+            let id = path.file_stem().unwrap_or_default().to_string_lossy();
+            reclaim_leader(&id, &record.leader).await;
+            if group_id(record.leader.pid).is_some_and(|pgid| {
+                group_alive(pgid)
+                    && process_stat(pgid).is_none_or(|stat| stat.start == record.leader.start)
+            }) {
+                anyhow::bail!("could not confirm shutdown of {id}");
+            }
+            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))
+        });
+    }
+    let mut failures = Vec::new();
+    while let Some(result) = groups.join_next().await {
+        if let Err(err) = result.context("joining group cleanup").and_then(|result| result) {
+            failures.push(format!("{err:#}"));
+        }
+    }
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join(", "));
+    Ok(())
+}
+
 /// Tear down the process group a previous launcher left running for instance `id`, when the pid
 /// file at `path` proves it is that instance's, and clear the file — unless the launcher the file
 /// names is still running: that launcher still owns the instance, so both stay.
@@ -291,6 +336,21 @@ mod tests {
 
     fn write(path: &Path, record: &Record) {
         fs::write(path, serde_json::to_vec(record).unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn crash_cleanup_skips_unrelated_generations_and_unverified_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other.pid");
+        let legacy = dir.path().join("legacy.pid");
+        let mut child = spawn_group();
+        record(&other, pid(&child)).unwrap();
+        fs::write(&legacy, pid(&child).to_string()).unwrap();
+        fs::write(dir.path().join("bad.pid"), [0xff]).unwrap();
+        let old = Process { pid: std::process::id(), start: "previous start".into() };
+        reclaim_after_crash(dir.path(), &old).await.unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        assert!(other.exists() && legacy.exists());
     }
 
     /// A pid file tears down the group whose leader it recorded, and only that one: a recorded pid

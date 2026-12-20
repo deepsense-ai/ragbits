@@ -112,27 +112,32 @@ impl Record {
     }
 }
 
-/// A stale record cannot identify a live launcher, even after PID reuse.
-fn current(dir: &Path) -> Result<Option<Record>> {
+fn read_record(dir: &Path) -> Result<Option<Record>> {
     let bytes = match fs::read(dir.join("server.json")) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err.into()),
     };
     let record: Record = serde_json::from_slice(&bytes).context("reading server.json")?;
-    Ok(record.owner.is_running().then_some(record))
+    Ok(Some(record))
 }
 
-pub async fn status(cfg: &config::Config) -> Result<Status> {
+/// A stale record cannot identify a live launcher, even after PID reuse.
+fn current(dir: &Path) -> Result<Option<Record>> {
+    Ok(read_record(dir)?.filter(|record| record.owner.is_running()))
+}
+
+pub async fn status() -> Result<Status> {
     if let Some(record) = current(&state_dir()?)? {
         return record.status().await;
     }
+    let cfg = config::load()?;
     let pid = crate::deployment::probe(cfg.server.port).await?;
     Ok(Status {
         launcher: if pid.is_some() { "running" } else { "stopped" },
         pid,
         port: cfg.server.port,
-        project: Project::from_config(cfg),
+        project: Project::from_config(&cfg),
     })
 }
 
@@ -143,10 +148,16 @@ pub struct Owner {
 }
 
 impl Owner {
-    pub fn claim(cfg: &config::Config, foreground: bool) -> Result<Self> {
+    pub async fn claim(cfg: &config::Config, foreground: bool) -> Result<Self> {
         let dir = state_dir()?;
         let file = lock(&dir, "server.lock")?;
         file.try_lock().context("another launcher owns this deployment")?;
+        // Recover the previous generation before replacing its record. Its
+        // project name or revision set may no longer be in today's config.
+        if let Some(previous) = read_record(&dir)? {
+            crate::provider::local::reclaim_after_crash(&dir.join("agents"), &previous.owner)
+                .await?;
+        }
         let pid = std::process::id();
         let record = Record {
             owner: Process::current(pid).context("cannot identify the launcher process")?,
@@ -239,6 +250,14 @@ pub async fn up_detached(cfg: config::Config, options: WaitOptions, restart: boo
         crate::config::validate_revisions(&cfg)?;
         crate::config::validate_env(&cfg)?;
         crate::config::validate_ports(&cfg)?;
+        crate::config::validate_storage_execution(&cfg, None)?;
+        if let Some(record) = current(&dir)? {
+            if record.port != cfg.server.port {
+                // A failed port edit must leave the working daemon in place.
+                std::net::TcpListener::bind((cfg.server.bind, cfg.server.port))
+                    .context("cannot bind the new launcher port, keeping the current launcher")?;
+            }
+        }
         down_locked(&dir).await?;
     }
     let budget = options.timeout.map(Duration::from_secs).unwrap_or_else(|| startup_budget(&cfg));
@@ -305,9 +324,10 @@ pub async fn up_detached(cfg: config::Config, options: WaitOptions, restart: boo
         brand::BRAND,
         brand::BRAND
     );
-    if child.is_some() && record.autostart && state == "stopped" {
+    if child.is_some() && record.autostart && matches!(state.as_str(), "stopped" | "degraded") {
         bail!(
-            "the project exited; the launcher remains available for diagnosis — see `ragbits logs`"
+            "project startup failed ({state}); launcher available for diagnosis — see {}",
+            log_path.display()
         );
     }
     Ok(())
@@ -336,6 +356,10 @@ async fn wait_for_start(
                     return Ok(project.state);
                 }
                 ensure!(
+                    project.state != "degraded",
+                    "one or more local instances exited during startup"
+                );
+                ensure!(
                     project.state != "stopped",
                     "project is stopped; see `ragbits logs` or check autostart"
                 );
@@ -361,7 +385,15 @@ async fn down_locked(dir: &Path) -> Result<()> {
         let path = dir.join("server.pid");
         let file = lock(dir, "server.lock")?;
         file.try_lock().context("launcher is changing state; try again")?;
-        if path.exists() {
+        if let Some(record) = read_record(dir)? {
+            ensure!(!record.owner.is_running(), "launcher is changing state; try again");
+            // A stale generation record is stronger evidence than a bare PID,
+            // including when the original launcher PID has been reused.
+            crate::provider::local::reclaim_after_crash(&dir.join("agents"), &record.owner).await?;
+            for name in ["server.json", "server.pid", "server.stop"] {
+                let _ = fs::remove_file(dir.join(name));
+            }
+        } else if path.exists() {
             let pid: i32 =
                 fs::read_to_string(&path)?.trim().parse().context("invalid daemon PID")?;
             ensure!(pid > 1, "invalid daemon PID");

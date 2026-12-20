@@ -291,11 +291,13 @@ async fn remote_project(client: &RemoteClient) -> Result<String> {
 }
 
 pub async fn list(remote: &RemoteArg, json: bool) -> Result<()> {
-    let cfg = config::load()?;
-    if let Some(remote) = remote.resolve(&cfg)? {
-        return list_remote(RemoteClient::open(remote)?, json).await;
+    // Local status follows the active generation even during a broken config edit.
+    if remote.remote.is_some() || remote::selected_by_env().is_some() {
+        if let Some(remote) = remote.resolve(&config::load()?)? {
+            return list_remote(RemoteClient::open(remote)?, json).await;
+        }
     }
-    let status = crate::daemon::status(&cfg).await?;
+    let status = crate::daemon::status().await?;
     if json {
         println!("{}", serde_json::to_string(&status)?);
     } else {

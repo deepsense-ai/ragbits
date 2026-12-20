@@ -73,7 +73,10 @@ ragbits down
 ```
 
 - `--wait` requires `up -d` or `restart`. Its timeout is a positive number of seconds and defaults to the provider's startup budget plus 15 seconds (45 seconds locally). A failed wait stops the daemon started by this invocation. An existing daemon stays up. Remote workloads have their own lifetime.
-- Local `status --json` returns `launcher` (`starting`, `running` or `stopped`), `pid`, `port` and `project`. The latter contains `name`, `framework`, `port`, `path`, `chat_url` and `state` (`healthy`, `starting`, `stopped` or `unknown`). The PID and project can be null. Remote JSON follows the authenticated `GET /api/agents` response.
+- Local `status --json` returns `launcher` (`starting`, `running` or `stopped`), `pid`, `port` and `project`. The latter contains `name`, `framework`, `port`, `path`, `chat_url` and `state` (`healthy`, `starting`, `degraded`, `stopped` or `unknown`). The PID and project can be null. Remote JSON follows the authenticated `GET /api/agents` response.
+- With the local provider, `--wait` checks every configured instance, including revisions with zero traffic. If one exits while another still runs, `status` reports `degraded` and the wait fails. Plain `up -d` reports a failed autostart and leaves the console running for diagnosis.
+- Local `status` and `down` follow the running launcher even while you edit the configuration file. If you change the launcher port, `restart` checks whether it can bind the new port before stopping the old daemon. A later startup failure can still leave the project offline.
+- Shutdown gives active HTTP requests up to five seconds to finish. After a launcher crash, `down` and the next `up` can reclaim a local process group when the recorded launcher and group leader match the process information held by the operating system. If the leader has gone, inspect any surviving workers before stopping them manually.
 - `start`, `stop`, `schema` and `users` call the running launcher and need a console session. Without one they fail with a message that names the fix: `ragbits login --local`.
 - `ragbits logs` reads `.ragbits/state/agents/<name>.log`. A project with revisions writes one log per instance, `<name>--<revision>-<replica>.log` in the same directory, and `ragbits logs` does not read those. Open the files directly.
 

@@ -30,12 +30,16 @@ pub struct Remote {
     pub url: String,
 }
 
+pub fn selected_by_env() -> Option<String> {
+    std::env::var(ENV_REMOTE).ok().filter(|value| !value.trim().is_empty())
+}
+
 /// What the command line said. `None` — no flag: local unless `RAGBITS_REMOTE` is set.
 /// `Some(None)` — bare `--remote`: the env var, then `default_remote`. `Some(Some(x))` — a name
 /// or a URL. Kept distinct because "silently hits loopback while `RAGBITS_REMOTE` is set" and
 /// "silently goes remote on a bare command" are both bugs.
 pub fn resolve(cfg: &config::Config, flag: Option<Option<&str>>) -> Result<Option<Remote>> {
-    let env = std::env::var(ENV_REMOTE).ok().filter(|value| !value.trim().is_empty());
+    let env = selected_by_env();
     let selector = match flag {
         Some(Some(value)) => value.to_string(),
         Some(None) => match env.or_else(|| cfg.default_remote.clone()) {

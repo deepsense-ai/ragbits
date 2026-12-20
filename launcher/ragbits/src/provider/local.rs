@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 use tracing::{info, warn};
 
 use crate::brand;
@@ -39,12 +39,94 @@ use crate::provider::{ProjectState, Timeouts};
 use crate::upstream::probe_health;
 
 mod orphan;
-pub(crate) use orphan::Process;
+pub(crate) use orphan::{reclaim_after_crash, Process};
 
 const SIGKILL_GRACE: Duration = Duration::from_secs(5);
 
+/// A stop continues even if the request that initiated it is cancelled. A later
+/// stop (including launcher shutdown) joins the same cleanup before returning.
+type Stopping = watch::Receiver<Option<Result<(), String>>>;
+
+enum InstanceProcess {
+    Running(Child),
+    Stopping(Stopping),
+}
+
+#[derive(Default)]
+struct Supervisor {
+    children: HashMap<String, InstanceProcess>,
+    closing: bool,
+}
+
+impl Supervisor {
+    fn running(&mut self, id: &str) -> Result<bool> {
+        let Some(InstanceProcess::Running(child)) = self.children.get_mut(id) else {
+            return Ok(false);
+        };
+        // try_wait reaps the wrapper and clears Child::id. Its group can still
+        // hold the port, so capture the id first and immediately start teardown.
+        let pid = child.id().context("missing instance pid")?;
+        if child.try_wait()?.is_none() {
+            return Ok(true);
+        }
+        self.stop(id, pid);
+        Ok(false)
+    }
+
+    fn begin_stop(&mut self, id: &str) -> Option<Stopping> {
+        match self.children.get(id)? {
+            InstanceProcess::Stopping(rx) => Some(rx.clone()),
+            InstanceProcess::Running(child) => {
+                let pid = child.id().expect("unreaped child");
+                Some(self.stop(id, pid))
+            }
+        }
+    }
+
+    fn forget_stop(&mut self, id: &str, completed: &Stopping) {
+        if matches!(self.children.get(id), Some(InstanceProcess::Stopping(active)) if active.same_channel(completed))
+        {
+            self.children.remove(id);
+        }
+    }
+
+    fn stop(&mut self, id: &str, pid: u32) -> Stopping {
+        let (tx, rx) = watch::channel(None);
+        let entry = self.children.get_mut(id).expect("tracked child");
+        let InstanceProcess::Running(mut child) =
+            std::mem::replace(entry, InstanceProcess::Stopping(rx.clone()))
+        else {
+            unreachable!("only a running child starts teardown")
+        };
+        let id = id.to_owned();
+        // A reaped leader whose group is already gone must never be signalled later.
+        let gone = child.id().is_none() && !orphan::group_alive(pid as i32);
+        if !gone {
+            orphan::signal_group(pid, libc::SIGTERM);
+        }
+        tokio::spawn(async move {
+            let result = if gone { Ok(()) } else { wait_for_group(&id, pid, &mut child).await };
+            if result.is_ok() {
+                if let Ok(path) = agent_pid_path(&id) {
+                    let _ = fs::remove_file(path);
+                }
+                info!(instance = %id, "agent stopped");
+            } else if let Err(err) = &result {
+                warn!(instance = %id, "stop failed: {err:#}");
+            }
+            tx.send_replace(Some(result.map_err(|err| format!("{err:#}"))));
+        });
+        rx
+    }
+}
+
+async fn join_stop(mut stop: Stopping) -> Result<()> {
+    let result = stop.wait_for(Option::is_some).await.context("instance cleanup interrupted")?;
+    result.as_ref().expect("finished").clone().map_err(anyhow::Error::msg)
+}
+
 pub struct LocalProvider {
-    children: Mutex<HashMap<String, Child>>,
+    supervisor: Mutex<Supervisor>,
     client: crate::proxy::HttpClient,
     /// The launcher's port, needed to tell each agent the URL it is reached at: an agent is served
     /// through this proxy under `/{name}/`, never on its own port, so it cannot work that out for
@@ -106,7 +188,7 @@ impl LocalProvider {
         storage: crate::config::StorageConfig,
     ) -> Arc<Self> {
         Arc::new(Self {
-            children: Mutex::new(HashMap::new()),
+            supervisor: Mutex::new(Supervisor::default()),
             client,
             server_port,
             identity,
@@ -137,14 +219,21 @@ impl LocalProvider {
         // which the work in between (opening the log, reading the env file, preparing the socket)
         // does not deserve — but dropping it would let two concurrent starts of the same instance
         // both spawn a process onto one port, and cheap local I/O is the better thing to lose.
-        // The long hold that actually hurt was `stop_instance`'s SIGKILL grace, which no longer
-        // takes this lock at all.
-        let mut children = self.children.lock().await;
-        if let Some(child) = children.get_mut(&instance.id) {
-            if child.try_wait()?.is_none() {
-                return Ok(()); // already running
+        let mut supervisor = self.supervisor.lock().await;
+        loop {
+            anyhow::ensure!(!supervisor.closing, "launcher is shutting down");
+            if supervisor.running(&instance.id)? {
+                return Ok(());
             }
-            children.remove(&instance.id);
+            let Some(InstanceProcess::Stopping(stop)) = supervisor.children.get(&instance.id)
+            else {
+                break;
+            };
+            let stop = stop.clone();
+            drop(supervisor);
+            join_stop(stop.clone()).await?;
+            supervisor = self.supervisor.lock().await;
+            supervisor.forget_stop(&instance.id, &stop);
         }
         let pid_path = agent_pid_path(&instance.id)?;
         claim_address(instance, record.socket.as_deref(), &pid_path).await?;
@@ -285,7 +374,7 @@ impl LocalProvider {
         let pid = child.id();
         // Supervised before it is recorded: a pid file that cannot be written must not leave a
         // running child that stop() has no handle on.
-        children.insert(instance.id.clone(), child);
+        supervisor.children.insert(instance.id.clone(), InstanceProcess::Running(child));
         if let Some(pid) = pid {
             if let Err(err) = orphan::record(&pid_path, pid) {
                 warn!(
@@ -303,7 +392,11 @@ impl LocalProvider {
     pub async fn attach_test_process(&self, id: &str) {
         let child =
             Command::new("sleep").arg("60").process_group(0).kill_on_drop(true).spawn().unwrap();
-        self.children.lock().await.insert(id.to_owned(), child);
+        self.supervisor
+            .lock()
+            .await
+            .children
+            .insert(id.to_owned(), InstanceProcess::Running(child));
     }
 
     /// Stop every instance of an agent. Returns whether anything was actually running.
@@ -315,32 +408,29 @@ impl LocalProvider {
         Ok(stopped)
     }
 
-    /// SIGTERM the instance's process group; SIGKILL whatever survives the grace period.
     async fn stop_instance(&self, id: &str) -> Result<bool> {
-        // Take the child out under the lock, wait for it without: the SIGKILL grace runs to 5s,
-        // and a map held that long queues every other instance's is_running/state/start behind
-        // one agent that ignores SIGTERM. Once removed, nothing else can observe the child.
-        let Some(mut child) = self.children.lock().await.remove(id) else {
+        let Some(stop) = self.supervisor.lock().await.begin_stop(id) else {
             return Ok(false);
         };
-        let Some(pid) = child.id() else {
-            return Ok(true); // already reaped
-        };
-        stop_group(id, pid, &mut child).await?;
-        if let Ok(pid_path) = agent_pid_path(id) {
-            let _ = fs::remove_file(pid_path);
-        }
-        info!(instance = id, "agent stopped");
+        join_stop(stop.clone()).await?;
+        self.supervisor.lock().await.forget_stop(id, &stop);
         Ok(true)
     }
 
-    /// Stop every child — the launcher's own shutdown path (ctrl-c on `up`).
+    /// Start every teardown before waiting so the grace period applies once
+    /// across all replicas. No in-flight admin request can spawn a replacement.
     pub async fn stop_all(&self) -> Result<()> {
+        let stops = {
+            let mut supervisor = self.supervisor.lock().await;
+            supervisor.closing = true;
+            let ids: Vec<_> = supervisor.children.keys().cloned().collect();
+            ids.into_iter()
+                .filter_map(|id| supervisor.begin_stop(&id).map(|stop| (id, stop)))
+                .collect::<Vec<_>>()
+        };
         let mut failed = Vec::new();
-        let ids: Vec<String> = self.children.lock().await.keys().cloned().collect();
-        for id in ids {
-            if let Err(err) = self.stop_instance(&id).await {
-                warn!(instance = %id, "stop failed: {err:#}");
+        for (id, stop) in stops {
+            if join_stop(stop).await.is_err() {
                 failed.push(id);
             }
         }
@@ -350,19 +440,8 @@ impl LocalProvider {
         Ok(())
     }
 
-    /// Whether we currently hold a live child for this instance.
     pub async fn is_running(&self, id: &str) -> bool {
-        let mut children = self.children.lock().await;
-        match children.get_mut(id) {
-            Some(child) => match child.try_wait() {
-                Ok(None) => true,
-                _ => {
-                    children.remove(id);
-                    false
-                }
-            },
-            None => false,
-        }
+        self.supervisor.lock().await.running(id).unwrap_or(false)
     }
 
     /// The seam's **addressing** duty: where this project's instances answer.
@@ -394,6 +473,30 @@ impl LocalProvider {
         } else {
             ProjectState::Stopped
         }
+    }
+
+    /// The console reports whether any instance can serve. A CLI readiness
+    /// check must also catch a failed rollout while a previous build still serves.
+    pub async fn readiness(&self, name: &str, record: &ProjectRecord) -> &'static str {
+        let instances = crate::routing::instances(name, record);
+        let mut live = 0;
+        for instance in &instances {
+            if self.is_running(&instance.id).await {
+                live += 1;
+            }
+        }
+        if live == 0 {
+            return "stopped";
+        }
+        if live != instances.len() {
+            return "degraded";
+        }
+        for instance in &instances {
+            if !self.instance_healthy(instance).await {
+                return "starting";
+            }
+        }
+        "healthy"
     }
 
     /// Wait until every instance answers `/health`, up to the shared startup deadline.
@@ -450,7 +553,7 @@ impl LocalProvider {
 
 /// A wrapper can exit before the server it launched. Reap the wrapper while waiting
 /// for the group, or its own zombie would keep the group alive on Linux.
-async fn stop_group(id: &str, pid: u32, child: &mut Child) -> Result<()> {
+async fn wait_for_group(id: &str, pid: u32, child: &mut Child) -> Result<()> {
     let pgid = i32::try_from(pid)?;
     anyhow::ensure!(pgid > 1, "invalid process group");
     let wait = async |child: &mut Child| {
@@ -460,7 +563,6 @@ async fn stop_group(id: &str, pid: u32, child: &mut Child) -> Result<()> {
         }
         Ok::<_, anyhow::Error>(())
     };
-    orphan::signal_group(pid, libc::SIGTERM);
     if let Ok(result) = tokio::time::timeout(SIGKILL_GRACE, wait(child)).await {
         return result;
     }

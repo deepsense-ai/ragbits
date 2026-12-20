@@ -20,6 +20,20 @@ impl Project {
         project
     }
 
+    fn append(&self, extra: &str) {
+        use std::io::Write;
+        let mut config =
+            fs::OpenOptions::new().append(true).open(self.0.path().join("ragbits.toml")).unwrap();
+        writeln!(config, "{extra}").unwrap();
+    }
+
+    fn healthy() -> Self {
+        let project = Self::new(HTTP_SERVER);
+        fs::create_dir(project.0.path().join("public")).unwrap();
+        fs::write(project.0.path().join("public/health"), "ok").unwrap();
+        project
+    }
+
     fn configure(&self, command: &str) {
         let port = || TcpListener::bind("127.0.0.1:0").unwrap();
         let (server, project) = (port(), port());
@@ -81,9 +95,7 @@ const HTTP_SERVER: &str =
 
 #[test]
 fn concurrent_starts_share_one_owner_and_restart_reads_new_ports() {
-    let project = Project::new(HTTP_SERVER);
-    fs::create_dir(project.0.path().join("public")).unwrap();
-    fs::write(project.0.path().join("public/health"), "ok").unwrap();
+    let project = Project::healthy();
     let first = project.cmd(&["up", "-d", "--wait"]).spawn().unwrap();
     project.run(&["up", "-d"]);
     let first = first.wait_with_output().unwrap();
@@ -160,11 +172,8 @@ fn shutdown_checks_the_whole_group_after_the_leader_exits() {
 
 #[test]
 fn a_console_only_project_does_not_need_a_session_and_is_not_ready() {
-    use std::io::Write;
     let project = Project::new(r#"["false"]"#);
-    let mut config =
-        fs::OpenOptions::new().append(true).open(project.0.path().join("ragbits.toml")).unwrap();
-    writeln!(config, "autostart = false").unwrap();
+    project.append("autostart = false");
     project.run(&["up", "-d"]);
     let status = project.status();
     assert_eq!(status["project"]["state"], "stopped");
@@ -174,5 +183,114 @@ fn a_console_only_project_does_not_need_a_session_and_is_not_ready() {
     assert!(!project.cmd(&["start"]).output().unwrap().status.success());
     assert!(!project.cmd(&["stop"]).output().unwrap().status.success());
     fs::write(project.0.path().join("ragbits.toml"), "invalid \n").unwrap();
+    assert_eq!(project.status()["pid"], status["pid"]);
+    assert!(!project.cmd(&["status", "--remote", "missing"]).output().unwrap().status.success());
     project.run(&["down"]);
+}
+
+#[test]
+fn down_does_not_wait_forever_for_an_incomplete_request() {
+    use std::io::{Read, Write};
+    let project = Project::healthy();
+    project.run(&["up", "-d", "--wait"]);
+    let port = project.status()["port"].as_u64().unwrap() as u16;
+    let mut conn = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    conn.write_all(b"POST /api/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\nExpect: 100-continue\r\n\r\n").unwrap();
+    let mut response = [0; 12];
+    conn.read_exact(&mut response).unwrap();
+    assert_eq!(&response, b"HTTP/1.1 100");
+    let mut down = project.cmd(&["down"]).spawn().unwrap();
+    let start = Instant::now();
+    while down.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(8) {
+        sleep(Duration::from_millis(50));
+    }
+    let stopped = down.try_wait().unwrap();
+    drop(conn);
+    let _ = down.wait();
+    assert!(stopped.is_some_and(|s| s.success()), "HTTP drain blocked shutdown");
+}
+
+#[test]
+fn restart_checks_a_changed_port_before_stopping_the_working_launcher() {
+    let project = Project::healthy();
+    project.run(&["up", "-d", "--wait"]);
+    let before = project.status();
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let path = project.0.path().join("ragbits.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        original.replacen(
+            &format!("port={}", before["port"]),
+            &format!("port={}", occupied.local_addr().unwrap().port()),
+            1,
+        ),
+    )
+    .unwrap();
+    let result = project.cmd(&["restart", "--wait"]).output().unwrap();
+    fs::write(&path, original).unwrap();
+    assert!(!result.status.success());
+    assert_eq!(project.status()["pid"], before["pid"]);
+}
+
+#[test]
+fn down_after_a_crash_reclaims_the_recorded_project_even_after_a_config_edit() {
+    let project = Project::new(r#"["sh","-c","trap '' TERM; echo $$ > child; exec sleep 45"]"#);
+    let start = project.cmd(&["up", "-d"]).spawn().unwrap();
+    project.wait_for_file("child");
+    project.wait_for_file(".ragbits/state/agents/probe.pid");
+    let pid = project.status()["pid"].as_i64().unwrap() as i32;
+    let child: i32 =
+        fs::read_to_string(project.0.path().join("child")).unwrap().trim().parse().unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    assert!(!start.wait_with_output().unwrap().status.success());
+    fs::write(project.0.path().join("ragbits.toml"), "invalid \n").unwrap();
+    let result = project.cmd(&["down"]).output().unwrap();
+    let alive = unsafe { libc::kill(child, 0) } == 0;
+    if alive {
+        unsafe {
+            libc::kill(child, libc::SIGKILL);
+        }
+    }
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(!alive, "the crashed launcher's project survived down");
+    assert!(!project.0.path().join(".ragbits/state/server.json").exists());
+    assert!(!project.0.path().join(".ragbits/state/agents/probe.pid").exists());
+}
+
+#[test]
+fn a_health_check_cannot_forget_a_worker_when_its_wrapper_has_exited() {
+    let project = Project::new(r#"["sh","-c","sleep 45 & echo $! > worker; exit 1"]"#);
+    let result = project.cmd(&["up", "-d", "--wait", "--timeout", "4"]).output().unwrap();
+    assert!(!result.status.success());
+    let worker: i32 =
+        fs::read_to_string(project.0.path().join("worker")).unwrap().trim().parse().unwrap();
+    let alive = unsafe { libc::kill(worker, 0) } == 0;
+    if alive {
+        unsafe {
+            libc::kill(worker, libc::SIGKILL);
+        }
+    }
+    assert!(!alive, "orphan worker survived failed startup");
+}
+
+#[test]
+fn wait_requires_every_local_revision_even_when_one_is_serving() {
+    let project = Project::healthy();
+    project.append(
+        "[[project.revisions]]\nid='stable'\n[[project.revisions]]\nid='canary'\ncommand=['false']",
+    );
+    let result = project.cmd(&["up", "-d", "--wait", "--timeout", "5"]).output().unwrap();
+    assert!(!result.status.success(), "a dead canary was reported as ready");
+    assert_eq!(project.status()["launcher"], "stopped");
+    assert!(!project.cmd(&["up", "-d"]).output().unwrap().status.success());
+    assert_eq!(project.status()["project"]["state"], "degraded");
+    assert!(!project
+        .cmd(&["up", "-d", "--wait", "--timeout", "5"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert_eq!(project.status()["launcher"], "running");
 }
