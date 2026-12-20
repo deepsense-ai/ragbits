@@ -20,6 +20,8 @@ export interface RunAgentOptions {
     headers?: Record<string, string>
     signal?: AbortSignal
     fetchFn?: typeof fetch
+    /** Called on a 401 response, before `onError` receives the `RunAgentError`. */
+    onAuthError?: () => void
 }
 
 /** A transport failure carrying the HTTP status, so callers can tell e.g. a 401 (expired auth) from
@@ -119,6 +121,7 @@ export function runAgent(
                 signal,
             }, {
                 fetchFn: options.fetchFn,
+                onAuthError: options.onAuthError,
                 headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
             })
             if (!response.ok) {

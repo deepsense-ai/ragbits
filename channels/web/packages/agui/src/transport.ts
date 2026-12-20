@@ -2,7 +2,10 @@
 export interface ApiTransportOptions {
     apiUrl: string
     headers?: Record<string, string>
+    /** Called after any 401 response, before the caller sees it. */
     onAuthError?: () => void
+    /** Replaces the global `fetch`, e.g. in tests, workers or a server-side runtime. */
+    fetchFn?: typeof fetch
 }
 
 /** Common base for HTTP failures. A transport failure may have no response. */
@@ -61,7 +64,7 @@ export function apiRequestUrl(base: string, path: string): string {
 export async function fetchApiResponse(
     url: string,
     init: RequestInit = {},
-    options: Omit<ApiTransportOptions, 'apiUrl'> & { fetchFn?: typeof fetch } = {},
+    options: Omit<ApiTransportOptions, 'apiUrl'> = {},
 ): Promise<Response> {
     init.signal?.throwIfAborted()
     const merged = { ...options.headers }

@@ -436,9 +436,12 @@ export interface DependentsListing {
 }
 
 export interface HistoryClientConfig {
-    /** API origin, e.g. `http://localhost:8100` (no trailing `/api`). */
+    /** API base, e.g. `http://localhost:8100` or `/agent` behind a proxy prefix (no trailing `/api`). */
     baseUrl: string
     headers?: Record<string, string>
+    /** Called after any 401 response, before the method throws. */
+    onAuthError?: () => void
+    fetchFn?: typeof fetch
 }
 
 function withQuery(path: string, params: Record<string, string>): string {
@@ -449,7 +452,12 @@ export class HistoryClient {
     private readonly request: ReturnType<typeof createApiTransport>
 
     constructor(config: HistoryClientConfig) {
-        this.request = createApiTransport({ apiUrl: config.baseUrl, headers: config.headers })
+        this.request = createApiTransport({
+            apiUrl: config.baseUrl,
+            headers: config.headers,
+            onAuthError: config.onAuthError,
+            fetchFn: config.fetchFn,
+        })
     }
 
     /** The caller's conversations, latest first: their own plus any shared with them (`owned:false`).

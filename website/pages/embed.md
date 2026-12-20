@@ -34,6 +34,29 @@ Reuse the thread ID across turns and generate a fresh run ID for each request. T
 
 The response uses `text/event-stream`. Both `RUN_FINISHED` and `RUN_ERROR` reach `onEvent`. Keep listening after the reply finishes to receive follow-up suggestions or a late save failure. A mismatched ID, malformed event or stream ending without a terminal event calls `onError`, followed by `onClose`. Calling the returned cancel function stops delivery immediately, including buffered events, and calls `onClose` without `onError`.
 
+### One client for every route
+
+`createClient` from `@ragbits/agui` sets up the base URL, headers, `fetch` and sign-in handling once. History, connections, configuration and runs then share that setup. Creating the client sends no request.
+
+```ts
+import { createClient } from '@ragbits/agui'
+
+const ragbits = createClient({
+    baseUrl: 'https://example.com/assistant', // origin plus any proxy prefix, no /api or /agui
+    headers: { Authorization: `Bearer ${token}` },
+    onAuthError: () => showSignIn(),          // after any 401, before the call fails
+    // fetchFn: customFetch,                  // optional, defaults to the global fetch
+})
+
+const config = await ragbits.configuration()           // GET /api/config, normalized
+const conversations = await ragbits.history.list()     // a HistoryClient
+const connections = await ragbits.connections.list()   // a ConnectionsClient
+const cancel = ragbits.run(input, { onEvent, onError, onClose })  // POST /agui, as runAgent
+const response = await ragbits.request('/api/memory')  // any other route beneath the base
+```
+
+Every request stays under `baseUrl`, including its proxy prefix. A route that would leave it is refused before any credentials are sent. Requests include cookies. Headers you pass to `run` override the client's headers of the same name. `request` returns the raw response, including errors. Pass it to `requireApiSuccess` for the standard error handling. `HistoryClient`, `ConnectionsClient`, `fetchUiConfig` and `runAgent` remain available on their own and now also accept `fetchFn` and `onAuthError`.
+
 Catch `ApiError` to inspect an HTTP failure across clients. Its `status`, `response`, `detail` and `retryAfterSeconds` fields let you handle refusals and throttling without parsing the message. A network failure can occur before any response arrives.
 
 A `ChatStore` client answers a confirmation card with `store.respondToConfirmation(id, response)`. The response is an `InterruptResponse`, chosen by `kind`:

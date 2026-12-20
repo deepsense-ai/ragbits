@@ -1,4 +1,4 @@
-import { ApiResponseError, apiErrorDetail } from './transport'
+import { ApiResponseError, apiErrorDetail, createApiTransport } from './transport'
 /**
  * ConnectionsClient — the optional per-user "connections" API.
  *
@@ -80,18 +80,26 @@ async function refusal(response: Response, what: string): Promise<ApiResponseErr
 }
 
 export interface ConnectionsClientConfig {
-    /** API origin, e.g. `http://localhost:8100` (no trailing `/api`). */
+    /** API base, e.g. `http://localhost:8100` or `/agent` behind a proxy prefix (no trailing `/api`). */
     baseUrl: string
     headers?: Record<string, string>
+    /** Called after any 401 response, before the method throws. */
+    onAuthError?: () => void
+    fetchFn?: typeof fetch
 }
 
 export class ConnectionsClient {
     private readonly baseUrl: string
-    private readonly headers: Record<string, string>
+    private readonly request: ReturnType<typeof createApiTransport>
 
     constructor(config: ConnectionsClientConfig) {
         this.baseUrl = config.baseUrl.replace(/\/$/, '')
-        this.headers = config.headers ?? {}
+        this.request = createApiTransport({
+            apiUrl: this.baseUrl,
+            headers: config.headers,
+            onAuthError: config.onAuthError,
+            fetchFn: config.fetchFn,
+        })
     }
 
     /**
@@ -119,10 +127,7 @@ export class ConnectionsClient {
 
     /** `list()` plus which connections a single "Connect all" would cover. */
     async listing(): Promise<ConnectionsListing> {
-        const response = await fetch(`${this.baseUrl}/api/connections`, {
-            credentials: 'include',
-            headers: this.headers,
-        })
+        const response = await this.request('/api/connections')
         if (!response.ok) {
             throw await refusal(response, 'GET /api/connections')
         }
@@ -171,10 +176,7 @@ export class ConnectionsClient {
             returnTo !== undefined
                 ? `?return_to=${encodeURIComponent(returnTo)}`
                 : ''
-        const response = await fetch(`${this.baseUrl}${path}${query}`, {
-            credentials: 'include',
-            headers: this.headers,
-        })
+        const response = await this.request(`${path}${query}`)
         if (!response.ok) {
             throw await refusal(response, `authorize ${label}`)
         }
@@ -187,9 +189,9 @@ export class ConnectionsClient {
 
     /** Forget the grant for `connectionId` (disconnect). */
     async disconnect(connectionId: string): Promise<void> {
-        const response = await fetch(
-            `${this.baseUrl}/api/connections/${encodeURIComponent(connectionId)}`,
-            { method: 'DELETE', credentials: 'include', headers: this.headers }
+        const response = await this.request(
+            `/api/connections/${encodeURIComponent(connectionId)}`,
+            { method: 'DELETE' }
         )
         if (!response.ok) {
             throw await refusal(response, `disconnect ${connectionId}`)

@@ -1,4 +1,4 @@
-import { ApiResponseError, apiErrorDetail } from './transport'
+import { ApiResponseError, apiErrorDetail, apiRequestUrl, fetchApiResponse } from './transport'
 /**
  * UiConfig — what the server tells the frontend to render around the chat.
  *
@@ -229,6 +229,14 @@ const connectionCatalog = (value: unknown): ConnectionCatalogEntry[] => {
     return entries
 }
 
+/** Transport options for `fetchUiConfig`, beyond the base URL and headers. */
+export interface FetchUiConfigOptions {
+    signal?: AbortSignal
+    /** Called after a 401 response, before the call rejects. */
+    onAuthError?: () => void
+    fetchFn?: typeof fetch
+}
+
 /**
  * Fetch and normalize `/api/config`'s `ui` section. Only a **404/410** — a genuine "older server /
  * no `ui` section configured" answer — resolves to `EMPTY_UI_CONFIG`. Any other non-`ok` status
@@ -240,11 +248,13 @@ const connectionCatalog = (value: unknown): ConnectionCatalogEntry[] => {
  */
 export async function fetchUiConfig(
     baseUrl: string,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    options: FetchUiConfigOptions = {}
 ): Promise<UiConfig> {
-    const response = await fetch(
-        `${baseUrl.replace(/\/$/, '')}/api/config`,
-        { credentials: 'include', headers }
+    const response = await fetchApiResponse(
+        apiRequestUrl(baseUrl, '/api/config'),
+        options.signal ? { signal: options.signal } : {},
+        { headers, onAuthError: options.onAuthError, fetchFn: options.fetchFn }
     )
     if (!response.ok) {
         if (response.status === 404 || response.status === 410) {
