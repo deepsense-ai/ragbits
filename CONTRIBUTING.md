@@ -200,6 +200,7 @@ Keep the v1 publishers separate.
 A matching v2 release tag starts a job for each checked archive. Each job verifies the SHA-256
 digest and authenticates with OIDC. Stable versions publish directly to `latest` with no approval
 step. Release candidates are [staged for approval](https://docs.npmjs.com/staged-publishing/)
-under `next`. Review the complete candidate batch in **Staged Packages**, verify the version and
+under `next`, except for `v2.0.0rc2`, which is staged under `latest`.
+Review the complete candidate batch in **Staged Packages**, verify the version and
 dist-tag, and approve with 2FA. If a job fails, check what reached npm and rerun only failed jobs
 after correcting access.

@@ -39,6 +39,7 @@ def run_release(tmp_path, workflow, job, tag, dist_tag):
     [
         ("v2.0.0", "latest", "publish", "false"),
         ("v2.10.12", "latest", "publish", "false"),
+        ("v2.0.0rc2", "latest", "stage publish", "true"),
         ("v2.1.0rc2", "next", "stage publish", "true"),
     ],
 )
@@ -53,7 +54,13 @@ def test_release_commands(tmp_path, tag, dist_tag, action, prerelease):
 
 @pytest.mark.parametrize(
     ("tag", "dist_tag"),
-    [("v2.0.0rc1", "latest"), ("v2.0.0", "next"), ("v2.0.0-beta.1", "latest"), ("v1.0.0", "latest")],
+    [
+        ("v2.0.0rc2", "next"),
+        ("v2.0.0rc1", "latest"),
+        ("v2.0.0", "next"),
+        ("v2.0.0-beta.1", "latest"),
+        ("v1.0.0", "latest"),
+    ],
 )
 def test_unexpected_release_cannot_publish(tmp_path, tag, dist_tag):
     npm = run_release(tmp_path, "publish-npm-v2.yml", "publish", tag, dist_tag)

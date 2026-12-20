@@ -58,7 +58,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: ${{ needs.build.outputs.dist_tag == 'latest' && 'Publish' || 'Stage' }} ${{ matrix.package.file }}
+    name: ${{ !contains(github.ref_name, 'rc') && 'Publish' || 'Stage' }} ${{ matrix.package.file }}
     if: github.repository == 'deepsense-ai/ragbits' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v2.')
     needs: build
     environment: npm
@@ -91,7 +91,9 @@ jobs:
           options=(--access public --ignore-scripts --registry=https://registry.npmjs.org/ --provenance)
           if [[ "$DIST_TAG" == latest && "$GITHUB_REF_NAME" =~ ^v2\.[0-9]+\.[0-9]+$ ]]; then
             npm publish "./$FILE" --tag latest "${options[@]}"
-          elif [[ "$DIST_TAG" == next && "$GITHUB_REF_NAME" =~ ^v2\.[0-9]+\.[0-9]+rc[0-9]+$ ]]; then
+          elif [[ "$GITHUB_REF_NAME" == v2.0.0rc2 && "$DIST_TAG" == latest ]]; then
+            npm stage publish "./$FILE" --tag latest "${options[@]}"
+          elif [[ "$GITHUB_REF_NAME" != v2.0.0rc2 && "$DIST_TAG" == next && "$GITHUB_REF_NAME" =~ ^v2\.[0-9]+\.[0-9]+rc[0-9]+$ ]]; then
             npm stage publish "./$FILE" --tag next "${options[@]}"
           else
             echo "Unexpected release tag $GITHUB_REF_NAME for npm dist-tag $DIST_TAG" >&2

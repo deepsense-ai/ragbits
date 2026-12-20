@@ -42,7 +42,9 @@ def release_version(version: str, tag: str) -> tuple[str, str]:
     if not match:
         raise ValueError(f"Expected a stable v2 version or release candidate, got {version}")
     base, rc = match.groups()
-    return (f"{base}-rc.{rc}", "next") if rc else (base, "latest")
+    if rc is None:
+        return base, "latest"
+    return f"{base}-rc.{rc}", "latest" if version == "2.0.0rc2" else "next"
 
 
 def check_package(path: Path, name: str, version: str, scan: Path) -> None:

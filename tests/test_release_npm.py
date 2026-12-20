@@ -19,6 +19,8 @@ def release(monkeypatch):
 
 def test_release_versions(release):
     assert release.release_version("2.0.0rc1", "v2.0.0rc1") == ("2.0.0-rc.1", "next")
+    assert release.release_version("2.0.0rc2", "v2.0.0rc2") == ("2.0.0-rc.2", "latest")
+    assert release.release_version("2.0.0rc3", "v2.0.0rc3") == ("2.0.0-rc.3", "next")
     assert release.release_version("2.1.0", "v2.1.0") == ("2.1.0", "latest")
     with pytest.raises(ValueError, match="does not match"):
         release.release_version("2.0.0rc2", "v2.0.0rc1")
