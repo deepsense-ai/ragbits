@@ -3,6 +3,7 @@ behind it, and the chokepoints that honour it — routes, turns, ``/api/config``
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -238,6 +239,7 @@ async def test_build_snapshot_is_isolated_from_both_writer_and_reader() -> None:
         ({"enabled": 0}, TypeError),
         ({"value": object()}, ValueError),
         ({"value": float("nan")}, ValueError),
+        ({"value": "\ud800"}, ValueError),
     ],
 )
 def test_invalid_public_payload_fails_at_build(payload, error) -> None:
@@ -367,3 +369,106 @@ def test_installed_interfaces_follow_the_flag_and_keep_console_private(tmp_path:
         assert ui["plugins"] == [] and not ui.get("modules")
         assert client.get(f"{base}/index.js").status_code == 404
         assert "panels" not in client.get(FEATURES, headers=launcher.headers("features-read")).json()
+
+
+async def test_old_flag_read_cannot_undo_a_local_switch(tmp_path, monkeypatch):
+    runtime = AgentRuntime(extensions={"probe": Extension("probe")}, feature_flags={"probe": True})
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "flags.redb")):
+        captured = asyncio.Event()
+        release = asyncio.Event()
+        read = runtime.db.aread
+
+        async def slow_read(fn):
+            result = await read(fn)
+            if not captured.is_set():
+                captured.set()
+                await release.wait()
+            return result
+
+        monkeypatch.setattr(runtime.db, "aread", slow_read)
+        task = asyncio.create_task(runtime.current_feature_config())
+        try:
+            await asyncio.wait_for(captured.wait(), 2)
+            await asyncio.wait_for(runtime.set_feature_enabled("probe", False, by="operator"), 2)
+        finally:
+            release.set()
+            await task
+        assert not await runtime.feature_enabled("probe")
+        assert await runtime.current_feature_config() == {"probe": {"enabled": False}}
+
+
+async def test_cancelled_switch_rechecks_the_committed_value(tmp_path, monkeypatch):
+    runtime = AgentRuntime(extensions={"probe": Extension("probe")}, feature_flags={"probe": True})
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "flags.redb")):
+        assert await runtime.feature_enabled("probe")
+        write = runtime.db.awrite
+
+        async def cancelled_after_commit(*args, **kwargs):
+            await write(*args, **kwargs)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(runtime.db, "awrite", cancelled_after_commit)
+        with pytest.raises(asyncio.CancelledError):
+            await runtime.set_feature_enabled("probe", False, by="operator")
+        assert not await runtime.feature_enabled("probe")
+
+
+async def test_one_refresh_per_concurrent_burst_and_no_queries_without_flags(tmp_path, monkeypatch):
+    runtime = AgentRuntime(extensions={"probe": Extension("probe")}, feature_flags={"probe": True})
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "flags.redb")):
+        reads = []
+        read = runtime.db.aread
+
+        async def count_read(fn):
+            reads.append(fn)
+            return await read(fn)
+
+        monkeypatch.setattr(runtime.db, "aread", count_read)
+        assert all(await asyncio.gather(*(runtime.feature_enabled("probe") for _ in range(10))))
+        assert len(reads) == 1
+        assert await FeatureFlags().states(runtime.db) == []
+        assert len(reads) == 1
+
+
+async def test_non_boolean_flags_cannot_turn_features_on(tmp_path):
+    with pytest.raises(TypeError, match="boolean"):
+        rb2.behind_feature_flag(probe_extension(), default="false")
+    with pytest.raises(TypeError, match="boolean"):
+        AgentRuntime(extensions={"probe": Extension("probe")}, feature_flags={"probe": "false"})
+    runtime = AgentRuntime(extensions={"probe": Extension("probe")}, feature_flags={"probe": False})
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "flags.redb")):
+        with pytest.raises(TypeError, match="boolean"):
+            await runtime.set_feature_enabled("probe", "false", by=None)
+        assert not await runtime.feature_enabled("probe")
+
+
+def test_switch_accepts_only_boolean_json(tmp_path, launcher):
+    with serve(tmp_path, default=False) as client:
+        for value in ("false", 1):
+            response = client.put(
+                f"{FEATURES}/probe", json={"enabled": value}, headers=launcher.headers("features-manage")
+            )
+            assert response.status_code == 422
+        assert client.get("/api/probe").status_code == 404
+
+
+def test_console_panels_and_flag_states_share_one_snapshot(tmp_path, launcher, monkeypatch):
+    ext = Extension("probe", console=Console(panel="Probe"))
+    app = rb2.create_app().configure([rb2.behind_feature_flag(ext, default=False)])
+    server = app.fastapi(db_factory=lambda: Database.open(tmp_path / "flags.redb"), extensions={"probe": ext})
+    with TestClient(server) as client:
+        runtime = server.state.runtime
+        states = runtime.feature_flag_states
+
+        async def read_then_enable():
+            result = await states()
+            await runtime.set_feature_enabled("probe", True, by="operator")
+            return result
+
+        monkeypatch.setattr(runtime, "feature_flag_states", read_then_enable)
+        listing = client.get(FEATURES, headers=launcher.headers("features-read")).json()
+        assert not listing["features"][0]["enabled"]
+        assert "panels" not in listing
+        listing = client.get(FEATURES, headers=launcher.headers("features-read")).json()
+        assert listing["features"][0]["enabled"]
+        assert listing["panels"] == {"probe": "Probe"}

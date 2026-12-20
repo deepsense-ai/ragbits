@@ -56,7 +56,7 @@ from .adapter import AgentAdapter, TurnContext, memory_policy_of
 from .artifacts import attachment_parts
 from .discovery import unique_entry_points
 from .events import is_resume
-from .extension import ExtensionRoster, RestPlacement, roster_from
+from .extension import ExtensionRoster, RestPlacement, roster_from, validate_extension_id
 from .scopes import scopes_of
 
 
@@ -185,11 +185,30 @@ def validate_reserved_names(names: Iterable[str], reserved_sdks: Iterable[str]) 
         )
 
 
+def _validate_name(name: str, *, parameter: str = "agent name") -> None:
+    if not isinstance(name, str):
+        raise TypeError(f"{parameter} must be a string, got {type(name).__name__}")
+    if not name.strip():
+        raise ValueError(f"{parameter} must be nonempty")
+
+
+def adapter_name(adapter: AgentAdapter) -> str:
+    """Read the persistent name for both explicit maps and fluent registration."""
+    try:
+        name = adapter.sdk
+    except AttributeError as exc:
+        raise TypeError("expected an adapter with an adapter.sdk name") from exc
+    _validate_name(name, parameter="adapter.sdk")
+    return name
+
+
 def validate_adapter_names(adapters: Mapping[str, AgentAdapter]) -> None:
     """Both first contact and continuation must resolve to the same adapter."""
     for name, adapter in adapters.items():
-        if not isinstance(name, str) or not name.strip() or name != adapter.sdk:
-            raise ValueError(f"agent name {name!r} must be nonempty and match adapter.sdk {adapter.sdk!r}")
+        _validate_name(name)
+        sdk = adapter_name(adapter)
+        if name != sdk:
+            raise ValueError(f"agent name {name!r} must match adapter.sdk {sdk!r}")
 
 
 #: Entry-point group an adapter distribution declares itself under. The entry-point *name* is the
@@ -216,7 +235,12 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     framework and roster, so it refuses a different ``framework`` and any roster of its own."""
 
     def register(func: AgentFunction) -> AgentFunction:
-        agent_name = name or getattr(func, "__name__", type(func).__name__)
+        agent_name = getattr(func, "__name__", type(func).__name__) if name is None else name
+        _validate_name(agent_name)
+        if framework is not None:
+            _validate_name(framework, parameter="framework")
+        if channel is not None:
+            validate_extension_id(channel, parameter="channel")
         try:
             inspect.signature(func).bind(**_AGENT_ARGUMENTS)
         except (TypeError, ValueError) as exc:
@@ -236,7 +260,7 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
             raise ValueError(f"agent {agent_name!r} is already registered")
         registry[agent_name] = AgentRegistration(
             name=agent_name,
-            framework=framework or "pydantic_ai",
+            framework="pydantic_ai" if framework is None else framework,
             fn=func,
             roster=roster_from(extensions, "after" if rest is None else rest),
         )
@@ -350,6 +374,16 @@ def build_adapters_for(registry: dict[str, Registration]) -> dict[str, AgentAdap
     return adapters
 
 
+def validate_channel_adapter(default: AgentAdapter, channel: str, adapter: AgentAdapter) -> None:
+    """Check shared conversation routing both at declaration and after SDK construction."""
+    validate_extension_id(channel, parameter="channel")
+    validate_adapter_names({default.sdk: adapter})
+    if getattr(default, "framework", None) != getattr(adapter, "framework", None):
+        raise ValueError(f"channel {channel!r} must share the default adapter's framework")
+    if memory_policy_of(adapter) != memory_policy_of(default):
+        raise ValueError(f"channel {channel!r} must share the default adapter's memory policy")
+
+
 class ChannelRoutedAdapter:
     """One agent's adapters, picked per turn by the channel that admitted it.
 
@@ -359,11 +393,7 @@ class ChannelRoutedAdapter:
 
     def __init__(self, default: AgentAdapter, by_channel: Mapping[str, AgentAdapter]) -> None:
         for channel, adapter in by_channel.items():
-            validate_adapter_names({default.sdk: adapter})
-            if getattr(default, "framework", None) != getattr(adapter, "framework", None):
-                raise ValueError(f"channel {channel!r} must share the default adapter's framework")
-            if memory_policy_of(adapter) != memory_policy_of(default):
-                raise ValueError(f"channel {channel!r} must share the default adapter's memory policy")
+            validate_channel_adapter(default, channel, adapter)
         self.default = default
         self.by_channel = dict(by_channel)
         self.sdk = default.sdk

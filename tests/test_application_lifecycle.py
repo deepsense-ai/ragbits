@@ -192,7 +192,9 @@ async def test_schema_failure_releases_owned_database(tmp_path, monkeypatch):
     del reopened
 
 
-async def test_cancelled_schema_startup_joins_worker_before_releasing_database(tmp_path, monkeypatch):
+@pytest.mark.parametrize("http", [True, False])
+@pytest.mark.parametrize("late_error", [True, False])
+async def test_cancelled_schema_startup_joins_worker_before_releasing_database(tmp_path, monkeypatch, http, late_error):
     path = tmp_path / "cancelled.redb"
     monkeypatch.setenv("RAGBITS_DB_PATH", str(path))
     started = asyncio.Event()
@@ -206,13 +208,16 @@ async def test_cancelled_schema_startup_joins_worker_before_releasing_database(t
         assert release.wait(5)
         result = original(*args)
         completed.append(True)
+        if late_error:
+            raise ValueError("late worker failure")
         return result
 
-    monkeypatch.setattr(lifecycle, "apply_schemas", slow_schema)
+    monkeypatch.setattr("rb2.serve.lifecycle.apply_schemas" if http else "rb2.core.runtime.apply_schemas", slow_schema)
     app = rb2.create_app().fastapi(extensions={})
 
     async def start():
-        async with app.router.lifespan_context(app):
+        scope = app.router.lifespan_context(app) if http else AgentRuntime().lifespan(lambda: Database.open(path))
+        async with scope:
             pytest.fail("cancelled startup cannot yield")
 
     task = asyncio.create_task(start())
@@ -617,3 +622,112 @@ async def test_database_factory_is_lazy_and_owned_by_lifespan(tmp_path):
 def test_database_factory_and_injected_handle_are_mutually_exclusive(db):
     with pytest.raises(ValueError, match="either db or db_factory"):
         build_fastapi_app(adapters={}, db=db, db_factory=lambda: db)
+
+
+def test_headless_checks_extension_keys_and_uses_the_same_order_as_http():
+    with pytest.raises(ValueError, match="does not match"):
+        AgentRuntime(extensions={"alias": Extension("probe")}, feature_flags={"alias": False})
+    with pytest.raises(ValueError, match="extension id"):
+        AgentRuntime(extensions={"bad-id": Extension("bad-id")})
+    extension_map = {name: Extension(name, turn=Turn(hooks=object())) for name in ("beta", "alpha")}
+    runtime = AgentRuntime(extensions=extension_map)
+    assert [name for name, _ in runtime.agent_space(None).turn_hooks] == ["alpha", "beta"]
+
+
+async def test_http_lifespan_cannot_detach_an_already_open_runtime(tmp_path, db):
+    path = tmp_path / "http.redb"
+    app = build_fastapi_app(db_factory=lambda: Database.open(path), extensions={})
+    runtime = app.state.lifecycle.runtime
+    runtime.open(db)
+    try:
+        with pytest.raises(RuntimeError, match="already open"):
+            async with app.router.lifespan_context(app):
+                pytest.fail("overlapping startup")
+        assert runtime.db is db
+        assert not path.exists()
+    finally:
+        runtime.close()
+
+
+@pytest.mark.parametrize("http", [True, False])
+async def test_first_startup_owns_runtime_before_applying_schemas(tmp_path, monkeypatch, http):
+    path = tmp_path / "first.redb"
+    app = build_fastapi_app(db_factory=lambda: Database.open(path), extensions={})
+    runtime = app.state.lifecycle.runtime
+    started, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    original = lifecycle.apply_schemas
+
+    def blocked(*args):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr("rb2.serve.lifecycle.apply_schemas" if http else "rb2.core.runtime.apply_schemas", blocked)
+
+    async def start():
+        scope = app.router.lifespan_context(app) if http else runtime.lifespan(lambda: Database.open(path))
+        async with scope:
+            assert runtime.is_open
+
+    task = asyncio.create_task(start())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        with pytest.raises(RuntimeError, match="already open"):
+            async with runtime.lifespan(lambda: pytest.fail("opened second database")):
+                pytest.fail("overlapping startup")
+    finally:
+        release.set()
+        await task
+    assert not runtime.is_open
+
+
+async def test_lifespan_directory_lookup_does_not_follow_the_next_database(db):
+    async def default(ids):
+        return {key: "default" for key in ids}
+
+    async def first(ids):
+        return {key: "first" for key in ids}
+
+    runtime = AgentRuntime(user_names=default)
+    runtime.open(db, user_names=first)
+    assert await runtime._user_names(["owner"]) == {"owner": "first"}
+    runtime.close()
+    runtime.open(db)
+    try:
+        assert await runtime._user_names(["owner"]) == {"owner": "default"}
+    finally:
+        runtime.close()
+
+
+@pytest.mark.parametrize("http", [True, False])
+def test_loop_shutdown_joins_schema_worker_before_closing_database(monkeypatch, http):
+    entered, release = threading.Event(), threading.Event()
+    order = []
+    database = SimpleNamespace(close=lambda: order.append("close"))
+    app = build_fastapi_app(db_factory=lambda: database, extensions={})
+    runtime = app.state.lifecycle.runtime
+
+    def blocked(*args):
+        entered.set()
+        assert release.wait(5)
+        order.append("schema")
+        return {}
+
+    monkeypatch.setattr("rb2.serve.lifecycle.apply_schemas" if http else "rb2.core.runtime.apply_schemas", blocked)
+
+    async def start():
+        scope = app.router.lifespan_context(app) if http else runtime.lifespan(lambda: database)
+        async with scope:
+            pytest.fail("startup yielded during shutdown")
+
+    async def main():
+        task = asyncio.create_task(start())
+        assert await asyncio.to_thread(entered.wait, 5)
+        assert not task.done()
+        # asyncio.run cancels every outstanding Task when main returns.
+        asyncio.get_running_loop().call_later(0.05, release.set)
+
+    asyncio.run(main())
+    assert order == ["schema", "close"]
+    assert not runtime.is_open

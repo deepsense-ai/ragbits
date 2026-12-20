@@ -10,16 +10,19 @@ frontend plugins are enabled is not configured here — it is derived from the i
 that ship UI; see ``rb2.core.extension``.)
 
     import rb2
-    from rb2.web import WebChannel
+    from pydantic_ai import Agent
 
     app = rb2.create_app()
+    agent = Agent("test")
 
     @app.agent(name="flight_search")
     async def flight_search(user_input, agui_history, agent_history, user_context, settings):
-        ...yield framework-native events...
+        async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+            async for event in events:
+                yield event
 
     app.add_channel(
-        WebChannel()
+        rb2.WebChannel()
         .set_welcome(title="Where to next?", message="Ask about flights and fares.")
         .set_conversation_starters(["Find me a flight to Tokyo", "Plan a weekend in Rome"])
         .set_themes(["deepsense", "deepsense-dark", "deepsense-system", "default"], default="deepsense")
@@ -43,15 +46,25 @@ from rb2.core.app_config import AppConfig
 from rb2.core.artifacts import UploadLimits
 from rb2.core.background import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from rb2.core.extension import Extension, ExtensionSource, RestPlacement, as_extension, load_channel, roster_from
+from rb2.core.extension import (
+    Extension,
+    ExtensionSource,
+    RestPlacement,
+    as_extension,
+    load_channel,
+    roster_from,
+    validate_extension_id,
+)
 from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import (
     AdapterRegistration,
     AgentFunction,
     Registration,
+    adapter_name,
     build_adapters_for,
     register_agent,
     rosters_for,
+    validate_channel_adapter,
 )
 from rb2.core.subagents import SubagentDeclaration, SubagentDriver, declare_subagent
 
@@ -109,6 +122,7 @@ FeatureEntry = Extension | ExtensionSource | Disabled | FeatureFlagged | InDebug
 
 def disabled(extension_id: str) -> Disabled:
     """Turn the installed extension ``extension_id`` off from a ``configure`` list."""
+    validate_extension_id(extension_id)
     return Disabled(extension_id)
 
 
@@ -121,10 +135,10 @@ def behind_feature_flag(extension: Extension | ExtensionSource, *, default: bool
     ``configure`` and lifespan keep running. An extension contributing ``identity``, ``access``,
     ``scope_source`` or a channel cannot be flagged — ``configure`` refuses it.
     """
-    try:
-        extension = as_extension(extension)
-    except TypeError:
-        raise TypeError(f"behind_feature_flag() takes a serve Extension, got {type(extension).__name__}") from None
+    extension = as_extension(extension)
+    validate_extension_id(extension.id)
+    if not isinstance(default, bool):
+        raise TypeError(f"feature flag {extension.id!r} default must be a boolean")
     return FeatureFlagged(extension, default)
 
 
@@ -186,7 +200,7 @@ class RagbitsApp:
 
         Ragbits does not touch the routes' dependencies: whatever identity a route asked for is what
         it gets. To read ragbits's authenticated principal, depend on
-        ``rb2.serve.identity.get_principal`` explicitly.
+        ``rb2.ext.http.get_principal`` explicitly.
         """
         self._routers.append((router, prefix))
         return self
@@ -324,9 +338,7 @@ class RagbitsApp:
 
         A channel override must use the same SDK and memory format as the default.
         """
-        name = adapter.sdk
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("adapter.sdk must be nonempty")
+        name = adapter_name(adapter)
         existing = self._registry.get(name)
         if channel is None:
             if existing is not None:
@@ -338,6 +350,7 @@ class RagbitsApp:
                 raise ValueError(f"register a default adapter for {name!r} first")
             if extensions is not None or rest is not None:
                 raise ValueError("declare extensions and rest on the default adapter")
+            validate_channel_adapter(existing.adapter, channel, adapter)
             if channel in existing.by_channel:
                 raise ValueError(f"agent {name!r} already has a {channel!r} handler")
             self._registry[name] = replace(existing, by_channel={**existing.by_channel, channel: adapter})
@@ -467,13 +480,13 @@ class RagbitsApp:
             extension = channel
         else:
             raise TypeError(f"add_channel() takes a WebChannel or a serve Extension, got {type(channel).__name__}")
+        validate_extension_id(extension.id)
         if extension.id in self._channels:
             raise ValueError(
                 f"a channel {extension.id!r} was already added to this app; "
                 f"configure it with app.channel({extension.id!r})"
             )
-        self._extension_overrides[extension.id] = extension
-        self._channels[extension.id] = channel
+        self._register_extension(extension, channel=channel)
         return self
 
     @overload
@@ -533,6 +546,8 @@ class RagbitsApp:
         core defaults. A bare call keeps existing limits, so an adapter that merely turns uploads on
         (``serve_chat_interface``) never resets what the application configured.
         """
+        if not isinstance(enabled, bool):
+            raise TypeError("set_uploads() enabled must be a boolean")
         if isinstance(allowed_mime_types, str):
             raise ValueError("upload limit allowed_mime_types must be a sequence of types, not one string")
         if any(value is not None for value in (max_bytes, max_count, max_total_bytes, allowed_mime_types)):
@@ -579,10 +594,10 @@ class RagbitsApp:
             theme = load_theme(theme)
         if not isinstance(theme, Extension) or theme.theme is None:
             raise TypeError("add_theme() takes an installed theme's id or an Extension with a theme part")
+        validate_extension_id(theme.id)
         if theme.id in self._themes:
             raise ValueError(f"a theme {theme.id!r} was already added to this app")
-        self._extension_overrides[theme.id] = theme
-        self._themes[theme.id] = theme
+        self._register_extension(theme)
         return self
 
     def themes(self) -> dict[str, Extension]:
@@ -703,34 +718,40 @@ class RagbitsApp:
     # --- serve extensions --------------------------------------------------------------------
 
     def use(self, extension: Extension | ExtensionSource) -> RagbitsApp:
-        """Register (or override) one configured extension — the primitive :meth:`configure` is
-        built on; an application states its features with :meth:`configure`.
+        """Replace one extension by id. Use :meth:`configure` for several entries at once.
 
         ``extension`` is an :class:`~rb2.core.extension.Extension` or an
         :class:`~rb2.core.extension.ExtensionSource` (a catalog such as ``connections()``), whose
         extension is produced here. It beats the entry-point default with the same id.
         """
-        try:
-            extension = as_extension(extension)
-        except TypeError:
-            raise TypeError(f"use() takes a serve Extension, got {type(extension).__name__}") from None
-        self._extension_overrides[extension.id] = extension
-        # An extension with a channel part is a channel of this app: `channel(id)`
-        # reads back what will be served, whichever of `use` and `add_channel` installed it.
-        if extension.channel is not None:
-            self._channels[extension.id] = extension
-        else:
-            self._channels.pop(extension.id, None)
+        if not isinstance(extension, (Extension, ExtensionSource)):
+            raise TypeError(f"use() takes a serve Extension or ExtensionSource, got {type(extension).__name__}")
+        resolved = as_extension(extension)
+        validate_extension_id(resolved.id)
+        self._register_extension(resolved)
         return self
+
+    def _register_extension(self, extension: Extension, *, channel: WebChannel | Extension | None = None) -> None:
+        """Keep both lookups in sync when a later declaration replaces an extension."""
+        self._extension_overrides[extension.id] = extension
+        if extension.channel is None:
+            self._channels.pop(extension.id, None)
+        else:
+            self._channels[extension.id] = extension if channel is None else channel
+        if extension.theme is None:
+            self._themes.pop(extension.id, None)
+        else:
+            self._themes[extension.id] = extension
 
     def disable(self, extension_id: str) -> RagbitsApp:
         """Turn one installed extension off for this app (see also ``RAGBITS_DISABLE_EXTENSIONS``,
         a comma-separated env list — the launcher's knob for the same thing)."""
+        validate_extension_id(extension_id)
         self._disabled_extensions.add(extension_id)
         return self
 
     def configure(self, features: Iterable[FeatureEntry], *, debug: bool = False) -> RagbitsApp:
-        """Compose the app's extensions from one list — ``use()`` and ``disable()`` per entry.
+        """Apply a batch of feature declarations. An invalid entry leaves the app unchanged.
 
             app.configure(
                 [
@@ -745,18 +766,38 @@ class RagbitsApp:
         ``normal`` side otherwise; a :func:`disabled` entry turns that extension off; a
         :func:`behind_feature_flag` entry uses the extension and records its flag and default.
         """
-        if isinstance(features, str):
+        if not isinstance(debug, bool):
+            raise TypeError("configure() debug must be a boolean")
+        if isinstance(features, (str, bytes)) or not isinstance(features, Iterable):
             raise TypeError("features must be an iterable of feature entries")
-        for entry in features:
+
+        # Exhaust the iterable and resolve each source once before changing any registry.
+        prepared: list[Extension | Disabled | FeatureFlagged] = []
+        for index, entry in enumerate(features):
             chosen = (entry.debug if debug else entry.normal) if isinstance(entry, InDebug) else entry
-            if isinstance(chosen, Disabled):
-                self.disable(chosen.id)
-            elif isinstance(chosen, FeatureFlagged):
-                refuse_unflaggable(chosen.extension)
-                self.use(chosen.extension)
-                self._feature_flags[chosen.extension.id] = chosen.default
+            try:
+                if isinstance(chosen, Disabled):
+                    validate_extension_id(chosen.id)
+                elif isinstance(chosen, FeatureFlagged):
+                    validate_extension_id(chosen.extension.id)
+                    refuse_unflaggable(chosen.extension)
+                else:
+                    chosen = as_extension(chosen)
+                    validate_extension_id(chosen.id)
+            except TypeError as exc:
+                raise TypeError(f"features[{index}]: {exc}") from exc
+            except ValueError as exc:
+                raise ValueError(f"features[{index}]: {exc}") from exc
+            prepared.append(chosen)
+
+        for item in prepared:
+            if isinstance(item, Disabled):
+                self._disabled_extensions.add(item.id)
+            elif isinstance(item, FeatureFlagged):
+                self._register_extension(item.extension)
+                self._feature_flags[item.extension.id] = item.default
             else:
-                self.use(chosen)
+                self._register_extension(item)
         return self
 
     def feature_flags(self) -> dict[str, bool]:

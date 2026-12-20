@@ -35,7 +35,7 @@ import contextlib
 import copy
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
@@ -90,7 +90,7 @@ from .events import (
     tool_names_from_events,
     user_message_event,
 )
-from .extension import ConversationReads, Extension, ExtensionRoster, as_extension, resolve_identity
+from .extension import ConversationReads, Extension, ExtensionRoster, normalize_extensions, resolve_identity
 from .feature_flags import FeatureFlags, FeatureFlagState, feature_payload, refuse_unflaggable
 from .hooks import TurnHooks
 from .identity import (
@@ -117,7 +117,7 @@ from .persistence import (
 )
 from .principal import Principal, Speaker
 from .registration import SETTINGS_EXTRA_KEY, user_context_from, validate_adapter_names, validate_reserved_names
-from .schemas import installed_schemas, schema_owners
+from .schemas import installed_schemas, run_schema_worker, schema_owners
 from .scopes import (
     DirectScopes,
     ScopeAdministration,
@@ -522,10 +522,11 @@ class AgentRuntime:
             raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
         self._erase_usage = erase_usage
         self._db: Database | None = None
+        self._claimed = False
         self._pending_adapters = adapters
         self._adapters: dict[str, AgentAdapter] | None = None
         # A configured catalog (an ExtensionSource) is produced into its extension here.
-        self.extensions: dict[str, Extension] = {key: as_extension(ext) for key, ext in (extensions or {}).items()}
+        self.extensions: dict[str, Extension] = normalize_extensions(extensions or {})
         # The extensions the application put behind a feature flag, checked here so a
         # flag on an extension that is not served, or on one that cannot be switched, fails the boot.
         for ext_id in feature_flags or {}:
@@ -573,7 +574,8 @@ class AgentRuntime:
         # composer refuses what this gate would refuse.
         self.uploads_enabled = uploads_enabled
         self.upload_limits: UploadLimits = upload_limits or UploadLimits()
-        self._user_names: UserNames = user_names or _no_user_names
+        self._default_user_names: UserNames = user_names or _no_user_names
+        self._user_names = self._default_user_names
         # The request-free half of the identity seam, in precedence order — the
         # contributor's resolver first, the no-auth hatch (when installed) last. Built per lifespan
         # from `identity`, like the directory, unless a caller passes the chain outright (tests).
@@ -614,8 +616,23 @@ class AgentRuntime:
         adapters unless explicitly overridden. Closing detaches them until supplied again.
         ``user_names`` replaces the directory lookup when it, too, needs the database. An agent
         registered under an extension's reserved sdk raises ``ValueError``."""
-        if self.is_open:
-            raise RuntimeError("AgentRuntime is already open")
+        with self._claim_lifespan():
+            self._attach(db, adapters, user_names=user_names)
+
+    @contextlib.contextmanager
+    def _claim_lifespan(self) -> Iterator[None]:
+        """Reserve this runtime before either host acquires a database or yields to a worker."""
+        if self._claimed or self.is_open:
+            raise RuntimeError("AgentRuntime is already open or starting")
+        self._claimed = True
+        try:
+            yield
+        finally:
+            self._claimed = False
+
+    def _attach(
+        self, db: Database, adapters: dict[str, AgentAdapter] | None, *, user_names: UserNames | None = None
+    ) -> None:
         effective = self._validated_adapters(adapters)
         self._closing = False
         self._db = db
@@ -641,6 +658,7 @@ class AgentRuntime:
         """
         self._db = None
         self.feature_flags.invalidate()
+        self._user_names = self._default_user_names
         self._pending_adapters = None
         self._adapters = None
         self._directory = None
@@ -687,29 +705,16 @@ class AgentRuntime:
         The supplied factory opens at entry. HTTP extension lifespans, mounts and serving/replication
         policy belong to the HTTP host and are not started by this core resource context.
         """
-        if self.is_open:
-            raise RuntimeError("AgentRuntime is already open")
-        # A declaration error must not create a database or apply schema upgrades.
-        self._validated_adapters(adapters)
         async with contextlib.AsyncExitStack() as resources:
+            resources.enter_context(self._claim_lifespan())
+            # A declaration error must not create a database or apply schema upgrades.
+            self._validated_adapters(adapters)
             database = db_factory()
             resources.callback(database.close)
-            schema_task = asyncio.create_task(
-                asyncio.to_thread(
-                    apply_schemas, database, installed_schemas(self.extensions), schema_owners(self.extensions)
-                )
+            await run_schema_worker(
+                apply_schemas, database, installed_schemas(self.extensions), schema_owners(self.extensions)
             )
-            try:
-                await asyncio.shield(schema_task)
-            except asyncio.CancelledError:
-                while not schema_task.done():
-                    try:
-                        await asyncio.shield(schema_task)
-                    except asyncio.CancelledError:
-                        continue
-                schema_task.result()
-                raise
-            self.open(database, adapters)
+            self._attach(database, adapters)
             resources.callback(self.close)
             resources.push_async_callback(self.drain)
             channels: list[asyncio.Task] = []

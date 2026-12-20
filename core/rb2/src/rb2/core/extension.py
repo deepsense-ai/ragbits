@@ -88,6 +88,12 @@ CHANNEL_GROUP = "rb2.channels"
 EXTENSION_ID_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 
+def validate_extension_id(extension_id: str, *, parameter: str = "extension id") -> None:
+    """Check the same id wherever an app declares or references an extension."""
+    if not isinstance(extension_id, str) or not EXTENSION_ID_RE.fullmatch(extension_id):
+        raise ValueError(f"{parameter} {extension_id!r} is not [a-z][a-z0-9_]*")
+
+
 # --- the parts, grouped by who consumes them ------------------------------
 
 
@@ -267,7 +273,7 @@ class Policy:
 class ExtensionSource(Protocol):
     """A configured object that is not itself an :class:`Extension` but produces one — a catalog an
     application keeps adding to (``conns = connections(); conns.add(...)``). ``use`` and
-    ``configure`` accept it and call :meth:`as_extension` once, at build."""
+    ``configure`` call :meth:`as_extension` once per declaration during registration."""
 
     def as_extension(self) -> Extension: ...
 
@@ -432,11 +438,7 @@ def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Exten
         if not isinstance(given, (Extension, ExtensionSource)):
             raise TypeError(f"extension {registered_id!r} is {type(given).__name__}, not Extension")
         extension = as_extension(given)
-        if not isinstance(extension.id, str) or not EXTENSION_ID_RE.fullmatch(extension.id):
-            raise ValueError(
-                f"extension id {extension.id!r} is not [a-z][a-z0-9_]* — the id doubles as the "
-                "features key, the ui.plugins entry, and the storage module id"
-            )
+        validate_extension_id(extension.id)
         if registered_id != extension.id:
             raise ValueError(f"extension map key {registered_id!r} does not match Extension.id {extension.id!r}")
         seen_permissions: set[str] = set()
@@ -586,7 +588,10 @@ class ExtensionRoster:
         if self.rest not in ("before", "after", "skip"):
             raise ValueError(f"rest must be 'before', 'after' or 'skip', got {self.rest!r}")
         seen: set[str] = set()
-        for ext_id in self.extensions:
+        if isinstance(self.extensions, (str, bytes)):
+            raise TypeError("extensions must be a sequence of ids")
+        for index, ext_id in enumerate(self.extensions):
+            validate_extension_id(ext_id, parameter=f"extensions[{index}]")
             if ext_id in seen:
                 raise ValueError(f"extension {ext_id!r} is pinned twice")
             seen.add(ext_id)
@@ -616,9 +621,9 @@ class ExtensionRoster:
 
 def roster_from(extensions: Sequence[str] | None = None, rest: RestPlacement = "after") -> ExtensionRoster:
     """The ``app.agent`` keywords as a roster (``extensions=None`` is an undeclared pin)."""
-    if isinstance(extensions, str):
+    if isinstance(extensions, (str, bytes)):
         raise TypeError("extensions must be a sequence of ids")
-    return ExtensionRoster(extensions=tuple(extensions or ()), rest=rest)
+    return ExtensionRoster(extensions=tuple(extensions) if extensions is not None else (), rest=rest)
 
 
 def resolve_identity(extensions: Mapping[str, Extension]) -> IdentityContribution | None:

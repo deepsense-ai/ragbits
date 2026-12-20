@@ -104,7 +104,9 @@ class _SPAStaticFiles(StaticFiles):
         its own base from ``document.baseURI``.
         """
         depth = path.rstrip("/").count("/") + (1 if path.endswith("/") else 0)
-        html = (Path(self.directory) / "index.html").read_text(encoding="utf-8")  # type: ignore[arg-type]
+        if self.directory is None:
+            raise RuntimeError("The web app needs a frontend directory to serve index.html")
+        html = (Path(self.directory) / "index.html").read_text(encoding="utf-8")
         if depth:
             tag = f'<base href="{"../" * depth}">'
             html = html.replace("<head>", f"<head>{tag}", 1) if "<head>" in html else tag + html
@@ -123,6 +125,19 @@ def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:
             "(cd channels/web && npm install && npm run build --workspace=apps/chat)"
         )
     return frontend_dir
+
+
+def _ui_strings(values: Sequence[str], parameter: str) -> list[str]:
+    """Copy and check all entries before a setter changes the published settings."""
+    if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
+        raise TypeError(f"{parameter} must be a sequence of strings")
+    result = list(values)
+    for index, value in enumerate(result):
+        if not isinstance(value, str):
+            raise TypeError(f"{parameter}[{index}] must be a string")
+        if not value.strip():
+            raise ValueError(f"{parameter}[{index}] must be nonempty")
+    return result
 
 
 @dataclass
@@ -208,22 +223,19 @@ class WebChannel:
 
     def set_conversation_starters(self, starters: Sequence[str]) -> WebChannel:
         """The clickable prompt chips under the welcome message."""
-        if isinstance(starters, str):
-            raise TypeError("starters must be a sequence of strings")
-        self._ui_config().conversation_starters = list(starters)
+        self._ui_config().conversation_starters = _ui_strings(starters, "starters")
         return self
 
     def set_themes(self, themes: Sequence[str], *, default: str | None = None) -> WebChannel:
         """Which themes the frontend's switcher offers (and which one a fresh browser starts on)."""
-        if isinstance(themes, str):
-            raise TypeError("themes must be a sequence of strings")
+        themes = _ui_strings(themes, "themes")
         if not themes:
             raise ValueError("at least one theme is required")
         chosen = default if default is not None else themes[0]
         if chosen not in themes:
-            raise ValueError(f"default theme {chosen!r} is not in {list(themes)!r}")
+            raise ValueError(f"default theme {chosen!r} is not in {themes!r}")
         ui = self._ui_config()
-        ui.themes = list(themes)
+        ui.themes = themes
         ui.default_theme = chosen
         return self
 

@@ -26,6 +26,7 @@ from rb2.core.config import shutdown_budget_s
 from rb2.core.extension import Extension, ServerContext
 from rb2.core.identity import UserDirectory
 from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs, start_channel
+from rb2.core.schemas import run_schema_worker
 from rb2.db import Database, apply_schemas
 from rb2.history import replication
 from rb2.history.config import (
@@ -249,33 +250,20 @@ class ApplicationLifecycle:
         self._running = True
         try:
             async with AsyncExitStack() as resources:
+                resources.enter_context(self.runtime._claim_lifespan())
                 resources.callback(self._reset_shutdown_deadline)
                 database = self._injected_db if self._injected_db is not None else self._db_factory()
                 resources.callback(self._release_database, database, app)
-                # Schema application is one synchronous transaction. Cancellation must join the
-                # worker before releasing its database; cancelling to_thread alone cannot stop it.
-                schema_task = asyncio.create_task(
-                    asyncio.to_thread(apply_schemas, database, self.config.schemas, self.config.schema_owners)
+                actions = await run_schema_worker(
+                    apply_schemas, database, self.config.schemas, self.config.schema_owners
                 )
-                try:
-                    actions = await asyncio.shield(schema_task)
-                except asyncio.CancelledError:
-                    # A second cancellation must not cancel the joining task either: the
-                    # synchronous worker still owns a transaction until it actually returns.
-                    while not schema_task.done():
-                        try:
-                            await asyncio.shield(schema_task)
-                        except asyncio.CancelledError:
-                            continue
-                    schema_task.result()
-                    raise
                 logger.info("database %s: %s", database.path, ", ".join(f"{m}={a}" for m, a in sorted(actions.items())))
                 target = aggregate_target()
                 if target is not None:
                     resources.callback(setattr, database, "outbox_writer", database.outbox_writer)
                     replication.install(database)
                 self._publish_state(app, database)
-                self.runtime.open(database, app.state.adapters, user_names=_user_names_via(user_directory(app)))
+                self.runtime._attach(database, app.state.adapters, user_names=_user_names_via(user_directory(app)))
                 self._warn_identity()
                 if target is not None:
                     reader = AggregateReader(*target)

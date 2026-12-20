@@ -55,7 +55,7 @@ def route_gate(extension_id: str) -> Callable[[HTTPConnection], Awaitable[None]]
 
 
 class FeatureSwitch(BaseModel):
-    enabled: bool
+    enabled: bool = Field(strict=True)
     updated_by: str | None = Field(default=None, max_length=320)
 
 
@@ -67,7 +67,9 @@ def feature_flags_router() -> APIRouter:
     async def list_features(request: Request) -> dict:
         runtime = request.app.state.runtime
         states = await runtime.feature_flag_states()
-        off = await runtime.switched_off()
+        # Base panels on this listing's flag snapshot, even if a switch arrived during the read.
+        off = {state.id for state in states if not state.enabled}
+        off.update(name for name, config in runtime.feature_config().items() if config.get("enabled") is False)
         panels = {
             name: extension.console.panel
             for name, extension in runtime.extensions.items()

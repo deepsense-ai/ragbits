@@ -159,6 +159,7 @@ def test_class_adapters_can_serve_distinct_agents_of_the_same_framework():
     app = rb2.create_app().add_adapter(first).add_adapter(second)
     assert app.agents()["one"].framework == "claude_agent"
     assert app.fastapi(extensions={}).state.configuration.adapters == {"one": first, "two": second}
-    app.add_adapter(PiAgentAdapter(model="test", provider="test", sdk="one"), channel="slack")
     with pytest.raises(ValueError, match="framework"):
-        app.fastapi(extensions={})
+        app.add_adapter(PiAgentAdapter(model="test", provider="test", sdk="one"), channel="slack")
+    assert app.agents()["one"].by_channel == {}
+    assert app.fastapi(extensions={}).state.configuration.adapters == {"one": first, "two": second}

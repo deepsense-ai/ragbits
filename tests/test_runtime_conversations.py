@@ -205,7 +205,7 @@ async def test_hook_failure_rolls_back_core_shares_and_replication_together(conv
     assert shares.create_share("tenant", "conversation", "bob", "alice")
 
     def refuse(txn, tenant, cid):
-        assert txn.module_id == "refuse"
+        assert txn.module_id == "stop_erase"
         assert txn.prefix(AGUI_EVENTS, tenant, cid) == []
         assert txn.prefix("shares/conversation_shares", tenant, cid) == []
         raise RuntimeError("cannot erase extension rows")
@@ -213,8 +213,9 @@ async def test_hook_failure_rolls_back_core_shares_and_replication_together(conv
     runtime = AgentRuntime(
         conversation_db,
         extensions={
+            # Id order must run this failure after the shares hook, regardless of insertion order.
+            "stop_erase": Extension(id="stop_erase", data=Data(erasure=Erasure(conversation=refuse))),
             "shares": shares_extension(),
-            "refuse": Extension(id="refuse", data=Data(erasure=Erasure(conversation=refuse))),
         },
     )
     tables = [

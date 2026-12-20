@@ -9,12 +9,13 @@ row means the declared default.
 
 Every chokepoint asks on the request path, so reads must be cheap: :class:`FeatureFlags` keeps the
 whole table as one in-process snapshot, re-read when it is older than :data:`FEATURE_FLAG_TTL_S`,
-and replaced at once by a local write. A switch made on another instance sharing the database is
+and invalidated at once by a local write. A switch made on another instance sharing the database is
 seen here within that TTL; one made through this instance is seen immediately.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Callable, Mapping
@@ -54,7 +55,9 @@ def feature_payload(extension: Extension) -> dict:
             if getattr(extension, part) is not None:
                 raise ValueError(f"extension {extension.id!r} contributes {part} and cannot set enabled=False")
     try:
-        return json.loads(json.dumps(payload, allow_nan=False))
+        # Encode as UTF-8 here as well. Escaped lone surrogates survive a JSON
+        # round trip but fail when a channel writes the response to the wire.
+        return json.loads(json.dumps(payload, allow_nan=False, ensure_ascii=False).encode("utf-8"))
     except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError(f"extension {extension.id!r} config() must return a JSON object: {exc}") from exc
 
@@ -95,6 +98,16 @@ class FeatureFlagState:
         }
 
 
+class _Snapshot:
+    """One generation of the cache. In-flight reads may finish only into their own generation."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self.lock = asyncio.Lock()
+        self.rows: dict[str, dict] = {}
+        self.loaded_at: float | None = None
+
+
 class FeatureFlags:
     """The flagged extensions of one application and their current answers.
 
@@ -112,8 +125,10 @@ class FeatureFlags:
         self.defaults: dict[str, bool] = dict(sorted((defaults or {}).items()))
         self._ttl_s = ttl_s
         self._clock = clock
-        self._rows: dict[str, dict] = {}
-        self._loaded_at: float | None = None
+        for name, value in self.defaults.items():
+            if not isinstance(value, bool):
+                raise TypeError(f"feature flag {name!r} default must be a boolean")
+        self._snapshot: _Snapshot | None = None
 
     @property
     def flagged(self) -> frozenset[str]:
@@ -121,8 +136,7 @@ class FeatureFlags:
 
     def invalidate(self) -> None:
         """Forget the current database's snapshot before refreshing or detaching it."""
-        self._rows = {}
-        self._loaded_at = None
+        self._snapshot = None
 
     async def enabled(self, db: Database | None) -> dict[str, bool]:
         """``{extension id: on?}`` for every flagged extension, from a snapshot at most a TTL old.
@@ -133,8 +147,10 @@ class FeatureFlags:
             return {}
         if db is None:
             return self.defaults.copy()
-        await self._refresh(db)
-        return {ext_id: self._enabled(ext_id) for ext_id in self.defaults}
+        rows = await self._refresh(db)
+        return {
+            name: bool(rows[name]["enabled"]) if name in rows else default for name, default in self.defaults.items()
+        }
 
     async def is_enabled(self, db: Database | None, extension_id: str) -> bool:
         if extension_id not in self.defaults:
@@ -143,43 +159,48 @@ class FeatureFlags:
 
     async def states(self, db: Database) -> list[FeatureFlagState]:
         """Every flagged extension with its current answer, read fresh — the console's listing."""
-        self.invalidate()
-        await self._refresh(db)
-        return [self._state(ext_id) for ext_id in self.defaults]
+        if not self.defaults:
+            return []
+        rows = await self._refresh(db, fresh=True)
+        return [self._state(ext_id, rows.get(ext_id, {})) for ext_id in self.defaults]
 
     async def set(self, db: Database, extension_id: str, enabled: bool, *, by: str | None) -> FeatureFlagState:
         """Record the operator's answer for one flagged extension and apply it here at once."""
         if extension_id not in self.defaults:
             raise UnknownFeatureFlag(extension_id)
-        row = {"enabled": bool(enabled), "updated_at": datetime.now(timezone.utc), "updated_by": by}
+        if not isinstance(enabled, bool):
+            raise TypeError(f"feature flag {extension_id!r} enabled must be a boolean")
+        row = {"enabled": enabled, "updated_at": datetime.now(timezone.utc), "updated_by": by}
 
         def write(txn: WriteView) -> None:
             txn.put(FEATURE_FLAGS, (extension_id,), row)
 
-        await db.awrite(write, HOST.module_id, replicate=False)
-        self._rows[extension_id] = row
-        return self._state(extension_id)
+        try:
+            await db.awrite(write, HOST.module_id, replicate=False)
+        finally:
+            # Even a cancelled write may have committed. The next reader must see
+            # the database's answer, regardless of which worker completed last.
+            self.invalidate()
+        return self._state(extension_id, row)
 
-    async def _refresh(self, db: Database) -> None:
-        now = self._clock()
-        if self._loaded_at is not None and now - self._loaded_at < self._ttl_s:
-            return
-
+    async def _refresh(self, db: Database, *, fresh: bool = False) -> dict[str, dict]:
         def read(view: ReadView) -> dict[str, dict]:
             return {key[0]: value for key, value in view.prefix(FEATURE_FLAGS)}
 
-        self._rows = await db.aread(read)
-        self._loaded_at = now
+        if self._snapshot is None or self._snapshot.db is not db:
+            self._snapshot = _Snapshot(db)
+        snapshot = self._snapshot
+        async with snapshot.lock:
+            now = self._clock()
+            if fresh or snapshot.loaded_at is None or now - snapshot.loaded_at >= self._ttl_s:
+                snapshot.rows = await db.aread(read)
+                snapshot.loaded_at = now
+            return snapshot.rows
 
-    def _enabled(self, extension_id: str) -> bool:
-        row = self._rows.get(extension_id)
-        return self.defaults[extension_id] if row is None else bool(row["enabled"])
-
-    def _state(self, extension_id: str) -> FeatureFlagState:
-        row = self._rows.get(extension_id) or {}
+    def _state(self, extension_id: str, row: dict) -> FeatureFlagState:
         return FeatureFlagState(
             id=extension_id,
-            enabled=self._enabled(extension_id),
+            enabled=bool(row.get("enabled", self.defaults[extension_id])),
             default=self.defaults[extension_id],
             updated_at=row.get("updated_at"),
             updated_by=row.get("updated_by"),

@@ -8,8 +8,10 @@ extension set; discovery cannot reconstruct arbitrary application configuration.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+import asyncio
+from collections.abc import Callable, Mapping
+from contextvars import copy_context
+from typing import Any, TypeVar
 
 from rb2.core.extension import discover_extensions, extension_distribution
 from rb2.db import Schema
@@ -32,8 +34,8 @@ def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, 
     # same table set and a file moved between them needs no migration.
     schemas: dict[str, Schema] = {"core": CORE_SCHEMA, HOST.module_id: HOST_SCHEMA}
     for ext in (extensions if extensions is not None else discover_extensions()).values():
-        if getattr(ext, "schema", None) is not None:
-            schemas[ext.id] = ext.schema
+        if (schema := getattr(ext, "schema", None)) is not None:
+            schemas[ext.id] = schema
     return schemas
 
 
@@ -50,3 +52,25 @@ def schema_owners(extensions: Mapping[str, Any] | None = None) -> dict[str, str]
         if getattr(ext, "schema", None) is not None:
             owners[ext.id] = extension_distribution(ext.id) or UNPACKAGED_OWNER
     return owners
+
+
+_T = TypeVar("_T")
+
+
+async def run_schema_worker(apply: Callable[..., _T], *args: Any) -> _T:
+    """Join schema application before the host releases the database, even on repeated cancellation."""
+    # asyncio.run cancels every Task on shutdown, including a shielded
+    # to_thread Task. An executor Future still tracks the worker to completion.
+    task = asyncio.get_running_loop().run_in_executor(None, copy_context().run, apply, *args)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                continue
+        if not task.cancelled():
+            # Retrieve a late failure without replacing the caller's cancellation.
+            task.exception()
+        raise

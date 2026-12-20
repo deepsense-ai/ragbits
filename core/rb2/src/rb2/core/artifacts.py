@@ -91,7 +91,12 @@ class UploadLimits:
         if self.allowed_mime_types is not None:
             if isinstance(self.allowed_mime_types, str):
                 raise ValueError("upload limit allowed_mime_types must be a sequence of types, not one string")
-            types = tuple(str(mime) for mime in self.allowed_mime_types)
+            types = tuple(self.allowed_mime_types)
+            for index, mime in enumerate(types):
+                if not isinstance(mime, str):
+                    raise TypeError(f"allowed_mime_types[{index}] must be a string")
+                if not mime.strip():
+                    raise ValueError(f"allowed_mime_types[{index}] must be nonempty")
             if not types:
                 raise ValueError("upload limit allowed_mime_types must list at least one type, or be None for any")
             object.__setattr__(self, "allowed_mime_types", types)
