@@ -123,7 +123,7 @@ describe('settings plugin', () => {
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
         const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!
         expect(JSON.parse(String(put[1]!.body))).toEqual({ values: { tone: 'warm', verbose: true } })
-        expect(gear).toHaveFocus()
+        await waitFor(() => expect(gear).toHaveFocus())
     })
 
     it('keeps typed values and shows the reason when a save fails', async () => {
