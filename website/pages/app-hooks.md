@@ -230,11 +230,12 @@ catalog = rb2.DeclaredToolCatalog(
 app.use(rb2.tool_console(catalog))
 ```
 
-- `declare_tool` reads the schemas from the type annotations and the descriptions from the docstring's `Args:` section, without calling the function.
+- `declare_tool` reads the schemas from the type annotations and the descriptions from the docstring's `Args:` section, without calling the function. Without `name=`, the tool takes the function's own name, so `rb2.declare_tool(find_order, ...)` declares `find_order`. Pass `name=` for an alias, and for a lambda or `functools.partial`, which have no name to take.
 - `hidden_parameters` are the ones your application supplies itself, such as a client or the caller. They never become arguments. The catalog's second argument returns the handler for one call with those filled in, or `None` to refuse. `operator` is the console user's sign-in subject, set by the launcher.
 - Annotations are `title`, `group`, `read_only`, `destructive`, `idempotent`, `open_world` and `scope`, set with `rb2.annotate_tool` or `annotations=rb2.ToolAnnotations(...)`. They are claims: nothing checks that a `read_only` tool writes nothing.
 - The console asks for a second click before calling a tool that claims `destructive`. `rb2.ConsoleTool(declaration, confirm=True)` asks for one without that claim, and can override `title` and `group` for the console alone.
 - At server start every listed tool's input schema is checked against what all adapters can serve. A parameter outside that set, such as an open `dict`, a `set` or a tuple, stops the start and is named.
+- For tools that need nothing from your application to run, `rb2.DeclaredToolCatalog.from_handlers([lookup_rate, convert])` declares each under its function name and runs it as is for any operator. Pass a dict such as `{"rates__lookup": lookup_rate}` for aliases. Every parameter becomes an argument for the operator to fill, so a handler that takes a client, the caller or `self` belongs in the full form above. Only the handlers you list are served.
 - Tools that extensions contribute are listed after yours, and a name you list stays yours. `rb2.tool_console()` with no catalog lists only theirs, and `include_extensions=False` only yours.
 
 Listing needs the console permission `admin:tools:read` and calling needs `admin:tools:run`. Of the built-in roles only Administrator holds them, because a call reaches the tool's live integrations. The operator fills a form drawn from the input schema, or JSON. Invalid arguments are refused before the tool runs, and a tool that raises shows its exception type and message, screened for credentials.

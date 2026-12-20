@@ -33,6 +33,9 @@ class _Unspecified:
 
 _INFER_OUTPUT: Final = object()
 
+#: A tool name every adapter and client accepts.
+_NAME: Final = re.compile(r"[a-zA-Z0-9_-]{1,64}")
+
 UNSPECIFIED: Final = _Unspecified()
 """``declare_tool(..., output_type=UNSPECIFIED)``: the tool declares no output schema.
 
@@ -93,7 +96,7 @@ class ToolDeclaration(ToolDescriptor):
 def declare_tool(
     handler: Callable[..., Any],
     *,
-    name: str,
+    name: str | None = None,
     description: str | None = None,
     hidden_parameters: Collection[str] = frozenset(),
     output_type: Any = _INFER_OUTPUT,
@@ -107,8 +110,14 @@ def declare_tool(
     describes the model-visible value when the handler returns an SDK-specific result envelope;
     :data:`UNSPECIFIED` declares none, and ``output_schema`` is then ``None``.
     ``annotations`` default to those ``rb2.annotate_tool`` put on ``handler``.
+
+    ``name`` defaults to the handler's own ``__name__`` when that is an ordinary function name
+    (``find_order``). A lambda, a ``functools.partial`` or any other callable without one needs an
+    explicit ``name``, which is also how a tool gets an alias (``name="orders__find"``).
     """
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
+    if name is None:
+        name = _inferred_name(handler)
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise ValueError(f"Invalid tool name: {name!r}")
     if isinstance(hidden_parameters, str):
         raise TypeError("hidden_parameters must be a collection of parameter names")
@@ -148,3 +157,11 @@ def declare_tool(
         input_model=model,
         annotations=annotations if annotations is not None else tool_annotations_of(handler),
     )
+
+
+def _inferred_name(handler: Callable[..., Any]) -> str:
+    """``handler.__name__`` when it is an ordinary function name and a valid tool name."""
+    inferred = getattr(handler, "__name__", None)
+    if not isinstance(inferred, str) or not inferred.isidentifier() or not _NAME.fullmatch(inferred):
+        raise ValueError(f"cannot infer a tool name from {handler!r}; pass name=")
+    return inferred

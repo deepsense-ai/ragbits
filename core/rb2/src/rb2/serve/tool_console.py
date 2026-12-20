@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from rb2.core.extension import Extension, Server, ServerContext
 from rb2.core.redaction import redact_value
-from rb2.core.tool_declaration import ToolDeclaration
+from rb2.core.tool_declaration import ToolDeclaration, declare_tool
 from rb2.core.tool_schema import validate_declarations
 from rb2.core.tools import ToolDescriptor, ToolSpec
 
@@ -126,6 +126,8 @@ class DeclaredToolCatalog:
             [search_declaration, send_declaration],
             lambda declaration, operator: partial(HANDLERS[declaration.name], operator=operator),
         )
+
+    Handlers with nothing hidden to supply use :meth:`from_handlers` instead.
     """
 
     def __init__(self, tools: Iterable[ToolDeclaration | ConsoleTool], bind: Binder) -> None:
@@ -141,6 +143,45 @@ class DeclaredToolCatalog:
         self._tools = tuple(listed)
         self._declarations = declarations
         self._bind = bind
+
+    @classmethod
+    def from_handlers(
+        cls, handlers: Iterable[Callable[..., Any]] | Mapping[str, Callable[..., Any]]
+    ) -> DeclaredToolCatalog:
+        """A catalog of simple handlers that need nothing from the application to run.
+
+        Each handler is declared with :func:`rb2.declare_tool` under its own function name; a
+        mapping lists them under explicit aliases instead (``{"orders__find": find_order}``). Every
+        argument is the model's or operator's to fill, so the handler runs as is for any operator.
+        A handler that needs a trusted value — a client, the caller, an unbound ``self`` — belongs in
+        the constructor with ``hidden_parameters`` and a binder that supplies it. Only the handlers
+        given are listed. The whole list is declared before the catalog exists, so an invalid
+        handler leaves nothing half-built::
+
+            catalog = rb2.DeclaredToolCatalog.from_handlers([find_order, list_orders])
+        """
+        if isinstance(handlers, str | bytes) or callable(handlers) or not isinstance(handlers, Iterable):
+            raise TypeError("DeclaredToolCatalog.from_handlers takes a collection of handlers, even for one")
+        named = list(handlers.items()) if isinstance(handlers, Mapping) else [(None, handler) for handler in handlers]
+        declared: list[ToolDeclaration] = []
+        runs: dict[str, Callable[..., Any]] = {}
+        for name, handler in named:
+            if isinstance(handler, ToolDeclaration) or not callable(handler):
+                raise TypeError(
+                    f"DeclaredToolCatalog.from_handlers takes functions, got {handler!r}; "
+                    "list declarations with DeclaredToolCatalog(tools, bind)"
+                )
+            if "self" in inspect.signature(handler).parameters:
+                raise TypeError(
+                    f"{getattr(handler, '__qualname__', handler)!r} needs its owner bound; "
+                    "use DeclaredToolCatalog(tools, bind) or pass a bound method"
+                )
+            declaration = declare_tool(handler, name=name)
+            if declaration.name in runs:
+                raise ValueError(f"tool {declaration.name!r} is listed twice")
+            declared.append(declaration)
+            runs[declaration.name] = handler
+        return cls(declared, lambda declaration, operator: runs[declaration.name])
 
     async def tools(self) -> Sequence[ConsoleTool]:
         return self._tools

@@ -307,3 +307,58 @@ def test_a_class_tools_annotations_reach_the_bound_spec_and_the_console_wire(lau
     )
     assert listed["output_schema"] is None
     assert called["result"] == ["op:mon"]
+
+
+# --- DeclaredToolCatalog.from_handlers ---------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_from_handlers_declares_each_under_its_own_name_and_binds_it_for_anyone() -> None:
+    catalog = DeclaredToolCatalog.from_handlers([lookup, explode])
+
+    assert isinstance(catalog, ToolCatalog)
+    assert [declaration.name for declaration in catalog.declarations] == ["lookup", "explode"]
+    spec = await catalog.bind("lookup", "someone")
+    assert await spec.raw_handler(key="x") == "x"
+    assert await (await catalog.bind("lookup", None)).raw_handler(key="y") == "y"
+    assert await catalog.bind("missing", "someone") is None
+
+
+@pytest.mark.asyncio
+async def test_from_handlers_takes_explicit_aliases_from_a_mapping() -> None:
+    catalog = DeclaredToolCatalog.from_handlers({"keys__lookup": lookup})
+
+    assert [declaration.name for declaration in catalog.declarations] == ["keys__lookup"]
+    assert [declaration.method_name for declaration in catalog.declarations] == ["lookup"]
+    assert await catalog.bind("lookup", "op") is None
+    assert await (await catalog.bind("keys__lookup", "op")).raw_handler(key="x") == "x"
+
+
+def test_from_handlers_still_refuses_invalid_arguments_before_the_tool_runs(launcher) -> None:
+    app = FastAPI()
+    for router in tool_console(DeclaredToolCatalog.from_handlers([lookup])).routers:
+        app.include_router(router)
+    client = TestClient(app)
+
+    listed = client.get(TOOLS, headers=launcher.headers("tools-read")).json()["tools"]
+    assert [tool["name"] for tool in listed] == ["lookup"]
+    refused = client.post(f"{TOOLS}/lookup/call", json={"arguments": {}}, headers=launcher.headers("tools-run"))
+    assert refused.status_code == 422
+    assert client.post(f"{TOOLS}/lookup/call", json={"arguments": {"key": "x"}}).status_code == 401
+
+
+def test_from_handlers_refuses_what_needs_the_application() -> None:
+    class Owner:
+        async def find(self, key: str) -> str:
+            return key
+
+    with pytest.raises(TypeError, match="owner bound"):
+        DeclaredToolCatalog.from_handlers([Owner.find])
+    with pytest.raises(TypeError, match="collection"):
+        DeclaredToolCatalog.from_handlers(lookup)
+    with pytest.raises(TypeError, match="functions"):
+        DeclaredToolCatalog.from_handlers([declare_tool(lookup)])
+    with pytest.raises(ValueError, match="pass name="):
+        DeclaredToolCatalog.from_handlers([partial(lookup)])
+    with pytest.raises(ValueError, match="twice"):
+        DeclaredToolCatalog.from_handlers([lookup, lookup])

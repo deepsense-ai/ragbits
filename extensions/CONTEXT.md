@@ -148,7 +148,8 @@ renders it in a sandboxed frame on the Plugins page for operators with feature r
 The tools an application or an extension (`Extension.console_tools`) lets an operator list and call
 from the console's Tools page, each bound by its owner for that operator; the application's catalog
 lists first and owns a name it shares. `rb2.DeclaredToolCatalog` is the common one: fixed
-declarations and one bind function.
+declarations and one bind function. `DeclaredToolCatalog.from_handlers` builds one from plain
+functions with no hidden parameters, run as is for any operator.
 _Avoid_: tool registry, tool list, console tools (bare, for the catalog)
 
 **Tool-result screen**:

@@ -75,3 +75,23 @@ def test_invalid_contract_fails_before_binding() -> None:
         declare_tool(summarize, name="bad.name")
     with pytest.raises(ValueError, match="unknown hidden"):
         declare_tool(summarize, name="summarize", hidden_parameters=frozenset({"missing"}))
+
+
+def test_the_name_defaults_to_an_ordinary_function_name_and_an_alias_wins() -> None:
+    declaration = declare_tool(summarize, hidden_parameters=frozenset({"context"}))
+    assert (declaration.name, declaration.method_name) == ("summarize", "summarize")
+    assert declaration.input_model.__name__ == "summarizeInput"
+
+    aliased = declare_tool(summarize, name="items__summarize", hidden_parameters=frozenset({"context"}))
+    assert (aliased.name, aliased.method_name) == ("items__summarize", "summarize")
+    assert aliased.parameters == declaration.parameters
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [lambda x: x, partial(summarize, context="trusted")],
+    ids=["lambda", "partial"],
+)
+def test_a_callable_without_an_ordinary_name_needs_one(handler) -> None:
+    with pytest.raises(ValueError, match="pass name="):
+        declare_tool(handler)
