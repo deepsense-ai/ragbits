@@ -7,7 +7,7 @@ the model only for a handler that asked for one.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 import pytest
 import rb2
@@ -139,16 +139,49 @@ def test_a_full_signature_handler_with_a_typed_annotation_is_wrapped():
     assert seen["settings"] == Preferences()
 
 
-def test_an_unresolvable_string_annotation_keeps_the_dict():
+def test_an_unresolvable_string_annotation_keeps_the_dict_and_says_so(caplog):
     seen: dict = {}
 
     def handler(user_input, settings: NotDefinedAnywhere):  # noqa: F821 — deliberately unresolvable
         seen["settings"] = settings
         return _nothing()
 
-    wrapped = _agent_function(handler, "helpdesk")
+    with caplog.at_level("WARNING", logger="serve"):
+        wrapped = _agent_function(handler, "helpdesk")
     wrapped(user_input="hi", agui_history=[], agent_history=[], user_context=None, settings={"tone": "x"})
     assert seen["settings"] == {"tone": "x"}
+    assert "agent 'helpdesk'" in caplog.text
+    assert "NotDefinedAnywhere" in caplog.text
+
+
+def _optional_union(user_input, settings: Preferences | None):
+    return _nothing()
+
+
+def _optional_typing(user_input, settings: Optional[Preferences]):  # noqa: UP045 — the spelling under test
+    return _nothing()
+
+
+@pytest.mark.parametrize("handler", [_optional_union, _optional_typing])
+def test_an_optional_model_annotation_receives_the_model(handler):
+    wrapped = _agent_function(handler, "helpdesk")
+    assert wrapped.settings_model is Preferences
+
+
+def test_a_model_defined_in_the_enclosing_function_resolves_through_the_closure():
+    class Local(BaseModel):
+        tone: str = "friendly"
+
+    seen: dict = {}
+
+    def handler(user_input, settings: Local):
+        seen["settings"] = settings
+        seen["model"] = Local
+        return _nothing()
+
+    wrapped = _agent_function(handler, "helpdesk")
+    wrapped(user_input="hi", agui_history=[], agent_history=[], user_context=None, settings={"tone": "x"})
+    assert seen["settings"] == Local(tone="x")
 
 
 # --- validation of the published values --------------------------------------------------------

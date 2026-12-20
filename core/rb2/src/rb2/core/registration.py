@@ -41,13 +41,15 @@ from __future__ import annotations
 
 import importlib.metadata
 import inspect
+import logging
 import re
+import types
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, update_wrapper
-from typing import Any, Generic, Protocol, TypeVar
+from typing import Any, Generic, Protocol, TypeVar, Union, get_args, get_origin
 
 from ag_ui.core import (
     AudioInputContent,
@@ -65,6 +67,8 @@ from .discovery import unique_entry_points
 from .events import is_resume, last_user_message
 from .extension import ExtensionRoster, RestPlacement, resolve_roster, validate_extension_id
 from .scopes import scopes_of
+
+logger = logging.getLogger("serve")
 
 
 class AgentFunction(Protocol):
@@ -133,13 +137,15 @@ class _SelectedInputs:
         return self.handler(**selected)
 
 
-def _settings_model(handler: _Handler, param: inspect.Parameter | None) -> type[BaseModel] | None:
+def _settings_model(handler: _Handler, param: inspect.Parameter | None, name: str = "") -> type[BaseModel] | None:
     """The pydantic model class ``settings`` is annotated with, or ``None`` for the dict contract.
 
-    Only a concrete ``BaseModel`` subclass opts in. A string annotation (``from __future__ import
-    annotations``) is evaluated alone, in the handler's module, so another parameter annotated with
-    a ``TYPE_CHECKING``-only import cannot break registration. An annotation that does not resolve
-    keeps the dict, as it did before typed settings existed.
+    Only a concrete ``BaseModel`` subclass opts in, alone or as ``Model | None``. A string
+    annotation (``from __future__ import annotations``) is evaluated alone, in the handler's module
+    and closure, so another parameter annotated with a ``TYPE_CHECKING``-only import cannot break
+    registration. An annotation that does not resolve keeps the dict, as it did before typed
+    settings existed, and says so in a warning: otherwise a model defined inside a function would
+    silently reach the handler as a dict.
     """
     if param is None:
         return None
@@ -148,11 +154,21 @@ def _settings_model(handler: _Handler, param: inspect.Parameter | None) -> type[
         target = inspect.unwrap(handler)
         if not hasattr(target, "__globals__"):
             target = getattr(type(target), "__call__", target)
-        namespace = dict(getattr(target, "__globals__", {}))
+        namespace = {**getattr(target, "__globals__", {}), **_closure_names(target)}
         try:
             annotation = eval(annotation, namespace)  # noqa: S307 — the app's own annotation, as get_type_hints does
         except Exception:  # noqa: BLE001 — an unresolvable annotation keeps the dict contract
+            where = f"agent {name!r}: " if name else ""
+            logger.warning(
+                "%ssettings annotation %r does not resolve where the handler is defined, so the handler "
+                "receives the settings dict. Define the model at module level to receive it validated.",
+                where,
+                param.annotation,
+            )
             return None
+    if get_origin(annotation) in (Union, types.UnionType):
+        members = [arg for arg in get_args(annotation) if arg is not type(None)]
+        annotation = members[0] if len(members) == 1 else None
     if (
         isinstance(annotation, type)
         and issubclass(annotation, BaseModel)
@@ -161,6 +177,14 @@ def _settings_model(handler: _Handler, param: inspect.Parameter | None) -> type[
     ):
         return annotation
     return None
+
+
+def _closure_names(function: Any) -> dict[str, Any]:
+    """The variables ``function`` closes over, for resolving its string annotations."""
+    try:
+        return dict(inspect.getclosurevars(function).nonlocals)
+    except (TypeError, ValueError):
+        return {}
 
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
@@ -208,7 +232,7 @@ def _agent_function(handler: _Handler, name: str) -> AgentFunction:
     for target in (handler, getattr(handler, "__call__", None)):
         if inspect.iscoroutinefunction(target) or inspect.isgeneratorfunction(target):
             raise TypeError(f"agent {name!r} must return an async iterator. Yield events inside async def")
-    settings_model = _settings_model(handler, signature.parameters.get("settings"))
+    settings_model = _settings_model(handler, signature.parameters.get("settings"), name)
     if inputs == _AGENT_ARGUMENTS and settings_model is None:
         return handler
     return _SelectedInputs(handler, inputs, settings_model, name)
