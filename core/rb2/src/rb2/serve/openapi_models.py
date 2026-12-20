@@ -189,7 +189,7 @@ class WebConfig(_Open):
 
     authentication: dict[str, Any] = Field(description="Public sign-in metadata.")
     features: dict[str, dict[str, Any]] = Field(
-        description="Public configuration by extension id. `{\"enabled\": false}` marks a switched-off feature; "
+        description='Public configuration by extension id. `{"enabled": false}` marks a switched-off feature; '
         "an absent key, an absent feature."
     )
     customization: Any = None

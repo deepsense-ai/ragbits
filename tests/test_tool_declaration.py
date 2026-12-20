@@ -84,7 +84,7 @@ def test_the_name_defaults_to_an_ordinary_function_name_and_an_alias_wins() -> N
 
     aliased = declare_tool(summarize, name="items__summarize", hidden_parameters=frozenset({"context"}))
     assert (aliased.name, aliased.method_name) == ("items__summarize", "summarize")
-    assert aliased.parameters == declaration.parameters
+    assert aliased.parameters == {**declaration.parameters, "title": "items__summarizeInput"}
 
 
 @pytest.mark.parametrize(

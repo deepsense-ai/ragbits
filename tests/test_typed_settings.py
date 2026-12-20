@@ -178,3 +178,21 @@ def test_a_non_mapping_reads_as_no_settings():
 def test_a_model_instance_passes_through():
     prefs = Preferences(tone="concise")
     assert typed_settings(Preferences, prefs) is prefs
+
+
+async def test_typed_settings_reach_an_imperative_handler_in_an_offline_turn():
+    from pydantic_ai import Agent
+    from pydantic_ai.models.test import TestModel
+    from rb2.adapters.pydantic import stream_run
+    from rb2.testing import TestClient
+
+    def reply(user_input, settings: Preferences):
+        agent = Agent(TestModel(custom_output_text=f"{settings.tone} {settings.max_sources}"))
+        return stream_run(agent.run_stream_events(user_input))
+
+    app = rb2.create_app(discover_extensions=False)
+    app.use(rb2.settings.settings(form=Preferences))
+    app.add_agent(handler=reply, name="helpdesk", roster=rb2.Roster.only("settings"))
+    async with TestClient(app) as client:
+        turn = await client.send("hello", forwarded_props={"user_settings": {"tone": "concise", "max_sources": 99}})
+        assert turn.text == "concise 3"

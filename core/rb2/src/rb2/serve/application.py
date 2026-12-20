@@ -82,7 +82,6 @@ from rb2.web.ui import display_name as display_name
 
 from .feature_plan import FeaturePlan
 from .mounts import LifespanFactory, Mount, MountRegistry, StaticSite
-
 from .options import ServeOptions
 
 #: Where the admin console is unless the application says otherwise: the launcher's console path,

@@ -46,7 +46,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from functools import update_wrapper
+from functools import cache, update_wrapper
 from typing import Any, Generic, Protocol, TypeVar
 
 from ag_ui.core import (
@@ -92,12 +92,11 @@ _FACTORY_ARGUMENTS = ("user_context", "settings")
 _Handler = Callable[..., AsyncIterator[Any]]
 
 
-def _declared_inputs(fn: Callable[..., Any], names: tuple[str, ...]) -> tuple[str, ...]:
-    """The ``names`` that ``fn`` takes by keyword, all of them with ``**kwargs``, in ``names`` order.
+def _declared_inputs(signature: inspect.Signature, names: tuple[str, ...]) -> tuple[str, ...]:
+    """The ``names`` that the callable takes by keyword, all of them with ``**kwargs``, in ``names`` order.
 
-    Raises ``TypeError`` or ``ValueError`` when ``fn`` cannot be called with exactly those keywords.
+    Raises ``TypeError`` or ``ValueError`` when the callable cannot be called with exactly those keywords.
     """
-    signature = inspect.signature(fn)
     params = signature.parameters
     accepts_all = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
     inputs = tuple(key for key in names if accepts_all or key in params)
@@ -199,7 +198,8 @@ def _agent_function(handler: _Handler, name: str) -> AgentFunction:
     if isinstance(handler, _SelectedInputs):
         return handler
     try:
-        inputs = _declared_inputs(handler, _AGENT_ARGUMENTS)
+        signature = inspect.signature(handler)
+        inputs = _declared_inputs(signature, _AGENT_ARGUMENTS)
     except (TypeError, ValueError) as exc:
         raise TypeError(
             f"agent {name!r}: {exc}. Declare the inputs you use by keyword: {', '.join(_AGENT_ARGUMENTS)}"
@@ -208,7 +208,7 @@ def _agent_function(handler: _Handler, name: str) -> AgentFunction:
     for target in (handler, getattr(handler, "__call__", None)):
         if inspect.iscoroutinefunction(target) or inspect.isgeneratorfunction(target):
             raise TypeError(f"agent {name!r} must return an async iterator. Yield events inside async def")
-    settings_model = _settings_model(handler, params.get("settings"))
+    settings_model = _settings_model(handler, signature.parameters.get("settings"))
     if inputs == _AGENT_ARGUMENTS and settings_model is None:
         return handler
     return _SelectedInputs(handler, inputs, settings_model, name)
@@ -403,8 +403,17 @@ def infer_framework(agent: object, name: str) -> str | None:
     return matches[0] if matches else None
 
 
-def _normalized_distribution(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
+@cache
+def _distribution_roots(name: str) -> frozenset[str]:
+    """Read only adapter dependencies, including wheels without top_level.txt on Python 3.10."""
+    try:
+        dist = importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        return frozenset()  # an optional dependency
+    declared = dist.read_text("top_level.txt")
+    if declared:
+        return frozenset(declared.split())
+    return frozenset(path.parts[0].removesuffix(".py") for path in dist.files or () if path.parts)
 
 
 def _frameworks_for_type(cls: type) -> list[str]:
@@ -413,10 +422,9 @@ def _frameworks_for_type(cls: type) -> list[str]:
     Reads distribution metadata only. An entry point without distribution metadata stays a
     candidate, so the runner type still decides for it.
     """
-    providers = importlib.metadata.packages_distributions()
     roots = {(getattr(klass, "__module__", None) or "").partition(".")[0] for klass in inspect.getmro(cls)}
-    sdks = {_normalized_distribution(dist) for root in roots for dist in providers.get(root, ())}
-    if not sdks:
+    roots.difference_update({"", "builtins"})
+    if not roots:
         return []
     frameworks = set()
     for entry_point in importlib.metadata.entry_points(group=ADAPTER_GROUP):
@@ -424,12 +432,12 @@ def _frameworks_for_type(cls: type) -> list[str]:
         if dist is None:
             frameworks.add(entry_point.name)
             continue
-        related = {_normalized_distribution(dist.metadata["Name"] or "")}
+        related = {dist.name}
         for requirement in dist.requires or ():
             match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
             if match:
-                related.add(_normalized_distribution(match.group()))
-        if related & sdks:
+                related.add(match.group())
+        if any(roots & _distribution_roots(name) for name in related):
             frameworks.add(entry_point.name)
     return sorted(frameworks)
 
@@ -440,7 +448,7 @@ def _factory_inputs(factory: Callable[..., object], name: str) -> tuple[str, ...
         if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn) or inspect.isgeneratorfunction(fn):
             raise TypeError(f"agent {name!r}: factory must return an SDK object synchronously")
     try:
-        return _declared_inputs(factory, _FACTORY_ARGUMENTS)
+        return _declared_inputs(inspect.signature(factory), _FACTORY_ARGUMENTS)
     except (TypeError, ValueError) as exc:
         raise TypeError(
             f"agent {name!r}: factory must be callable without arguments or with the keywords it declares "

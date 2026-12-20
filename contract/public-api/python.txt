@@ -30,23 +30,40 @@ class ContextBlock(kind: 'str', data: 'Any', render: 'Callable[[Any], str]', pla
 class DeclaredToolCatalog(tools: 'Iterable[ToolDeclaration | ConsoleTool]', bind: 'Binder') -> 'None'
   async bind(self, name: 'str', operator: 'str | None') -> 'ToolSpec | None'
   property declarations(self) -> 'Sequence[ToolDeclaration]'
+  from_handlers(handlers: 'Iterable[Callable[..., Any]] | Mapping[str, Callable[..., Any]]') -> 'DeclaredToolCatalog'
   async tools(self) -> 'Sequence[ConsoleTool]'
+class Disabled(id: 'str') -> None
 EVENT_NAMESPACE
 class Editable() -> None
 class Env(name: 'str') -> None
 class Epilogue(tenant_id: 'str', conversation_id: 'str', turn_index: 'int', user_text: 'str | None', assistant_text: 'str', annotations: 'dict[str, list[str]]', previous_annotations: 'dict[str, list[str]] | None', status: 'str') -> None
 EpilogueProducer
-class RagbitsApp() -> 'None'
-  add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
-  overload add_agent(self, agent: object, *, name: str, factory: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
-  overload add_agent(self, agent: None=None, *, name: str, factory: Callable[[], object], framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
-  add_agent(self, agent: 'object | None' = None, *, name: 'str', factory: 'Callable[[], object] | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
+class ExtensionRoster(extensions: 'tuple[str, ...]' = (), rest: 'RestPlacement' = 'after') -> None
+  property declared(self) -> 'bool'
+  first(*extensions: 'str') -> 'ExtensionRoster'
+  last(*extensions: 'str') -> 'ExtensionRoster'
+  only(*extensions: 'str') -> 'ExtensionRoster'
+  order(self, extensions: 'Mapping[str, Extension]', *, agent: 'str | None' = None) -> 'list[Extension]'
+FeatureEntry
+class FeatureFlagged(extension: 'Extension', default: 'bool' = True) -> None
+class InDebug(normal: 'Extension | Disabled | FeatureFlagged', debug: 'Extension | Disabled | FeatureFlagged') -> None
+class PayloadCipher
+  decrypt(self, data: 'bytes', *, tenant_id: 'str', conversation_id: 'str') -> 'bytes'
+  encrypt(self, data: 'bytes', *, tenant_id: 'str', conversation_id: 'str') -> 'bytes'
+class PersistencePolicy
+  async prepare(self, record: 'TurnRecord') -> 'TurnRecord'
+class RagbitsApp(*, discover_extensions: 'bool' = True) -> 'None'
+  add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None, roster: 'Roster | None' = None) -> 'RagbitsApp'
+  overload add_agent(self, agent: object, *, name: str, factory: None=None, handler: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  overload add_agent(self, agent: None=None, *, name: str, factory: Callable[..., object], handler: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  overload add_agent(self, agent: None=None, *, name: str, factory: None=None, handler: Callable[..., AsyncIterator[Any]], framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  add_agent(self, agent: 'object | None' = None, *, name: 'str', factory: 'Callable[..., object] | None' = None, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None, roster: 'Roster | None' = None) -> 'RagbitsApp'
   add_channel(self, channel: 'WebChannel | Extension | str') -> 'RagbitsApp'
   add_theme(self, theme: 'Extension | str') -> 'RagbitsApp'
-  overload agent(self, fn: None=None, *, handler: Callable[..., AsyncIterator[Any]], name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
-  overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> _Agent
-  overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> Callable[[_Agent], _Agent]
-  agent(self, fn: 'Callable[..., AsyncIterator[Any]] | None' = None, *, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
+  overload agent(self, fn: None=None, *, handler: Callable[..., AsyncIterator[Any]], name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> _Agent
+  overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> Callable[[_Agent], _Agent]
+  agent(self, fn: 'Callable[..., AsyncIterator[Any]] | None' = None, *, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None, roster: 'Roster | None' = None) -> 'Any'
   agents(self) -> 'dict[str, Registration]'
   app_config(self) -> 'AppConfig | None'
   background(self, name: 'str', work: 'TaskWork') -> 'RagbitsApp'
@@ -59,7 +76,7 @@ class RagbitsApp() -> 'None'
   console_url(self) -> 'str | None'
   conversations_withheld(self) -> 'bool'
   disable(self, extension_id: 'str') -> 'RagbitsApp'
-  fastapi(self, *, adapters: 'dict[str, AgentAdapter] | None' = None, db: 'Database | None' = None, erase_usage: "Literal['tombstone', 'delete']" = 'tombstone', memory_cipher: 'PayloadCipher | None' = None, epilogue: 'list[EpilogueProducer] | None' = None, classify_inline: 'bool | None' = None, epilogue_budget_s: 'float | None' = None, after_reply: 'list[AfterReplyProducer] | None' = None, extensions: 'dict[str, Extension] | None' = None, extra_routers: 'list[tuple[APIRouter, str]] | None' = None, rosters: 'Mapping[str, ExtensionRoster] | None' = None, cors_origins: 'Sequence[str] | None' = None, db_factory: 'Callable[[], Database] | None' = None, persistence_policy: 'PersistencePolicy | None' = None, defer_title: 'bool' = False, mounts: 'Sequence[Mount] | None' = None) -> 'FastAPI'
+  fastapi(self, *, adapters: 'dict[str, AgentAdapter] | None' = None, db: 'Database | None' = None, erase_usage: "Literal['tombstone', 'delete'] | None" = None, memory_cipher: 'PayloadCipher | None' = None, epilogue: 'list[EpilogueProducer] | None' = None, classify_inline: 'bool | None' = None, epilogue_budget_s: 'float | None' = None, after_reply: 'list[AfterReplyProducer] | None' = None, extensions: 'dict[str, Extension] | None' = None, extra_routers: 'list[tuple[APIRouter, str]] | None' = None, rosters: 'Mapping[str, ExtensionRoster] | None' = None, cors_origins: 'Sequence[str] | None' = None, db_factory: 'Callable[[], Database] | None' = None, persistence_policy: 'PersistencePolicy | None' = None, defer_title: 'bool | None' = None, mounts: 'Sequence[Mount] | None' = None, options: 'ServeOptions | None' = None) -> 'FastAPI'
   feature_flags(self) -> 'dict[str, bool]'
   inspect_features(self, frontend_manifest: 'str | Path | None' = None) -> 'FeaturePlan'
   mount(self, path: 'str', app: 'Any', *, name: 'str | None' = None, lifespan: 'LifespanFactory | bool' = True) -> 'RagbitsApp'
@@ -67,7 +84,7 @@ class RagbitsApp() -> 'None'
   mounts(self) -> 'list[Mount | StaticSite]'
   reset_upload_limits(self) -> 'RagbitsApp'
   routers(self) -> 'list[tuple[Any, str]]'
-  run(self, host: 'str | None' = None, port: 'int | None' = None, uds: 'str | None' = None) -> 'None'
+  run(self, host: 'str | None' = None, port: 'int | None' = None, uds: 'str | None' = None, *, options: 'ServeOptions | None' = None) -> 'None'
   set_after_reply(self, *producers: 'AfterReplyProducer') -> 'RagbitsApp'
   set_app_config(self, config: 'AppConfig') -> 'RagbitsApp'
   set_console_theme(self, name: 'str | None') -> 'RagbitsApp'
@@ -84,7 +101,16 @@ class RagbitsApp() -> 'None'
   use(self, extension: 'Extension | ExtensionSource') -> 'RagbitsApp'
   use_router(self, router: 'Any', *, prefix: 'str' = '') -> 'RagbitsApp'
   withhold_conversations(self) -> 'RagbitsApp'
+Registration
+RestPlacement
+class Roster(extensions: 'tuple[str, ...]' = (), rest: 'RestPlacement' = 'after') -> None
+  property declared(self) -> 'bool'
+  first(*extensions: 'str') -> 'ExtensionRoster'
+  last(*extensions: 'str') -> 'ExtensionRoster'
+  only(*extensions: 'str') -> 'ExtensionRoster'
+  order(self, extensions: 'Mapping[str, Extension]', *, agent: 'str | None' = None) -> 'list[Extension]'
 class Secret() -> None
+class ServeOptions(*, erase_usage: "Literal['tombstone', 'delete'] | None" = None, cors_origins: 'Sequence[str] | None' = None, persistence_policy: 'PersistencePolicy | None' = None, defer_title: 'bool | None' = None, memory_cipher: 'PayloadCipher | None' = None) -> None
 class SubagentDeclaration(agent: 'Any', driver: 'SubagentDriver', name: 'str', description: 'str', label: 'str | None', input_model: 'type[BaseModel]', output_schema: 'dict[str, Any] | None', prompt: 'Callable[[Any], str] | None' = None) -> None
   property framework(self) -> 'str'
   render_prompt(self, value: 'BaseModel') -> 'str'
@@ -113,6 +139,7 @@ class TaskState
   FINISHED = 'finished'
   FAILED = 'failed'
   CANCELLED = 'cancelled'
+TaskWork
 class ToolAnnotations(title: 'str | None' = None, group: 'str | None' = None, read_only: 'bool | None' = None, destructive: 'bool | None' = None, idempotent: 'bool | None' = None, open_world: 'bool | None' = None, scope: 'str | None' = None) -> None
   defaulted(self, **defaults: 'Any') -> 'ToolAnnotations'
 class ToolCatalog
@@ -122,9 +149,10 @@ class ToolDeclaration(name: 'str', method_name: 'str', description: 'str', param
   bind(self, handler: 'Callable[..., Any]') -> 'ToolSpec'
 class ToolDescriptor(name: 'str', method_name: 'str', description: 'str', parameters: 'dict[str, Any]', *, output_schema: 'dict[str, Any] | None' = None, annotations: 'ToolAnnotations' = <factory>) -> None
 class ToolSpec(name: 'str', method_name: 'str', description: 'str', parameters: 'dict[str, Any]', handler: 'Callable[..., Awaitable[Any]]', raw_handler: 'Callable[..., Awaitable[Any]] | None' = None, *, output_schema: 'dict[str, Any] | None' = None, annotations: 'ToolAnnotations' = <factory>) -> None
+class TurnRecord(events: 'list[dict]', memory: 'MemoryOutcome | None', usage: 'dict', llm_calls: 'list[dict]', title: 'str | None', user_text: 'str | None', extension_state: 'dict' = <factory>) -> None
 class TypedSubagentDriver
   stream_input(self, agent: 'Any', value: 'BaseModel', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome] | None'
-class UIConfig(title: 'str | None' = None, logo_url: 'str | None' = None, welcome_title: 'str | None' = None, welcome_message: 'str | None' = None, conversation_starters: 'list[str]' = <factory>, themes: 'list[str]' = <factory>, default_theme: 'str' = 'deepsense') -> None
+class UIConfig(title: 'str | None' = None, logo_url: 'str | None' = None, welcome_title: 'str | None' = None, welcome_message: 'str | None' = None, conversation_starters: 'list[str]' = <factory>, themes: 'list[str]' = <factory>, default_theme: 'str | None' = None) -> None
   to_payload(self) -> 'dict[str, Any]'
 UNSPECIFIED
 class UserContext(tenant_id: 'str', conversation_id: 'str', run_id: 'str | None' = None, user_id: 'str | None' = None, email: 'str | None' = None, groups: 'list[str]' = <factory>, roles: 'list[str]' = <factory>, scopes: 'list[str]' = <factory>, forwarded_props: 'dict[str, Any]' = <factory>, channel_id: 'str | None' = None, principal_kind: 'str' = 'person', speaker: 'dict[str, str] | None' = None, console_permissions: 'list[str]' = <factory>, console_denies: 'list[str]' = <factory>, console_role: 'str | None' = None, attachments: 'tuple[ImageInputContent | AudioInputContent | VideoInputContent | DocumentInputContent, ...]' = ()) -> None
@@ -147,12 +175,12 @@ class WebChannel(frontend_dir: 'Path | None' = None, ui: 'UIConfig' = <factory>)
 annotate_tool(*, title: 'str | None' = None, group: 'str | None' = None, read_only: 'bool | None' = None, destructive: 'bool | None' = None, idempotent: 'bool | None' = None, open_world: 'bool | None' = None, scope: 'str | None' = None) -> 'Callable[[_F], _F]'
 async annotations_card(epilogue: 'Epilogue') -> 'list[BaseEvent]'
 behind_feature_flag(extension: 'Extension | ExtensionSource', *, default: 'bool' = True) -> 'FeatureFlagged'
-create_app() -> 'RagbitsApp'
+create_app(*, discover_extensions: 'bool' = True) -> 'RagbitsApp'
 current_capabilities() -> 'Capability'
 current_context() -> 'UserContext | None'
 current_tool_call_id() -> 'str | None'
 declare_subagent(agent: 'Any', *, name: 'str', description: 'str', label: 'str | None' = None, input_type: 'type[BaseModel] | None' = None, prompt: 'Callable[[Any], str] | None' = None, framework: 'str | None' = None, driver: 'SubagentDriver | None' = None) -> 'SubagentDeclaration'
-declare_tool(handler: 'Callable[..., Any]', *, name: 'str', description: 'str | None' = None, hidden_parameters: 'Collection[str]' = frozenset(), output_type: 'Any' = <object object>, annotations: 'ToolAnnotations | None' = None) -> 'ToolDeclaration'
+declare_tool(handler: 'Callable[..., Any]', *, name: 'str | None' = None, description: 'str | None' = None, hidden_parameters: 'Collection[str]' = frozenset(), output_type: 'Any' = <object object>, annotations: 'ToolAnnotations | None' = None) -> 'ToolDeclaration'
 disabled(extension_id: 'str') -> 'Disabled'
 document_source_event(document_id: 'str', message_id: 'str', title: 'str', *, metadata: 'dict[str, Any] | None' = None) -> 'CustomEvent'
 emit_artifact(name: 'str', data: 'bytes', mime_type: 'str') -> 'None'
@@ -172,7 +200,7 @@ class AgentFunction
   __call__(self, *, user_input: 'str', agui_history: 'list[Any]', agent_history: 'Any', user_context: 'UserContext', settings: 'dict[str, Any]') -> 'AsyncIterator[Any]'
 class AgentRegistration(name: 'str', framework: 'str', fn: 'AgentFunction', roster: 'ExtensionRoster' = <factory>, channel_handlers: 'Mapping[str, AgentFunction]' = <factory>) -> None
   for_channel(self, channel_id: 'str') -> 'AgentRegistration'
-class AgentRunner(agent_type: 'type[_AgentT]', run: 'Callable[[_AgentT, str, Any, UserContext], AsyncIterator[Any]]', factory_required: 'bool' = False, validate: 'Callable[[_AgentT], None] | None' = None) -> None
+class AgentRunner(agent_type: 'type[_AgentT]', run: 'Callable[[_AgentT, str, Any, UserContext], AsyncIterator[Any]]', factory_required: 'bool' = False, validate: 'Callable[[_AgentT], None] | None' = None, attachment_kinds: 'Collection[str] | None' = None) -> None
 class AppCut(full: 'bytes', stamp: 'MemoryStamp') -> None
 class ArtifactSink(items: 'list[Artifact]' = <factory>) -> None
   add(self, artifact: 'Artifact') -> 'None'
@@ -189,12 +217,19 @@ class ClaudeAgentStore(db: 'Database') -> 'None'
   append_messages(self, tenant_id: 'str', conversation_id: 'str', turn_index: 'int', records: 'list[dict]', agent_ids: 'list[str | None] | None' = None, sdk_version: 'str | None' = None) -> 'int'
   append_usage(self, tenant_id: 'str', conversation_id: 'str', turn_index: 'int', model: 'str | None', usage: 'dict') -> 'None'
 class ContextWindowExceededError
+class ExtensionRoster(extensions: 'tuple[str, ...]' = (), rest: 'RestPlacement' = 'after') -> None
+  property declared(self) -> 'bool'
+  first(*extensions: 'str') -> 'ExtensionRoster'
+  last(*extensions: 'str') -> 'ExtensionRoster'
+  only(*extensions: 'str') -> 'ExtensionRoster'
+  order(self, extensions: 'Mapping[str, Extension]', *, agent: 'str | None' = None) -> 'list[Extension]'
 class FixedWindowLimit(limit: 'int | Callable[[], int]', window_seconds: 'int' = 3600, _windows: 'dict[str, _Window]' = <factory>) -> None
   check(self, key: 'str', *, now: 'float | None' = None) -> 'int'
   clear(self) -> 'None'
   refund(self, key: 'str', *, now: 'float | None' = None) -> 'None'
 class FunctionAdapter(fn: 'Callable[..., AsyncIterator[Any]]', sdk: 'str') -> None
   agent_stream(self, ctx: 'TurnContext', *, agent_history: 'Any', user_input: 'str | None' = None) -> 'AsyncIterator[AsyncIterator[Any]]'
+  property attachment_kinds(self) -> 'frozenset[str] | None'
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 MemoryOutcome
 class MemoryPolicy
@@ -252,7 +287,7 @@ compaction_event(*, reason: 'str', before_tokens: 'int', after_tokens: 'int', su
 compaction_started_event(reason: 'str') -> 'CustomEvent'
 context_usage_event(*, used_tokens: 'int', budget_tokens: 'int', window_tokens: 'int', resolved: 'bool') -> 'CustomEvent'
 current_capabilities() -> 'Capability'
-declare_tool(handler: 'Callable[..., Any]', *, name: 'str', description: 'str | None' = None, hidden_parameters: 'Collection[str]' = frozenset(), output_type: 'Any' = <object object>, annotations: 'ToolAnnotations | None' = None) -> 'ToolDeclaration'
+declare_tool(handler: 'Callable[..., Any]', *, name: 'str | None' = None, description: 'str | None' = None, hidden_parameters: 'Collection[str]' = frozenset(), output_type: 'Any' = <object object>, annotations: 'ToolAnnotations | None' = None) -> 'ToolDeclaration'
 async drain_artifacts(ctx: 'TurnContext') -> 'AsyncIterator[CustomEvent]'
 emit_artifact(name: 'str', data: 'bytes', mime_type: 'str') -> 'None'
 error_summary(exc: 'BaseException', limit: 'int' = 2000) -> 'str'
@@ -460,6 +495,7 @@ class RagbitsAguiMapper() -> 'None'
   map(self, item: 'object') -> 'Iterator[BaseEvent]'
   property tool_calls(self) -> 'int'
 class RagbitsChatAdapter(interface: 'ChatInterface', sdk: 'str' = 'ragbits_chat', autocompact: 'bool' = True, history_persistence: 'Any' = None, capture_legacy_record: 'bool' = False, attachments_in_context: 'bool' = False) -> None
+  property attachment_kinds(self) -> 'frozenset[str] | None'
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
 class RagbitsFunctionAdapter(fn: 'Callable[..., AsyncIterator[Any]]', sdk: 'str' = 'ragbits', autocompact: 'bool' = True, compaction_llm: 'Any' = None) -> None
   stream(self, ctx: 'TurnContext') -> 'AsyncIterator[BaseEvent]'
@@ -1190,7 +1226,7 @@ inert(extension_id: 'str') -> 'Extension'
 unique_entry_points(group: str, *, name: str | None = None) -> list[importlib.metadata.EntryPoint]
 
 [rb2.ext.channel]
-class AgentRuntime(db: 'Database | None' = None, adapters: 'dict[str, AgentAdapter] | None' = None, *, extensions: 'Mapping[str, Extension] | None' = None, rosters: 'Mapping[str, ExtensionRoster] | None' = None, epilogue: 'Sequence[EpilogueProducer]' = (), epilogue_budget_s: 'float' = 15.0, after_reply: 'Sequence[AfterReplyProducer]' = (), memory_cipher: 'PayloadCipher | None' = None, persistence_policy: 'PersistencePolicy | None' = None, defer_title: 'bool' = False, user_names: 'UserNames | None' = None, access: 'AccessPolicy | None' = None, linked_identities: 'Sequence[LinkedIdentities] | None' = None, erase_usage: 'str' = 'tombstone', uploads_enabled: 'bool' = False, upload_limits: 'UploadLimits | None' = None, identity: 'IdentityContribution | None' = None, feature_flags: 'Mapping[str, bool] | None' = None) -> 'None'
+class AgentRuntime(db: 'Database | None' = None, adapters: 'dict[str, AgentAdapter] | None' = None, *, extensions: 'Mapping[str, Extension] | None' = None, rosters: 'Mapping[str, ExtensionRoster] | None' = None, epilogue: 'Sequence[EpilogueProducer]' = (), epilogue_budget_s: 'float' = 15.0, after_reply: 'Sequence[AfterReplyProducer]' = (), memory_cipher: 'PayloadCipher | None' = None, persistence_policy: 'PersistencePolicy | None' = None, defer_title: 'bool | None' = None, user_names: 'UserNames | None' = None, access: 'AccessPolicy | None' = None, linked_identities: 'Sequence[LinkedIdentities] | None' = None, erase_usage: 'str' = 'tombstone', uploads_enabled: 'bool' = False, upload_limits: 'UploadLimits | None' = None, identity: 'IdentityContribution | None' = None, feature_flags: 'Mapping[str, bool] | None' = None) -> 'None'
   property adapters(self) -> 'dict[str, AgentAdapter]'
   agent_space(self, agent_name: 'str | None') -> 'AgentSpace'
   close(self) -> 'None'
@@ -1256,6 +1292,9 @@ class FixedWindowLimit(limit: 'int | Callable[[], int]', window_seconds: 'int' =
 class LocationPage(offset: 'int' = 0, limit: 'int' = 25, search: 'str' = '') -> None
 class LocationReads(conversations: 'Callable[[AgentRuntime, str, LocationPage], Awaitable[Mapping[str, Any]]] | None' = None, memory: 'Callable[[AgentRuntime, str, LocationPage], Awaitable[Mapping[str, Any]]] | None' = None, forget_memory: 'Callable[[AgentRuntime, str, str, str], Awaitable[Mapping[str, Any]]] | None' = None) -> None
 class RuntimeClosing() -> 'None'
+class TurnHandle(conversation_id: 'str', queue: 'asyncio.Queue', delivery: '_Delivery') -> 'None'
+  cancel(self) -> 'None'
+  property done(self) -> 'bool'
 class UploadLimits(max_bytes: 'int' = 10485760, max_count: 'int' = 10, max_total_bytes: 'int' = 26214400, allowed_mime_types: 'tuple[str, ...] | None' = None) -> None
   to_payload(self) -> 'dict[str, Any]'
 new_id() -> 'str'
@@ -1474,6 +1513,7 @@ console_theme_payload(theme_id: 'str', theme: 'Theme', scheme: 'Scheme') -> 'dic
 class DeclaredToolCatalog(tools: 'Iterable[ToolDeclaration | ConsoleTool]', bind: 'Binder') -> 'None'
   async bind(self, name: 'str', operator: 'str | None') -> 'ToolSpec | None'
   property declarations(self) -> 'Sequence[ToolDeclaration]'
+  from_handlers(handlers: 'Iterable[Callable[..., Any]] | Mapping[str, Callable[..., Any]]') -> 'DeclaredToolCatalog'
   async tools(self) -> 'Sequence[ConsoleTool]'
 class ToolDeclaration(name: 'str', method_name: 'str', description: 'str', parameters: 'dict[str, Any]', input_model: 'type[BaseModel]', *, output_schema: 'dict[str, Any] | None' = None, annotations: 'ToolAnnotations' = <factory>) -> None
   bind(self, handler: 'Callable[..., Any]') -> 'ToolSpec'
@@ -1486,7 +1526,7 @@ class UserContext(tenant_id: 'str', conversation_id: 'str', run_id: 'str | None'
 annotate_tool(*, title: 'str | None' = None, group: 'str | None' = None, read_only: 'bool | None' = None, destructive: 'bool | None' = None, idempotent: 'bool | None' = None, open_world: 'bool | None' = None, scope: 'str | None' = None) -> 'Callable[[_F], _F]'
 bind(tool: 'ToolDescriptor', instance: 'Any') -> 'ToolSpec'
 current_context() -> 'UserContext | None'
-declare_tool(handler: 'Callable[..., Any]', *, name: 'str', description: 'str | None' = None, hidden_parameters: 'Collection[str]' = frozenset(), output_type: 'Any' = <object object>, annotations: 'ToolAnnotations | None' = None) -> 'ToolDeclaration'
+declare_tool(handler: 'Callable[..., Any]', *, name: 'str | None' = None, description: 'str | None' = None, hidden_parameters: 'Collection[str]' = frozenset(), output_type: 'Any' = <object object>, annotations: 'ToolAnnotations | None' = None) -> 'ToolDeclaration'
 describe_tools(cls: 'type', qualifier: 'str') -> 'list[ToolDeclaration]'
 emit_event(name: 'str', value: 'Any' = None) -> 'bool'
 guarded(handler: 'Callable[..., Awaitable[Any]]', *, tool_name: 'str') -> 'Callable[..., Awaitable[Any]]'
@@ -1903,17 +1943,23 @@ class FeaturePlan(features: 'tuple[FeatureDecision, ...]', schema_version: 'int'
   resolve(application: 'RagbitsApp | None', extensions: 'Mapping[str, Extension]', *, exact: 'bool' = False, payloads: 'Mapping[str, dict] | None' = None, frontend_manifest: 'str | Path | None' = None) -> 'FeaturePlan'
   to_dict(self) -> 'dict[str, Any]'
   validate_frontend(self, manifest: 'str | Path', *, runtime_ids: 'Callable[[], Iterable[str]] | None' = None) -> 'FeaturePlan'
-class RagbitsApp() -> 'None'
-  add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
-  overload add_agent(self, agent: object, *, name: str, factory: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
-  overload add_agent(self, agent: None=None, *, name: str, factory: Callable[[], object], framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
-  add_agent(self, agent: 'object | None' = None, *, name: 'str', factory: 'Callable[[], object] | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
+LifespanFactory
+class Mount(path: 'str', app: 'ASGIApp', name: 'str', lifespan: 'LifespanFactory | None' = None) -> None
+  redirect(self) -> 'Route'
+  property specificity(self) -> 'int'
+  starlette(self) -> 'StarletteMount'
+class RagbitsApp(*, discover_extensions: 'bool' = True) -> 'None'
+  add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None, roster: 'Roster | None' = None) -> 'RagbitsApp'
+  overload add_agent(self, agent: object, *, name: str, factory: None=None, handler: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  overload add_agent(self, agent: None=None, *, name: str, factory: Callable[..., object], handler: None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  overload add_agent(self, agent: None=None, *, name: str, factory: None=None, handler: Callable[..., AsyncIterator[Any]], framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  add_agent(self, agent: 'object | None' = None, *, name: 'str', factory: 'Callable[..., object] | None' = None, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None, roster: 'Roster | None' = None) -> 'RagbitsApp'
   add_channel(self, channel: 'WebChannel | Extension | str') -> 'RagbitsApp'
   add_theme(self, theme: 'Extension | str') -> 'RagbitsApp'
-  overload agent(self, fn: None=None, *, handler: Callable[..., AsyncIterator[Any]], name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
-  overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> _Agent
-  overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> Callable[[_Agent], _Agent]
-  agent(self, fn: 'Callable[..., AsyncIterator[Any]] | None' = None, *, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
+  overload agent(self, fn: None=None, *, handler: Callable[..., AsyncIterator[Any]], name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> RagbitsApp
+  overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> _Agent
+  overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None, roster: Roster | None=None) -> Callable[[_Agent], _Agent]
+  agent(self, fn: 'Callable[..., AsyncIterator[Any]] | None' = None, *, handler: 'Callable[..., AsyncIterator[Any]] | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None, roster: 'Roster | None' = None) -> 'Any'
   agents(self) -> 'dict[str, Registration]'
   app_config(self) -> 'AppConfig | None'
   background(self, name: 'str', work: 'TaskWork') -> 'RagbitsApp'
@@ -1926,7 +1972,7 @@ class RagbitsApp() -> 'None'
   console_url(self) -> 'str | None'
   conversations_withheld(self) -> 'bool'
   disable(self, extension_id: 'str') -> 'RagbitsApp'
-  fastapi(self, *, adapters: 'dict[str, AgentAdapter] | None' = None, db: 'Database | None' = None, erase_usage: "Literal['tombstone', 'delete']" = 'tombstone', memory_cipher: 'PayloadCipher | None' = None, epilogue: 'list[EpilogueProducer] | None' = None, classify_inline: 'bool | None' = None, epilogue_budget_s: 'float | None' = None, after_reply: 'list[AfterReplyProducer] | None' = None, extensions: 'dict[str, Extension] | None' = None, extra_routers: 'list[tuple[APIRouter, str]] | None' = None, rosters: 'Mapping[str, ExtensionRoster] | None' = None, cors_origins: 'Sequence[str] | None' = None, db_factory: 'Callable[[], Database] | None' = None, persistence_policy: 'PersistencePolicy | None' = None, defer_title: 'bool' = False, mounts: 'Sequence[Mount] | None' = None) -> 'FastAPI'
+  fastapi(self, *, adapters: 'dict[str, AgentAdapter] | None' = None, db: 'Database | None' = None, erase_usage: "Literal['tombstone', 'delete'] | None" = None, memory_cipher: 'PayloadCipher | None' = None, epilogue: 'list[EpilogueProducer] | None' = None, classify_inline: 'bool | None' = None, epilogue_budget_s: 'float | None' = None, after_reply: 'list[AfterReplyProducer] | None' = None, extensions: 'dict[str, Extension] | None' = None, extra_routers: 'list[tuple[APIRouter, str]] | None' = None, rosters: 'Mapping[str, ExtensionRoster] | None' = None, cors_origins: 'Sequence[str] | None' = None, db_factory: 'Callable[[], Database] | None' = None, persistence_policy: 'PersistencePolicy | None' = None, defer_title: 'bool | None' = None, mounts: 'Sequence[Mount] | None' = None, options: 'ServeOptions | None' = None) -> 'FastAPI'
   feature_flags(self) -> 'dict[str, bool]'
   inspect_features(self, frontend_manifest: 'str | Path | None' = None) -> 'FeaturePlan'
   mount(self, path: 'str', app: 'Any', *, name: 'str | None' = None, lifespan: 'LifespanFactory | bool' = True) -> 'RagbitsApp'
@@ -1934,7 +1980,7 @@ class RagbitsApp() -> 'None'
   mounts(self) -> 'list[Mount | StaticSite]'
   reset_upload_limits(self) -> 'RagbitsApp'
   routers(self) -> 'list[tuple[Any, str]]'
-  run(self, host: 'str | None' = None, port: 'int | None' = None, uds: 'str | None' = None) -> 'None'
+  run(self, host: 'str | None' = None, port: 'int | None' = None, uds: 'str | None' = None, *, options: 'ServeOptions | None' = None) -> 'None'
   set_after_reply(self, *producers: 'AfterReplyProducer') -> 'RagbitsApp'
   set_app_config(self, config: 'AppConfig') -> 'RagbitsApp'
   set_console_theme(self, name: 'str | None') -> 'RagbitsApp'
@@ -1951,15 +1997,17 @@ class RagbitsApp() -> 'None'
   use(self, extension: 'Extension | ExtensionSource') -> 'RagbitsApp'
   use_router(self, router: 'Any', *, prefix: 'str' = '') -> 'RagbitsApp'
   withhold_conversations(self) -> 'RagbitsApp'
-class UIConfig(title: 'str | None' = None, logo_url: 'str | None' = None, welcome_title: 'str | None' = None, welcome_message: 'str | None' = None, conversation_starters: 'list[str]' = <factory>, themes: 'list[str]' = <factory>, default_theme: 'str' = 'deepsense') -> None
+class StaticSite(path: 'str', directory: 'Path', name: 'str', html: 'bool' = True, required: 'bool' = True) -> None
+  resolve(self) -> 'Mount | None'
+class UIConfig(title: 'str | None' = None, logo_url: 'str | None' = None, welcome_title: 'str | None' = None, welcome_message: 'str | None' = None, conversation_starters: 'list[str]' = <factory>, themes: 'list[str]' = <factory>, default_theme: 'str | None' = None) -> None
   to_payload(self) -> 'dict[str, Any]'
-create_app() -> 'RagbitsApp'
+create_app(*, discover_extensions: 'bool' = True) -> 'RagbitsApp'
 
 [rb2.settings]
 EXTENSION_ID
 class SettingsValidationError
-extension(*, form: 'dict[str, Any] | None' = None) -> 'Extension'
-settings(*, form: 'dict[str, Any] | None') -> 'Extension'
+extension(*, form: '_SettingsForm' = None) -> 'Extension'
+settings(*, form: '_SettingsForm') -> 'Extension'
 
 [rb2.shares]
 class ConversationShareStore(db: 'Database', *, org_links: 'bool' = True, allow_reply_grants: 'bool' = False) -> 'None'
@@ -2483,6 +2531,25 @@ requester_only(turn: 'ActiveTurn', by: 'SlackUser') -> 'bool'
 slack(*, signing_secret: 'str | None' = None, bot_token: 'str | TokenProvider | None' = None, team_id: 'str | None' = None, agent: 'str | None' = None, app_name: 'str' = 'Ragbits agent', public_url: 'str | None' = None, callback_on_public_url: 'bool' = False, long_answer_chars: 'int' = 12000, offer_delete: 'bool' = True, listeners: 'Sequence[SlackListener]' = (), pending_ttl_s: 'float' = 900.0, max_body_bytes: 'int' = 4194304, max_concurrent_work: 'int' = 64, tenant: 'str | None' = None, service_account_role: 'str | None' = None, default_service_account: 'DefaultServiceAccount' = 'slack', auto_enable_channels: 'bool' = False, auto_enable_group_dms: 'bool' = False, private_follow_ups: 'bool' = False, task_display_mode: 'TaskDisplayMode' = 'timeline', operator_channel: 'str | None' = None, notify_operators: 'OperatorNotifier | None' = None, messaging_experience: 'MessagingExperience' = 'agent', suggested_prompts: 'Sequence[SuggestedPrompt | tuple[str, str]]' = (), suggested_prompts_title: 'str | None' = None, stop_policy: 'StopPolicy' = <function requester_only>, language_of: 'LanguageOf | None' = None, translations: 'Translations | None' = None, client_factory: 'Callable[[TokenProvider], SlackClient]' = <class 'rb2.slack.client.SdkSlackClient'>, handler: 'Handler | None' = None) -> 'Extension'
 slack_subject(team_id: 'str', user_id: 'str') -> 'str'
 
+[rb2.testing]
+class Reply(conversation_id: 'str', run_id: 'str', events: 'tuple[BaseEvent, ...]') -> None
+  custom(self, name: 'str') -> 'list[Any]'
+  property error(self) -> 'RunErrorEvent | None'
+  property finished(self) -> 'bool'
+  property interrupts(self) -> 'list[Interrupt]'
+  property messages(self) -> 'list[str]'
+  raise_for_error(self) -> 'Reply'
+  property text(self) -> 'str'
+  property types(self) -> 'list[str]'
+class TestClient(app: 'RagbitsApp', *, agent: 'str | None' = None, adapters: 'Mapping[str, AgentAdapter] | None' = None, user_id: 'str' = 'test-user', tenant: 'str' = 'test-tenant', database: 'str | Path | None' = None, extensions: 'Mapping[str, Extension] | None' = None, installed: 'bool' = False, channel: 'str' = 'web', timeout: 'float | None' = 30.0) -> 'None'
+  async conversations(self) -> 'list[dict[str, Any]]'
+  async erase(self, conversation_id: 'str') -> 'bool'
+  async replay(self, conversation_id: 'str') -> 'dict[str, Any] | None'
+  async resume(self, conversation_id: 'str | None' = None, *, approved: 'bool' = True, answers: 'Mapping[str, Any] | None' = None, agent: 'str | None' = None) -> 'Reply'
+  property runtime(self) -> 'AgentRuntime'
+  async send(self, text: 'str', *, conversation_id: 'str | None' = None, agent: 'str | None' = None, forwarded_props: 'Mapping[str, Any] | None' = None) -> 'Reply'
+class TurnFailed(reply: 'Reply') -> 'None'
+
 [rb2.theme_forest]
 THEME_ID
 extension() -> rb2.core.extension.Extension
@@ -2568,7 +2635,7 @@ voxtype(*, executable: 'str' = 'voxtype', timeout: 'float' = 90) -> 'VoxType'
 
 [rb2.web]
 CONNECTIONS_FEATURE_KEY
-class UIConfig(title: 'str | None' = None, logo_url: 'str | None' = None, welcome_title: 'str | None' = None, welcome_message: 'str | None' = None, conversation_starters: 'list[str]' = <factory>, themes: 'list[str]' = <factory>, default_theme: 'str' = 'deepsense') -> None
+class UIConfig(title: 'str | None' = None, logo_url: 'str | None' = None, welcome_title: 'str | None' = None, welcome_message: 'str | None' = None, conversation_starters: 'list[str]' = <factory>, themes: 'list[str]' = <factory>, default_theme: 'str | None' = None) -> None
   to_payload(self) -> 'dict[str, Any]'
 WEB_CHANNEL_ID
 class WebChannel(frontend_dir: 'Path | None' = None, ui: 'UIConfig' = <factory>) -> None

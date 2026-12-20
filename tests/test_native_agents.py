@@ -350,6 +350,7 @@ def test_add_agent_handler_channel_needs_a_default_and_keeps_its_framework():
         app.add_agent(handler=_echo, name="support", channel="slack", framework="openai_agents")
     assert app.agents()["support"].channel_handlers == {}
 
+
 def test_shared_sdk_objects_infer_their_framework():
     from agents import Agent as OpenAIAgent
     from langgraph.graph import END, START, MessagesState, StateGraph

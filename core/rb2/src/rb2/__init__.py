@@ -65,9 +65,9 @@ if TYPE_CHECKING:
     from .core.events import SubagentRow as SubagentRow
     from .core.events import document_source_event as document_source_event
     from .core.events import text_message as text_message
-    from .core.extension import Roster as Roster
     from .core.extension import ExtensionRoster as ExtensionRoster
     from .core.extension import RestPlacement as RestPlacement
+    from .core.extension import Roster as Roster
     from .core.persistence import PersistencePolicy as PersistencePolicy
     from .core.persistence import TurnRecord as TurnRecord
     from .core.registration import AdapterRegistration as AdapterRegistration

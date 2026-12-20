@@ -14,13 +14,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
+from rb2.core.persistence import PersistencePolicy
+from rb2.history.memory_journal import PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES
-
-if TYPE_CHECKING:
-    from rb2.core.persistence import PersistencePolicy
-    from rb2.history.memory_journal import PayloadCipher
 
 __all__ = ["ServeOptions"]
 

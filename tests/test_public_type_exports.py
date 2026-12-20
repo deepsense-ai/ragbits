@@ -16,7 +16,6 @@ import textwrap
 import typing
 
 import pytest
-
 import rb2
 import rb2.adapter
 import rb2.ext.channel
@@ -72,6 +71,9 @@ def test_application_functions_resolve(function):
 
 
 def test_resolved_hints_name_the_exported_types():
+    options = typing.get_type_hints(rb2.ServeOptions)
+    assert typing.get_args(options["persistence_policy"])[0] is rb2.PersistencePolicy
+    assert typing.get_args(options["memory_cipher"])[0] is rb2.PayloadCipher
     fastapi_hints = typing.get_type_hints(RagbitsApp.fastapi)
     assert typing.get_args(fastapi_hints["persistence_policy"])[0] is rb2.PersistencePolicy
     assert typing.get_args(typing.get_args(fastapi_hints["rosters"])[0])[1] is rb2.ExtensionRoster

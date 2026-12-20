@@ -35,7 +35,6 @@ from typing import Any
 from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, RootModel
-
 from rb2.db import Database
 from rb2.ext import Data, Erasure, Extension, Server, Turn, TurnHooks, WebSurface
 from rb2.ext.turn import user_settings

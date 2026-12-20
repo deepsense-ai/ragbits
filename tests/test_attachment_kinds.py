@@ -63,7 +63,9 @@ def test_agent_runner_normalizes_and_keeps_positional_arguments():
 def test_native_agents_declare_their_runners_kinds_and_functions_declare_nothing():
     from agents import Agent as OpenAIAgent
 
-    app = rb2.create_app().add_agent(OpenAIAgent(name="a", model="gpt-4o-mini"), name="native", framework="openai_agents")
+    app = rb2.create_app().add_agent(
+        OpenAIAgent(name="a", model="gpt-4o-mini"), name="native", framework="openai_agents"
+    )
 
     @app.agent(name="native", channel="slack")
     def in_slack(user_input, user_context):

@@ -7,7 +7,6 @@ import types
 from typing import Any
 
 import pytest
-
 import rb2
 from rb2.serve import app as serve_app
 from rb2.serve.options import ServeOptions, resolve_serve_options
