@@ -44,7 +44,9 @@ The web channel serves the shared chat app and publishes its configuration on `G
 | `set_conversation_starters([...])` | Clickable prompt chips. |
 | `set_themes([...], default=)` | The switcher's cycle and a fresh browser's theme, from `deepsense`, `deepsense-dark`, `deepsense-system`, `default`, or a [theme](themes.html) you install or write. |
 
-Two settings stay on the app because they apply to every channel: `app.set_uploads(...)` for attachments, and `app.set_console_url(url)` for the *Admin console* link (`None` hides it).
+Pass a list of nonempty strings for starters and themes, even for one item. The first theme becomes the default unless you name another entry with `default=`. To remove all starters, pass `[]`. Each call to `set_welcome` replaces both fields.
+
+Set attachments and the *Admin console* link on the app. `app.set_uploads(allowed_mime_types=["image/png"])` enables uploads with a list of allowed types. `app.set_uploads(False)` disables uploads and keeps the limits. `app.set_console_url(None)` hides the console link.
 
 The server lists enabled web surfaces in `ui.plugins`. The stock chat loads matching [wheel modules](chat-plugins.html#runtime) from the same origin before replaying events. It can also use plugins compiled into the chat. A launcher panel is a separate [console contribution](extension-reference.html#console).
 

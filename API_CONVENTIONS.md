@@ -35,13 +35,17 @@ adapter, extension, channel, theme, provider or app hook belongs.
 - Validate declarations before mutating a registry. Use `TypeError` for incompatible call shapes
   and `ValueError` for invalid values or conflicting declarations. Include the relevant id or
   parameter in the error. A collection of names requires a collection, even for one item.
+  Resolve a whole `configure()` batch before applying any entry. An invalid item or failing
+  iterator must leave the app's declarations unchanged.
 - Preserve omitted settings in partial updates. In `set_uploads()`, omitted or `None` limits
   retain the previous caps. The separate `enabled` switch defaults to true.
   `reset_upload_limits()` restores all caps without changing that switch.
 - Register functions with `app.agent` and ready-made adapters with `app.add_adapter`. Functions
   accept `user_input`, `agui_history`, `agent_history`, `user_context` and `settings` by keyword
   and return an async iterator. All SDKs use `build_context(placement=None, capability=None)`.
-  Render system blocks before turn blocks. An explicit capability takes precedence.
+  Render system blocks before turn blocks. Export `build_tools(capability=...)` from the same
+  package. Use `rb2.adapter.resolve_capability` so an explicitly empty capability stays empty.
+  Only `None` selects the current turn. Keep the SDK's native result shape.
 - Validate each tool or sub-agent invocation once. Pass the validated model through to consumers
   that accept a model so aliases and validators retain their meaning. Omitting `output_type`
   infers the output schema. Passing `rb2.UNSPECIFIED` explicitly suppresses it.
@@ -50,7 +54,9 @@ adapter, extension, channel, theme, provider or app hook belongs.
 - Await `Database.aread` and `Database.awrite` with synchronous callbacks. Finish work on the
   view inside the callback. Never keep a write view across an await or open another write
   transaction from inside it. A callback returning an awaitable or generator must fail before
-  commit. A cancelled write joins the worker and preserves cancellation even if the worker fails.
+  commit. A nested write raises `RuntimeError`. A post-commit hook may open a new transaction.
+  A cancelled write or schema upgrade joins the worker before releasing the database, even
+  during event loop shutdown.
 
 ## Features and lifecycle
 
@@ -90,10 +96,12 @@ Availability alone grants no access to a route.
 - Deliver `RUN_FINISHED` and `RUN_ERROR` through `onEvent`. Report malformed or prematurely
   closed streams through `onError`. Match lifecycle IDs when present. An empty request
   `threadId` lets the server assign the thread. Deliberate cancellation skips `onError`. Call
-  `onClose` exactly once in all cases.
+  `onClose` exactly once in all cases. Keep local actions out of the wire stream and server
+  replay. Cancel visible and background runs when switching accounts.
 - Local launcher commands must verify deployment ownership across starts, configuration
   changes and shutdown. Report launcher and project readiness separately. Stop all local
-  process groups on shutdown, including during startup. Remote workloads keep their own lifecycle.
+  process groups on shutdown, including during startup. Require every local instance to be
+  healthy for `--wait`. Remote workloads keep their own lifecycle.
 - Keep CLI help accurate for terminals and pipes. Document flags and output modes only when
   implemented. Keep diagnostics separate from machine-readable output.
 

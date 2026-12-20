@@ -7,6 +7,8 @@ lede: Ragbits v2 serves agent conversations. A person talks to an agent written 
 
 <div class="note"><span class="pet" data-pet="head"></span><div><p><b class="t">About the package names</b>Python imports live under <code>rb2</code>: <code>import rb2</code>, <code>rb2.memory</code>. A ragbits v1 app keeps its own imports (<code>ragbits.agents</code>, <code>ragbits.core.prompt</code>) and runs beside v2 through the v1 adapter. Distributions are <code>rb2</code>, <code>rb2-feedback</code> and so on, and the CLI is <code>ragbits up</code>. React hosts use <a href="embed.html#extension-plugins">npm packages</a> such as <code>@ragbits/chat</code> and <code>@ragbits/feedback</code>.</p></div></div>
 
+[Register an agent](agents.html) to serve an SDK function or adapter. [Configure extensions](extensions.html#configure-in-one-place) to change which features participate. [Add a channel](channels.html) to reach the agent from a browser or another client.
+
 ## The pieces
 
 A ragbits v2 deployment has three layers. You will mostly write code against the middle one.
@@ -54,7 +56,7 @@ Everything that plugs into ragbits v2 is one of six kinds. Pick the kind before 
 | [Channel](channels.html) | `Extension(channel=...)` | entry point `rb2.channels` | `rb2.ext.channel` |
 | [Theme](themes.html) | `Extension(theme=Theme(...))` | entry point `rb2.themes` | `rb2.ext.theme` |
 | Provider | the host extension's | `rb2.<extension>.<kind>`, or a factory keyword | the host's package |
-| [App hook](app-hooks.html) | `RagbitsApp` methods | written in the main file | `ragbits` |
+| [App hook](app-hooks.html) | `RagbitsApp` methods | written in the main file | `rb2` |
 
 ## Vocabulary
 

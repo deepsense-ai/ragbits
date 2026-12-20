@@ -4,51 +4,69 @@ eyebrow: Guide
 lede: Register an agent written with any supported SDK, read who the turn is for, and run it locally or behind the launcher.
 ---
 
+## Choose how to register an agent
+
+Start with `app = rb2.create_app()`. Choose the call that matches what you already have.
+
+| What you have | How to register it | What you get back |
+| --- | --- | --- |
+| A function you are writing | `@app.agent(name="helpdesk")` above the function | The original function |
+| An existing function | `app.agent(name="helpdesk", handler=handle_turn)` | The app, ready for another call |
+| An adapter instance, including Claude or Pi | `app.add_adapter(adapter)` | The app, ready for another call |
+
+**The name identifies the agent across turns.** A function uses its Python name unless you pass `name=`. An adapter uses `adapter.sdk`. The `framework=` argument selects the SDK that translates a function's events. It defaults to `"pydantic_ai"`. Omit optional names to use defaults. Empty strings are invalid.
+
 ## The agent function
 
-An agent is a registered function that runs one turn. It accepts the same five arguments by keyword whatever the SDK, and yields that SDK's *native* events. The adapter installed for the framework translates them into AG-UI, restores and stores memory, and records usage.
-
-| Argument | What it holds |
-| --- | --- |
-| `user_input` | The text of this turn's user message. |
-| `agui_history` | What the user saw so far, as AG-UI messages. For display logic, not for the model. |
-| `agent_history` | The SDK's own memory, restored from the record (an empty list initially, or a state dictionary for LangGraph). Pass it straight back to the SDK. |
-| `user_context` | A `rb2.UserContext`: `tenant_id`, `conversation_id`, `user_id`, `email`, `roles`, `scopes`, `channel_id` and more. |
-| `settings` | The UI's per-user settings for this turn (see the `settings` extension). |
+This complete example uses Pydantic AI's test model, so you can run a turn without an API key. Install `rb2` and `rb2-adapters-pydantic` and save it as `server.py`. Running `uv run server.py` serves the HTTP API, including `POST /agui`. For a project with a web chat, follow [Your first agent](tutorial-first-agent.html).
 
 ```python title="server.py"
 import rb2
-
-app = rb2.create_app()
-
-
-@app.agent(name="travel", framework="pydantic_ai")  # framework defaults to pydantic_ai
-async def travel(user_input, agui_history, agent_history, user_context, settings): ...
-```
-
-`@app.agent` also works without a decorator: `app.agent(name="travel", handler=travel)` returns the app, so it chains with `add_channel` and the other setters.
-
-Registration checks the five keyword names. Use an async generator that yields events or a function that returns an async iterator. Register an already built adapter with `app.add_adapter(adapter)`.
-
-## Per SDK {#per-sdk}
-
-### Pydantic AI
-
-Stream the run's own events. The final `AgentRunResultEvent` is where the adapter reads the new memory and usage.
-
-```python
 from pydantic_ai import Agent
 from rb2.adapters.pydantic import build_input
 
-agent = Agent("openai:gpt-4o-mini", instructions=INSTRUCTIONS, defer_model_check=True)
+app = rb2.create_app()
+agent = Agent("test")
 
 
 @app.agent(name="helpdesk")
-async def helpdesk(user_input, agui_history, agent_history, user_context, settings):
-    async with agent.run_stream_events(build_input(user_input, user_context), message_history=agent_history) as events:
+async def handle_turn(user_input, agui_history, agent_history, user_context, settings):
+    prompt = build_input(user_input, user_context)
+    async with agent.run_stream_events(prompt, message_history=agent_history) as events:
         async for event in events:
             yield event
+
+
+if __name__ == "__main__":
+    app.run()
 ```
+
+Ragbits calls the function with five **keyword arguments**. Keep these names even if you only use some of them. The function must return an async iterator. In an `async def`, use `yield` to stream the SDK's events. Returning a final answer with `return` creates a coroutine that registration rejects.
+
+| Argument | What to use it for |
+| --- | --- |
+| `user_input` | Read the new message text. For attachments, see [Files and events](#files-and-events-from-tools). |
+| `agui_history` | Inspect the messages the client sent for display. |
+| `agent_history` | Pass the SDK's restored memory into the next run. LangGraph receives a state dictionary. The other function adapters start with an empty list. |
+| `user_context` | Read the caller, tenant, conversation and channel from `rb2.UserContext`. |
+| `settings` | Read the user's [settings](ext-settings.html) for this turn. |
+
+## Per SDK {#per-sdk}
+
+| Framework id | Distribution | Shape |
+| --- | --- | --- |
+| `pydantic_ai` | `rb2-adapters-pydantic` | agent function |
+| `openai_agents` | `rb2-adapters-openai` | agent function, yield the result last |
+| `claude_agent` | `rb2-adapters-claude` | class adapter |
+| `ragbits`, `ragbits_chat` | `rb2-adapters-ragbits` | agent function, or a whole `ChatInterface` |
+| `langgraph` | `rb2-adapters-langgraph` | agent function, yield the graph's stream |
+| `pi` | `rb2-adapters-pi` | class adapter |
+
+Each function adapter exports `AgentHistory` for the third argument. Import it from `rb2.adapters.pydantic` for a list of model messages, `rb2.adapters.openai` for a list of response input items, `rb2.adapters.ragbits` for v1 chat dictionaries or `rb2.adapters.langgraph` for graph state with a `messages` field.
+
+### Pydantic AI
+
+The example above streams every event, including the final `AgentRunResultEvent` that supplies memory and usage. To use a live model, replace `Agent("test")` with your configured agent.
 
 The full agent, with sign-in and the Gmail and Drive connections, is [`examples/pydantic_travel`](https://github.com/deepsense-ai/ragbits/tree/main/examples/pydantic_travel).
 
@@ -150,20 +168,9 @@ Do not attach a checkpointer: its writes would bypass the turn's atomic commit a
 
 `PiAgentAdapter` drives the `pi` CLI over RPC, one process per turn, on the user's own Claude or ChatGPT subscription or an API key. Register it with `app.add_adapter(adapter)` and serve with `app.run()`. See [`examples/pi_travel`](https://github.com/deepsense-ai/ragbits/tree/main/examples/pi_travel).
 
-| Framework id | Distribution | Shape |
-| --- | --- | --- |
-| `pydantic_ai` | `rb2-adapters-pydantic` | agent function |
-| `openai_agents` | `rb2-adapters-openai` | agent function, yield the result last |
-| `claude_agent` | `rb2-adapters-claude` | class adapter |
-| `ragbits`, `ragbits_chat` | `rb2-adapters-ragbits` | agent function, or a whole `ChatInterface` |
-| `langgraph` | `rb2-adapters-langgraph` | agent function, yield the graph's stream |
-| `pi` | `rb2-adapters-pi` | class adapter |
-
-Each function adapter exports `AgentHistory` for the third argument. Import it from `rb2.adapters.pydantic` for a list of model messages, `rb2.adapters.openai` for a list of response input items, `rb2.adapters.ragbits` for v1 chat dictionaries or `rb2.adapters.langgraph` for graph state with a `messages` field.
-
 ### Combining agents
 
-Call `app.add_adapter(adapter)` alongside decorated functions. Registration order determines the default when no agent is selected. The adapter's `sdk` field holds the stable agent name used to resume a conversation. Set it explicitly to serve two agents built with the same SDK, for example `ClaudeAgentAdapter(model=model, sdk="support", builtin_tools=[])`. Keep this name and its memory format stable across deployments.
+Call `app.add_adapter(adapter)` alongside decorated functions. For a new conversation with no explicit selection, Ragbits uses the agent named by `AGUI_AGENT` if registered, then falls back to the first registration. Existing conversations stay with their original agent. The adapter's `sdk` field holds the stable agent name used to resume a conversation. Set it explicitly to serve two agents built with the same SDK, for example `ClaudeAgentAdapter(model=model, sdk="support", builtin_tools=[])`. Keep this name and its memory format stable across deployments.
 
 Both forms accept `extensions=` and `rest=` on the default registration. A channel override inherits that roster. For an adapter instance use `app.add_adapter(slack_adapter, channel="slack")` with the same serving name, framework and memory policy.
 
@@ -172,42 +179,60 @@ Both forms accept `extensions=` and `rest=` on the default registration. A chann
 Identity comes from `user_context`, which the server resolves from the authenticated principal. Never trust a user id from `forwarded_props` or `settings`.
 
 ```python
-async def support(user_input, agui_history, agent_history, user_context, settings):
-    if "support:refunds" in user_context.scopes:  # gate on scopes, which the permissions extension resolves
-        ...
-    if user_context.channel_id == "slack":  # which channel admitted this turn
-        ...
+def can_refund(user_context: rb2.UserContext) -> bool:
+    return "support:refunds" in user_context.scopes
 ```
 
 Read `roles` or `scopes` when deciding anything. `groups` carries the identity provider's names, which whoever runs that IdP can change.
 
 ## Tools that work on every SDK {#tools-that-work-on-every-sdk}
 
-Tools you define with your SDK work as usual. Extensions add tools that are SDK-neutral: each turn they produce a **capability**, which is tools plus context blocks such as the skills menu or a person's remembered facts. Every adapter package renders it natively. That is how a connection's tools, `skills__read_skill` or the planner reach Pydantic AI, OpenAI, Claude and Pi alike. Which extensions an agent sees, and in what order, is its **roster**:
+An extension can give the model tools and context for one turn. Together these form a **capability**. A skills extension, for example, supplies a tool for reading a skill and a menu that tells the model which skills exist.
+
+By default, every installed and enabled extension participates in alphabetical order. To run connections and skills first, replace the decorator in the example above with `@app.agent(name="helpdesk", extensions=["connections", "skills"])`. Both IDs must be available. The `rest=` option controls the remaining extensions.
+
+| `rest` | When the remaining extensions run |
+| --- | --- |
+| `"after"` (default) | After the listed extensions |
+| `"before"` | Before the listed extensions |
+| `"skip"` | Excluded from this agent's turn. Their HTTP routes stay available. |
+
+Claude and Pi attach the capability automatically. For Pydantic AI, replace the decorated function in the first example with this version.
 
 ```python
-@app.agent(name="travel", extensions=["connections", "skills"], rest="after")
-async def travel(...): ...
-```
-
-The Claude and Pi adapters attach the capability to the run themselves. With Pydantic AI, OpenAI Agents and Ragbits the agent function owns its run, so it passes the capability in with its adapter package's `build_tools()` and `build_context()`:
-
-```python title="server.py"
 from rb2.adapters.pydantic import build_context, build_input, build_tools
 
-async with agent.run_stream_events(
-    build_input(user_input, user_context),
-    message_history=agent_history,
-    toolsets=build_tools() or None,  # this turn's extension tools
-    instructions=build_context() or None,  # this turn's context blocks, as text
-) as events:
-    async for event in events:
-        yield event
+
+@app.agent(name="helpdesk")
+async def handle_turn(user_input, agui_history, agent_history, user_context, settings):
+    async with agent.run_stream_events(
+        build_input(user_input, user_context),
+        message_history=agent_history,
+        toolsets=build_tools() or None,
+        instructions=build_context() or None,
+    ) as events:
+        async for event in events:
+            yield event
 ```
 
-Both read the current turn and return nothing outside a served one, so the same agent code runs standalone. Without `build_tools()` the model is offered no extension tool. Without `build_context()` a tool such as `skills__read_skill` is offered but its menu is not, and remembered facts never reach the model. `build_context("system")` or `build_context("turn")` returns one placement only. All six SDK packages accept `build_context(capability=capability)` to render a specific capability outside a turn. For OpenAI Agents and Ragbits, build the agent per turn with `tools=[*your_tools, *build_tools()]` and add `build_context()` to its instructions. A Pydantic AI agent built once can attach `capabilities=[RagbitsTools(context=True)]` instead: it offers the turn's tools and hands the model its context blocks on every run, so the function passes neither (do not combine the two, or the model reads every block twice).
+You can also import `RagbitsTools` from `rb2.adapters.pydantic` and pass `capabilities=[RagbitsTools(context=True)]` when constructing the agent. Choose one approach so the model sees each block once.
 
-## Files and events from tools
+### What the helpers return
+
+All six `rb2.adapters.<sdk>` packages export both helpers. With no arguments they use the current turn. Pass the same `capability=` to both to render a specific set, including in an offline test. An explicit `rb2.Capability()` gives you no tools and no context even during a live turn.
+
+- `build_context()` returns text with system blocks first, then turn blocks. Use `build_context("system")` or `build_context("turn")` for one placement. With no blocks it returns `""`.
+- `build_tools()` returns the input the SDK expects. Build it for each turn so tools stay scoped to the caller.
+
+| Adapter | Result of `build_tools()` | Where it goes |
+| --- | --- | --- |
+| Pydantic AI | List of toolsets | `toolsets=` on the run |
+| OpenAI Agents and Ragbits v1 | List of tools | `tools=[*your_tools, *build_tools()]` on a per-turn agent |
+| LangGraph | List of structured tools | Both `model.bind_tools()` and `ToolNode()` |
+| Claude | `(server, allowed_tool_names)`, or `(None, [])` | The adapter configures the MCP server |
+| Pi | List of tool manifest entries | The adapter writes the manifest and handles calls |
+
+## Files and events from tools {#files-and-events-from-tools}
 
 ```python
 import rb2
@@ -226,10 +251,10 @@ def export_itinerary(markdown: str) -> str:
 
 ## One agent, a handler per channel
 
-Register a second handler for the same agent that serves only one channel's turns. It shares the agent's framework, roster and conversations:
+Register the default handler first. The second handler serves only Slack and shares the agent's framework, roster and conversations. With the example above, add this call before `app.run()` once you have defined `handle_slack` with the same five arguments.
 
 ```python
-app.agent(name="travel", handler=travel).agent(name="travel", channel="slack", handler=travel_in_slack)
+app.agent(name="helpdesk", channel="slack", handler=handle_slack)
 ```
 
 ## Running and deploying

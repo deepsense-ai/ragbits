@@ -21,15 +21,11 @@ Acme Helpdesk is the support agent every extension page uses as its example. Bot
 uv add rb2-experiments
 ```
 
-The extension works as installed. It has no options, and nothing changes for anyone until an operator saves an experiment and starts it. Each variant is an agent the server already registers, so register the versions you want to compare:
+The extension works as installed. It has no options, and nothing changes for anyone until an operator saves an experiment and starts it. Define two [agent functions](agents.html) that yield SDK events, then register both on the same app.
 
 ```python title="server.py"
-@app.agent(name="helpdesk")
-async def helpdesk(user_input, agui_history, agent_history, user_context, settings): ...
-
-
-@app.agent(name="helpdesk-v2")
-async def helpdesk_v2(user_input, agui_history, agent_history, user_context, settings): ...
+app.agent(name="helpdesk", handler=helpdesk)
+app.agent(name="helpdesk-v2", handler=helpdesk_v2)
 ```
 
 Then open **Experiments** in the console and create one:

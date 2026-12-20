@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import ast
 import re
+import runpy
 from html import unescape
 from pathlib import Path
+
+import pytest
 
 from tests.test_scaffold_projects import REPO_ROOT, boot, render
 
@@ -56,3 +59,34 @@ def test_first_agent_tutorial_runs_offline_with_custom_branding(tmp_path: Path, 
     assert ui["logo_url"] == "brand/logo.svg"
     status, stream = result["turn"]
     assert status == 200 and "RUN_FINISHED" in stream and "RUN_ERROR" not in stream
+
+
+@pytest.mark.parametrize("with_tools", [False, True])
+def test_agent_guide_runs_the_documented_handler_offline(tmp_path, monkeypatch, tenant, db_conn, with_tools):
+    from fastapi.testclient import TestClient
+
+    from tests.test_serve_api import _run_payload, _sse_events
+
+    guide = (REPO_ROOT / "website/pages/agents.md").read_text()
+    examples = re.findall(r'^```python title="server.py"\n(.*?)^```', guide, re.M | re.S)
+    (source,) = [example for example in examples if "rb2.create_app()" in example]
+    if with_tools:
+        blocks = re.findall(r"^```python\n(.*?)^```", guide, re.M | re.S)
+        (replacement,) = [block for block in blocks if "toolsets=build_tools()" in block]
+        source = source[: source.index("@app.agent")] + replacement
+    path = tmp_path / "server.py"
+    path.write_text(source)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    namespace = runpy.run_path(str(path))
+    app = namespace["app"]
+    assert app.agents()["helpdesk"].fn is namespace["handle_turn"]
+    with TestClient(app.fastapi(extensions={}, db=db_conn)) as client:
+        for index in range(2):
+            payload = _run_payload("guide", "hello", agent="helpdesk", run_id=f"run-{index}")
+            payload["messages"][0]["id"] = f"user-{index}"
+            response = client.post("/agui", json=payload)
+            assert response.status_code == 200
+            events = _sse_events(response.text)
+            assert events[-1]["type"] == "RUN_FINISHED"
+            assert any(event["type"] == "TEXT_MESSAGE_CONTENT" for event in events)

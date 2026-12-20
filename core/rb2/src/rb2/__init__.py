@@ -1,14 +1,18 @@
 """rb2 — wrap an agent, serve it over AG-UI.
 
-Application code needs one import:
+A Pydantic AI application with the offline test model:
 
     import rb2
+    from pydantic_ai import Agent
 
     app = rb2.create_app()
+    agent = Agent("test")
 
     @app.agent(name="my_agent")
     async def my_agent(user_input, agui_history, agent_history, user_context, settings):
-        ...yield framework-native events...
+        async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+            async for event in events:
+                yield event
 
     app.add_channel(rb2.WebChannel().set_welcome(title="Hi!", message="Ask me anything."))
 

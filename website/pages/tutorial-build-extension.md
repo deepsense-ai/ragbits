@@ -81,7 +81,7 @@ async def add_note(
 
     return await db.awrite(store, EXTENSION_ID)</code></pre>
 <p><code>Db</code> supplies the database and <code>ExtensionState</code> supplies the settings yielded by the lifespan. The ownership check, limit check and insert share one write transaction. Two simultaneous requests cannot both claim the last slot, and an erase cannot run between the check and the insert.</p>
-<div class="note warn"><span class="glyph">!</span><p>Keep read and write callbacks synchronous and short. Materialize results inside the callback. Returning a generator or awaitable raises <code>TypeError</code> and rolls back a write. Never hold a write view across an <code>await</code>, and never call something that opens its own write transaction from inside <code>db.awrite</code>: nested writers deadlock.</p></div>
+<div class="note warn"><span class="glyph">!</span><p>Keep read and write callbacks synchronous and short. Materialize results inside the callback. Returning a generator or awaitable raises <code>TypeError</code> and rolls back a write. Never hold a write view across an <code>await</code>. Pass the existing <code>WriteView</code> to helpers. Opening a second write on the same database inside the callback raises <code>RuntimeError</code>. A synchronous <code>on_commit</code> hook can start a separate transaction once the first one has committed.</p></div>
 </li>
 
 <li class="step">

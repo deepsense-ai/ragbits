@@ -9,6 +9,8 @@ Ragbits v1 has its own history on the `v1` branch.
 
 ### Added
 
+- All six SDK packages accept `build_tools(capability=...)` alongside `build_context(capability=...)`.
+  Pi returns its tool manifest. Both helpers use the current turn when called without arguments.
 - `ragbits restart` applies deployment configuration changes. Scripts can use
   `ragbits up -d --wait --timeout 60` and `ragbits status --json` to check project readiness.
 - Sub-agent drivers can implement `stream_input` to consume validated Pydantic models directly.
@@ -26,13 +28,24 @@ Ragbits v1 has its own history on the `v1` branch.
 
 ### Fixed
 
+- A failed `app.configure()` call leaves earlier declarations intact. Replacing an extension
+  updates both `app.channels()` and `app.themes()`.
 - Concurrent detached starts share one daemon. Shutdown works during warmup, after a port
-  edit and when a local worker outlives its parent.
+  edit and when a local worker outlives its parent. Active HTTP requests have five seconds
+  to drain. After a crash, `down` reclaims local process groups whose ownership it can verify.
+- `restart` checks a changed launcher port before stopping the running daemon. Local
+  `--wait` checks all revisions and reports a partially stopped deployment as `degraded`.
+- Concurrent feature flag reads can no longer overwrite a newer local switch. HTTP and
+  headless startup reject overlapping use of the same runtime.
+- Event loop shutdown waits for active writes and schema changes. The replication journal
+  keeps the value written even if the caller subsequently modifies the object.
 - Ragbits v1 sub-agents preserve input aliases and avoid running validators twice.
 - Feature flags reset between database lifespans. Startup rejects conflicting extension
   routes and reserved agent names before opening the database. Cross-origin clients can
   use PUT on configured origins.
 - The web client rejects mismatched stream IDs and stops delivering buffered events on cancel.
+  Changing accounts cancels the visible stream and background streams. Reloading a shared
+  conversation updates the current user's permissions.
 - Refreshing a connection grant is safe for providers that rotate refresh tokens: a refresh writes
   only over the grant version it read (`GrantRefreshed` otherwise), and a turn whose refresh lost
   uses the token the other refresh wrote instead of falling back to Disconnected.
@@ -41,6 +54,9 @@ Ragbits v1 has its own history on the `v1` branch.
 
 ### Changed
 
+- Registration rejects blank names, invalid extension IDs and incompatible adapter overrides
+  immediately. Omit `name` or `framework` to use defaults. Pass booleans to `configure(debug=...)`
+  and `set_uploads(enabled=...)`. Use nonempty strings for themes, starters and allowed MIME types.
 - Local status works without a console login. Repeating `ragbits down` succeeds when the daemon
   is already stopped. A failed detached autostart reports failure and keeps the console available.
   Add `--wait` to clean up a newly started daemon on failure.
@@ -50,7 +66,8 @@ Ragbits v1 has its own history on the `v1` branch.
   routes and turn contributions. Use `Turn(hooks_when_unavailable=True, ...)` only for
   compatibility hooks that must run without the feature UI.
 - Database callbacks must finish inside the transaction. Materialize generator results
-  inside the callback before returning them.
+  inside the callback before returning them. A nested write on the same database now
+  raises `RuntimeError`. Pass the current write view into the helper.
 - The React packages and extension UIs use the `@ragbits` npm scope, including `@ragbits/chat`
   and `@ragbits/feedback`. The Python distribution for feedback is `rb2-feedback`.
 

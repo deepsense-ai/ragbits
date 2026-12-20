@@ -195,18 +195,19 @@ An adapter that owns the run attaches both itself. When an agent function owns t
 ```python title="ragbits_adapters_acme/connected_tools.py"
 from __future__ import annotations
 
-from rb2.adapter import build_context as build_context, current_capabilities
+from rb2.adapter import Capability, resolve_capability
+from rb2.adapter import build_context as build_context
 
 
-def build_tools() -> list[AcmeTool]:
+def build_tools(*, capability: Capability | None = None) -> list[AcmeTool]:
     """This turn's extension tools, as the SDK's native tools (AcmeTool stands for that type)."""
     return [
         AcmeTool(name=spec.name, description=spec.description, schema=spec.parameters, run=spec.handler)
-        for spec in current_capabilities().tools
+        for spec in resolve_capability(capability).tools
     ]
 ```
 
-Export both names from the package root. Re-exporting the shared `build_context(placement=None, capability=None)` keeps placement filtering and explicit capabilities consistent across adapters. The Pydantic AI, OpenAI Agents, LangGraph, Claude and Ragbits packages do, and [Setting up an agent](agents.html) tells agent authors to import them from there.
+Export both helpers from the package root, as all six [built-in adapters](agents.html#per-sdk) do. Reuse `build_context` for placement and ordering. Use `resolve_capability` in `build_tools` so an explicitly empty capability stays empty. Only `None` selects the current turn.
 
 ## Cancellation {#cancellation}
 
@@ -240,7 +241,7 @@ An adapter imports `rb2.adapter` and nothing else from `rb2`. `rb2.adapter.demo`
 | The turn | `TurnContext`, `AgentRegistration`, `AgentFunction`, `user_context_from`, `settings_for` |
 | Reading the run input | `last_user_message`, `newest_user_messages`, `attachment_parts`, `replayed_attachment_parts`, `reject_attachments`, `resume_approved` |
 | Memory | `MemoryPolicy`, `MemoryOutcome`, `AppCut`, `AdapterCut`, `Rewritten`, `SelfManaged`, `NoMemory`, `NoMemoryReason`, `MemoryStamp`, `journal_delta`, `sdk_version` |
-| The capability | `Capability`, `Placement`, `build_context`, `current_capabilities`, `ToolSpec`, `ToolDeclaration`, `declare_tool`, `UNSPECIFIED`, `tool_call_scope` |
+| The capability | `Capability`, `Placement`, `build_context`, `current_capabilities`, `resolve_capability`, `ToolSpec`, `ToolDeclaration`, `declare_tool`, `UNSPECIFIED`, `tool_call_scope` |
 | Events | `new_id`, `flatten_tool_result`, `usage_event`, `usage_by_model_from_calls`, `context_usage_event`, `compaction_started_event`, `compaction_event`, `SubagentProgress` |
 | Usage | `record_llm_calls`, to bill the turn for a model call the run's own result does not report |
 | Files | `ArtifactSink`, `set_artifact_sink`, `reset_artifact_sink`, `drain_artifacts`, `emit_artifact`, `BlobStore`, `is_blob_ref`, `parse_data_uri`, `to_data_uri` |

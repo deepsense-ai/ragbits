@@ -12,16 +12,16 @@ Use one for anything specific to this deployment: a route your product calls, yo
 
 ## The app object
 
-Every method below exists on `RagbitsApp` today. The ones that configure something return the app, so they chain.
+Start with `app = rb2.create_app()`. Most configuration methods return the app so you can chain them. A decorator returns your function, `subagent()` returns its declaration, and a lookup such as `channel("web")` returns the object you asked for.
 
 | Method | What it does |
 | --- | --- |
-| `agent(...)` | Registers an agent function, as a decorator or with `handler=`. See [Setting up an agent](agents.html). |
+| `agent(...)` | Use `@app.agent` to keep the function or `app.agent(handler=fn)` to continue chaining. See [Setting up an agent](agents.html). |
 | `add_adapter(adapter)` | Registers a class adapter alongside agent functions. The adapter’s `sdk` is the agent name. |
 | `subagent(...)` | Registers an agent another agent can call. Returns the declaration. See [Sub-agents](subagents.html). |
-| `add_channel(channel)`<br>`channel(id)` | Serves a channel, and reads one back to configure it. See [Channels](channels.html). |
-| `configure([...])` | Lists the configured extensions. An entry is a factory's result, `rb2.disabled(id)`, `rb2.behind_feature_flag(ext)` or `rb2.in_debug(normal, debug=...)`. See [Extensions](extensions.html). |
-| `use(extension)`<br>`disable(id)` | One entry at a time. `configure` calls these for each item of its list. |
+| `add_channel(channel)`<br>`channel(channel_id)` | Serves a channel, and reads one back to configure it. See [Channels](channels.html). |
+| `configure([...])` | Applies a batch of feature declarations together. An entry is a factory's result, `rb2.disabled(id)`, `rb2.behind_feature_flag(ext)` or `rb2.in_debug(normal, debug=...)`. See [Extensions](extensions.html). |
+| `use(extension)`<br>`disable(extension_id)` | Replace one extension by ID or remove it from the build. |
 | `set_app_config(config)` | Serves the project's values to the console. [Below](#app-config). |
 | `set_uploads(...)` | Accepts attachments on every channel, with optional `max_bytes`, `max_count`, `max_total_bytes` and `allowed_mime_types`. Uploads start off. Omitted limits keep their previous values. |
 | `reset_upload_limits()` | Restores all default limits and leaves the upload switch unchanged. |
@@ -29,13 +29,13 @@ Every method below exists on `RagbitsApp` today. The ones that configure somethi
 | `withhold_conversations()` | Stops serving conversation content to the console. It takes no argument and cannot be undone at run time. |
 | `add_theme(theme)`<br>`set_console_theme(name)` | Adds a look, and picks the one the console wears. See [Themes](themes.html). |
 | `use_router(router)` | Serves your own FastAPI router. |
-| `mount(path, app)`<br>`mount_static(path, dir)` | Serves a whole ASGI application, or a directory of built files, under a path. |
+| `mount(path, app)`<br>`mount_static(path, directory)` | Serves a whole ASGI application, or a directory of built files, under a path. |
 | `set_epilogue(...)`<br>`set_after_reply(...)` | Adds events to a turn's response after the reply. |
-| `background(name, work)`<br>`task(name)` | Starts work alongside the server, and returns its handle. |
+| `background(name, work)`<br>`task(name)` | `background` declares work and returns the app. `task` returns the handle. |
 | `inspect_features()` | Resolves and validates the extension set without starting the server. |
 | `fastapi(...)`<br>`run(...)` | Builds the HTTP application, or builds it and serves it. |
 
-Each declaration can be read back: `agents()`, `subagents()`, `channels()`, `routers()`, `mounts()`, `tasks()`, `themes()`, `feature_flags()` and `app_config()`.
+Read back declarations with `agents()`, `subagents()`, `channels()`, `routers()`, `mounts()`, `tasks()`, `themes()`, `feature_flags()` and `app_config()`.
 
 Use `app.inspect_features().explain("settings")` to see why a feature appears. `installed` reports package discovery, `enabled` means the feature is included in this build, and `available_by_default` also checks the feature payload and the flag default. An installed feature can be inactive until configured. The running server applies live flag changes to `/api/config`. Inspection checks policy conflicts, reserved agent names, agent rosters, feature payloads, flags and any explicitly configured frontend manifest before opening the database.
 
@@ -284,9 +284,20 @@ Reading the page needs `admin:config:read`, which the built-in Viewer role holds
 | Call | What it does |
 | --- | --- |
 | `app.run()` | Builds the application and serves it with uvicorn. It binds `AGUI_HOST` (default `127.0.0.1`) and `AGUI_PORT` (default `8100`), or the unix socket in `AGUI_UDS` when the launcher passes one. `host=`, `port=` and `uds=` win over the environment. |
-| `app.fastapi()` | Returns the FastAPI application without serving it, for your own server process or a test client. Use `add_adapter` for class adapters. For test injection, `adapters={adapter.sdk: adapter}` replaces the named registration or adds one. Other registrations stay in order. An explicit `adapters={}` suppresses all agents. |
+| `app.fastapi()` | Returns the FastAPI application without serving it, for your own server process or a test client. |
 
-The build is where everything declared above is checked: the extension set is resolved, route conflicts and shadowing mounts are refused, and a missing required static site fails by name. The database opens later, when the server starts.
+### Override a build in tests
+
+Omit an argument to keep the app's declarations. Empty collections have explicit meanings.
+
+| Call | Effect on this build |
+| --- | --- |
+| `app.fastapi(adapters={"helpdesk": adapter})` | Replace or add one agent. Its key must match `adapter.sdk`. A replacement keeps the agent's roster. |
+| `app.fastapi(adapters={})` | Leave out every registered agent. |
+| `app.fastapi(extensions={"search": search()})` | Use exactly this set of extensions. Include any channels, themes and extensions required by your agent rosters. |
+| `app.fastapi(extensions={})` | Skip discovery and all app extensions, including the web channel. |
+
+Registration checks individual declarations. Building the HTTP app checks how they fit together, including route conflicts, shadowed mounts and missing static files. The database opens when the server starts. To supply your own database, pass either an open handle with `db=` or a function that opens one with `db_factory=`.
 
 <div class="next">
   <a href="agents.html"><small>Previous</small>Setting up an agent</a>

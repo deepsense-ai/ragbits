@@ -87,7 +87,16 @@ The launcher prints a one-time link that creates the owner account. Choose **Con
 
 Install a package with `uv add <distribution>`. At server build time, ragbits calls installed `rb2.extensions` factories, applies the app’s overrides by extension ID, then removes disabled IDs. **An installed extension you never configure still runs its factory defaults.** Each factory decides what that means. For example, [skills](ext-skills.html) supports personal skills immediately, while [connections](ext-connections.html) mounts routes with an empty catalog.
 
-Use `app.configure` to change those defaults. Calls accumulate, and the last configuration for an ID replaces earlier configurations for that ID. A disable applies even if the ID is also configured.
+Use `app.use(search())` to replace one default or `app.configure([...])` to apply several declarations together. Both return the app. If an entry fails during `configure()`, the app keeps its previous declarations. An error naming `features[2]` points to the third item.
+
+| Goal | Declaration |
+| --- | --- |
+| Replace the settings for one extension | `app.use(search(result_limit=10))` |
+| Remove an extension from the deployment | `app.disable("search")` or `rb2.disabled("search")` inside the list |
+| Let an operator switch a feature at runtime | `rb2.behind_feature_flag(search(), default=False)` inside the list |
+| Limit only one agent's turn to specific extensions | `@app.agent(extensions=["skills"], rest="skip")` |
+
+Calls accumulate. The last extension object for an ID replaces the previous one, including its channel and theme. A disable still applies after a replacement. A flag also stays attached to its ID. Combining a flag with a disable for the same ID fails at build time.
 
 ```python title="server.py"
 from pathlib import Path
