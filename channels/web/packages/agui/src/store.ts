@@ -93,8 +93,8 @@ function phaseAfter(entries: readonly LogEntry[]): TurnPhase | null {
     let phase: TurnPhase | null = null
     for (const entry of entries) {
         const bookkeeping = bookkeepingPhase(entry)
-        if (TERMINAL_ENTRIES.has(entry.type)) phase = 'finishing'
-        else if (bookkeeping !== undefined) phase = bookkeeping ?? phase
+        if (TERMINAL_ENTRIES.has(entry.type)) return 'finishing'
+        if (bookkeeping !== undefined) phase = bookkeeping ?? phase
         else if (!NON_OUTPUT_ENTRIES.has(entry.type)) phase = 'responding'
     }
     return phase
@@ -274,7 +274,8 @@ export class ChatStore {
         }
         // Assigned, not published: both callers publish immediately after folding.
         const phase = phaseAfter(entries)
-        if (phase !== null) this.phase = phase
+        // Post-reply suggestions can arrive in the same batch or on a later tick.
+        if (phase !== null && this.phase !== 'finishing') this.phase = phase
         // Only a run still open has anything to close early. A terminal error after the reply (the
         // turn was not saved) ends that: the stream is about to close on its own.
         for (const entry of entries) {
@@ -318,6 +319,10 @@ export class ChatStore {
 
     /** Replace the whole log (replay / server-side history restore). */
     loadLog(entries: LogEntry[]): void {
+        // A refresh can reuse the visible store. Fold first so an invalid replay leaves
+        // both its current log and any in-flight request intact.
+        const log = [...entries]
+        const conversation = foldLog(log, undefined, this.plugins)
         this.stop()
         // Cleared for the same reason `reset` clears them, and this is the load-bearing half: the
         // entries arriving are usually a *different* conversation, and a draft held from the last
@@ -330,8 +335,8 @@ export class ChatStore {
         this.pendingSendId = null
         this.refusedDraft = null
         this.queuedAnswers = []
-        this.log = [...entries]
-        this.conversation = foldLog(this.log, undefined, this.plugins)
+        this.log = log
+        this.conversation = conversation
         this.publish()
     }
 
@@ -460,8 +465,9 @@ export class ChatStore {
             const cancel = this.cancelRun
             this.cancelRun = null
             cancel()
-            this.flushBuffer()
-            this.append([{ type: 'RUN_CANCELLED' }])
+            // A terminal frame may already be buffered when the writer clicks Stop.
+            this.drainBuffer()
+            if (this.phase !== 'finishing') this.append([{ type: 'RUN_CANCELLED' }])
         }
         this.setConnection('idle')
     }
@@ -484,7 +490,7 @@ export class ChatStore {
         const cancel = this.cancelRun
         this.cancelRun = null
         cancel()
-        this.flushBuffer()
+        this.drainBuffer()
         this.setConnection('idle')
     }
 
@@ -514,21 +520,29 @@ export class ChatStore {
         // whose first ~100ms show nothing is exactly the gap this phase exists to cover.
         this.phase = 'waiting'
         this.replyFinished = false
+        // Subscribers can stop the run synchronously on the very first notification.
+        // Install its cancel handle before publishing, and ignore all callbacks after a stop.
+        const controller = new AbortController()
+        const { signal } = controller
+        this.cancelRun = () => controller.abort()
         this.setConnection('streaming')
-        // Whether this run is still the store's. An aborted fetch still reports its close, a beat
-        // later, and by then a send may have opened the next run — whose cancel handle and
-        // connection that late close must not touch.
-        let current = true
-        const cancel = runAgent(
+        if (signal.aborted) return
+        runAgent(
             this.config.url,
             input,
             {
                 onEvent: (event) => {
-                    if (current) this.ingest(event)
+                    if (signal.aborted) return
+                    // Legacy servers can omit these IDs. Keep this request's thread across
+                    // turns and give the accepted turn its own run ID in the local log.
+                    this.ingest(event.type === 'RUN_STARTED' ? {
+                        ...event,
+                        threadId: event.threadId ?? input.threadId,
+                        runId: event.runId ?? input.runId,
+                    } : event)
                 },
                 onError: (error) => {
-                    if (!current) return
-                    this.flushBuffer()
+                    if (signal.aborted) return
                     this.append([
                         { type: 'RUN_ERROR', message: error.message, ...(error instanceof RunAgentError && [413, 415, 422].includes(error.status ?? 0) ? { code: 'request_rejected' } : {}) },
                     ])
@@ -539,26 +553,16 @@ export class ChatStore {
                     }
                 },
                 onClose: () => {
-                    if (!current) return
-                    current = false
+                    if (signal.aborted) return
                     this.cancelRun = null
-                    // Flush before going idle. This ordering used to be load-bearing: `sendMessage`
-                    // is unblocked the moment connection is 'idle', and it set `pendingSendId`
-                    // before calling `append`, so a RUN_STARTED still sitting in the buffer would
-                    // have been folded by that drain and cleared the id — the refused message would
-                    // then silently fail to come back. `sendMessage` now assigns after `append`, so
-                    // that coupling is gone and this order is merely the sane one: a consumer that
-                    // sees 'idle' should already be able to see everything that arrived.
-                    this.flushBuffer()
+                    // Publish the last batch and idle together. A subscriber may send the
+                    // next message on that notification, and own the connection from then on.
+                    this.drainBuffer()
                     this.setConnection('idle')
                 },
             },
-            { headers: this.config.headers }
+            { headers: this.config.headers, signal }
         )
-        this.cancelRun = () => {
-            current = false
-            cancel()
-        }
     }
 
     private setConnection(connection: ConnectionState): void {

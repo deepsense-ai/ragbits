@@ -75,6 +75,54 @@ describe('sending while the finished turn is still streaming', () => {
         await vi.waitFor(() => expect(signals).toHaveLength(2))
     })
 
+    it('lets a synchronous subscriber cancel before the run is dispatched', () => {
+        const signals = stubOpenRuns()
+        const store = new ChatStore({ url: '/agui' })
+        const unsubscribe = store.subscribe(() => {
+            if (store.getState().connection !== 'streaming') return
+            unsubscribe()
+            store.stop()
+        })
+        store.sendMessage('first')
+        expect(signals).toHaveLength(0)
+        expect(store.getState().connection).toBe('idle')
+        expect(store.getState().log.at(-1)?.type).toBe('RUN_CANCELLED')
+    })
+
+    it('keeps a second send live when it starts from the final notification of the first', async () => {
+        const signals = stubOpenRuns()
+        vi.mocked(fetch).mockResolvedValueOnce(new Response('data: {"type":"RUN_FINISHED"}\n\n', {
+            headers: { 'content-type': 'text/event-stream' },
+        }))
+        const store = new ChatStore({ url: '/agui' })
+        const unsubscribe = store.subscribe(() => {
+            if (!store.getState().log.some(entry => entry.type === 'RUN_FINISHED')) return
+            unsubscribe()
+            store.sendMessage('second')
+        })
+        store.sendMessage('first')
+        await vi.waitFor(() => expect(signals).toHaveLength(1))
+        expect(store.getState()).toMatchObject({ connection: 'streaming', phase: 'waiting' })
+        store.stop()
+        expect(signals[0].aborted).toBe(true)
+    })
+
+    it.each([true, false])('keeps post-reply work in finishing and stops without cancelling a completed turn (buffered=%s)', buffered => {
+        stubOpenRuns()
+        const store = new ChatStore({ url: '/agui' })
+        store.sendMessage('first')
+        for (const event of FINISHED_REPLY) store.ingest(event)
+        if (!buffered) store.flushBuffer()
+        store.ingest({ type: 'CUSTOM', name: 'ragbits.followup_messages', value: { messages: ['more?'] } })
+        if (!buffered) {
+            store.flushBuffer()
+            expect(store.getState().phase).toBe('finishing')
+        }
+        store.stop()
+        expect(store.getState().log.at(-1)?.type).toBe('CUSTOM')
+        expect(store.getState().connection).toBe('idle')
+    })
+
     it('does not let the aborted run settle the run that replaced it', async () => {
         const signals = stubOpenRuns()
         const store = new ChatStore({ url: 'http://x/agui' })

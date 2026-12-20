@@ -5,6 +5,7 @@
 import type { AguiEvent } from './events'
 import type { RunAgentInput } from './input'
 import { SseParser } from './sse'
+import { isWireEvent } from './wire'
 import { ApiError, apiErrorDetail, fetchApiResponse } from './transport'
 
 export interface RunAgentHandlers {
@@ -39,9 +40,7 @@ function parseEvent(payload: string, runId: string, threadId: string): AguiEvent
     } catch {
         throw new RunAgentError('Malformed AG-UI event data')
     }
-    if (!event || typeof event.type !== 'string' || !event.type.trim()) {
-        throw new RunAgentError('AG-UI event has no type')
-    }
+    if (!isWireEvent(event)) throw new RunAgentError('Malformed AG-UI wire event')
     const invalid = () => new RunAgentError(`Malformed AG-UI ${event.type} event`)
     switch (event.type) {
         case 'RUN_STARTED':
@@ -69,9 +68,6 @@ function parseEvent(payload: string, runId: string, threadId: string): AguiEvent
             break
         case 'TEXT_MESSAGE_CHUNK':
             if (event.delta != null && typeof event.delta !== 'string') throw invalid()
-            break
-        case 'MESSAGES_SNAPSHOT':
-            if (!Array.isArray(event.messages) || event.messages.some(m => !m || typeof m.role !== 'string')) throw invalid()
             break
         case 'STATE_DELTA':
             if (!Array.isArray(event.delta)) throw invalid()
@@ -148,6 +144,7 @@ export function runAgent(
             const decoder = new TextDecoder()
             reader = response.body.getReader()
             signal.addEventListener('abort', cancelReader, { once: true })
+            let started = false
             let terminal = false
             const emit = (payload: string) => {
                 // A single read can contain many frames. onEvent can synchronously cancel the run.
@@ -155,7 +152,11 @@ export function runAgent(
                 const event = parseEvent(payload, runId, threadId)
                 // An empty request threadId asks the runtime to allocate one. Pin that ID
                 // for the rest of the stream, just as if the client had supplied it.
-                if (!threadId && event.type === 'RUN_STARTED' && event.threadId) threadId = event.threadId
+                if (event.type === 'RUN_STARTED') {
+                    if (started) throw new RunAgentError('AG-UI stream contains multiple run starts')
+                    started = true
+                    if (!threadId && event.threadId) threadId = event.threadId
+                }
                 if (terminal && (event.type === 'RUN_STARTED' || event.type === 'RUN_FINISHED')) {
                     throw new RunAgentError('AG-UI stream contains another run after its terminal event')
                 }

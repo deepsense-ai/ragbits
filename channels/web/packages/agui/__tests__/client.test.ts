@@ -181,6 +181,7 @@ describe('live event validation', () => {
     const frames = (...events: unknown[]) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')
 
     it.each([
+        started,
         { ...started, runId: 'foreign' },
         { ...finished, threadId: 'other' },
         { ...finished, runId: 'other' },
@@ -189,6 +190,11 @@ describe('live event validation', () => {
         { type: 'RUN_ERROR', message: 123 },
         { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta: 123 },
         { type: 'MESSAGES_SNAPSHOT', messages: [null] },
+        { type: 'MESSAGES_SNAPSHOT', messages: [{ role: 'assistant', toolCalls: [null] }] },
+        { type: 'MESSAGES_SNAPSHOT', messages: [{ role: 'assistant', toolCalls: {} }] },
+        { type: 'USER_MESSAGE', content: 'not sent' },
+        { type: 'CONFIRMATION_RESPONSE', confirmed: true },
+        { type: 'RUN_CANCELLED' },
         { type: 'STATE_DELTA', delta: {} },
     ])('refuses a malformed or unrelated $type before delivering it (%j)', async event => {
         const onEvent = vi.fn()
@@ -262,4 +268,20 @@ describe('live event validation', () => {
         expect(onEvent).not.toHaveBeenCalled()
         expect(onError.mock.calls[0][0].message).toContain('text/event-stream')
     })
+})
+
+it('keeps sending to the same conversation when a legacy server omits lifecycle IDs', async () => {
+    const requests: RunAgentInput[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(String(init.body)))
+        return stream('data: {"type":"RUN_STARTED"}\n\ndata: {"type":"RUN_FINISHED"}\n\n')
+    })
+    const store = new ChatStore({ url: '/agui' })
+    store.sendMessage('first')
+    await vi.waitFor(() => expect(store.getState().connection).toBe('idle'))
+    store.sendMessage('second')
+    await vi.waitFor(() => expect(store.getState().connection).toBe('idle'))
+    expect(requests[1].threadId).toBe(requests[0].threadId)
+    expect(requests[1].runId).not.toBe(requests[0].runId)
+    expect(store.getState().conversation.runId).toBe(requests[1].runId)
 })

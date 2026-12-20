@@ -11,6 +11,7 @@
  * skip re-rendering untouched blocks.
  */
 import type { RunInputMessage, RunInputPart } from './input'
+import { LOCAL_ENTRY_TYPES } from './wire'
 import type {
     ActivityDeltaEvent,
     ActivitySnapshotEvent,
@@ -515,12 +516,6 @@ export interface EventPlugin {
     /** Fold the matched event into the conversation. */
     reduce: (conv: Conversation, event: AguiEvent) => Conversation
 }
-
-const LOCAL_ENTRY_TYPES = new Set([
-    'USER_MESSAGE',
-    'CONFIRMATION_RESPONSE',
-    'RUN_CANCELLED',
-])
 
 function pluginFor(
     plugins: readonly EventPlugin[] | undefined,

@@ -20,6 +20,7 @@
  */
 import type { AguiEvent } from './events'
 import { newId } from './input'
+import { isWireEvent } from './wire'
 import { ApiError, apiErrorDetail, createApiTransport } from './transport'
 import type { LogEntry, UserAttachment } from './reducer'
 
@@ -391,9 +392,15 @@ function toUserAttachment(att: ReplayAttachment): UserAttachment {
  * time there would be a second definition of what a stored conversation looks like.
  */
 export function replayEntries(turns: readonly ReplayTurn[]): LogEntry[] {
+    if (!Array.isArray(turns)) throw new Error('Malformed conversation replay')
     const entries: LogEntry[] = []
     for (const turn of turns) {
+        if (!turn || typeof turn !== 'object' || Array.isArray(turn) ||
+            (turn.events != null && (!Array.isArray(turn.events) || !turn.events.every(isWireEvent)))) {
+            throw new Error('Malformed conversation replay turn')
+        }
         if (turn.user?.content !== undefined) {
+            if (typeof turn.user.content !== 'string') throw new Error('Malformed replay message')
             const attachments = (turn.user.attachments ?? []).map(toUserAttachment)
             entries.push({
                 type: 'USER_MESSAGE',
@@ -408,7 +415,7 @@ export function replayEntries(turns: readonly ReplayTurn[]): LogEntry[] {
                 ...(turn.user.author_name ? { authorName: turn.user.author_name } : {}),
             })
         }
-        entries.push(...(turn.events ?? []))
+        for (const event of turn.events ?? []) entries.push(event)
     }
     return entries
 }
@@ -494,6 +501,14 @@ export class HistoryClient {
 
         const turns = payload.turns ?? []
         const entries = replayEntries(turns)
+        // The fold takes the next send's destination from RUN_STARTED. Never let a
+        // misplaced replay silently redirect a reply to another conversation.
+        for (const entry of entries) {
+            if ((entry.type === 'RUN_STARTED' || entry.type === 'RUN_FINISHED') &&
+                entry.threadId !== undefined && entry.threadId !== conversationId) {
+                throw new Error('Replay does not match the requested conversation')
+            }
+        }
 
         const feedback = new Map<string, MessageFeedback>()
         for (const [messageId, row] of Object.entries(payload.feedback ?? {})) {

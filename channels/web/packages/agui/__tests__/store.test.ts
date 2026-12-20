@@ -101,6 +101,16 @@ describe('ChatStore batching', () => {
         vi.unstubAllGlobals()
     })
 
+    it('leaves the conversation and log intact when replay cannot fold', () => {
+        const { store } = makeStore()
+        store.append([{ type: 'USER_MESSAGE', id: 'keep', content: 'hello' }])
+        const before = store.getState()
+        expect(() => store.loadLog([null as never])).toThrow()
+        expect(store.getState()).toBe(before)
+        store.append([{ type: 'RUN_CANCELLED' }])
+        expect(store.getState().log).toEqual([...before.log, { type: 'RUN_CANCELLED' }])
+    })
+
     it('loadLog replaces the conversation (replay)', () => {
         const { store } = makeStore()
         store.loadLog([

@@ -607,3 +607,22 @@ it('preserves HTTP metadata and the readable body across history methods', async
         expect(await response.json()).toEqual({ detail: 'retry later' })
     }
 })
+
+describe('replay integrity', () => {
+    it.each([
+        { events: [{ type: 'RUN_STARTED', threadId: 'other' }] },
+        { events: [{ type: 'RUN_FINISHED', threadId: 'other' }] },
+        { events: [{ type: 'USER_MESSAGE', content: 'not sent' }] },
+        { events: 'invalid' },
+        { user: { content: { text: 'invalid' } } },
+    ])('refuses malformed or misrouted history (%j)', async turn => {
+        mockFetch(200, { turns: [turn] })
+        await expect(new HistoryClient({ baseUrl: '/app' }).load('c1')).rejects.toThrow(/replay/i)
+    })
+
+    it('keeps partial legacy turns and unknown plugin events', async () => {
+        const events = [{ type: 'RUN_STARTED' }, { type: 'APP_EVENT' }]
+        mockFetch(200, { turns: [{ events }] })
+        expect((await new HistoryClient({ baseUrl: '/app' }).load('c1')).entries).toEqual(events)
+    })
+})
