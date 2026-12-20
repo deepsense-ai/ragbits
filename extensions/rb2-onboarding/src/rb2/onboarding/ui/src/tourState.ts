@@ -5,7 +5,7 @@
  *
  * Every read degrades rather than fails: optional content that is not there is `null`.
  */
-import type { createApiTransport } from '@ragbits/agui'
+import { type createApiTransport, requireApiSuccess } from '@ragbits/agui'
 
 type Request = ReturnType<typeof createApiTransport>
 
@@ -33,7 +33,7 @@ export async function fetchLatestReleaseNotes(request: Request, signal?: AbortSi
 export async function fetchTourCompleted(request: Request, signal?: AbortSignal): Promise<boolean | null> {
     const response = await request('/api/onboarding/tour', { signal })
     if (response.status === 401) return null
-    if (!response.ok) throw new Error(`/api/onboarding/tour responded ${response.status}`)
+    await requireApiSuccess(response, `/api/onboarding/tour responded ${response.status}`)
     const body = (await response.json()) as { completed?: unknown }
     return body.completed === true
 }

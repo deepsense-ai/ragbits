@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { createApiTransport, type ConversationRating } from '@ragbits/agui'
+import { createApiTransport, requireApiSuccess, type ConversationRating } from '@ragbits/agui'
 import { useChatSelector } from '@ragbits/agui-react'
 import type { ChatPluginUiContext } from '@ragbits/chat'
 
@@ -95,7 +95,7 @@ export function ConversationRatingControl({
                         ? {}
                         : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating }) }),
                 })
-                if (!response.ok) throw new Error(`HTTP ${response.status}`)
+                await requireApiSuccess(response, `HTTP ${response.status}`)
                 const body = (await response.json()) as { rating?: unknown; rated_at?: unknown }
                 if (activeRef.current !== conversationId) return
                 setCurrent(

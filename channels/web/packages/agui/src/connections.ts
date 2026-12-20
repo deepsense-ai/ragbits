@@ -1,3 +1,4 @@
+import { ApiResponseError, apiErrorDetail } from './transport'
 /**
  * ConnectionsClient — the optional per-user "connections" API.
  *
@@ -72,40 +73,10 @@ interface ConnectionStatusRow {
     authorized?: boolean
 }
 
-/**
- * The server's own explanation for a refusal, or `null` when it did not write one.
- *
- * Every route in `ragbits_connections` raises `HTTPException(detail=...)` with prose meant for the
- * person reading it — "requires the 'google-calendar' role — ask an administrator" is the whole
- * difference between an actionable refusal and a status code. Reporting only `HTTP 403` made a
- * missing role and a disabled account identical in the UI, which is exactly the pair a user cannot
- * tell apart by trying again.
- *
- * Defensive about the body on purpose: this response may not have come from the app at all. A
- * proxy, a gateway or the launcher can refuse the same request with plain text or HTML, so anything
- * that is not a JSON object carrying a string `detail` yields `null` and the caller falls back to
- * the status. The text is length-capped too — an error line is not the place to render whatever
- * length of body some intermediary chose.
- */
-async function refusalDetail(response: Response): Promise<string | null> {
-    try {
-        const payload: unknown = await response.json()
-        if (typeof payload !== 'object' || payload === null) return null
-        const detail = (payload as { detail?: unknown }).detail
-        if (typeof detail !== 'string') return null
-        const trimmed = detail.trim()
-        if (!trimmed) return null
-        return trimmed.length > 300 ? `${trimmed.slice(0, 300)}…` : trimmed
-    } catch {
-        // Not JSON, or a body that cannot be read twice — neither is worth failing over.
-        return null
-    }
-}
-
-/** `<what> failed: <the server's reason>`, or the bare status when it gave none. */
-async function refusalMessage(response: Response, what: string): Promise<string> {
-    const detail = await refusalDetail(response)
-    return detail ? `${what} failed: ${detail}` : `${what} failed: HTTP ${response.status}`
+async function refusal(response: Response, what: string): Promise<ApiResponseError> {
+    const detail = (await apiErrorDetail(response))?.trim() || null
+    const reason = detail && detail.length > 300 ? `${detail.slice(0, 300)}…` : detail
+    return new ApiResponseError(`${what} failed: ${reason ?? `HTTP ${response.status}`}`, response.status, response, detail)
 }
 
 export interface ConnectionsClientConfig {
@@ -153,7 +124,7 @@ export class ConnectionsClient {
             headers: this.headers,
         })
         if (!response.ok) {
-            throw new Error(await refusalMessage(response, 'GET /api/connections'))
+            throw await refusal(response, 'GET /api/connections')
         }
         const payload = (await response.json()) as {
             connections?: ConnectionStatusRow[]
@@ -205,7 +176,7 @@ export class ConnectionsClient {
             headers: this.headers,
         })
         if (!response.ok) {
-            throw new Error(await refusalMessage(response, `authorize ${label}`))
+            throw await refusal(response, `authorize ${label}`)
         }
         const payload = (await response.json()) as { authorize_url?: string }
         if (typeof payload.authorize_url !== 'string') {
@@ -221,9 +192,7 @@ export class ConnectionsClient {
             { method: 'DELETE', credentials: 'include', headers: this.headers }
         )
         if (!response.ok) {
-            throw new Error(
-                await refusalMessage(response, `disconnect ${connectionId}`)
-            )
+            throw await refusal(response, `disconnect ${connectionId}`)
         }
     }
 }

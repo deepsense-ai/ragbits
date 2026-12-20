@@ -18,7 +18,7 @@ describe('fetchUiConfig treats "config unknown" differently from "config says of
 
     it('a 5xx rejects so authEnabled stays unresolved (never a silent false)', async () => {
         // The exact bug: a transient proxy 500 must not boot the widget with no sign-in gate.
-        stubFetch({ ok: false, status: 503, statusText: 'Service Unavailable' })
+        stubFetch(new Response(null, { status: 503, statusText: 'Service Unavailable' }))
         await expect(fetchUiConfig('http://x')).rejects.toThrow('503')
     })
 

@@ -145,3 +145,28 @@ it('streams through the shared fetch policy with case-insensitive header overrid
     expect(onEvent).toHaveBeenCalledWith({ type: 'RUN_FINISHED' })
     expect(onError).not.toHaveBeenCalled()
 })
+
+it.each(['{broken', 'null', '{}', '{"type":"RUN_STARTED"}'])(
+    'reports malformed or unfinished streams once (%s)', async (data) => {
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        runAgent('/agui', INPUT, { onEvent: vi.fn(), onError, onClose }, {
+            fetchFn: async () => new Response(`: heartbeat\n\ndata: ${data}\n\n`),
+        })
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError.mock.calls[0][0]).toBeInstanceOf(RunAgentError)
+    }
+)
+
+it('delivers an in-band failure and closes without a second transport error', async () => {
+    const onEvent = vi.fn()
+    const onError = vi.fn()
+    const onClose = vi.fn()
+    runAgent('/agui', INPUT, { onEvent, onError, onClose }, {
+        fetchFn: async () => new Response(': heartbeat\n\ndata: {"type":"RUN_ERROR","message":"failed"}\n\n'),
+    })
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(onEvent).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
+})

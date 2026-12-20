@@ -57,6 +57,22 @@ describe('API transport', () => {
         await expect(requireApiSuccess(new Response(body, { status: 503 }))).rejects.toMatchObject({ status: 503, message: 'Request failed (503).' })
     })
 
+    it('reads an HTTP-date retry delay and keeps custom wording separate from the detail', async () => {
+        const now = Date.UTC(2026, 0, 1)
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+        try {
+            const response = new Response('{"detail":"slow down"}', {
+                status: 429,
+                headers: { 'Retry-After': new Date(now + 12000).toUTCString() },
+            })
+            await expect(requireApiSuccess(response, 'Please wait')).rejects.toMatchObject({
+                status: 429, message: 'Please wait', detail: 'slow down', retryAfterSeconds: 12, response,
+            })
+        } finally {
+            clock.mockRestore()
+        }
+    })
+
     it('uses server detail and keeps the error response readable', async () => {
         const response = new Response('{"detail":"Memory full"}', { status: 422 })
         await expect(requireApiSuccess(response)).rejects.toMatchObject({ status: 422, message: 'Memory full', response })

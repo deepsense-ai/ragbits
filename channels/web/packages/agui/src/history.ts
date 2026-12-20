@@ -20,7 +20,7 @@
  */
 import type { AguiEvent } from './events'
 import { newId } from './input'
-import { apiErrorDetail, createApiTransport } from './transport'
+import { ApiError, apiErrorDetail, createApiTransport } from './transport'
 import type { LogEntry, UserAttachment } from './reducer'
 
 /**
@@ -31,18 +31,13 @@ import type { LogEntry, UserAttachment } from './reducer'
  */
 export const MAX_TITLE_LENGTH = 80
 
-/** Thrown by `HistoryClient` methods that need the caller to branch on the HTTP status
- *  (e.g. treating a 404 differently from a validation failure), not just see a message. */
-export class HistoryApiError extends Error {
-    readonly status: number
-    /** Seconds the server asked the caller to wait (`Retry-After`), when it did. */
-    readonly retryAfterSeconds?: number
+/** HTTP failure from a history operation, including the original response when available. */
+export class HistoryApiError extends ApiError {
+    declare readonly status: number
 
-    constructor(status: number, message: string, retryAfterSeconds?: number) {
-        super(message)
+    constructor(status: number, message: string, retryAfterSeconds?: number, response?: Response, detail: string | null = null) {
+        super(message, status, response, detail, retryAfterSeconds)
         this.name = 'HistoryApiError'
-        this.status = status
-        if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds
     }
 }
 
@@ -587,16 +582,7 @@ export class HistoryClient {
             ...(report.messageIds?.length ? { message_ids: report.messageIds } : {}),
             diagnostics: report.diagnostics ?? null,
         })
-        if (!response.ok) {
-            // The filer is told why (not signed in, throttled, a message that cannot be shared),
-            // so the status travels with the error rather than being flattened into a message.
-            const wait = Number(response.headers.get('Retry-After'))
-            throw new HistoryApiError(
-                response.status,
-                (await apiErrorDetail(response)) ?? `POST /api/bug-reports failed: HTTP ${response.status}`,
-                Number.isFinite(wait) && wait > 0 ? wait : undefined
-            )
-        }
+        await this.expectOk(response, 'POST /api/bug-reports')
         return (await response.json()) as BugReportFiled
     }
 
@@ -632,16 +618,7 @@ export class HistoryClient {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ conversation_id: conversationId, title }),
         })
-        if (!response.ok) {
-            // FastAPI's HTTPException(detail=...) is the server's actual reason (e.g. "title
-            // must be at most 80 characters") — surface it instead of a bare status code. Falls
-            // back to a generic message when the body isn't JSON (e.g. an empty 500 body).
-            const detail = await apiErrorDetail(response)
-            throw new HistoryApiError(
-                response.status,
-                detail ?? `PATCH ${path} failed: HTTP ${response.status}`
-            )
-        }
+        await this.expectOk(response, `PATCH ${path}`)
         const payload = (await response.json()) as { title?: string }
         return { title: payload.title ?? title }
     }
@@ -672,8 +649,7 @@ export class HistoryClient {
             method: 'DELETE',
         })
         if (response.ok || (response.status === 404 && !options.withDependents)) return
-        const detail = await apiErrorDetail(response)
-        throw new HistoryApiError(response.status, detail ?? `DELETE ${path} failed: HTTP ${response.status}`)
+        await this.expectOk(response, 'DELETE /api/conversations')
     }
 
     /**
@@ -800,9 +776,7 @@ export class HistoryClient {
             grantee_user_id: granteeUserId,
         })
         const response = await this.send('DELETE', path)
-        if (!response.ok && response.status !== 404) {
-            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
-        }
+        if (response.status !== 404) await this.expectOk(response, `DELETE ${path}`)
     }
 
     /** Withdraw an invite still waiting for its recipient's first sign-in. Idempotent. */
@@ -812,9 +786,7 @@ export class HistoryClient {
             email,
         })
         const response = await this.send('DELETE', path)
-        if (!response.ok && response.status !== 404) {
-            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
-        }
+        if (response.status !== 404) await this.expectOk(response, `DELETE ${path}`)
     }
 
     /** Mint the conversation's org link, or re-permission the one it already has. The token is kept
@@ -843,9 +815,7 @@ export class HistoryClient {
             token,
         })
         const response = await this.send('DELETE', path)
-        if (!response.ok && response.status !== 404) {
-            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
-        }
+        if (response.status !== 404) await this.expectOk(response, `DELETE ${path}`)
     }
 
     /**
@@ -867,13 +837,7 @@ export class HistoryClient {
         const response = await this.request(path, {
             ...(signal ? { signal } : {}),
         })
-        if (!response.ok) {
-            const detail = await apiErrorDetail(response)
-            throw new HistoryApiError(
-                response.status,
-                detail ?? `GET ${path} failed: HTTP ${response.status}`
-            )
-        }
+        await this.expectOk(response, `GET ${path}`)
         return response.json()
     }
 
@@ -893,7 +857,11 @@ export class HistoryClient {
 
     private async expectOk(response: Response, what: string): Promise<void> {
         if (!response.ok) {
-            throw new Error(`${what} failed: HTTP ${response.status}`)
+            const detail = await apiErrorDetail(response)
+            const endpoint = what.split('?')[0]
+            throw new HistoryApiError(
+                response.status, detail ?? `${endpoint} failed: HTTP ${response.status}`, undefined, response, detail
+            )
         }
     }
 
@@ -904,13 +872,7 @@ export class HistoryClient {
      */
     private async postJsonOrThrow(path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
         const response = await this.send('POST', path, body, signal)
-        if (!response.ok) {
-            const detail = await apiErrorDetail(response)
-            throw new HistoryApiError(
-                response.status,
-                detail ?? `POST ${path} failed: HTTP ${response.status}`
-            )
-        }
+        await this.expectOk(response, `POST ${path}`)
         return response.json()
     }
 }

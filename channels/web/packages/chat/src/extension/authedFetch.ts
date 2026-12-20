@@ -8,7 +8,7 @@
  * widget with a token gets the same behaviour from every feature.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { apiErrorDetail, createApiTransport } from '@ragbits/agui'
+import { ApiResponseError, apiErrorDetail, createApiTransport } from '@ragbits/agui'
 import type { ChatPluginUiContext } from '../plugins'
 
 export interface AuthedRequestInit {
@@ -27,14 +27,14 @@ export type AuthedFetch = (path: string, init: AuthedRequestInit) => Promise<Res
  * Thrown for a non-2xx response; `status` lets a caller tell a 404 from a 409 without parsing text,
  * and `detail` is the server's own reason (a string `detail` in the JSON body), if it gave one.
  */
-export class AuthedFetchError extends Error {
+export class AuthedFetchError extends ApiResponseError {
     constructor(
         message: string,
-        readonly status: number,
-        readonly response: Response,
-        readonly detail: string | null = null
+        status: number,
+        response: Response,
+        detail: string | null = null
     ) {
-        super(message)
+        super(message, status, response, detail)
         this.name = 'AuthedFetchError'
     }
 }

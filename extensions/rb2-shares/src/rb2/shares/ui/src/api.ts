@@ -53,10 +53,7 @@ export async function leaveSharedConversation(config: ShareApiConfig, conversati
         `/api/conversations/shared?${new URLSearchParams({ conversation_id: conversationId })}`,
         { method: 'DELETE' }
     )
-    if (response.status === 401) await requireApiSuccess(response)
-    if (!response.ok && response.status !== 204) {
-        throw new Error(`Could not leave the conversation (${response.status}).`)
-    }
+    await requireApiSuccess(response, `Could not leave the conversation (${response.status}).`)
 }
 
 /** `features.shares` — what the server turned on. `undefined` featureConfig means the extension

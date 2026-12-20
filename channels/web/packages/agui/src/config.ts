@@ -1,3 +1,4 @@
+import { ApiResponseError, apiErrorDetail } from './transport'
 /**
  * UiConfig — what the server tells the frontend to render around the chat.
  *
@@ -249,8 +250,8 @@ export async function fetchUiConfig(
         if (response.status === 404 || response.status === 410) {
             return EMPTY_UI_CONFIG
         }
-        throw new Error(
-            `/api/config responded ${response.status} ${response.statusText}`
+        throw new ApiResponseError(
+            `/api/config responded ${response.status} ${response.statusText}`, response.status, response, await apiErrorDetail(response)
         )
     }
     const payload = (await response.json()) as {

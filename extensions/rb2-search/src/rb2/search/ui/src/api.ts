@@ -27,8 +27,7 @@ export function createSearch(
     const request = createApiTransport({ apiUrl, headers, onAuthError })
     return async (query, signal) => {
         const response = await request(`/api/search?q=${encodeURIComponent(query)}`, { signal })
-        if (response.status === 401) await requireApiSuccess(response)
-        if (!response.ok) throw new Error(`Search failed (${response.status}).`)
+        await requireApiSuccess(response, `Search failed (${response.status}).`)
         const body = (await response.json()) as { results?: SearchHit[] }
         return Array.isArray(body.results) ? body.results : []
     }

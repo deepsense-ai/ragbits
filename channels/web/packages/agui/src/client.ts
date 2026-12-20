@@ -5,7 +5,7 @@
 import type { AguiEvent } from './events'
 import type { RunAgentInput } from './input'
 import { SseParser } from './sse'
-import { apiErrorDetail, fetchApiResponse } from './transport'
+import { ApiError, apiErrorDetail, fetchApiResponse } from './transport'
 
 export interface RunAgentHandlers {
     onEvent: (event: AguiEvent) => void
@@ -23,12 +23,10 @@ export interface RunAgentOptions {
 
 /** A transport failure carrying the HTTP status, so callers can tell e.g. a 401 (expired auth) from
  *  a generic failure. `status` is undefined for a network error (no response at all). */
-export class RunAgentError extends Error {
-    readonly status?: number
-    constructor(message: string, status?: number) {
-        super(message)
+export class RunAgentError extends ApiError {
+    constructor(message: string, status?: number, response?: Response, detail: string | null = null) {
+        super(message, status, response, detail)
         this.name = 'RunAgentError'
-        this.status = status
     }
 }
 
@@ -75,23 +73,30 @@ export function runAgent(
                 throw new RunAgentError(
                     detail ??
                         `AG-UI endpoint responded ${response.status} ${response.statusText}`,
-                    response.status
+                    response.status, response, detail
                 )
             }
             if (!response.body) {
-                throw new Error('AG-UI endpoint returned no response body')
+                throw new RunAgentError('AG-UI endpoint returned no response body')
             }
 
             const parser = new SseParser()
             const decoder = new TextDecoder()
             const reader = response.body.getReader()
 
+            let terminal = false
             const emit = (payload: string) => {
                 let event: AguiEvent
                 try {
                     event = JSON.parse(payload) as AguiEvent
                 } catch {
-                    return // tolerate non-JSON frames (comments, keep-alives)
+                    throw new RunAgentError('Malformed AG-UI event data')
+                }
+                if (!event || typeof event.type !== 'string' || !event.type) {
+                    throw new RunAgentError('AG-UI event has no type')
+                }
+                if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR') {
+                    terminal = true
                 }
                 handlers.onEvent(event)
             }
@@ -105,16 +110,14 @@ export function runAgent(
                     emit(payload)
                 }
             }
+            for (const payload of parser.push(decoder.decode())) emit(payload)
             for (const payload of parser.end()) emit(payload)
-            close()
+            if (!terminal) throw new RunAgentError('AG-UI stream ended before RUN_FINISHED or RUN_ERROR')
         } catch (error) {
-            if (signal?.aborted) {
-                close()
-                return
-            }
-            handlers.onError(
-                error instanceof Error ? error : new Error(String(error))
-            )
+            if (signal?.aborted) return
+            if (!(error instanceof RunAgentError && error.response)) controller.abort()
+            handlers.onError(error instanceof Error ? error : new Error(String(error)))
+        } finally {
             close()
         }
     })()

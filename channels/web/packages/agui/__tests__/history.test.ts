@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../src/transport'
 import { HistoryApiError, HistoryClient, replayEntries, type ReplayTurn } from '../src/history'
 
 function mockFetch(status: number, body?: unknown) {
@@ -587,4 +588,22 @@ describe('HistoryClient.listWithSections', () => {
             [false, false, false],
         ])
     })
+})
+
+it('preserves HTTP metadata and the readable body across history methods', async () => {
+    const client = new HistoryClient({ baseUrl: '/project' })
+    for (const call of [
+        () => client.load('id'),
+        () => client.rate('id', 'msg', 'up'),
+        () => client.revokeShare('id', 'user'),
+        () => client.reportBug({ description: 'problem', kind: 'bug' }),
+    ]) {
+        const response = new Response('{"detail":"retry later"}', { status: 429, headers: { 'Retry-After': '12' } })
+        vi.stubGlobal('fetch', async () => response)
+        const result = call()
+        await expect(result).rejects.toBeInstanceOf(ApiError)
+        await expect(result).rejects.toBeInstanceOf(HistoryApiError)
+        await expect(result).rejects.toMatchObject({ status: 429, retryAfterSeconds: 12, detail: 'retry later', response })
+        expect(await response.json()).toEqual({ detail: 'retry later' })
+    }
 })

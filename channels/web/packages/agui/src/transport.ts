@@ -5,9 +5,36 @@ export interface ApiTransportOptions {
     onAuthError?: () => void
 }
 
-export class ApiResponseError extends Error {
-    constructor(message: string, readonly status: number, readonly response: Response) {
+/** Common base for HTTP failures. A transport failure may have no response. */
+export class ApiError extends Error {
+    readonly retryAfterSeconds?: number
+
+    constructor(
+        message: string,
+        readonly status?: number,
+        readonly response?: Response,
+        readonly detail: string | null = null,
+        retryAfterSeconds?: number,
+    ) {
         super(message)
+        this.name = 'ApiError'
+        const retry = response?.headers?.get('Retry-After')?.trim()
+        if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds
+        else if (retry) {
+            const seconds = /^\d+$/.test(retry)
+                ? Number(retry)
+                : Math.max(0, Math.ceil((Date.parse(retry) - Date.now()) / 1000))
+            if (Number.isFinite(seconds)) this.retryAfterSeconds = seconds
+        }
+    }
+}
+
+export class ApiResponseError extends ApiError {
+    declare readonly status: number
+    declare readonly response: Response
+
+    constructor(message: string, status: number, response: Response, detail: string | null = null) {
+        super(message, status, response, detail)
         this.name = 'ApiResponseError'
     }
 }
@@ -60,18 +87,21 @@ export function createApiTransport({ apiUrl, ...options }: ApiTransportOptions) 
 
 /** Decode an optional server reason without consuming the response retained on the error. */
 export async function apiErrorDetail(response: Response): Promise<string | null> {
-    return response.clone().json()
-        .then((body: unknown) => typeof body === 'object' && body !== null &&
-            'detail' in body && typeof body.detail === 'string' ? body.detail : null)
-        .catch(() => null)
+    try {
+        const body: unknown = await response.clone().json()
+        if (typeof body !== 'object' || body === null || !('detail' in body)) return null
+        return typeof body.detail === 'string' && body.detail.trim() ? body.detail : null
+    } catch {
+        return null
+    }
 }
 
 /** Default feature error wording; callers with a specialized UI can present the raw response. */
-export async function requireApiSuccess(response: Response): Promise<Response> {
+export async function requireApiSuccess(response: Response, message?: string): Promise<Response> {
     if (response.ok) return response
-    if (response.status === 401) {
-        throw new ApiResponseError('Your session expired — sign in and try again.', 401, response)
-    }
     const detail = await apiErrorDetail(response)
-    throw new ApiResponseError(detail ?? `Request failed (${response.status}).`, response.status, response)
+    if (response.status === 401) {
+        throw new ApiResponseError('Your session expired — sign in and try again.', 401, response, detail)
+    }
+    throw new ApiResponseError(message ?? detail ?? `Request failed (${response.status}).`, response.status, response, detail)
 }

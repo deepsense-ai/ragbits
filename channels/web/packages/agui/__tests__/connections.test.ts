@@ -3,11 +3,7 @@ import { ConnectionsClient } from '../src/connections'
 import { fetchUiConfig } from '../src/config'
 
 function mockFetchOnce(body: unknown, ok = true) {
-    const fetchMock = vi.fn().mockResolvedValue({
-        ok,
-        status: ok ? 200 : 500,
-        json: async () => body,
-    })
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: ok ? 200 : 500 }))
     vi.stubGlobal('fetch', fetchMock)
     return fetchMock
 }
@@ -181,13 +177,7 @@ describe('ConnectionsClient', () => {
     /** A refusal from something that is not the app — a proxy, a gateway, the launcher — carries no
      *  JSON `detail`, and must still produce a usable message rather than an unhandled parse error. */
     it('falls back to the status when the refusal carries no usable detail', async () => {
-        const fetchMock = vi.fn().mockResolvedValue({
-            ok: false,
-            status: 403,
-            json: async () => {
-                throw new Error('not JSON')
-            },
-        })
+        const fetchMock = vi.fn().mockResolvedValue(new Response('not JSON', { status: 403 }))
         vi.stubGlobal('fetch', fetchMock)
         const client = new ConnectionsClient({ baseUrl: 'http://api' })
         await expect(client.authorizeUrl('google-calendar')).rejects.toThrow(

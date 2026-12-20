@@ -7,11 +7,10 @@
  * Lives with the extension that owns the `/api/settings` routes; `ragbits-ui build` compiles it into
  * the app bundle, and the server enables it by listing `settings` in `ui.plugins`.
  *
- * The plugin is always *enabled* (the extension always ships UI) but renders nothing until the
- * server publishes a form — `features.settings` is `{}` for an app that declared none, which is the
- * signal that this server has no settings to offer.
+ * With no form declared, the server publishes `enabled: false` and the dialog stays hidden.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { requireApiSuccess } from '@ragbits/agui'
 import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { parseSettingsConfig } from './schema'
 import { SettingsModal } from './SettingsModal'
@@ -78,21 +77,8 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                 headers: { 'content-type': 'application/json', ...ctx.authHeaders },
                 body: JSON.stringify({ values }),
             })
-            if (response.status === 401) {
-                ctx.onAuthError()
-                throw new Error('Your session expired — sign in and try again.')
-            }
-            if (!response.ok) {
-                // The server validates against the declared form; surfacing its reason is far more
-                // useful than "something went wrong" when a field is the wrong shape.
-                const detail = await response
-                    .json()
-                    .then((body: { detail?: unknown }) =>
-                        typeof body.detail === 'string' ? body.detail : null
-                    )
-                    .catch(() => null)
-                throw new Error(detail ?? `Save failed (${response.status}).`)
-            }
+            if (response.status === 401) ctx.onAuthError()
+            await requireApiSuccess(response)
             setSaved(values)
         },
         [ctx]

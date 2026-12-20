@@ -1,3 +1,5 @@
+import { requireApiSuccess } from "@ragbits/agui";
+
 export interface CollectionPet {
   id: string;
   name: string;
@@ -25,8 +27,7 @@ export type PetRequest = (
 ) => Promise<Response>;
 export async function readCollection(request: PetRequest): Promise<Collection> {
   const response = await request("/api/pets");
-  if (!response.ok)
-    throw new Error("Could not load your pets. Please try again.");
+  await requireApiSuccess(response, "Could not load your pets. Please try again.");
   return response.json();
 }
 /** Saves a selection and visibility; the server refuses a pet the person has not unlocked. */
@@ -40,11 +41,11 @@ export async function saveCollection(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ selected, enabled }),
   });
-  if (!response.ok)
-    throw new Error(
-      response.status === 403
-        ? "This pet is locked. Refresh your collection and try again."
-        : "Could not save your pet. Please try again.",
-    );
+  await requireApiSuccess(
+    response,
+    response.status === 403
+      ? "This pet is locked. Refresh your collection and try again."
+      : "Could not save your pet. Please try again.",
+  );
   return response.json();
 }

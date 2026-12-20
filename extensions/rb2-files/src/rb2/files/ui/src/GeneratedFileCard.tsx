@@ -10,6 +10,7 @@
  * a hole.
  */
 import { useEffect, useState } from 'react'
+import { requireApiSuccess } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 import { formatSize, type GeneratedFile } from './api'
 
@@ -29,7 +30,7 @@ export function resolveUrl(url: string, baseUrl: string | undefined): string {
 
 async function fetchObjectUrl(url: string, headers: Record<string, string>): Promise<string> {
     const res = await fetch(url, { headers, credentials: 'include' })
-    if (!res.ok) throw new Error(`asset fetch failed: ${res.status}`)
+    await requireApiSuccess(res, `asset fetch failed: ${res.status}`)
     return URL.createObjectURL(await res.blob())
 }
 

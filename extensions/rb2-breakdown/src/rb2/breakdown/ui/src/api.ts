@@ -1,4 +1,5 @@
 /** The breakdown's routes (`ragbits_breakdown.router`) and the shapes they answer with. */
+import { ApiError, apiErrorDetail, requireApiSuccess } from '@ragbits/agui'
 import type { ChatPluginUiContext } from '@ragbits/chat'
 
 export type Status = 'todo' | 'in_progress' | 'blocked' | 'done'
@@ -101,17 +102,17 @@ export function asBreakdownEvent(value: unknown): BreakdownEvent | null {
 type Ctx = Pick<ChatPluginUiContext, 'apiUrl' | 'authHeaders' | 'onAuthError'>
 
 /** An edit refused because the breakdown changed since the canvas read it (the model rewrote it meanwhile). */
-export class BreakdownConflict extends Error {
-    constructor() {
-        super('The breakdown changed since it was read')
+export class BreakdownConflict extends ApiError {
+    constructor(response?: Response, detail: string | null = null) {
+        super('The breakdown changed since it was read', 409, response, detail)
         this.name = 'BreakdownConflict'
     }
 }
 
 /** An edit the breakdown refused, with the reason (data that does not fit, a template's section). */
-export class BreakdownRefused extends Error {
-    constructor(message: string) {
-        super(message)
+export class BreakdownRefused extends ApiError {
+    constructor(message: string, response?: Response, detail: string | null = null) {
+        super(message, 422, response, detail)
         this.name = 'BreakdownRefused'
     }
 }
@@ -123,12 +124,12 @@ async function request<T>(ctx: Ctx, path: string, init?: RequestInit): Promise<T
         headers: { 'Content-Type': 'application/json', ...ctx.authHeaders, ...init?.headers },
     })
     if (response.status === 401) ctx.onAuthError()
-    if (response.status === 409) throw new BreakdownConflict()
+    if (response.status === 409) throw new BreakdownConflict(response, await apiErrorDetail(response))
     if (response.status === 422) {
-        const body = (await response.json().catch(() => null)) as { detail?: unknown } | null
-        throw new BreakdownRefused(typeof body?.detail === 'string' ? body.detail : 'The change does not fit.')
+        const detail = await apiErrorDetail(response)
+        throw new BreakdownRefused(detail ?? 'The change does not fit.', response, detail)
     }
-    if (!response.ok) throw new Error(`The breakdown answered ${response.status}`)
+    await requireApiSuccess(response, `The breakdown answered ${response.status}`)
     return (await response.json()) as T
 }
 

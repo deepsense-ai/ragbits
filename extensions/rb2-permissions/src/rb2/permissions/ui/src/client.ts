@@ -1,4 +1,4 @@
-import { createApiTransport, apiErrorDetail } from '@ragbits/agui'
+import { ApiError, createApiTransport, apiErrorDetail } from '@ragbits/agui'
 
 /**
  * The `/api/permissions` client: one method per route, the wire shapes as the server sends them.
@@ -33,12 +33,15 @@ export interface MyPermissions {
     admin: boolean
 }
 
-export class PermissionsApiError extends Error {
+export class PermissionsApiError extends ApiError {
+    declare readonly status: number
     constructor(
-        readonly status: number,
-        message: string
+        status: number,
+        message: string,
+        response?: Response,
+        detail: string | null = null
     ) {
-        super(message)
+        super(message, status, response, detail)
         this.name = 'PermissionsApiError'
     }
 }
@@ -65,7 +68,7 @@ export class PermissionsClient {
         if (!response.ok) {
             // The server's reason (an unknown scope, a lock-out) is far more useful than the status.
             const detail = await apiErrorDetail(response)
-            throw new PermissionsApiError(response.status, detail ?? `Request failed (${response.status}).`)
+            throw new PermissionsApiError(response.status, detail ?? `Request failed (${response.status}).`, response, detail)
         }
         if (response.status === 204) return undefined as T
         return (await response.json()) as T
