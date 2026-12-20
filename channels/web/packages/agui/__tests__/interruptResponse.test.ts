@@ -40,7 +40,7 @@ const card = (store: ChatStore, id: string) =>
         (item): item is ConfirmationItem => item.kind === 'confirmation' && item.confirmationId === id
     )
 
-const responses = (log: LogEntry[]) => log.filter((entry) => entry.type === 'CONFIRMATION_RESPONSE')
+const responses = (log: readonly LogEntry[]) => log.filter((entry) => entry.type === 'CONFIRMATION_RESPONSE')
 
 it('maps every response kind to the resume payload the positional form sends', () => {
     expect(resumePayloadOf({ kind: 'approve' })).toEqual({ approved: true })

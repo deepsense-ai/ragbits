@@ -159,8 +159,14 @@ class AgentEventStream implements AgentStream {
     [Symbol.asyncIterator](): AsyncIterator<AguiEvent> {
         if (this.iterated) throw new TypeError('An agent stream can be iterated only once.')
         this.iterated = true
+        // Keep one reader waiting on the transport even when a caller pipelines next() calls.
+        let pending = Promise.resolve()
         return {
-            next: () => this.next(),
+            next: () => {
+                const result = pending.then(() => this.next())
+                pending = result.then(() => undefined, () => undefined)
+                return result
+            },
             return: async () => {
                 this.cancel()
                 return { done: true, value: undefined }

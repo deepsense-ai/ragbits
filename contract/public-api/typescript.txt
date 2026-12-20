@@ -3,6 +3,8 @@ AGUI_EVENT_TYPES
 ActivityDeltaEvent
 ActivityItem
 ActivitySnapshotEvent
+AgentRequestFields
+AgentStream
 AguiContentPart
 AguiEvent
 AguiEventType
@@ -12,9 +14,12 @@ AguiMessage
 AguiTextPart
 AnnotationsItem
 AnnotationsPayload
+AnswerInterruptResponse
 ApiError
 ApiResponseError
 ApiTransportOptions
+ApproveEditedInterruptResponse
+ApproveInterruptResponse
 ArtifactItem
 ArtifactPayload
 AuthProvider
@@ -68,6 +73,7 @@ EventCategory
 EventItem
 EventPlugin
 FeedbackDetail
+FetchUiConfigOptions
 FollowupMessagesPayload
 HistoryApiError
 HistoryClient
@@ -75,6 +81,7 @@ HistoryClientConfig
 INPUT_REFUSAL_CODES
 ImageItem
 ImagePayload
+InterruptResponse
 InviteOptions
 InviteResult
 JsonPatchOp
@@ -98,7 +105,10 @@ QuestionnaireQuestion
 RAGBITS_CUSTOM
 RAGBITS_CUSTOM_NAMES
 RESUME_DECISIONS_EVENT
+RagbitsClient
+RagbitsClientOptions
 RagbitsCustomName
+RagbitsRunOptions
 Rating
 RawEvent
 ReasoningEndEvent
@@ -110,6 +120,7 @@ ReasoningStartEvent
 ReferenceItem
 ReferencePayload
 RefusedDraft
+RejectInterruptResponse
 ReplayTurn
 ReportExcerptPreview
 ResumeDecisionsPayload
@@ -137,6 +148,7 @@ StateSnapshotEvent
 StepFinishedEvent
 StepItem
 StepStartedEvent
+StreamAgentOptions
 SubagentItem
 SubagentPayload
 SubagentRow
@@ -172,6 +184,7 @@ UsagePayload
 UserAttachment
 UserItem
 UserMessageEntry
+agentRequest
 apiErrorDetail
 apiRequestUrl
 appendTimelineItem
@@ -181,12 +194,14 @@ categoryOfEvent
 categoryOfType
 coalesceEntries
 createApiTransport
+createClient
 emptyConversation
 fetchApiResponse
 fetchUiConfig
 findSubagent
 foldLog
 groupTurns
+interruptResponseOf
 messagesOfConversation
 newId
 patchTimelineItem
@@ -196,12 +211,15 @@ reduceEntry
 replayEntries
 requireApiSuccess
 resolveAgainstApi
+resumePayloadOf
 runAgent
 sequenceKey
 signOut
+streamAgent
 subagentsOfLatestTurn
 turnOfMessage
 upsertTimelineItem
+userMessage
 
 [@ragbits/agui-react]
 ActivityBlock
@@ -1060,6 +1078,7 @@ export interface RunAgentOptions {
     headers?: Record<string, string>;
     signal?: AbortSignal;
     fetchFn?: typeof fetch;
+    onAuthError?: () => void;
 }
 export declare class RunAgentError extends ApiError {
     constructor(message: string, status?: number, response?: Response, detail?: string | null);
@@ -1117,7 +1136,12 @@ export interface AuthProvider {
 }
 export declare const EMPTY_UI_CONFIG: UiConfig;
 export declare function resolveAgainstApi(value: unknown, baseUrl: string): string | null;
-export declare function fetchUiConfig(baseUrl: string, headers?: Record<string, string>): Promise<UiConfig>;
+export interface FetchUiConfigOptions {
+    signal?: AbortSignal;
+    onAuthError?: () => void;
+    fetchFn?: typeof fetch;
+}
+export declare function fetchUiConfig(baseUrl: string, headers?: Record<string, string>, options?: FetchUiConfigOptions): Promise<UiConfig>;
 
 [channels/web/packages/agui/src/connections.ts]
 export interface ConnectionStatus {
@@ -1137,6 +1161,8 @@ export declare const CONNECT_ALL_ID = "*";
 export interface ConnectionsClientConfig {
     baseUrl: string;
     headers?: Record<string, string>;
+    onAuthError?: () => void;
+    fetchFn?: typeof fetch;
 }
 export declare class ConnectionsClient {
     constructor(config: ConnectionsClientConfig);
@@ -1688,6 +1714,8 @@ export interface DependentsListing {
 export interface HistoryClientConfig {
     baseUrl: string;
     headers?: Record<string, string>;
+    onAuthError?: () => void;
+    fetchFn?: typeof fetch;
 }
 export declare class HistoryClient {
     constructor(config: HistoryClientConfig);
@@ -1727,16 +1755,19 @@ export * from './categories';
 export * from './input';
 export * from './sse';
 export * from './client';
+export * from './stream';
 export * from './jsonPatch';
 export * from './reducer';
 export * from './turns';
 export * from './plugins';
+export { interruptResponseOf, resumePayloadOf, type AnswerInterruptResponse, type ApproveEditedInterruptResponse, type ApproveInterruptResponse, type InterruptResponse, type RejectInterruptResponse, } from './interruptResponse';
 export * from './store';
 export * from './history';
 export * from './connections';
 export * from './config';
 export * from './auth';
 export * from './transport';
+export * from './ragbitsClient';
 
 [channels/web/packages/agui/src/input.ts]
 import type { AguiFilePart, AguiTextPart } from './events';
@@ -1810,6 +1841,27 @@ export interface ResumeEntry {
 }
 export declare function newId(): string;
 
+[channels/web/packages/agui/src/interruptResponse.ts]
+import type { QuestionnaireAnswer } from './events';
+export interface ApproveInterruptResponse {
+    kind: 'approve';
+}
+export interface RejectInterruptResponse {
+    kind: 'reject';
+}
+export interface ApproveEditedInterruptResponse {
+    kind: 'approveEdited';
+    editedArgs: Record<string, unknown>;
+}
+export interface AnswerInterruptResponse {
+    kind: 'answer';
+    answer: QuestionnaireAnswer;
+}
+export type InterruptResponse = ApproveInterruptResponse | RejectInterruptResponse | ApproveEditedInterruptResponse | AnswerInterruptResponse;
+export declare function interruptResponseOf(confirmed: boolean, editedArgs?: Record<string, unknown>, answer?: QuestionnaireAnswer): InterruptResponse;
+export declare function resumePayloadOf(response: InterruptResponse): Record<string, unknown>;
+export declare function checkedInterruptResponse(response: unknown): InterruptResponse;
+
 [channels/web/packages/agui/src/jsonPatch.ts]
 import type { JsonPatchOp } from './events';
 export declare function applyJsonPatch(doc: unknown, patch: JsonPatchOp[]): unknown;
@@ -1820,6 +1872,34 @@ export interface PlanToolPluginOptions {
     toolNames?: string[];
 }
 export declare function planToolPlugin(options?: PlanToolPluginOptions): EventPlugin;
+
+[channels/web/packages/agui/src/ragbitsClient.ts]
+import { type RunAgentHandlers, type RunAgentOptions } from './client';
+import { type UiConfig } from './config';
+import { ConnectionsClient } from './connections';
+import { HistoryClient } from './history';
+import { type AgentRequestFields, type AgentStream } from './stream';
+import type { RunAgentInput } from './input';
+export interface RagbitsClientOptions {
+    baseUrl: string;
+    headers?: Record<string, string>;
+    fetchFn?: typeof fetch;
+    onAuthError?: () => void;
+}
+export type RagbitsRunOptions = Pick<RunAgentOptions, 'headers' | 'signal'>;
+export interface RagbitsClient {
+    readonly baseUrl: string;
+    readonly aguiUrl: string;
+    readonly history: HistoryClient;
+    readonly connections: ConnectionsClient;
+    configuration(options?: {
+        signal?: AbortSignal;
+    }): Promise<UiConfig>;
+    run(input: RunAgentInput, handlers: RunAgentHandlers, options?: RagbitsRunOptions): () => void;
+    stream(input: string | AgentRequestFields, options?: RagbitsRunOptions & AgentRequestFields): AgentStream;
+    request(path: string, init?: RequestInit): Promise<Response>;
+}
+export declare function createClient(options: RagbitsClientOptions): RagbitsClient;
 
 [channels/web/packages/agui/src/reducer.ts]
 import type { RunInputMessage } from './input';
@@ -2070,6 +2150,7 @@ export declare class SseParser {
 
 [channels/web/packages/agui/src/store.ts]
 import type { AguiEvent, QuestionnaireAnswer } from './events';
+import { type InterruptResponse } from './interruptResponse';
 import type { Conversation, EventPlugin, LogEntry, UserAttachment } from './reducer';
 export type ConnectionState = 'idle' | 'streaming';
 export type TurnPhase = 'idle' | 'waiting' | 'responding' | 'finishing';
@@ -2109,16 +2190,48 @@ export declare class ChatStore {
     reset(): void;
     sendMessage(text: string, attachments?: UserAttachment[]): boolean;
     markRefusedDraftTaken(): void;
+    respondToConfirmation(confirmationId: string, response: InterruptResponse): void;
     respondToConfirmation(confirmationId: string, confirmed: boolean, editedArgs?: Record<string, unknown>, answer?: QuestionnaireAnswer): void;
     stop(): void;
     dispose(): void;
 }
+
+[channels/web/packages/agui/src/stream.ts]
+import type { AguiEvent, RunErrorEvent, RunFinishedEvent, RunInterrupt } from './events';
+import type { RunAgentInput, RunInputMessage, RunInputPart } from './input';
+import { type RunAgentOptions } from './client';
+export interface AgentRequestFields {
+    threadId?: string;
+    runId?: string;
+    parentRunId?: string | null;
+    messages?: RunInputMessage[];
+    tools?: RunAgentInput['tools'];
+    context?: RunAgentInput['context'];
+    state?: RunAgentInput['state'];
+    forwardedProps?: RunAgentInput['forwardedProps'];
+    resume?: RunAgentInput['resume'];
+}
+export declare function userMessage(content: string | RunInputPart[]): RunInputMessage;
+export declare function agentRequest(inputOrText?: string | AgentRequestFields, fields?: AgentRequestFields): RunAgentInput;
+export interface StreamAgentOptions extends RunAgentOptions, AgentRequestFields {
+}
+export interface AgentStream extends AsyncIterable<AguiEvent> {
+    readonly input: RunAgentInput;
+    readonly threadId: string;
+    readonly runId: string;
+    readonly finished: RunFinishedEvent | undefined;
+    readonly runError: RunErrorEvent | undefined;
+    readonly interrupts: RunInterrupt[];
+    cancel(): void;
+}
+export declare function streamAgent(url: string, inputOrText: string | AgentRequestFields, options?: StreamAgentOptions): AgentStream;
 
 [channels/web/packages/agui/src/transport.ts]
 export interface ApiTransportOptions {
     apiUrl: string;
     headers?: Record<string, string>;
     onAuthError?: () => void;
+    fetchFn?: typeof fetch;
 }
 export declare class ApiError extends Error {
     readonly status?: number | undefined;
@@ -2133,9 +2246,7 @@ export declare class ApiResponseError extends ApiError {
     constructor(message: string, status: number, response: Response, detail?: string | null);
 }
 export declare function apiRequestUrl(base: string, path: string): string;
-export declare function fetchApiResponse(url: string, init?: RequestInit, options?: Omit<ApiTransportOptions, 'apiUrl'> & {
-    fetchFn?: typeof fetch;
-}): Promise<Response>;
+export declare function fetchApiResponse(url: string, init?: RequestInit, options?: Omit<ApiTransportOptions, 'apiUrl'>): Promise<Response>;
 export declare function createApiTransport({ apiUrl, ...options }: ApiTransportOptions): (path: string, init?: RequestInit) => Promise<Response>;
 export declare function apiErrorDetail(response: Response): Promise<string | null>;
 export declare function requireApiSuccess(response: Response, message?: string): Promise<Response>;

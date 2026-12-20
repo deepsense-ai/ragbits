@@ -70,9 +70,24 @@ describe('streamAgent', () => {
         expect(sentInput(fetchFn).messages[0]).toMatchObject({ role: 'user', content: 'hi' })
     })
 
+    it('settles overlapping reads in event order, including the end of the stream', async () => {
+        const fetchFn = vi.fn(async () => sse([
+            { type: 'RUN_STARTED', threadId: 't', runId: 'r' },
+            { type: 'RUN_FINISHED', threadId: 't', runId: 'r' },
+        ]))
+        const run = streamAgent('http://x/agui', 'hi', { threadId: 't', runId: 'r', fetchFn })
+        const iterator = run[Symbol.asyncIterator]()
+        const reads = await Promise.all([iterator.next(), iterator.next(), iterator.next()])
+        expect(reads).toMatchObject([
+            { done: false, value: { type: 'RUN_STARTED' } },
+            { done: false, value: { type: 'RUN_FINISHED' } },
+            { done: true },
+        ])
+    })
+
     it('reports the server-assigned thread for reuse', async () => {
-        const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
-            const { runId } = JSON.parse(init.body as string) as RunAgentInput
+        const fetchFn = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+            const { runId } = JSON.parse(init?.body as string) as RunAgentInput
             return sse([{ type: 'RUN_STARTED', threadId: 'srv', runId }, { type: 'RUN_FINISHED', threadId: 'srv', runId }])
         })
         const run = streamAgent('http://x/agui', 'hi', { threadId: '', fetchFn })
@@ -123,8 +138,8 @@ describe('streamAgent', () => {
 
     it('cancel() and breaking out end iteration without an error and abort the request', async () => {
         let aborted: AbortSignal | undefined
-        const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
-            aborted = init.signal ?? undefined
+        const fetchFn = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+            aborted = init?.signal ?? undefined
             const body = new ReadableStream<Uint8Array>({
                 start(controller) {
                     controller.enqueue(new TextEncoder().encode(
