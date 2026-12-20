@@ -45,9 +45,12 @@ adapter, extension, channel, theme, provider or app hook belongs.
 - Validate each tool or sub-agent invocation once. Pass the validated model through to consumers
   that accept a model so aliases and validators retain their meaning. Omitting `output_type`
   infers the output schema. Passing `rb2.UNSPECIFIED` explicitly suppresses it.
+- A driver that accepts a validated model may implement `TypedSubagentDriver.stream_input`.
+  Returning `None` selects the text path. An explicit `prompt=` always uses `stream`.
 - Await `Database.aread` and `Database.awrite` with synchronous callbacks. Finish work on the
   view inside the callback. Never keep a write view across an await or open another write
-  transaction from inside it. A callback returning an awaitable must fail before commit.
+  transaction from inside it. A callback returning an awaitable or generator must fail before
+  commit. A cancelled write joins the worker and preserves cancellation even if the worker fails.
 
 ## Features and lifecycle
 
@@ -66,8 +69,12 @@ one contributor. Configuration and diagnostics must work before the database ope
 
 An absent feature has no entry. An inert or switched-off feature publishes `{"enabled": false}`.
 An empty object means an active feature with no extra settings. Web plugins use `featureEnabled`
-or `useFeature` and pass an empty object to parsers when disabled. Availability alone grants no
-access to a route.
+or `useFeature` and pass an empty object to parsers when disabled. The runtime takes a JSON
+snapshot at build time. An unavailable feature's routes return 404. It contributes no turn
+capabilities, read hooks or agent assignment. Turn hooks
+also sit out unless explicitly opted in for compatibility. Switching the runtime flag off
+suppresses even those hooks. A new database lifespan starts with a fresh flag cache.
+Availability alone grants no access to a route.
 
 ## HTTP, streams and CLI
 
@@ -78,19 +85,25 @@ access to a route.
   throws for an HTTP refusal, derive its error from `ApiError`. Keep the status, readable
   response, string detail when present and retry delay in seconds. Preserve operation-specific
   error classes. Callers branch on fields, never on message wording.
+- Use strict `RunAgentInput` message types for outbound requests. Keep replay readers tolerant
+  of older stored events. Cross-origin methods must include the verbs used by extension clients.
 - Deliver `RUN_FINISHED` and `RUN_ERROR` through `onEvent`. Report malformed or prematurely
-  closed streams through `onError`. Deliberate cancellation skips that callback. Call
+  closed streams through `onError`. Match lifecycle IDs when present. An empty request
+  `threadId` lets the server assign the thread. Deliberate cancellation skips `onError`. Call
   `onClose` exactly once in all cases.
+- Local launcher commands must verify deployment ownership across starts, configuration
+  changes and shutdown. Report launcher and project readiness separately. Stop all local
+  process groups on shutdown, including during startup. Remote workloads keep their own lifecycle.
 - Keep CLI help accurate for terminals and pipes. Document flags and output modes only when
   implemented. Keep diagnostics separate from machine-readable output.
 
 ## Compatibility checks
 
 The [Python snapshot](contract/public-api/python.txt) records public package and SDK exports,
-runtime signatures and methods declared on exported classes. The
-[TypeScript snapshot](contract/public-api/typescript.txt) records exported names, including
-re-exports. Neither snapshot establishes behavioral compatibility. Test behavior, overloads,
-serialized shapes and migration paths separately.
+including nested SDK packages, runtime signatures, overloads, enum values and methods
+declared on exported classes. The [TypeScript snapshot](contract/public-api/typescript.txt)
+records exports, re-exports and their public declarations. Test behavior, serialized shapes
+and migration paths separately.
 
 Run the same checks as CI from the repository root with the workspace Python and Node 22.
 

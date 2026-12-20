@@ -121,6 +121,8 @@ RunAgentOptions
 RunCancelledEntry
 RunErrorEvent
 RunFinishedEvent
+RunInputMessage
+RunInputPart
 RunInterrupt
 RunStartedEvent
 SECTION_ACTIONS
@@ -586,3 +588,3056 @@ skillTemplate
 slashCommandsOf
 suggestName
 writeSkillMd
+
+[channels/web/packages/agui-react/src/category.ts]
+import type { EventCategory } from '@ragbits/agui';
+export declare const CATEGORY_TEXT: Record<EventCategory, string>;
+export declare const CATEGORY_BG: Record<EventCategory, string>;
+export declare const CATEGORY_BG_SOFT: Record<EventCategory, string>;
+
+[channels/web/packages/agui-react/src/components/ConnectionsPanel.tsx]
+import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui';
+export declare function connectionState(connection: ConnectionStatus): 'connected' | 'disconnected' | 'unauthorized' | 'unconfigured';
+export interface ConnectionsPanelProps {
+    client: ConnectionsClient;
+    refreshKey?: string;
+    collapsible?: boolean;
+    onPendingChange?: (pending: boolean) => void;
+}
+export declare function ConnectionsPanel({ client, refreshKey, collapsible, onPendingChange }: ConnectionsPanelProps): import("react").JSX.Element;
+export declare function WaitingActions({ onShow, onCancel }: {
+    onShow: () => void;
+    onCancel: () => void;
+}): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/ConversationSidebar.tsx]
+import { type DependentsCopy } from './dependentsCopy';
+import type { ConversationTitleRenderer } from '../registry';
+import { type DependentConversation, type HistoryClient } from '@ragbits/agui';
+export interface ConversationSidebarProps {
+    client: HistoryClient;
+    activeId?: string | null;
+    refreshKey?: string;
+    busyIds?: readonly string[];
+    onSelect: (conversationId: string) => void;
+    onNew?: () => void;
+    onDeleted?: (conversationId: string) => void;
+    onRenamed?: (conversationId: string, title: string) => void;
+    onShare?: (conversationId: string, title: string | null) => void;
+    describeDependents?: (dependents: readonly DependentConversation[]) => DependentsCopy;
+    Title?: ConversationTitleRenderer;
+}
+export declare function ConversationSidebar({ client, activeId, refreshKey, busyIds, onSelect, onNew, onDeleted, onRenamed, onShare, describeDependents, Title, }: ConversationSidebarProps): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/Icon.tsx]
+declare const PATHS: {
+    readonly 'panel-left': import("react").JSX.Element;
+    readonly contrast: import("react").JSX.Element;
+    readonly compose: import("react").JSX.Element;
+    readonly more: import("react").JSX.Element;
+    readonly download: import("react").JSX.Element;
+    readonly monitor: import("react").JSX.Element;
+    readonly 'bar-chart': import("react").JSX.Element;
+    readonly flag: import("react").JSX.Element;
+    readonly bookmark: import("react").JSX.Element;
+    readonly clock: import("react").JSX.Element;
+    readonly link: import("react").JSX.Element;
+    readonly sparkles: import("react").JSX.Element;
+    readonly settings: import("react").JSX.Element;
+    readonly search: import("react").JSX.Element;
+    readonly compass: import("react").JSX.Element;
+    readonly megaphone: import("react").JSX.Element;
+    readonly plus: import("react").JSX.Element;
+    readonly x: import("react").JSX.Element;
+    readonly 'log-out': import("react").JSX.Element;
+    readonly share: import("react").JSX.Element;
+    readonly ellipsis: import("react").JSX.Element;
+    readonly pencil: import("react").JSX.Element;
+    readonly trash: import("react").JSX.Element;
+    readonly plug: import("react").JSX.Element;
+    readonly bug: import("react").JSX.Element;
+    readonly refresh: import("react").JSX.Element;
+    readonly 'arrow-down': import("react").JSX.Element;
+    readonly 'arrow-up': import("react").JSX.Element;
+    readonly stop: import("react").JSX.Element;
+    readonly 'chevron-right': import("react").JSX.Element;
+    readonly 'chevron-down': import("react").JSX.Element;
+    readonly check: import("react").JSX.Element;
+    readonly copy: import("react").JSX.Element;
+    readonly cpu: import("react").JSX.Element;
+    readonly gauge: import("react").JSX.Element;
+    readonly brain: import("react").JSX.Element;
+    readonly 'circle-pending': import("react").JSX.Element;
+    readonly 'circle-running': import("react").JSX.Element;
+    readonly 'circle-done': import("react").JSX.Element;
+    readonly 'circle-failed': import("react").JSX.Element;
+    readonly lock: import("react").JSX.Element;
+    readonly info: import("react").JSX.Element;
+    readonly users: import("react").JSX.Element;
+    readonly paperclip: import("react").JSX.Element;
+};
+export type IconName = keyof typeof PATHS;
+export declare function Icon({ name }: {
+    name: IconName;
+}): import("react").JSX.Element;
+export {};
+
+[channels/web/packages/agui-react/src/components/JsonView.tsx]
+export interface JsonViewProps {
+    value: unknown;
+    className?: string;
+}
+export declare function JsonView({ value, className }: JsonViewProps): import("react").JSX.Element;
+export declare function tryFormatJson(raw: string): string;
+
+[channels/web/packages/agui-react/src/components/Markdown.tsx]
+export declare function Markdown({ text, className, }: {
+    text: string;
+    className?: string;
+}): import("react").JSX.Element;
+export declare function plainText(markdown: string): string;
+
+[channels/web/packages/agui-react/src/components/Presence.tsx]
+import { type ReactNode } from 'react';
+export declare const EXIT_MS = 100;
+export declare function useLeaving(): boolean;
+export declare function Presence({ show, children }: {
+    show: boolean;
+    children: ReactNode;
+}): import("react").JSX.Element | null;
+
+[channels/web/packages/agui-react/src/components/dependentsCopy.ts]
+import type { DependentConversation } from '@ragbits/agui';
+export interface DependentsCopy {
+    question: string;
+    ifKept: string;
+    ifDeleted: string;
+}
+export declare function defaultDependentsCopy(dependents: readonly DependentConversation[]): DependentsCopy;
+
+[channels/web/packages/agui-react/src/components/events/EventCard.tsx]
+import type { ReactNode } from 'react';
+import type { AguiEvent } from '@ragbits/agui';
+export interface EventShellProps {
+    event: AguiEvent;
+    annotation?: string;
+    children?: ReactNode;
+}
+export declare function EventShell({ event, annotation, children }: EventShellProps): import("react").JSX.Element;
+export declare function Line({ children }: {
+    children: ReactNode;
+}): import("react").JSX.Element;
+export declare function Mono({ children }: {
+    children: ReactNode;
+}): import("react").JSX.Element;
+export declare function Delta({ delta }: {
+    delta?: string;
+}): import("react").JSX.Element;
+export declare function EventCard({ event }: {
+    event: AguiEvent;
+}): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/events/customCards.tsx]
+import type { CustomEvent } from '@ragbits/agui';
+export declare function CustomEventBody({ event }: {
+    event: CustomEvent;
+}): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/timeline/ConversationView.tsx]
+import type { MessageFeedback, TimelineItem, TurnPhase } from '@ragbits/agui';
+import type { FeedbackApi } from '../../feedback';
+import type { MessageActionItem } from '../../messageActions';
+import type { TurnSelectionApi } from '../../selection';
+import { type RespondToConfirmation } from '../../registry';
+export interface ConversationViewProps {
+    items: readonly TimelineItem[];
+    onRespondToConfirmation?: RespondToConfirmation;
+    feedback?: FeedbackApi;
+    ratings?: ReadonlyMap<string, MessageFeedback>;
+    pendingRatings?: ReadonlySet<string>;
+    messageActions?: readonly MessageActionItem[];
+    selection?: TurnSelectionApi;
+    selected?: ReadonlySet<string>;
+    phase?: TurnPhase;
+    waitingReason?: string | null;
+    foldWork?: boolean;
+}
+export declare function ConversationView({ items, onRespondToConfirmation, feedback, ratings, pendingRatings, messageActions, selection, selected, phase, waitingReason, foldWork, }: ConversationViewProps): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/timeline/DocumentSourceBlock.tsx]
+import type { DocumentSourceItem } from '@ragbits/agui';
+export declare function DocumentSourceBlock({ item }: {
+    item: DocumentSourceItem;
+}): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/timeline/MessageActions.tsx]
+import type { MessageFeedback } from '@ragbits/agui';
+import type { FeedbackApi } from '../../feedback';
+import type { MessageActionItem } from '../../messageActions';
+export declare function MessageActions({ messageId, feedback, rating, pending, actions, }: {
+    messageId: string;
+    feedback?: FeedbackApi;
+    rating?: MessageFeedback;
+    pending?: boolean;
+    actions?: readonly MessageActionItem[];
+}): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/timeline/SubagentBlock.tsx]
+import type { SubagentItem, SubagentStatus } from '@ragbits/agui';
+export declare const SUBAGENT_STATUS_LABEL: Record<SubagentStatus, string>;
+export declare function SubagentStatusGlyph({ status }: {
+    status: SubagentStatus;
+}): import("react").JSX.Element;
+export declare function subagentTitle(item: SubagentItem): string;
+export declare function subagentBrief(item: SubagentItem): string | null;
+export declare function subagentFacts(item: SubagentItem): string[];
+export declare function SubagentBlock({ item }: {
+    item: SubagentItem;
+}): import("react").JSX.Element;
+export declare function SubagentOutput({ value }: {
+    value: unknown;
+}): import("react").JSX.Element;
+export declare function SubagentDetail({ item }: {
+    item: SubagentItem;
+}): import("react").JSX.Element;
+
+[channels/web/packages/agui-react/src/components/timeline/blocks.tsx]
+import { type ReactNode } from 'react';
+import type { ActivityItem, AnnotationsItem, ArtifactItem, CompactionItem, ConfirmationDecision, ConfirmationItem, ContextUsage, CustomItem, ErrorItem, EscalationItem, ImageItem, ModelUsage, PlanItem, ReasoningItem, ReferenceItem, StepItem, SubagentsItem, TextItem, ToolItem, UserItem } from '@ragbits/agui';
+import { type RespondToConfirmation } from '../../registry';
+export declare function StreamingCaret(): import("react").JSX.Element;
+export declare function leadingSlashCommand(text: string): {
+    command: string;
+    rest: string;
+} | null;
+export declare function SlashCommandChip({ command }: {
+    command: string;
+}): import("react").JSX.Element;
+export declare function UserText({ text }: {
+    text: string;
+}): import("react").JSX.Element;
+export declare function UserBlock({ item, children }: {
+    item: UserItem;
+    children?: ReactNode;
+}): import("react").JSX.Element;
+export declare function TextBlock({ item }: {
+    item: TextItem;
+}): import("react").JSX.Element;
+export declare function ReasoningBlock({ item }: {
+    item: ReasoningItem;
+}): import("react").JSX.Element;
+export declare function ToolCallBlock({ item }: {
+    item: ToolItem;
+}): import("react").JSX.Element;
+export declare function ToolGroupBlock({ tools, confirmations, }: {
+    tools: readonly ToolItem[];
+    confirmations?: Readonly<Record<string, ConfirmationDecision>>;
+}): import("react").JSX.Element;
+export declare const REVEAL_EVENT = "agui-reveal";
+export declare function TrailBlock({ facts, children, }: {
+    facts: ReadonlyArray<readonly [tone: string, fact: string]>;
+    children: ReactNode;
+}): import("react").JSX.Element;
+export declare function PlanBlock({ item }: {
+    item: PlanItem;
+}): import("react").JSX.Element;
+export declare function SubagentsBlock({ item }: {
+    item: SubagentsItem;
+}): import("react").JSX.Element;
+export declare function StepBlock({ item }: {
+    item: StepItem;
+}): import("react").JSX.Element;
+export declare function ImageBlock({ item }: {
+    item: ImageItem;
+}): import("react").JSX.Element | null;
+export declare function ArtifactBlock({ item }: {
+    item: ArtifactItem;
+}): import("react").JSX.Element;
+export declare function ReferenceBlock({ item }: {
+    item: ReferenceItem;
+}): import("react").JSX.Element;
+export declare function SourcesBlock({ items }: {
+    items: readonly ReferenceItem[];
+}): import("react").JSX.Element;
+export declare function AnnotationsBlock({ item }: {
+    item: AnnotationsItem;
+}): import("react").JSX.Element | null;
+export interface ConfirmationBlockProps {
+    item: ConfirmationItem;
+    onRespond?: RespondToConfirmation;
+}
+export declare function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps): import("react").JSX.Element;
+export declare function EscalationBlock({ item }: {
+    item: EscalationItem;
+}): import("react").JSX.Element;
+export declare function ErrorBlock({ item }: {
+    item: ErrorItem;
+}): import("react").JSX.Element;
+export declare function formatTokens(tokens: number): string;
+export declare function CompactionBlock({ item }: {
+    item: CompactionItem;
+}): import("react").JSX.Element;
+export declare function ActivityBlock({ item }: {
+    item: ActivityItem;
+}): import("react").JSX.Element;
+export declare function CustomBlock({ item }: {
+    item: CustomItem;
+}): import("react").JSX.Element;
+export declare function FollowupChips({ suggestions, onPick, }: {
+    suggestions: string[];
+    onPick?: (text: string) => void;
+}): import("react").JSX.Element | null;
+export declare function ContextGauge({ usage, onCompact, compactDisabled, }: {
+    usage: ContextUsage | null;
+    onCompact?: () => void;
+    compactDisabled?: boolean;
+}): import("react").JSX.Element | null;
+export declare function UsageLine({ usage, }: {
+    usage: Record<string, ModelUsage> | null;
+}): import("react").JSX.Element | null;
+
+[channels/web/packages/agui-react/src/components/useConnections.ts]
+import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui';
+export declare function returnedFromConsent(id: string): boolean;
+export declare function forgetConsent(id: string): void;
+export declare function notifyConnectionsChanged(): void;
+export interface UseConnectionsOptions {
+    enabled?: boolean;
+    refreshKey?: string;
+    onPendingChange?: (pending: boolean) => void;
+}
+export interface ConnectionsState {
+    connections: ConnectionStatus[];
+    connectAll: string[];
+    loaded: boolean;
+    error: string | null;
+    pending: string | null;
+    popupOpen: boolean;
+    showWindow: () => void;
+    cancel: () => void;
+    connect: (id: string) => Promise<void>;
+    disconnect: (id: string) => Promise<void>;
+    refetch: (options?: {
+        keepError?: boolean;
+    }) => void;
+}
+export declare function useConnections(client: ConnectionsClient | null, { enabled, refreshKey, onPendingChange }?: UseConnectionsOptions): ConnectionsState;
+
+[channels/web/packages/agui-react/src/feedback.ts]
+import type { FeedbackDetail, Rating } from '@ragbits/agui';
+export interface FeedbackApi {
+    allowUp: boolean;
+    allowDown: boolean;
+    categories: readonly string[];
+    onRate: (messageId: string, rating: Rating | null, detail?: FeedbackDetail) => void;
+}
+
+[channels/web/packages/agui-react/src/hooks.ts]
+import type { ChatState, ChatStore } from '@ragbits/agui';
+export declare function useChatSelector<T>(store: ChatStore, selector: (state: ChatState) => T): T;
+export declare function useChatState(store: ChatStore): ChatState;
+export declare function useMediaQuery(query: string): boolean;
+
+[channels/web/packages/agui-react/src/index.ts]
+export * from './hooks';
+export { prefersReducedMotion } from './useSmoothText';
+export * from './category';
+export * from './feedback';
+export * from './messageActions';
+export * from './selection';
+export * from './registry';
+export * from './components/Icon';
+export { hostnameLabel, safeHref } from './url';
+export * from './components/JsonView';
+export * from './components/Markdown';
+export * from './components/ConversationSidebar';
+export * from './components/dependentsCopy';
+export * from './components/ConnectionsPanel';
+export * from './components/useConnections';
+export * from './components/timeline/blocks';
+export * from './components/timeline/ConversationView';
+export * from './components/timeline/DocumentSourceBlock';
+export * from './components/timeline/SubagentBlock';
+export * from './components/timeline/MessageActions';
+export * from './components/events/EventCard';
+export * from './components/events/customCards';
+export * from './components/Presence';
+
+[channels/web/packages/agui-react/src/messageActions.ts]
+import type { ReactElement } from 'react';
+import type { IconName } from './components/Icon';
+export interface MessageActionItem {
+    id: string;
+    label: string;
+    icon?: IconName | ReactElement;
+    onSelect: (messageId: string) => void;
+    isVisible?: (messageId: string) => boolean;
+}
+
+[channels/web/packages/agui-react/src/registry.tsx]
+import { type ComponentType, type ReactNode } from 'react';
+import type { CustomItem, DependentConversation, DocumentSourceItem, QuestionnaireAnswer, TimelineItem } from '@ragbits/agui';
+import type { DependentsCopy } from './components/dependentsCopy';
+export type RespondToConfirmation = (confirmationId: string, confirmed: boolean, editedArgs?: Record<string, unknown>, answer?: QuestionnaireAnswer) => void;
+export interface BlockProps<Item extends TimelineItem = TimelineItem> {
+    item: Item;
+    onRespondToConfirmation?: RespondToConfirmation;
+}
+export interface AguiRenderers {
+    blocks?: Partial<Record<TimelineItem['kind'], ComponentType<BlockProps<any>>>>;
+    custom?: Record<string, ComponentType<{
+        item: CustomItem;
+    }>>;
+    conversationTitle?: ConversationTitleRenderer;
+    describeDependents?: (dependents: readonly DependentConversation[]) => DependentsCopy;
+    codeCopyLabels?: CodeCopyLabels;
+}
+export interface CodeCopyLabels {
+    copy?: string;
+    copied?: string;
+}
+export type ConversationTitleRenderer = ComponentType<{
+    title: string;
+}>;
+export interface AguiProviderProps {
+    renderers?: AguiRenderers;
+    onOpenDocumentSource?: (source: DocumentSourceItem) => void;
+    onOpenSubagent?: (runId: string) => void;
+    assetBaseUrl?: string;
+    assetHeaders?: Record<string, string>;
+    children: ReactNode;
+}
+export declare function AguiProvider({ renderers, onOpenDocumentSource, onOpenSubagent, assetBaseUrl, assetHeaders, children, }: AguiProviderProps): import("react").JSX.Element;
+export declare function useOpenDocumentSource(): ((source: DocumentSourceItem) => void) | undefined;
+export declare function useOpenSubagent(): ((runId: string) => void) | undefined;
+export declare function useAguiRenderers(): AguiRenderers;
+export declare function useAssetBaseUrl(): string | undefined;
+export declare function useAssetHeaders(): Record<string, string> | undefined;
+export declare function resolveAssetUrl(url: string, baseUrl: string | undefined): string;
+export declare function useCustomRenderer(name: string | undefined): ComponentType<{
+    item: CustomItem;
+}> | undefined;
+
+[channels/web/packages/agui-react/src/selection.ts]
+export interface TurnSelectionApi {
+    active: boolean;
+    onToggle: (turnId: string, options?: {
+        range?: boolean;
+    }) => void;
+    isSelectable?: (turnId: string) => boolean;
+    describe?: (turnId: string) => string;
+}
+
+[channels/web/packages/agui-react/src/url.ts]
+export declare function safeHref(raw: string | null | undefined): string | null;
+export declare function hostnameLabel(raw: string): string;
+
+[channels/web/packages/agui-react/src/useSmoothText.ts]
+export declare function prefersReducedMotion(): boolean;
+export declare function useSmoothText(text: string, streaming: boolean): string;
+
+[channels/web/packages/agui/src/auth.ts]
+export declare function signOut(apiUrl: string): Promise<string | undefined>;
+
+[channels/web/packages/agui/src/categories.ts]
+import type { AguiEvent } from './events';
+export type EventCategory = 'lifecycle' | 'text' | 'reasoning' | 'tool' | 'state' | 'custom';
+export declare const EVENT_CATEGORIES: EventCategory[];
+export declare function categoryOfType(type: string): EventCategory;
+export declare function categoryOfEvent(event: AguiEvent): EventCategory;
+export declare const CATEGORY_LABELS: Record<EventCategory, string>;
+
+[channels/web/packages/agui/src/client.ts]
+import type { AguiEvent } from './events';
+import type { RunAgentInput } from './input';
+import { ApiError } from './transport';
+export interface RunAgentHandlers {
+    onEvent: (event: AguiEvent) => void;
+    onError: (error: Error) => void;
+    onClose: () => void;
+}
+export interface RunAgentOptions {
+    headers?: Record<string, string>;
+    signal?: AbortSignal;
+    fetchFn?: typeof fetch;
+}
+export declare class RunAgentError extends ApiError {
+    constructor(message: string, status?: number, response?: Response, detail?: string | null);
+}
+export declare function runAgent(url: string, input: RunAgentInput, handlers: RunAgentHandlers, options?: RunAgentOptions): () => void;
+
+[channels/web/packages/agui/src/config.ts]
+export interface UiConfig {
+    title: string | null;
+    logoUrl: string | null;
+    welcome: {
+        title: string | null;
+        message: string | null;
+    };
+    conversationStarters: string[];
+    themes: string[];
+    defaultTheme: string | null;
+    customThemes: Record<string, CustomTheme>;
+    plugins: string[];
+    modules?: Record<string, {
+        apiVersion: number;
+        digest: string;
+        css: boolean;
+    }>;
+    supportsUpload: boolean;
+    uploadLimits: UploadLimits | null;
+    consoleUrl: string | null;
+    accountLinksUrl?: string;
+    authEnabled: boolean;
+    authProviders: AuthProvider[];
+    features: Record<string, unknown>;
+    connections: ConnectionCatalogEntry[];
+}
+export interface CustomTheme {
+    label: string;
+    extends: string | null;
+    dark: boolean;
+    stylesheet: string;
+}
+export interface UploadLimits {
+    maxSizeBytes: number;
+    maxAttachments: number;
+    maxTotalBytes?: number;
+    allowedMimeTypes: string[];
+}
+export interface ConnectionCatalogEntry {
+    id: string;
+    displayName: string;
+    description: string | null;
+}
+export interface AuthProvider {
+    name: string;
+    displayName: string;
+    kind: 'redirect' | 'credentials';
+}
+export declare const EMPTY_UI_CONFIG: UiConfig;
+export declare function resolveAgainstApi(value: unknown, baseUrl: string): string | null;
+export declare function fetchUiConfig(baseUrl: string, headers?: Record<string, string>): Promise<UiConfig>;
+
+[channels/web/packages/agui/src/connections.ts]
+export interface ConnectionStatus {
+    id: string;
+    displayName: string;
+    description: string | null;
+    connected: boolean;
+    connectable: boolean;
+    authorized: boolean;
+}
+export interface ConnectionsListing {
+    connections: ConnectionStatus[];
+    connectAll: string[];
+}
+export declare function awaitingConnection(connections: readonly ConnectionStatus[]): ConnectionStatus[];
+export declare const CONNECT_ALL_ID = "*";
+export interface ConnectionsClientConfig {
+    baseUrl: string;
+    headers?: Record<string, string>;
+}
+export declare class ConnectionsClient {
+    constructor(config: ConnectionsClientConfig);
+    get origin(): string;
+    get connectingUrl(): string;
+    list(): Promise<ConnectionStatus[]>;
+    listing(): Promise<ConnectionsListing>;
+    authorizeUrl(connectionId: string, returnTo?: string): Promise<string>;
+    authorizeAllUrl(returnTo?: string): Promise<string>;
+    disconnect(connectionId: string): Promise<void>;
+}
+
+[channels/web/packages/agui/src/events.ts]
+export interface BaseAguiEvent {
+    type: string;
+    timestamp?: number;
+    rawEvent?: unknown;
+}
+export interface RunStartedEvent extends BaseAguiEvent {
+    type: 'RUN_STARTED';
+    threadId?: string;
+    runId?: string;
+}
+export interface RunInterrupt {
+    id?: string;
+    reason?: string;
+    message?: string;
+    toolCallId?: string;
+    metadata?: Record<string, unknown>;
+}
+export interface RunFinishedEvent extends BaseAguiEvent {
+    type: 'RUN_FINISHED';
+    threadId?: string;
+    runId?: string;
+    result?: unknown;
+    outcome?: {
+        type?: string;
+        interrupts?: RunInterrupt[];
+    } | null;
+}
+export interface RunErrorEvent extends BaseAguiEvent {
+    type: 'RUN_ERROR';
+    message?: string;
+    code?: string;
+}
+export interface StepStartedEvent extends BaseAguiEvent {
+    type: 'STEP_STARTED';
+    stepName?: string;
+}
+export interface StepFinishedEvent extends BaseAguiEvent {
+    type: 'STEP_FINISHED';
+    stepName?: string;
+}
+export interface TextMessageStartEvent extends BaseAguiEvent {
+    type: 'TEXT_MESSAGE_START';
+    messageId?: string;
+    role?: string;
+}
+export interface TextMessageContentEvent extends BaseAguiEvent {
+    type: 'TEXT_MESSAGE_CONTENT';
+    messageId?: string;
+    delta?: string;
+}
+export interface TextMessageEndEvent extends BaseAguiEvent {
+    type: 'TEXT_MESSAGE_END';
+    messageId?: string;
+}
+export interface TextMessageChunkEvent extends BaseAguiEvent {
+    type: 'TEXT_MESSAGE_CHUNK';
+    messageId?: string;
+    role?: string;
+    delta?: string;
+}
+export interface ReasoningStartEvent extends BaseAguiEvent {
+    type: 'REASONING_START';
+    messageId?: string;
+}
+export interface ReasoningEndEvent extends BaseAguiEvent {
+    type: 'REASONING_END';
+    messageId?: string;
+}
+export interface ReasoningMessageStartEvent extends BaseAguiEvent {
+    type: 'REASONING_MESSAGE_START';
+    messageId?: string;
+    role?: string;
+}
+export interface ReasoningMessageContentEvent extends BaseAguiEvent {
+    type: 'REASONING_MESSAGE_CONTENT';
+    messageId?: string;
+    delta?: string;
+}
+export interface ReasoningMessageEndEvent extends BaseAguiEvent {
+    type: 'REASONING_MESSAGE_END';
+    messageId?: string;
+}
+export interface ThinkingStartEvent extends BaseAguiEvent {
+    type: 'THINKING_START';
+    title?: string;
+}
+export interface ThinkingEndEvent extends BaseAguiEvent {
+    type: 'THINKING_END';
+}
+export interface ThinkingTextMessageStartEvent extends BaseAguiEvent {
+    type: 'THINKING_TEXT_MESSAGE_START';
+}
+export interface ThinkingTextMessageContentEvent extends BaseAguiEvent {
+    type: 'THINKING_TEXT_MESSAGE_CONTENT';
+    delta?: string;
+}
+export interface ThinkingTextMessageEndEvent extends BaseAguiEvent {
+    type: 'THINKING_TEXT_MESSAGE_END';
+}
+export interface ToolCallStartEvent extends BaseAguiEvent {
+    type: 'TOOL_CALL_START';
+    toolCallId?: string;
+    toolCallName?: string;
+    parentMessageId?: string;
+}
+export interface ToolCallArgsEvent extends BaseAguiEvent {
+    type: 'TOOL_CALL_ARGS';
+    toolCallId?: string;
+    delta?: string;
+}
+export interface ToolCallEndEvent extends BaseAguiEvent {
+    type: 'TOOL_CALL_END';
+    toolCallId?: string;
+}
+export interface ToolCallResultEvent extends BaseAguiEvent {
+    type: 'TOOL_CALL_RESULT';
+    messageId?: string;
+    toolCallId?: string;
+    content?: string;
+    role?: string;
+}
+export interface PlanTask {
+    id?: string;
+    description?: string;
+    status?: string;
+    order?: number;
+    dependencies?: string[];
+}
+export interface SubagentRow {
+    id?: string;
+    label?: string;
+    status?: string;
+    summary?: string | null;
+    detail?: {
+        praise?: string[];
+        complaints?: string[];
+        sources?: string[];
+        [key: string]: unknown;
+    } | null;
+}
+export interface ActivitySnapshotEvent extends BaseAguiEvent {
+    type: 'ACTIVITY_SNAPSHOT';
+    messageId?: string;
+    activityType?: string;
+    content?: {
+        tasks?: PlanTask[];
+        subagents?: SubagentRow[];
+        [key: string]: unknown;
+    } | null;
+}
+export interface JsonPatchOp {
+    op: 'add' | 'replace' | 'remove' | 'copy' | 'move' | 'test';
+    path: string;
+    from?: string;
+    value?: unknown;
+}
+export interface ActivityDeltaEvent extends BaseAguiEvent {
+    type: 'ACTIVITY_DELTA';
+    messageId?: string;
+    activityType?: string;
+    patch?: JsonPatchOp[];
+}
+export interface StateSnapshotEvent extends BaseAguiEvent {
+    type: 'STATE_SNAPSHOT';
+    snapshot?: Record<string, unknown> | null;
+}
+export interface StateDeltaEvent extends BaseAguiEvent {
+    type: 'STATE_DELTA';
+    delta?: JsonPatchOp[];
+}
+export interface AguiTextPart {
+    type: 'text';
+    text: string;
+}
+export interface AguiInputSource {
+    type: 'data' | 'url';
+    value: string;
+    mimeType?: string;
+}
+export interface AguiFilePart {
+    type: 'image' | 'audio' | 'video' | 'document';
+    source: AguiInputSource;
+    metadata?: {
+        name?: string;
+    } | null;
+}
+export type AguiContentPart = AguiTextPart | AguiFilePart;
+export interface AguiMessage {
+    id?: string;
+    role?: 'user' | 'assistant' | 'system' | 'tool' | 'developer' | string;
+    content?: string | AguiContentPart[] | null;
+    name?: string;
+    toolCalls?: Array<{
+        id?: string;
+        type?: string;
+        function?: {
+            name?: string;
+            arguments?: string;
+        };
+    }>;
+    toolCallId?: string;
+}
+export interface MessagesSnapshotEvent extends BaseAguiEvent {
+    type: 'MESSAGES_SNAPSHOT';
+    messages?: AguiMessage[];
+}
+export interface RawEvent extends BaseAguiEvent {
+    type: 'RAW';
+    event?: unknown;
+    source?: string;
+}
+export interface CustomEvent extends BaseAguiEvent {
+    type: 'CUSTOM';
+    name?: string;
+    value?: unknown;
+}
+export type AguiEvent = RunStartedEvent | RunFinishedEvent | RunErrorEvent | StepStartedEvent | StepFinishedEvent | TextMessageStartEvent | TextMessageContentEvent | TextMessageEndEvent | TextMessageChunkEvent | ReasoningStartEvent | ReasoningEndEvent | ReasoningMessageStartEvent | ReasoningMessageContentEvent | ReasoningMessageEndEvent | ThinkingStartEvent | ThinkingEndEvent | ThinkingTextMessageStartEvent | ThinkingTextMessageContentEvent | ThinkingTextMessageEndEvent | ToolCallStartEvent | ToolCallArgsEvent | ToolCallEndEvent | ToolCallResultEvent | ActivitySnapshotEvent | ActivityDeltaEvent | StateSnapshotEvent | StateDeltaEvent | MessagesSnapshotEvent | RawEvent | CustomEvent;
+export declare const AGUI_EVENT_TYPES: readonly ["RUN_STARTED", "RUN_FINISHED", "RUN_ERROR", "STEP_STARTED", "STEP_FINISHED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "TEXT_MESSAGE_CHUNK", "REASONING_START", "REASONING_END", "REASONING_MESSAGE_START", "REASONING_MESSAGE_CONTENT", "REASONING_MESSAGE_END", "THINKING_START", "THINKING_END", "THINKING_TEXT_MESSAGE_START", "THINKING_TEXT_MESSAGE_CONTENT", "THINKING_TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "ACTIVITY_SNAPSHOT", "ACTIVITY_DELTA", "STATE_SNAPSHOT", "STATE_DELTA", "MESSAGES_SNAPSHOT", "RAW", "CUSTOM"];
+export type AguiEventType = (typeof AGUI_EVENT_TYPES)[number];
+export declare const RAGBITS_CUSTOM: {
+    readonly reference: "ragbits.reference";
+    readonly documentSource: "ragbits.document_source";
+    readonly usage: "ragbits.usage";
+    readonly followupMessages: "ragbits.followup_messages";
+    readonly conversationSummary: "ragbits.conversation_summary";
+    readonly image: "ragbits.image";
+    readonly artifact: "ragbits.artifact";
+    readonly annotations: "ragbits.annotations";
+    readonly contextUsage: "ragbits.context_usage";
+    readonly compaction: "ragbits.compaction";
+    readonly toolDisplay: "ragbits.tool_display";
+    readonly subagent: "ragbits.subagent";
+};
+export type RagbitsCustomName = (typeof RAGBITS_CUSTOM)[keyof typeof RAGBITS_CUSTOM];
+export declare const RAGBITS_CUSTOM_NAMES: RagbitsCustomName[];
+export declare const RESUME_DECISIONS_EVENT = "ragbits.resume_decisions";
+export interface ResumeDecisionsPayload {
+    decisions?: {
+        interrupt_id: string;
+        approved: boolean;
+        answered?: boolean;
+        edited?: boolean;
+    }[];
+}
+export declare const TURN_WAITING_EVENT = "ragbits.turn_waiting";
+export interface TurnWaitingPayload {
+    reason?: string;
+}
+export declare const TURN_NOT_SAVED_EVENT = "ragbits.turn_not_saved";
+export interface TurnNotSavedPayload {
+    message?: string;
+}
+export interface ReferencePayload {
+    title?: string;
+    content?: string;
+    url?: string | null;
+}
+export interface ToolDisplayPayload {
+    toolCallId?: string;
+    label?: string;
+    detail?: string;
+    failed?: boolean;
+    parentToolCallId?: string;
+}
+export interface SubagentPayload {
+    runId?: string;
+    name?: string;
+    event?: AguiEvent;
+    label?: string | null;
+    framework?: string | null;
+    parentToolCallId?: string | null;
+    input?: unknown;
+}
+export interface ModelUsage {
+    n_requests?: number;
+    estimated_cost?: number;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+}
+export interface UsagePayload {
+    usage?: Record<string, ModelUsage>;
+}
+export interface FollowupMessagesPayload {
+    messages?: string[];
+}
+export interface ConversationSummaryPayload {
+    summary?: string;
+}
+export interface ImagePayload {
+    id?: string;
+    url?: string;
+}
+export interface ArtifactPayload {
+    id?: string;
+    name?: string;
+    mimeType?: string;
+    url?: string;
+}
+export interface DocumentSourcePayload {
+    id: string;
+    messageId: string;
+    title: string;
+    metadata?: Record<string, unknown>;
+}
+export interface AnnotationsPayload {
+    annotations?: Record<string, string[]>;
+}
+export interface ContextUsagePayload {
+    used_tokens?: number;
+    budget_tokens?: number;
+    window_tokens?: number;
+    resolved?: boolean;
+}
+export type CompactionReason = 'auto' | 'manual';
+export interface CompactionPayload {
+    phase?: 'started' | 'done';
+    reason?: CompactionReason;
+    before_tokens?: number;
+    after_tokens?: number;
+    summary?: string | null;
+    prepared?: boolean;
+}
+export interface ConfirmationInterruptMetadata {
+    tool_name?: string;
+    tool_description?: string;
+    arguments?: Record<string, unknown>;
+    details?: Record<string, unknown>;
+}
+export declare const QUESTIONNAIRE_REASON = "questionnaire";
+export interface QuestionnaireQuestion {
+    id: string;
+    question: string;
+    options: string[];
+    multiple: boolean;
+    hint?: string;
+}
+export interface Questionnaire {
+    title: string | null;
+    questions: QuestionnaireQuestion[];
+}
+export type QuestionnaireAnswer = Record<string, unknown>;
+export interface QuestionnaireInterruptMetadata {
+    questionnaire?: {
+        title?: string;
+        questions?: Partial<QuestionnaireQuestion>[];
+    };
+}
+export interface EscalationPayload {
+    reason?: string;
+    target?: {
+        queue?: string;
+        skill?: string;
+    };
+    priority?: string;
+    summary?: string;
+    context_ref?: string;
+}
+
+[channels/web/packages/agui/src/fixtures/examples.ts]
+import type { AguiEvent } from '../events';
+export declare const DEMO_IMAGE_URL: string;
+export declare const EVENT_EXAMPLES: Record<string, AguiEvent[]>;
+export declare const CUSTOM_EXAMPLES: Record<string, AguiEvent[]>;
+
+[channels/web/packages/agui/src/fixtures/index.ts]
+export * from './examples';
+export * from './scenarios';
+
+[channels/web/packages/agui/src/fixtures/scenarios.ts]
+import type { LogEntry } from '../reducer';
+export interface ScenarioFixture {
+    key: string;
+    title: string;
+    prompt: string;
+    description: string;
+    log: LogEntry[];
+}
+export declare const SCENARIOS: ScenarioFixture[];
+export declare function scenarioByKey(key: string): ScenarioFixture | undefined;
+
+[channels/web/packages/agui/src/history.ts]
+import type { AguiEvent } from './events';
+import { ApiError } from './transport';
+import type { LogEntry } from './reducer';
+export declare const MAX_TITLE_LENGTH = 80;
+export declare class HistoryApiError extends ApiError {
+    readonly status: number;
+    constructor(status: number, message: string, retryAfterSeconds?: number, response?: Response, detail?: string | null);
+}
+export type SharePermission = 'read' | 'write';
+export interface ConversationSummary {
+    conversationId: string;
+    title: string | null;
+    sdk: string | null;
+    status: string | null;
+    createdAt: string | null;
+    updatedAt: string | null;
+    owned: boolean;
+    sharedBy: string | null;
+    permission: SharePermission;
+    sharedAt?: string | null;
+    unseen: boolean;
+    sharedWith: number;
+    orgLink: boolean;
+    parentConversationId: string | null;
+}
+export declare const SECTION_ACTIONS: readonly ["delete", "rename", "share"];
+export type SectionAction = (typeof SECTION_ACTIONS)[number];
+export type SectionPlacement = 'after_owned' | 'after_shared';
+export interface ConversationSection {
+    id: string;
+    title: string;
+    conversations: ConversationSummary[];
+    actions: SectionAction[];
+    deleteHint: string | null;
+    placement: SectionPlacement;
+    collapsible: boolean;
+    collapsed: boolean;
+    searchable: boolean;
+}
+export interface ConversationListing {
+    conversations: ConversationSummary[];
+    sections: ConversationSection[];
+}
+export interface ShareGrant {
+    granteeUserId: string;
+    name: string | null;
+    email: string | null;
+    permission: SharePermission;
+    openedAt?: string | null;
+}
+export interface ShareOwner {
+    userId: string;
+    name: string | null;
+    email: string | null;
+}
+export interface PendingShare {
+    email: string;
+    permission: SharePermission;
+}
+export interface OrgShareLink {
+    token: string;
+    permission: SharePermission;
+}
+export interface ConversationShares {
+    owner?: ShareOwner | null;
+    shares: ShareGrant[];
+    pending: PendingShare[];
+    link: OrgShareLink | null;
+}
+export interface InviteOptions {
+    notify?: boolean;
+    note?: string;
+}
+export type InviteResult = {
+    status: 'granted';
+    granteeUserId: string | null;
+    permission: SharePermission;
+} | {
+    status: 'pending';
+    email: string;
+    permission: SharePermission;
+    outsideOrg: boolean;
+};
+export type Rating = 'up' | 'down';
+export interface MessageFeedback {
+    rating: Rating;
+    category: string | null;
+    comment: string | null;
+}
+export interface ConversationRating {
+    rating: number;
+    ratedAt: string | null;
+}
+export interface FeedbackDetail {
+    category?: string | null;
+    comment?: string | null;
+}
+export interface BugReportFiled {
+    id: number;
+    status?: string;
+    external_ref?: string | null;
+    shared_conversation_id?: string | null;
+}
+export interface ReportExcerptPreview {
+    turns: readonly ReplayTurn[];
+    entries: LogEntry[];
+}
+export interface BugReport {
+    kind: string;
+    description: string;
+    conversationId?: string | null;
+    includeConversation?: boolean;
+    messageIds?: string[];
+    diagnostics?: Record<string, string | undefined>;
+}
+export interface ConversationReplay {
+    entries: LogEntry[];
+    turns?: readonly ReplayTurn[];
+    feedback: Map<string, MessageFeedback>;
+    conversationRating?: ConversationRating | null;
+    owned: boolean;
+    permission: SharePermission;
+    title?: string | null;
+    sharedBy?: string | null;
+    sharedAt?: string | null;
+}
+interface ReplayAttachment {
+    name?: string;
+    mimeType?: string;
+    url?: string;
+    kind?: string;
+}
+export interface ReplayTurn {
+    turn_index?: number;
+    user?: {
+        message_id?: string;
+        content?: string;
+        attachments?: ReplayAttachment[];
+        author_user_id?: string;
+        author_name?: string;
+    } | null;
+    events?: AguiEvent[];
+}
+export declare function replayEntries(turns: readonly ReplayTurn[]): LogEntry[];
+export interface DependentConversation {
+    conversation_id: string;
+    kind: string;
+    title: string | null;
+}
+export interface DependentsListing {
+    dependents: DependentConversation[];
+    fingerprint: string;
+}
+export interface HistoryClientConfig {
+    baseUrl: string;
+    headers?: Record<string, string>;
+}
+export declare class HistoryClient {
+    constructor(config: HistoryClientConfig);
+    list(): Promise<ConversationSummary[]>;
+    listWithSections(): Promise<ConversationListing>;
+    activity(conversationId: string, signal?: AbortSignal): Promise<{
+        updatedAt: string | null;
+    }>;
+    load(conversationId: string, signal?: AbortSignal): Promise<ConversationReplay>;
+    rate(conversationId: string, messageId: string, rating: Rating, detail?: FeedbackDetail): Promise<void>;
+    clearRating(conversationId: string, messageId: string): Promise<void>;
+    reportBug(report: BugReport): Promise<BugReportFiled>;
+    previewReportExcerpt(conversationId: string, messageIds: string[], signal?: AbortSignal): Promise<ReportExcerptPreview>;
+    rename(conversationId: string, title: string): Promise<{
+        title: string;
+    }>;
+    delete(conversationId: string, options?: {
+        withDependents?: DependentsListing;
+    }): Promise<void>;
+    dependentsListing(conversationId: string): Promise<DependentsListing>;
+    listShares(conversationId: string): Promise<ConversationShares>;
+    invite(conversationId: string, email: string, permission?: SharePermission, options?: InviteOptions): Promise<InviteResult>;
+    setSharePermission(conversationId: string, granteeUserId: string, permission: SharePermission): Promise<void>;
+    revokeShare(conversationId: string, granteeUserId: string): Promise<void>;
+    cancelPendingShare(conversationId: string, email: string): Promise<void>;
+    createShareLink(conversationId: string, permission?: SharePermission): Promise<OrgShareLink>;
+    revokeShareLink(conversationId: string, token: string): Promise<void>;
+    resolveShareLink(token: string, signal?: AbortSignal): Promise<{
+        conversationId: string;
+    }>;
+}
+export {};
+
+[channels/web/packages/agui/src/index.ts]
+export * from './events';
+export * from './categories';
+export * from './input';
+export * from './sse';
+export * from './client';
+export * from './jsonPatch';
+export * from './reducer';
+export * from './turns';
+export * from './plugins';
+export * from './store';
+export * from './history';
+export * from './connections';
+export * from './config';
+export * from './auth';
+export * from './transport';
+
+[channels/web/packages/agui/src/input.ts]
+import type { AguiFilePart, AguiTextPart } from './events';
+export type RunInputPart = AguiTextPart | {
+    type: AguiFilePart['type'];
+    source: {
+        type: 'data';
+        value: string;
+        mimeType: string;
+    } | {
+        type: 'url';
+        value: string;
+        mimeType?: string | null;
+    };
+    metadata?: unknown;
+};
+export type RunInputMessage = {
+    id: string;
+    name?: string | null;
+    encryptedValue?: string | null;
+} & ({
+    role: 'user';
+    content: string | RunInputPart[];
+} | {
+    role: 'developer' | 'system' | 'reasoning';
+    content: string;
+} | {
+    role: 'assistant';
+    content?: string | null;
+    toolCalls?: Array<{
+        id: string;
+        type?: 'function';
+        function: {
+            name: string;
+            arguments: string;
+        };
+        encryptedValue?: string | null;
+    }> | null;
+} | {
+    role: 'tool';
+    content: string;
+    toolCallId: string;
+    error?: string | null;
+} | {
+    role: 'activity';
+    activityType: string;
+    content: Record<string, unknown>;
+});
+export interface RunAgentInput {
+    threadId: string;
+    runId: string;
+    parentRunId?: string | null;
+    messages: RunInputMessage[];
+    tools: Array<{
+        name: string;
+        description: string;
+        parameters?: unknown;
+    }>;
+    context: Array<{
+        description: string;
+        value: string;
+    }>;
+    state: Record<string, unknown>;
+    forwardedProps: Record<string, unknown>;
+    resume?: ResumeEntry[] | null;
+}
+export interface ResumeEntry {
+    interruptId: string;
+    status: 'resolved' | 'cancelled';
+    payload?: unknown;
+}
+export declare function newId(): string;
+
+[channels/web/packages/agui/src/jsonPatch.ts]
+import type { JsonPatchOp } from './events';
+export declare function applyJsonPatch(doc: unknown, patch: JsonPatchOp[]): unknown;
+
+[channels/web/packages/agui/src/plugins.ts]
+import type { EventPlugin } from './reducer';
+export interface PlanToolPluginOptions {
+    toolNames?: string[];
+}
+export declare function planToolPlugin(options?: PlanToolPluginOptions): EventPlugin;
+
+[channels/web/packages/agui/src/reducer.ts]
+import type { RunInputMessage } from './input';
+import type { AguiEvent, CompactionReason, DocumentSourcePayload, ModelUsage, PlanTask, Questionnaire, QuestionnaireAnswer, SubagentRow } from './events';
+export interface UserAttachment {
+    name: string;
+    mimeType: string;
+    kind: 'image' | 'audio' | 'video' | 'document';
+    data?: string;
+    url?: string;
+}
+export interface UserMessageEntry {
+    type: 'USER_MESSAGE';
+    id: string;
+    content: string;
+    attachments?: UserAttachment[];
+    authorName?: string;
+    stored?: boolean;
+}
+export interface ConfirmationResponseEntry {
+    type: 'CONFIRMATION_RESPONSE';
+    confirmationId: string;
+    confirmed: boolean;
+    queued?: boolean;
+    edited?: boolean;
+    answer?: QuestionnaireAnswer;
+}
+export interface RunCancelledEntry {
+    type: 'RUN_CANCELLED';
+}
+export type LocalEntry = UserMessageEntry | ConfirmationResponseEntry | RunCancelledEntry;
+export type LogEntry = AguiEvent | LocalEntry;
+export interface UserItem {
+    kind: 'user';
+    key: string;
+    id: string;
+    text: string;
+    attachments?: UserAttachment[];
+    authorName?: string;
+    stored?: boolean;
+}
+export interface TextItem {
+    kind: 'text';
+    key: string;
+    messageId: string;
+    text: string;
+    streaming: boolean;
+}
+export interface ReasoningItem {
+    kind: 'reasoning';
+    key: string;
+    messageId: string;
+    text: string;
+    streaming: boolean;
+}
+export type ToolPhase = 'streaming-args' | 'executing' | 'complete';
+export interface ToolItem {
+    kind: 'tool';
+    key: string;
+    toolCallId: string;
+    name: string;
+    args: string;
+    result: string | null;
+    phase: ToolPhase;
+    label?: string;
+    detail?: string;
+    failed?: boolean;
+    parentToolCallId?: string;
+}
+export interface PlanItem {
+    kind: 'plan';
+    key: string;
+    activityId: string;
+    tasks: PlanTask[];
+    source?: string;
+}
+export interface SubagentsItem {
+    kind: 'subagents';
+    key: string;
+    activityId: string;
+    rows: SubagentRow[];
+}
+export type SubagentStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+export interface SubagentItem {
+    kind: 'subagent';
+    key: string;
+    runId: string;
+    name: string;
+    label: string | null;
+    framework: string | null;
+    parentToolCallId: string | null;
+    input: unknown;
+    status: SubagentStatus;
+    output: unknown;
+    error: string | null;
+    conversation: Conversation;
+}
+export interface ActivityItem {
+    kind: 'activity';
+    key: string;
+    activityId: string;
+    activityType: string;
+    content: unknown;
+}
+export interface ImageItem {
+    kind: 'image';
+    key: string;
+    id: string;
+    url: string;
+}
+export interface ArtifactItem {
+    kind: 'artifact';
+    key: string;
+    id: string;
+    name: string;
+    mimeType: string;
+    url: string;
+}
+export interface ReferenceItem {
+    kind: 'reference';
+    key: string;
+    title: string;
+    content: string;
+    url: string | null;
+}
+export interface DocumentSourceItem extends DocumentSourcePayload {
+    kind: 'document_source';
+    key: string;
+}
+export interface AnnotationsItem {
+    kind: 'annotations';
+    key: string;
+    annotations: Record<string, string[]>;
+}
+export type ConfirmationDecision = 'pending' | 'confirmed' | 'declined' | 'answered' | 'skipped';
+export interface ConfirmationItem {
+    kind: 'confirmation';
+    key: string;
+    confirmationId: string;
+    toolCallId?: string;
+    toolName: string;
+    description: string;
+    args: Record<string, unknown>;
+    details?: Record<string, unknown>;
+    decision: ConfirmationDecision;
+    queued?: boolean;
+    edited?: boolean;
+    questionnaire?: Questionnaire;
+    answer?: QuestionnaireAnswer;
+}
+export interface EscalationItem {
+    kind: 'escalation';
+    key: string;
+    reason: string;
+    queue: string | null;
+    skill: string | null;
+    priority: string | null;
+    summary: string | null;
+}
+export interface ErrorItem {
+    kind: 'error';
+    key: string;
+    message: string;
+    code: string | null;
+}
+export type CompactionPhase = 'running' | 'done' | 'interrupted';
+export interface CompactionItem {
+    kind: 'compaction';
+    key: string;
+    phase: CompactionPhase;
+    reason: CompactionReason;
+    beforeTokens: number | null;
+    afterTokens: number | null;
+    summary: string | null;
+    prepared: boolean;
+}
+export interface StepItem {
+    kind: 'step';
+    key: string;
+    stepName: string;
+    status: 'started' | 'finished';
+}
+export interface CustomItem {
+    kind: 'custom';
+    key: string;
+    name: string;
+    data: unknown;
+}
+export interface EventItem {
+    kind: 'event';
+    key: string;
+    event: AguiEvent;
+}
+export type TimelineItem = UserItem | TextItem | ReasoningItem | ToolItem | PlanItem | SubagentsItem | SubagentItem | ActivityItem | ImageItem | ArtifactItem | ReferenceItem | DocumentSourceItem | AnnotationsItem | ConfirmationItem | EscalationItem | ErrorItem | CompactionItem | StepItem | CustomItem | EventItem;
+export declare const INPUT_REFUSAL_CODES: ReadonlySet<string>;
+export declare const NOTICE_OWNED_ERROR_CODES: ReadonlySet<string>;
+export interface ContextUsage {
+    usedTokens: number;
+    budgetTokens: number;
+    windowTokens: number;
+    resolved: boolean;
+}
+export type ConversationStatus = 'idle' | 'running' | 'awaiting-confirmation' | 'error';
+export interface Conversation {
+    threadId: string | null;
+    runId: string | null;
+    status: ConversationStatus;
+    items: TimelineItem[];
+    byKey: Record<string, number>;
+    state: Record<string, unknown> | null;
+    usage: Record<string, ModelUsage> | null;
+    contextUsage: ContextUsage | null;
+    followups: string[];
+    title: string | null;
+    waitingReason: string | null;
+    turnNotSaved: string | null;
+    error: string | null;
+    errorCode: string | null;
+}
+export declare function emptyConversation(): Conversation;
+export interface EventPlugin {
+    name?: string;
+    matches?: (event: AguiEvent) => boolean;
+    reduce: (conv: Conversation, event: AguiEvent) => Conversation;
+}
+declare function appendItem(conv: Conversation, item: TimelineItem): Conversation;
+declare function upsertItem<T extends TimelineItem>(conv: Conversation, key: string, create: () => T, update: (item: T) => T): Conversation;
+declare function patchItem<T extends TimelineItem>(conv: Conversation, key: string, update: (item: T) => T): Conversation;
+declare function seqKey(conv: Conversation, prefix: string): string;
+export declare const appendTimelineItem: typeof appendItem;
+export declare const upsertTimelineItem: typeof upsertItem;
+export declare const patchTimelineItem: typeof patchItem;
+export declare const sequenceKey: typeof seqKey;
+export declare function foldLog(entries: readonly LogEntry[], base?: Conversation, plugins?: readonly EventPlugin[]): Conversation;
+export declare function reduceEntry(conv: Conversation, entry: LogEntry, plugins?: readonly EventPlugin[]): Conversation;
+export declare function messagesOfConversation(conv: Conversation): RunInputMessage[];
+export declare function findSubagent(items: readonly TimelineItem[], runId: string): SubagentItem | null;
+export declare function subagentsOfLatestTurn(items: readonly TimelineItem[]): SubagentItem[];
+export declare function pendingConfirmations(conv: Conversation): ConfirmationItem[];
+export declare function coalesceEntries(entries: readonly LogEntry[]): LogEntry[];
+export {};
+
+[channels/web/packages/agui/src/sse.ts]
+export declare class SseParser {
+    push(chunk: string): string[];
+    end(): string[];
+}
+
+[channels/web/packages/agui/src/store.ts]
+import type { AguiEvent, QuestionnaireAnswer } from './events';
+import type { Conversation, EventPlugin, LogEntry, UserAttachment } from './reducer';
+export type ConnectionState = 'idle' | 'streaming';
+export type TurnPhase = 'idle' | 'waiting' | 'responding' | 'finishing';
+export interface RefusedDraft {
+    text: string;
+    attachments?: UserAttachment[];
+    taken: boolean;
+}
+export interface ChatState {
+    conversation: Conversation;
+    log: readonly LogEntry[];
+    connection: ConnectionState;
+    phase: TurnPhase;
+    replyFinished: boolean;
+    refusedDraft: RefusedDraft | null;
+    answersQueued: boolean;
+}
+export interface ChatStoreConfig {
+    url: string;
+    headers?: Record<string, string>;
+    getForwardedProps?: (run: {
+        resume: boolean;
+    }) => Record<string, unknown>;
+    flushIntervalMs?: number;
+    plugins?: EventPlugin[];
+    onAuthError?: () => void;
+}
+export declare const DEFAULT_FLUSH_INTERVAL_MS = 50;
+export declare class ChatStore {
+    constructor(config: ChatStoreConfig);
+    getState: () => ChatState;
+    subscribe: (listener: () => void) => (() => void);
+    append(entries: LogEntry[]): void;
+    ingest(event: AguiEvent): void;
+    flushBuffer(): void;
+    loadLog(entries: LogEntry[]): void;
+    reset(): void;
+    sendMessage(text: string, attachments?: UserAttachment[]): boolean;
+    markRefusedDraftTaken(): void;
+    respondToConfirmation(confirmationId: string, confirmed: boolean, editedArgs?: Record<string, unknown>, answer?: QuestionnaireAnswer): void;
+    stop(): void;
+    dispose(): void;
+}
+
+[channels/web/packages/agui/src/transport.ts]
+export interface ApiTransportOptions {
+    apiUrl: string;
+    headers?: Record<string, string>;
+    onAuthError?: () => void;
+}
+export declare class ApiError extends Error {
+    readonly status?: number | undefined;
+    readonly response?: Response | undefined;
+    readonly detail: string | null;
+    readonly retryAfterSeconds?: number;
+    constructor(message: string, status?: number | undefined, response?: Response | undefined, detail?: string | null, retryAfterSeconds?: number);
+}
+export declare class ApiResponseError extends ApiError {
+    readonly status: number;
+    readonly response: Response;
+    constructor(message: string, status: number, response: Response, detail?: string | null);
+}
+export declare function apiRequestUrl(base: string, path: string): string;
+export declare function fetchApiResponse(url: string, init?: RequestInit, options?: Omit<ApiTransportOptions, 'apiUrl'> & {
+    fetchFn?: typeof fetch;
+}): Promise<Response>;
+export declare function createApiTransport({ apiUrl, ...options }: ApiTransportOptions): (path: string, init?: RequestInit) => Promise<Response>;
+export declare function apiErrorDetail(response: Response): Promise<string | null>;
+export declare function requireApiSuccess(response: Response, message?: string): Promise<Response>;
+
+[channels/web/packages/agui/src/turns.ts]
+import type { TimelineItem } from './reducer';
+export interface Turn {
+    id: string;
+    stored: boolean;
+    items: TimelineItem[];
+}
+export declare function groupTurns(items: readonly TimelineItem[]): Turn[];
+export declare function turnOfMessage(items: readonly TimelineItem[], messageId: string): Turn | null;
+
+[channels/web/packages/chat/src/ChatPopup.tsx]
+import { type ChatWidgetProps } from './ChatWidget';
+export interface ChatPopupProps extends Omit<ChatWidgetProps, 'variant' | 'onClose' | 'className'> {
+    position?: 'bottom-right' | 'bottom-left';
+    defaultOpen?: boolean;
+    label?: string;
+}
+export declare function ChatPopup({ position, defaultOpen, label, ...widgetProps }: ChatPopupProps): import("react").JSX.Element;
+
+[channels/web/packages/chat/src/ChatWidget.tsx]
+import { type UiConfig } from '@ragbits/agui';
+import { type DocumentSourceRenderer } from './components/DocumentSourcePanel';
+import { type ChatPlugin } from './plugins';
+import { type UploadLimits } from './components/Composer';
+export type ChatWidgetVariant = 'full' | 'embedded';
+export interface ChatWidgetProps {
+    renderDocumentSource?: DocumentSourceRenderer;
+    url: string;
+    apiUrl?: string;
+    token?: string;
+    variant?: ChatWidgetVariant;
+    title?: string;
+    subtitle?: string;
+    showHeader?: boolean;
+    theme?: string;
+    themeSwitcher?: boolean;
+    shareToken?: string;
+    conversationId?: string | null;
+    onConversationChange?: (id: string | null) => void;
+    conversationHref?: (id: string) => string;
+    onClose?: () => void;
+    className?: string;
+    onAuthError?: () => void;
+    plugins?: ChatPlugin[];
+    preparePlugins?: (config: UiConfig, baseUrl: string) => Promise<void>;
+    showProtocol?: boolean;
+    uploadLimits?: UploadLimits | null;
+    logoUrl?: string;
+    getForwardedProps?: (run: {
+        resume: boolean;
+    }) => Record<string, unknown>;
+    localTranscripts?: boolean;
+}
+export declare function ChatWidget(props: ChatWidgetProps): import("react").JSX.Element;
+
+[channels/web/packages/chat/src/components/Composer.tsx]
+import type { UploadLimits, UserAttachment } from '@ragbits/agui';
+import type { SlashCommand } from '../plugins';
+export type { UploadLimits };
+export declare function matchSlashCommands(commands: readonly SlashCommand[], text: string): SlashCommand[];
+export declare function Composer({ sendBlocked, finishing, onSend, onStop, allowUploads, uploadLimits, placeholder, draft, restoreNonce, onDraftRestored, slashCommands, barSlotRef, }: {
+    sendBlocked: boolean;
+    finishing?: boolean;
+    onSend: (text: string, attachments?: UserAttachment[]) => void;
+    onStop: () => void;
+    allowUploads?: boolean;
+    uploadLimits?: UploadLimits;
+    placeholder?: string;
+    draft?: {
+        text: string;
+        attachments?: UserAttachment[];
+    } | null;
+    restoreNonce?: number;
+    onDraftRestored?: () => void;
+    slashCommands?: readonly SlashCommand[];
+    barSlotRef?: (element: HTMLElement | null) => void;
+}): import("react").JSX.Element;
+
+[channels/web/packages/chat/src/components/DocumentSourcePanel.tsx]
+import { type ReactNode } from 'react';
+import type { DocumentSourceItem } from '@ragbits/agui';
+import { type ShellSurfaces } from '../extension/surfaces';
+export interface DocumentSourceContext {
+    signal: AbortSignal;
+    apiUrl: string;
+    authHeaders?: Record<string, string>;
+}
+export type DocumentSourceRenderer = (source: DocumentSourceItem, context: DocumentSourceContext) => ReactNode | Promise<ReactNode>;
+export declare function DocumentSourcePanel({ source, renderDocumentSource, shell, apiUrl, authHeaders, onClose, }: {
+    source: DocumentSourceItem;
+    renderDocumentSource: DocumentSourceRenderer;
+    shell: ShellSurfaces;
+    apiUrl: string;
+    authHeaders?: Record<string, string>;
+    onClose: () => void;
+}): import("react").JSX.Element;
+
+[channels/web/packages/chat/src/extension/authedFetch.ts]
+import { ApiResponseError } from '@ragbits/agui';
+import type { ChatPluginUiContext } from '../plugins';
+export interface AuthedRequestInit {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: BodyInit | null;
+    signal: AbortSignal;
+    failure: string;
+}
+export type AuthedFetch = (path: string, init: AuthedRequestInit) => Promise<Response>;
+export declare class AuthedFetchError extends ApiResponseError {
+    constructor(message: string, status: number, response: Response, detail?: string | null);
+}
+export declare function apiBase(apiUrl: string): string;
+export declare function useAuthedFetch(ctx: Pick<ChatPluginUiContext, 'apiUrl' | 'authHeaders' | 'onAuthError'>): AuthedFetch;
+export declare function useRequestScope(): AbortController | null;
+
+[channels/web/packages/chat/src/extension/features.ts]
+import type { UiConfig } from '@ragbits/agui';
+import type { ChatPluginUiContext } from '../plugins';
+export declare function featureEnabled(featureConfig: unknown): boolean;
+export interface Feature<T> {
+    enabled: boolean;
+    config: T;
+}
+export declare function useFeature<T>(ctx: Pick<ChatPluginUiContext, 'featureConfig'>, parse: (raw: Record<string, unknown>) => T): Feature<T>;
+export interface FeatureAvailability {
+    has(id: string): boolean;
+    config(id: string): Record<string, unknown>;
+}
+export declare function featureAvailability(uiConfig: Pick<UiConfig, 'features'>): FeatureAvailability;
+export declare function useFeatureAvailability(ctx: Pick<ChatPluginUiContext, 'uiConfig'>): FeatureAvailability;
+
+[channels/web/packages/chat/src/extension/index.ts]
+export { apiBase, AuthedFetchError, useAuthedFetch, useRequestScope, type AuthedFetch, type AuthedRequestInit, } from './authedFetch';
+export { featureAvailability, featureEnabled, useFeature, useFeatureAvailability, type Feature, type FeatureAvailability, } from './features';
+export { HeaderAction, HeaderActionPortal, WorkspaceItem, WorkspacePortal, workspaceSlot, type HeaderActionProps, type WorkspaceItemProps, } from './workspace';
+export { ShellSurface, ShellSurfaces, useCanOpen, useOpenRequest, useOpenSurface, type ShellSurfaceProps, type SurfaceKind, } from './surfaces';
+
+[channels/web/packages/chat/src/extension/surfaces.tsx]
+import { type ReactNode } from 'react';
+export type SurfaceKind = 'panel' | 'drawer' | 'modal';
+export declare class ShellSurfaces {
+    requestOpen(id: string, detail?: unknown): boolean;
+    canOpen(id: string): boolean;
+    onOpenRequest(id: string, open: (detail?: unknown) => void): () => void;
+    claim(kind: SurfaceKind, id: string, close: () => void): () => void;
+    current(kind: SurfaceKind): string | null;
+    top(): string | null;
+    closeAll(): void;
+    subscribe: (listener: () => void) => (() => void);
+}
+export declare function useOpenSurface(shell: ShellSurfaces, kind: SurfaceKind): string | null;
+export declare function useOpenRequest(shell: ShellSurfaces, id: string | null, open: (detail?: unknown) => void): void;
+export declare function useCanOpen(shell: ShellSurfaces, id: string): boolean;
+export interface ShellSurfaceProps {
+    shell: ShellSurfaces;
+    kind: SurfaceKind;
+    id: string;
+    open: boolean;
+    onClose: () => void;
+    title: ReactNode;
+    subtitle?: ReactNode;
+    footer?: ReactNode;
+    dismissable?: boolean;
+    testId?: string;
+    children: ReactNode;
+}
+export declare function ShellSurface({ shell, kind, id, open, onClose, title, subtitle, footer, dismissable, testId, children, }: ShellSurfaceProps): import("react").JSX.Element;
+
+[channels/web/packages/chat/src/extension/workspace.tsx]
+import type { ReactNode } from 'react';
+import { type IconName } from '@ragbits/agui-react';
+import type { ChatPluginUiContext } from '../plugins';
+export declare function workspaceSlot(ctx: Pick<ChatPluginUiContext, 'slots'>): HTMLElement | null;
+export declare function WorkspacePortal({ ctx, children, }: {
+    ctx: Pick<ChatPluginUiContext, 'slots'>;
+    children: ReactNode;
+}): import("react").ReactPortal | null;
+export interface WorkspaceItemProps {
+    icon: IconName;
+    label: string;
+    badge?: ReactNode;
+    disabled?: boolean;
+    href?: string;
+    tour?: string;
+    testId?: string;
+    onPress?: () => void;
+}
+export declare function WorkspaceItem({ icon, label, badge, disabled, href, tour, testId, onPress }: WorkspaceItemProps): import("react").JSX.Element;
+export interface HeaderActionProps {
+    icon: IconName;
+    label: string;
+    badge?: ReactNode;
+    disabled?: boolean;
+    tone?: 'danger';
+    tour?: string;
+    testId?: string;
+    onPress: () => void;
+}
+export declare function HeaderAction({ icon, label, badge, disabled, tone, tour, testId, onPress }: HeaderActionProps): import("react").JSX.Element;
+export declare function HeaderActionPortal({ ctx, children, }: {
+    ctx: Pick<ChatPluginUiContext, 'slots'>;
+    children: ReactNode;
+}): import("react").ReactPortal | null;
+
+[channels/web/packages/chat/src/index.ts]
+export { ChatWidget, type ChatWidgetProps, type ChatWidgetVariant, } from './ChatWidget';
+export { ChatPopup, type ChatPopupProps } from './ChatPopup';
+export type { DocumentSourceContext, DocumentSourceRenderer } from './components/DocumentSourcePanel';
+export { hasChatPlugin, registerChatPlugin, SHARE_CONVERSATION_REQUEST, type ShareConversationRequest, type ChatPlugin, type ChatPluginUiContext, type FeedbackContribution, type SelectionContribution, type SlashCommand, type OpenedConversation, type OpenConversationOptions, type NewConversationOptions, } from './plugins';
+export * from './extension';
+export { useChatPluginContext } from './pluginContext';
+export { safeStorage } from './safeStorage';
+
+[channels/web/packages/chat/src/pluginContext.tsx]
+import type { ChatPluginUiContext, SharedPluginContext } from './plugins';
+export declare const ChatPluginContext: import("react").Context<SharedPluginContext | null>;
+export declare function usePluginContextFor(ctx: SharedPluginContext | null, name: string): ChatPluginUiContext | null;
+export declare function useChatPluginContext(name: string): ChatPluginUiContext | null;
+
+[channels/web/packages/chat/src/plugins.ts]
+import type { ComponentType } from 'react';
+import type { ChatStore, ConversationListing, ConversationReplay, EventPlugin, UiConfig } from '@ragbits/agui';
+import type { MessageFeedback } from '@ragbits/agui';
+import type { AguiRenderers, FeedbackApi, MessageActionItem, TurnSelectionApi } from '@ragbits/agui-react';
+import type { ShellSurfaces } from './extension/surfaces';
+export interface FeedbackContribution {
+    api: FeedbackApi;
+    ratings: ReadonlyMap<string, MessageFeedback>;
+    pendingRatings: ReadonlySet<string>;
+}
+export interface SelectionContribution {
+    api: TurnSelectionApi;
+    selected: ReadonlySet<string>;
+    onEnd?: () => void;
+}
+export interface SlashCommand {
+    name: string;
+    description: string;
+    hint?: string;
+    skill?: boolean;
+}
+export interface OpenConversationOptions {
+    messageId?: string;
+}
+export interface NewConversationOptions {
+    parentConversationId?: string;
+}
+export interface OpenedConversation {
+    id: string;
+    replay: ConversationReplay;
+}
+export interface ChatPluginUiContext {
+    apiUrl: string;
+    authHeaders?: Record<string, string>;
+    variant: 'full' | 'embedded';
+    store: ChatStore;
+    uiConfig: UiConfig;
+    scopes: readonly string[] | null;
+    featureConfig: unknown;
+    readOnly: boolean;
+    sharedWithMe: boolean;
+    openedConversation: OpenedConversation | null;
+    slots: {
+        headerActions: HTMLElement | null;
+        headerCenter: HTMLElement | null;
+        navigation?: HTMLElement | null;
+        sidebar: HTMLElement | null;
+        menu: HTMLElement | null;
+        composerAbove: HTMLElement | null;
+        composerBar?: HTMLElement | null;
+        conversationTop?: HTMLElement | null;
+        dock: HTMLElement | null;
+    };
+    conversationColumn?: HTMLElement | null;
+    setFeedback: (contribution: FeedbackContribution | undefined) => void;
+    setSelection: (contribution: SelectionContribution | undefined) => void;
+    setMessageActions: (actions: readonly MessageActionItem[] | undefined) => void;
+    renderers: AguiRenderers | undefined;
+    setSlashCommands: (commands: readonly SlashCommand[] | undefined) => void;
+    onAuthError: () => void;
+    shell: ShellSurfaces;
+    openConversation: (conversationId: string, options?: OpenConversationOptions) => Promise<boolean>;
+    listConversations?: () => Promise<ConversationListing>;
+    refreshConversations?: () => void;
+    newConversation?: (options?: NewConversationOptions) => void;
+    conversationHref?: ((id: string) => string) | null;
+}
+export type SharedPluginContext = Omit<ChatPluginUiContext, 'featureConfig' | 'setSlashCommands' | 'setSelection' | 'setMessageActions'> & {
+    contributeSlashCommands: (plugin: string, commands: readonly SlashCommand[] | undefined) => void;
+    contributeSelection: (plugin: string, contribution: SelectionContribution | undefined) => void;
+    contributeMessageActions: (plugin: string, actions: readonly MessageActionItem[] | undefined) => void;
+};
+export declare const SHARE_CONVERSATION_REQUEST = "shares.conversation";
+export interface ShareConversationRequest {
+    conversationId: string;
+    title: string | null;
+}
+export interface ChatPlugin {
+    name: string;
+    events?: () => EventPlugin;
+    renderers?: AguiRenderers;
+    Ui?: ComponentType<{
+        ctx: ChatPluginUiContext;
+    }>;
+    feature?: string;
+}
+export declare function hasChatPlugin(name: string): boolean;
+export declare function registerChatPlugin(plugin: ChatPlugin): void;
+export declare function activeChatPlugins(names: readonly string[], extra?: ChatPlugin[]): ChatPlugin[];
+export declare function eventPluginsOf(plugins: ChatPlugin[]): EventPlugin[];
+export declare function renderersOf(plugins: ChatPlugin[]): AguiRenderers | undefined;
+export declare function mergeSlashCommands(order: readonly string[], contributions: Readonly<Record<string, readonly SlashCommand[]>>): SlashCommand[] | undefined;
+export declare function mergeMessageActions(order: readonly string[], contributions: Readonly<Record<string, readonly MessageActionItem[]>>): MessageActionItem[] | undefined;
+
+[channels/web/packages/chat/src/safeStorage.ts]
+export declare const safeStorage: {
+    get(key: string): string | null;
+    set(key: string, value: string): void;
+    remove(key: string): void;
+};
+
+[extensions/rb2-breakdown/src/rb2/breakdown/ui/src/BreakdownCanvas.tsx]
+import { type BreakdownFields, type ConversationBreakdown, type Section, type SectionFields, type Status } from './api';
+export type SaveResult = 'saved' | 'conflict' | 'failed' | {
+    refused: string;
+};
+export interface CanvasActions {
+    deepDive: (section: Section) => void;
+    openConversation: (conversationId: string) => void;
+    setStatus: (section: Section, status: Status) => void;
+    editBreakdown: (fields: BreakdownFields) => Promise<SaveResult>;
+    editSection: (section: Section, fields: SectionFields) => Promise<SaveResult>;
+    addSection: (title: string, brief: string) => Promise<SaveResult>;
+    removeSection: (section: Section) => Promise<SaveResult>;
+    close: () => void;
+}
+export declare function BreakdownCanvas({ data, openConversationId, busy, readOnly, overlay, actions, }: {
+    data: ConversationBreakdown;
+    openConversationId: string | null;
+    busy: boolean;
+    readOnly: boolean;
+    overlay: boolean;
+    actions: CanvasActions;
+}): import("react").JSX.Element;
+
+[extensions/rb2-breakdown/src/rb2/breakdown/ui/src/BreakdownCard.tsx]
+import type { CustomItem } from '@ragbits/agui';
+export declare function BreakdownCard({ item }: {
+    item: CustomItem;
+}): import("react").JSX.Element | null;
+export declare function BreakdownIcon(): import("react").JSX.Element;
+
+[extensions/rb2-breakdown/src/rb2/breakdown/ui/src/api.ts]
+import { ApiError } from '@ragbits/agui';
+import type { ChatPluginUiContext } from '@ragbits/chat';
+export type Status = 'todo' | 'in_progress' | 'blocked' | 'done';
+export declare const STATUSES: readonly Status[];
+export declare const STATUS_LABEL: Record<Status, string>;
+export type Invocation = 'agent' | 'user' | 'both';
+export interface SpecialistInfo {
+    id: string;
+    title: string;
+    description: string;
+}
+export interface TemplateInfo {
+    id: string;
+    title: string;
+    description: string;
+    invocation: Invocation;
+    extensible: boolean;
+}
+export interface SectionStructure {
+    schema: Record<string, unknown>;
+    widget: string | null;
+}
+export interface Section {
+    id: string;
+    key: string | null;
+    title: string;
+    brief: string;
+    status: Status;
+    content: string;
+    data: Record<string, unknown> | null;
+    fixed: boolean;
+    structure: SectionStructure | null;
+    edited_by: 'user' | 'assistant' | null;
+    updated_at: string | null;
+    conversations: string[];
+    specialist: SpecialistInfo | null;
+}
+export interface Breakdown {
+    breakdown_id: string;
+    title: string;
+    goal: string;
+    summary: string;
+    summary_edited_by: 'user' | 'assistant' | null;
+    revision: number;
+    template: TemplateInfo | null;
+    extensible: boolean;
+    home_conversation_id: string;
+    created_at: string | null;
+    updated_at: string | null;
+    sections: Section[];
+}
+export interface ConversationBreakdown {
+    breakdown: Breakdown;
+    role: 'home' | 'deep_dive';
+    section_id: string | null;
+}
+export interface BreakdownEvent {
+    breakdown_id: string;
+    title: string;
+    revision: number;
+    change: string;
+    home_conversation_id: string;
+}
+export declare const BREAKDOWN_EVENT = "breakdown.changed";
+export declare function asBreakdownEvent(value: unknown): BreakdownEvent | null;
+type Ctx = Pick<ChatPluginUiContext, 'apiUrl' | 'authHeaders' | 'onAuthError'>;
+export declare class BreakdownConflict extends ApiError {
+    constructor(response?: Response, detail?: string | null);
+}
+export declare class BreakdownRefused extends ApiError {
+    constructor(message: string, response?: Response, detail?: string | null);
+}
+export declare function readConversationBreakdown(ctx: Ctx, conversationId: string): Promise<ConversationBreakdown | null>;
+export declare function launchDeepDive(ctx: Ctx, breakdownId: string, sectionId: string): Promise<{
+    message: string;
+    parentConversationId: string;
+}>;
+export declare function setStatus(ctx: Ctx, breakdownId: string, sectionId: string, status: Status): Promise<Breakdown>;
+export interface BreakdownFields {
+    title?: string;
+    goal?: string;
+    summary?: string;
+}
+export interface SectionFields {
+    title?: string;
+    brief?: string;
+    content?: string;
+    data?: Record<string, unknown>;
+    status?: Status;
+}
+export declare function editBreakdown(ctx: Ctx, breakdown: Breakdown, fields: BreakdownFields): Promise<Breakdown>;
+export declare function editSection(ctx: Ctx, breakdown: Breakdown, sectionId: string, fields: SectionFields): Promise<Breakdown>;
+export declare function addSection(ctx: Ctx, breakdown: Breakdown, title: string, brief: string): Promise<Breakdown>;
+export declare function removeSection(ctx: Ctx, breakdown: Breakdown, sectionId: string): Promise<Breakdown>;
+export {};
+
+[extensions/rb2-breakdown/src/rb2/breakdown/ui/src/index.tsx]
+import './style.css';
+import { type ChatPlugin } from '@ragbits/chat';
+export declare const breakdownPlugin: ChatPlugin;
+export default breakdownPlugin;
+export * from './api';
+export { BreakdownCanvas } from './BreakdownCanvas';
+export { BreakdownCard } from './BreakdownCard';
+
+[extensions/rb2-bugreports/src/rb2/bugreports/ui/src/ReportFlow.tsx]
+import { type ChatPluginUiContext } from '@ragbits/chat';
+import { type ExcerptPreviewSource } from './excerpt';
+export declare const MESSAGE_ACTION_ID = "bugreports.report";
+export interface ReportFlowConfig {
+    kinds: string[];
+    maxChars: number | undefined;
+    consentLabel: string | undefined;
+    excerptPreview: boolean;
+    messageAction?: boolean;
+}
+export interface ReportFlowProps {
+    ctx: ChatPluginUiContext;
+    config: ReportFlowConfig;
+    previewSource?: ExcerptPreviewSource;
+}
+export declare function ReportFlow({ ctx, config, previewSource }: ReportFlowProps): import("react").JSX.Element;
+
+[extensions/rb2-bugreports/src/rb2/bugreports/ui/src/excerpt.ts]
+import { type HistoryClient, type ReplayTurn, type TimelineItem, type Turn } from '@ragbits/agui';
+export interface ExcerptPreviewSource {
+    preview(conversationId: string, messageIds: readonly string[], signal?: AbortSignal): Promise<readonly ReplayTurn[]>;
+}
+export declare function historyExcerptPreview(client: Pick<HistoryClient, 'previewReportExcerpt'>, onAuthError?: () => void): ExcerptPreviewSource;
+export declare function foldPreview(turns: readonly ReplayTurn[]): TimelineItem[];
+export type PreviewState = {
+    status: 'idle';
+} | {
+    status: 'loading';
+} | {
+    status: 'error';
+    error: unknown;
+} | {
+    status: 'ready';
+    items: TimelineItem[];
+    turns: Turn[];
+};
+export declare function useExcerptPreview(source: ExcerptPreviewSource | null, conversationId: string | null, messageIds: readonly string[]): {
+    state: PreviewState;
+    retry: () => void;
+};
+export declare function describeExcerpt(items: readonly TimelineItem[]): string;
+
+[extensions/rb2-bugreports/src/rb2/bugreports/ui/src/index.tsx]
+import type { ChatPlugin } from '@ragbits/chat';
+export interface BugReportsConfig {
+    enabled: boolean;
+    kinds: string[];
+    maxChars: number | undefined;
+    consentLabel: string | undefined;
+    defaultIncludeConversation: boolean;
+    selection: boolean;
+    excerptPreview: boolean;
+    messageAction: boolean;
+}
+export declare function parseConfig(featureConfig: unknown): BugReportsConfig;
+declare const plugin: ChatPlugin;
+export default plugin;
+export { ReportFlow, type ReportFlowProps } from './ReportFlow';
+export { historyExcerptPreview, type ExcerptPreviewSource } from './excerpt';
+
+[extensions/rb2-connections/src/rb2/connections/ui/src/ConnectionRequiredCard.tsx]
+import { type CustomItem } from '@ragbits/agui';
+import { type ChatPluginUiContext } from '@ragbits/chat';
+export declare const CONNECTION_REQUIRED_EVENT = "connections.required";
+export declare const CONNECTIONS_PANEL_ID = "connections.panel";
+export interface ConnectionRequest {
+    connectionId: string;
+    displayName: string;
+    toolName: string | null;
+}
+export declare function parseConnectionRequest(data: unknown): ConnectionRequest | null;
+export declare function continueMessage(displayName: string): string;
+export interface ConnectionRequiredCardProps {
+    item: CustomItem;
+    ctx?: ChatPluginUiContext | null;
+    autoContinue?: boolean;
+    className?: string;
+}
+export declare function ConnectionRequiredCard({ item, ctx: suppliedCtx, autoContinue, className }: ConnectionRequiredCardProps): import("react").JSX.Element | null;
+
+[extensions/rb2-connections/src/rb2/connections/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+export declare function workspaceEntry(featureConfig: unknown): boolean;
+declare const plugin: ChatPlugin;
+export default plugin;
+export { CONNECTION_REQUIRED_EVENT, CONNECTIONS_PANEL_ID, ConnectionRequiredCard, continueMessage, type ConnectionRequiredCardProps, parseConnectionRequest, type ConnectionRequest, } from './ConnectionRequiredCard';
+
+[extensions/rb2-feedback/src/rb2/feedback/ui/src/index.tsx]
+import type { ChatPlugin } from '@ragbits/chat';
+declare const plugin: ChatPlugin;
+export default plugin;
+
+[extensions/rb2-files/src/rb2/files/ui/src/GeneratedFileCard.tsx]
+import { type GeneratedFile } from './api';
+export interface AssetAccess {
+    baseUrl?: string;
+    headers?: Record<string, string>;
+}
+export declare function resolveUrl(url: string, baseUrl: string | undefined): string;
+export declare const PAGE_RETRY_DELAYS_MS: number[];
+export declare function PageImage({ url, alt, access }: {
+    url: string;
+    alt: string;
+    access: AssetAccess;
+}): import("react").JSX.Element | null;
+export interface GeneratedFileCardProps {
+    file: GeneratedFile;
+    access: AssetAccess;
+    showPages?: boolean;
+}
+export declare function GeneratedFileCard({ file, access, showPages }: GeneratedFileCardProps): import("react").JSX.Element;
+
+[extensions/rb2-files/src/rb2/files/ui/src/api.ts]
+export interface GeneratedFile {
+    fileId: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    pageCount: number;
+    version: number;
+    parentId: string | null;
+    conversationId: string | null;
+    downloadUrl: string;
+    pageUrls: string[];
+    createdAt: string | null;
+    metadata: Record<string, unknown>;
+}
+export declare const GENERATED_EVENT = "files.generated";
+export declare function parseGeneratedFile(raw: unknown): GeneratedFile | null;
+export interface FilesApiConfig {
+    apiUrl: string;
+    authHeaders?: Record<string, string>;
+    onAuthError?: () => void;
+}
+export declare function listGeneratedFiles(config: FilesApiConfig, conversationId: string, signal?: AbortSignal): Promise<GeneratedFile[]>;
+export declare function formatSize(bytes: number): string;
+
+[extensions/rb2-files/src/rb2/files/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+export declare function parseConfig(featureConfig: unknown): {
+    enabled: boolean;
+    conversationAction: boolean;
+};
+declare const plugin: ChatPlugin;
+export default plugin;
+export { GeneratedFileCard, PageImage, resolveUrl, type AssetAccess, type GeneratedFileCardProps } from './GeneratedFileCard';
+export { GENERATED_EVENT, formatSize, listGeneratedFiles, parseGeneratedFile, type FilesApiConfig, type GeneratedFile, } from './api';
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/MemoryPanel.tsx]
+import { type ShellSurfaces } from '@ragbits/chat';
+import { type Category, type ConsentMode, type MemoryClient } from './api';
+import { ProposalStore } from './pending';
+export declare function MemoryPanel({ client, pending: suppliedPending, maxContentChars, categories, consentModes, defaultConsent, shell, open, onClose, }: {
+    client: MemoryClient;
+    pending?: ProposalStore;
+    maxContentChars: number;
+    categories: Category[];
+    consentModes?: ConsentMode[];
+    defaultConsent?: ConsentMode;
+    shell: ShellSurfaces;
+    open: boolean;
+    onClose: () => void;
+}): import("react").JSX.Element;
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/MemoryProposalCard.tsx]
+import type { Memory } from './api';
+import type { ProposalStore } from './pending';
+export declare function MemoryProposalCard({ pending, proposalId, summary, action, previous, stale, onAnswered, }: {
+    pending: ProposalStore;
+    proposalId: string;
+    summary: string;
+    action: string;
+    previous?: string | null;
+    stale?: boolean;
+    onAnswered?: (answer: 'saved' | 'dismissed', saved: Memory | null) => void;
+}): import("react").JSX.Element;
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/MemoryProposedNotice.tsx]
+import type { CustomItem } from '@ragbits/agui';
+import type { MemoryClient } from './api';
+import type { ProposalStore } from './pending';
+export declare function MemoryProposedNotice({ item, client: suppliedClient, pending: suppliedPending, }: {
+    item: CustomItem;
+    client?: MemoryClient;
+    pending?: ProposalStore;
+}): import("react").JSX.Element | null;
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/MemorySavedNotice.tsx]
+import { type CustomItem } from '@ragbits/agui';
+import type { MemoryClient } from './api';
+export declare function MemorySavedNotice({ item, client: suppliedClient }: {
+    item: CustomItem;
+    client?: MemoryClient;
+}): import("react").JSX.Element | null;
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/MemoryWithheldNotice.tsx]
+import type { CustomItem } from '@ragbits/agui';
+export declare function MemoryWithheldNotice({ item }: {
+    item: CustomItem;
+}): import("react").JSX.Element | null;
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/PendingProposals.tsx]
+import type { ProposalStore } from './pending';
+export declare function PendingProposals({ pending, conversationId, shownIds, }: {
+    pending: ProposalStore;
+    conversationId: string;
+    shownIds: ReadonlySet<string>;
+}): import("react").JSX.Element | null;
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/api.ts]
+export type MemoryType = 'preference' | 'fact' | 'instruction' | 'note' | 'decision';
+export type MemoryLayer = 'explicit' | 'inferred';
+export interface Category {
+    type: MemoryType;
+    lifetimeDays: number | null;
+}
+export interface Memory {
+    id: string;
+    type: MemoryType;
+    layer: MemoryLayer;
+    content: string;
+    provenance: string;
+    source_conversation_id: string | null;
+    source_available: boolean;
+    confidence: number;
+    use_count: number;
+    last_used_at: string;
+    reinforce_count: number;
+    last_reinforced_at: string | null;
+    inactive: boolean;
+    expires_at: string | null;
+    valid_from: string;
+    created_at: string;
+    updated_at: string;
+    shareable: boolean;
+}
+export type ConsentMode = 'ask' | 'auto';
+export interface MemorySwitchState {
+    enabled: boolean;
+    consent?: ConsentMode;
+}
+export interface MemoryListing extends MemorySwitchState {
+    memories: Memory[];
+}
+export interface MemoryProposal {
+    id: string;
+    conversation_id: string;
+    action: 'create' | 'update';
+    type: MemoryType;
+    content: string;
+    target_id: string | null;
+    previous?: string | null;
+    created_at: string;
+    expires_at: string;
+}
+export interface MemoryPatch {
+    content?: string;
+    type?: MemoryType;
+    confidence?: number;
+    shareable?: boolean;
+}
+export interface MemoryClient {
+    list(signal?: AbortSignal): Promise<MemoryListing>;
+    create(content: string, type: MemoryType): Promise<Memory>;
+    update(memoryId: string, patch: MemoryPatch): Promise<Memory>;
+    remove(memoryId: string): Promise<void>;
+    clear(): Promise<void>;
+    setEnabled(enabled: boolean): Promise<MemorySwitchState>;
+    setConsent(consent: ConsentMode): Promise<MemorySwitchState>;
+    proposals(conversationId?: string, signal?: AbortSignal): Promise<MemoryProposal[]>;
+    accept(proposalId: string): Promise<Memory | null>;
+    dismiss(proposalId: string): Promise<void>;
+}
+export declare function createMemoryClient(apiUrl: string, headers: Record<string, string> | undefined, onAuthError: () => void): MemoryClient;
+export interface MemoryConfig {
+    enabled: true;
+    maxContentChars: number;
+    consentModes: ConsentMode[];
+    defaultConsent: ConsentMode;
+    categories: Category[];
+}
+export declare function switchConsent(state: MemorySwitchState, fallback: ConsentMode): ConsentMode;
+export declare function parseMemoryConfig(featureConfig: unknown): MemoryConfig | null;
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+declare const plugin: ChatPlugin;
+export default plugin;
+export { MemoryPanel } from './MemoryPanel';
+export { MemoryProposalCard } from './MemoryProposalCard';
+export { MemoryProposedNotice } from './MemoryProposedNotice';
+export { MemorySavedNotice } from './MemorySavedNotice';
+export { MemoryWithheldNotice } from './MemoryWithheldNotice';
+export { PendingProposals } from './PendingProposals';
+export { createMemoryClient, parseMemoryConfig, switchConsent } from './api';
+export { ProposalStore, proposalStoreFor } from './pending';
+export type { Category, ConsentMode, Memory, MemoryClient, MemoryConfig, MemoryListing, MemoryPatch, MemoryProposal, MemorySwitchState, } from './api';
+
+[extensions/rb2-memory/src/rb2/memory/ui/src/pending.ts]
+import { type ChatStore, type LogEntry } from '@ragbits/agui';
+import type { Memory, MemoryClient, MemoryProposal } from './api';
+export type ProposalOutcome = 'saved' | 'dismissed' | 'closed';
+export interface SettledProposal {
+    outcome: ProposalOutcome;
+    message: string | null;
+    at: number;
+}
+export interface PendingSnapshot {
+    conversationId: string | null;
+    waiting: readonly MemoryProposal[] | null;
+    loadedSequence: number;
+    outcomes: ReadonlyMap<string, SettledProposal>;
+}
+export declare class ProposalStore {
+    constructor(client: MemoryClient | null);
+    setClient(client: MemoryClient | null): void;
+    readonly subscribe: (listener: () => void) => (() => void);
+    readonly getSnapshot: () => PendingSnapshot;
+    sequence(): number;
+    load(conversationId: string | null): Promise<void>;
+    accept(proposalId: string): Promise<Memory | null>;
+    dismiss(proposalId: string): Promise<void>;
+}
+export declare function proposalStoreFor(chat: ChatStore, client: MemoryClient | null): ProposalStore;
+export declare function loggedProposalIds(log: readonly LogEntry[]): ReadonlySet<string>;
+
+[extensions/rb2-onboarding/src/rb2/onboarding/ui/src/index.tsx]
+import type { ChatPlugin } from '@ragbits/chat';
+declare const onboarding: ChatPlugin;
+export default onboarding;
+
+[extensions/rb2-permissions/src/rb2/permissions/ui/src/client.ts]
+import { ApiError } from '@ragbits/agui';
+export interface Scope {
+    id: string;
+    description: string;
+    declared: boolean;
+}
+export interface RoleMapping {
+    role: string;
+    scopes: string[];
+    declared: boolean;
+    stored: boolean;
+}
+export interface UserAssignment {
+    user_id: string;
+    grants: string[];
+    denies: string[];
+}
+export interface MyPermissions {
+    scopes: string[];
+    roles: string[];
+    admin: boolean;
+}
+export declare class PermissionsApiError extends ApiError {
+    readonly status: number;
+    constructor(status: number, message: string, response?: Response, detail?: string | null);
+}
+export interface PermissionsClientOptions {
+    baseUrl: string;
+    headers?: Record<string, string>;
+    onAuthError?: () => void;
+}
+export declare class PermissionsClient {
+    constructor(options: PermissionsClientOptions);
+    me(): Promise<MyPermissions>;
+    listScopes(): Promise<Scope[]>;
+    addScope(id: string, description: string): Promise<Scope>;
+    removeScope(scopeId: string): Promise<void>;
+    listRoles(): Promise<{
+        roles: RoleMapping[];
+        known_roles: string[];
+    }>;
+    setRole(role: string, scopes: string[]): Promise<RoleMapping>;
+    clearRole(role: string): Promise<void>;
+    listUsers(): Promise<UserAssignment[]>;
+    getUser(userId: string): Promise<UserAssignment>;
+    setUser(userId: string, grants: string[], denies: string[]): Promise<UserAssignment>;
+}
+
+[extensions/rb2-permissions/src/rb2/permissions/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+export declare function parsePermissionsConfig(featureConfig: unknown): {
+    enabled: boolean;
+    adminScope: string;
+    workspaceEntry: boolean;
+} | null;
+declare const plugin: ChatPlugin;
+export default plugin;
+export { PermissionsApiError, PermissionsClient } from './client';
+export type { MyPermissions, PermissionsClientOptions, RoleMapping, Scope, UserAssignment } from './client';
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/CollectionPanel.tsx]
+import { type Collection, type PetRequest } from "./api";
+export declare function CollectionPanel({ collection, request, onSaved, }: {
+    collection: Collection;
+    request: PetRequest;
+    onSaved: (value: Collection) => void;
+}): import("react").JSX.Element;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/Pet.tsx]
+import type { ChatPluginUiContext } from "@ragbits/chat";
+import { type PetSchedule } from "./petSchedule";
+export declare function Pet({ ctx, schedule, }: {
+    ctx: ChatPluginUiContext;
+    schedule?: PetSchedule;
+}): import("react").JSX.Element | null;
+export declare function PetVisitor({ home, schedule }: {
+    home: boolean;
+    schedule?: PetSchedule;
+}): import("react").JSX.Element;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/PetPicker.tsx]
+import type { Collection } from "./api";
+export declare function unlockedCount(collection: Collection): number;
+export declare function PetPicker({ collection, selected, onSelect, disabled, layout, }: {
+    collection: Collection;
+    selected: string;
+    onSelect: (id: string) => void;
+    disabled?: boolean;
+    layout?: "grid" | "row";
+}): import("react").JSX.Element;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/Preview.tsx]
+export declare const PET_ANIMATIONS: readonly [readonly ["visitor", "Home visitor"], readonly ["fall", "Run failure"], readonly ["dazed", "Connection failure"], readonly ["scientist", "Skills scientist"], readonly ["poof", "New skill"], readonly ["nap", "Empty list"], readonly ["clock", "Scheduled task"], readonly ["car", "MCP setup"], readonly ["party", "First task"], readonly ["hat", "Sign-in"], readonly ["bug-hunt", "Bug report"], readonly ["herald", "What's new"], readonly ["bookworm", "Memory"], readonly ["tour", "Tour"]];
+export type PetAnimation = (typeof PET_ANIMATIONS)[number][0];
+export declare function PetPreview({ petId, animation, }: {
+    petId: string;
+    animation: PetAnimation;
+}): import("react").JSX.Element;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/Sprite.tsx]
+import { type PetFrame } from "./petSprites";
+export declare function Sprite({ rows, className, frame, }: {
+    rows: readonly string[];
+    className: string;
+    frame?: PetFrame;
+}): import("react").JSX.Element;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/TourPet.tsx]
+export declare function TourPet({ cue, celebrate, }: {
+    cue: string;
+    celebrate?: boolean;
+}): import("react").JSX.Element;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/api.ts]
+export interface CollectionPet {
+    id: string;
+    name: string;
+    description: string;
+    completed_turns: number;
+    active_days?: number;
+    unlocked: boolean;
+    earned: boolean;
+    access: "automatic" | "grant" | "revoke";
+    unlock_hint?: string | null;
+}
+export interface Collection {
+    selected: string;
+    enabled: boolean;
+    completed_turns: number;
+    active_days?: number;
+    pets: CollectionPet[];
+}
+export type PetRequest = (path: string, init?: RequestInit) => Promise<Response>;
+export declare function readCollection(request: PetRequest): Promise<Collection>;
+export declare function saveCollection(request: PetRequest, selected: string, enabled: boolean): Promise<Collection>;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/catalog.tsx]
+import { type CSSProperties, type ReactNode } from "react";
+import { type PetFrame } from "./petSprites";
+export interface PetDefinition {
+    id: string;
+    name: string;
+    frames: Record<PetFrame, readonly string[]>;
+    driver: {
+        wind: readonly string[];
+        happy: readonly string[];
+    };
+    mouth: {
+        x: number;
+        y: number;
+    };
+    hold: number;
+}
+export declare const PETS: PetDefinition[];
+export declare function addPets(...pets: PetDefinition[]): void;
+export declare function PetAppearance({ pet, children, }: {
+    pet: PetDefinition;
+    children: ReactNode;
+}): import("react").JSX.Element;
+export declare function usePetDefinition(): PetDefinition;
+export declare function petVars(pet: PetDefinition): CSSProperties;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/index.tsx]
+import "./style.css";
+import { type ChatPlugin } from "@ragbits/chat";
+export declare function workspaceEntry(featureConfig: unknown): boolean;
+export declare function petsPlugin({ entry }?: {
+    entry?: boolean;
+}): ChatPlugin;
+declare const _default: ChatPlugin;
+export default _default;
+export { PetPicker, unlockedCount } from "./PetPicker";
+export { CollectionPanel } from "./CollectionPanel";
+export { Pet } from "./Pet";
+export { Sprite } from "./Sprite";
+export * from "./petSprites";
+export * from "./petSchedule";
+export * from "./catalog";
+export * from "./api";
+export * from "./moments/stage";
+export * from "./moments/moments";
+export * from "./moments/surfaces";
+export * from "./moments/mcp";
+export * from "./TourPet";
+export * from "./Preview";
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/moments/mcp.tsx]
+import { type ReactNode } from "react";
+export declare function useMcpPet(isOpen: boolean): {
+    drive: (client: string) => void;
+    rabbit: ReactNode;
+};
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/moments/moments.tsx]
+export declare function FallMoment({ onDone }: {
+    onDone: () => void;
+}): import("react").JSX.Element;
+export declare function DazedPet(): import("react").JSX.Element;
+export declare function ScientistPet({ poof }: {
+    poof: number;
+}): import("react").JSX.Element;
+export declare function NapPet(): import("react").JSX.Element;
+export declare function ClockPet({ ring }: {
+    ring: number;
+}): import("react").JSX.Element;
+export declare function CarMoment({ onDone }: {
+    onDone: () => void;
+}): import("react").JSX.Element;
+export declare function PartyMoment({ onDone }: {
+    onDone: () => void;
+}): import("react").JSX.Element;
+export declare function HatPet(): import("react").JSX.Element;
+export declare function BugHuntMoment({ onDone }: {
+    onDone: () => void;
+}): import("react").JSX.Element;
+export declare function HeraldPet(): import("react").JSX.Element;
+export declare function BookwormPet({ noticed, onDone, }: {
+    noticed: boolean;
+    onDone: () => void;
+}): import("react").JSX.Element;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/moments/stage.ts]
+export interface PetStage {
+    enabled: boolean;
+    active: string | null;
+    selected: string;
+}
+export declare const petStage: {
+    get: () => PetStage;
+    apply(collection: {
+        selected: string;
+        enabled: boolean;
+    }): void;
+    reset(): void;
+    subscribe(listener: () => void): () => void;
+    setEnabled(enabled: boolean): void;
+    claim(moment: string): boolean;
+    release(moment: string): void;
+};
+export declare function loadPetPreference(response: Promise<Response>): Promise<void>;
+export declare function usePetStage(): PetStage;
+export declare const firstTime: {
+    is(key: string): boolean;
+    mark(key: string): void;
+};
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/moments/surfaces.tsx]
+export declare function ScheduledPet({ running }: {
+    running: number;
+}): import("react").JSX.Element | null;
+export declare function FirstTaskParty({ createdAt }: {
+    createdAt: string | null;
+}): import("react").JSX.Element | null;
+export declare function SignInPet(): import("react").ReactPortal | null;
+export declare function NewsPet(): import("react").JSX.Element | null;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/petSchedule.ts]
+export interface PetSchedule {
+    firstVisit: [number, number];
+    nextVisit: [number, number];
+    stay: [number, number];
+    travel: number;
+}
+export declare const DEFAULT_PET_SCHEDULE: PetSchedule;
+export declare const reducedMotion: () => boolean;
+
+[extensions/rb2-pets/src/rb2/pets/ui/src/petSprites.ts]
+export declare const PET_PALETTE: {
+    readonly b: "var(--ragbits-pet-ocean)";
+    readonly o: "var(--ragbits-pet-outline)";
+    readonly f: "var(--ragbits-pet-fur)";
+    readonly s: "var(--ragbits-pet-shade)";
+    readonly p: "var(--ragbits-pet-accent)";
+    readonly e: "var(--ragbits-pet-eye)";
+    readonly n: "var(--ragbits-pet-accent)";
+    readonly m: "var(--ragbits-pet-metal)";
+    readonly d: "var(--ragbits-pet-metal-dark)";
+    readonly g: "var(--ragbits-pet-glass)";
+    readonly l: "var(--ragbits-pet-liquid)";
+    readonly y: "var(--ragbits-pet-gold)";
+    readonly w: "var(--ragbits-pet-white)";
+    readonly t: "var(--ragbits-pet-tyre)";
+    readonly r: "var(--ragbits-pet-bug)";
+    readonly k: "var(--ragbits-pet-ocean-deep)";
+    readonly v: "var(--ragbits-pet-pear)";
+    readonly c: "var(--ragbits-pet-pear-flesh)";
+    readonly j: "var(--ragbits-pet-leaf)";
+    readonly h: "var(--ragbits-pet-bark)";
+    readonly a: "var(--ragbits-pet-badger)";
+    readonly z: "var(--ragbits-pet-badger-dark)";
+    readonly u: "var(--ragbits-pet-skin)";
+    readonly x: "var(--ragbits-pet-robe)";
+    readonly i: "var(--ragbits-pet-robe-deep)";
+};
+export type PetPixel = keyof typeof PET_PALETTE;
+export type PetFrame = "sit" | "blink" | "hop" | "happy" | "sad" | "dazed" | "look" | "lookTap" | "gogglesSit" | "gogglesBlink" | "gogglesHop" | "gogglesHappy";
+export declare const PET_FRAMES: Record<PetFrame, string[]>;
+export declare const DRIVER_FRAMES: {
+    wind: string[];
+    happy: string[];
+};
+export declare const HEART_FRAME: string[];
+export declare const PROP_FRAMES: {
+    readonly beaker: readonly ["..oooo..", "..ogwo..", "..oggo..", ".oggggo.", ".ollllo.", "ollllllo", "ollwlllo", "ollllllo", ".oooooo."];
+    readonly watch: readonly ["..ooo..", "..oyo..", ".ooooo.", "oywwwyo", "oywowyo", "oywwwyo", ".oyyyo.", "..ooo.."];
+    readonly car: readonly ["................og......", "...............ogo......", "..ooooooooooooooooooo...", ".opppppppppppppppppppoo.", "opppppppppppppppppppppyo", "opwwwwwwwwwwwwwwwwwwwwpo", "oppppppppppppppppppppppo", "oooottttooooooooottttooo", "...tmtmt.........tmtmt..", "...ttmtt.........ttmtt..", "....ttt...........ttt..."];
+    readonly carRolling: readonly ["................og......", "...............ogo......", "..ooooooooooooooooooo...", ".opppppppppppppppppppoo.", "opppppppppppppppppppppyo", "opwwwwwwwwwwwwwwwwwwwwpo", "oppppppppppppppppppppppo", "oooottttooooooooottttooo", "...ttmtt.........ttmtt..", "...tmtmt.........tmtmt..", "....ttt...........ttt..."];
+    readonly book: readonly [".ooo....ooo.", "owwwoooowwwo", "owmmwoowmmwo", "owwwwoowwwwo", "owmmwoowmmwo", "owwwwoowwwwo", "oooooooooooo"];
+    readonly bookTurning: readonly [".ooo..o.....", "owwwooowo...", "owmmwoowwo..", "owwwwoowwwo.", "owmmwoowmmwo", "owwwwoowwwwo", "oooooooooooo"];
+    readonly bookClosed: readonly ["ooooooo", "oppppwo", "oppppwo", "opyypwo", "oppppwo", "oppppwo", "ooooooo"];
+    readonly hat: readonly ["oooooooooooooooo", "otttttttttttttto", "oooooooooooooooo", "...otttttttto...", "...oppppppppo...", "...otttttttto...", "...otttttttto...", "...otttttttto...", "...oooooooooo..."];
+    readonly star: readonly ["..y..", "yyyyy", ".yyy.", ".y.y."];
+    readonly megaphone: readonly [".......oo", ".....oopo", "ooooopppo", "owwwwpppo", "owwwwpppo", "ooooopppo", ".....oopo", ".......oo"];
+    readonly net: readonly ["..oooo....", ".ow..wo...", "ow.ww.wo..", "ow.ww.wo..", ".ow..wo...", "..oooo....", "...od.....", "...od.....", "...od.....", "...od.....", "...od.....", "...oo....."];
+    readonly bug: readonly ["o.....o", ".o...o.", "..ooo..", ".orrro.", "orrorro", ".orrro.", "o.o.o.o"];
+    readonly bugScurrying: readonly ["o.....o", ".o...o.", "..ooo..", ".orrro.", "orrorro", ".orrro.", ".o.o.o."];
+};
+export declare function paint(rows: readonly string[], cells: ReadonlyArray<readonly [number, number, string]>): string[];
+export declare function framePixels(rows: readonly string[]): Array<[number, number, string]>;
+
+[extensions/rb2-search/src/rb2/search/ui/src/SearchPalette.tsx]
+import { type ReactNode } from 'react';
+import type { SearchFn } from './api';
+export interface SearchConversation {
+    conversationId: string;
+    title: string | null;
+    updatedAt: string | null;
+}
+export declare function highlight(text: string, query: string): ReactNode;
+export declare function relativeTime(iso: string | null | undefined, now?: number): string | null;
+export declare function SearchPalette({ conversations, search, onSelect, onClose, notice, reach, currentId, column, }: {
+    conversations: SearchConversation[];
+    search: SearchFn;
+    onSelect: (conversationId: string, messageId?: string) => void;
+    onClose: () => void;
+    currentId?: string | null;
+    notice?: string;
+    reach?: number;
+    column?: HTMLElement | null;
+}): import("react").JSX.Element;
+
+[extensions/rb2-search/src/rb2/search/ui/src/api.ts]
+export interface SearchHit {
+    conversation_id: string;
+    title: string | null;
+    role: string;
+    message_id: string;
+    by_caller: boolean;
+    author_name: string | null;
+    snippet: string;
+    timestamp: string | null;
+    owned: boolean;
+}
+export type SearchFn = (query: string, signal: AbortSignal) => Promise<SearchHit[]>;
+export declare function createSearch(apiUrl: string, headers: Record<string, string> | undefined, onAuthError: () => void): SearchFn;
+export declare function parseSearchConfig(featureConfig: unknown): {
+    enabled: boolean;
+    conversationLimit: number;
+} | null;
+
+[extensions/rb2-search/src/rb2/search/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+declare const plugin: ChatPlugin;
+export default plugin;
+export { SearchPalette, highlight } from './SearchPalette';
+export type { SearchConversation } from './SearchPalette';
+export { createSearch, parseSearchConfig } from './api';
+export type { SearchFn, SearchHit } from './api';
+export { matchesQuery, normalizeForSearch } from './text';
+
+[extensions/rb2-search/src/rb2/search/ui/src/text.ts]
+export interface NormalizedText {
+    normalized: string;
+    indexMap: number[];
+}
+export declare function normalizeForSearch(text: string): NormalizedText;
+export declare function queryTerms(query: string): string[];
+export declare function matchesQuery(text: string, query: string): boolean;
+
+[extensions/rb2-settings/src/rb2/settings/ui/src/SettingsModal.tsx]
+import { type ReactNode } from 'react';
+import { ShellSurfaces } from '@ragbits/chat';
+import { type SettingsField, type SettingsForm } from './schema';
+export declare function SettingsForm({ form, saved, onSave, onClose, renderField, actions, disabled, }: {
+    disabled?: boolean;
+    renderField?: (field: SettingsField, value: unknown, onChange: (next: unknown) => void) => ReactNode;
+    actions?: ReactNode;
+    form: SettingsForm;
+    saved: Record<string, unknown>;
+    onSave: (values: Record<string, unknown>) => Promise<void>;
+    onClose: () => void;
+}): import("react").JSX.Element;
+export type SettingsModalProps = Parameters<typeof SettingsForm>[0] & {
+    shell?: ShellSurfaces;
+    open?: boolean;
+    loading?: boolean;
+};
+export declare function SettingsModal({ shell, open, loading, ...form }: SettingsModalProps): import("react").JSX.Element;
+
+[extensions/rb2-settings/src/rb2/settings/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+declare const plugin: ChatPlugin;
+export default plugin;
+export { SettingsForm, SettingsModal, type SettingsModalProps } from "./SettingsModal";
+export { parseSettingsConfig } from "./schema";
+export type { SettingsField } from "./schema";
+
+[extensions/rb2-settings/src/rb2/settings/ui/src/schema.ts]
+export type SettingsFieldType = 'boolean' | 'string' | 'number' | 'integer' | 'array';
+export interface SettingsField {
+    name: string;
+    type: SettingsFieldType;
+    label: string;
+    description: string | null;
+    options: string[] | null;
+    default: unknown;
+}
+export interface SettingsForm {
+    fields: SettingsField[];
+    unsupported: string[];
+}
+export declare function parseSettingsConfig(featureConfig: unknown): SettingsForm | null;
+export declare function initialValue(field: SettingsField, saved: Record<string, unknown>): unknown;
+
+[extensions/rb2-shares/src/rb2/shares/ui/src/RecipientBanner.tsx]
+export declare function RecipientBanner({ sharedBy, sharedAt, canReply, compact, onLeave, }: {
+    sharedBy: string | null;
+    sharedAt: string;
+    canReply: boolean;
+    compact: boolean;
+    onLeave: () => Promise<void>;
+}): import("react").JSX.Element;
+
+[extensions/rb2-shares/src/rb2/shares/ui/src/RecipientPicker.tsx]
+import { type ShareApiConfig, type SuggestedUser } from './api';
+export declare const EMAIL_RE: RegExp;
+export declare function domainAllowed(email: string, domains: readonly string[] | null): boolean;
+export interface RecipientPickerProps {
+    picked: SuggestedUser[];
+    onPick: (user: SuggestedUser) => void;
+    onUnpick: (email: string) => void;
+    query: string;
+    onQueryChange: (next: string) => void;
+    onSubmit: () => void;
+    api: ShareApiConfig | null;
+    haveAccess: ReadonlySet<string>;
+    recipientDomains?: readonly string[] | null;
+    disabled?: boolean;
+    inputRef?: React.RefObject<HTMLInputElement | null>;
+}
+export declare function RecipientPicker({ picked, onPick, onUnpick, query, onQueryChange, onSubmit, api, haveAccess, recipientDomains, disabled, inputRef, }: RecipientPickerProps): import("react").JSX.Element;
+
+[extensions/rb2-shares/src/rb2/shares/ui/src/ShareDialog.tsx]
+import { type ReactNode } from 'react';
+import { type HistoryClient } from '@ragbits/agui';
+import type { ShareApiConfig } from './api';
+export declare function shareUrl(token: string): string;
+export interface ShareDialogProps {
+    client: HistoryClient;
+    conversationId: string;
+    conversationTitle: ReactNode | null;
+    onClose: () => void;
+    orgLinks?: boolean;
+    suggestApi?: ShareApiConfig | null;
+    allowReplyGrants?: boolean;
+    notifies?: boolean;
+    recipientNote?: string | null;
+    recipientDomains?: readonly string[] | null;
+    conversationHref?: string | null;
+    onChanged?: () => void;
+}
+export declare function ShareForm({ client, conversationId, orgLinks, suggestApi, allowReplyGrants, notifies, recipientNote, recipientDomains, onChanged, }: Omit<ShareDialogProps, 'conversationTitle' | 'onClose' | 'conversationHref'>): import("react").JSX.Element;
+export declare function ShareDialog(props: ShareDialogProps): import("react").JSX.Element;
+
+[extensions/rb2-shares/src/rb2/shares/ui/src/api.ts]
+export interface SuggestedUser {
+    email: string;
+    name: string | null;
+    userId: string | null;
+}
+export interface ShareApiConfig {
+    apiUrl: string;
+    authHeaders?: Record<string, string>;
+    onAuthError?: () => void;
+}
+export declare function suggestUsers(config: ShareApiConfig, query: string, signal?: AbortSignal): Promise<SuggestedUser[]>;
+export declare function leaveSharedConversation(config: ShareApiConfig, conversationId: string): Promise<void>;
+export interface SharesConfig {
+    orgLinks: boolean;
+    userSuggest: boolean;
+    allowReplyGrants: boolean;
+    notifies: boolean;
+    recipientNote: string | null;
+    recipientDomains: string[] | null;
+}
+export declare function parseSharesConfig(featureConfig: unknown): SharesConfig | null;
+
+[extensions/rb2-shares/src/rb2/shares/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+declare const plugin: ChatPlugin;
+export default plugin;
+export { ShareDialog, ShareForm, shareUrl, type ShareDialogProps } from './ShareDialog';
+export { RecipientPicker, type RecipientPickerProps } from './RecipientPicker';
+export { RecipientBanner } from './RecipientBanner';
+export { leaveSharedConversation, parseSharesConfig, suggestUsers, type ShareApiConfig, type SharesConfig, type SuggestedUser, } from './api';
+
+[extensions/rb2-skills/src/rb2/skills/ui/src/SkillEditor.tsx]
+import { type ReactNode } from 'react';
+import { type SkillDetail, type SkillSummary } from './api';
+export type EditorTarget = {
+    kind: 'new';
+    seed?: string;
+} | {
+    kind: 'edit';
+    skill: SkillSummary;
+} | {
+    kind: 'view';
+    skill: SkillSummary;
+};
+export interface SkillEditorState {
+    name: string;
+    text: string;
+    saveable: boolean;
+}
+export interface SkillEditorProps {
+    target: EditorTarget;
+    load: (skill: SkillSummary) => Promise<SkillDetail>;
+    error: string | null;
+    onStateChange: (state: SkillEditorState) => void;
+    onCopy: (seed: string) => void;
+}
+export declare function SkillEditor({ target, load, error, onStateChange, onCopy }: SkillEditorProps): import("react").JSX.Element;
+export declare function Chip({ children, tone, testId }: {
+    children: ReactNode;
+    tone?: 'alert';
+    testId?: string;
+}): import("react").JSX.Element;
+
+[extensions/rb2-skills/src/rb2/skills/ui/src/SkillPicker.tsx]
+import type { SlashCommand } from '@ragbits/chat';
+import type { SkillSummary } from './api';
+export interface SkillPickerProps {
+    skills: SkillSummary[];
+    disabled?: boolean;
+    placement?: 'above' | 'composer';
+    onSend: (text: string) => void;
+}
+export declare function invocationText(skill: SkillSummary, args: string): string;
+export declare function slashCommandsOf(skills: readonly SkillSummary[]): SlashCommand[];
+export declare function SkillPicker({ skills, disabled, placement, onSend }: SkillPickerProps): import("react").JSX.Element | null;
+
+[extensions/rb2-skills/src/rb2/skills/ui/src/SkillsPanel.tsx]
+import { type CompanySkill, type SkillSummary, type SkillsListing } from './api';
+import { type EditorTarget } from './SkillEditor';
+export interface SkillsPanelProps {
+    listing: SkillsListing | null;
+    error: string | null;
+    busy: boolean;
+    onImportZip: (zipBase64: string, name?: string) => Promise<SkillSummary>;
+    onImportFiles: (name: string, entries: {
+        path: string;
+        content_base64: string;
+    }[]) => Promise<SkillSummary>;
+    onExport: (skill: SkillSummary) => Promise<void>;
+    onDelete: (skill: SkillSummary) => Promise<void>;
+    onEdit?: (target: EditorTarget) => void;
+    publishing?: boolean;
+    company?: CompanySkill[] | null;
+    onShowCompany?: () => void;
+    onPublish?: (name: string, notes: string) => Promise<void>;
+    onEditCompany?: (skill: CompanySkill) => Promise<void>;
+    onSetAdded?: (skill: CompanySkill, added: boolean) => Promise<void>;
+}
+export declare function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, onExport, onDelete, onEdit, publishing, company, onShowCompany, onPublish, onEditCompany, onSetAdded }: SkillsPanelProps): import("react").JSX.Element;
+
+[extensions/rb2-skills/src/rb2/skills/ui/src/api.ts]
+import type { InvocationMode } from './frontmatter';
+export interface UnavailableBehaviour {
+    kind: string;
+    detail: string;
+    executes: boolean;
+}
+export interface BundleFile {
+    path: string;
+    content_type: string;
+    size: number;
+}
+export interface Submission {
+    state: 'open' | 'changes_requested' | 'closed' | 'merged';
+    url: string;
+    number: number;
+    kind: string;
+    notes: string;
+}
+export interface CompanySkill {
+    name: string;
+    description: string;
+    tier: 'core' | 'contrib';
+    version: number;
+    added: boolean;
+    mine: boolean;
+    draft: boolean;
+    submission: Submission | null;
+}
+export interface SkillSummary {
+    namespace: 'shipped' | 'personal' | 'company';
+    name: string;
+    menu_name: string;
+    description: string;
+    when_to_use: string | null;
+    argument_hint: string | null;
+    arguments: string[];
+    mode: 'both' | 'user' | 'agent' | 'neither';
+    user_invocable: boolean;
+    model_invocable: boolean;
+    unavailable: UnavailableBehaviour[];
+    files: BundleFile[];
+    unknown_fields: string[];
+    revision: string | null;
+    revision_number?: number;
+    updated_at?: string;
+    source?: Record<string, unknown>;
+    submission?: Submission | null;
+}
+export interface SkillDetail extends SkillSummary {
+    body: string;
+    skill_md: string | null;
+    frontmatter: Record<string, unknown>;
+}
+export interface SkillsListing {
+    format: string;
+    skills: SkillSummary[];
+    limits: {
+        max_personal_skills: number;
+        max_bundle_bytes: number;
+        max_bundle_files: number;
+    };
+}
+export type PickerPlacement = 'above' | 'composer' | 'off';
+export interface SkillsConfig {
+    personal: boolean;
+    publishing: boolean;
+    format: string | null;
+    picker: PickerPlacement;
+    limits: {
+        max_personal_skills: number;
+        max_bundle_bytes: number;
+        max_bundle_files: number;
+    } | null;
+}
+export declare function parseSkillsConfig(featureConfig: unknown): SkillsConfig | null;
+export interface UploadEntry {
+    path: string;
+    content_base64: string;
+}
+export declare class SkillsClient {
+    constructor(apiUrl: string, headers: Record<string, string> | undefined, onAuthError: () => void);
+    list(): Promise<SkillsListing>;
+    get(name: string, namespace?: SkillSummary['namespace']): Promise<SkillDetail>;
+    save(name: string, skillMd: string): Promise<SkillDetail>;
+    importZip(zipBase64: string, name?: string): Promise<SkillSummary>;
+    importFiles(name: string, files: UploadEntry[]): Promise<SkillSummary>;
+    exportZip(name: string): Promise<Blob>;
+    listCompany(): Promise<CompanySkill[]>;
+    publish(name: string, notes: string): Promise<Submission>;
+    editCompany(name: string): Promise<SkillSummary>;
+    setAdded(name: string, added: boolean): Promise<void>;
+    remove(name: string): Promise<void>;
+}
+export declare function fileToBase64(file: Blob): Promise<string>;
+export declare function bundleFromPicked(files: {
+    relativePath: string;
+    content_base64: string;
+}[]): {
+    name: string | null;
+    entries: UploadEntry[];
+};
+export declare function skillTemplate(mode: InvocationMode): string;
+export declare function composeSkillMd(frontmatter: Record<string, unknown>, body: string): string;
+export declare function suggestName(raw: string): string;
+
+[extensions/rb2-skills/src/rb2/skills/ui/src/frontmatter.ts]
+export type InvocationMode = 'both' | 'user' | 'agent' | 'neither';
+export interface SkillFields {
+    description: string;
+    argumentHint: string;
+    mode: InvocationMode;
+    body: string;
+}
+export interface SkillDocument {
+    readonly head: readonly string[];
+    readonly fields: Readonly<SkillFields>;
+}
+export declare function readSkillMd(text: string): SkillDocument | null;
+export declare function writeSkillMd(document: SkillDocument, fields: SkillFields): string;
+
+[extensions/rb2-skills/src/rb2/skills/ui/src/index.tsx]
+import { type ChatPlugin } from '@ragbits/chat';
+declare const plugin: ChatPlugin;
+export default plugin;
+export { SkillPicker, invocationText, slashCommandsOf } from './SkillPicker';
+export type { SkillPickerProps } from './SkillPicker';
+export { SkillsPanel } from './SkillsPanel';
+export type { SkillsPanelProps } from './SkillsPanel';
+export { SkillEditor } from './SkillEditor';
+export type { EditorTarget, SkillEditorProps, SkillEditorState } from './SkillEditor';
+export { readSkillMd, writeSkillMd } from './frontmatter';
+export type { InvocationMode, SkillDocument, SkillFields } from './frontmatter';
+export { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api';
+export type { PickerPlacement, SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api';

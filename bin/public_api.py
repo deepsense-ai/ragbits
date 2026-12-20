@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib
 import inspect
 import re
 from collections.abc import Iterator
 from enum import Enum
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +25,35 @@ def modules() -> Iterator[str]:
         for path in (ROOT / "core/rb2/src/rb2" / package).glob("[!_]*.py"):
             yield f"rb2.{package}.{path.stem}"
     for family in ("channels", "extensions", "adapters"):
-        prefix = "rb2.adapters" if family == "adapters" else "rb2"
-        for path in (ROOT / family).glob(f"*/src/{prefix.replace('.', '/')}/*/__init__.py"):
-            yield f"{prefix}.{path.parent.name}"
+        for src in (ROOT / family).glob("*/src"):
+            for path in (src / "rb2").rglob("__init__.py"):
+                parts = path.parent.relative_to(src).parts
+                if all(part.isidentifier() and not part.startswith("_") for part in parts):
+                    yield ".".join(parts)
+
+
+@cache
+def overloads(module: str) -> dict[str, list[str]]:
+    """Include the signatures erased by @overload even on Python 3.10."""
+    source = inspect.getsource(importlib.import_module(module))
+    result: dict[str, list[str]] = {}
+    if "overload" not in source:
+        return result
+
+    def collect(nodes: list[ast.stmt], prefix: str = "") -> None:
+        for node in nodes:
+            if isinstance(node, ast.ClassDef):
+                collect(node.body, prefix + node.name + ".")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                ast.unparse(dec).split(".")[-1] == "overload" for dec in node.decorator_list
+            ):
+                signature = f"({ast.unparse(node.args)})"
+                if node.returns is not None:
+                    signature += f" -> {ast.unparse(node.returns)}"
+                result.setdefault(prefix + node.name, []).append(signature)
+
+    collect(ast.parse(source).body)
+    return result
 
 
 class _SortedFrozenSet(frozenset):
@@ -55,6 +83,8 @@ def declarations(name: str, obj: Any) -> Iterator[str]:
     if not getattr(obj, "__module__", "").startswith("rb2."):
         yield name
     elif inspect.isfunction(obj):
+        for variant in overloads(obj.__module__).get(obj.__qualname__, []):
+            yield f"overload {name}{variant}"
         yield (
             ("async " if inspect.iscoroutinefunction(obj) or inspect.isasyncgenfunction(obj) else "")
             + name
@@ -63,6 +93,9 @@ def declarations(name: str, obj: Any) -> Iterator[str]:
     elif inspect.isclass(obj):
         constructor = "" if issubclass(obj, Enum) or getattr(obj, "_is_protocol", False) else signature(obj)
         yield "class " + name + constructor
+        if issubclass(obj, Enum):
+            for key, entry in obj.__members__.items():
+                yield f"  {key} = {entry.value!r}"
         for key, member in sorted(vars(obj).items()):
             if key.startswith("_") and key != "__call__":
                 continue
@@ -70,6 +103,8 @@ def declarations(name: str, obj: Any) -> Iterator[str]:
                 yield f"  property {key}" + signature(member.fget)
             elif isinstance(member, (classmethod, staticmethod)) or inspect.isfunction(member):
                 fn = getattr(obj, key)
+                for variant in overloads(obj.__module__).get(f"{obj.__qualname__}.{key}", []):
+                    yield f"  overload {key}{variant}"
                 kind = "async " if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn) else ""
                 yield f"  {kind}{key}" + signature(fn)
     else:

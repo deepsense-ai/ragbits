@@ -40,10 +40,15 @@ class RagbitsApp() -> 'None'
   add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
   add_channel(self, channel: 'WebChannel | Extension | str') -> 'RagbitsApp'
   add_theme(self, theme: 'Extension | str') -> 'RagbitsApp'
+  overload agent(self, fn: None=None, *, handler: AgentFunction, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> _Agent
+  overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> Callable[[_Agent], _Agent]
   agent(self, fn: 'AgentFunction | None' = None, *, handler: 'AgentFunction | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
   agents(self) -> 'dict[str, Registration]'
   app_config(self) -> 'AppConfig | None'
   background(self, name: 'str', work: 'TaskWork') -> 'RagbitsApp'
+  overload channel(self, channel_id: Literal['web']) -> WebChannel
+  overload channel(self, channel_id: str) -> WebChannel | Extension
   channel(self, channel_id: 'str') -> 'WebChannel | Extension'
   channels(self) -> 'dict[str, WebChannel | Extension]'
   configure(self, features: 'Iterable[FeatureEntry]', *, debug: 'bool' = False) -> 'RagbitsApp'
@@ -100,6 +105,11 @@ class SubagentRow(id: 'str', label: 'str', status: 'str' = 'pending', summary: '
 class TaskContext(task: 'BackgroundTask', runtime: 'AgentRuntime') -> 'None'
   ready(self) -> 'None'
 class TaskState
+  PENDING = 'pending'
+  RUNNING = 'running'
+  FINISHED = 'finished'
+  FAILED = 'failed'
+  CANCELLED = 'cancelled'
 class ToolAnnotations(title: 'str | None' = None, group: 'str | None' = None, read_only: 'bool | None' = None, destructive: 'bool | None' = None, idempotent: 'bool | None' = None, open_world: 'bool | None' = None, scope: 'str | None' = None) -> None
   defaulted(self, **defaults: 'Any') -> 'ToolAnnotations'
 class ToolCatalog
@@ -109,6 +119,8 @@ class ToolDeclaration(name: 'str', method_name: 'str', description: 'str', param
   bind(self, handler: 'Callable[..., Any]') -> 'ToolSpec'
 class ToolDescriptor(name: 'str', method_name: 'str', description: 'str', parameters: 'dict[str, Any]', *, output_schema: 'dict[str, Any] | None' = None, annotations: 'ToolAnnotations' = <factory>) -> None
 class ToolSpec(name: 'str', method_name: 'str', description: 'str', parameters: 'dict[str, Any]', handler: 'Callable[..., Awaitable[Any]]', raw_handler: 'Callable[..., Awaitable[Any]] | None' = None, *, output_schema: 'dict[str, Any] | None' = None, annotations: 'ToolAnnotations' = <factory>) -> None
+class TypedSubagentDriver
+  stream_input(self, agent: 'Any', value: 'BaseModel', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome] | None'
 class UIConfig(title: 'str | None' = None, logo_url: 'str | None' = None, welcome_title: 'str | None' = None, welcome_message: 'str | None' = None, conversation_starters: 'list[str]' = <factory>, themes: 'list[str]' = <factory>, default_theme: 'str' = 'deepsense') -> None
   to_payload(self) -> 'dict[str, Any]'
 UNSPECIFIED
@@ -179,9 +191,14 @@ class FixedWindowLimit(limit: 'int | Callable[[], int]', window_seconds: 'int' =
   refund(self, key: 'str', *, now: 'float | None' = None) -> 'None'
 MemoryOutcome
 class MemoryPolicy
+  JOURNALLED = 'journalled'
+  SELF_MANAGED = 'self_managed'
 class MemoryStamp(sdk: 'str', version: 'str | None') -> None
 class NoMemory(reason: 'NoMemoryReason') -> None
 class NoMemoryReason
+  NOTHING_RAN = 'nothing_ran'
+  WITHHELD = 'withheld'
+  NOT_HARVESTED = 'not_harvested'
 class OpenAIAgentsStore(db: 'Database') -> 'None'
   append_items(self, tenant_id: 'str', conversation_id: 'str', turn_index: 'int', items: 'list[dict]', agent_ids: 'list[str | None] | None' = None, sdk_version: 'str | None' = None) -> 'int'
   append_usage(self, tenant_id: 'str', conversation_id: 'str', turn_index: 'int', model: 'str | None', usage: 'dict') -> 'None'
@@ -202,6 +219,10 @@ class SubagentDeclaration(agent: 'Any', driver: 'SubagentDriver', name: 'str', d
   tool_spec(self) -> 'ToolSpec'
   validate_input(self, input: 'Any' = None, /, **fields: 'Any') -> 'BaseModel'
   wire(self) -> 'dict[str, Any]'
+class SubagentDriver
+  accepts(self, agent: 'Any') -> 'bool'
+  output_type(self, agent: 'Any') -> 'Any'
+  stream(self, agent: 'Any', prompt: 'str', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome]'
 class SubagentOutcome(output: 'Any', llm_calls: 'list[dict[str, Any]]' = <factory>) -> None
 class SubagentProgress(message_id: 'str | None' = None) -> 'None'
   add(self, id: 'str', label: 'str', *, status: 'str' = 'pending', summary: 'str | None' = None, detail: 'dict[str, Any] | None' = None) -> 'None'
@@ -213,6 +234,8 @@ class ToolDeclaration(name: 'str', method_name: 'str', description: 'str', param
 class ToolSpec(name: 'str', method_name: 'str', description: 'str', parameters: 'dict[str, Any]', handler: 'Callable[..., Awaitable[Any]]', raw_handler: 'Callable[..., Awaitable[Any]] | None' = None, *, output_schema: 'dict[str, Any] | None' = None, annotations: 'ToolAnnotations' = <factory>) -> None
 class TurnContext(tenant_id: 'str', conversation_id: 'str', run_input: 'RunAgentInput', memory: 'bytes | None' = None, session_id: 'str | None' = None, session_store: 'Any | None' = None, principal: 'Principal | None' = None, channel_id: 'str | None' = None, agent_name: 'str | None' = None, owner_user_id: 'str | None' = None, speaker: 'Speaker | None' = None, parent_conversation_id: 'str | None' = None, blob_store: 'Any | None' = None, journal_base_seq: 'int | None' = None, user_text: 'str | None' = None, tool_names: 'tuple[str, ...]' = (), capabilities: 'Capability' = <factory>, pending_resumes: 'dict[str, str] | None' = None, memory_outcome: 'MemoryOutcome | None' = None, usage: 'dict' = <factory>, llm_calls: 'list[dict]' = <factory>, provider: 'str | None' = None, model: 'str | None' = None, blob_refs: 'list[str]' = <factory>, assistant_text: 'str | None' = None, extras: 'dict[str, Any]' = <factory>) -> None
 class TurnResult(sdk: 'str', conversation_id: 'str', turn_index: 'int', output: 'str', input_tokens: 'int', output_tokens: 'int') -> None
+class TypedSubagentDriver
+  stream_input(self, agent: 'Any', value: 'BaseModel', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome] | None'
 UNSPECIFIED
 class UserContext(tenant_id: 'str', conversation_id: 'str', run_id: 'str | None' = None, user_id: 'str | None' = None, email: 'str | None' = None, groups: 'list[str]' = <factory>, roles: 'list[str]' = <factory>, scopes: 'list[str]' = <factory>, forwarded_props: 'dict[str, Any]' = <factory>, channel_id: 'str | None' = None, principal_kind: 'str' = 'person', speaker: 'dict[str, str] | None' = None, console_permissions: 'list[str]' = <factory>, console_denies: 'list[str]' = <factory>, console_role: 'str | None' = None, attachments: 'tuple[ImageInputContent | AudioInputContent | VideoInputContent | DocumentInputContent, ...]' = ()) -> None
   has_console_permission(self, permission: 'str') -> 'bool'
@@ -358,6 +381,60 @@ render_tool(spec: 'ToolSpec') -> 'Tool[Any]'
 subagent_driver
 subagent_tool(subagent: 'SubagentDeclaration') -> 'Tool[Any]'
 
+[rb2.adapters.pydantic.context]
+AUTO
+class BudgetedCompaction(context: 'ContextTurn', *, id: 'str | None' = None, description: 'str | None' = None, defer_loading: 'bool' = False) -> None
+  async before_model_request(self, ctx: 'RunContext[Any]', request_context: 'ModelRequestContext') -> 'ModelRequestContext'
+class CacheOverflowStore(cache: 'TtlCache', scope: 'str', ttl_seconds: 'float') -> None
+  async read(self, handle: 'str') -> 'bytes'
+  async write(self, key: 'str', data: 'bytes') -> 'str'
+class Compaction(messages: 'list[ModelMessage]', reason: 'str', before_tokens: 'int', after_tokens: 'int', summary: 'str | None', prepared: 'bool', changed: 'bool') -> None
+  event(self) -> 'CustomEvent'
+class CompactionStarted(*, kind: 'str' = 'ragbits_context.compaction_started', capability_id: 'str | None' = None, tool_call_id: 'str | None' = None, tool_name: 'str | None' = None, event_kind: "Literal['capability']" = 'capability', reason: 'str') -> None
+class ContextBudget(window_tokens: 'int', settings: 'ContextSettings' = ContextSettings(cap_tokens=200000, window_fraction=0.9, target_fraction=0.4, prepare_fraction=0.6, keep_tokens=20000, clear_keep_pairs=3, clear_min_tokens=5000, clamp_part_chars=40000, spill_over_chars=20000, spill_preview_chars=2000, spill_ttl_seconds=3600, summary_ttl_seconds=86400, max_background_summaries=2), resolved: 'bool' = True) -> None
+  property prepare_tokens(self) -> 'int'
+  property target_tokens(self) -> 'int'
+  property tokens(self) -> 'int'
+class ContextManagement(*, cache: 'TtlCache', summarizer: 'Model', settings: 'ContextSettings | None' = None, instructions: 'str' = '') -> 'None'
+  auto_tiers(self, prepared: 'PreparedSummaryTier') -> 'list[CompactionStrategy[Any]]'
+  budget(self, window_tokens: 'int', *, resolved: 'bool' = True) -> 'ContextBudget'
+  async compact_with(self, strategy: 'CompactionStrategy[Any]', messages: 'list[ModelMessage]', *, focus: 'str | None' = None, tracer: 'Tracer | None' = None) -> 'tuple[list[ModelMessage], list[dict[str, Any]]]'
+  prepare_in_background(self, tenant_id: 'str', conversation_id: 'str', messages: 'Sequence[ModelMessage]', budget: 'ContextBudget') -> 'None'
+  summarizing(self) -> 'SummarizingCompaction[Any]'
+  summarizing_all(self) -> 'SummarizingCompaction[Any]'
+  async turn(self, turn: 'TurnContext', budget: 'ContextBudget') -> 'ContextTurn'
+  async wait_for_background(self) -> 'None'
+class ContextMeasured(*, kind: 'str' = 'ragbits_context.measured', capability_id: 'str | None' = None, tool_call_id: 'str | None' = None, tool_name: 'str | None' = None, event_kind: "Literal['capability']" = 'capability', used_tokens: 'int', budget_tokens: 'int', window_tokens: 'int', resolved: 'bool') -> None
+class ContextSettings(cap_tokens: 'int' = 200000, window_fraction: 'float' = 0.9, target_fraction: 'float' = 0.4, prepare_fraction: 'float' = 0.6, keep_tokens: 'int' = 20000, clear_keep_pairs: 'int' = 3, clear_min_tokens: 'int' = 5000, clamp_part_chars: 'int' = 40000, spill_over_chars: 'int' = 20000, spill_preview_chars: 'int' = 2000, spill_ttl_seconds: 'float' = 3600, summary_ttl_seconds: 'float' = 86400, max_background_summaries: 'int' = 2) -> None
+class ContextTurn(manager: 'ContextManagement', turn: 'TurnContext', budget: 'ContextBudget', prepared: 'PreparedSummary | None' = None) -> None
+  capabilities(self, *, spill_tools: 'ToolSelector[Any]' = 'all') -> 'list[AbstractCapability[Any]]'
+  async compact(self, messages: 'list[ModelMessage]', *, reason: 'str' = 'auto', before_tokens: 'int | None' = None, focus: 'str | None' = None, tracer: 'Tracer | None' = None) -> 'Compaction'
+  measure(self, messages: 'Sequence[ModelMessage]', *, model_request_parameters: 'ModelRequestParameters | None' = None) -> 'int'
+  over_budget(self, messages: 'Sequence[ModelMessage]', *, pending_text: 'str' = '') -> 'int | None'
+  prepare_in_background(self, messages: 'Sequence[ModelMessage]') -> 'None'
+  async remember_stored(self, messages: 'Sequence[ModelMessage]', stored: 'Sequence[ModelMessage]') -> 'CustomEvent'
+  usage_event(self, messages: 'Sequence[ModelMessage]', *, used_tokens: 'int | None' = None) -> 'CustomEvent'
+class ConversationCompacted(*, kind: 'str' = 'ragbits_context.compacted', capability_id: 'str | None' = None, tool_call_id: 'str | None' = None, tool_name: 'str | None' = None, event_kind: "Literal['capability']" = 'capability', reason: 'str', before_tokens: 'int', after_tokens: 'int', summary: 'str | None', prepared: 'bool') -> None
+HANDOFF_SUMMARY_PROMPT
+MANUAL
+class PreparedSummary(covered: 'int', mark: 'str', source_length: 'int', replacement: 'list[ModelMessage]') -> None
+  applies_to(self, messages: 'Sequence[ModelMessage]') -> 'bool'
+  apply(self, messages: 'Sequence[ModelMessage]') -> 'list[ModelMessage]'
+  between(original: 'Sequence[ModelMessage]', compacted: 'Sequence[ModelMessage]') -> 'PreparedSummary | None'
+  from_cache(value: 'dict[str, Any]') -> 'PreparedSummary'
+  property summary(self) -> 'str | None'
+  to_cache(self) -> 'dict[str, Any]'
+SUMMARY_PREFIX
+class TtlCache
+  async delete(self, key: 'str', *, collection: 'str | None' = None) -> 'bool'
+  async get(self, key: 'str', *, collection: 'str | None' = None) -> 'dict[str, Any] | None'
+  async put(self, key: 'str', value: 'Mapping[str, Any]', *, collection: 'str | None' = None, ttl: 'SupportsFloat | None' = None) -> 'None'
+context_agui_event(event: 'CapabilityEvent') -> 'CustomEvent | None'
+conversation_key(tenant_id: 'str', conversation_id: 'str') -> 'str'
+is_summary_part(part: 'object') -> 'bool'
+message_mark(message: 'ModelMessage') -> 'str'
+summary_of(messages: 'Sequence[ModelMessage]') -> 'str | None'
+
 [rb2.adapters.ragbits]
 AgentHistory
 class RagbitsAgentAdapter(agent_factory: 'Callable[[], Agent[Any, Any, Any]]', input_factory: 'Callable[[str], Any] | None' = None, autocompact: 'bool' = True, sdk: 'str' = 'ragbits') -> None
@@ -373,7 +450,8 @@ class RagbitsFunctionAdapter(fn: 'AgentFunction', sdk: 'str' = 'ragbits', autoco
 class RagbitsSubagentDriver()
   accepts(self, agent: 'Any') -> 'bool'
   output_type(self, agent: 'Any') -> 'Any'
-  async stream(self, agent: 'Any', prompt: 'str', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome]'
+  async stream(self, agent: 'Any', prompt: 'str | BaseModel', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome]'
+  stream_input(self, agent: 'Any', value: 'BaseModel', *, name: 'str') -> 'AsyncIterator[BaseEvent | SubagentOutcome] | None'
 build_adapter(registration: 'AgentRegistration') -> 'RagbitsFunctionAdapter'
 build_context(placement: 'Placement | None' = None, capability: 'Capability | None' = None) -> 'str'
 build_ragbits_adapter(model: 'str') -> 'RagbitsAgentAdapter'
@@ -1077,7 +1155,7 @@ class Server(routers: 'tuple[APIRouter, ...]' = (), lifespan: 'Lifespan | None' 
 class ServerContext(extension_id: 'str', db: 'Database', runtime: 'Any', background_tasks: 'Any', app: 'Any' = None, _states: 'Mapping[str, Any]' = <factory>) -> None
   state_of(self, extension_id: 'str') -> 'Any'
 class ToolSpec(name: 'str', method_name: 'str', description: 'str', parameters: 'dict[str, Any]', handler: 'Callable[..., Awaitable[Any]]', raw_handler: 'Callable[..., Awaitable[Any]] | None' = None, *, output_schema: 'dict[str, Any] | None' = None, annotations: 'ToolAnnotations' = <factory>) -> None
-class Turn(hooks: 'TurnHooks | None' = None, capability: 'CapabilityProvider | None' = None) -> None
+class Turn(hooks: 'TurnHooks | None' = None, capability: 'CapabilityProvider | None' = None, *, hooks_when_unavailable: 'bool' = False) -> None
 class TurnContext(tenant_id: 'str', conversation_id: 'str', run_input: 'RunAgentInput', memory: 'bytes | None' = None, session_id: 'str | None' = None, session_store: 'Any | None' = None, principal: 'Principal | None' = None, channel_id: 'str | None' = None, agent_name: 'str | None' = None, owner_user_id: 'str | None' = None, speaker: 'Speaker | None' = None, parent_conversation_id: 'str | None' = None, blob_store: 'Any | None' = None, journal_base_seq: 'int | None' = None, user_text: 'str | None' = None, tool_names: 'tuple[str, ...]' = (), capabilities: 'Capability' = <factory>, pending_resumes: 'dict[str, str] | None' = None, memory_outcome: 'MemoryOutcome | None' = None, usage: 'dict' = <factory>, llm_calls: 'list[dict]' = <factory>, provider: 'str | None' = None, model: 'str | None' = None, blob_refs: 'list[str]' = <factory>, assistant_text: 'str | None' = None, extras: 'dict[str, Any]' = <factory>) -> None
 class TurnHooks()
   async after_commit(self, ctx: 'TurnContext', turn_index: 'int', emit: 'Callable[[Any], Awaitable[None]]') -> 'None'
@@ -1333,6 +1411,9 @@ class DependentConversation(conversation_id: 'str', kind: 'str', title: 'str | N
 class Erased(counts: 'dict[str, int]', survivors: 'list[dict]' = <factory>) -> None
 LLM_CALLS
 class Permission
+  NONE = 'none'
+  READ = 'read'
+  WRITE = 'write'
   property can_read(self) -> 'bool'
   property can_write(self) -> 'bool'
 TOOL_DISPLAY_EVENT
@@ -1519,6 +1600,8 @@ mcp(*, tools: 'Iterable[ToolDeclaration | Callable[..., Any]]' = (), resources: 
 
 [rb2.memory]
 class ConsentMode
+  ASK = 'ask'
+  AUTO = 'auto'
 ENABLED_ENV
 EXTENSION_ID
 class FernetMemoryCipher(key: 'str | bytes') -> 'None'
@@ -1562,6 +1645,8 @@ class MemoryHooks(extension: 'Memory') -> 'None'
   in_commit(self, ctx: 'Any', txn: 'WriteView', turn_index: 'int') -> 'None'
   on_turn_abandoned(self, ctx: 'Any') -> 'None'
 class MemoryLayer
+  EXPLICIT = 'explicit'
+  INFERRED = 'inferred'
 class MemoryPolicy(extractor: 'MemoryExtractor | None' = None) -> 'None'
   allows_channel(self, channel_id: 'str') -> 'bool'
   async create(self, store: 'MemoryStore', tenant_id: 'str', user_id: 'str', *, content: 'str', memory_type: 'MemoryType', layer: 'MemoryLayer', provenance: 'MemoryProvenance', source_conversation_id: 'str | None' = None, confidence: 'float' = 1.0) -> 'MemoryEntry'
@@ -1578,6 +1663,8 @@ class MemoryProposal(id: 'str', tenant_id: 'str', user_id: 'str', conversation_i
 class MemoryProposalBusy
 class MemoryProposalGone
 class MemoryProvenance
+  USER_TURN = 'user_turn'
+  USER_EDIT = 'user_edit'
 class MemoryRefused
 class MemoryScreenUnavailable
 class MemoryService(store: 'MemoryStore', policy: 'MemoryPolicy', consent: 'MemoryConsent | None' = None) -> 'None'
@@ -1653,6 +1740,11 @@ class MemoryStore(db: 'Database', cipher: 'MemoryCipher') -> 'None'
 class MemorySwitch(enabled: 'bool', consent: 'ConsentMode') -> None
 class MemoryTurn(tenant_id: 'str', user_id: 'str', conversation_id: 'str', user_text: 'str', channel_id: 'str' = 'web') -> None
 class MemoryType
+  PREFERENCE = 'preference'
+  FACT = 'fact'
+  INSTRUCTION = 'instruction'
+  NOTE = 'note'
+  DECISION = 'decision'
 class MemoryWithheld(withheld: 'Withheld') -> 'None'
 NOTES_BLOCK
 class NoMemoryCipher()
@@ -1668,6 +1760,9 @@ class TurnMemories(saved: 'list[SavedMemory]' = <factory>, proposed: 'list[Memor
 class Withheld(reason: 'WithheldReason', patterns: 'tuple[str, ...]') -> None
   property message(self) -> 'str'
 class WithheldReason
+  BLANK = 'blank'
+  CREDENTIAL = 'credential'
+  PLACEHOLDER = 'placeholder'
 async explicit_request_extractor(turn: 'MemoryTurn', existing: 'Sequence[MemoryEntry]') -> 'list[MemoryCandidate]'
 extension() -> 'Memory'
 memory(*, cipher: 'MemoryCipher', policy: 'MemoryPolicy | None' = None, consent_default: 'ConsentMode' = <ConsentMode.AUTO: 'auto'>, consent_allowed: 'Sequence[ConsentMode] | None' = None) -> 'Memory'
@@ -1687,6 +1782,12 @@ record_error(span: 'Span', exc: 'BaseException') -> 'None'
 setup_otel(*, endpoint: 'str | None' = None, headers: 'Mapping[str, str] | None' = None) -> 'TracerProvider'
 shutdown_otel() -> 'None'
 turn_span(ctx: 'Any') -> 'Iterator[Span]'
+
+[rb2.otel.langfuse]
+langfuse_configured() -> 'bool'
+langfuse_host() -> 'str'
+langfuse_otlp_target() -> 'tuple[str, dict[str, str]]'
+setup_langfuse() -> 'TracerProvider'
 
 [rb2.permissions]
 ADMIN_ROLE
@@ -1788,10 +1889,15 @@ class RagbitsApp() -> 'None'
   add_adapter(self, adapter: 'AgentAdapter', *, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'RagbitsApp'
   add_channel(self, channel: 'WebChannel | Extension | str') -> 'RagbitsApp'
   add_theme(self, theme: 'Extension | str') -> 'RagbitsApp'
+  overload agent(self, fn: None=None, *, handler: AgentFunction, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> RagbitsApp
+  overload agent(self, fn: _Agent, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> _Agent
+  overload agent(self, fn: None=None, *, handler: None=None, name: str | None=None, framework: str | None=None, extensions: Sequence[str] | None=None, rest: RestPlacement | None=None, channel: str | None=None) -> Callable[[_Agent], _Agent]
   agent(self, fn: 'AgentFunction | None' = None, *, handler: 'AgentFunction | None' = None, name: 'str | None' = None, framework: 'str | None' = None, extensions: 'Sequence[str] | None' = None, rest: 'RestPlacement | None' = None, channel: 'str | None' = None) -> 'Any'
   agents(self) -> 'dict[str, Registration]'
   app_config(self) -> 'AppConfig | None'
   background(self, name: 'str', work: 'TaskWork') -> 'RagbitsApp'
+  overload channel(self, channel_id: Literal['web']) -> WebChannel
+  overload channel(self, channel_id: str) -> WebChannel | Extension
   channel(self, channel_id: 'str') -> 'WebChannel | Extension'
   channels(self) -> 'dict[str, WebChannel | Extension]'
   configure(self, features: 'Iterable[FeatureEntry]', *, debug: 'bool' = False) -> 'RagbitsApp'
@@ -2291,6 +2397,9 @@ class Source(url: 'str', text: 'str') -> None
 class StaticToken(value: 'str') -> None
   async token(self) -> 'str'
 class StopOutcome
+  STOPPED = 'stopped'
+  NOT_ALLOWED = 'not_allowed'
+  NOTHING_RUNNING = 'nothing_running'
 StopPolicy
 class StreamNotOpen(error: 'str') -> 'None'
 class SuggestedPrompt(title: 'str', message: 'str') -> None
