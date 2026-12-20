@@ -1,14 +1,14 @@
 [project]
 name = "rb2-memory"
-version = "2.0.0rc1"
+version = "2.0.0rc2"
 description = "Per-user long-term memory for the ragbits serving layer — a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2>=2.0.0rc1,<3",
+    "rb2>=2.0.0rc2,<3",
     "fastapi>=0.115",
-    "rb2-db>=2.0.0rc1,<3",
+    "rb2-db>=2.0.0rc2,<3",
     "cryptography>=42",
 ]
 

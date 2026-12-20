@@ -224,9 +224,9 @@ _UI_PACKAGE = """\
     "build": "node ../../../../../../channels/web/scripts/build-lib.mjs"
   }},
   "peerDependencies": {{
-    "@ragbits/agui": "^2.0.0-rc.1",
-    "@ragbits/agui-react": "^2.0.0-rc.1",
-    "@ragbits/chat": "^2.0.0-rc.1",
+    "@ragbits/agui": "^2.0.0-rc.2",
+    "@ragbits/agui-react": "^2.0.0-rc.2",
+    "@ragbits/chat": "^2.0.0-rc.2",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
   }}

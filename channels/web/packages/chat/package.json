@@ -1,6 +1,6 @@
 {
   "name": "@ragbits/chat",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0-rc.2",
   "type": "module",
   "description": "The complete ragbits chat experience as an embeddable React widget: full-page app, in-app panel, or floating popup.",
   "license": "MIT",
@@ -30,8 +30,8 @@
     "build": "node ../../scripts/build-lib.mjs"
   },
   "dependencies": {
-    "@ragbits/agui": "^2.0.0-rc.1",
-    "@ragbits/agui-react": "^2.0.0-rc.1"
+    "@ragbits/agui": "^2.0.0-rc.2",
+    "@ragbits/agui-react": "^2.0.0-rc.2"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",

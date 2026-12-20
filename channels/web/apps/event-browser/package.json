@@ -1,6 +1,6 @@
 {
   "name": "event-browser",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0-rc.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,8 +12,8 @@
     "@fontsource/ibm-plex-mono": "^5.2.5",
     "@fontsource/ibm-plex-sans": "^5.2.5",
     "@fontsource/ibm-plex-serif": "^5.2.5",
-    "@ragbits/agui": "^2.0.0-rc.1",
-    "@ragbits/agui-react": "^2.0.0-rc.1",
+    "@ragbits/agui": "^2.0.0-rc.2",
+    "@ragbits/agui-react": "^2.0.0-rc.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   }

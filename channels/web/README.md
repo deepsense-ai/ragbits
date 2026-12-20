@@ -88,10 +88,10 @@ workspace members of your project — the same shape this workspace uses, and th
     "vendor/ragbits/extensions/rb2-settings/src/rb2/settings/ui"
   ],
   "dependencies": {
-    "@ragbits/agui": "^2.0.0-rc.1",
-    "@ragbits/agui-react": "^2.0.0-rc.1",
-    "@ragbits/chat": "^2.0.0-rc.1",
-    "@ragbits/settings": "^2.0.0-rc.1"
+    "@ragbits/agui": "^2.0.0-rc.2",
+    "@ragbits/agui-react": "^2.0.0-rc.2",
+    "@ragbits/chat": "^2.0.0-rc.2",
+    "@ragbits/settings": "^2.0.0-rc.2"
   }
 }
 ```

@@ -1,12 +1,12 @@
 [project]
 name = "rb2-auth"
-version = "2.0.0rc1"
+version = "2.0.0rc2"
 description = "Sign-in for ragbits apps: the provider registry, sessions, OIDC and local passwords — imports as rb2.auth"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2>=2.0.0rc1,<3",
+    "rb2>=2.0.0rc2,<3",
     "argon2-cffi>=23.1",
     "fastapi>=0.115",
     "httpx>=0.27",
@@ -14,7 +14,7 @@ dependencies = [
     # ID-token verification. `[crypto]` is the point: without it PyJWT refuses
     # every asymmetric algorithm, which is every algorithm this package will verify with.
     "pyjwt[crypto]>=2.9",
-    "rb2-db>=2.0.0rc1,<3",
+    "rb2-db>=2.0.0rc2,<3",
 ]
 
 [project.entry-points."rb2.extensions"]

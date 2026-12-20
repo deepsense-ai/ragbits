@@ -1,12 +1,12 @@
 [project]
 name = "rb2-desktop"
-version = "2.0.0rc1"
+version = "2.0.0rc2"
 description = "The desktop channel for the ragbits serving layer — added with app.add_channel(desktop(...)): a hotkey on the person's desktop opens a pet in the corner of the screen that takes a typed or spoken message"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2>=2.0.0rc1,<3",
+    "rb2>=2.0.0rc2,<3",
     "fastapi>=0.115",
 ]
 

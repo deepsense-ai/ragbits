@@ -1,13 +1,13 @@
 [project]
 name = "rb2-adapters-openai"
-version = "2.0.0rc1"
+version = "2.0.0rc2"
 description = "OpenAI adapter for the ragbits AG-UI serving layer — imports as rb2.adapters.openai"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2>=2.0.0rc1,<3",
-    "rb2-connections>=2.0.0rc1,<3",
+    "rb2>=2.0.0rc2,<3",
+    "rb2-connections>=2.0.0rc2,<3",
     "ag-ui-protocol>=0.1.19",
     "openai-agents>=0.17.7"
 ]

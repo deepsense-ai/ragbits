@@ -1,15 +1,15 @@
 [project]
 name = "rb2-annotations"
-version = "2.0.0rc1"
+version = "2.0.0rc2"
 description = "Write-time conversation annotations — closed-label classification on every turn, as a serve extension"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2>=2.0.0rc1,<3",
+    "rb2>=2.0.0rc2,<3",
     "fastapi>=0.115",
     "pydantic>=2",
-    "rb2-db>=2.0.0rc1,<3",
+    "rb2-db>=2.0.0rc2,<3",
 ]
 
 [project.optional-dependencies]

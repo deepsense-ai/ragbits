@@ -1,12 +1,12 @@
 [project]
 name = "rb2-mcp"
-version = "2.0.0rc1"
+version = "2.0.0rc2"
 description = "The MCP channel for the ragbits serving layer — added with app.add_channel(mcp(tools=..., resources=...)): the application's tools and resources over streamable HTTP, for a person through OAuth or a service account through a key"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2>=2.0.0rc1,<3",
+    "rb2>=2.0.0rc2,<3",
     "fastapi>=0.115",
     "mcp>=1.29",
     "pydantic>=2",

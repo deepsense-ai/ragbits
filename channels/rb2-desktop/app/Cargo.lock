@@ -2679,7 +2679,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "ragbits-desktop"
-version = "2.0.0-rc.1"
+version = "2.0.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "cpal",

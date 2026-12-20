@@ -1,13 +1,13 @@
 [project]
 name = "rb2-auth-slack"
-version = "2.0.0rc1"
+version = "2.0.0rc2"
 description = "Sign in with Slack for rb2-auth — imports as rb2.auth_slack"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "rb2>=2.0.0rc1,<3",
-    "rb2-auth>=2.0.0rc1,<3",
+    "rb2>=2.0.0rc2,<3",
+    "rb2-auth>=2.0.0rc2,<3",
 ]
 
 # Installing the distribution offers Slack wherever SLACK_CLIENT_ID/SLACK_CLIENT_SECRET are set and

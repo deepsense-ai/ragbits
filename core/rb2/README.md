@@ -91,7 +91,7 @@ Install [extensions](https://ragbits.dev/extensions.html) for features such as f
 sign-in and search. Each installed extension contributes its own routes and defaults.
 Use `app.configure(...)` to configure them, or `app.disable(id)` to turn one off.
 The Python distributions in the v2 family require compatible v2 dependencies, starting
-with `2.0.0rc1` and excluding v3.
+with `2.0.0rc2` and excluding v3.
 
 By default, the server creates an embedded database through `rb2-db`. The
 [conversation record](https://ragbits.dev/conversation-record.html) keeps what the user

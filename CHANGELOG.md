@@ -5,7 +5,7 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Ragbits v1 has its own history on the `v1` branch.
 
-## [2.0.0rc1] — Unreleased
+## [2.0.0rc2] — 2026-12-20
 
 ### Added
 
@@ -35,24 +35,12 @@ Ragbits v1 has its own history on the `v1` branch.
 - `ragbits restart` applies deployment configuration changes. Scripts can use
   `ragbits up -d --wait --timeout 60` and `ragbits status --json` to check project readiness.
 - Sub-agent drivers can implement `stream_input` to consume validated Pydantic models directly.
-- First public release candidate of Ragbits v2: a serving layer that puts agents written with
-  different SDKs behind the AG-UI protocol, with one web frontend, installable extensions, channels
-  and an operator console.
-- The stock chat loads same-origin UI modules from installed extension wheels. The launcher
-  displays optional sandboxed HTML panels under **Configuration → Plugins**. The `--ui`
-  extension scaffold includes both interfaces.
-- Adapters for Pydantic AI, the Claude Agent SDK, the OpenAI Agents SDK, LangGraph, pi, and
-  Ragbits v1 agents.
-- `rb2.connections.GITHUB`: a personal GitHub connection through a GitHub App's user authorization
-  (or an OAuth App), with `OAuth2ProviderConfig.token_request_headers` for providers that answer the
-  token endpoint in another format unless asked.
 
 ### Fixed
 
 - Pydantic AI agents registered with `add_agent()` can resume `ask_user` questionnaires.
 - App inspection reports missing adapter frameworks before startup. The web channel and
   `UIConfig` now validate the same settings.
-
 - Closing a function adapter waits for the handler's cleanup. The OpenAI adapter and
   `stream_run()` cancel unfinished SDK runs on early exit.
 - A failed `app.configure()` call leaves earlier declarations intact. Replacing an extension
@@ -73,17 +61,11 @@ Ragbits v1 has its own history on the `v1` branch.
 - The web client rejects mismatched stream IDs and stops delivering buffered events on cancel.
   Changing accounts cancels the visible stream and background streams. Reloading a shared
   conversation updates the current user's permissions.
-- Refreshing a connection grant is safe for providers that rotate refresh tokens: a refresh writes
-  only over the grant version it read (`GrantRefreshed` otherwise), and a turn whose refresh lost
-  uses the token the other refresh wrote instead of falling back to Disconnected.
-- The connections panel no longer says "No connections available." while it is still reading the
-  list.
 
 ### Changed
 
 - With a persistence policy, Ragbits now waits to save the conversation title until the
   first turn is ready to persist. Set `defer_title=False` to restore the earlier timing.
-
 - Registration rejects blank names, invalid extension IDs and incompatible adapter overrides
   immediately. Omit `name` or `framework` to use defaults. Pass booleans to `configure(debug=...)`
   and `set_uploads(enabled=...)`. Use nonempty strings for themes, starters and allowed MIME types.
@@ -98,6 +80,33 @@ Ragbits v1 has its own history on the `v1` branch.
 - Database callbacks must finish inside the transaction. Materialize generator results
   inside the callback before returning them. A nested write on the same database now
   raises `RuntimeError`. Pass the current write view into the helper.
+
+## [2.0.0rc1] — 2026-12-17
+
+### Added
+
+- First public release candidate of Ragbits v2: a serving layer that puts agents written with
+  different SDKs behind the AG-UI protocol, with one web frontend, installable extensions, channels
+  and an operator console.
+- The stock chat loads same-origin UI modules from installed extension wheels. The launcher
+  displays optional sandboxed HTML panels under **Configuration → Plugins**. The `--ui`
+  extension scaffold includes both interfaces.
+- Adapters for Pydantic AI, the Claude Agent SDK, the OpenAI Agents SDK, LangGraph, pi, and
+  Ragbits v1 agents.
+- `rb2.connections.GITHUB`: a personal GitHub connection through a GitHub App's user authorization
+  (or an OAuth App), with `OAuth2ProviderConfig.token_request_headers` for providers that answer the
+  token endpoint in another format unless asked.
+
+### Fixed
+
+- Refreshing a connection grant is safe for providers that rotate refresh tokens: a refresh writes
+  only over the grant version it read (`GrantRefreshed` otherwise), and a turn whose refresh lost
+  uses the token the other refresh wrote instead of falling back to Disconnected.
+- The connections panel no longer says "No connections available." while it is still reading the
+  list.
+
+### Changed
+
 - The React packages and extension UIs use the `@ragbits` npm scope, including `@ragbits/chat`
   and `@ragbits/feedback`. The Python distribution for feedback is `rb2-feedback`.
 
