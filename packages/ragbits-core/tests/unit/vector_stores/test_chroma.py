@@ -273,3 +273,32 @@ async def test_metadata_roundtrip(mock_chromadb_store: ChromaVectorStore) -> Non
     retrieved_metadata = retrieved_entries[0].entry.metadata
     # Verify the nested structure is restored correctly
     assert retrieved_metadata == original_metadata
+
+
+async def test_list_flattens_single_key_nested_where(mock_chromadb_store: ChromaVectorStore) -> None:
+    mock_chromadb_store._collection.get.return_value = {"ids": [], "documents": [], "metadatas": []}  # type: ignore
+
+    await mock_chromadb_store.list(where={"document_meta": {"title": "test title"}})
+
+    assert mock_chromadb_store._collection.get.call_args.kwargs["where"] == {  # type: ignore
+        "document_meta.title": "test title"
+    }
+
+
+async def test_retrieve_flattens_multi_key_nested_where(mock_chromadb_store: ChromaVectorStore) -> None:
+    mock_chromadb_store._collection.query.return_value = {  # type: ignore
+        "ids": [[]],
+        "embeddings": [[]],
+        "distances": [[]],
+        "documents": [[]],
+        "metadatas": [[]],
+    }
+
+    await mock_chromadb_store.retrieve(
+        "query",
+        options=VectorStoreOptions(where={"document_meta": {"title": "t", "document_type": "x"}}),
+    )
+
+    assert mock_chromadb_store._collection.query.call_args.kwargs["where"] == {  # type: ignore
+        "$and": [{"document_meta.title": "t"}, {"document_meta.document_type": "x"}]
+    }

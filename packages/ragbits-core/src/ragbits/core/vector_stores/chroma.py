@@ -314,7 +314,10 @@ class ChromaVectorStore(VectorStoreWithDenseEmbedder[VectorStoreOptions]):
         if not where:
             return None
 
+        # Metadata is stored flattened, so the filter has to be flattened too
+        flat_where = flatten_dict(where)
+
         # If there are multiple filters, combine them with $and
-        if len(where) > 1:
-            return cast(chromadb.Where, {"$and": [{k: v} for k, v in flatten_dict(where).items()]})
-        return cast(chromadb.Where, where)
+        if len(flat_where) > 1:
+            return cast(chromadb.Where, {"$and": [{k: v} for k, v in flat_where.items()]})
+        return cast(chromadb.Where, flat_where)
