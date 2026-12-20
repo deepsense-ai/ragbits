@@ -1606,6 +1606,9 @@ class AgentRuntime:
                 # keeps a compensating cleanup for these rows.
                 ctx.session_store = RedbSessionStore(db, tenant_id, conversation_id)
 
+            if getattr(adapter, "single_use_resumes", False):
+                ctx.pending_resumes = {}
+
             user = last_user_message(payload)
             if user:
                 parts = attachment_parts(payload)
@@ -1646,6 +1649,31 @@ class AgentRuntime:
                     message, code = rejection
                     await emit(RunErrorEvent(message=message, code=code))
                     return
+                if ctx.pending_resumes is not None:
+                    entries = payload.resume or []
+                    # v1 can only authorize the exact proposed call. Never silently execute the
+                    # original arguments when a client thought it was approving an edited call.
+                    edited = any(isinstance(e.payload, dict) and "editedArgs" in e.payload for e in entries)
+                    issued = (
+                        None
+                        if edited
+                        else await asyncio.to_thread(
+                            AguiStore(db).claim_resumes,
+                            tenant_id,
+                            conversation_id,
+                            principal.user_id,
+                            [e.interrupt_id for e in entries],
+                        )
+                    )
+                    if not issued:
+                        await emit(RunErrorEvent(message="No matching pending approval batch.", code="invalid_resume"))
+                        return
+                    # Only the adapter receives SDK ids. Persist the client's actual card ids below.
+                    ctx.run_input = payload.model_copy(
+                        update={
+                            "resume": [e.model_copy(update={"interrupt_id": issued[e.interrupt_id]}) for e in entries]
+                        }
+                    )
                 # What the resume answered is stored, log-only like the user message: replay needs it
                 # to show those interrupts as decided rather than pending again.
                 if (decisions := resume_decisions_event(payload)) is not None:
@@ -1760,6 +1788,13 @@ class AgentRuntime:
                                         hooks.on_turn_error(ctx, error)
                                     except Exception:
                                         logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
+                            if isinstance(event, RunFinishedEvent) and ctx.pending_resumes is not None:
+                                # The same v1 call can be requested on a later turn. A delayed
+                                # answer to its old card must never authorize the new request.
+                                for interrupt in getattr(event.outcome, "interrupts", None) or []:
+                                    public_id = new_id()
+                                    ctx.pending_resumes[public_id] = interrupt.id
+                                    interrupt.id = public_id
                             buffered.append(event_to_wire(event))
                             # A terminal event can reach the browser before the adapter finishes and the
                             # turn is written; a reload in between must wait for the write, not miss it.
@@ -2531,6 +2566,10 @@ def _persist_turn(
             # (erased/ownership) aborts this along with everything else, which is what we want —
             # there is no outcome to record for an exchange that was never recorded.
             store.set_status(ctx.tenant_id, ctx.conversation_id, status)
+            if ctx.pending_resumes is not None and actor_user_id is not None:
+                store.set_pending_resumes(
+                    ctx.tenant_id, ctx.conversation_id, actor_user_id, ctx.pending_resumes if status == "active" else {}
+                )
             ctx.tool_names = tool_names_from_events(wire_events)
             # Extension in-commit hooks: same atomicity as the turn (e.g. the annotations
             # extension lands the `before`-phase labels with the turn they describe). The view is

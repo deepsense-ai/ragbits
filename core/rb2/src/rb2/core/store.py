@@ -326,6 +326,38 @@ class AguiStore(HistoryStore):
             row["metadata"] = metadata
             txn.put(CONVERSATIONS, (tenant_id, conversation_id), row)
 
+    def set_pending_resumes(self, tenant_id: str, conversation_id: str, actor: str, ids: dict[str, str]) -> None:
+        """Replace the previous turn's interrupt ids in the turn transaction. Never store arguments here."""
+        with self._write(tenant_id, conversation_id) as txn:
+            key = tenant_id, conversation_id
+            row = txn.get(CONVERSATIONS, key)
+            if row is None or row["status"] == "deleted":
+                return
+            metadata = row.get("metadata") or {}
+            if ids:
+                metadata["pending_resumes"] = {"actor": actor, "ids": ids}
+            elif metadata.pop("pending_resumes", None) is None:
+                return
+            row["metadata"] = metadata
+            txn.put(CONVERSATIONS, key, row)
+
+    def claim_resumes(self, tenant_id: str, conversation_id: str, actor: str, ids: list[str]) -> dict[str, str] | None:
+        """Consume one complete batch before side effects, even if the resumed run later fails."""
+        with self._write(tenant_id, conversation_id) as txn:
+            key = tenant_id, conversation_id
+            row = txn.get(CONVERSATIONS, key)
+            if not row or row["status"] == "deleted":
+                return None
+            pending = (row.get("metadata") or {}).get("pending_resumes")
+            if not pending or pending["actor"] != actor:
+                return None
+            issued = pending["ids"]
+            if len(ids) != len(issued) or set(ids) != set(issued):
+                return None
+            del row["metadata"]["pending_resumes"]
+            txn.put(CONVERSATIONS, key, row)
+            return issued
+
     def mark_unsaved_turn(self, tenant_id: str, conversation_id: str, marker: dict | None) -> None:
         """Set (``marker``) or clear (``None``) the content-free :data:`UNSAVED_TURN_KEY` marker a
         commit that failed after its writer moved on leaves for the conversation's next turn.

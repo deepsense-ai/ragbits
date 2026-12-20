@@ -27,7 +27,10 @@ re-run, the id differs and the user is asked again.
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Mapping
+from copy import copy
+from functools import wraps
 from typing import Any
 
 from ag_ui.core import Interrupt, RunAgentInput, RunFinishedEvent, RunFinishedInterruptOutcome
@@ -35,6 +38,8 @@ from rb2.adapter import resume_approved
 
 from ragbits.agents import AgentRunContext
 from ragbits.agents.confirmation import ConfirmationRequest
+from ragbits.agents.hooks import EventType, HookManager, PreToolCallback
+from ragbits.core.llms.base import ToolCall
 
 #: ``Interrupt.reason`` for a tool awaiting approval — the value the frontend's
 #: ``ConfirmationInterruptMetadata`` contract is keyed on.
@@ -44,16 +49,52 @@ TOOL_CALL_REASON = "tool_call"
 # A ContextVar rather than a sixth argument to the agent-function contract: that contract is core's
 # and shared by every framework (`rb2.core.registration`), and confirmations are v1's own
 # protocol. Same reason `emit_artifact` reaches tool code through one (`rb2.core.artifacts`).
-# The default is an immutable empty tuple, not a list: a mutable ContextVar default is shared by
-# every context that never set one, so a single in-place edit would leak across every turn.
-_pending: contextvars.ContextVar[Sequence[dict[str, Any]]] = contextvars.ContextVar(
-    "ragbits_tool_confirmations", default=()
+_pending: contextvars.ContextVar[tuple[list[dict[str, Any]], set[tuple[str, str, str]]] | None] = (
+    contextvars.ContextVar("ragbits_tool_confirmations", default=None)
 )
 
 
 def set_pending_confirmations(approvals: list[dict[str, Any]]) -> contextvars.Token:
-    """Publish this turn's approvals; pass the token to :func:`reset_pending_confirmations`."""
-    return _pending.set(approvals)
+    """Share one set of used approvals across all prepared agents and retries in the turn."""
+    return _pending.set((approvals, set()))
+
+
+def guard_repeated_calls(agent: Any) -> None:
+    """v1 reuses a matching answer on every call. Limit each asking hook to one use per resume."""
+    pending = _pending.get()
+    manager = getattr(agent, "hook_manager", None)
+    if not pending or not pending[0] or manager is None:
+        return
+    if type(manager) is not HookManager:
+        # Never replace custom authorization logic with the SDK's default manager.
+        raise TypeError("Resuming a v1 approval requires the standard ragbits HookManager")
+    used = pending[1]
+
+    def guarded(callback: PreToolCallback) -> PreToolCallback:
+        # v1 includes the callback name and the arguments *before* this hook in its id.
+        @wraps(callback)
+        async def check(call: ToolCall) -> ToolCall:
+            key = (getattr(callback, "__name__"), call.name, json.dumps(call.arguments, sort_keys=True))
+            result = await callback(call)
+            if result.decision != "ask":
+                return result
+            # No await between the check and claim, including with parallel tool calls.
+            if key in used:
+                return result.model_copy(update={"decision": "deny", "reason": "Duplicate tool confirmation"})
+            used.add(key)
+            return result
+
+        return check
+
+    # Hook instances can be shared across requests. Decorate copies on this fresh agent only.
+    hooks = []
+    for event in EventType:
+        for hook in manager.get_hooks(event):
+            if event == EventType.PRE_TOOL:
+                hook = copy(hook)
+                hook.callback = guarded(hook.callback)
+            hooks.append(hook)
+    agent.hook_manager = HookManager(hooks)
 
 
 def reset_pending_confirmations(token: contextvars.Token) -> None:
@@ -72,7 +113,8 @@ def run_context(**kwargs: Any) -> AgentRunContext:
     same question on every turn. Outside a served turn it is simply an empty context, so the same
     agent code still runs standalone.
     """
-    return AgentRunContext(tool_confirmations=list(_pending.get()), **kwargs)
+    pending = _pending.get()
+    return AgentRunContext(tool_confirmations=list(pending[0]) if pending else [], **kwargs)
 
 
 def confirmations_from_resume(run_input: RunAgentInput) -> list[dict[str, Any]]:
@@ -85,9 +127,11 @@ def confirmations_from_resume(run_input: RunAgentInput) -> list[dict[str, Any]]:
     say ``approved``, and raising on it here would kill the turn mid-stream, after RUN_STARTED,
     instead of denying the tool with a reason the user can see.
     """
-    return [
-        {"confirmation_id": entry.interrupt_id, "confirmed": resume_approved(entry)} for entry in run_input.resume or []
-    ]
+    decisions: dict[str, bool] = {}
+    for entry in run_input.resume or []:
+        # Two identical requests share one deterministic v1 id. A decline always wins.
+        decisions[entry.interrupt_id] = decisions.get(entry.interrupt_id, True) and resume_approved(entry)
+    return [{"confirmation_id": key, "confirmed": approved} for key, approved in decisions.items()]
 
 
 def interrupt_outcome(
@@ -105,7 +149,8 @@ def interrupt_outcome(
         interrupts=[
             Interrupt(
                 id=request.confirmation_id,
-                tool_call_id=(tool_call_ids or {}).get(request.confirmation_id),
+                tool_call_id=getattr(request, "tool_call_id", None)
+                or (tool_call_ids or {}).get(request.confirmation_id),
                 reason=TOOL_CALL_REASON,
                 message=request.tool_description,
                 metadata={

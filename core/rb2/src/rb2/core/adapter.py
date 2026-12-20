@@ -85,6 +85,10 @@ class TurnContext:
     # Declared after ``__init__`` so the dataclass needs no runtime import of the capability module.
     capabilities: Capability = field(default_factory=lambda: _empty_capability())
 
+    # For adapters with reusable SDK confirmation ids, the runtime issues fresh wire ids
+    # per interrupt. None leaves SDK-managed resume protocols alone.
+    pending_resumes: dict[str, str] | None = None
+
     # outputs — filled by the adapter during/after streaming, persisted by the app
     #: What this turn did with its agent memory — see :data:`MemoryOutcome`. One discriminated
     #: value: which variant it is decides how (and whether) the turn is journalled. Left ``None``

@@ -386,7 +386,7 @@ def resume_approved(entry: ResumeEntry) -> bool:
     """Whether a resume entry approves its interrupt — the one reading the adapters run on and the
     replayed card shows. Only a ``resolved`` entry whose payload says ``approved`` is one; a
     ``cancelled`` entry or any other payload (the wire type is open) is a decline."""
-    return entry.status == "resolved" and isinstance(entry.payload, dict) and bool(entry.payload.get("approved"))
+    return entry.status == "resolved" and isinstance(entry.payload, dict) and entry.payload.get("approved") is True
 
 
 def resume_decisions_event(run_input: RunAgentInput) -> CustomEvent | None:

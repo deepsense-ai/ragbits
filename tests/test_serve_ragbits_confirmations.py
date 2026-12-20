@@ -26,11 +26,14 @@ from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext
 
 from .test_serve_ragbits_adapter import _handle, _StubAgent, _usage
 
-_REQUEST = ConfirmationRequest(
-    confirmation_id="c-1",
-    tool_name="send_email",
-    tool_description="Sends an email on your behalf",
-    arguments={"to": "a@b.c"},
+_REQUEST = ConfirmationRequest.model_validate(
+    {
+        "tool_call_id": "t1",
+        "confirmation_id": "c-1",
+        "tool_name": "send_email",
+        "tool_description": "Sends an email on your behalf",
+        "arguments": {"to": "a@b.c"},
+    }
 )
 
 

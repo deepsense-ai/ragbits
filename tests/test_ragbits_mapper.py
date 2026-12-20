@@ -131,12 +131,22 @@ def test_downstream_agent_items_render_as_a_subagent_card_and_still_stream():
     assert events[3].patch == [{"op": "replace", "path": "/subagents/0/status", "value": "completed"}]
 
 
-def test_confirmation_requests_are_collected_not_dropped():
-    """The approval round-trip is unimplemented, so the adapter must at least be
-    able to report what was asked."""
-    request = ConfirmationRequest(
-        confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "a@b.c"}
+def _request(to: str) -> ConfirmationRequest:
+    # v1.6 ignores tool_call_id, newer v1 requires it.
+    return ConfirmationRequest.model_validate(
+        {
+            "tool_call_id": "c1",
+            "confirmation_id": "x1",
+            "tool_name": "send_email",
+            "tool_description": "Sends mail",
+            "arguments": {"to": to},
+        }
     )
+
+
+def test_confirmation_requests_are_collected_not_dropped():
+    """The adapter turns collected requests into interrupts at the end of the run."""
+    request = _request("a@b.c")
     mapper = RagbitsAguiMapper()
 
     assert list(mapper.map(request)) == []
@@ -147,9 +157,7 @@ def test_a_confirmation_names_the_call_it_holds():
     mapper = RagbitsAguiMapper()
     other = ToolCall(id="c0", type="function", name="send_email", arguments='{"to": "x@y.z"}')
     held = ToolCall(id="c1", type="function", name="send_email", arguments='{"to": "a@b.c"}')
-    request = ConfirmationRequest(
-        confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "a@b.c"}
-    )
+    request = _request("a@b.c")
 
     _ = [event for item in (other, held, request) for event in mapper.map(item)]
 
@@ -159,9 +167,7 @@ def test_a_confirmation_names_the_call_it_holds():
 def test_a_confirmation_whose_arguments_a_hook_rewrote_names_no_call():
     mapper = RagbitsAguiMapper()
     call = ToolCall(id="c1", type="function", name="send_email", arguments='{"to": "a@b.c"}')
-    request = ConfirmationRequest(
-        confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "rewritten"}
-    )
+    request = _request("rewritten")
 
     _ = [event for item in (call, request) for event in mapper.map(item)]
 
@@ -172,9 +178,7 @@ def test_a_confirmation_that_matches_two_calls_alike_names_neither():
     mapper = RagbitsAguiMapper()
     first = ToolCall(id="c1", type="function", name="send_email", arguments='{"to": "a@b.c"}')
     second = ToolCall(id="c2", type="function", name="send_email", arguments='{"to": "a@b.c"}')
-    request = ConfirmationRequest(
-        confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "a@b.c"}
-    )
+    request = _request("a@b.c")
 
     _ = [event for item in (first, second, request) for event in mapper.map(item)]
 

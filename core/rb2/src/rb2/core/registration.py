@@ -287,6 +287,7 @@ class ChannelRoutedAdapter:
         self.by_channel = dict(by_channel)
         self.sdk = default.sdk
         self.memory_policy = memory_policy_of(default)
+        self.single_use_resumes = getattr(default, "single_use_resumes", False)
 
     def adapter_for(self, channel_id: str | None) -> AgentAdapter:
         """The adapter serving ``channel_id``'s turns: its own, else the agent's default."""

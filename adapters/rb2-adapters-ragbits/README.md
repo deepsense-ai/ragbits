@@ -139,7 +139,17 @@ A tool guarded by v1's `create_confirmation_hook` pauses the run. That pause bec
 answer comes back as a `resume` entry the adapter feeds into `AgentRunContext.tool_confirmations`
 (`ChatContext.tool_confirmations` on the application path).
 
-An interrupted turn deliberately **stores no memory**: v1 appends a "⏳ Awaiting user confirmation"
+The v2 server gives each approval card a fresh ID. Return all decisions for the latest turn
+together, from the same user and conversation. Only the boolean `true` approves a call.
+Edited arguments require a new proposal. A stale or incomplete batch returns `invalid_resume`.
+The server consumes the batch before running tools. If a turn fails after approval, check the
+external action before trying again. After upgrading, request fresh cards for pending actions.
+
+Use `prepare_agent` on a fresh agent for each turn. It guards against repeated calls to the same
+confirmed tool with identical arguments in a single run. A custom `ChatInterface` controls its
+own execution and must enforce that limit inside its handler.
+
+An interrupted turn deliberately **stores no agent memory** because v1 appends a "⏳ Awaiting user confirmation"
 tool result, and persisting that would tell the resume run the tool had already answered, so it
 would never re-issue the call. v1's confirmation id is a hash of hook + tool + arguments, so the
 re-run reproduces it and finds the approval. The corollary: if the model picks *different* arguments

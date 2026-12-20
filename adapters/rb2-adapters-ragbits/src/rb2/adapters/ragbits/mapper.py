@@ -25,7 +25,7 @@ Everything else maps by type:
 - tool progress payloads → a replaceable TOOL_EVENTS activity card (``ACTIVITY_SNAPSHOT`` +
   ``ACTIVITY_DELTA``), which is what v1's retired ``ragbits.clear_message`` became;
 - ``ConfirmationRequest`` → collected on :attr:`confirmations` for the adapter to report; the
-  answer round-trip is not implemented.
+  adapter sends the requests as interrupts and translates the answers on resume.
 
 The mapper is a pure state machine over ragbits objects — no I/O — so it is unit-testable without an
 LLM.
@@ -157,7 +157,7 @@ class RagbitsAguiMapper:
 
     def _hold_call(self, request: ConfirmationRequest) -> None:
         """Note the call a confirmation holds: ragbits streams every call of a turn before its hooks ask,
-        and the request carries the tool and its arguments but not the call's id.
+        and older v1 requests carry the tool and arguments without a call id.
 
         The one call of that tool with those arguments. A hook that rewrote the arguments, or two calls
         alike, leave the card naming no call, which shows the call as it ran rather than another as held.

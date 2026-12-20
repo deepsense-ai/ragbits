@@ -67,6 +67,7 @@ from ragbits.core.prompt.prompt import Prompt
 from .compaction import CompactionFailed, compact_history, compaction_calls, is_context_limit_error, trim_history
 from .confirmations import (
     confirmations_from_resume,
+    guard_repeated_calls,
     reset_pending_confirmations,
     run_finished,
     set_pending_confirmations,
@@ -272,6 +273,7 @@ def prepare_agent(agent: Agent[Any, Any, Any], history: list[dict]) -> Agent[Any
             "remember earlier turns. Pass the Prompt class (or a str prompt) instead.",
             agent.name or type(agent).__name__,
         )
+    guard_repeated_calls(agent)
     agent.history = list(history)
     agent.keep_history = True
     return agent
@@ -296,6 +298,7 @@ class RagbitsAgentAdapter:
     autocompact: bool = True
 
     sdk = "ragbits"
+    single_use_resumes = True
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -342,6 +345,7 @@ class RagbitsAgentAdapter:
         base = _with_attachments(without_instructions(prior), run_input, resuming=bool(approvals))
         mapper = RagbitsAguiMapper()
         token = set_artifact_sink(ArtifactSink())
+        approvals_token = set_pending_confirmations(approvals)
         compacted = False
         streamed_content = False
         try:
@@ -429,6 +433,7 @@ class RagbitsAgentAdapter:
             async for event in drain_artifacts(ctx):
                 yield event
         finally:
+            reset_pending_confirmations(approvals_token)
             reset_artifact_sink(token)
         yield run_finished(run_input, mapper.confirmations, mapper.confirmation_calls)
 
@@ -451,6 +456,7 @@ class RagbitsFunctionAdapter:
     fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
     sdk: str = "ragbits"
+    single_use_resumes = True
     # Context-window rescue. A consumer function cannot be safely re-run — its side
     # effects already happened — so the rescue is memory-only: shorten the STORED history so the
     # user's next message fits, and fail this turn readably. The function owns its model, so this

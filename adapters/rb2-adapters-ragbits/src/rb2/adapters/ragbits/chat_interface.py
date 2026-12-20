@@ -501,6 +501,7 @@ class RagbitsChatAdapter:
 
     interface: ChatInterface
     sdk: str = "ragbits_chat"
+    single_use_resumes = True
     # Context-window rescue, memory-only: the interface owns its agent, so a failed
     # turn cannot be retried here — only the stored history can be shortened so the next one fits.
     autocompact: bool = True
