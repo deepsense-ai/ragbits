@@ -98,6 +98,52 @@ async def test_factory_is_lazy_and_creates_one_agent_per_concurrent_turn():
         assert history[1]["parts"][0]["content"] == reply
 
 
+async def test_factory_receives_declared_turn_inputs_fresh_each_turn():
+    seen = []
+
+    def by_keyword(*, settings, user_context):
+        seen.append((user_context.conversation_id, settings))
+        return Agent(TestModel(custom_output_text=settings.get("reply", "default")))
+
+    def by_kwargs(**inputs):
+        seen.append(sorted(inputs))
+        return Agent(TestModel(custom_output_text="kwargs"))
+
+    def only_context(user_context):
+        seen.append(user_context.conversation_id)
+        return Agent(TestModel(custom_output_text="context"))
+
+    app = rb2.create_app().add_agent(factory=by_keyword, name="tuned")
+    app.add_agent(factory=by_kwargs, name="open")
+    app.add_agent(factory=only_context, name="narrow")
+    app.inspect_features()
+    assert seen == []
+    adapters = build_adapters_for(app.agents())
+    first = _turn("one", conversation="a")
+    first.extras["settings"] = {"values": {"reply": "tuned"}}
+    assert await _reply(adapters["tuned"], first) == "tuned"
+    assert await _reply(adapters["tuned"], _turn("two", conversation="b")) == "default"
+    assert await _reply(adapters["open"], _turn("three")) == "kwargs"
+    assert await _reply(adapters["narrow"], _turn("four", conversation="c")) == "context"
+    assert seen == [("a", {"reply": "tuned"}), ("b", {}), ["settings", "user_context"], "c"]
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda user_input: None,
+        lambda user_context, extra: None,
+        lambda user_context, /: None,
+        lambda *, agent_history: None,
+    ],
+)
+def test_factory_rejects_undeclarable_inputs(factory):
+    app = rb2.create_app()
+    with pytest.raises(TypeError, match="support.*factory.*user_context, settings"):
+        app.add_agent(factory=factory, name="support")
+    assert app.agents() == {}
+
+
 def test_factory_sees_only_admitted_turn_context(db_conn, tenant, monkeypatch):
     from fastapi.testclient import TestClient
 

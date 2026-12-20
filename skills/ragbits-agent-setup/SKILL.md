@@ -46,7 +46,8 @@ if __name__ == "__main__":
 Choose one default registration for each name. Use `app.add_agent(agent, name=...)` for a
 reusable object. Use `app.add_agent(factory=build_agent, name=...)` for an agent built with
 the current caller's tools or configuration. Pass a synchronous function that takes no
-arguments. It runs once per turn after identity and capabilities have been resolved.
+arguments or declares `user_context` and `settings` by keyword. It runs once per turn after
+identity and capabilities have been resolved.
 
 Pydantic AI is the default. Set `framework="openai_agents"` for OpenAI or `framework="langgraph"`
 for a compiled graph with a `messages` field and no checkpointer. With `framework="ragbits"`,

@@ -65,9 +65,10 @@ The example serves the API headlessly. For the chat UI and console, follow
 For a v1 `ChatInterface`, install `rb2-adapters-ragbits[chat]` and use
 [`serve_chat_interface`](https://ragbits.dev/migration.html).
 
-Pass a reusable SDK object or a synchronous zero-argument `factory=` that creates an agent
-once per turn. Ragbits v1 requires a fresh agent with a string prompt. For LangGraph, compile
-a graph with a `messages` channel and leave checkpointing off. Ragbits stores the graph state.
+Pass a reusable SDK object or a synchronous `factory=` that creates an agent once per turn.
+The factory takes no arguments or declares `user_context` and `settings` by keyword.
+Ragbits v1 requires a fresh agent with a string prompt. For LangGraph, compile a graph with a
+`messages` channel and leave checkpointing off. Ragbits stores the graph state.
 
 A conversation stays with the agent that answered its first turn. Keep the registered name
 stable across deployments. For a class adapter, `sdk=` sets that name. Each channel override

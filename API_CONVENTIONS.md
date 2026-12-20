@@ -41,7 +41,8 @@ adapter, extension, channel, theme, provider or app hook belongs.
   retain the previous caps. The separate `enabled` switch defaults to true.
   `reset_upload_limits()` restores all caps without changing that switch.
 - Register SDK objects with `app.add_agent(agent, name=...)`. For a fresh agent per turn,
-  pass a synchronous zero-argument `factory=` instead. Validate the object at registration
+  pass a synchronous `factory=` instead. It takes no arguments or declares `user_context` and
+  `settings` by keyword, like a handler. Validate the object at registration
   or when the factory returns. Both forms use the selected adapter's `agent_runner`
   (`rb2.adapter.AgentRunner`) and share the function adapter's memory and channel routing.
 - Register functions with `app.agent`, or imperatively with `app.add_agent(handler=fn, name=...)`,

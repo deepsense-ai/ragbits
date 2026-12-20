@@ -85,7 +85,22 @@ class AgentFunction(Protocol):
 _ATTACHMENT_KINDS_ATTR = "_attachment_kinds"
 
 _AGENT_ARGUMENTS = tuple(key for key in inspect.signature(AgentFunction.__call__).parameters if key != "self")
+#: The turn inputs an ``add_agent`` factory may declare by keyword. Both come from the admitted turn.
+_FACTORY_ARGUMENTS = ("user_context", "settings")
 _Handler = Callable[..., AsyncIterator[Any]]
+
+
+def _declared_inputs(fn: Callable[..., Any], names: tuple[str, ...]) -> tuple[str, ...]:
+    """The ``names`` that ``fn`` takes by keyword, all of them with ``**kwargs``, in ``names`` order.
+
+    Raises ``TypeError`` or ``ValueError`` when ``fn`` cannot be called with exactly those keywords.
+    """
+    signature = inspect.signature(fn)
+    params = signature.parameters
+    accepts_all = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
+    inputs = tuple(key for key in names if accepts_all or key in params)
+    signature.bind(**dict.fromkeys(inputs))
+    return inputs
 
 
 class _SelectedInputs:
@@ -107,11 +122,7 @@ def _agent_function(handler: _Handler, name: str) -> AgentFunction:
     if isinstance(handler, _SelectedInputs):
         return handler
     try:
-        signature = inspect.signature(handler)
-        params = signature.parameters
-        accepts_all = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
-        inputs = tuple(key for key in _AGENT_ARGUMENTS if accepts_all or key in params)
-        signature.bind(**dict.fromkeys(inputs))
+        inputs = _declared_inputs(handler, _AGENT_ARGUMENTS)
     except (TypeError, ValueError) as exc:
         raise TypeError(
             f"agent {name!r}: {exc}. Declare the inputs you use by keyword: {', '.join(_AGENT_ARGUMENTS)}"
@@ -216,10 +227,14 @@ class AgentRunner(Generic[_AgentT]):
 
 @dataclass(frozen=True)
 class NativeAgent:
-    """An app's choice of a shared SDK object or a new one per turn."""
+    """An app's choice of a shared SDK object or a new one per turn.
+
+    A factory declares by keyword the turn inputs it uses, ``user_context`` and ``settings``, or
+    none. A factory accepting ``**kwargs`` receives both.
+    """
 
     agent: object | None
-    factory: Callable[[], object] | None
+    factory: Callable[..., object] | None
 
     def bind(self, name: str, framework: str) -> _Handler:
         if (self.agent is None) == (self.factory is None):
@@ -260,11 +275,19 @@ class NativeAgent:
             if runner.factory_required:
                 raise TypeError(f"agent {name!r}: {framework!r} needs a fresh agent per turn. Pass factory=...")
             checked(self.agent)
+            inputs: tuple[str, ...] = ()
         else:
-            _validate_factory(factory, name)
+            inputs = _factory_inputs(factory, name)
 
-        def handle_turn(user_input: str, agent_history: Any, user_context: UserContext) -> AsyncIterator[Any]:
-            agent = self.agent if factory is None else checked(factory())
+        def handle_turn(
+            user_input: str, agent_history: Any, user_context: UserContext, settings: dict[str, Any]
+        ) -> AsyncIterator[Any]:
+            if factory is None:
+                agent = self.agent
+            else:
+                # Called afresh every turn with that turn's inputs; nothing is cached across turns.
+                available = {"user_context": user_context, "settings": settings}
+                agent = checked(factory(**{key: available[key] for key in inputs}))
             return runner.run(agent, user_input, agent_history, user_context)
 
         setattr(handle_turn, _ATTACHMENT_KINDS_ATTR, runner.attachment_kinds)
@@ -331,15 +354,18 @@ def _frameworks_for_type(cls: type) -> list[str]:
     return sorted(frameworks)
 
 
-def _validate_factory(factory: Callable[[], object], name: str) -> None:
-    """Check the call shape without reading per-turn state or constructing an agent."""
+def _factory_inputs(factory: Callable[..., object], name: str) -> tuple[str, ...]:
+    """Check the call shape and return the turn inputs it declares, without constructing an agent."""
     for fn in (factory, getattr(factory, "__call__", None)):
         if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn) or inspect.isgeneratorfunction(fn):
             raise TypeError(f"agent {name!r}: factory must return an SDK object synchronously")
     try:
-        inspect.signature(factory).bind()
+        return _declared_inputs(factory, _FACTORY_ARGUMENTS)
     except (TypeError, ValueError) as exc:
-        raise TypeError(f"agent {name!r}: factory must be callable without arguments: {exc}") from exc
+        raise TypeError(
+            f"agent {name!r}: factory must be callable without arguments or with the keywords it declares "
+            f"from {', '.join(_FACTORY_ARGUMENTS)}: {exc}"
+        ) from exc
 
 
 @dataclass(frozen=True)

@@ -347,7 +347,7 @@ class RagbitsApp:
         agent: None = None,
         *,
         name: str,
-        factory: Callable[[], object],
+        factory: Callable[..., object],
         handler: None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
@@ -374,7 +374,7 @@ class RagbitsApp:
         agent: object | None = None,
         *,
         name: str,
-        factory: Callable[[], object] | None = None,
+        factory: Callable[..., object] | None = None,
         handler: Callable[..., AsyncIterator[Any]] | None = None,
         framework: str | None = None,
         extensions: Sequence[str] | None = None,
@@ -383,15 +383,21 @@ class RagbitsApp:
     ) -> RagbitsApp:
         """Serve an agent under a stable name, with the same options as ``@app.agent``.
 
-        Pass exactly one of a reusable SDK agent, a synchronous zero-argument ``factory`` called
+        Pass exactly one of a reusable SDK agent, a synchronous ``factory`` called
         once per turn, or an agent function as ``handler=``. For an SDK agent or a factory the
         adapter supplies the new input and stored history and records memory and usage. A
         ``handler`` is registered exactly as ``@app.agent(name=...)`` registers it — use it when
         you need to customize the SDK call without a decorator.
+        Factories may declare ``user_context`` and ``settings`` by keyword.
 
             app.add_agent(agent, name="helpdesk")  # framework inferred from the object
             app.add_agent(factory=build_agent, name="travel", framework="openai_agents")
             app.add_agent(handler=stream_travel, name="travel_custom")
+
+            def build_for(settings):  # or (user_context), (user_context, settings)
+                return Agent(settings.get("model", "test"))
+
+            app.add_agent(factory=build_for, name="tuned")
 
         Without ``framework=``, a shared object selects the one installed adapter whose
         ``agent_runner`` accepts it; two matches raise ``ValueError``, and no match keeps the

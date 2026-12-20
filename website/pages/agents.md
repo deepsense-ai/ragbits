@@ -36,7 +36,9 @@ The adapter passes each new message and the stored SDK history to the agent. It 
 
 ### Build a fresh agent per turn {#build-a-fresh-agent-per-turn}
 
-Pass a synchronous function that takes no arguments as `factory=`. Ragbits calls it once per turn after resolving the caller's identity and capabilities. The factory can read current configuration, call `rb2.current_context()` or build the caller's tools. It never runs during registration or feature inspection.
+Pass a synchronous function as `factory=`. Ragbits calls it once per turn after resolving the caller's identity and capabilities. The factory can read current configuration, call `rb2.current_context()` or build the caller's tools. It never runs during registration or feature inspection.
+
+The factory takes no arguments, or declares by keyword the turn inputs it uses: `user_context` and `settings`, the same values an [agent function](#the-agent-function) receives. A factory accepting `**kwargs` receives both. Ragbits checks the signature at registration and passes each turn its own values.
 
 ```python
 from agents import Agent
@@ -48,6 +50,13 @@ def build_agent():
 
 
 app.add_agent(factory=build_agent, name="helpdesk", framework="openai_agents")
+```
+
+To choose the model from the caller's [settings](ext-settings.html), declare `settings`:
+
+```python
+def build_agent(settings):
+    return Agent(name="Helpdesk", model=settings.get("model", "gpt-4o-mini"), tools=build_tools())
 ```
 
 Pass the function itself. Calling `build_agent()` at registration would build one shared object before any caller's tools are available. For asynchronous setup or additional run arguments, use an agent function.
