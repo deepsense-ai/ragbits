@@ -141,6 +141,40 @@ class TestPreToolExecution:
         assert result.decision == "deny"
 
     @pytest.mark.asyncio
+    async def test_confirmation_does_not_approve_same_tool_with_other_arguments(self, ask_hook: PreToolCallback):
+        """Approving a call must not approve the same tool with different arguments (#969 follow-up)."""
+        manager: HookManager = HookManager(hooks=[Hook(event_type=EventType.PRE_TOOL, callback=ask_hook)])
+        approved_id = make_confirmation_id("ask_hook", "test_tool", {"arg1": "value1"})
+        ctx: AgentRunContext = AgentRunContext(
+            tool_confirmations=[{"confirmation_id": approved_id, "tool_name": "test_tool", "confirmed": True}]
+        )
+        other_call = ToolCall.model_validate(
+            {"id": "call_2", "type": "function", "name": "test_tool", "arguments": '{"arg1": "other"}'}
+        )
+
+        result, confirmation = await manager.execute_pre_tool(other_call, ctx)
+
+        assert result.decision == "ask"
+        assert confirmation is not None
+        assert confirmation.arguments == {"arg1": "other"}
+
+    @pytest.mark.asyncio
+    async def test_tool_name_fallback_does_not_match_different_tool(
+        self, tool_call: ToolCall, ask_hook: PreToolCallback
+    ):
+        """A confirmation for one tool never applies to another tool."""
+        manager: HookManager = HookManager(hooks=[Hook(event_type=EventType.PRE_TOOL, callback=ask_hook)])
+
+        ctx: AgentRunContext = AgentRunContext(
+            tool_confirmations=[{"confirmation_id": "some_id", "tool_name": "other_tool", "confirmed": True}]
+        )
+        result, confirmation = await manager.execute_pre_tool(tool_call, ctx)
+
+        assert result.decision == "ask"
+        assert confirmation is not None
+        assert confirmation.tool_name == "test_tool"
+
+    @pytest.mark.asyncio
     async def test_chaining(
         self, tool_call: ToolCall, context: AgentRunContext, pre_tool_add_field: Callable[..., PreToolCallback]
     ):

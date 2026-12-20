@@ -321,11 +321,15 @@ class RagbitsAPI:
             chat_context.session_id = session_id
             chat_context.user = authenticated_user
 
-        # Verify state signature if provided
-        if "state" in request.context and "signature" in request.context:
-            state = request.context["state"]
-            signature = request.context["signature"]
-            if not ChatInterface.verify_state(state, signature):
+        # State must carry a valid server signature: missing or wrong signatures are rejected alike
+        if "state" in request.context or "signature" in request.context:
+            state = request.context.get("state", {})
+            signature = request.context.get("signature", "")
+            if (
+                not isinstance(signature, str)
+                or not signature.isascii()
+                or not ChatInterface.verify_state(state, signature)
+            ):
                 logger.warning(f"Invalid state signature received for message {chat_context.message_id}")
                 record_metric(
                     ChatCounterMetric.API_ERROR_COUNT,
