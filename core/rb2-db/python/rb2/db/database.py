@@ -9,7 +9,7 @@ a security boundary; extensions are in-process trusted code.
 The write discipline (fundamental to the serving layer):
 
 - redb has ONE writer at a time. A write transaction is opened, used, and committed within a
-  single synchronous call frame — usually a worker thread via ``asyncio.to_thread``. **Never
+  single synchronous call frame — usually a worker thread in the loop's executor. **Never
   hold a WriteView across an ``await`` or any agent/network I/O**: it would stall every other
   writer in the process for an unbounded time.
 - Reads are MVCC snapshots: never block, never blocked.
@@ -29,7 +29,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -250,11 +250,17 @@ class WriteView(ReadView):
     def put(self, table: TableRef | str, key: tuple, value: dict) -> None:
         name = self._check(table)
         packed, raw = keys.pack_key(*key), values.dumps(value)
+        # A caller may reuse or mutate nested fields before commit. Capture the row
+        # as readers will see it, before the codec transforms it for storage.
+        journal = self.journal
+        snapshot = None
+        if journal is not None and journal.replicating is not None and name in journal.replicating:
+            snapshot = values.loads(raw)
         if self._codec is not None:
             raw = self._codec.encode(name, packed, raw)
         self._txn.put(name, packed, raw)
-        if self.journal is not None:
-            self.journal.record(name, tuple(key), value)
+        if journal is not None and snapshot is not None:
+            journal.record(name, tuple(key), snapshot)
 
     def delete(self, table: TableRef | str, key: tuple) -> bool:
         name = self._check(table)
@@ -340,6 +346,12 @@ def _claim_private_file(path: Path) -> None:
             )
 
 
+def _submit_worker(run: Callable[[], T]) -> asyncio.Future[T]:
+    # asyncio.run() cancels every Task on shutdown, including a shielded to_thread Task.
+    # Keep the executor Future directly so its result still tracks the actual worker.
+    return asyncio.get_running_loop().run_in_executor(None, copy_context().run, run)
+
+
 async def _joined_write(run: Callable[[], T]) -> T:
     """``run()`` on a worker thread, joined even when the caller is cancelled.
 
@@ -348,7 +360,7 @@ async def _joined_write(run: Callable[[], T]) -> T:
     under a live transaction deadlocks. So cancellation, repeated or not, waits for ``run()`` to
     return before it propagates.
     """
-    task = asyncio.ensure_future(asyncio.to_thread(run))
+    task = _submit_worker(run)
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -363,6 +375,12 @@ async def _joined_write(run: Callable[[], T]) -> T:
         raise
 
 
+@dataclass
+class _WriteScope:
+    # Copies of this context can outlive the transaction, e.g. a scheduled notification.
+    active: bool = True
+
+
 class Database:
     """One open redb file. Thread-safe; hand it around freely — views are cheap."""
 
@@ -370,11 +388,13 @@ class Database:
         self._native = native
         self._codec = codec
         self.path = path
-        # asyncio primitives bind to the loop they first wait on; a long-lived Database can
-        # legitimately serve many consecutive loops (test sessions), so key them per loop,
-        # weakly so dead loops don't accumulate. Same pattern the old psycopg conn_lock used.
-        self._loop_state: weakref.WeakKeyDictionary[Any, dict[str, Any]] = weakref.WeakKeyDictionary()
-        self._loop_state_guard = threading.Lock()
+        # A contended asyncio.Lock retains its loop. Keep the lock itself weak, so only
+        # active writers and waiters keep the gate (and the loop) alive.
+        self._gates: weakref.WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
+        self._gates_guard = threading.Lock()
+        self._writing: ContextVar[_WriteScope | None] = ContextVar("ragbits_writing", default=None)
         #: Full names of every replicating table, set by :func:`~rb2.db.apply_schemas` from the
         #: modules' declarations; ``None`` until a schema has been applied. What a
         #: :class:`ChangeJournal` filters on.
@@ -388,7 +408,8 @@ class Database:
         self.outbox_writer: OutboxWriter | None = None
         #: Called after a write transaction that carried a journal with changes has committed
         #: (the commit, not a clock, triggers the replication drain). Runs on the
-        #: committing thread, so a hook must only signal — never block or write.
+        #: committing thread after the transaction ends. Keep hooks short and avoid
+        #: triggering another journalled commit recursively.
         self._commit_hooks: list[Callable[[ChangeJournal], None]] = []
         self._claim: ContextVar[ConversationClaim | None] = ContextVar("ragbits_conversation_claim", default=None)
         self._claimed: set[tuple[str, str]] = set()
@@ -501,6 +522,7 @@ class Database:
 
     def try_claim_conversation(self, tenant: str, conversation_id: str) -> ConversationClaim | None:
         """Try admission without queueing behind another run; call on a worker thread."""
+        self._check_write_slot()
         started = time.monotonic()
         native = self._require_native()
         if hasattr(native, "try_claim_conversation"):
@@ -529,12 +551,12 @@ class Database:
 
     async def aclaim_conversation(self, tenant: str, conversation_id: str) -> ConversationClaim | None:
         """Cancellable admission; a claim acquired after cancellation is immediately released."""
-        task = asyncio.create_task(asyncio.to_thread(self.try_claim_conversation, tenant, conversation_id))
+        task = _submit_worker(lambda: self.try_claim_conversation(tenant, conversation_id))
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
 
-            def release_result(done: asyncio.Task) -> None:
+            def release_result(done: asyncio.Future[ConversationClaim | None]) -> None:
                 if not done.cancelled() and done.exception() is None:
                     claim = done.result()
                     if claim is not None:
@@ -570,6 +592,7 @@ class Database:
     def on_commit(self, hook: Callable[[ChangeJournal], None]) -> Callable[[], None]:
         """Register ``hook(journal)`` to run right after a journalled write transaction commits
         with at least one replicating change; returns the function that unregisters it."""
+        _check_callback(hook, "on_commit")
         self._commit_hooks.append(hook)
 
         def remove() -> None:
@@ -577,6 +600,11 @@ class Database:
                 self._commit_hooks.remove(hook)
 
         return remove
+
+    def _check_write_slot(self) -> None:
+        scope = self._writing.get()
+        if scope is not None and scope.active:
+            raise RuntimeError("nested database write would deadlock. Use the existing WriteView instead")
 
     @contextmanager
     def write_sync(self, module_id: str | None = None, *, replicate: Context | bool = True) -> Iterator[WriteView]:
@@ -594,6 +622,7 @@ class Database:
         switches the journal off for the transaction — the explicit and only exemption, for
         eviction, the body of an erasure, and a local purge when an aggregate is the record.
         """
+        self._check_write_slot()
         started = time.monotonic()
         if replicate is False:
             journal, context = None, None
@@ -601,6 +630,8 @@ class Database:
             journal = ChangeJournal(self.replicating)
             context = replicate if isinstance(replicate, Context) else Context()
         txn = self._require_native().begin_write()
+        scope = _WriteScope()
+        token = self._writing.set(scope)
         try:
             claim = self._claim.get()
             if claim is not None:
@@ -610,7 +641,7 @@ class Database:
                 assert context is not None
                 # The writer sees every namespace: the outbox is the core's table, the
                 # transaction may be an extension's; its own puts are not journaled.
-                self.outbox_writer(WriteView(txn, None, None, codec=self._codec), journal, context)
+                _sync_result(self.outbox_writer(WriteView(txn, None, None, codec=self._codec), journal, context))
             if claim is not None:
                 claim.validate(txn)
         except BaseException:
@@ -618,13 +649,9 @@ class Database:
             raise
         else:
             txn.commit()
-            if journal is not None and journal.changes:
-                for hook in list(self._commit_hooks):
-                    try:
-                        hook(journal)
-                    except Exception:  # a signalling hook never fails the committed write
-                        logger.exception("commit hook failed (path=%s)", self.path)
         finally:
+            scope.active = False
+            self._writing.reset(token)
             elapsed = time.monotonic() - started
             if elapsed > SLOW_WRITE_TXN_SECONDS:
                 logger.warning(
@@ -634,16 +661,23 @@ class Database:
                     self.path,
                 )
 
+        if journal is not None and journal.changes:
+            for hook in list(self._commit_hooks):
+                try:
+                    _sync_result(hook(journal))
+                except Exception:  # a signalling hook never fails the committed write
+                    logger.exception("commit hook failed (path=%s)", self.path)
+
     # -- async access ------------------------------------------------------------------------
 
-    def _state(self) -> dict[str, Any]:
+    def _write_gate(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
-        with self._loop_state_guard:
-            state = self._loop_state.get(loop)
-            if state is None:
-                state = {"write_gate": asyncio.Lock()}
-                self._loop_state[loop] = state
-            return state
+        with self._gates_guard:
+            gate = self._gates.get(loop)
+            if gate is None:
+                gate = asyncio.Lock()
+                self._gates[loop] = gate
+            return gate
 
     async def awrite(
         self, fn: Callable[[WriteView], T], module_id: str | None = None, *, replicate: Context | bool = True
@@ -655,7 +689,8 @@ class Database:
         Cancellation waits for a started transaction to finish before it propagates.
         """
         _check_callback(fn, "awrite")
-        async with self._state()["write_gate"]:
+        self._check_write_slot()
+        async with self._write_gate():
 
             def run() -> T:
                 with self.write_sync(module_id, replicate=replicate) as view:
@@ -675,4 +710,5 @@ class Database:
         return await asyncio.to_thread(run)
 
     def compact(self) -> bool:
+        self._check_write_slot()
         return self._require_native().compact()

@@ -14,6 +14,7 @@ import string
 import subprocess
 import sys
 import threading
+from contextvars import copy_context
 
 import pytest
 from rb2.db import (
@@ -264,6 +265,117 @@ async def test_cancelled_write_preserves_cancellation_when_the_worker_fails(db):
     assert await db.aread(lambda view: view.get(table, ("key",))) is None
 
 
+async def test_cancelled_gate_waiter_never_writes_or_releases_the_next_writer_early(db):
+    import gc
+
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def first(txn):
+        entered.set()
+        assert release.wait(5)
+        calls.append("first")
+
+    running = asyncio.create_task(db.awrite(first))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        gc.collect()  # The active writer must keep the weakly cached gate alive.
+        waiter = asyncio.create_task(db.awrite(lambda txn: calls.append("cancelled")))
+        last = asyncio.create_task(db.awrite(lambda txn: calls.append("last")))
+        await asyncio.sleep(0)
+        running.cancel()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert not running.done() and not last.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    await last
+    assert calls == ["first", "last"]
+
+
+def test_loop_shutdown_joins_active_write_and_releases_late_claim(db, monkeypatch):
+    # asyncio.run cancels every remaining task at once, including any shielded worker tasks.
+    writing, claiming, release = threading.Event(), threading.Event(), threading.Event()
+    original = db.try_claim_conversation
+    finished = []
+
+    def delayed_claim(*args):
+        claiming.set()
+        assert release.wait(5)
+        return original(*args)
+
+    def slow(txn):
+        writing.set()
+        assert release.wait(5)
+        txn.put("core/rows", (1,), {})
+        finished.append("worker")
+
+    async def write():
+        try:
+            await db.awrite(slow)
+        finally:
+            finished.append("caller")
+
+    async def main():
+        tasks = [asyncio.create_task(write()), asyncio.create_task(db.aclaim_conversation("t", "c"))]
+        assert await asyncio.to_thread(writing.wait, 5)
+        assert await asyncio.to_thread(claiming.wait, 5)
+        assert all(not task.done() for task in tasks)
+        asyncio.get_running_loop().call_later(0.05, release.set)
+
+    monkeypatch.setattr(db, "try_claim_conversation", delayed_claim)
+    asyncio.run(main())
+    assert finished == ["worker", "caller"]
+    successor = original("t", "c")
+    assert successor is not None
+    successor.close()
+
+
+def test_contended_writes_do_not_retain_closed_event_loops(db):
+    import gc
+    import weakref
+
+    async def contend():
+        await asyncio.gather(*(db.awrite(lambda txn: None) for _ in range(3)))
+        return weakref.ref(asyncio.get_running_loop())
+
+    loops = [asyncio.run(contend()) for _ in range(2)]
+    gc.collect()
+    assert all(loop() is None for loop in loops)
+
+
+async def test_nested_writes_fail_before_waiting_for_the_same_writer(db, monkeypatch):
+    # Refuse a second native begin in the test too, so a regression fails without hanging CI.
+    native = db._native
+
+    class GuardedBackend:
+        def begin_write(self):
+            pytest.fail("nested write reached the backend")
+
+    def callback(txn):
+        with monkeypatch.context() as patch:
+            patch.setattr(db, "_native", GuardedBackend())
+            with pytest.raises(RuntimeError, match="nested"):
+                with db.write_sync():
+                    pytest.fail("entered nested transaction")
+            with pytest.raises(RuntimeError, match="nested"):
+                asyncio.run(db.awrite(lambda inner: None))
+        assert db._native is native
+        return copy_context()
+
+    copied = await db.awrite(callback)
+
+    # Contexts captured by a signal or post-commit hook may run after this write has ended.
+    def follow_up():
+        with db.write_sync() as txn:
+            txn.put("core/rows", (1,), {})
+
+    copied.run(follow_up)
+
+
 def test_second_process_open_fails(tmp_path):
     db = Database.open(tmp_path / "test.redb")
     try:
@@ -311,6 +423,60 @@ def test_outbox_commits_with_scoped_writes(db):
     with db.read() as view:
         assert view.get("core/rows", ("key",)) == {}
         assert view.get("outbox/pending", (1,)) == {"changes": 1}
+
+
+def test_outbox_sees_each_serialized_row_when_a_value_is_reused(db):
+    apply_schemas(db, {"core": Schema(version=1, tables=[TableSpec("rows", key=("id",))])})
+    changes = []
+    db.outbox_writer = lambda view, journal, context: changes.extend(journal.changes)
+    row = {"nested": ["one"]}
+    with db.write_sync("core") as txn:
+        txn.put("core/rows", (1,), row)
+        row["nested"].append("two")
+        txn.put("core/rows", (2,), row)
+        row["nested"].clear()
+    with db.read() as view:
+        assert changes == [("core/rows", key, value) for key, value in view.prefix("core/rows")]
+
+
+def test_deferred_outbox_aborts_the_whole_transaction(db):
+    apply_schemas(db, {"core": Schema(version=1, tables=[TableSpec("rows", key=("id",))])})
+
+    async def deferred():
+        raise AssertionError("deferred callback ran")
+
+    def writer(view, journal, context):
+        view.put("outbox/pending", (1,), {"changes": len(journal)})
+        return deferred()
+
+    db.outbox_writer = writer
+    with pytest.raises(TypeError, match="awaitable"):
+        with db.write_sync() as txn:
+            txn.put("core/rows", (1,), {})
+    with db.read() as view:
+        assert view.get("core/rows", (1,)) is None
+        assert view.get("outbox/pending", (1,)) is None
+
+
+def test_deferred_commit_hook_is_rejected_at_registration(db):
+    async def async_hook(journal):
+        raise AssertionError("deferred callback ran")
+
+    with pytest.raises(TypeError, match="synchronous"):
+        db.on_commit(async_hook)
+
+
+async def test_commit_hook_can_start_a_separate_sync_transaction(db):
+    apply_schemas(db, {"core": Schema(version=1, tables=[TableSpec("rows", key=("id",))])})
+
+    def follow_up(journal):
+        with db.write_sync(replicate=False) as txn:
+            txn.put("core/rows", (2,), txn.get("core/rows", (1,)))
+
+    db.on_commit(follow_up)
+    await db.awrite(lambda txn: txn.put("core/rows", (1,), {"value": 1}))
+    with db.read() as view:
+        assert view.get("core/rows", (2,)) == {"value": 1}
 
 
 def test_ordered_binary_keys_and_empty_table_discovery(db):
@@ -750,6 +916,21 @@ def test_apply_schemas_refuses_downgrade_and_missing_upgrade(db):
     apply_schemas(db, {"auth": Schema(version=1, tables=[])})
     with pytest.raises(SchemaVersionError, match="no upgrade path"):
         apply_schemas(db, {"auth": Schema(version=2, tables=[])})
+
+
+def test_deferred_upgrade_rolls_back_rows_and_version_stamp(db):
+    initial = {"core": Schema(version=1)}
+    apply_schemas(db, initial)
+
+    def upgrade(view, from_version):
+        view.put("core/rows", (1,), {})
+        return (i for i in range(1))
+
+    with pytest.raises(TypeError, match="generator"):
+        apply_schemas(db, {"core": Schema(version=2, upgrade=upgrade)})
+    assert apply_schemas(db, initial) == {"core": "current (v1)"}
+    with db.read() as view:
+        assert view.get("core/rows", (1,)) is None
 
 
 def test_close_is_idempotent_and_releases_file_for_reopen(tmp_path):

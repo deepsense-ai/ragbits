@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
-from .database import Database, WriteView
+from .database import Database, WriteView, _sync_result
 from .tables import KeyColumn, TableRef, TableSpec
 
 __all__ = [
@@ -146,7 +146,7 @@ def apply_schemas(
                     raise SchemaVersionError(
                         f"module {module_id!r} has no upgrade path from v{stored} to v{schema.version}"
                     )
-                schema.upgrade(view.scoped(module_id), stored)
+                _sync_result(schema.upgrade(view.scoped(module_id), stored))
                 actions[module_id] = f"upgraded v{stored} -> v{schema.version}"
             stamp = {"version": schema.version}
             effective_owner = stored_owner if stored_owner is not None else owner
