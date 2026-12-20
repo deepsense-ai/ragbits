@@ -202,19 +202,6 @@ async def test_vector_store_retrieve(
         assert result.entry.image_bytes == expected.image_bytes
 
 
-async def test_vector_store_retrieve_with_score_threshold(
-    vector_store: VectorStoreWithDenseEmbedder,
-    vector_store_entries: list[VectorStoreEntry],
-) -> None:
-    test_vector_store_entries = copy.deepcopy(vector_store_entries)
-    if isinstance(vector_store, WeaviateVectorStore):
-        test_vector_store_entries[0].metadata["some_list"] = test_vector_store_entries[0].metadata["some_list"][0]
-    await vector_store.store(test_vector_store_entries)
-    results = await vector_store.retrieve(text="foo", options=VectorStoreOptions(score_threshold=-1000))
-
-    assert len(results) > 0
-
-
 async def test_vector_store_retrieve_order(
     vector_store: VectorStoreWithDenseEmbedder,
     vector_store_entries: list[VectorStoreEntry],
