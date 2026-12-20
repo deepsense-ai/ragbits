@@ -55,14 +55,21 @@ Pass the function itself. Calling `build_agent()` at registration would build on
 To control the SDK call, replace the `app.add_agent(...)` line in the first example with this function. It shows the default Pydantic AI call explicitly.
 
 ```python
-from rb2.adapters.pydantic import build_input, stream_run
+from rb2.adapters.pydantic import build_input, deferred_tool_results, stream_run
 
 
 @app.agent(name="helpdesk")
 def handle_turn(user_input, agent_history, user_context):
     prompt = build_input(user_input, user_context)
-    return stream_run(agent.run_stream_events(prompt, message_history=agent_history))
+    results = deferred_tool_results(agent_history)
+    if results is not None and not prompt:
+        prompt = None  # answering an ask_user form: the answers are the input
+    return stream_run(
+        agent.run_stream_events(prompt, message_history=agent_history, deferred_tool_results=results)
+    )
 ```
+
+`deferred_tool_results` passes the user's answers to an `ask_user_tool()` form back to the model. The agent's `output_type` must include `DeferredToolRequests` for that tool. The helper returns `None` unless the previous run ended on a form, so an agent without the tool can leave it out. `app.add_agent` makes the same call for a shared agent and a factory.
 
 **Declare only the inputs you use.** Ragbits passes them by name, in any order. For a text-only agent you can use just `user_input` and `agent_history`. Add `user_context` to handle files or read the caller's identity. A handler with `**kwargs` receives all five inputs. Registration catches misspelled required names and positional-only inputs.
 

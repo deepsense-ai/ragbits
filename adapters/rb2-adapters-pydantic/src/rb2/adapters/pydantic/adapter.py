@@ -71,7 +71,13 @@ from rb2.adapter import (
 
 from .compaction import CompactionFailed, compact_history, is_context_limit
 from .context import context_agui_event
-from .questions import is_questionnaire, questionnaire_interrupt, reset_resume_entries, set_resume_entries
+from .questions import (
+    deferred_tool_results,
+    is_questionnaire,
+    questionnaire_interrupt,
+    reset_resume_entries,
+    set_resume_entries,
+)
 from .recording import llm_call_rows
 from .runner import _compaction_llm_calls, _usage_dict
 
@@ -517,7 +523,15 @@ def build_input(text: str, user_context: UserContext) -> str | list[UserContent]
 
 
 def _run_agent(agent: Agent, text: str, history: list, context: UserContext) -> AsyncIterator[Any]:
-    return stream_run(agent.run_stream_events(build_input(text, context), message_history=history))
+    # The answers to an `ask_user` form the previous run ended on, as that call's result — the
+    # same call an agent function makes, so `add_agent` resumes a questionnaire too.
+    results = deferred_tool_results(history)
+    prompt: str | list[UserContent] | None = build_input(text, context)
+    if results is not None and not prompt:
+        # A resume carries no new message: the answers are the input. An empty user prompt would
+        # land in memory as a blank user turn after the call's result.
+        prompt = None
+    return stream_run(agent.run_stream_events(prompt, message_history=history, deferred_tool_results=results))
 
 
 agent_runner = AgentRunner(Agent, _run_agent)

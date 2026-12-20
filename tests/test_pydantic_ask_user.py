@@ -1,7 +1,8 @@
 """``ask_user`` over the Pydantic AI function adapter: the agent asks on a form, the run ends on a
 questionnaire interrupt, and the resume carries the answers back as the call's result.
 
-Real AG-UI event stream through ``PydanticFunctionAdapter``; the model is a ``FunctionModel`` that
+Real AG-UI event stream through ``PydanticFunctionAdapter``, behind an agent function and behind
+``app.add_agent`` (shared object and factory); the model is a ``FunctionModel`` that
 asks on its first response and echoes the tool result once it has one. No network, no DB.
 """
 
@@ -9,11 +10,20 @@ from __future__ import annotations
 
 import json
 
+import pytest
+import rb2
 from ag_ui.core import EventType, ResumeEntry, RunAgentInput, RunFinishedInterruptOutcome
 from ag_ui.core.types import UserMessage as AguiUserMessage
 from memory_helpers import memory_full
 from pydantic_ai import Agent, DeferredToolRequests, ModelMessagesTypeAdapter
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from rb2.adapters.pydantic import (
     QUESTIONNAIRE_REASON,
@@ -22,6 +32,7 @@ from rb2.adapters.pydantic import (
     deferred_tool_results,
 )
 from rb2.core.adapter import TurnContext
+from rb2.core.registration import build_adapters_for
 
 QUESTIONS = {
     "title": "Your trip",
@@ -178,3 +189,100 @@ async def test_a_declined_form_resolves_unanswered():
 def test_no_pending_question_means_no_deferred_results():
     assert deferred_tool_results([]) is None
     assert deferred_tool_results([ModelResponse(parts=[TextPart("hi")])]) is None
+
+
+# ---------------------------------------------------------------------------------------------------
+# app.add_agent: the native runner resumes a questionnaire as an agent function does
+# ---------------------------------------------------------------------------------------------------
+
+
+def _recording_model(seen: list[object], requests: list[ModelRequest]) -> FunctionModel:
+    """``_model``, also keeping the request each model call answers (to check what the run sent)."""
+    inner = _model(seen)
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo):
+        requests.append(messages[-1])
+        async for chunk in inner.stream_function(messages, info):
+            yield chunk
+
+    return FunctionModel(stream_function=stream)
+
+
+def _native_adapter(shape: str, seen: list[object], requests: list[ModelRequest]):
+    def build() -> Agent:
+        return Agent(_recording_model(seen, requests), tools=[ask_user_tool()], output_type=[str, DeferredToolRequests])
+
+    app = rb2.create_app()
+    if shape == "shared":
+        app.add_agent(build(), name="trips")
+    else:
+        app.add_agent(factory=build, name="trips")
+    return build_adapters_for(app.agents())["trips"]
+
+
+def _native_ctx(**kwargs) -> TurnContext:
+    ctx = _ctx(**kwargs)
+    ctx.channel_id = "web"
+    return ctx
+
+
+def _user_prompts(request: ModelRequest) -> list[UserPromptPart]:
+    return [part for part in request.parts if isinstance(part, UserPromptPart)]
+
+
+@pytest.mark.parametrize("shape", ["shared", "factory"])
+async def test_add_agent_resumes_a_questionnaire_with_the_answers(shape):
+    seen: list[object] = []
+    requests: list[ModelRequest] = []
+    adapter = _native_adapter(shape, seen, requests)
+    first = _native_ctx(run_id="r1")
+    [interrupt] = _finished(await _turn(adapter, first)).outcome.interrupts
+    assert interrupt.reason == QUESTIONNAIRE_REASON and interrupt.id == "ask-1"
+
+    ctx = _native_ctx(
+        run_id="r2",
+        memory=memory_full(first),
+        resume=[ResumeEntry(interrupt_id="ask-1", status="resolved", payload={"airport": "WAW"})],
+    )
+    events = await _turn(adapter, ctx)
+
+    assert not isinstance(_finished(events).outcome, RunFinishedInterruptOutcome)
+    assert seen[0]["answered"] is True
+    assert seen[0]["answers"][0]["selected"] == ["WAW"]
+    # The resumed request is the call's result alone: no blank user turn rides along with it.
+    resumed = requests[-1]
+    assert any(isinstance(part, ToolReturnPart) for part in resumed.parts)
+    assert _user_prompts(resumed) == []
+    history = ModelMessagesTypeAdapter.validate_json(memory_full(ctx))
+    assert not any(
+        isinstance(part, UserPromptPart) and not part.content
+        for message in history
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+    )
+
+
+@pytest.mark.parametrize("shape", ["shared", "factory"])
+async def test_add_agent_keeps_a_message_typed_instead_of_answers(shape):
+    seen: list[object] = []
+    requests: list[ModelRequest] = []
+    adapter = _native_adapter(shape, seen, requests)
+    first = _native_ctx(run_id="r1")
+    await _turn(adapter, first)
+
+    ctx = _native_ctx(run_id="r2", memory=memory_full(first), text="from Krakow, mostly food")
+    await _turn(adapter, ctx)
+
+    assert seen[0]["answered"] is False and "chat instead" in seen[0]["note"]
+    [prompt] = _user_prompts(requests[-1])
+    assert prompt.content == "from Krakow, mostly food"
+
+
+async def test_add_agent_without_a_pending_question_runs_as_before():
+    seen: list[object] = []
+    requests: list[ModelRequest] = []
+    adapter = _native_adapter("shared", seen, requests)
+    await _turn(adapter, _native_ctx(run_id="r1"))
+
+    [prompt] = _user_prompts(requests[0])
+    assert prompt.content == "plan a trip"
