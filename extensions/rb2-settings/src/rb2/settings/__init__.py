@@ -67,8 +67,8 @@ def _register(app: Any, *, form: dict[str, Any] | None) -> None:
 class _SettingsHooks(TurnHooks):
     """Loads the caller's stored answers before the turn, for adapters to read.
 
-    ``form`` starts ``None`` and is filled by :func:`_configure`; while it is ``None`` the hook does
-    nothing at all, so an app that declares no form pays no read per turn.
+    Until :func:`_configure` supplies a form, pass through forwarded values
+    without reading the store.
     """
 
     def __init__(self) -> None:
@@ -88,12 +88,12 @@ class _SettingsHooks(TurnHooks):
         field from its model would otherwise strip *every* setting from every user who saved before
         the change, silently, until they next opened the panel.
 
-        **This method must not raise.** ``app.py``'s hook loop swallows per-hook exceptions, so a
-        failure here would leave ``ctx.extras`` unset — which :func:`~rb2.core.registration
-        .settings_for` cannot tell apart from "the extension isn't installed", sending it back to the
-        raw forwarded values this exists to stop. Hence the read is guarded and the publish is last.
+        The runtime seeds an empty result when the extension is installed. Preserve
+        v1 passthrough for an active extension without a form. An excluded hook
+        leaves the empty result in place.
         """
         if self.form is None:
+            ctx.extras[EXTENSION_ID] = {"values": user_settings(ctx.run_input)}
             return
         stored: dict[str, Any] = {}
         principal = ctx.principal
@@ -155,7 +155,7 @@ def extension(*, form: dict[str, Any] | None = None) -> Extension:
         EXTENSION_ID,
         turn=Turn(hooks=hooks),
         data=Data(schema=SCHEMA, erasure=Erasure(tenant=erase_tenant)),
-        server=Server(routers=[router], config=_config, configure=_configure),
+        server=Server(routers=(router,), config=_config, configure=_configure),
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
 

@@ -35,7 +35,7 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from ag_ui.core import BaseEvent, RunStartedEvent
 from rb2.adapter import (
@@ -300,7 +300,6 @@ class RagbitsAgentAdapter:
     framework = "ragbits"
     sdk: str = "ragbits"
     single_use_resumes = True
-
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -597,6 +596,8 @@ def build_ragbits_adapter(model: str) -> RagbitsAgentAdapter:
 
         from ragbits.core.llms import LiteLLM
 
-        return Agent(llm=LiteLLM(model), prompt=SYSTEM_PROMPT, tools=[get_weather])
+        # v1 annotates __new__ with the lazy-loading mixin, not the concrete subclass.
+        llm = cast(LiteLLM, LiteLLM(model))
+        return Agent(llm=llm, prompt=SYSTEM_PROMPT, tools=[get_weather])
 
     return RagbitsAgentAdapter(agent_factory=factory)

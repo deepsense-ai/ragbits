@@ -42,7 +42,7 @@ from rb2.adapter.demo import CLAUDE_SYSTEM_PROMPT
 
 from .connected_tools import SERVER_NAME, build_tools
 from .mapper import ClaudeAguiMapper
-from .runner import _llm_calls, _usage_dict
+from .runner import _check_result, _llm_calls, _usage_dict
 
 logger = logging.getLogger("serve")
 
@@ -219,13 +219,14 @@ class ClaudeAgentAdapter:
                 # semantics: a zero-token error turn is not a "free failure"; it may hide real spend.
                 raise RuntimeError("Claude Agent SDK produced no ResultMessage for this run")
 
-            ctx.memory_outcome = SelfManaged(session_id=result.session_id)
             ctx.provider = "anthropic"
             ctx.model = mapper.last_model or self.model
             ctx.llm_calls = _llm_calls(result, ctx.model)
             usage = _usage_dict(result, result.session_id)
             usage["tool_calls"] = mapper.tool_calls
             ctx.usage = usage
+            _check_result(result)
+            ctx.memory_outcome = SelfManaged(session_id=result.session_id)
 
             yield usage_event(usage_by_model_from_calls(ctx.llm_calls, total_cost_usd=result.total_cost_usd))
             # Files a tool produced via rb2.emit_artifact, just before RUN_FINISHED.

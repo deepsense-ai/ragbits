@@ -262,6 +262,10 @@ MemoryOutcome = AppCut | AdapterCut | Rewritten | SelfManaged | NoMemory
 class AgentAdapter(Protocol):
     """One per agent. ``sdk`` is its stable serving name on conversations and usage rows.
 
+    Declare ``framework`` to identify the native memory format, matching
+    ``MemoryStamp.sdk``. Multiple serving names can share this format. Both this
+    attribute and the memory policy are optional for structural adapters.
+
     An adapter may also declare ``memory_policy: MemoryPolicy`` to say who persists its agent
     memory; omitting it means :data:`MemoryPolicy.JOURNALLED`. The runtime reads this optional attribute
     separately. A required data member would make ``isinstance(x, AgentAdapter)`` false for

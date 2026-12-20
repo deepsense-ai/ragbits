@@ -43,7 +43,7 @@ from ag_ui.core import BaseEvent, CustomEvent, RunAgentInput, RunErrorEvent, Run
 
 from rb2.db import Context, Database, WriteView, apply_schemas
 from rb2.history.blobs import RecordBlobStore
-from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher
+from rb2.history.memory_journal import MemoryFormatMismatch, MemoryJournalStore, PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES
 from rb2.history.runners._common import error_summary
 from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError, accepted_parent
@@ -116,7 +116,7 @@ from .persistence import (
     journal_turn_memory,
 )
 from .principal import Principal, Speaker
-from .registration import user_context_from, validate_adapter_names
+from .registration import SETTINGS_EXTRA_KEY, user_context_from, validate_adapter_names
 from .schemas import installed_schemas, schema_owners
 from .scopes import (
     DirectScopes,
@@ -460,6 +460,11 @@ class AgentSpace:
         return narrowed
 
 
+async def start_channel(start: Callable[[AgentRuntime], Awaitable[None]], runtime: AgentRuntime) -> None:
+    # Channel.start promises an Awaitable, which may be a Future rather than a coroutine.
+    await start(runtime)
+
+
 class AgentRuntime:
     """The agent behind one server, as a channel sees it.
 
@@ -713,7 +718,9 @@ class AgentRuntime:
                 for extension in self.extensions.values():
                     if extension.channel is not None and extension.channel.start is not None:
                         channels.append(
-                            asyncio.create_task(extension.channel.start(self), name=f"channel:{extension.id}")
+                            asyncio.create_task(
+                                start_channel(extension.channel.start, self), name=f"channel:{extension.id}"
+                            )
                         )
                 # Surface immediate startup failures before handing resources to a worker.
                 await asyncio.sleep(0)
@@ -1521,6 +1528,7 @@ class AgentRuntime:
             nonlocal abandoned
             if abandoned or not hooks_started or after_commit_reached:
                 return
+            assert ctx is not None  # hooks_started requires a turn context
             abandoned = True
             for _ext_id, hooks in space.turn_hooks:  # bound before hooks_started is set
                 try:
@@ -1593,15 +1601,25 @@ class AgentRuntime:
             policy = memory_policy_of(adapter)
             if row:
                 ctx.session_id = row["provider_session_id"]
-                if policy is MemoryPolicy.JOURNALLED:
-                    # The journal is a conversation's ONLY agent-memory source (blob memory is
-                    # gone); an empty journal means a fresh start. Skipped for a SELF_MANAGED
-                    # adapter, which resumes through its SDK's own session store and never reads
-                    # ctx.memory — materializing for it was one empty SELECT per turn.
-                    journal = MemoryJournalStore(db, self.memory_cipher)
-                    materialized = await journal.amaterialize(tenant_id, conversation_id)
-                    if materialized is not None:
-                        ctx.memory, ctx.journal_base_seq = materialized
+                framework = getattr(adapter, "framework", None)
+                journal = MemoryJournalStore(db, self.memory_cipher)
+                try:
+                    if policy is MemoryPolicy.JOURNALLED:
+                        if ctx.session_id:
+                            raise MemoryFormatMismatch
+                        materialized = await journal.amaterialize(tenant_id, conversation_id, expected_sdk=framework)
+                        if materialized is not None:
+                            ctx.memory, ctx.journal_base_seq = materialized
+                    elif framework and not ctx.session_id and await journal.has_memory(tenant_id, conversation_id):
+                        raise MemoryFormatMismatch
+                except MemoryFormatMismatch:
+                    await emit(
+                        RunErrorEvent(
+                            message="This conversation uses a different agent memory format. Start a new conversation.",
+                            code="memory_format_mismatch",
+                        )
+                    )
+                    return
             if policy is MemoryPolicy.SELF_MANAGED:
                 # The SDK mirrors transcript entries *during* the run, each append its own small
                 # write transaction — necessarily outside the turn's persist transaction (they
@@ -1705,6 +1723,10 @@ class AgentRuntime:
             # may assign whole at finalize, and joined to it just before the persist.
             recorded_calls: list[dict] = []
             calls_token = bind_llm_call_sink(recorded_calls.extend)
+            # A configured settings extension may be excluded by the roster or a
+            # flag. Never substitute unvalidated client input for a missing hook.
+            if SETTINGS_EXTRA_KEY in self.extensions:
+                ctx.extras[SETTINGS_EXTRA_KEY] = {"values": {}}
             hooks_started = True
             for _ext_id, hooks in space.turn_hooks:
                 try:
@@ -1940,6 +1962,7 @@ class AgentRuntime:
             dropped = False  # the persist refused to record this turn — the writer has to be told
 
             async def prepare_and_persist() -> int:
+                assert ctx is not None
                 title = user[1] if user else None
                 if self.persistence_policy is not None:
                     try:

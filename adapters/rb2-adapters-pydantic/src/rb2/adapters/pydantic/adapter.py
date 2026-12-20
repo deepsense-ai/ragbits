@@ -22,6 +22,7 @@ Two shapes are supported:
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ from rb2.adapter import (
     TurnContext,
     UserContext,
     drain_artifacts,
+    journal_delta,
     last_user_message,
     newest_user_messages,
     reset_artifact_sink,
@@ -211,7 +213,7 @@ def _finalize(
     ctx: TurnContext,
     result: AgentRunResult,
     history_rewritten: bool = False,
-    prior_count: int | None = None,
+    cut_delta: bool = False,
 ) -> None:
     """Fold one completed run into the TurnContext outputs (memory, usage, llm_calls).
 
@@ -221,16 +223,10 @@ def _finalize(
     provider, and model are *last-wins* so the final (memory-defining) run sets what continues.
     Single-run agents finalize once from empty defaults, so accumulate == the old overwrite.
 
-    The journal delta: with ``prior_count`` set (the class adapter — it drove the single run and
-    knows the loaded history's length), the delta is everything past the loaded history —
-    ``all_messages()[prior_count:]`` — cut by POSITION, not ``new_messages()``: driven through
-    ``AGUIAdapter`` the turn's user request rides ``message_history``, so ``new_messages()`` holds
-    only the model's response and a delta built from it would silently drop the user's message
-    from the journal (found live by this experiment's integrity oracle). ``prior_count=None``
-    (the function shape — several last-wins finalizes per turn make a per-run cut wrong) leaves
-    the cut to the serve layer's prefix check on the final state. ``history_rewritten``
-    (a compaction happened this turn) forces a checkpoint: the old journal rows no longer prefix
-    this history. Every journalled variant carries ``full`` — the checkpoint/head-race source.
+    The class adapter compares the complete result to the original serialized memory.
+    SDK history processors may change even an equal-length prefix. The user request
+    arrives through message_history, so new_messages() alone would lose it.
+    Function runs leave the final, last-wins cut to the serve layer.
     """
     responses = [m for m in result.new_messages() if isinstance(m, ModelResponse)]
     # last-wins: the final run's history is the conversation's continuation memory
@@ -238,10 +234,12 @@ def _finalize(
     stamp = MemoryStamp(sdk="pydantic_ai", version=_SDK_VERSION)
     if history_rewritten:
         ctx.memory_outcome = Rewritten(full=full, stamp=stamp)
-    elif prior_count is not None:
-        delta = result.all_messages()[prior_count:]
-        entries = (bytes(ModelMessagesTypeAdapter.dump_json(delta)),)
-        ctx.memory_outcome = AdapterCut(full=full, entries=entries, stamp=stamp)
+    elif cut_delta:
+        kind, payload = journal_delta(json.loads(ctx.memory) if ctx.memory else [], json.loads(full))
+        if kind == "entry":
+            ctx.memory_outcome = AdapterCut(full=full, entries=(payload,), stamp=stamp)
+        else:
+            ctx.memory_outcome = Rewritten(full=full, stamp=stamp)
     else:
         ctx.memory_outcome = AppCut(full=full, stamp=stamp)
     if responses:
@@ -272,17 +270,14 @@ class PydanticAgentAdapter:
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         history = list(ModelMessagesTypeAdapter.validate_json(ctx.memory)) if ctx.memory else []
 
-        run_input = ctx.run_input
-        if history:
-            # Server-side memory is the source of truth, so the frontend's replayed history in
-            # ``run_input.messages`` is dropped down to the trailing user block — otherwise the
-            # agent would see every past message twice.
-            run_input = run_input.model_copy(update={"messages": newest_user_messages(run_input)})
+        # Even with an empty journal, replay is display history. Only the new
+        # message went through admission as input for this model request.
+        run_input = ctx.run_input.model_copy(update={"messages": newest_user_messages(ctx.run_input)})
 
         async def on_complete(result: AgentRunResult) -> AsyncIterator[BaseEvent]:
             # A successful retry after compaction ran on rewritten history — that must land as a
             # checkpoint, not an entry (the old journal rows no longer prefix it).
-            _finalize(ctx, result, history_rewritten=compacted, prior_count=len(history))
+            _finalize(ctx, result, history_rewritten=compacted, cut_delta=True)
             yield usage_event(usage_by_model_from_calls(ctx.llm_calls))
             # Files a tool produced via rb2.emit_artifact ride out just before RUN_FINISHED.
             async for event in drain_artifacts(ctx):
@@ -497,6 +492,8 @@ def build_input(text: str, user_context: UserContext) -> str | list[UserContent]
     files = []
     for part in user_context.attachments:
         source = part.source
+        if source.type not in ("data", "url"):
+            raise ValueError("Attachments require inline data or a URL")
         if source.type == "data" and source.value.startswith("data:") and ";base64," in source.value:
             source = source.model_copy(update={"value": source.value.split(";base64,", 1)[1]})
         files.append(part.model_copy(update={"source": source, "metadata": None}))
@@ -517,4 +514,6 @@ def build_pydantic_adapter(model: str) -> PydanticAgentAdapter:
     """The demo agent (same shape as the history runner's: weather tool + concise prompt)."""
     from rb2.adapter.demo import SYSTEM_PROMPT, get_weather
 
-    return PydanticAgentAdapter(agent=Agent(model, instructions=SYSTEM_PROMPT, tools=[get_weather]))
+    agent = Agent(model, instructions=SYSTEM_PROMPT)
+    agent.tool_plain(get_weather)
+    return PydanticAgentAdapter(agent=agent)

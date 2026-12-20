@@ -17,10 +17,11 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from ipaddress import ip_address
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -52,22 +53,13 @@ def load_env() -> None:
 #: no app config is installed, or it binds no field to the name asked about.
 SettingSource = Callable[[str], "str | None"]
 
-_SETTING_SOURCES: list[SettingSource] = []
+_SETTING_SOURCE: ContextVar[SettingSource | None] = ContextVar("rb2_setting_source", default=None)
 
 
-def install_setting_source(source: SettingSource) -> Callable[[], None]:
-    """Make ``source`` the first answer :func:`setting` asks; returns the function that removes it.
-
-    Installed for the lifetime of a server's lifespan, so a test that builds an app with an app
-    config leaves nothing behind for the next one. The most recent installation answers.
-    """
-    _SETTING_SOURCES.append(source)
-
-    def remove() -> None:
-        if source in _SETTING_SOURCES:
-            _SETTING_SOURCES.remove(source)
-
-    return remove
+def install_setting_source(source: SettingSource | None) -> Callable[[], None]:
+    """Bind the owning server to this task and its children until the returned reset runs."""
+    token = _SETTING_SOURCE.set(source)
+    return lambda: _SETTING_SOURCE.reset(token)
 
 
 def setting(name: str) -> str | None:
@@ -79,8 +71,8 @@ def setting(name: str) -> str | None:
     operator can change an editable one from the console without a restart.
     """
     load_env()
-    if _SETTING_SOURCES:
-        value = _SETTING_SOURCES[-1](name)
+    if (source := _SETTING_SOURCE.get()) is not None:
+        value = source(name)
         if value is not None:
             return value
     return os.getenv(name)
@@ -562,8 +554,8 @@ class StorageConfig:
         pool_size = _positive_int(env, ENV_DB_POOL_SIZE, DEFAULT_DB_POOL_SIZE)
         assert pool_size is not None
         return cls(
-            backend=backend,  # type: ignore[arg-type]
-            authority=authority,  # type: ignore[arg-type]
+            backend=backend,
+            authority=cast(StorageAuthority, authority),
             path=file_path,
             dsn=dsn,
             schema=schema,
@@ -623,7 +615,7 @@ class StorageConfig:
             raise ConfigError(
                 f"a host process is the storage authority; {ENV_STORAGE_AUTHORITY}=instance is the legacy mode"
             )
-        if self.is_file and host_replicas is not None and host_replicas > self.max_owners:  # type: ignore[operator]
+        if self.max_owners is not None and host_replicas is not None and host_replicas > self.max_owners:
             raise ConfigError(
                 f"{ENV_DB_BACKEND}={b} admits one host owner; the deployment runs {host_replicas} host replicas — "
                 "use postgres for more than one host"

@@ -28,6 +28,7 @@ from rb2.adapter import (
     MemoryStamp,
     Rewritten,
     TurnContext,
+    attachment_parts,
     drain_artifacts,
     last_user_message,
     new_id,
@@ -78,7 +79,7 @@ class LangGraphFunctionAdapter:
         state = _load(ctx.memory)
         seen = {m.id for m in state["messages"] if m.id}
         user = last_user_message(ctx.run_input)
-        if user and not isinstance(ctx.run_input.messages[-1].content, str):
+        if user and attachment_parts(ctx.run_input):
             raise ValueError("The LangGraph adapter currently accepts text input only")
         native = self.fn(
             user_input=user[1] if user else "",

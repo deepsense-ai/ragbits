@@ -38,6 +38,16 @@ async def test_headless_lifespan_binds_feature_services_and_closes_store(tmp_pat
     reopened.close()
 
 
+async def test_headless_channel_start_accepts_a_future_and_cancels_it_on_shutdown(tmp_path: Path) -> None:
+    ready = asyncio.get_running_loop().create_future()
+    runtime = AgentRuntime(
+        extensions={"example": Extension(id="example", channel=Channel(start=lambda runtime: ready))}
+    )
+    async with runtime.lifespan(lambda: Database.open(tmp_path / "channel.redb")):
+        assert not ready.done()
+    assert ready.cancelled()
+
+
 async def test_partial_channel_startup_unwinds_channels_and_database(tmp_path: Path) -> None:
     events = []
 

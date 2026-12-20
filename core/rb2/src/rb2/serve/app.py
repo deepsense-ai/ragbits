@@ -62,6 +62,7 @@ from pydantic import BaseModel, Field
 from rb2.config import ConfigError, StorageConfig, base_url
 from rb2.core.adapter import AgentAdapter
 from rb2.core.after_reply import AfterReplyProducer
+from rb2.core.app_config import APP_CONFIG_ID
 from rb2.core.config import allowed_origins, base_url_is_local, cors_origins_defaulted
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import (
@@ -77,6 +78,7 @@ from rb2.history.memory_journal import PayloadCipher
 from rb2.history.retention import ErasureRefused, dependents_fingerprint
 
 from .agui import agui_router
+from .app_config import AppSettingsMiddleware
 from .channel_console import channel_console_router
 from .configuration import ApplicationConfig
 from .console_reads import console_reads_router
@@ -328,6 +330,10 @@ def build_fastapi_app(
         tasks=_application.tasks() if _application is not None else None,
     )
     app = FastAPI(title="Unified AG-UI server", lifespan=lifecycle.lifespan)
+    app.add_middleware(
+        AppSettingsMiddleware,
+        config=_application.app_config() if _application is not None and APP_CONFIG_ID in resolved_extensions else None,
+    )
     app.state.configuration = config
     app.state.feature_plan = feature_plan
     app.state.lifecycle = lifecycle

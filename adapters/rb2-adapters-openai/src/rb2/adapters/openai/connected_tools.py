@@ -1,16 +1,36 @@
-"""Render a turn's capability tools as OpenAI Agents SDK function tools — the ~3-line SDK edge.
-
-Which tools the turn has at all, their names and handlers, is the capability set core resolved
-(``rb2.current_capabilities()``) and shared with the Pydantic, Claude and ragbits
-adapters. This edge only does the one OpenAI-specific step: wrap each bound handler as a
-``function_tool``. Like Pydantic AI, the SDK infers each tool's schema from the handler (``inspect`` +
-``griffe`` + pydantic), so ``ToolSpec.parameters`` is unused here.
-"""
+"""Render the declared capability schema, including tools with a generic bound handler."""
 
 from __future__ import annotations
 
-from agents import FunctionTool, function_tool
-from rb2.adapter import Placement, current_capabilities
+import json
+from typing import Any
+
+from agents import FunctionTool
+from agents.tool_context import ToolContext
+from rb2.adapter import Placement, ToolSpec, current_capabilities, tool_call_scope
+
+
+def render_tool(spec: ToolSpec) -> FunctionTool:
+    """Use the declared parameters. The bound handler validates and converts arguments."""
+
+    async def invoke(ctx: ToolContext[Any], arguments: str) -> Any:
+        try:
+            values = json.loads(arguments or "{}")
+        except json.JSONDecodeError:
+            return "Tool arguments must be a JSON object."
+        if not isinstance(values, dict):
+            return "Tool arguments must be a JSON object."
+        with tool_call_scope(getattr(ctx, "tool_call_id", None)):
+            return await spec.handler(**values)
+
+    return FunctionTool(
+        name=spec.name,
+        description=spec.description,
+        params_json_schema=spec.parameters,
+        on_invoke_tool=invoke,
+        # Keep defaults and optional arguments as declared.
+        strict_json_schema=False,
+    )
 
 
 def build_tools() -> list[FunctionTool]:
@@ -20,11 +40,10 @@ def build_tools() -> list[FunctionTool]:
     reads the ambient ``rb2.current_capabilities()``; ``[]`` when the turn has no tools or outside
     a served turn.
 
-    The list is flat, so each tool takes core's qualified ``spec.name`` (via ``name_override``)
-    rather than the bare method name the SDK would otherwise infer — two producers exposing the
-    same method name would collide into one tool, and the model would silently reach the wrong one.
+    Core's qualified ``spec.name`` keeps tools from different producers distinct
+    even when their methods share a name.
     """
-    return [function_tool(spec.handler, name_override=spec.name) for spec in current_capabilities().tools]
+    return [render_tool(spec) for spec in current_capabilities().tools]
 
 
 def build_context(placement: Placement | None = None) -> str:

@@ -12,6 +12,7 @@ meta:
 <p><code>ragbits init</code> renders a working project from templates compiled into the CLI, installs its packages from the site, and adds the coding-agent skills. Follow any PATH instructions the installer prints. Run <code>ragbits init</code> without flags for a wizard. This tutorial uses Pydantic AI and a fresh directory.</p>
 <pre data-lang="bash"><code>ragbits init --name helpdesk --framework pydantic_ai
 cd helpdesk</code></pre>
+<p>The launcher checks for file conflicts before writing templates. It preserves an existing <code>.env</code>. The project keeps the name <code>helpdesk</code> under <code>[tool.ragbits]</code> and uses <code>ragbits-project-helpdesk</code> as its Python distribution name to avoid collisions with dependencies.</p>
 <p>The other framework choices are <code>openai_agents</code> and <code>claude_agent</code>. Claude keeps its prompt in <code>server.py</code> and has no separate <code>agent.py</code>. The command above creates these files.</p>
 <div class="table"><table>
 <thead><tr><th>File</th><th>What it is</th></tr></thead>

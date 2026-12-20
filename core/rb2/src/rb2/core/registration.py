@@ -346,6 +346,7 @@ class ChannelRoutedAdapter:
         self.default = default
         self.by_channel = dict(by_channel)
         self.sdk = default.sdk
+        self.framework = getattr(default, "framework", None)
         self.memory_policy = memory_policy_of(default)
         self.single_use_resumes = getattr(default, "single_use_resumes", False)
 
@@ -416,8 +417,8 @@ def settings_for(ctx: TurnContext) -> dict:
 
     The fallback is deliberately *raw*: with no settings extension installed there is no declared
     form to validate against, so passing the client's values through unchanged is the honest answer
-    and matches what v1 itself did. The distinction only holds because the extension's ``before_turn``
-    cannot fail to publish — see ``rb2.settings._SettingsHooks.before_turn``.
+    and matches what v1 itself did. The runtime seeds an empty result for an installed extension,
+    so a skipped or failed hook never exposes raw input.
     """
     published = ctx.extras.get(SETTINGS_EXTRA_KEY)
     if isinstance(published, dict):

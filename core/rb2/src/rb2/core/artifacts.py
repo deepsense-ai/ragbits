@@ -297,6 +297,8 @@ def reject_attachments(parts: list[Any], limits: UploadLimits | None = None) -> 
         if source is None:
             return ("Missing attachment source", "attachment_invalid")
         source_type = getattr(source, "type", None)
+        if source_type not in ("data", "url"):
+            return ("Use inline data or a URL for this attachment", "attachment_invalid")
         mime = getattr(source, "mime_type", None)
         if limits.allowed_mime_types is not None and mime not in limits.allowed_mime_types:
             return (

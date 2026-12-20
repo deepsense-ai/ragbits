@@ -25,7 +25,7 @@ from rb2.core.background import BackgroundTask
 from rb2.core.config import shutdown_budget_s
 from rb2.core.extension import Extension, ServerContext
 from rb2.core.identity import UserDirectory
-from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs
+from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs, start_channel
 from rb2.core.scopes import resolve_scopes
 from rb2.db import Database, apply_schemas
 from rb2.history import replication
@@ -163,7 +163,7 @@ async def _channel_tasks(runtime: AgentRuntime, extensions: dict[str, Extension]
         for ext in extensions.values():
             if ext.channel is None or ext.channel.start is None:
                 continue
-            task = asyncio.create_task(_start_channel(ext.channel.start, runtime), name=f"channel:{ext.id}")
+            task = asyncio.create_task(start_channel(ext.channel.start, runtime), name=f"channel:{ext.id}")
             task.add_done_callback(_log_channel_exit(ext.id))
             tasks.append(task)
         yield
@@ -173,11 +173,6 @@ async def _channel_tasks(runtime: AgentRuntime, extensions: dict[str, Extension]
         for task in tasks:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-
-
-async def _start_channel(start: Callable[[AgentRuntime], Awaitable[None]], runtime: AgentRuntime) -> None:
-    # Channel.start promises an Awaitable, which may be a Future rather than a coroutine.
-    await start(runtime)
 
 
 def _log_channel_exit(channel_id: str) -> Callable[[asyncio.Task], None]:
@@ -322,6 +317,7 @@ class ApplicationLifecycle:
                         extensions.callback(states.clear)
                         app.state.extension_states = states
                         for extension in lifespans:
+                            assert extension.lifespan is not None  # filtered by ordered_lifespans
                             ctx = ServerContext(
                                 extension_id=extension.id,
                                 db=database,

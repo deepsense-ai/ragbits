@@ -832,7 +832,7 @@ class RagbitsApp:
         try:
             return build_fastapi_app(
                 adapters=build_adapters_for(registry),
-                rosters=rosters_for(self._registry) if rosters is None else rosters,
+                rosters=rosters_for(registry) if rosters is None else rosters,
                 db=db,
                 db_factory=db_factory,
                 erase_usage=erase_usage,

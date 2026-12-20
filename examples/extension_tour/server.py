@@ -251,7 +251,10 @@ agent = Agent(MODEL, instructions=INSTRUCTIONS, capabilities=[RagbitsTools(conte
 async def search_docs(query: str) -> str:
     """Search the Acme help centre by meaning and return the best matching articles."""
     await help_centre_seeded.wait(timeout=30)  # a turn can arrive before the task has picked up the store
-    tenant = rb2.current_context().tenant_id
+    context = rb2.current_context()
+    if context is None:
+        raise RuntimeError("search_docs requires an active turn")
+    tenant = context.tenant_id
     await _ensure_index(tenant)
     hits = await _help_store.search_text(tenant, "help-centre", TextSearchQuery(text=query, limit=3))
     return "\n".join(f"- {hit.record.metadata.get('title')}: {hit.record.text}" for hit in hits)

@@ -30,6 +30,7 @@ class AgentAdapter(Protocol):
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]: ...
 ```
 
+- `framework` is an optional identifier for the native memory format. Use the same value for `MemoryStamp.sdk` across all agents and channels served by the framework.
 - `sdk` is the name the adapter is served under. A conversation is pinned to it on its first turn, and its usage rows carry it. An adapter built for a registered agent function takes the agent's registered name.
 - `stream(ctx)` returns an async iterator of AG-UI events for one turn, from `RUN_STARTED` to `RUN_FINISHED`. Make it an async generator, so the runtime can close it.
 
@@ -74,6 +75,8 @@ An adapter declares who persists its SDK's memory with an optional `memory_polic
 | `NoMemory(reason)` | Nothing was stored: `NOTHING_RAN`, `WITHHELD` (dropped on purpose) or `NOT_HARVESTED` (the agent function never yielded its result, so the turn's memory is lost). |
 
 `stamp` is a `MemoryStamp(sdk, version)` recorded on every stored entry, so a later reader knows which SDK version wrote the bytes. `sdk_version("your-distribution")` reads the installed version.
+
+When you change frameworks, give the new agent a distinct serving name. If the framework differs from the active journal’s stamp, the runtime returns `memory_format_mismatch` before invoking the model. The same applies to switching between journalled memory and a stored SDK session. The version is informational. Older journal entries without a stamp remain readable.
 
 ## The entry point {#the-entry-point}
 
@@ -123,6 +126,7 @@ _STAMP = MemoryStamp(sdk="acme_sdk", version=sdk_version("acme-sdk"))
 @dataclass
 class AcmeFunctionAdapter:
     fn: AgentFunction
+    framework = "acme_sdk"
     sdk: str = "acme_sdk"
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:

@@ -607,9 +607,7 @@ class RagbitsChatAdapter:
         await self._handle_uploads(run_input, ctx, resuming=resuming)
 
         scratch = ctx.extras.setdefault(EXTENSION_ID, {})
-        chat_context = _chat_context(ctx, scratch, approvals)
-        if attachments is not None:
-            chat_context.attachments = attachments
+        chat_context = _chat_context(ctx, scratch, approvals, attachments=attachments)
 
         mapper = ChatResponseMapper(chat_context.message_id or new_id())
         native_context = (
@@ -706,7 +704,7 @@ class RagbitsChatAdapter:
             # on RUN_ERROR stores no memory and emits nothing further: the run is already over.
             memory_history = history
             if self.attachments_in_context:
-                retained = context_attachments_message(chat_context.attachments)
+                retained = context_attachments_message(getattr(chat_context, "attachments", []))
                 if retained:
                     memory_history = [*history, retained]
             _finalize(ctx, prior, memory_history, message, mapper, self.history_persistence, chat_context)
@@ -892,7 +890,9 @@ def _turn_usage(usage: dict[str, dict[str, Any]]) -> dict:
     }
 
 
-def _chat_context(ctx: TurnContext, scratch: dict, approvals: list[dict]) -> ChatContext:
+def _chat_context(
+    ctx: TurnContext, scratch: dict, approvals: list[dict], *, attachments: list[dict[str, str]] | None = None
+) -> ChatContext:
     """The turn's ``ChatContext``, filled the way v1's own client fills it.
 
     ``user_settings`` and ``timezone`` are not decoration: a v1 app reads its settings form off the
@@ -920,6 +920,8 @@ def _chat_context(ctx: TurnContext, scratch: dict, approvals: list[dict]) -> Cha
         "user_settings": settings_for(ctx),
         "permission_scopes": _scopes_of(ctx),
     }
+    if attachments is not None:
+        fields["attachments"] = attachments
     if timezone:
         try:
             return ChatContext(**fields, timezone=timezone)

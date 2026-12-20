@@ -38,6 +38,10 @@ from .local_first import supplemented_prefix
 from .tables import CORE, MEMORY_JOURNAL, now_utc
 
 
+class MemoryFormatMismatch(ValueError):
+    """The selected adapter cannot continue this conversation's native memory."""
+
+
 def journal_delta(prior: list, full: list) -> tuple[str, bytes]:
     """The turn's journal write for the memory state ``full`` given the loaded ``prior`` state.
 
@@ -246,7 +250,12 @@ class MemoryJournalStore:
         return self._fold(rows, tenant_id, conversation_id, up_to_seq)
 
     def _fold(
-        self, rows: list[tuple[tuple, dict]], tenant_id: str, conversation_id: str, up_to_seq: int | None
+        self,
+        rows: list[tuple[tuple, dict]],
+        tenant_id: str,
+        conversation_id: str,
+        up_to_seq: int | None,
+        expected_sdk: str | None = None,
     ) -> tuple[bytes, int] | None:
         if up_to_seq is not None:
             rows = [(key, row) for key, row in rows if key[2] <= up_to_seq]
@@ -257,14 +266,22 @@ class MemoryJournalStore:
             if rows[i][1]["kind"] == "checkpoint":
                 start = i
                 break
+        # Only the active chain must be compatible. Legacy unstamped entries
+        # have no reliable format identifier, so leave those to the adapter.
+        if expected_sdk and any(row.get("sdk") not in (None, expected_sdk) for _, row in rows[start:]):
+            raise MemoryFormatMismatch
         chunks = [
             self.cipher.decrypt(bytes(row["payload"]), tenant_id=tenant_id, conversation_id=conversation_id)
             for _, row in rows[start:]
         ]
         return fold_chunks(chunks), rows[-1][0][2]
 
+    async def has_memory(self, tenant_id: str, conversation_id: str) -> bool:
+        """Check for a journal before starting a native session on an existing conversation."""
+        return bool(await supplemented_prefix(self.db, MEMORY_JOURNAL, tenant_id, conversation_id))
+
     async def amaterialize(
-        self, tenant_id: str, conversation_id: str, up_to_seq: int | None = None
+        self, tenant_id: str, conversation_id: str, up_to_seq: int | None = None, *, expected_sdk: str | None = None
     ) -> tuple[bytes, int] | None:
         """Async ``materialize`` for the serving layer — local-first, supplemented from the
         aggregate: after a lease handover the journal's earlier rows live only
@@ -272,7 +289,7 @@ class MemoryJournalStore:
         methods stay sync-only: they run inside ``_persist_turn``'s worker thread, which owns the
         turn transaction."""
         rows = await supplemented_prefix(self.db, MEMORY_JOURNAL, tenant_id, conversation_id)
-        return self._fold(rows, tenant_id, conversation_id, up_to_seq)
+        return self._fold(rows, tenant_id, conversation_id, up_to_seq, expected_sdk)
 
     def delete_conversation(self, tenant_id: str, conversation_id: str, *, txn: WriteView | None = None) -> int:
         """Wipe the conversation's journal — the erasure/retention hook.

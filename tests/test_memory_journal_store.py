@@ -107,3 +107,19 @@ def test_delete_conversation_wipes_only_that_conversation(db_conn, tenant):
     assert journal.delete_conversation(tenant, "c1") == 1
     assert journal.materialize(tenant, "c1") is None
     assert _labels(journal.materialize(tenant, "c2")[0]) == ["b"]
+
+
+async def test_format_check_only_considers_active_stamped_entries(db_conn, tenant):
+    from rb2.history.memory_journal import MemoryFormatMismatch
+
+    journal = MemoryJournalStore(db_conn)
+    journal.append_entry(tenant, "c1", _chunk("old"), sdk="previous")
+    journal.append_checkpoint(tenant, "c1", _chunk("start"), sdk="current", sdk_version="1")
+    journal.append_entry(tenant, "c1", _chunk("unstamped"))
+    journal.append_entry(tenant, "c1", _chunk("new"), sdk="current", sdk_version="2")
+    blob, _ = await journal.amaterialize(tenant, "c1", expected_sdk="current")
+    assert _labels(blob) == ["start", "unstamped", "new"]
+    with pytest.raises(MemoryFormatMismatch):
+        await journal.amaterialize(tenant, "c1", expected_sdk="previous")
+    with pytest.raises(MemoryFormatMismatch):
+        await journal.amaterialize(tenant, "c1", up_to_seq=0, expected_sdk="current")

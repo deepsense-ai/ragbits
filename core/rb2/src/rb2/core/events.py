@@ -74,7 +74,7 @@ def flatten_tool_result(content: object) -> str:
         return content
     if isinstance(content, list):
         parts = [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") in _TOOL_RESULT_TEXT_TYPES]
-        joined = "\n".join(p for p in parts if p)
+        joined = "\n".join(p for p in parts if isinstance(p, str) and p)
         if joined:
             return joined
     return json.dumps(content, default=str)
@@ -444,7 +444,7 @@ def last_user_message(run_input: RunAgentInput) -> tuple[str, str] | None:
         return None
     messages = run_input.messages or []
     message = messages[-1] if messages else None
-    if getattr(message, "role", None) != "user":
+    if message is None or message.role != "user":
         return None
     content = message.content
     if isinstance(content, str):

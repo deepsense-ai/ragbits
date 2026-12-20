@@ -506,7 +506,7 @@ async def test_agent_rosters_are_app_owned_and_do_not_disable_core_space(db):
     assert entered == ["b", "b"]
     second.disable("a")
     with pytest.raises(ValueError, match="pins extension"):
-        second.fastapi(adapters={}, extensions={"b": extensions["b"]})
+        second.fastapi(adapters={"same": SimpleNamespace(sdk="same")}, extensions={"b": extensions["b"]})
 
 
 async def test_channel_start_accepts_a_future_and_cancels_it_on_shutdown(db):

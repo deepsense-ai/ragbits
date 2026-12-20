@@ -56,9 +56,15 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def serve(tmp_path: Path) -> Iterator:
-    def build(config: rb2.AppConfig) -> TestClient:
+    def build(config: rb2.AppConfig, filename: str = "app.redb") -> TestClient:
         app = rb2.create_app().set_app_config(config)
-        return TestClient(app.fastapi(db_factory=lambda: Database.open(tmp_path / "app.redb")))
+        server = app.fastapi(db_factory=lambda: Database.open(tmp_path / filename))
+
+        @server.get("/settings-probe")
+        async def probe():
+            return [turns_per_hour(), setting("RAGBITS_TURNS_PER_HOUR"), setting("RAGBITS_SHARE_LOOKUPS_PER_HOUR")]
+
+        return TestClient(server)
 
     yield build
 
@@ -254,12 +260,17 @@ def test_a_field_bound_to_a_ragbits_setting_is_what_ragbits_reads_while_the_serv
     assert turns_per_hour() == DEFAULT_TURNS_PER_HOUR
     config = Config()
     with serve(config) as client:
-        assert turns_per_hour() == 30
+        assert client.get("/settings-probe").json() == [30, "30", None]
         client.put(f"{CONFIG}/turns_per_hour", json={"value": 5}, headers=launcher.headers("config-manage"))
-        assert turns_per_hour() == 5
-        assert setting("RAGBITS_TURNS_PER_HOUR") == "5"
-        assert setting("RAGBITS_SHARE_LOOKUPS_PER_HOUR") is None
+        assert client.get("/settings-probe").json() == [5, "5", None]
     assert turns_per_hour() == DEFAULT_TURNS_PER_HOUR
+
+
+def test_overlapping_servers_keep_their_own_limits(serve) -> None:
+    with serve(Config(turns_per_hour=1)) as first, serve(Config(turns_per_hour=0), "other.redb") as second:
+        assert first.get("/settings-probe").json()[0] == 1
+        assert second.get("/settings-probe").json()[0] == 0
+        assert turns_per_hour() == DEFAULT_TURNS_PER_HOUR
 
 
 # --- groups -----------------------------------------------------------------------------------
@@ -343,7 +354,7 @@ def test_an_operator_changes_a_grouped_value_by_its_path(serve, launcher) -> Non
         saved = client.put(f"{CONFIG}/caps.turns_per_hour", json={"value": 4}, headers=manage)
         assert (saved.status_code, saved.json()["name"], saved.json()["group"]) == (200, "caps.turns_per_hour", "caps")
         assert config.caps.turns_per_hour == 4
-        assert turns_per_hour() == 4
+        assert client.get("/settings-probe").json() == [4, "4", None]
         assert client.put(f"{CONFIG}/landing.copy.title", json={"value": "Yo"}, headers=manage).status_code == 200
         assert config.landing.copy.title == "Yo"
         assert client.put(f"{CONFIG}/landing.copy.starters", json={"value": []}, headers=manage).status_code == 409

@@ -220,7 +220,7 @@ def export_itinerary(markdown: str) -> str:
 
 `rb2.current_context()` gives a tool the turn's identity without threading it through arguments. Uploads default to off. Enable them before serving with `app.set_uploads(max_bytes=5_000_000, allowed_mime_types=["image/png"])`. Disabled uploads return `uploads_disabled` before the agent runs, including files on a confirmation resume.
 
-`user_input` stays text. `user_context.attachments` contains the new message’s file parts in order and is empty on a resume. Pydantic AI and OpenAI Agents expose `build_input(user_input, user_context)` for the SDK calls above. The OpenAI helper accepts images and documents. Restrict the allowed MIME types to those your model supports.
+`user_input` stays text. `user_context.attachments` contains the new message’s file parts in order and is empty on a resume. Pydantic AI and OpenAI Agents expose `build_input(user_input, user_context)` for the SDK calls above. Use inline data or URLs for files. Provider-specific file IDs cannot be replayed and return `attachment_invalid`. The OpenAI helper accepts images and documents. Restrict the allowed MIME types to those your model supports.
 
 ## One agent, a handler per channel
 

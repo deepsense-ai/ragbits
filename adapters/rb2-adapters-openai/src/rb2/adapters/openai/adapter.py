@@ -115,6 +115,8 @@ def _content(text: str, parts: Sequence[Any]) -> str | list[dict[str, Any]]:
     content: list[dict[str, Any]] = [{"type": "input_text", "text": text}] if text.strip() else []
     for part in parts:
         source = part.source
+        if source.type not in ("data", "url"):
+            raise ValueError("Attachments require inline data or a URL")
         if part.type == "image":
             image_url = _data_uri(source) if source.type == "data" else source.value
             content.append({"type": "input_image", "image_url": image_url})

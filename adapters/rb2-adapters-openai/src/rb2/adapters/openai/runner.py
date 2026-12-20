@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import cast
 
-from agents import Agent, Runner, function_tool
+from agents import Agent, Runner, TResponseInputItem, function_tool
 from rb2.adapter import (
     BlobStore,
     OpenAIAgentsStore,
@@ -172,7 +173,9 @@ def ask(
     user_item = _user_item(prompt, image)
     started = time.perf_counter()
     try:
-        result = Runner.run_sync(_build_agent(model, agent_id or "Assistant"), history + [user_item])
+        # The store holds the SDK's input-item dictionaries without importing the SDK.
+        inputs = cast(list[TResponseInputItem], history + [user_item])
+        result = Runner.run_sync(_build_agent(model, agent_id or "Assistant"), inputs)
     except Exception as exc:
         # A failed turn still leaves a record (error rate / failed-attempt latency are metrics too);
         # the transcript stays clean — no messages are written, so a retry replays unchanged history.
@@ -181,7 +184,7 @@ def ask(
     latency_ms = int((time.perf_counter() - started) * 1000)
 
     new_items = result.new_items
-    produced = [ri.to_input_item() for ri in new_items]
+    produced = [dict(ri.to_input_item()) for ri in new_items]
     to_persist = [user_item, *produced]
     if blobs is not None:
         to_persist = _dehydrate(to_persist, blobs, tenant_id)

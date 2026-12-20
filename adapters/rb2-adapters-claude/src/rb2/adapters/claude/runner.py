@@ -21,7 +21,7 @@ from claude_agent_sdk import (
     UserMessage,
     query,
 )
-from rb2.adapter import BlobStore, ClaudeAgentStore, TurnResult, error_summary, sdk_version
+from rb2.adapter import BlobStore, ClaudeAgentStore, RunFailure, TurnResult, error_summary, sdk_version
 from rb2.adapter.demo import CLAUDE_SYSTEM_PROMPT, claude_agent_model
 
 SDK_VERSION = sdk_version("claude-agent-sdk")
@@ -95,19 +95,34 @@ def _llm_calls(result: ResultMessage, fallback_model: str) -> list[dict]:
     return calls
 
 
+def _check_result(result: ResultMessage) -> None:
+    # Provider details can contain private inputs. Expose a stable, safe failure.
+    if result.is_error:
+        raise RunFailure("Claude could not complete the run.", code="claude.run_failed")
+
+
 def _record_failed_turn(
-    store: ClaudeAgentStore, tenant_id: str, conversation_id: str, model: str, exc: Exception, latency_ms: int
+    store: ClaudeAgentStore,
+    tenant_id: str,
+    conversation_id: str,
+    model: str,
+    exc: Exception,
+    latency_ms: int,
+    result: ResultMessage | None = None,
 ) -> None:
     """Best-effort error-turn record (usage row with status='error' + conversation status)."""
     try:
         with store.turn(tenant_id, conversation_id):
             turn_index = store.next_turn_index(tenant_id, conversation_id)
+            usage = _usage_dict(result, result.session_id) if result else {}
+            if result:
+                store.append_llm_calls(tenant_id, conversation_id, turn_index, _llm_calls(result, model))
             store.append_usage(
                 tenant_id,
                 conversation_id,
                 turn_index,
                 model,
-                {"status": "error", "error": error_summary(exc), "latency_ms": latency_ms},
+                {**usage, "status": "error", "error": error_summary(exc), "latency_ms": latency_ms},
             )
         store.set_status(tenant_id, conversation_id, "error")
     except Exception:  # noqa: BLE001 - never mask the original SDK error
@@ -183,16 +198,14 @@ async def ask(
     store.ensure_conversation(tenant_id, conversation_id, user_id=user_id, agent_id=agent_id, metadata=metadata)
     resume_id = store.get_provider_session_id(tenant_id, conversation_id)
 
-    options_kwargs = dict(
+    options = ClaudeAgentOptions(
         model=model,
         system_prompt=CLAUDE_SYSTEM_PROMPT,
         allowed_tools=[],
         max_turns=1,
         permission_mode="bypassPermissions",
+        resume=resume_id or None,
     )
-    if resume_id:
-        options_kwargs["resume"] = resume_id
-    options = ClaudeAgentOptions(**options_kwargs)
 
     streamed: list[dict] = []
     result: ResultMessage | None = None
@@ -207,10 +220,13 @@ async def ask(
             # SystemMessage (init / thinking_tokens) and stream events are intentionally not persisted.
         if result is None:
             raise RuntimeError("Claude Agent SDK produced no ResultMessage for this turn")
+        _check_result(result)
     except Exception as exc:
         # Failed turns are recorded (error rate is a metric); no messages are written, so a retry
         # resumes the session unchanged.
-        _record_failed_turn(store, tenant_id, conversation_id, model, exc, int((time.perf_counter() - started) * 1000))
+        _record_failed_turn(
+            store, tenant_id, conversation_id, model, exc, int((time.perf_counter() - started) * 1000), result
+        )
         raise
     latency_ms = int((time.perf_counter() - started) * 1000)
 

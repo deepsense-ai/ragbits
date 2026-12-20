@@ -199,3 +199,17 @@ def test_served_turn_restores_committed_graph_state(db_conn, tenant, monkeypatch
             assert "RUN_ERROR" not in response.text
     assert received[1]["count"] == 1
     assert len(received[1]["messages"]) == 2
+
+
+async def test_text_parts_are_text_input():
+    seen = []
+
+    async def agent(user_input, **kwargs):
+        seen.append(user_input)
+        yield "values", {"messages": [AIMessage(id="a", content="ok")]}
+
+    ctx = context()
+    ctx.run_input.messages = [UserMessage(id="u", content=[{"type": "text", "text": "hello"}])]
+    events = [event async for event in LangGraphFunctionAdapter(agent).stream(ctx)]
+    assert events[-1].type == "RUN_FINISHED"
+    assert seen == ["hello"]

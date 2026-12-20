@@ -15,7 +15,7 @@ launcher under the operator's console permissions (``config.read`` / ``config.ma
 ``updated_by`` is stamped by the launcher from the operator's session, never by the browser.
 
 While the server runs, the extension's lifespan keeps the config's console values current (loaded at
-start, re-read on a TTL) and installs it as the first answer ``rb2.config.setting`` gives, so a field
+start, re-read on a TTL). ASGI middleware installs it as the first answer ``rb2.config.setting`` gives, so a field
 bound to one of ragbits's own settings is what ragbits reads for it.
 """
 
@@ -29,6 +29,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from rb2.config import install_setting_source
 from rb2.core.app_config import (
@@ -132,14 +133,28 @@ async def _keep_current(config: AppConfig, db: Database) -> None:
             logger.warning("could not re-read the app config's console values", exc_info=True)
 
 
+class AppSettingsMiddleware:
+    """Bind settings to the whole ASGI call, including streaming and lifespan tasks."""
+
+    def __init__(self, app: ASGIApp, config: AppConfig | None) -> None:
+        self.app = app
+        self.source = setting_source(config) if config is not None else None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        reset = install_setting_source(self.source)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset()
+
+
 def app_config_extension(config: AppConfig) -> Extension:
     """The extension that serves ``config``: its table, the console's routes, and the lifespan that
-    keeps its console values current and ragbits's own settings reading from it."""
+    keeps its console values current. AppSettingsMiddleware binds the server's settings."""
 
     @contextlib.asynccontextmanager
     async def lifespan(ctx: ServerContext) -> AsyncIterator[AppConfig]:
         await reload(config, ctx.db)
-        remove = install_setting_source(setting_source(config))
         task = asyncio.create_task(_keep_current(config, ctx.db), name="app-config-refresh")
         try:
             yield config
@@ -147,10 +162,9 @@ def app_config_extension(config: AppConfig) -> Extension:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-            remove()
 
     return Extension(
         APP_CONFIG_ID,
         data=Data(schema=SCHEMA),
-        server=Server(routers=[app_config_router(config)], lifespan=lifespan),
+        server=Server(routers=(app_config_router(config),), lifespan=lifespan),
     )

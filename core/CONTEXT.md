@@ -180,6 +180,11 @@ conversation, one seq per turn, whatever SDK produced it.
 _Avoid_: memory blob, snapshot store, journal-shaped SDK (the shape is the SDK's, the journal is
 ours)
 
+**Memory stamp**:
+The native format and SDK version on a journal entry or checkpoint. The format
+(`MemoryStamp.sdk`) matches the adapter’s `framework`. The adapter’s `sdk` is the
+serving name pinned to the conversation. Several names can use the same format.
+
 **Memory snapshot**:
 The shape in which an SDK hands memory over whole after every turn; stored as a delta against
 the state that was loaded.
