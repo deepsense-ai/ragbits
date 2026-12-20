@@ -596,6 +596,22 @@ class ExtensionRoster:
                 raise ValueError(f"extension {ext_id!r} is pinned twice")
             seen.add(ext_id)
 
+    @classmethod
+    def only(cls, *extensions: str) -> ExtensionRoster:
+        """Exactly these extensions, in this order — every other installed one is skipped
+        (``rest="skip"``). ``Roster.only()`` with no ids is an agent space with no extensions."""
+        return cls(extensions=extensions, rest="skip")
+
+    @classmethod
+    def first(cls, *extensions: str) -> ExtensionRoster:
+        """These extensions first, in this order, then every other installed one (``rest="after"``)."""
+        return cls(extensions=extensions, rest="after")
+
+    @classmethod
+    def last(cls, *extensions: str) -> ExtensionRoster:
+        """Every other installed extension first, then these, in this order (``rest="before"``)."""
+        return cls(extensions=extensions, rest="before")
+
     @property
     def declared(self) -> bool:
         """Whether this roster says anything at all — an undeclared one is every installed
@@ -619,11 +635,31 @@ class ExtensionRoster:
         return rest + pinned if self.rest == "before" else pinned + rest
 
 
+#: The public name an app author writes: ``rb2.Roster.only("skills", "memory")``.
+Roster = ExtensionRoster
+
+
 def roster_from(extensions: Sequence[str] | None = None, rest: RestPlacement = "after") -> ExtensionRoster:
     """The ``app.agent`` keywords as a roster (``extensions=None`` is an undeclared pin)."""
     if isinstance(extensions, (str, bytes)):
         raise TypeError("extensions must be a sequence of ids")
     return ExtensionRoster(extensions=tuple(extensions) if extensions is not None else (), rest=rest)
+
+
+def resolve_roster(
+    roster: ExtensionRoster | None,
+    extensions: Sequence[str] | None = None,
+    rest: RestPlacement | None = None,
+) -> ExtensionRoster:
+    """One registration's roster from either ``roster=`` or the ``extensions=`` / ``rest=``
+    keywords — never both, which is a ``TypeError`` naming the parameters."""
+    if roster is None:
+        return roster_from(extensions, "after" if rest is None else rest)
+    if not isinstance(roster, ExtensionRoster):
+        raise TypeError(f"roster must be an rb2.Roster, got {type(roster).__name__}")
+    if extensions is not None or rest is not None:
+        raise TypeError("pass roster= or extensions=/rest=, not both")
+    return roster
 
 
 def resolve_identity(extensions: Mapping[str, Extension]) -> IdentityContribution | None:

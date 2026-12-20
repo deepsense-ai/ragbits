@@ -61,7 +61,7 @@ from .adapter import AgentAdapter, TurnContext, attachment_kinds_of, memory_poli
 from .artifacts import attachment_parts
 from .discovery import unique_entry_points
 from .events import is_resume, last_user_message
-from .extension import ExtensionRoster, RestPlacement, roster_from, validate_extension_id
+from .extension import ExtensionRoster, RestPlacement, resolve_roster, validate_extension_id
 from .scopes import scopes_of
 
 
@@ -475,6 +475,7 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     extensions: Sequence[str] | None = None,
     rest: RestPlacement | None = None,
     channel: str | None = None,
+    roster: ExtensionRoster | None = None,
 ) -> Any:
     """The shared decorator implementation; the caller owns the registry.
 
@@ -484,6 +485,7 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     the default. A ``channel`` registration adds a handler to an agent registered before it: it
     takes the agent's framework and roster, so it refuses a different ``framework`` and any roster
     of its own."""
+    agent_roster = resolve_roster(roster, extensions, rest)
 
     def register(func: _Handler | NativeAgent) -> _Handler | NativeAgent:
         agent_name = getattr(func, "__name__", type(func).__name__) if name is None else name
@@ -502,6 +504,8 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
         if channel is not None:
             if rest is not None:
                 raise ValueError("a channel handler takes the agent's extensions; declare rest= on the agent")
+            if roster is not None:
+                raise ValueError("a channel handler takes the agent's roster; declare roster= on the agent")
             registry[agent_name] = _with_channel_handler(
                 registry.get(agent_name), agent_name, channel, handler, framework=framework, roster=extensions
             )
@@ -517,7 +521,7 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
             name=agent_name,
             framework=framework_id,
             fn=handler(framework_id),
-            roster=roster_from(extensions, "after" if rest is None else rest),
+            roster=agent_roster,
         )
         return func
 

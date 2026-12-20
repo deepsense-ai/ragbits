@@ -47,6 +47,7 @@ from rb2.core.extension import (
     RestPlacement,
     as_extension,
     load_channel,
+    resolve_roster,
     roster_from,
     validate_extension_id,
 )
@@ -74,7 +75,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
 
     from rb2.core.adapter import AgentAdapter
-    from rb2.core.extension import ExtensionRoster
+    from rb2.core.extension import ExtensionRoster, Roster
     from rb2.core.persistence import PersistencePolicy
     from rb2.db import Database
     from rb2.history.memory_journal import PayloadCipher
@@ -260,6 +261,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> RagbitsApp: ...
 
     @overload
@@ -273,6 +275,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> _Agent: ...
 
     @overload
@@ -286,6 +289,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> Callable[[_Agent], _Agent]: ...
 
     def agent(
@@ -298,6 +302,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> Any:
         """Register an agent function on this app with an optional extension roster.
 
@@ -318,8 +323,18 @@ class RagbitsApp:
         roster and conversations; ``user_context.channel_id`` says which channel a turn came by::
 
             app.agent(name="travel", handler=travel).agent(name="travel", channel="slack", handler=travel_in_slack)
+
+        ``roster=`` declares the extension roster as one value, ``rb2.Roster.only("skills", "memory")``,
+        in place of ``extensions=`` and ``rest=``; passing both is a ``TypeError``.
         """
-        keywords = {"name": name, "framework": framework, "extensions": extensions, "rest": rest, "channel": channel}
+        keywords = {
+            "name": name,
+            "framework": framework,
+            "extensions": extensions,
+            "rest": rest,
+            "channel": channel,
+            "roster": roster,
+        }
         if handler is not None:
             if fn is not None:
                 raise TypeError("agent() takes the function either positionally or as handler=, not both")
@@ -339,6 +354,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> RagbitsApp: ...
 
     @overload
@@ -367,6 +383,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> RagbitsApp: ...
 
     def add_agent(
@@ -380,6 +397,7 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> RagbitsApp:
         """Serve an agent under a stable name, with the same options as ``@app.agent``.
 
@@ -402,6 +420,7 @@ class RagbitsApp:
         Without ``framework=``, a shared object selects the one installed adapter whose
         ``agent_runner`` accepts it; two matches raise ``ValueError``, and no match keeps the
         Pydantic AI default. A factory is never called early, so it defaults to Pydantic AI.
+        ``roster=`` (``rb2.Roster.only("skills")``) replaces ``extensions=`` and ``rest=``.
         A channel override inherits its default agent's framework and extension roster.
         """
         forms = (("agent", agent), ("factory=", factory), ("handler=", handler))
@@ -417,6 +436,7 @@ class RagbitsApp:
             extensions=extensions,
             rest=rest,
             channel=channel,
+            roster=roster,
         )
         return self
 
@@ -427,24 +447,27 @@ class RagbitsApp:
         extensions: Sequence[str] | None = None,
         rest: RestPlacement | None = None,
         channel: str | None = None,
+        roster: Roster | None = None,
     ) -> RagbitsApp:
         """Serve a ready-made adapter alongside function agents, under its stable sdk name.
 
-        The adapter needs an ``sdk`` name and a callable ``stream(ctx)``; it is checked here, not
-        on the first turn. A channel override must use the same SDK and memory format as the default.
+        The adapter needs an ``sdk`` name and a callable ``stream(ctx)``.
+        ``roster=`` (``rb2.Roster.only("skills")``) replaces ``extensions=`` and ``rest=``.
+        A channel override inherits the default's roster and must use the same SDK and memory
+        format as the default.
         """
+        agent_roster = resolve_roster(roster, extensions, rest)
         name = validate_adapter(adapter)
         existing = self._registry.get(name)
         if channel is None:
             if existing is not None:
                 raise ValueError(f"agent {name!r} is already registered")
-            roster = roster_from(extensions, "after" if rest is None else rest)
-            self._registry[name] = AdapterRegistration(name, adapter, roster)
+            self._registry[name] = AdapterRegistration(name, adapter, agent_roster)
         else:
             if not isinstance(existing, AdapterRegistration):
                 raise ValueError(f"register a default adapter for {name!r} first")
-            if extensions is not None or rest is not None:
-                raise ValueError("declare extensions and rest on the default adapter")
+            if extensions is not None or rest is not None or roster is not None:
+                raise ValueError("declare extensions, rest and roster on the default adapter")
             validate_channel_adapter(existing.adapter, channel, adapter)
             if channel in existing.by_channel:
                 raise ValueError(f"agent {name!r} already has a {channel!r} handler")

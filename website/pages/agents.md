@@ -214,7 +214,7 @@ Do not attach a checkpointer: its writes would bypass the turn's atomic commit a
 
 Call `app.add_adapter(adapter)` alongside decorated functions. For a new conversation with no explicit selection, Ragbits uses the agent named by `AGUI_AGENT` if registered, then falls back to the first registration. Existing conversations stay with their original agent. The adapter's `sdk` field holds the stable agent name used to resume a conversation. Set it explicitly to serve two agents built with the same SDK, for example `ClaudeAgentAdapter(model=model, sdk="support", builtin_tools=[])`. Keep this name and its memory format stable across deployments.
 
-All forms accept `extensions=` and `rest=` on the default registration. A channel override inherits that roster. For an adapter instance use `app.add_adapter(slack_adapter, channel="slack")` with the same serving name, framework and memory policy.
+All forms accept `roster=`, or `extensions=` and `rest=`, on the default registration. A channel override inherits that roster and refuses one of its own. For an adapter instance use `app.add_adapter(slack_adapter, channel="slack")` with the same serving name, framework and memory policy.
 
 ## Who the turn is for
 
@@ -238,6 +238,12 @@ By default, every installed and enabled extension participates in alphabetical o
 | `"after"` (default) | After the listed extensions |
 | `"before"` | Before the listed extensions |
 | `"skip"` | Excluded from this agent's turn. Their HTTP routes stay available. |
+
+Or pass the whole roster as one value with `roster=`, accepted by `app.add_agent`, `@app.agent` and `app.add_adapter`. `rb2.Roster.only(...)` is `rest="skip"`, `rb2.Roster.first(...)` is `rest="after"` and `rb2.Roster.last(...)` is `rest="before"`. Passing `roster=` together with `extensions=` or `rest=` raises `TypeError`.
+
+```python
+app.add_agent(agent, name="helpdesk", roster=rb2.Roster.only("skills", "memory"))
+```
 
 Claude and Pi attach the capability automatically. For Pydantic AI, keep `app.add_agent` and give the agent access to the current turn's tools and context when you construct it.
 

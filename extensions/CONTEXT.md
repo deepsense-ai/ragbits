@@ -103,8 +103,8 @@ _Avoid_: layer, scope, tier
 
 **Agent-space roster**:
 Which extensions one agent's turns see, and in what order, declared on the agent's
-registration; it orders hooks and the capability merge and never removes an extension from the
-server.
+registration (`roster=rb2.Roster.only(...)`, or `extensions=` and `rest=`); it orders hooks
+and the capability merge and never removes an extension from the server.
 _Avoid_: allowlist, enabled extensions, disable
 
 **Capability**:

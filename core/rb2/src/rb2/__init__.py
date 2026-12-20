@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from .core.events import SubagentRow as SubagentRow
     from .core.events import document_source_event as document_source_event
     from .core.events import text_message as text_message
+    from .core.extension import Roster as Roster
     from .core.registration import AdapterRegistration as AdapterRegistration
     from .core.registration import AgentRegistration as AgentRegistration
     from .core.registration import UserContext as UserContext
@@ -123,6 +124,7 @@ _PUBLIC: dict[str, str] = {
     "TaskContext": "rb2.core.background",
     "TaskState": "rb2.core.background",
     "AgentAdapter": "rb2.core.adapter",
+    "Roster": "rb2.core.extension",
     "AdapterRegistration": "rb2.core.registration",
     "AgentRegistration": "rb2.core.registration",
     "UserContext": "rb2.core.registration",

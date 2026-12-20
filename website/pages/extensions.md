@@ -94,7 +94,7 @@ Pass one extension to `app.use(...)`, as in `app.use(search())`, to replace its 
 | Replace the settings for one extension | `app.use(search(result_limit=10))` |
 | Remove an extension from the deployment | `app.disable("search")` or `rb2.disabled("search")` inside the list |
 | Let an operator switch a feature at runtime | `rb2.behind_feature_flag(search(), default=False)` inside the list |
-| Limit only one agent's turn to specific extensions | `@app.agent(extensions=["skills"], rest="skip")` |
+| Limit only one agent's turn to specific extensions | `@app.agent(roster=rb2.Roster.only("skills"))` |
 
 Calls accumulate. The last extension object for an ID replaces the previous one, including its channel and theme. A disable still applies after a replacement. A flag also stays attached to its ID. Combining a flag with a disable for the same ID fails at build time.
 
