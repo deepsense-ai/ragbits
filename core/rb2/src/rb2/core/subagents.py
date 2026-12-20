@@ -121,6 +121,20 @@ class SubagentDriver(Protocol):
         ...
 
 
+@runtime_checkable
+class TypedSubagentDriver(SubagentDriver, Protocol):
+    """Optional driver support for SDKs that consume validated models directly."""
+
+    def stream_input(
+        self, agent: Any, value: BaseModel, *, name: str
+    ) -> AsyncIterator[BaseEvent | SubagentOutcome] | None:
+        """Return the run's stream, or None to request the usual rendered prompt.
+
+        Core calls this only when the application supplied no custom prompt.
+        """
+        ...
+
+
 def driver_for(agent: Any, framework: str | None = None) -> SubagentDriver:
     """The installed driver that runs ``agent``: the named framework's, else the first that accepts it."""
     if framework is not None:
@@ -218,14 +232,28 @@ class SubagentDeclaration:
 
     def validate_input(self, input: Any = None, /, **fields: Any) -> BaseModel:
         """A call's input as the input model: a model, a mapping, keywords, or a task string."""
-        if isinstance(input, self.input_model):
-            return input if not fields else self.input_model.model_validate({**input.model_dump(), **fields})
+        if isinstance(input, BaseModel):
+            # The declaration closes a subclass of the application's model for JSON
+            # callers. An instance of the declared type has already run its validators.
+            if (
+                not fields
+                and not input.model_extra
+                and (
+                    isinstance(input, self.input_model)
+                    or type(input) is getattr(self.input_model, "__rb2_input_type__", None)
+                )
+            ):
+                return input
+            values = input.model_dump(exclude_computed_fields=True)
+            for key, field_info in self.input_model.model_fields.items():
+                alias = field_info.validation_alias
+                if isinstance(alias, str) and alias in fields:
+                    values.pop(key, None)
+            return self.input_model.model_validate({**values, **fields}, by_name=True)
         if isinstance(input, str):
             if "task" not in self.input_model.model_fields:
                 raise TypeError(f"sub-agent {self.name!r} takes {self.input_model.__name__}, not a task string")
-            return self.input_model.model_validate({"task": input, **fields})
-        if isinstance(input, BaseModel):
-            return self.input_model.model_validate({**input.model_dump(), **fields})
+            return self.input_model.model_validate({"task": input, **fields}, by_name=True)
         if isinstance(input, Mapping):
             return self.input_model.model_validate({**input, **fields})
         if input is None:
@@ -324,7 +352,11 @@ def declare_subagent(
     input_model = type(
         f"{name}Input",
         (base,),
-        {"model_config": ConfigDict(**{**base.model_config, "extra": "forbid"}), "__module__": base.__module__},
+        {
+            "model_config": ConfigDict(**{**base.model_config, "extra": "forbid"}),
+            "__module__": base.__module__,
+            "__rb2_input_type__": input_type,
+        },
     )
     output_type = resolved.output_type(agent)
     output_schema = None if output_type is UNSPECIFIED else TypeAdapter(output_type).json_schema(mode="serialization")
@@ -381,7 +413,12 @@ async def _run(declaration: SubagentDeclaration, value: BaseModel) -> Any:
     call_token = _tools._tool_call_id.set(None)
     try:
         outcome: SubagentOutcome | None = None
-        stream = declaration.driver.stream(declaration.agent, declaration.render_prompt(value), name=declaration.name)
+        driver = declaration.driver
+        stream = None
+        if declaration.prompt is None and isinstance(driver, TypedSubagentDriver):
+            stream = driver.stream_input(declaration.agent, value, name=declaration.name)
+        if stream is None:
+            stream = driver.stream(declaration.agent, declaration.render_prompt(value), name=declaration.name)
         try:
             async for item in stream:
                 if isinstance(item, SubagentOutcome):
@@ -428,6 +465,7 @@ __all__ = [
     "SubagentDriver",
     "SubagentOutcome",
     "SubagentTask",
+    "TypedSubagentDriver",
     "capture_subagent_events",
     "declare_subagent",
     "forward_subagent_events",

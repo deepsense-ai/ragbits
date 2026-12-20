@@ -71,6 +71,7 @@ if TYPE_CHECKING:
     from .core.subagents import SubagentDeclaration as SubagentDeclaration
     from .core.subagents import SubagentDriver as SubagentDriver
     from .core.subagents import SubagentOutcome as SubagentOutcome
+    from .core.subagents import TypedSubagentDriver as TypedSubagentDriver
     from .core.subagents import declare_subagent as declare_subagent
     from .core.tool_declaration import UNSPECIFIED as UNSPECIFIED
     from .core.tool_declaration import ToolDeclaration as ToolDeclaration
@@ -151,6 +152,7 @@ _PUBLIC: dict[str, str] = {
     "SubagentDeclaration": "rb2.core.subagents",
     "SubagentDriver": "rb2.core.subagents",
     "SubagentOutcome": "rb2.core.subagents",
+    "TypedSubagentDriver": "rb2.core.subagents",
     "declare_subagent": "rb2.core.subagents",
     "current_tool_call_id": "rb2.core.tools",
     "SubagentRow": "rb2.core.events",

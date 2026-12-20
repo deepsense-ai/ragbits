@@ -253,7 +253,7 @@ For a compact example, read [`adapters/rb2-adapters-langgraph`](https://github.c
 
 ## Sub-agents {#sub-agents}
 
-To let apps run your SDK's agents as sub-agents, also export a `subagent_driver` from the entry-point module: an object with `framework`, `accepts(agent)`, `output_type(agent)` and `stream(agent, prompt, *, name)`, which yields the run's AG-UI events and then one `SubagentOutcome`. It is optional, and [Sub-agents](subagents.html) covers what it serves.
+To let apps run your SDK's agents as sub-agents, also export a `subagent_driver` from the entry-point module: an object with `framework`, `accepts(agent)`, `output_type(agent)` and `stream(agent, prompt, *, name)`, which yields the run's AG-UI events and then one `SubagentOutcome`. The driver is optional. For an SDK that accepts typed inputs, [implement `stream_input`](subagents.html#another-sdk) to receive the validated model without a JSON round trip.
 
 ## Test it {#test-it}
 

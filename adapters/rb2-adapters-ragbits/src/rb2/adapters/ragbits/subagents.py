@@ -12,8 +12,8 @@ run only accumulates the text, so a typed answer is parsed with that prompt's ow
 ``Usage.requests``, one ``llm_calls`` row each (``usage.llm_calls``).
 
 **Its input is the prompt's.** A ``str``-prompt agent runs on the rendered prompt as its message. A
-``Prompt``-class agent takes a pydantic model, not text: declare the sub-agent with
-``input_type=`` set to that model, and the JSON core renders it as is validated back into it.
+``Prompt``-class agent takes a Pydantic model. Declare the sub-agent with
+``input_type=`` set to that model and the driver receives the validated instance directly.
 
 **One declared agent, many runs.** A v1 ``Agent`` is not run-safe (see ``adapter.py``): it may write
 its history back and mutate a prompt instance. A sub-agent is one object every turn and every
@@ -95,10 +95,23 @@ class RagbitsSubagentDriver:
         prompt_cls = _prompt_class(agent)
         return prompt_cls.output_type if prompt_cls is not None else str
 
-    async def stream(self, agent: Any, prompt: str, *, name: str) -> AsyncIterator[BaseEvent | SubagentOutcome]:
+    def stream_input(
+        self, agent: Any, value: BaseModel, *, name: str
+    ) -> AsyncIterator[BaseEvent | SubagentOutcome] | None:
+        prompt_cls = _prompt_class(agent)
+        if prompt_cls is None or isinstance(agent.prompt, Prompt):
+            return None
+        expected = prompt_cls.input_type
+        if not (isinstance(expected, type) and issubclass(expected, BaseModel) and isinstance(value, expected)):
+            return None
+        return self.stream(agent, value, name=name)
+
+    async def stream(
+        self, agent: Any, prompt: str | BaseModel, *, name: str
+    ) -> AsyncIterator[BaseEvent | SubagentOutcome]:
         run = _run_copy(agent)
         mapper = RagbitsAguiMapper()
-        handle = run.run_streaming(_run_input(agent, prompt, name))
+        handle = run.run_streaming(_run_input(agent, prompt, name) if isinstance(prompt, str) else prompt)
         final_prompt: BasePrompt | None = None
         try:
             async for item in handle:

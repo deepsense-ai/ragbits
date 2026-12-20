@@ -467,7 +467,21 @@ async def test_direct_and_tool_runs_validate_aliased_input_once() -> None:
     declaration = _declare(driver, input_type=Question, prompt=lambda value: value.place)
     await declaration.run({"placeName": "Rome"})
     await declaration.tool_spec().handler(placeName="Rome")
-    assert driver.prompts == ["Rome!", "Rome!"]
+    given = Question(placeName="Paris")
+    assert declaration.validate_input(given) is given
+    await declaration.run(given)
+    await declaration.run(given, placeName="Lyon")
+    assert driver.prompts == ["Rome!", "Rome!", "Paris!", "Lyon!"]
+
+
+def test_model_input_cannot_smuggle_extra_values_into_a_closed_declaration() -> None:
+    class OpenQuestion(BaseModel):
+        model_config = ConfigDict(extra="allow")
+        question: str
+
+    declaration = _declare(input_type=OpenQuestion)
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        declaration.validate_input(OpenQuestion(question="why?", extra=True))
 
 
 # --- nesting --------------------------------------------------------------------------------------

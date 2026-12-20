@@ -48,7 +48,7 @@ researcher = app.subagent(
 | `description` | Required. What the parent's model reads when it decides to delegate. |
 | `label` | The name people see in the chat and the console. |
 | `input_type` | A Pydantic model of what it takes. Without one, the input is a single `task` string. |
-| `prompt` | A function from the validated input to the prompt the SDK agent runs on. Without one, a `task` string is used as it is and any other input is sent as JSON. |
+| `prompt` | A function from the validated input to the prompt the SDK agent runs on. Without one, a driver can take the validated model directly. Text drivers receive the task string or the input as JSON. |
 | `framework` | The adapter that runs it. Defaults to the first installed adapter that accepts the agent object. |
 | `driver` | Your own runner, for an SDK no adapter covers. See [Another SDK](#another-sdk). |
 
@@ -64,6 +64,8 @@ The output schema comes from the SDK agent's own output type. The input schema i
 | OpenAI Agents SDK | an `agents.Agent` | its `output_type`, or the final message's text when it has none |
 | Claude Agent SDK | a `ClaudeSubagent(options, output_type=...)`, or bare `ClaudeAgentOptions` | the `output_type`, or the run's final text |
 | Ragbits v1 | a `ragbits.agents.Agent` | its `Prompt` class's output type, or text for a `str` prompt |
+
+For a Ragbits v1 agent with a `Prompt[Question, Findings]` class, set `input_type=Question`. The driver passes the validated model straight to the agent. This preserves Pydantic aliases and runs each validator once, whether the caller supplies a `Question`, a mapping, or tool arguments. Passing new field values alongside a model requests validation of the merged input.
 
 The Claude Agent SDK has no agent object, so `ClaudeSubagent` pairs the options a run is made of with the type it answers in:
 
@@ -205,6 +207,8 @@ A sub-agent's SDK needs a **driver**, which each adapter package above exports a
 | `accepts(agent)` | Whether `agent` is an agent object of this SDK. |
 | `output_type(agent)` | The Python type of the agent's output, for its schema, or `rb2.UNSPECIFIED`. |
 | `stream(agent, prompt, *, name)` | An async iterator of the run's AG-UI events, then one `rb2.SubagentOutcome(output=..., llm_calls=[...])`. A failed run raises. Closing the iterator must tear the run down. |
+
+If the SDK can use a Pydantic model directly, implement the optional `rb2.TypedSubagentDriver` method `stream_input(agent, value, *, name)`. Return an async iterator with the same event and outcome contract as `stream`, or return `None` to let core render a prompt and call `stream`. Supplying `prompt=` sends the rendered text directly to `stream`.
 
 The driver does not emit the run's start, finish or error events. The server adds those and drops any the driver yields.
 

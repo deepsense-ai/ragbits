@@ -49,7 +49,7 @@ from rb2.core.events import (
 )
 from rb2.core.limits import FixedWindowLimit
 from rb2.core.registration import AgentFunction, AgentRegistration, UserContext, settings_for, user_context_from
-from rb2.core.subagents import SubagentDeclaration, SubagentOutcome
+from rb2.core.subagents import SubagentDeclaration, SubagentDriver, SubagentOutcome, TypedSubagentDriver
 from rb2.core.tool_declaration import UNSPECIFIED, ToolDeclaration, declare_tool
 from rb2.core.tools import ToolSpec, tool_call_scope
 from rb2.core.usage import record_llm_calls
@@ -87,8 +87,10 @@ __all__ = [
     "RunFailure",
     "SelfManaged",
     "SubagentDeclaration",
+    "SubagentDriver",
     "SubagentOutcome",
     "SubagentProgress",
+    "TypedSubagentDriver",
     "ToolDeclaration",
     "ToolSpec",
     "TurnContext",

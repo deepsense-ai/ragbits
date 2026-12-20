@@ -11,7 +11,7 @@ import asyncio
 import json
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from ragbits.agents import Agent
 from ragbits.agents.hooks import create_confirmation_hook
 from ragbits.core.prompt import Prompt
@@ -36,6 +36,20 @@ class ResearchPrompt(Prompt[Question, Findings]):
 
 
 class TextPrompt(Prompt[Question, str]):
+    system_prompt = "Answer briefly."
+    user_prompt = "{{ question }}"
+
+
+class AliasedQuestion(BaseModel):
+    question: str = Field(alias="query")
+
+    @field_validator("question")
+    @classmethod
+    def emphasize(cls, text: str) -> str:
+        return text + "!"
+
+
+class AliasedPrompt(Prompt[AliasedQuestion, str]):
     system_prompt = "Answer briefly."
     user_prompt = "{{ question }}"
 
@@ -106,6 +120,30 @@ async def test_a_prompt_class_agent_takes_its_input_model_and_answers_with_its_p
     envelopes = turn.envelopes()
     assert envelopes[0]["input"] == {"question": "best month for Lisbon?"}
     assert envelopes[-1]["event"]["result"] == {"headline": "Late spring", "sources": ["ipma"]}
+
+
+async def test_a_prompt_class_receives_the_validated_model_once() -> None:
+    llm = _says("one", "two", "three")
+    declaration = declare_subagent(
+        Agent(llm=llm, prompt=AliasedPrompt), name="ask", description="Ask.", input_type=AliasedQuestion
+    )
+    assert await declaration.run(query="direct") == "one"
+    assert await declaration.run(AliasedQuestion(query="model")) == "two"
+    assert await declaration.tool_spec().handler(query="tool") == "three"
+    assert [prompt[-1]["content"] for prompt in llm.seen_prompts] == ["direct!", "model!", "tool!"]
+
+
+async def test_an_explicit_prompt_still_controls_the_sdk_input() -> None:
+    llm = _says("ok")
+    declaration = declare_subagent(
+        Agent(llm=llm, prompt=TextPrompt),
+        name="ask",
+        description="Ask.",
+        input_type=Question,
+        prompt=lambda value: json.dumps({"question": value.question.upper()}),
+    )
+    assert await declaration.run(question="ask") == "ok"
+    assert llm.seen_prompts[0][-1]["content"] == "ASK"
 
 
 async def test_a_prompt_class_agent_declared_without_its_input_type_is_refused_naming_the_fix() -> None:
