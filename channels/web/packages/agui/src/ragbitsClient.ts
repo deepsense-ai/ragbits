@@ -10,6 +10,7 @@ import { runAgent, type RunAgentHandlers, type RunAgentOptions } from './client'
 import { fetchUiConfig, type UiConfig } from './config'
 import { ConnectionsClient } from './connections'
 import { HistoryClient } from './history'
+import { streamAgent, type AgentRequestFields, type AgentStream } from './stream'
 import type { RunAgentInput } from './input'
 import { apiRequestUrl, createApiTransport } from './transport'
 
@@ -49,6 +50,8 @@ export interface RagbitsClient {
      * `handlers`. Same contract as `runAgent`. Returns the cancel function.
      */
     run(input: RunAgentInput, handlers: RunAgentHandlers, options?: RagbitsRunOptions): () => void
+    /** Stream text or a complete request with this client's transport. */
+    stream(input: string | AgentRequestFields, options?: RagbitsRunOptions & AgentRequestFields): AgentStream
     /**
      * A request beneath the API base, with this client's headers, credentials and 401 hook — for an
      * extension route no feature client covers. `path` is root-relative (`/api/…`). Returns the
@@ -92,11 +95,13 @@ export function createClient(options: RagbitsClientOptions): RagbitsClient {
                 fetchFn,
                 onAuthError,
             }),
-        // Integration point: the standalone `streamAgent(url, inputOrText, options)` and its request
-        // builder are added separately. When they land, expose them here as
-        // `stream(inputOrText, options)` calling `streamAgent(aguiUrl, inputOrText, { ...options,
-        // headers: mergeHeaders(headers, options?.headers), fetchFn, onAuthError })`, and declare it on
-        // `RagbitsClient`. `run` stays for callers that build the full `RunAgentInput` themselves.
+        stream: (input, runOptions = {}) =>
+            streamAgent(aguiUrl, input, {
+                ...runOptions,
+                headers: mergeHeaders(headers, runOptions.headers),
+                fetchFn,
+                onAuthError,
+            }),
         request: createApiTransport({ apiUrl: baseUrl, headers, fetchFn, onAuthError }),
     }
 }

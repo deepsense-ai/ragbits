@@ -90,6 +90,20 @@ describe('createClient', () => {
         expect(sent.get('accept')).toBe('text/event-stream')
     })
 
+    it('uses shared transport and auth hooks for async iteration', async () => {
+        const onAuthError = vi.fn()
+        const fetchFn = vi.fn(async () => json({ detail: 'expired' }, 401))
+        const client = createClient({ baseUrl: '/prefix', fetchFn, onAuthError, headers: { 'X-App': 'chat' } })
+        const run = client.stream('Hello', { threadId: 't1' })
+        expect(run.input.messages[0].content).toBe('Hello')
+        expect(run.threadId).toBe('t1')
+        await expect(run[Symbol.asyncIterator]().next()).rejects.toMatchObject({ status: 401 })
+        expect(fetchFn).toHaveBeenCalledWith('/prefix/agui', expect.objectContaining({
+            headers: expect.objectContaining({ 'x-app': 'chat' }),
+        }))
+        expect(onAuthError).toHaveBeenCalledOnce()
+    })
+
     it('reports a refused run through onAuthError and onError', async () => {
         const onAuthError = vi.fn()
         const client = createClient({ baseUrl: '', fetchFn: vi.fn(async () => json({ detail: 'expired' }, 401)), onAuthError })

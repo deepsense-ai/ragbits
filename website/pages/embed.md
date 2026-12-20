@@ -57,6 +57,22 @@ const response = await ragbits.request('/api/memory')  // any other route beneat
 
 Every request stays under `baseUrl`, including its proxy prefix. A route that would leave it is refused before any credentials are sent. Requests include cookies. Headers you pass to `run` override the client's headers of the same name. `request` returns the raw response, including errors. Pass it to `requireApiSuccess` for the standard error handling. `HistoryClient`, `ConnectionsClient`, `fetchUiConfig` and `runAgent` remain available on their own and now also accept `fetchFn` and `onAuthError`.
 
+For async iteration, use `ragbits.stream('Hello')` on the configured client or call `streamAgent(url, inputOrText, options)`. Text becomes one user message. Omitted fields get a fresh thread ID, a fresh run ID and empty lists and maps. `agentRequest` builds the same `RunAgentInput` without sending it, and `userMessage` builds a single message with a fresh ID.
+
+```ts
+import { streamAgent } from '@ragbits/agui'
+
+let reply = ''
+const run = streamAgent('/agui', 'Where is my order?')
+for await (const event of run) {
+    if (event.type === 'TEXT_MESSAGE_CONTENT') reply += event.delta
+}
+
+const next = streamAgent('/agui', 'And the invoice?', { threadId: run.threadId })
+```
+
+The options combine request fields (`threadId`, `runId`, `messages`, `tools`, `context`, `state`, `forwardedProps`, `resume`, `parentRunId`) with the `runAgent` options (`headers`, `signal`, `fetchFn`). Pass `threadId: ''` to have Ragbits allocate the thread. `run.threadId` then reports the ID from `RUN_STARTED`. The request starts when iteration begins, and a stream can be iterated once. It uses `runAgent`, so the same validation applies. The loop yields `RUN_FINISHED`, `RUN_ERROR` and the events after the reply until the server closes the stream. `run.finished`, `run.runError` and `run.interrupts` keep the terminal event. Answer interrupts with `resume` on the next request. A transport or protocol failure is thrown after the events that arrived before it, usually as `RunAgentError`. Calling `run.cancel()`, aborting `signal` or leaving the loop early ends iteration without an error and discards buffered events.
+
 Catch `ApiError` to inspect an HTTP failure across clients. Its `status`, `response`, `detail` and `retryAfterSeconds` fields let you handle refusals and throttling without parsing the message. A network failure can occur before any response arrives.
 
 A `ChatStore` client answers a confirmation card with `store.respondToConfirmation(id, response)`. The response is an `InterruptResponse`, chosen by `kind`:
