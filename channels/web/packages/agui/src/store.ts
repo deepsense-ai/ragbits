@@ -19,6 +19,12 @@ import { RunAgentError, runAgent } from './client'
 import type { AguiEvent, CompactionPayload, QuestionnaireAnswer } from './events'
 import { RAGBITS_CUSTOM, TURN_NOT_SAVED_EVENT, TURN_WAITING_EVENT } from './events'
 import { newId } from './input'
+import {
+    checkedInterruptResponse,
+    interruptResponseOf,
+    resumePayloadOf,
+    type InterruptResponse,
+} from './interruptResponse'
 import type { ResumeEntry, RunAgentInput } from './input'
 import {
     INPUT_REFUSAL_CODES,
@@ -404,23 +410,36 @@ export class ChatStore {
     }
 
     /**
-     * Answer a pending tool confirmation; resumes the agent run the AG-UI way — a resume entry
-     * addressing the interrupt on the next input. When the run raised several cards, the answers
-     * wait until none of them is pending and go out in one resume. `editedArgs`
-     * approves the call with those arguments instead of the ones it proposed (the AG-UI
-     * `editedArgs` payload); it is ignored on a decline.
+     * Answer a card of the latest run. Pass an `InterruptResponse`: approve or reject a tool call,
+     * approve it with edited arguments, or answer a questionnaire. When the run raised several cards,
+     * the answers wait until none of them is pending and go out in one resume.
+     *
+     * The positional form is kept for existing callers: `confirmed` approves or declines,
+     * `editedArgs` approves with those arguments instead of the proposed ones (ignored on a
+     * decline), and `answer` is a questionnaire's answers (then `confirmed` is ignored).
+     * `interruptResponseOf` converts it.
      */
-    /**
-     * Answer a card of the latest run: approve or decline a tool call (optionally with edited
-     * arguments), or — for a questionnaire — send `answer`, which is the resume payload verbatim and
-     * makes the card `answered` (`confirmed` is then ignored).
-     */
+    respondToConfirmation(confirmationId: string, response: InterruptResponse): void
     respondToConfirmation(
         confirmationId: string,
         confirmed: boolean,
         editedArgs?: Record<string, unknown>,
         answer?: QuestionnaireAnswer
+    ): void
+    respondToConfirmation(
+        confirmationId: string,
+        responseOrConfirmed: InterruptResponse | boolean,
+        editedArgs?: Record<string, unknown>,
+        answer?: QuestionnaireAnswer
     ): void {
+        const positional = typeof responseOrConfirmed === 'boolean'
+        const response = positional
+            ? interruptResponseOf(responseOrConfirmed, editedArgs, answer)
+            : checkedInterruptResponse(responseOrConfirmed)
+        // The positional form records `confirmed` as given, so its log entries are unchanged.
+        const confirmed = positional
+            ? responseOrConfirmed
+            : response.kind === 'approve' || response.kind === 'approveEdited'
         if (this.connection === 'streaming') return
         const card = this.conversation.items.find(
             (item) => item.kind === 'confirmation' && item.confirmationId === confirmationId
@@ -432,11 +451,10 @@ export class ChatStore {
         const inBatch = open.some((item) => item.confirmationId === confirmationId)
         // A card the conversation does not show is answered on its own, never into a held batch.
         if (!inBatch && this.queuedAnswers.length > 0) return
-        const edited = answer === undefined && confirmed && editedArgs !== undefined
         const entry: ResumeEntry = {
             interruptId: confirmationId,
             status: 'resolved',
-            payload: answer ?? (edited ? { approved: true, editedArgs } : { approved: confirmed }),
+            payload: resumePayloadOf(response),
         }
         const answers = inBatch
             ? [...this.queuedAnswers.filter((queued) => queued.interruptId !== confirmationId), entry]
@@ -451,8 +469,8 @@ export class ChatStore {
                 confirmationId,
                 confirmed,
                 ...(waiting ? { queued: true } : {}),
-                ...(edited ? { edited: true } : {}),
-                ...(answer !== undefined ? { answer } : {}),
+                ...(response.kind === 'approveEdited' ? { edited: true } : {}),
+                ...(response.kind === 'answer' ? { answer: response.answer } : {}),
             },
         ])
         if (waiting) return

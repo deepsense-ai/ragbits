@@ -36,6 +36,7 @@ import {
     EMPTY_UI_CONFIG,
     type HistoryClient,
     fetchUiConfig,
+    interruptResponseOf,
     signOut,
     type UiConfig,
 } from '@ragbits/agui'
@@ -1125,9 +1126,10 @@ function Chat({
 
     // Stable identity, or `memo(Row)` is defeated for EVERY row on every render — which would throw
     // away the whole reason ratings are indexed per-row rather than handed down as one map.
+    // Renderers keep the positional callback; the store is answered with a typed response.
     const respondToConfirmation = useCallback<RespondToConfirmation>(
         (id, confirmed, editedArgs, answer) =>
-            store.respondToConfirmation(id, confirmed, editedArgs, answer),
+            store.respondToConfirmation(id, interruptResponseOf(confirmed, editedArgs, answer)),
         [store]
     )
 

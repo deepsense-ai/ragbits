@@ -36,6 +36,21 @@ The response uses `text/event-stream`. Both `RUN_FINISHED` and `RUN_ERROR` reach
 
 Catch `ApiError` to inspect an HTTP failure across clients. Its `status`, `response`, `detail` and `retryAfterSeconds` fields let you handle refusals and throttling without parsing the message. A network failure can occur before any response arrives.
 
+A `ChatStore` client answers a confirmation card with `store.respondToConfirmation(id, response)`. The response is an `InterruptResponse`, chosen by `kind`:
+
+| `kind` | Answer | Resume payload |
+| --- | --- | --- |
+| `'approve'` | Run the tool call as proposed. | `{ approved: true }` |
+| `'reject'` | Decline the tool call. | `{ approved: false }` |
+| `'approveEdited'` | Run it with `editedArgs` instead. The server decides whether to accept them. | `{ approved: true, editedArgs }` |
+| `'answer'` | Answer a questionnaire card with `answer`. The card shows as answered. | `answer`, unchanged |
+
+```ts
+store.respondToConfirmation(card.confirmationId, { kind: 'approveEdited', editedArgs: { amount: 50 } })
+```
+
+When a run raises several cards, the store holds the answers until none is pending and sends them in one resume. A response without a known `kind`, or without its `editedArgs` or `answer` object, throws `TypeError` and changes nothing. The older positional form `respondToConfirmation(id, confirmed, editedArgs?, answer?)` still works and sends the same payloads. `interruptResponseOf(confirmed, editedArgs, answer)` converts its arguments, for example inside a renderer's `onRespondToConfirmation` callback, which keeps its positional signature.
+
 To see every AG-UI event type as it travels and as these components draw it, run [`examples/agui-components`](https://github.com/deepsense-ai/ragbits/tree/main/examples/agui-components): a mock server with no SDK behind it, driving an event browser.
 
 <div class="note warn"><span class="glyph">!</span><p>The packages are not on the npm registry. Until they are, a host takes them from a checkout of the repository, as npm workspace members, and builds them itself.</p></div>

@@ -7,6 +7,15 @@ export * from './jsonPatch'
 export * from './reducer'
 export * from './turns'
 export * from './plugins'
+export {
+    interruptResponseOf,
+    resumePayloadOf,
+    type AnswerInterruptResponse,
+    type ApproveEditedInterruptResponse,
+    type ApproveInterruptResponse,
+    type InterruptResponse,
+    type RejectInterruptResponse,
+} from './interruptResponse'
 export * from './store'
 export * from './history'
 export * from './connections'
