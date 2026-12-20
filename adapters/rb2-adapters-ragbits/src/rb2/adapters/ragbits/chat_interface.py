@@ -523,6 +523,17 @@ class RagbitsChatAdapter:
     _setup_done: bool = field(default=False, init=False, repr=False)
     _setup_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
 
+    @property
+    def attachment_kinds(self) -> frozenset[str] | None:
+        """What this interface can take: v1 has image and document parts only.
+
+        An interface with an ``upload_handler`` and history delivery declares nothing. The handler
+        receives every file, so it may accept audio or video the v1 history cannot carry.
+        """
+        if getattr(self.interface, "upload_handler", None) is not None and not self.attachments_in_context:
+            return None
+        return frozenset({"image", "document"})
+
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
 

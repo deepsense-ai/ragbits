@@ -63,6 +63,7 @@ from .adapter import (
     RunFailure,
     SelfManaged,
     TurnContext,
+    attachment_kinds_of,
     memory_outcome_of,
     memory_policy_of,
 )
@@ -71,6 +72,7 @@ from .artifacts import (
     UploadLimits,
     attachment_parts,
     dehydrate_attachments,
+    reject_attachment_kinds,
     reject_attachments,
     replayed_attachment_parts,
 )
@@ -116,7 +118,13 @@ from .persistence import (
     journal_turn_memory,
 )
 from .principal import Principal, Speaker
-from .registration import SETTINGS_EXTRA_KEY, user_context_from, validate_adapter_names, validate_reserved_names
+from .registration import (
+    SETTINGS_EXTRA_KEY,
+    ChannelRoutedAdapter,
+    user_context_from,
+    validate_adapter_names,
+    validate_reserved_names,
+)
 from .schemas import installed_schemas, run_schema_worker, schema_owners
 from .scopes import (
     DirectScopes,
@@ -1639,6 +1647,13 @@ class AgentRuntime:
             # Resume files come from replayed history. Apply the same caps before any
             # storage or adapter call, but only persist attachments on a new message.
             rejection = reject_attachments(parts, self.upload_limits)
+            if rejection is None and user:
+                # A new message's files must be ones the serving adapter can hand its SDK: refused
+                # here, before dehydration writes a blob, rather than dropped or failed mid-stream.
+                # A resume is exempt: its files were admitted with the message they rode, and the
+                # adapter reads them from replayed history, not as this turn's input.
+                served = adapter.adapter_for(channel) if isinstance(adapter, ChannelRoutedAdapter) else adapter
+                rejection = reject_attachment_kinds(parts, attachment_kinds_of(served))
             if rejection is not None:
                 message, code = rejection
                 await emit(RunErrorEvent(message=message, code=code))

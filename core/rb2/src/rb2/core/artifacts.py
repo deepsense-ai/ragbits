@@ -336,6 +336,33 @@ def reject_attachments(parts: list[Any], limits: UploadLimits | None = None) -> 
     return None
 
 
+def reject_attachment_kinds(parts: list[Any], kinds: frozenset[str] | None) -> tuple[str, str] | None:
+    """Why the serving adapter cannot take these attachments, as ``(message, code)`` — ``None`` accepts.
+
+    ``kinds`` is the adapter's declared ``attachment_kinds`` (``rb2.core.adapter.attachment_kinds_of``);
+    ``None`` accepts every kind, which is what an adapter that declares nothing has always had. The
+    code is ``attachment_type_not_allowed``, the one an application's ``allowed_mime_types`` already
+    uses, so clients that treat it as an upload refusal need no change. Checked on a new message
+    before dehydration, so a refused file never becomes a blob.
+    """
+    if kinds is None:
+        return None
+    for index, part in enumerate(parts):
+        kind = getattr(part, "type", None)
+        if kind in kinds:
+            continue
+        accepted = (
+            f"this agent accepts only {', '.join(sorted(kinds))} attachments"
+            if kinds
+            else "this agent does not accept attachments"
+        )
+        return (
+            f"attachment {_attachment_name(part, index)!r} is {kind or 'unknown'} content: {accepted}",
+            "attachment_type_not_allowed",
+        )
+    return None
+
+
 def dehydrate_attachments(
     parts: list[Any], blob_store: BlobStore | None, tenant_id: str
 ) -> tuple[list[dict[str, Any]], list[str]]:

@@ -81,6 +81,8 @@ class LangGraphFunctionAdapter(FunctionAdapter):
 
     framework = "langgraph"
     sdk: str = "langgraph"
+    # stream() refuses any attachment, whatever the function does, so none is ever stored.
+    attachment_kinds = frozenset()
 
     async def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         state = _load(ctx.memory)
@@ -210,7 +212,7 @@ def _run_agent(graph: CompiledStateGraph, text: str, history: dict, _context: Us
     return graph.astream(state, stream_mode=["messages", "values"])
 
 
-agent_runner = AgentRunner(CompiledStateGraph, _run_agent, validate=_validate_graph)
+agent_runner = AgentRunner(CompiledStateGraph, _run_agent, validate=_validate_graph, attachment_kinds=frozenset())
 
 
 def build_adapter(registration: AgentRegistration) -> LangGraphFunctionAdapter:

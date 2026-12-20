@@ -124,7 +124,7 @@ A turn that is refused, or that fails, ends its stream with one `RUN_ERROR` even
 | `not_found` | The caller may not write to this conversation: it is someone else's, or shared with them read-only. | "conversation not found" |
 | `conversation_busy` | Another turn is running in this conversation. | "someone else is replying in this conversation — try again in a moment" |
 | `server_closing` | The server is shutting down and admits no new turn. | "The server is restarting — please send your message again." |
-| `too_many_attachments`, `attachment_too_large`, `attachments_too_large`, `attachment_type_not_allowed`, `attachment_invalid` | An upload breaks a limit, or is not valid base64. | The file's name and the limit it broke. |
+| `too_many_attachments`, `attachment_too_large`, `attachments_too_large`, `attachment_type_not_allowed`, `attachment_invalid` | An upload breaks a limit, is not valid base64, or is a kind the agent's adapter cannot take. | The file's name and the limit it broke, or the kinds the agent accepts. |
 | `unknown_agent` | The pinned or requested agent is not served here. | "unknown agent adapter: …" |
 | `adapter_mismatch` | A channel supplied its own adapter for a conversation pinned to another agent. | "conversation adapter mismatch" |
 | `read_only` | The conversation belongs to a kind an extension reserves, such as a bug report's excerpt. No agent may continue it. | "this conversation is read-only" |

@@ -41,7 +41,7 @@ from __future__ import annotations
 import importlib.metadata
 import inspect
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from functools import update_wrapper
@@ -56,7 +56,7 @@ from ag_ui.core import (
     VideoInputContent,
 )
 
-from .adapter import AgentAdapter, TurnContext, memory_policy_of
+from .adapter import AgentAdapter, TurnContext, attachment_kinds_of, memory_policy_of, normalize_attachment_kinds
 from .artifacts import attachment_parts
 from .discovery import unique_entry_points
 from .events import is_resume, last_user_message
@@ -78,6 +78,11 @@ class AgentFunction(Protocol):
     ) -> AsyncIterator[Any]: ...
 
 
+#: Where NativeAgent.bind leaves its runner's ``attachment_kinds`` on the handler it returns, for
+#: :attr:`FunctionAdapter.attachment_kinds` to read. Private: an application's own function
+#: declares nothing and keeps accepting every kind.
+_ATTACHMENT_KINDS_ATTR = "_attachment_kinds"
+
 _AGENT_ARGUMENTS = tuple(key for key in inspect.signature(AgentFunction.__call__).parameters if key != "self")
 _Handler = Callable[..., AsyncIterator[Any]]
 
@@ -89,6 +94,8 @@ class _SelectedInputs:
         update_wrapper(self, handler, updated=())
         self.handler = handler
         self.inputs = inputs
+        # A native agent's runner declaration rides the handler (NativeAgent.bind); keep it visible.
+        self._attachment_kinds = getattr(handler, _ATTACHMENT_KINDS_ATTR, None)
 
     def __call__(self, **kwargs: Any) -> AsyncIterator[Any]:
         return self.handler(**{key: kwargs[key] for key in self.inputs})
@@ -185,12 +192,22 @@ class AgentRunner(Generic[_AgentT]):
     ``run`` receives the SDK object, new text, decoded SDK history and caller context.
     It returns the same native stream as an agent function. Require a factory for
     SDKs that keep mutable conversation state on the agent itself.
+
+    ``attachment_kinds`` names the attachment kinds ``run`` hands the SDK (see
+    ``AgentAdapter``). It applies to agents registered with ``app.add_agent`` only: a function
+    registered with ``app.agent`` reads ``user_context.attachments`` itself and keeps accepting
+    every kind. ``None``, the default, declares nothing.
     """
 
     agent_type: type[_AgentT]
     run: Callable[[_AgentT, str, Any, UserContext], AsyncIterator[Any]]
     factory_required: bool = False
     validate: Callable[[_AgentT], None] | None = None
+    attachment_kinds: Collection[str] | None = None
+
+    def __post_init__(self) -> None:
+        kinds = normalize_attachment_kinds(self.attachment_kinds, owner=f"AgentRunner({self.agent_type.__name__})")
+        object.__setattr__(self, "attachment_kinds", kinds)
 
 
 @dataclass(frozen=True)
@@ -246,6 +263,7 @@ class NativeAgent:
             agent = self.agent if factory is None else checked(factory())
             return runner.run(agent, user_input, agent_history, user_context)
 
+        setattr(handle_turn, _ATTACHMENT_KINDS_ATTR, runner.attachment_kinds)
         return handle_turn
 
 
@@ -332,6 +350,7 @@ def validate_adapter_names(adapters: Mapping[str, AgentAdapter]) -> None:
         sdk = adapter_name(adapter)
         if name != sdk:
             raise ValueError(f"agent name {name!r} must match adapter.sdk {sdk!r}")
+        attachment_kinds_of(adapter)  # a malformed declaration fails here, not on the first upload
 
 
 #: Entry-point group an adapter distribution declares itself under. The entry-point *name* is the
@@ -517,6 +536,7 @@ class ChannelRoutedAdapter:
     between channels keeps its memory, and only the function serving each turn changes."""
 
     def __init__(self, default: AgentAdapter, by_channel: Mapping[str, AgentAdapter]) -> None:
+        attachment_kinds_of(default)  # each channel's own adapter is checked below
         for channel, adapter in by_channel.items():
             validate_channel_adapter(default, channel, adapter)
         self.default = default
@@ -527,7 +547,10 @@ class ChannelRoutedAdapter:
         self.single_use_resumes = getattr(default, "single_use_resumes", False)
 
     def adapter_for(self, channel_id: str | None) -> AgentAdapter:
-        """The adapter serving ``channel_id``'s turns: its own, else the agent's default."""
+        """The adapter serving ``channel_id``'s turns: its own, else the agent's default.
+
+        Read per turn for the adapter-level declarations that may differ by channel, such as
+        ``attachment_kinds``: a channel's own handler can accept what the default one cannot."""
         return self.by_channel.get(channel_id, self.default) if channel_id is not None else self.default
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
@@ -616,6 +639,16 @@ class FunctionAdapter(ABC):
 
     def __post_init__(self) -> None:
         self.fn = _agent_function(self.fn, self.sdk)
+
+    @property
+    def attachment_kinds(self) -> frozenset[str] | None:
+        """The served function's attachment kinds: its ``AgentRunner``'s for an agent registered
+        with ``app.add_agent``, ``None`` (any kind) for an application's own function.
+
+        A subclass whose stream refuses some kind whatever the function does declares a class
+        attribute of the same name instead, which takes precedence over this property.
+        """
+        return getattr(self.fn, _ATTACHMENT_KINDS_ATTR, None)
 
     @abstractmethod
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]: ...

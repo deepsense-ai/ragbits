@@ -16,7 +16,7 @@ database. Which of the two an adapter is, it declares as its :class:`MemoryPolic
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -270,6 +270,12 @@ class AgentAdapter(Protocol):
     memory; omitting it means :data:`MemoryPolicy.JOURNALLED`. The runtime reads this optional attribute
     separately. A required data member would make ``isinstance(x, AgentAdapter)`` false for
     every adapter that correctly omits it. Read it through :func:`memory_policy_of`, never directly.
+
+    Likewise optional, ``attachment_kinds`` names the AG-UI part types (``"image"``, ``"audio"``,
+    ``"video"``, ``"document"``) the adapter can hand its SDK. The runtime refuses a new message
+    carrying any other kind before it stores a byte. Omitting it, or ``None``, accepts every kind,
+    as before. An empty collection accepts no attachments. Read it through
+    :func:`attachment_kinds_of`.
     """
 
     sdk: str
@@ -297,3 +303,44 @@ def memory_policy_of(adapter: object) -> MemoryPolicy:
     """
     policy = getattr(adapter, "memory_policy", None)
     return policy if isinstance(policy, MemoryPolicy) else MemoryPolicy.JOURNALLED
+
+
+#: The attachment kinds an adapter or agent runner can declare: AG-UI's multimodal user-content
+#: part types. ``binary`` is absent because the request gate refuses it whatever the adapter says.
+ATTACHMENT_KINDS: frozenset[str] = frozenset({"image", "audio", "video", "document"})
+
+
+def normalize_attachment_kinds(kinds: object, *, owner: str) -> frozenset[str] | None:
+    """A declared ``attachment_kinds`` as a frozenset, ``None`` when nothing is declared.
+
+    A collection of names is required even for one kind. A bare string would otherwise read as
+    its letters. ``TypeError`` for the wrong shape and ``ValueError`` for an unknown kind both
+    name ``owner``.
+    """
+    if kinds is None:
+        return None
+    if isinstance(kinds, (str, bytes)) or not isinstance(kinds, Collection):
+        raise TypeError(f"{owner}: attachment_kinds must be a collection of kinds, got {type(kinds).__name__}")
+    for kind in kinds:
+        if not isinstance(kind, str):
+            raise TypeError(f"{owner}: attachment_kinds entries must be strings, got {type(kind).__name__}")
+    declared = frozenset(kinds)
+    unknown = declared - ATTACHMENT_KINDS
+    if unknown:
+        raise ValueError(
+            f"{owner}: unknown attachment kind(s) {', '.join(sorted(unknown))}; "
+            f"use {', '.join(sorted(ATTACHMENT_KINDS))}"
+        )
+    return declared
+
+
+def attachment_kinds_of(adapter: object) -> frozenset[str] | None:
+    """The adapter's declared attachment kinds, or ``None`` when it accepts any kind.
+
+    Optional for the same reason as :func:`memory_policy_of`: a structural adapter conforms without
+    inheriting anything, and an adapter written before the attribute existed keeps the behaviour it
+    always had. Validated here, so a malformed declaration fails at registration
+    (``validate_adapter_names``) rather than on the first upload.
+    """
+    owner = f"adapter {getattr(adapter, 'sdk', type(adapter).__name__)!r}"
+    return normalize_attachment_kinds(getattr(adapter, "attachment_kinds", None), owner=owner)

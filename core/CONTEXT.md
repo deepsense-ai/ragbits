@@ -326,6 +326,12 @@ answers a `FileRef`, `get`/`delete`/`list` take it back. Beside the blob store, 
 file an extension owns is stored by whose and which, never by hash.
 _Avoid_: blob store (that is the content-addressed one), bucket (an implementation), file system
 
+**Attachment kinds**:
+The AG-UI part types (`image`, `audio`, `video`, `document`) an adapter declares it can hand its
+SDK; a new message carrying another kind is refused before its bytes become a blob. Undeclared
+means every kind.
+_Avoid_: supported formats, file types (those are MIME types, which upload limits judge)
+
 **Upload limits**:
 The per-message caps on attachments — bytes per file, files, bytes in total, accepted declared
 types — that the application sets, the request gate enforces and `ui.upload_limits` publishes;

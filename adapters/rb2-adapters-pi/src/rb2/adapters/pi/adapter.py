@@ -150,6 +150,8 @@ class PiAgentAdapter:
 
     framework = "pi"
     sdk: str = "pi"
+    # Pi takes images natively and text documents inlined into the message (_prompt).
+    attachment_kinds = frozenset({"image", "document"})
     # memory_policy stays JOURNALLED: the journal holds the Pi session's lines (session.py).
 
     _locks: weakref.WeakValueDictionary[str, asyncio.Lock] = field(

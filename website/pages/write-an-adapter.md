@@ -78,6 +78,20 @@ An adapter declares who persists its SDK's memory with an optional `memory_polic
 
 When you change frameworks, give the new agent a distinct serving name. If the framework differs from the active journal’s stamp, the runtime returns `memory_format_mismatch` before invoking the model. The same applies to switching between journalled memory and a stored SDK session. The version is informational. Older journal entries without a stamp remain readable.
 
+## Attachments {#attachments}
+
+An adapter declares which attachment kinds it can hand its SDK with an optional `attachment_kinds` attribute: a collection of `"image"`, `"audio"`, `"video"` and `"document"`, the AG-UI multimodal part types. The runtime reads it for each new message, after the application's upload limits and before it stores any file. A message carrying another kind ends with `RUN_ERROR` `attachment_type_not_allowed`, the code an application's `allowed_mime_types` refusal already uses, and no blob is written.
+
+| Declaration | What the runtime accepts |
+| --- | --- |
+| Omitted, or `None` | Every kind. Adapters written before the attribute keep their behaviour. |
+| `frozenset({"image", "document"})` | Only those kinds. Declare what your SDK input can carry instead of dropping the rest with a warning. |
+| `frozenset()` | No attachments. |
+
+The runtime checks the declaration when the server is built, so a single string or an unknown kind fails at startup. A confirmation resume is never refused for the files on its replayed message: they were admitted with that message. For an agent with per-channel handlers, the adapter that serves the channel decides.
+
+The stock adapters declare what they deliver. Claude, OpenAI Agents, Pi and the Ragbits v1 agent take images and documents, Pydantic AI takes all four kinds and LangGraph takes none. A `FunctionAdapter` serving a function registered with `app.agent` declares nothing, because the function reads `user_context.attachments` itself. A subclass whose own stream refuses a kind, whatever the function does, sets `attachment_kinds` as a class attribute. A Ragbits v1 chat interface with an `upload_handler` accepts every kind, because the handler receives each file.
+
 ## The entry point {#the-entry-point}
 
 An adapter distribution declares itself under `rb2.adapters`. The entry-point name is the framework id an app registers its agents with. The value is a module, not a function:
@@ -189,7 +203,7 @@ def run_agent(agent, text, history, context):
 agent_runner = AgentRunner(AcmeAgent, run_agent)
 ```
 
-Ragbits loads this module when the app calls `add_agent`. It checks a shared object immediately. With `factory=`, it checks each result inside the turn. Use `factory_required=True` if an SDK stores conversation state on its agent. Pass `validate=check_agent` for extra checks that raise `TypeError` or `ValueError` before the SDK runs.
+Ragbits loads this module when the app calls `add_agent`. It checks a shared object immediately. With `factory=`, it checks each result inside the turn. Use `factory_required=True` if an SDK stores conversation state on its agent. Pass `validate=check_agent` for extra checks that raise `TypeError` or `ValueError` before the SDK runs. Pass `attachment_kinds=frozenset({"image", "document"})` when `run` can forward only some [attachment kinds](#attachments). It applies to agents served with `add_agent`, not to functions registered with `app.agent`.
 
 The runner receives the SDK object, new text, decoded history and `UserContext` in that order. Return the native async iterator, including the final result your adapter expects. Ragbits supplies this call as `registration.fn`, so the same function adapter handles custom functions, shared objects and factories.
 

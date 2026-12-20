@@ -135,6 +135,8 @@ class ClaudeAgentAdapter:
     # The SDK writes its own transcript: the app hands it a database-backed SessionStore per run
     # (ctx.session_store) and materializes no memory journal for it.
     memory_policy = MemoryPolicy.SELF_MANAGED
+    # Anthropic content blocks exist for images and documents only (_content_blocks).
+    attachment_kinds = frozenset({"image", "document"})
 
     def __post_init__(self) -> None:
         for tool in self.tools:

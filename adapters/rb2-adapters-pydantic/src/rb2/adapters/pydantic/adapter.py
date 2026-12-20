@@ -268,6 +268,8 @@ class PydanticAgentAdapter:
 
     framework = "pydantic_ai"
     sdk: str = "pydantic_ai"
+    # Pydantic AI's AG-UI conversion reads every AG-UI multimodal part type.
+    attachment_kinds = frozenset({"image", "audio", "video", "document"})
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -534,7 +536,7 @@ def _run_agent(agent: Agent, text: str, history: list, context: UserContext) -> 
     return stream_run(agent.run_stream_events(prompt, message_history=history, deferred_tool_results=results))
 
 
-agent_runner = AgentRunner(Agent, _run_agent)
+agent_runner = AgentRunner(Agent, _run_agent, attachment_kinds=frozenset({"image", "audio", "video", "document"}))
 
 
 def build_adapter(registration: AgentRegistration) -> PydanticFunctionAdapter:

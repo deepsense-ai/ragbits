@@ -213,6 +213,8 @@ class OpenAIAgentAdapter:
     framework = "openai_agents"
     sdk: str = "openai_agents"
     # memory_policy stays JOURNALLED: agent memory is an opaque input-item list, not a native session.
+    # The Responses input has image and file parts only (_content).
+    attachment_kinds = frozenset({"image", "document"})
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -393,7 +395,9 @@ def _run_agent(agent: Agent, text: str, history: list[TResponseInputItem], conte
     return stream_run(Runner.run_streamed(agent, items))
 
 
-agent_runner = AgentRunner(Agent, _run_agent)
+# build_input refuses audio and video, so add_agent() agents declare what it takes. A function
+# registered with app.agent declares nothing: it reads user_context.attachments itself.
+agent_runner = AgentRunner(Agent, _run_agent, attachment_kinds=frozenset({"image", "document"}))
 
 
 def build_adapter(registration: AgentRegistration) -> OpenAIFunctionAdapter:

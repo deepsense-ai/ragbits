@@ -301,6 +301,8 @@ class RagbitsAgentAdapter:
     framework = "ragbits"
     sdk: str = "ragbits"
     single_use_resumes = True
+    # v1 content parts exist for images and documents only (uploads.content_parts).
+    attachment_kinds = frozenset({"image", "document"})
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -595,7 +597,15 @@ def _run_agent(agent: Agent, text: str, history: list[dict], _context: UserConte
     return stream_run(prepare_agent(agent, history).run_streaming(text, context=run_context()))
 
 
-agent_runner = AgentRunner(Agent, _run_agent, factory_required=True, validate=_validate_prompt)
+# The adapter feeds v1 image and document parts only. A function registered with app.agent declares
+# nothing: it may read other kinds off user_context.attachments itself.
+agent_runner = AgentRunner(
+    Agent,
+    _run_agent,
+    factory_required=True,
+    validate=_validate_prompt,
+    attachment_kinds=frozenset({"image", "document"}),
+)
 
 
 def build_adapter(registration: AgentRegistration) -> RagbitsFunctionAdapter:
