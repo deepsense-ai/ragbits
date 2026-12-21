@@ -217,3 +217,33 @@ async def main() -> None:
 if __name__ == "__main__":
     asyncio.run(main())
 ```
+
+### Using Rapid-MLX
+[Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) is a local inference server for Apple Silicon Macs that exposes an OpenAI-compatible API. Install it (requires Python 3.12+) and start the server in a separate terminal, since it runs in the foreground:
+```bash
+pip install rapid-mlx
+rapid-mlx serve qwen3.5-4b-4bit --port 8000
+```
+
+> ℹ️ **NOTE**
+>
+> Official Rapid-MLX builds send anonymous usage metadata by default. To disable it for a run, start the server with `rapid-mlx --no-telemetry serve qwen3.5-4b-4bit --port 8000`.
+
+Now you can use the server in Ragbits. Prefix the model name with `openai/` so that LiteLLM uses its OpenAI-compatible client. The server does not check the API key unless started with `--api-key`, but LiteLLM requires one, so any value works:
+```python
+import asyncio
+
+from ragbits.core.llms.litellm import LiteLLM
+from ragbits.core.prompt.base import SimplePrompt
+
+
+async def main() -> None:
+    llm = LiteLLM(model_name="openai/qwen3.5-4b-4bit", api_base="http://localhost:8000/v1", api_key="not-needed")
+    prompt = SimplePrompt("Explain the difference between a process and a thread.")
+    response = await llm.generate(prompt)
+    print(response)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
