@@ -150,8 +150,8 @@ and incur storage charges until deleted or expired by bucket lifecycle rules.
 
 ### Host the documentation and installer
 
-The [deployment guide](deploy/site/README.md) covers rendering the Packages `site` artifact,
-switching the public load balancer to a verified release and testing `/init`.
+The [deployment guide](deploy/site/README.md) covers building the docs from a release tag, testing
+`/init` and `/version`, and promoting a verified site through Cloud CDN.
 
 ### Publish a release
 

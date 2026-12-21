@@ -97,7 +97,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except ValueError:
             self.send_error(400, "Invalid installer origin")
             return
-        script = (WEBSITE / build_website.INSTALLER).read_text().replace("@DIST_URL@", origin).encode()
+        script = (
+            (WEBSITE / build_website.INSTALLER)
+            .read_text()
+            .replace("@DIST_URL@", origin)
+            .replace("@ARTIFACT_SOURCE@", "local")
+            .encode()
+        )
         self.send_response(200)
         self.send_header("Content-Type", "text/x-shellscript; charset=utf-8")
         self.send_header("Content-Length", str(len(script)))

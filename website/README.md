@@ -77,7 +77,14 @@ mise run website            # then open http://localhost:8400/
 mise run website:build      # only build, into dist/website (what CI runs)
 ```
 
-## Build a static release
+## Public releases
+
+The [deployment workflow](../deploy/site/README.md) serves the current version at `/version`.
+The release installer reads it once per invocation, downloads the launcher and chat from GitHub
+Releases, and points new projects at a versioned package index linking to PyPI wheels.
+The local server and self-contained builds use the artifacts described above.
+
+## Build a self-contained static release
 
 For Cloud Storage with Cloud CDN or Cloud Run, follow the [deployment guide](../deploy/site/README.md). For other static hosts,
 use the `site` artifact from the Packages workflow for the same revision as the pages.

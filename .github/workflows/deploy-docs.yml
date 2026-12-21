@@ -3,15 +3,12 @@ name: Deploy documentation
 on:
   workflow_dispatch:
     inputs:
-      project:
-        description: Google Cloud project hosting ragbits.dev
-        required: true
       run_id:
-        description: Successful Packages run for this release tag
+        description: Successful Packages run for a published v2 tag
         required: true
       manifest_sha256:
-        description: SHA-256 of the reviewed site manifest
-        required: true
+        description: Leave blank to preview. Enter the reviewed preview digest to deploy.
+        required: false
 
 permissions:
   actions: read
@@ -20,51 +17,82 @@ permissions:
 concurrency: ragbits-dev-deployment
 
 jobs:
-  deploy:
-    if: github.repository == 'deepsense-ai/ragbits' && startsWith(github.ref, 'refs/tags/v2.')
+  build:
+    if: github.repository == 'deepsense-ai/ragbits' && (github.ref == 'refs/heads/v2' || startsWith(github.ref, 'refs/tags/v2.'))
     runs-on: ubuntu-latest
-    environment: documentation
-    timeout-minutes: 30
-    env:
-      PROJECT: ${{ inputs.project }}
-      ORIGIN: https://ragbits.dev
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
         with:
           enable-cache: false
-      - name: Verify the tag, workflow and reviewed site
+      - name: Verify the Packages run and fetch its release
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          jq -e '.path == ".github/workflows/packages.yml" and .event == "push" and .conclusion == "success"' <<< "$run"
+          tag=$(jq -r .head_branch <<< "$run")
+          [[ "$tag" =~ ^v2\.[0-9]+\.[0-9]+(rc[0-9]+)?$ ]]
+          [[ "$GITHUB_REF_TYPE" == branch || "$GITHUB_REF_NAME" == "$tag" ]]
+          git fetch --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
+          test "$(git rev-parse "$tag^{commit}")" = "$(jq -r .head_sha <<< "$run")"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Render and smoke-test the installer
+        run: |
+          uv run --no-project --python 3.12 python -m unittest discover -s deploy/site
+          deploy/site/release_site.py "$TAG" --out dist/public
+          uv run --no-project --python 3.12 python deploy/site/smoke.py dist/public
+      - name: Scan the upload directory
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir --redact "$GITHUB_WORKSPACE/dist/public"
+      - run: echo "Site manifest for $TAG is $(deploy/site/manifest.sh dist/public)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ragbits-site
+          path: dist/public
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    if: inputs.manifest_sha256 != ''
+    runs-on: ubuntu-latest
+    environment: documentation
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/site
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ragbits-site
+          path: dist/public
+      - name: Verify the reviewed site
+        env:
           MANIFEST: ${{ inputs.manifest_sha256 }}
         run: |
-          set -euo pipefail
-          [[ "$PROJECT" =~ ^[a-z][a-z0-9-]+$ && "$RUN_ID" =~ ^[0-9]+$ && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
-            jq -e '.path == ".github/workflows/packages.yml" and .event == "push" and
-              .head_sha == env.GITHUB_SHA and .head_branch == env.GITHUB_REF_NAME and .conclusion == "success"'
-          gh run download "$RUN_ID" -n site -D dist/site/public
-          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -D dist
-          bin/cloud_site.py --render-to dist/public --origin "$ORIGIN"
-          (cd dist/public && sha256sum --check SHA256SUMS)
-          while read -r hash file; do
-            grep -Fxq "$hash  ${file##*/}" dist/SHA256SUMS
-          done < dist/public/SHA256SUMS
+          [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
           test "$(deploy/site/manifest.sh dist/public)" = "$MANIFEST"
-      - name: Deploy the verified directory through Cloud CDN
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars.GCP_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+      - name: Promote the verified site through Cloud CDN
         env:
-          GCP_KEY: ${{ secrets.GCP_KEY }}
-          CLOUDSDK_CONFIG: ${{ runner.temp }}/gcloud
-        run: |
-          set -euo pipefail
-          trap 'rm -rf "$CLOUDSDK_CONFIG"' EXIT
-          mkdir -m 700 "$CLOUDSDK_CONFIG"
-          printf '%s' "$GCP_KEY" | base64 --decode > "$CLOUDSDK_CONFIG/account.json"
-          unset GCP_KEY
-          gcloud auth activate-service-account --key-file="$CLOUDSDK_CONFIG/account.json"
-          deploy/site/promote.sh
-      - name: Smoke-test the public installer without cloud credentials
-        run: deploy/site/smoke.sh "$ORIGIN"
+          PROJECT: ${{ vars.GCP_PROJECT }}
+        run: deploy/site/promote.sh dist/public

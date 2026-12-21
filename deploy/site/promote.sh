@@ -1,38 +1,47 @@
 #!/usr/bin/env bash
-# Run from the repository root after verifying the rendered release.
+# Promote only the reviewed static artifact. No credentials in the upload tree.
 set -euo pipefail
 export CLOUDSDK_CORE_PROJECT="${PROJECT:?}" CLOUDSDK_CORE_DISABLE_PROMPTS=1
-revision=$(git rev-parse HEAD)
-test "$(cat dist/public/revision.txt)" = "$revision"
+site="${1:-dist/public}"
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+revision=$(cat "$site/revision.txt")
+version=$(cat "$site/version")
+test -z "$(find "$site" -type l -print -quit)"
+digest=$("$here/manifest.sh" "$site")
 bucket=$(gcloud compute backend-buckets describe ragbits-static --format='value(bucketName)')
 [[ "$bucket" =~ ^[a-z0-9][a-z0-9.-]+$ ]]
-dest="gs://$bucket/releases/$revision"
+gcloud compute url-maps describe ragbits-site --global --format=json > "$work/live.json"
+python3 "$here/routes.py" "$work/live.json" "$PROJECT" "$revision" "$version" "$digest" > "$work/new.json"
+gcloud compute url-maps validate --source="$work/new.json" --global --load-balancing-scheme=EXTERNAL_MANAGED --format=json |
+    jq -e '.loadSucceeded and .testPassed'
 
-# Refuse to replace custom routes or a different site's configuration.
-current=$(curl -fsS "$ORIGIN/revision.txt")
-python3 deploy/site/url_map.py --project "$PROJECT" --revision "$current" > dist/expected.json
-python3 deploy/site/url_map.py --project "$PROJECT" --revision "$revision" > dist/new.json
-gcloud compute url-maps describe ragbits-site --global --format=json > dist/live.json
-jq -e --slurpfile expected dist/expected.json '
-  del(.id,.kind,.creationTimestamp,.fingerprint,.selfLink,.description) == $expected[0]
-' dist/live.json
-gcloud compute url-maps validate --source=dist/new.json --global --load-balancing-scheme=EXTERNAL_MANAGED --format=json |
-  jq -e '.loadSucceeded and .testPassed'
-
-gcloud storage rsync --recursive --no-clobber dist/public "$dest"
-gcloud storage objects update "$dest/init" "$dest/SHA256SUMS" --content-type='text/plain; charset=utf-8'
-gcloud storage objects update "$dest/chat/chat.tar.gz" --content-type=application/gzip
-mkdir dist/remote
-gcloud storage rsync --recursive "$dest" dist/remote
-diff -qr dist/public dist/remote
-test "$(gcloud compute url-maps describe ragbits-site --global --format='value(fingerprint)')" = "$(jq -r .fingerprint dist/live.json)"
-gcloud compute url-maps import ragbits-site --global --source=dist/new.json
+upload() {
+    local source=$1 dest=$2 copy=$3
+    mkdir "$copy"
+    gcloud storage rsync --recursive --no-clobber "$source" "$dest"
+    gcloud storage rsync --recursive "$dest" "$copy"
+    diff -qr "$source" "$copy"
+}
+# The version endpoint can only select a snapshot after the snapshot is complete.
+upload "$site/versions/v$version" "gs://$bucket/versions/v$version" "$work/snapshot"
+dest="gs://$bucket/releases/$revision-$digest"
+upload "$site" "$dest" "$work/release"
+gcloud storage objects update "$dest/init" "$dest/version" "$dest/SHA256SUMS" "gs://$bucket/versions/v$version/SHA256SUMS" \
+    --content-type='text/plain; charset=utf-8' --cache-control='no-store'
+test "$(gcloud compute url-maps describe ragbits-site --global --format='value(fingerprint)')" = "$(jq -r .fingerprint "$work/live.json")"
+gcloud compute url-maps import ragbits-site --global --source="$work/new.json"
 gcloud compute url-maps invalidate-cdn-cache ragbits-site --global --path='/*'
 for attempt in {1..60}; do
-    if [[ "$(curl -fsS "$ORIGIN/revision.txt")" == "$revision" ]]; then
-        curl -fsS "$ORIGIN/SHA256SUMS" | diff - dist/public/SHA256SUMS && exit 0
+    if curl -fsS 'https://ragbits.dev/version?smoke=1' | cmp - "$site/version" &&
+       curl -fsS 'https://ragbits.dev/init?smoke=1' | cmp - "$site/init" &&
+       curl -fsS "https://ragbits.dev/versions/v$version/simple/rb2/" | cmp - "$site/simple/rb2/index.html" &&
+       curl -fsS "https://ragbits.dev/versions/v$version/SHA256SUMS" | cmp - "$site/SHA256SUMS" &&
+       curl -fsS https://ragbits.dev/docs.html | cmp - "$site/docs.html"; then
+        exit 0
     fi
     sleep 10
 done
-echo 'The public site did not converge on the selected release.' >&2
+echo 'The public site did not converge. Inspect the active URL map.' >&2
 exit 1

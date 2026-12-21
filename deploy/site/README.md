@@ -1,8 +1,8 @@
 # Host the docs and installer
 
 The public site uses a Google global external Application Load Balancer and Cloud CDN in front
-of a private Cloud Storage bucket. The URL map selects a single release for the website, skills,
-installer, launchers, chat archive, catalog and wheel index. Cloudflare serves DNS only.
+of a private Cloud Storage bucket. The URL map selects one release for the website, skills, installer, version and package
+metadata. GitHub Releases hosts the launchers and chat archive. PyPI hosts the Python wheels. Cloudflare serves DNS only.
 Cloud Run is an optional alternative for private testing or a separate deployment.
 
 ## Public site infrastructure
@@ -25,56 +25,61 @@ A and AAAA records, verify the certificate and the release using
 
 ## Deploy a v2 tag with GitHub Actions
 
-Download the successful tag run's `site` artifact as described below. Render it in a clean
-checkout of the tag, scan the directory and unpacked downloads for secrets, then submit the
-reviewed manifest digest. The `documentation` environment's base64-encoded `GCP_KEY` needs
-access to the v2 backend bucket, release objects, URL map and CDN cache.
+Use **Deploy documentation** on the public `v2` branch with the successful tag run ID from
+**Packages**. Leave the manifest field empty for a preview. This builds the docs and package
+catalog from the release tag and uses the workflow checkout's `website/init`, so installer
+fixes can ship without republishing the packages. The preview verifies the tag commit and
+release assets, compares PyPI wheel hashes with GitHub, tests both installation modes and
+scans the upload directory. Review the `ragbits-site` artifact and its digest in the job summary.
 
 ```sh
-gh run download "$RUN_ID" -n site -D dist/site/public
-bin/cloud_site.py --render-to dist/review --origin https://ragbits.dev
-# Scan and review dist/review before dispatching.
-gh workflow run deploy-docs.yml --ref "$TAG" -f project="$PROJECT" -f run_id="$RUN_ID" \
-  -f manifest_sha256="$(deploy/site/manifest.sh dist/review)"
+gh workflow run deploy-docs.yml --ref v2 -f run_id="$RUN_ID"
+# After reviewing the preview, use the same run ID and the digest from the summary.
+gh workflow run deploy-docs.yml --ref v2 -f run_id="$RUN_ID" -f manifest_sha256="$DIGEST"
 ```
 
-The workflow checks the rendered files against the digest and GitHub release, compares the
-uploaded files byte for byte, validates the URL map and smoke-tests the public installer.
+The `documentation` environment must allow the protected `v2` branch. Set environment variables
+`GCP_PROJECT`, `GCP_PROVIDER` (the full Workload Identity Federation provider resource name) and
+`GCP_SERVICE_ACCOUNT` (deployment service account email). Restrict federation to the public
+repository, deployment workflow, environment and approved refs. The account needs to read the
+backend bucket, list, create, read and update object metadata in the release bucket, validate
+and update the URL map, poll global operations and invalidate the CDN cache.
 
-## Deploy or roll back a public release manually
+### Installer contract
 
-Use the matching installer artifact described below. Run the following in a clean checkout
-of its revision. Render into a fresh directory, scan the output and unpacked archives for secrets,
-and compare all download hashes with the GitHub release. Use a new prefix for every release.
+`GET /version` returns the active Python version as plain text, for example `2.0.0rc2`. Each
+release installer reads it once, including in install-only mode. It uses that version to fetch
+the CLI and chat from GitHub Releases and checks their SHA-256 digests before installation.
+The recorded distribution URL ends in `/versions/v2.0.0rc2` for this example. The launcher
+uses that URL for the catalog and a hash-pinned HTML index linking directly to PyPI files.
+A saved script follows future promotions while existing projects keep their selected index.
+
+### Check locally or promote manually
+
+Use a fresh output directory and a local copy of the public tag. The smoke test installs real
+release artifacts into a temporary home using a loopback preview.
 
 ```sh
-REV=$(git rev-parse HEAD)
-OUT="dist/releases/$REV"
-DEST="gs://$BUCKET/releases/$REV"
-bin/cloud_site.py --render-to "$OUT" --origin "$ORIGIN"
-gcloud storage rsync --recursive --no-clobber "$OUT" "$DEST" --project="$PROJECT"
-gcloud storage objects update "$DEST/init" "$DEST/SHA256SUMS" --content-type='text/plain; charset=utf-8' --project="$PROJECT"
-gcloud storage objects update "$DEST/chat/chat.tar.gz" --content-type=application/gzip --project="$PROJECT"
+deploy/site/release_site.py "$TAG" --out dist/review
+uv run --no-project --python 3.12 python deploy/site/smoke.py dist/review
+gitleaks dir --redact dist/review
+deploy/site/manifest.sh dist/review
+# With the reviewed tree and an authenticated deployment account:
+PROJECT="$PROJECT" deploy/site/promote.sh dist/review
 ```
 
-Verify the remote file list and hashes against the rendered directory. Set `REV` to the desired
-full commit SHA for a rollout or rollback. The generated map includes routing tests for the
-homepage, docs, installer, package index and Linux launcher. Review any existing map before
-importing. The import replaces the complete map. Skip validation on initial creation if the
-map does not exist yet, then validate it before pointing DNS at the load balancer.
+Promotion requires the existing `ragbits-site` map and `ragbits-static` backend. It validates
+the new routes, uploads the immutable version directory first and verifies both uploads byte
+for byte. The map switches only if the previous fingerprint still matches. Legacy download
+paths stay on the original release for old lockfiles and installers. After invalidation the
+workflow checks the public docs, version, installer, index and checksums. A failed check after
+the switch requires manual rollback. Rebuild and promote the previous release to roll back.
+Keep the original map for a return to the original hosting layout.
 
-```sh
-python3 deploy/site/url_map.py --project "$PROJECT" --revision "$REV" > dist/url-map.json
-gcloud compute url-maps validate --source=dist/url-map.json --global --load-balancing-scheme=EXTERNAL_MANAGED --project="$PROJECT"
-# Continue only when loadSucceeded and testPassed are both true.
-gcloud compute url-maps import ragbits-site --global --source=dist/url-map.json --project="$PROJECT"
-gcloud compute url-maps invalidate-cdn-cache ragbits-site --path='/*' --global --project="$PROJECT"
-curl -fsS "$ORIGIN/revision.txt"
-deploy/site/smoke.sh "$ORIGIN"
-```
+## Self-contained hosting
 
-Allow time for the new routing rules and caches to converge. Verify the served revision and
-download hashes. Keep previous prefixes available for rollback.
+The following Cloud Run options package their own downloads. They use the local installer mode
+and can run independently of the public release index.
 
 ## Prepare a matching installer artifact
 

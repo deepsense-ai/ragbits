@@ -26,7 +26,13 @@ test -s data/ragbits/chat/ragbits-ui.json
 test -s demo/server.py
 test -s demo/extensions/search.py
 test -s demo/extensions/feedback.py
-grep -F "$origin/simple/" demo/pyproject.toml
+index=$origin
+if grep -Fq 'ARTIFACT_SOURCE="github"' init; then
+    version=$(curl -fsS "$origin/version")
+    index="$origin/versions/v$version"
+    test "$(cat data/ragbits/dist-url)" = "$index"
+fi
+grep -F "$index/simple/" demo/pyproject.toml
 cd demo
 uv sync
 uv run --no-sync python -c "import rb2, rb2.db._native, rb2.adapters.pydantic, extensions.search, extensions.feedback"
