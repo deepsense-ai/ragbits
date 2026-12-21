@@ -32,6 +32,7 @@ export type AuthorStatus =
     | 'published'
     | 'in_review'
     | 'changes_requested'
+    | 'checks_failed'
     | 'not_accepted'
     | 'removal_in_review'
 

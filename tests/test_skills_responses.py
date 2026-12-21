@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from rb2.skills.bundle import FORMAT_VERSION
 from rb2.skills.responses import CompanySkillResponse, CompanySkillsResponse, author_status
-from rb2.skills.submissions import SubmissionState
+from rb2.skills.submissions import SubmissionKind, SubmissionState
 
 EXAMPLES = Path(__file__).parent / "fixtures" / "company_skills"
 
@@ -40,7 +40,12 @@ def test_a_first_publication_a_reviewer_sent_back_is_changes_requested() -> None
     assert author_status(mine=True, state="changes_requested", kind="publish") == "changes_requested"
 
 
-@pytest.mark.parametrize("state", ["open", "changes_requested"])
+@pytest.mark.parametrize("kind", ["version", "publish"])
+def test_a_submission_whose_checks_failed_is_checks_failed(kind: SubmissionKind) -> None:
+    assert author_status(mine=True, state="checks_failed", kind=kind) == "checks_failed"
+
+
+@pytest.mark.parametrize("state", ["open", "changes_requested", "checks_failed"])
 def test_an_open_removal_is_removal_in_review(state: SubmissionState) -> None:
     assert author_status(mine=True, state=state, kind="remove") == "removal_in_review"
 

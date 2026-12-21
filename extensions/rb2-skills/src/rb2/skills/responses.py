@@ -20,6 +20,7 @@ AuthorStatus = Literal[
     "published",
     "in_review",
     "changes_requested",
+    "checks_failed",
     "not_accepted",
     "removal_in_review",
 ]
@@ -34,7 +35,8 @@ def author_status(*, mine: bool, state: SubmissionState | None, kind: Submission
 
     - not the caller's skill: ``published``; a submission of the name is not about this skill;
     - an open or changes-requested ``remove``: ``removal_in_review``;
-    - an open new version: ``in_review``, or ``changes_requested``;
+    - an open new version: ``in_review``; or, when the author has to act on it,
+      ``changes_requested`` or ``checks_failed``;
     - a closed new version: ``not_accepted``; a closed ``remove`` leaves the skill as it was;
     - otherwise (no submission, or ``merged`` while the mirror catches up): ``published``.
     """
@@ -43,7 +45,9 @@ def author_status(*, mine: bool, state: SubmissionState | None, kind: Submission
     if state in OPEN_STATES:
         if kind == "remove":
             return "removal_in_review"
-        return "changes_requested" if state == "changes_requested" else "in_review"
+        if state == "changes_requested" or state == "checks_failed":
+            return state
+        return "in_review"
     if state == "closed" and kind != "remove":
         return "not_accepted"
     return "published"
