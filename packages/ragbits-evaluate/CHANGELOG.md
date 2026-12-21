@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: a trial that fails on every retry now gets the worst score for the optimization direction (`-1e16` when maximizing, `1e16` when minimizing) instead of the best, so it is no longer ranked first or reported as the best configuration.
+
 ## 1.6.2 (2026-03-26)
 
 - ragbits-document-search updated to version v1.6.2
