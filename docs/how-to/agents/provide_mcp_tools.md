@@ -30,7 +30,22 @@ async with MCPServerStdio(
     tools = await server.list_tools()
 ```
 
-A complete list of working examples is available [here](https://github.com/deepsense-ai/ragbits/blob/main/examples/agents/mcp).
+For a remote, zero-auth Streamable HTTP server (for example, the [Health Vietnam](https://github.com/healthvietnam/healthvietnam.com) public medical guides, clinical calculators, and healthcare directory MCP exposing 12 read-only tools), use [`MCPServerStreamableHttp`][ragbits.agents.mcp.server.MCPServerStreamableHttp] with a standard `User-Agent` header:
+
+```python
+from ragbits.agents.mcp import MCPServerStreamableHttp
+
+async with MCPServerStreamableHttp(
+    params={
+        "url": "https://healthvietnam.com/mcp",
+        "headers": {"User-Agent": "Ragbits/1.0"},
+    },
+    client_session_timeout_seconds=20,
+) as server:
+    tools = await server.list_tools()
+```
+
+A complete list of working examples (including `local.py`, `sse.py`, and `streamable_http.py`) is available [here](https://github.com/deepsense-ai/ragbits/blob/main/examples/agents/mcp).
 
 ## Using MCP servers
 
