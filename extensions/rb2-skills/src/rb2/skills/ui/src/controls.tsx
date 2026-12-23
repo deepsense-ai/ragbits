@@ -71,17 +71,20 @@ export function WithTip({
     testId,
     align = 'right',
     side = 'above',
+    block = false,
     children,
 }: {
     text: string
     testId?: string
     align?: 'left' | 'right'
     side?: 'above' | 'below'
+    /** Take the full width, for a card in a grid. */
+    block?: boolean
     children: (describedBy: string) => ReactNode
 }) {
     const id = useId()
     return (
-        <span className="group relative inline-flex">
+        <span className={`group relative ${block ? 'flex' : 'inline-flex'}`}>
             {children(id)}
             <span
                 id={id}

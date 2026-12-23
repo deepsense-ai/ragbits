@@ -484,3 +484,91 @@ async def test_skills_publishing_needs_a_publisher(db, publisher: FakePublisher)
     with pytest.raises(SkillError):
         off.submissions_for(db)
     assert on.submissions_for(db).publisher is publisher
+
+
+@pytest.mark.parametrize(
+    ("name", "skill_md", "reason"),
+    [
+        ("review", b"---\ndescription: " + b"x" * 1025 + b"\n---\n\nRead.\n", "1025 characters"),
+        ("pr_review", SKILL_MD, "no `_` in a name"),
+        ("pr--review", SKILL_MD, "no `--` in a name"),
+        ("claude-review", SKILL_MD, "no 'claude' in a name"),
+        ("anthropic-notes", SKILL_MD, "no 'anthropic' in a name"),
+    ],
+)
+async def test_publish_refuses_what_the_company_repos_refuse_before_a_pull_request_opens(
+    submissions: Submissions,
+    service: SkillService,
+    publisher: FakePublisher,
+    tenant: str,
+    name: str,
+    skill_md: bytes,
+    reason: str,
+) -> None:
+    await service.import_files(tenant, "alice", name, {SKILL_FILE: skill_md})
+
+    with pytest.raises(SkillError, match=reason) as refused:
+        await submissions.publish(tenant, "alice", name)
+    assert type(refused.value) is SkillError
+    assert publisher.proposed == []
+    assert await service.get(tenant, "alice", name) is not None
+
+
+async def test_publish_takes_a_description_of_exactly_1024_characters(
+    submissions: Submissions, service: SkillService, publisher: FakePublisher, tenant: str
+) -> None:
+    await service.import_files(
+        tenant, "alice", "review", {SKILL_FILE: b"---\ndescription: " + b"x" * 1024 + b"\n---\n\nRead.\n"}
+    )
+
+    await submissions.publish(tenant, "alice", "review")
+    assert [p["name"] for p in publisher.proposed] == ["review"]
+
+
+async def test_a_publish_that_a_rename_overtakes_writes_no_submission_and_logs_the_pull_request(
+    submissions: Submissions,
+    service: SkillService,
+    publisher: FakePublisher,
+    tenant: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await service.import_files(tenant, "alice", "review", {SKILL_FILE: SKILL_MD})
+    propose = publisher.propose
+
+    async def renamed_meanwhile(name, files, **kwargs):
+        pull = await propose(name, files, **kwargs)
+        await service.rename(tenant, "alice", "review", "audit")
+        return pull
+
+    monkeypatch.setattr(publisher, "propose", renamed_meanwhile)
+    with caplog.at_level("WARNING", logger="serve"), pytest.raises(SkillError, match="changed"):
+        await submissions.publish(tenant, "alice", "review")
+    assert await submissions.for_user(tenant, "alice") == {}
+    assert "#1" in caplog.text and "https://github.test/contrib/pull/1" in caplog.text
+
+
+async def test_a_publish_that_a_save_overtakes_writes_no_submission(
+    submissions: Submissions, service: SkillService, publisher: FakePublisher, tenant: str, monkeypatch
+) -> None:
+    await service.import_files(tenant, "alice", "review", {SKILL_FILE: SKILL_MD})
+    propose = publisher.propose
+
+    async def saved_meanwhile(name, files, **kwargs):
+        pull = await propose(name, files, **kwargs)
+        await service.write_skill_md(tenant, "alice", "review", SKILL_MD + b"More.\n")
+        return pull
+
+    monkeypatch.setattr(publisher, "propose", saved_meanwhile)
+    with pytest.raises(SkillError, match="changed"):
+        await submissions.publish(tenant, "alice", "review")
+    assert await submissions.for_user(tenant, "alice") == {}
+
+
+def test_the_names_that_moved_still_import_from_their_old_modules() -> None:
+    from rb2.skills import company, service, store, submissions
+
+    assert submissions.OPEN_STATES is store.OPEN_STATES and "OPEN_STATES" in submissions.__all__
+    assert submissions.BLOCKING_STATES is store.BLOCKING_STATES and "BLOCKING_STATES" in submissions.__all__
+    assert company.NameTaken is service.NameTaken
+    assert issubclass(company.NameTaken, SkillError)

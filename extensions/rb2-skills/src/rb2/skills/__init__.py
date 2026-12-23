@@ -169,6 +169,8 @@ class SkillsUi:
     source_label: str = "Source"
     #: Other places a skill can be used, as rows of the skill page's "Try it out"; none by default.
     clients: tuple[SkillClient, ...] = ()
+    #: The tags a skill may carry (``metadata.tags``, at most three); none hides the tag picker and filter.
+    tags: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for field in fields(self):
@@ -176,6 +178,11 @@ class SkillsUi:
             if field.name == "clients":
                 if not isinstance(value, tuple) or not all(isinstance(item, SkillClient) for item in value):
                     raise TypeError("SkillsUi.clients must be a tuple of SkillClient")
+            elif field.name == "tags":
+                if not isinstance(value, tuple) or not all(isinstance(item, str) and item.strip() for item in value):
+                    raise TypeError("SkillsUi.tags must be a tuple of non-empty strings")
+                if any("," in item for item in value):
+                    raise ValueError("SkillsUi.tags must not contain commas: metadata.tags is comma-separated")
             elif not isinstance(value, str) and not (value is None and field.name.endswith(("_subtitle", "_note"))):
                 raise TypeError(f"SkillsUi.{field.name} must be a string, not {type(value).__name__}")
 
@@ -199,6 +206,7 @@ class SkillsUi:
             "subtitles": subtitles,
             "source_label": self.source_label,
             "clients": [client.as_config() for client in self.clients],
+            "tags": list(self.tags),
         }
         if self.on_off_note is not None:
             config["on_off_note"] = self.on_off_note
@@ -299,7 +307,7 @@ class Skills:
 
     def service_for(self, db: Database) -> SkillService:
         """The one validation-and-update service (decision 4), over this app's database and files."""
-        return SkillService(db, self.files_for(db), commands=self.commands)
+        return SkillService(db, self.files_for(db), commands=self.commands, tags=self.ui.tags)
 
     def company_for(self, db: Database) -> CompanySkills:
         """The company namespace over the same store :meth:`service_for` uses."""

@@ -238,6 +238,7 @@ def test_the_public_config_carries_the_panel_words_neutral_by_default(monkeypatc
         "subtitles": {},
         "source_label": "Source",
         "clients": [],
+        "tags": [],
     }
     ui = SkillsUi(
         app_name="Northwind",
@@ -257,6 +258,7 @@ def test_the_public_config_carries_the_panel_words_neutral_by_default(monkeypatc
         "subtitles": {"core": "Ours."},
         "source_label": "Source",
         "clients": [],
+        "tags": [],
         "on_off_note": "Claude has its own settings.",
     }
 
@@ -474,7 +476,9 @@ def test_the_company_listing_and_a_submission_validate_against_their_models(publ
     handbook, reviewer = first.skills
     assert (handbook.author.id, reviewer.author.id) == (None, "alice")
     assert all(s.commit == "c1" and s.synced_at is not None for s in first.skills)
-    assert all(s.author.display_name is None and s.tags is None and s.counts is None for s in first.skills)
+    assert all(
+        s.author.display_name is None and s.tags == [] and s.works_in is None and s.counts is None for s in first.skills
+    )
     assert (handbook.status, reviewer.status) == ("published", "published")
 
     assert c.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 201
@@ -518,8 +522,11 @@ def test_another_user_sees_no_submission_and_cannot_work_on_or_publish_over_alic
         assert all(s["submission"] is None for s in listed if s["namespace"] == "personal")
         assert all(s["submission"] is None for s in bob.get("/api/skills/company").json()["skills"])
         assert bob.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 403
-        bob.post("/api/skills/import", json=files_payload("reviewer", {"SKILL.md": SKILL.encode()}))
-        assert bob.post("/api/skills/personal/publish", json={"name": "reviewer"}).status_code == 409
+        assert (
+            bob.post("/api/skills/import", json=files_payload("reviewer", {"SKILL.md": SKILL.encode()})).status_code
+            == 409
+        )
+        assert bob.post("/api/skills/personal/publish", json={"name": "reviewer"}).status_code == 404
         bob.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
         assert bob.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 409
         assert bob.post("/api/skills/personal/publish", json={"name": "handbook"}).status_code == 404
@@ -605,6 +612,170 @@ def test_the_file_route_reads_a_shipped_skills_files(client) -> None:
     assert answer.json()["text"] == "- short\n"
 
 
+def test_the_public_config_carries_the_tag_list_and_refuses_a_bad_one(monkeypatch):
+    from rb2.skills import SkillsUi
+
+    monkeypatch.delenv("RAGBITS_SKILLS_PICKER", raising=False)
+    assert skills(ui=SkillsUi(tags=("Dev", "Data"))).server.config()["ui"]["tags"] == ["Dev", "Data"]
+    with pytest.raises(TypeError, match="tags"):
+        SkillsUi(tags=["Dev"])  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="tags"):
+        SkillsUi(tags=("Dev", 3))  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="tags"):
+        SkillsUi(tags=(" ",))
+    with pytest.raises(ValueError, match="commas"):
+        SkillsUi(tags=("Dev, Data",))
+
+
+def skill_md_with(metadata: str) -> str:
+    return f"---\ndescription: When money is owed.\nmetadata:\n{metadata}---\n\nRefund order $0.\n"
+
+
+@pytest.fixture
+def tagged_client(db_conn, tenant, tmp_path: Path, monkeypatch):
+    from rb2.skills import SkillsUi
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    extensions = discover_extensions()
+    extensions["skills"] = skills(tmp_path / "none", ui=SkillsUi(tags=("Dev", "Data", "Docs", "HR")))
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
+    with TestClient(app) as c:
+        yield c
+
+
+def test_a_save_carries_where_it_works_and_its_tags_into_the_listing(tagged_client: TestClient) -> None:
+    text = skill_md_with('  works_in: outside_app\n  tags: "Dev, Data"\n  team: ops\n')
+    saved = tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": text})
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["works_in"], saved.json()["tags"]) == ("outside_app", ["Dev", "Data"])
+    assert saved.json()["metadata"] == {"works_in": "outside_app", "tags": "Dev, Data", "team": "ops"}
+    listed = next(s for s in tagged_client.get("/api/skills").json()["skills"] if s["name"] == "refund")
+    assert (listed["works_in"], listed["tags"]) == ("outside_app", ["Dev", "Data"])
+    page = tagged_client.get("/api/skills/skill", params={"name": "refund", "namespace": "personal"}).json()
+    assert page["skill_md"] == text
+
+
+def test_a_skill_without_the_fields_lists_none(client: TestClient) -> None:
+    client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    listed = next(s for s in client.get("/api/skills").json()["skills"] if s["name"] == "refund")
+    assert (listed["works_in"], listed["tags"]) == (None, [])
+
+
+@pytest.mark.parametrize(
+    ("metadata", "reason"),
+    [
+        ("  works_in: sometimes\n", "metadata.works_in` must be one of everywhere, app_only, outside_app"),
+        ('  tags: "Dev, Data, Docs, HR"\n', "at most 3 tags"),
+        ("  tags: Sales\n", "'Sales' is not one of the tags here: Dev, Data, Docs, HR"),
+        ("  tags: [Dev, Data]\n", "one comma-separated string"),
+    ],
+)
+def test_a_save_refuses_fields_the_panel_cannot_show_with_the_reason(
+    tagged_client: TestClient, metadata: str, reason: str
+) -> None:
+    response = tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": skill_md_with(metadata)})
+    assert response.status_code == 422
+    assert reason in response.json()["detail"]
+    assert tagged_client.get("/api/skills/skill", params={"name": "refund"}).status_code == 404
+
+
+def test_without_a_tag_list_any_tag_is_saved_but_still_at_most_three(client: TestClient) -> None:
+    ok = client.put("/api/skills/personal", json={"name": "refund", "skill_md": skill_md_with("  tags: Anything\n")})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["tags"] == ["Anything"]
+    four = skill_md_with("  tags: a, b, c, d\n")
+    assert client.put("/api/skills/personal", json={"name": "refund", "skill_md": four}).status_code == 422
+
+
+def test_the_company_listing_carries_where_a_skill_works_and_its_tags(publishing_as, db_conn, tenant) -> None:
+    files = {"SKILL.md": b"---\ndescription: Deploys.\nmetadata:\n  works_in: app_only\n  tags: Dev\n---\n\nShip.\n"}
+    company = skills(None).company_for(db_conn)
+    asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("deploy", files, "deploy")]))
+    with publishing_as("bob") as c:
+        listing = CompanySkillsResponse.model_validate(c.get("/api/skills/company").json())
+    deploy = next(s for s in listing.skills if s.name == "deploy")
+    assert (deploy.works_in, deploy.tags) == ("app_only", ["Dev"])
+
+
+def test_save_and_import_refuse_a_core_name_and_someone_elses_marketplace_name(publishing_as) -> None:
+    with publishing_as("bob") as bob:
+        for name, reason in (("handbook", "a core skill"), ("reviewer", "someone else's skill in the marketplace")):
+            saved = bob.put("/api/skills/personal", json={"name": name, "skill_md": SKILL})
+            assert saved.status_code == 409 and reason in saved.json()["detail"]
+            by_files = bob.post("/api/skills/import", json=files_payload(name, {"SKILL.md": SKILL.encode()}))
+            assert by_files.status_code == 409 and reason in by_files.json()["detail"]
+            by_zip = bob.post("/api/skills/import", json={"zip_base64": zipped(name, {"SKILL.md": SKILL.encode()})})
+            assert by_zip.status_code == 409 and reason in by_zip.json()["detail"]
+        assert all(s["namespace"] != "personal" for s in bob.get("/api/skills").json()["skills"])
+
+
+def test_the_author_may_save_and_import_their_own_marketplace_name(publishing_as) -> None:
+    with publishing_as("alice") as alice:
+        assert alice.put("/api/skills/personal", json={"name": "reviewer", "skill_md": SKILL}).status_code == 200
+        imported = alice.post("/api/skills/import", json=files_payload("reviewer", {"SKILL.md": SKILL.encode()}))
+        assert imported.status_code == 201, imported.text
+        assert alice.put("/api/skills/personal", json={"name": "handbook", "skill_md": SKILL}).status_code == 409
+
+
+def test_publishing_a_name_the_company_repos_refuse_is_a_422_with_the_reason(publishing_client: TestClient) -> None:
+    c = publishing_client
+    assert c.put("/api/skills/personal", json={"name": "pr_review", "skill_md": SKILL}).status_code == 200
+    refused = c.post("/api/skills/personal/publish", json={"name": "pr_review"})
+    assert refused.status_code == 422
+    assert "no `_` in a name" in refused.json()["detail"]
+
+
+def test_saving_an_existing_skill_skips_the_name_rule_when_a_marketplace_skill_took_its_name_later(
+    publishing_as, db_conn, tenant
+) -> None:
+    with publishing_as("bob") as bob:
+        assert bob.put("/api/skills/personal", json={"name": "mine", "skill_md": SKILL}).status_code == 200
+        company = skills(None).company_for(db_conn)
+        asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("mine", COMPANY_FILES, "mine")]))
+        asyncio.run(company.set_author(tenant, "mine", "alice"))
+        edited = SKILL + "\nMore.\n"
+        saved = bob.put("/api/skills/personal", json={"name": "mine", "skill_md": edited})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["skill_md"] == edited
+
+
+def test_saving_your_own_copy_works_while_the_marketplace_row_has_no_author(publishing_as, db_conn, tenant) -> None:
+    with publishing_as("bob") as bob:
+        assert bob.put("/api/skills/personal", json={"name": "mine", "skill_md": SKILL}).status_code == 200
+        company = skills(None).company_for(db_conn)
+        asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("mine", COMPANY_FILES, "mine")]))
+        assert (
+            bob.put("/api/skills/personal", json={"name": "mine", "skill_md": SKILL + "\nMore.\n"}).status_code == 200
+        )
+
+
+@pytest.mark.parametrize("metadata", ['  tags: "Dev, Data, Docs, HR"\n', "  tags: Sales\n", "  tags: [Dev, Data]\n"])
+def test_a_skill_imported_with_bad_tags_saves_when_only_its_text_changes(
+    tagged_client: TestClient, metadata: str
+) -> None:
+    text = skill_md_with(metadata)
+    imported = tagged_client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": text.encode()}))
+    assert imported.status_code == 201, imported.text
+    edited = text.replace("$0.", "$0, now.")
+    saved = tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": edited})
+    assert saved.status_code == 200, saved.text
+    changed = edited.replace(metadata, "  tags: Nope\n")
+    assert tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": changed}).status_code == 422
+
+
+def test_a_skill_imported_with_a_bad_works_in_saves_unchanged_but_not_changed_to_another_bad_one(
+    tagged_client: TestClient,
+) -> None:
+    text = skill_md_with("  works_in: sometimes\n")
+    tagged_client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": text.encode()}))
+    same = text.replace("$0.", "$0, now.")
+    assert tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": same}).status_code == 200
+    other = same.replace("sometimes", "never")
+    assert tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": other}).status_code == 422
+
+
 class ScopesByUser:
     """A scope source that grants ``skills:booking_change`` to carol alone."""
 
@@ -655,3 +826,276 @@ def test_a_company_skill_of_another_tenant_has_no_page_and_no_files(publishing_c
     assert publishing_client.get("/api/skills/skill", params=skill).status_code == 404
     assert publishing_client.get("/api/skills/file", params={**skill, "path": "references/steps.md"}).status_code == 404
     assert "deploy" not in [s["name"] for s in publishing_client.get("/api/skills/company").json()["skills"]]
+
+
+NAMED = "---\nname: refund\ndescription: When the user asks for money back.\n---\n\nRefund order $0.\n"
+
+
+def set_submission_state(db_conn, tenant: str, user: str, name: str, state: str) -> None:
+    from rb2.db import Context
+    from rb2.skills.store import SUBMISSIONS
+
+    def write(txn) -> None:
+        txn.put(SUBMISSIONS, (tenant, user, name), {**txn.get(SUBMISSIONS, (tenant, user, name)), "state": state})
+
+    asyncio.run(db_conn.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant)))
+
+
+def submission_names(db_conn, tenant: str, user: str) -> list[str]:
+    from rb2.skills.store import SUBMISSIONS
+
+    return asyncio.run(db_conn.aread(lambda view: [key[2] for key, _ in view.prefix(SUBMISSIONS, tenant, user)]))
+
+
+def test_a_rename_moves_the_skill_its_files_and_its_name_line(client: TestClient) -> None:
+    files = {"SKILL.md": NAMED.encode(), "references/policy.md": b"# Policy\n", "logo.png": b"\x89PNG\r\n"}
+    assert client.post("/api/skills/import", json=files_payload("refund", files)).status_code == 201
+
+    renamed = client.post("/api/skills/personal/rename", json={"name": "refund", "new_name": "money-back"})
+
+    assert renamed.status_code == 200, renamed.text
+    body = renamed.json()
+    assert (body["name"], body["revision_number"]) == ("money-back", 2)
+    assert body["skill_md"] == NAMED.replace("name: refund", "name: money-back")
+    assert body["source"] == {"kind": "rename", "renamed_from": "refund"}
+    assert [f["path"] for f in body["files"]] == ["logo.png", "references/policy.md"]
+    personal = [s["name"] for s in client.get("/api/skills").json()["skills"] if s["namespace"] == "personal"]
+    assert personal == ["money-back"]
+    assert client.get("/api/skills/skill", params={"name": "refund"}).status_code == 404
+    page = client.get("/api/skills/file", params={"name": "money-back", "path": "references/policy.md"})
+    assert page.status_code == 200 and page.json()["text"] == "# Policy\n"
+    exported = client.get("/api/skills/export", params={"name": "money-back"})
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        assert {name: archive.read(name) for name in archive.namelist()} == {
+            "money-back/SKILL.md": NAMED.replace("name: refund", "name: money-back").encode(),
+            "money-back/logo.png": b"\x89PNG\r\n",
+            "money-back/references/policy.md": b"# Policy\n",
+        }
+
+
+def test_a_skill_whose_name_someone_elses_marketplace_skill_took_can_be_renamed(publishing_as, db_conn, tenant):
+    with publishing_as("bob") as bob:
+        assert bob.put("/api/skills/personal", json={"name": "mine", "skill_md": SKILL}).status_code == 200
+        company = skills(None).company_for(db_conn)
+        asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("mine", COMPANY_FILES, "mine")]))
+        asyncio.run(company.set_author(tenant, "mine", "alice"))
+        renamed = bob.post("/api/skills/personal/rename", json={"name": "mine", "new_name": "mine-too"})
+        assert renamed.status_code == 200, renamed.text
+
+
+def test_a_copy_of_your_own_marketplace_skill_keeps_its_name(publishing_client: TestClient) -> None:
+    c = publishing_client
+    assert c.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 201
+    refused = c.post("/api/skills/personal/rename", json={"name": "reviewer", "new_name": "reviewer-two"})
+    assert refused.status_code == 409
+    assert "copy of your marketplace skill" in refused.json()["detail"]
+    assert [s["name"] for s in c.get("/api/skills").json()["skills"] if s["namespace"] == "personal"] == ["reviewer"]
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("open", "in review"),
+        ("changes_requested", "in review"),
+        ("checks_failed", "in review"),
+        ("merged", "merged and reaches the marketplace soon"),
+    ],
+)
+def test_a_skill_with_a_submission_in_review_or_merged_keeps_its_name(
+    publishing_client: TestClient, db_conn, tenant, state: str, reason: str
+) -> None:
+    c = publishing_client
+    c.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 201
+    set_submission_state(db_conn, tenant, "alice", "refund", state)
+    refused = c.post("/api/skills/personal/rename", json={"name": "refund", "new_name": "money-back"})
+    assert refused.status_code == 409 and reason in refused.json()["detail"]
+    saved = c.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL, "new_name": "money-back"})
+    assert saved.status_code == 409
+    assert c.get("/api/skills/skill", params={"name": "refund"}).status_code == 200
+
+
+def test_a_rename_drops_a_closed_submission_of_the_old_name(publishing_client: TestClient, db_conn, tenant) -> None:
+    c = publishing_client
+    c.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 201
+    set_submission_state(db_conn, tenant, "alice", "refund", "closed")
+    renamed = c.post("/api/skills/personal/rename", json={"name": "refund", "new_name": "money-back"})
+    assert renamed.status_code == 200, renamed.text
+    assert submission_names(db_conn, tenant, "alice") == []
+    listed = next(s for s in c.get("/api/skills").json()["skills"] if s["name"] == "money-back")
+    assert listed["submission"] is None
+
+
+@pytest.mark.parametrize(
+    ("new_name", "status", "reason"),
+    [
+        ("Money Back", 422, "not a usable skill name"),
+        ("refund", 422, "the name the skill has"),
+        ("handbook", 409, "a core skill"),
+        ("reviewer", 409, "your own skill in the marketplace"),
+        ("notes", 409, "you already have a skill called 'notes'"),
+    ],
+)
+def test_a_new_name_follows_the_rules_of_a_new_skill(
+    publishing_client: TestClient, new_name: str, status: int, reason: str
+) -> None:
+    c = publishing_client
+    c.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    c.post("/api/skills/import", json=files_payload("notes", {"SKILL.md": SKILL.encode()}))
+    refused = c.post("/api/skills/personal/rename", json={"name": "refund", "new_name": new_name})
+    assert refused.status_code == status, refused.text
+    assert reason in refused.json()["detail"]
+    assert c.get("/api/skills/skill", params={"name": "refund"}).status_code == 200
+
+
+def test_a_new_name_may_not_be_someone_elses_marketplace_skill(publishing_as) -> None:
+    with publishing_as("bob") as bob:
+        bob.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+        refused = bob.post("/api/skills/personal/rename", json={"name": "refund", "new_name": "reviewer"})
+        assert refused.status_code == 409 and "someone else's skill" in refused.json()["detail"]
+
+
+def test_a_rename_of_a_skill_the_caller_does_not_have_is_a_404(app_factory) -> None:
+    with app_factory("alice") as alice:
+        alice.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    with app_factory("bob") as bob:
+        assert bob.post("/api/skills/personal/rename", json={"name": "refund", "new_name": "x"}).status_code == 404
+        saved = bob.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL, "new_name": "x"})
+        assert saved.status_code == 404
+
+
+def test_a_save_with_a_new_name_renames_and_saves_in_one_revision(client: TestClient) -> None:
+    files = {"SKILL.md": NAMED.encode(), "examples.md": b"- one\n"}
+    client.post("/api/skills/import", json=files_payload("refund", files))
+    edited = NAMED.replace("$0.", "$0, politely.")
+    saved = client.put(
+        "/api/skills/personal",
+        json={"name": "refund", "new_name": "money-back", "skill_md": edited, "files": {"examples.md": "- two\n"}},
+    )
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["name"], saved.json()["revision_number"]) == ("money-back", 2)
+    assert saved.json()["skill_md"] == edited.replace("name: refund", "name: money-back")
+    assert saved.json()["source"] == {"kind": "editor", "renamed_from": "refund"}
+    text = client.get("/api/skills/file", params={"name": "money-back", "path": "examples.md"}).json()["text"]
+    assert text == "- two\n"
+
+
+def test_a_save_adds_edits_and_deletes_text_files_in_one_revision_and_keeps_binary_ones(client: TestClient) -> None:
+    files = {"SKILL.md": SKILL.encode(), "examples.md": b"- one\n", "old.md": b"old\n", "logo.png": b"\x89PNG\r\n"}
+    client.post("/api/skills/import", json=files_payload("refund", files))
+    saved = client.put(
+        "/api/skills/personal",
+        json={
+            "name": "refund",
+            "skill_md": SKILL,
+            "files": {"examples.md": "- two\n", "old.md": None, "references/new.md": "# New\n"},
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision_number"] == 2
+    assert [f["path"] for f in saved.json()["files"]] == ["examples.md", "logo.png", "references/new.md"]
+    exported = client.get("/api/skills/export", params={"name": "refund"})
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        assert {name: archive.read(name) for name in archive.namelist()} == {
+            "refund/SKILL.md": SKILL.encode(),
+            "refund/examples.md": b"- two\n",
+            "refund/logo.png": b"\x89PNG\r\n",
+            "refund/references/new.md": b"# New\n",
+        }
+    deleted = client.put(
+        "/api/skills/personal", json={"name": "refund", "skill_md": SKILL, "files": {"logo.png": None}}
+    )
+    assert deleted.status_code == 200 and deleted.json()["revision_number"] == 3
+    assert [f["path"] for f in deleted.json()["files"]] == ["examples.md", "references/new.md"]
+
+
+def test_a_new_skill_can_be_saved_with_files(client: TestClient) -> None:
+    saved = client.put("/api/skills/personal", json={"name": "notes", "skill_md": SKILL, "files": {"a.md": "A\n"}})
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["revision_number"], [f["path"] for f in saved.json()["files"]]) == (1, ["a.md"])
+
+
+@pytest.mark.parametrize(
+    ("files", "reason"),
+    [
+        ({"../escape.md": "x"}, "cannot be stored"),
+        ({"/abs.md": "x"}, "cannot be stored"),
+        ({"SKILL.md": "x"}, "saved as `skill_md`"),
+        ({"skill.md": "x"}, "would shadow SKILL.md"),
+        ({"logo.png": "x"}, "not a text file"),
+        ({"Makefile": "x"}, "not a text file"),
+        ({"missing.md": None}, "no file 'missing.md' to delete"),
+    ],
+)
+def test_a_save_refuses_a_bad_file_with_the_reason_and_changes_nothing(
+    client: TestClient, files: dict, reason: str
+) -> None:
+    client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode(), "logo.png": b"\x89"}))
+    refused = client.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL, "files": files})
+    assert refused.status_code == 422, refused.text
+    assert reason in refused.json()["detail"]
+    assert client.get("/api/skills/skill", params={"name": "refund"}).json()["revision_number"] == 1
+
+
+def test_a_files_only_save_passes_listing_fields_that_did_not_change(tagged_client: TestClient) -> None:
+    text = skill_md_with('  tags: "Dev, Data, Docs, HR"\n')
+    tagged_client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": text.encode()}))
+    saved = tagged_client.put("/api/skills/personal", json={"name": "refund", "skill_md": text, "files": {"a.md": "A"}})
+    assert saved.status_code == 200, saved.text
+
+
+STALE = "This skill changed in another window. Reload it and try again."
+
+
+def test_a_save_from_a_stale_revision_is_a_409_and_changes_nothing(client: TestClient) -> None:
+    files = {"SKILL.md": SKILL.encode(), "examples.md": b"- one\n"}
+    loaded = client.post("/api/skills/import", json=files_payload("refund", files)).json()["revision"]
+    first = client.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL, "base_revision": loaded})
+    assert first.status_code == 200, first.text
+    second = client.put(
+        "/api/skills/personal",
+        json={"name": "refund", "skill_md": SKILL.replace("$0.", "$0!"), "base_revision": loaded},
+    )
+    assert second.status_code == 409 and second.json()["detail"] == STALE
+    assert client.get("/api/skills/skill", params={"name": "refund"}).json()["revision"] == first.json()["revision"]
+
+
+def test_a_save_after_a_rename_in_another_window_does_not_bring_the_old_name_back(client: TestClient) -> None:
+    files = {"SKILL.md": NAMED.encode(), "examples.md": b"- one\n"}
+    loaded = client.post("/api/skills/import", json=files_payload("refund", files)).json()["revision"]
+    assert client.post("/api/skills/personal/rename", json={"name": "refund", "new_name": "money"}).status_code == 200
+
+    for body in ({}, {"new_name": "cash"}):
+        stale = client.put(
+            "/api/skills/personal", json={"name": "refund", "skill_md": NAMED, "base_revision": loaded, **body}
+        )
+        assert stale.status_code == 409 and stale.json()["detail"] == STALE
+    personal = [s["name"] for s in client.get("/api/skills").json()["skills"] if s["namespace"] == "personal"]
+    assert personal == ["money"]
+    assert client.get("/api/skills/file", params={"name": "money", "path": "examples.md"}).status_code == 200
+
+
+def test_a_save_from_a_revision_that_was_deleted_does_not_create_the_skill(client: TestClient) -> None:
+    loaded = client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()})).json()
+    assert client.delete("/api/skills/personal", params={"name": "refund"}).status_code == 204
+    stale = client.put(
+        "/api/skills/personal", json={"name": "refund", "skill_md": SKILL, "base_revision": loaded["revision"]}
+    )
+    assert stale.status_code == 409 and stale.json()["detail"] == STALE
+    assert all(s["namespace"] != "personal" for s in client.get("/api/skills").json()["skills"])
+
+
+def test_a_save_without_a_base_revision_still_overwrites_and_creates(client: TestClient) -> None:
+    client.post("/api/skills/import", json=files_payload("refund", {"SKILL.md": SKILL.encode()}))
+    for _ in range(2):
+        assert client.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL}).status_code == 200
+    assert client.get("/api/skills/skill", params={"name": "refund"}).json()["revision_number"] == 3
+    assert client.put("/api/skills/personal", json={"name": "notes", "skill_md": SKILL}).status_code == 200
+
+
+def test_a_company_skills_tags_keep_their_nullable_type_for_older_clients() -> None:
+    from rb2.skills.responses import CompanySkillResponse
+
+    tags = CompanySkillResponse.model_json_schema()["properties"]["tags"]
+    assert {"type": "null"} in tags["anyOf"]

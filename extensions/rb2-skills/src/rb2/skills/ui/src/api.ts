@@ -1,5 +1,5 @@
 import { createApiTransport, requireApiSuccess } from '@ragbits/agui'
-import type { InvocationMode } from './frontmatter'
+import type { InvocationMode, WorksIn } from './frontmatter'
 
 /**
  * The `/api/skills` client and the `features.skills` parser — the plugin's wiring, kept apart
@@ -36,7 +36,7 @@ export type AuthorStatus =
     | 'not_accepted'
     | 'removal_in_review'
 
-/** One company skill with what the caller has done with it. `tags`, `counts` and `author.display_name` are `null` until built. */
+/** One company skill with what the caller has done with it. `counts` and `author.display_name` are `null` until built. */
 export interface CompanySkill {
     name: string
     description: string
@@ -50,7 +50,10 @@ export interface CompanySkill {
     commit: string
     synced_at: string | null
     author: { id: string | null; display_name: string | null }
+    /** `metadata.tags`; `null` from an older server. */
     tags: string[] | null
+    /** `metadata.works_in`; `null` when the skill does not say. */
+    works_in?: WorksIn | null
     counts: { votes: number | null; installs: number | null } | null
     /** What the skill page shows for a skill that is not on: the same as a listed skill's; absent from an older server. */
     mode?: SkillSummary['mode']
@@ -82,6 +85,10 @@ export interface SkillSummary {
     unavailable: UnavailableBehaviour[]
     files: BundleFile[]
     unknown_fields: string[]
+    /** `metadata.tags`; absent from an older server. */
+    tags?: string[]
+    /** `metadata.works_in`; `null` when the skill does not say. */
+    works_in?: WorksIn | null
     revision: string | null
     revision_number?: number
     updated_at?: string
@@ -102,6 +109,31 @@ export interface SkillFile {
     content_type: string
     size: number
     text: string
+}
+
+/** Why a personal skill keeps its name, or `null` when it may be renamed; the server applies the same rules. */
+export function renameRefusal(skill: SkillSummary, company: readonly CompanySkill[] | null): string | null {
+    if (company?.some((entry) => entry.name === skill.name && entry.mine)) return 'A copy keeps the name of its marketplace skill.'
+    const state = skill.submission?.state
+    if (state === 'merged') return 'It is merged and reaches the marketplace soon, so it keeps its name.'
+    if (state === 'open' || state === 'changes_requested' || state === 'checks_failed') return 'You can rename it after the review ends.'
+    return null
+}
+
+/** The endings of the files the editor can write, as the server types them (`bundle.content_type_for`). */
+export const TEXT_FILE_ENDINGS = ['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.csv', '.html', '.py', '.sh', '.js', '.ts'] as const
+
+/** Why `path` cannot be added to a skill beside `taken`, or `null` when it can. */
+export function newFileProblem(path: string, taken: readonly string[]): string | null {
+    if (path.trim() === '') return 'Type a path, such as references/notes.md.'
+    const parts = path.split('/')
+    if (path !== path.trim() || path.includes('\\') || parts.some((part) => part === '' || part === '.' || part === '..')) {
+        return 'Use a path inside the skill, such as references/notes.md.'
+    }
+    if (path.toLowerCase() === 'skill.md') return 'SKILL.md is the skill itself; pick another name.'
+    if (taken.some((other) => other.toLowerCase() === path.toLowerCase())) return 'The skill has a file of this name already.'
+    if (!TEXT_FILE_ENDINGS.some((ending) => path.toLowerCase().endsWith(ending))) return `Only text files can be added here: ${TEXT_FILE_ENDINGS.join(', ')}.`
+    return null
 }
 
 /** Whether the file route sends a file's content: text, JSON and YAML; anything else is refused. */
@@ -148,6 +180,8 @@ export interface SkillsUiText {
     clients?: SkillClientRow[]
     /** A second sentence for the On/Off tooltip. */
     on_off_note?: string
+    /** The tags a skill may carry; none (or absent, from an older host) hides the tag picker and the Tags filter. */
+    tags?: string[]
 }
 
 export const DEFAULT_UI_TEXT: SkillsUiText & Required<Pick<SkillsUiText, 'source_label' | 'clients'>> = {
@@ -159,6 +193,21 @@ export const DEFAULT_UI_TEXT: SkillsUiText & Required<Pick<SkillsUiText, 'source
     subtitles: {},
     source_label: 'Source',
     clients: [],
+    tags: [],
+}
+
+/**
+ * Where a skill works for the filters and its page: what it says, else outside this app when it
+ * runs code (this app never runs it), else everywhere.
+ */
+export function worksInOf(skill: { works_in?: WorksIn | null; unavailable?: UnavailableBehaviour[] }): WorksIn {
+    if (skill.works_in) return skill.works_in
+    return (skill.unavailable ?? []).some((item) => item.executes) ? 'outside_app' : 'everywhere'
+}
+
+/** The label of a "Where it works" choice, in the app's own name. */
+export function worksInLabel(value: WorksIn, appName: string): string {
+    return value === 'everywhere' ? 'Everywhere' : value === 'app_only' ? `Only in ${appName}` : `Only outside ${appName}`
 }
 
 const text = (value: unknown, fallback: string): string => (typeof value === 'string' && value.trim() ? value : fallback)
@@ -231,6 +280,7 @@ export function parseUiText(raw: unknown): SkillsUiText {
         source_label: text(ui.source_label, DEFAULT_UI_TEXT.source_label),
         clients: Array.isArray(ui.clients) ? ui.clients.map(parseClient).filter((row): row is SkillClientRow => row !== null) : [],
         ...(typeof ui.on_off_note === 'string' && ui.on_off_note.trim() ? { on_off_note: ui.on_off_note } : {}),
+        tags: Array.isArray(ui.tags) ? ui.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '' && !tag.includes(',')) : [],
     }
 }
 
@@ -299,11 +349,23 @@ export class SkillsClient {
         return (await this.request(`/api/skills/file?${query}`)).json() as Promise<SkillFile>
     }
 
-    /** The editor's save: `SKILL.md` for a new skill, or the next revision of one, files beside it kept. */
-    async save(name: string, skillMd: string): Promise<SkillDetail> {
+    /**
+     * The editor's save: `SKILL.md` for a new skill, or the next revision of one, as one revision.
+     * `files` holds the text files that changed (`null` deletes one); the others are kept. `newName`
+     * renames the skill in the same save. `baseRevision` is the revision the editor loaded: the
+     * server refuses the save (409) when the skill changed, was renamed or was deleted since.
+     */
+    async save(name: string, skillMd: string, changes: { files?: Record<string, string | null>; newName?: string; baseRevision?: string | null } = {}): Promise<SkillDetail> {
+        const { files, newName, baseRevision } = changes
         return (await this.request('/api/skills/personal', {
             method: 'PUT', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ name, skill_md: skillMd }),
+            body: JSON.stringify({
+                name,
+                skill_md: skillMd,
+                ...(files && Object.keys(files).length > 0 ? { files } : {}),
+                ...(newName !== undefined && newName !== name ? { new_name: newName } : {}),
+                ...(baseRevision ? { base_revision: baseRevision } : {}),
+            }),
         })).json() as Promise<SkillDetail>
     }
 

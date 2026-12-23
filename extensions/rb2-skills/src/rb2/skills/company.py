@@ -27,7 +27,7 @@ from rb2.db import Context, ReadView, WriteView
 from rb2.ext.record import now_utc
 
 from .bundle import SkillError, parse_bundle
-from .service import SkillService
+from .service import NameTaken, SkillService
 from .store import COMPANY_ADDS, COMPANY_OWNER, COMPANY_SKILLS, SkillRecord, load_company_for, load_record, retire_row
 
 logger = logging.getLogger("serve")
@@ -45,10 +45,6 @@ class NotPublished(NoSuchSkill):
 
 class NotAuthor(SkillError):
     """Only the author may change a company skill (403)."""
-
-
-class NameTaken(SkillError):
-    """A company skill already has this name (409)."""
 
 
 class _TierChanged(SkillError):

@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore } from '@ragbits/agui'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, parseSkillsConfig, parseUiText, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type Submission } from '../src/api'
+import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, newFileProblem, parseSkillsConfig, parseUiText, renameRefusal, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type SkillsUiText, type Submission } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
@@ -52,6 +52,12 @@ describe('parseSkillsConfig', () => {
             ui: { app_name: 'Northwind', core_owner: 'dOS team', shipped_owner: 42, organization: '  ', review_noun: 'pull request', subtitles: { core: 'Ours.', personal: 7, other: 'x' } },
         })?.ui
         expect(ui).toEqual({ ...DEFAULT_UI_TEXT, app_name: 'Northwind', core_owner: 'dOS team', review_noun: 'pull request', subtitles: { core: 'Ours.' } })
+    })
+
+    it('reads the tag list, leaving out anything but a plain non-empty string', () => {
+        expect(parseSkillsConfig({ personal: true })?.ui.tags).toEqual([])
+        expect(parseSkillsConfig({ personal: true, ui: { tags: ['Dev', 3, ' ', 'A, B', 'Data'] } })?.ui.tags).toEqual(['Dev', 'Data'])
+        expect(parseSkillsConfig({ personal: true, ui: { tags: 'Dev' } })?.ui.tags).toEqual([])
     })
 })
 
@@ -474,6 +480,40 @@ describe('SkillsPanel marketplace', () => {
         fireEvent.change(screen.getByLabelText('Search the marketplace'), { target: { value: 'nothing like it' } })
         expect(screen.getByText('No skills match these filters.')).toBeInTheDocument()
     })
+
+    it('filters by where a skill works, counting one that runs code as outside the app, and by tag', () => {
+        const runs = [{ kind: 'scripts', detail: 'scripts/ is not run', executes: true }]
+        panel({
+            ui: parseUiText({ app_name: 'Acme', tags: ['Dev', 'Data'] }),
+            company: [
+                company({ name: 'audit', works_in: 'app_only', tags: ['Data'] }),
+                company({ name: 'brief', tags: ['Dev', 'Data'] }),
+                company({ name: 'cite', unavailable: runs }),
+                company({ name: 'draft', works_in: 'everywhere', unavailable: runs }),
+            ],
+        })
+        const worksIn = screen.getByLabelText('Works in:')
+        expect(within(worksIn).getAllByRole('option').map((option) => option.textContent)).toEqual(['Any', 'Everywhere', 'Only in Acme', 'Only outside Acme'])
+        fireEvent.change(worksIn, { target: { value: 'everywhere' } })
+        expect(rowNames('company-skill-')).toEqual(['brief', 'draft'])
+        fireEvent.change(worksIn, { target: { value: 'app_only' } })
+        expect(rowNames('company-skill-')).toEqual(['audit'])
+        fireEvent.change(worksIn, { target: { value: 'outside_app' } })
+        expect(rowNames('company-skill-')).toEqual(['cite'])
+        fireEvent.change(worksIn, { target: { value: 'any' } })
+        const tags = screen.getByLabelText('Tags:')
+        expect(within(tags).getAllByRole('option').map((option) => option.textContent)).toEqual(['Any', 'Dev', 'Data'])
+        fireEvent.change(tags, { target: { value: 'Data' } })
+        expect(rowNames('company-skill-')).toEqual(['audit', 'brief'])
+        fireEvent.change(tags, { target: { value: 'Dev' } })
+        expect(rowNames('company-skill-')).toEqual(['brief'])
+    })
+
+    it('has no Tags filter when the app configures no tags', () => {
+        panel({ company: [company({})] })
+        expect(screen.getByLabelText('Works in:')).toBeInTheDocument()
+        expect(screen.queryByLabelText('Tags:')).toBeNull()
+    })
 })
 
 describe('SkillsPanel core', () => {
@@ -652,6 +692,29 @@ describe('SkillsPanel personal', () => {
         expect(screen.getByText('No skills match these filters.')).toBeInTheDocument()
         fireEvent.click(screen.getByRole('button', { name: 'On' }))
         expect(rowNames('skill-personal-')).toEqual(['brief', 'refund'])
+    })
+
+    it('filters by where a skill works and by tag', () => {
+        panel({
+            ui: parseUiText({ app_name: 'Acme', tags: ['Dev', 'HR'] }),
+            listing: {
+                format: 'f',
+                limits,
+                skills: [
+                    skill({ name: 'refund', menu_name: 'refund', works_in: 'app_only', tags: ['HR'] }),
+                    skill({ name: 'brief', menu_name: 'brief', tags: ['Dev'] }),
+                    skill({ name: 'lint', menu_name: 'lint', unavailable: [{ kind: 'scripts', detail: 'scripts/ is not run', executes: true }] }),
+                ],
+            },
+        })
+        openTab('Personal')
+        fireEvent.change(screen.getByLabelText('Works in:'), { target: { value: 'everywhere' } })
+        expect(rowNames('skill-personal-')).toEqual(['brief'])
+        fireEvent.change(screen.getByLabelText('Works in:'), { target: { value: 'outside_app' } })
+        expect(rowNames('skill-personal-')).toEqual(['lint'])
+        fireEvent.change(screen.getByLabelText('Works in:'), { target: { value: 'any' } })
+        fireEvent.change(screen.getByLabelText('Tags:'), { target: { value: 'HR' } })
+        expect(rowNames('skill-personal-')).toEqual(['refund'])
     })
 })
 
@@ -1415,6 +1478,77 @@ describe('SkillPage', () => {
         expect(screen.getByTestId('client-2-export')).toBeDisabled()
     })
 
+    it('greys the app row, with no switch, of a skill that works only outside the app', () => {
+        onPage({
+            company: [company({ name: 'review', works_in: 'outside_app' })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+        })
+        const app = screen.getByTestId('client-app')
+        expect(app).toHaveAttribute('data-greyed', 'true')
+        expect(app).toHaveTextContent('Works only outside Acme.')
+        expect(within(app).queryByRole('switch')).toBeNull()
+        expect(screen.getByTestId('client-0')).not.toHaveAttribute('data-greyed')
+    })
+
+    it('keeps the switch of a skill that works only outside the app but is on, so it can be switched off', async () => {
+        const onSetAdded = vi.fn().mockResolvedValue(undefined)
+        onPage({
+            company: [company({ name: 'review', works_in: 'outside_app', added: true, unavailable: [{ kind: 'scripts', detail: 'scripts/ is not run', executes: true }] })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+            onSetAdded,
+        })
+        const app = screen.getByTestId('client-app')
+        expect(app).not.toHaveAttribute('data-greyed')
+        expect(app).toHaveTextContent('Made for use outside Acme. Parts do not run in Acme.')
+        expect(app).not.toHaveTextContent(/only outside/)
+        const toggle = within(app).getByRole('switch', { name: 'Use review' })
+        expect(toggle).toHaveAttribute('aria-checked', 'true')
+        fireEvent.click(toggle)
+        await waitFor(() => expect(onSetAdded).toHaveBeenCalledWith(expect.objectContaining({ name: 'review' }), false))
+    })
+
+    it('does not say a core skill that is always on works only outside the app', () => {
+        onPage({ company: [company({ name: 'house', tier: 'core', added: true, works_in: 'outside_app' })], page: { namespace: 'company', name: 'house', from: 'core' } })
+        const app = screen.getByTestId('client-app')
+        expect(app).toHaveTextContent('Made for use outside Acme.')
+        expect(app).not.toHaveTextContent(/only outside/)
+        expect(within(app).getByRole('switch', { name: 'Use house' })).toHaveAttribute('aria-checked', 'true')
+    })
+
+    it('greys the other clients of a skill that works only in the app, and keeps its switch', () => {
+        onPage({
+            company: [company({ name: 'review', works_in: 'app_only' })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+        })
+        expect(within(screen.getByTestId('client-app')).getByRole('switch', { name: 'Use review' })).toBeInTheDocument()
+        expect(screen.getByTestId('client-app')).toHaveTextContent('Use it in chat.')
+        for (const id of ['client-0', 'client-1']) {
+            expect(screen.getByTestId(id)).toHaveAttribute('data-greyed', 'true')
+            expect(screen.getByTestId(id)).toHaveTextContent('Works only in Acme.')
+        }
+    })
+
+    it('shows a skill that works everywhere with every client row as declared', () => {
+        onPage({
+            company: [company({ name: 'review', works_in: 'everywhere' })],
+            page: { namespace: 'company', name: 'review', from: 'marketplace' },
+        })
+        expect(screen.getByTestId('client-app')).not.toHaveAttribute('data-greyed')
+        expect(screen.getByTestId('client-0')).not.toHaveAttribute('data-greyed')
+        expect(screen.getByTestId('client-1-command')).toBeInTheDocument()
+    })
+
+    it('shows the tags after the description, for a company and a personal skill', () => {
+        onPage({ company: [company({ name: 'review', tags: ['Dev', 'Data'] })], page: { namespace: 'company', name: 'review', from: 'marketplace' } })
+        expect(screen.getByTestId('page-tags')).toHaveTextContent('DevData')
+        cleanup()
+        onPage(
+            { listing: { format: 'f', limits, skills: [skill({ tags: ['HR'] })] }, page: { namespace: 'personal', name: 'refund', from: 'personal' } },
+            detailOf({ namespace: 'personal' })
+        )
+        expect(screen.getByTestId('page-tags')).toHaveTextContent('HR')
+    })
+
     it('gives a personal skill Edit, Delete with a confirm, and its export rows, and no Report or Source', async () => {
         const onEdit = vi.fn()
         const onDelete = vi.fn().mockResolvedValue(undefined)
@@ -1651,10 +1785,11 @@ describe('SkillEditor', () => {
         fireEvent.click(screen.getByTestId('skill-mode-user'))
         fireEvent.change(screen.getByTestId('skill-hint-input'), { target: { value: '[order id]' } })
         fireEvent.change(screen.getByTestId('skill-body-input'), { target: { value: 'Refund order $0.\n' } })
-        expect(states.at(-1)).toEqual({
+        expect(states.at(-1)).toMatchObject({
             name: 'refund-policy-',
             text: '---\ndescription: When money is owed.\nargument-hint: "[order id]"\ndisable-model-invocation: true\n---\nRefund order $0.\n',
             saveable: true,
+            dirty: true,
         })
     })
 
@@ -1685,7 +1820,7 @@ describe('SkillEditor', () => {
         expect(screen.getByTestId('skill-description-input')).toHaveValue('From the text.')
         expect(screen.getByTestId('skill-mode-agent')).toBeChecked()
         expect(screen.getByTestId('skill-body-input')).toHaveValue('Body\n')
-        expect(states.at(-1)).toEqual({ name: 'refund', text: '---\ndescription: From the text.\nuser-invocable: false\n---\nBody\n', saveable: true })
+        expect(states.at(-1)).toMatchObject({ name: 'refund', text: '---\ndescription: From the text.\nuser-invocable: false\n---\nBody\n', saveable: true })
     })
 
     it('blocks a save the server would refuse and says why', () => {
@@ -1705,7 +1840,7 @@ describe('SkillEditor', () => {
         render(<SkillEditor target={{ kind: 'edit', skill: skill({ mode: 'neither' }) }} load={vi.fn().mockResolvedValue(detail({ skill_md: stored }))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
         await waitFor(() => expect(screen.getByTestId('skill-mode-disabled')).toBeInTheDocument())
         expect(screen.queryByTestId('skill-mode-neither')).toBeNull()
-        expect(screen.getAllByRole('radio')).toHaveLength(3)
+        expect(within(screen.getByRole('group', { name: 'Who can run it' })).getAllByRole('radio')).toHaveLength(3)
         fireEvent.click(screen.getByTestId('skill-mode-user'))
         await waitFor(() => expect(screen.queryByTestId('skill-mode-disabled')).toBeNull())
         expect(screen.getByTestId('skill-mode-user')).toBeChecked()
@@ -1719,7 +1854,7 @@ describe('SkillEditor', () => {
         expect(screen.queryByTestId('skill-description-input')).toBeNull()
     })
 
-    it('shows what will not run or apply, and the bundle facts, for an existing skill only', () => {
+    it('shows what will not run or apply, without a facts row, for an existing skill only', () => {
         const existing = skill({
             mode: 'agent',
             unavailable: [
@@ -1731,40 +1866,42 @@ describe('SkillEditor', () => {
         })
         const { rerender } = render(<SkillEditor target={{ kind: 'edit', skill: existing }} load={vi.fn().mockResolvedValue(detail({}))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
         const notes = screen.getByTestId('skill-notes')
-        expect(notes).toHaveTextContent('invoked by agent only')
-        expect(notes).toHaveTextContent('[order]')
-        expect(notes).toHaveTextContent('1 bundled file')
-        expect(notes).toHaveTextContent('unknown fields kept: color')
+        expect(notes).not.toHaveTextContent(/invoked by|bundled file|unknown fields kept/)
         expect(screen.getByRole('list', { name: 'Not run for refund' })).toHaveTextContent('Not run here: frontmatter hooks (PreToolUse) are not registered')
         expect(screen.getByRole('list', { name: 'Not applied for refund' })).toHaveTextContent('Not applied: `model: x` is not applied')
         rerender(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
         expect(screen.queryByTestId('skill-notes')).toBeNull()
     })
 
-    it('exports and deletes a personal skill, deleting only after the user confirms', async () => {
-        const onExport = vi.fn().mockResolvedValue(undefined)
-        const onDelete = vi.fn().mockResolvedValue(undefined)
+    it('has no Export or Delete button, whatever the target', () => {
+        const onCopy = vi.fn()
         const editor = (target: React.ComponentProps<typeof SkillEditor>['target']) => (
-            <SkillEditor target={target} load={vi.fn().mockResolvedValue(detail({}))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} onExport={onExport} onDelete={onDelete} />
+            <SkillEditor target={target} load={vi.fn().mockResolvedValue(detail({}))} error={null} onStateChange={vi.fn()} onCopy={onCopy} />
         )
         const { rerender } = render(editor({ kind: 'edit', skill: skill({}) }))
-        fireEvent.click(screen.getByTestId('skill-export'))
-        expect(onExport).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' }))
+        for (const target of [{ kind: 'edit', skill: skill({}) }, { kind: 'new' }, { kind: 'view', skill: skill({ namespace: 'shipped' }) }] as const) {
+            rerender(editor(target))
+            expect(screen.queryByTestId('skill-export')).toBeNull()
+            expect(screen.queryByTestId('skill-delete')).toBeNull()
+        }
+        expect(screen.getByRole('button', { name: 'Make a copy' })).toBeInTheDocument()
+    })
 
-        fireEvent.click(screen.getByTestId('skill-delete'))
-        expect(onDelete).not.toHaveBeenCalled()
-        fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
-        expect(screen.queryByRole('button', { name: 'Confirm delete refund' })).toBeNull()
-        fireEvent.click(screen.getByTestId('skill-delete'))
-        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
-        await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
-
-        rerender(editor({ kind: 'new' }))
-        expect(screen.queryByTestId('skill-export')).toBeNull()
-        expect(screen.queryByTestId('skill-delete')).toBeNull()
-        rerender(editor({ kind: 'view', skill: skill({ namespace: 'shipped' }) }))
-        expect(screen.queryByTestId('skill-export')).toBeNull()
-        expect(screen.queryByTestId('skill-delete')).toBeNull()
+    it('preselects where the skill works as its page shows it when the file does not say', async () => {
+        const states: SkillEditorState[] = []
+        const stored = '---\ndescription: x\n---\nBody\n'
+        const runsScripts = skill({ unavailable: [{ kind: 'scripts', detail: 'scripts do not run here', executes: true }] })
+        const { rerender } = render(
+            <SkillEditor target={{ kind: 'edit', skill: runsScripts }} load={vi.fn().mockResolvedValue(detail({ skill_md: stored }))} error={null} onStateChange={(state) => states.push(state)} onCopy={vi.fn()} />
+        )
+        await waitFor(() => expect(screen.getByTestId('skill-works-in-outside_app')).toBeChecked())
+        expect(states.at(-1)).toMatchObject({ text: stored, dirty: false })
+        rerender(
+            <SkillEditor target={{ kind: 'edit', skill: skill({}) }} load={vi.fn().mockResolvedValue(detail({ skill_md: stored }))} error={null} onStateChange={(state) => states.push(state)} onCopy={vi.fn()} />
+        )
+        await waitFor(() => expect(screen.getByTestId('skill-works-in-everywhere')).toBeChecked())
+        fireEvent.change(screen.getByTestId('skill-description-input'), { target: { value: 'y' } })
+        expect(states.at(-1)?.text).toBe('---\ndescription: y\n---\nBody\n')
     })
 
     it('loads a personal skill as stored and a shipped one read-only with a copy action', async () => {
@@ -1781,9 +1918,10 @@ describe('SkillEditor', () => {
             />
         )
         await waitFor(() => expect(screen.getByTestId('skill-description-input')).toHaveValue('When money is owed.'))
-        expect(screen.getByTestId('skill-body-input')).toHaveValue('\nRefund order $0.\n')
-        expect(screen.getByText(/Kept as they are: references\/a.md/)).toBeInTheDocument()
-        await waitFor(() => expect(states.at(-1)).toEqual({ name: 'refund', text: stored, saveable: true }))
+        expect(screen.getByTestId('skill-body-input')).toHaveValue('Refund order $0.\n')
+        expect(within(screen.getByRole('region', { name: 'Files' })).getAllByRole('button', { expanded: false }).map((button) => button.textContent)).toEqual(['references/a.md'])
+        expect(screen.queryByText(/Kept as they are/)).toBeNull()
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ name: 'refund', text: stored, saveable: true, dirty: false }))
         cleanup()
 
         const onCopy = vi.fn()
@@ -1803,6 +1941,545 @@ describe('SkillEditor', () => {
         expect(states.at(-1)?.saveable).toBe(false)
         fireEvent.click(screen.getByRole('button', { name: 'Make a copy' }))
         expect(onCopy).toHaveBeenCalledWith('---\ndescription: "The house style."\n---\n\nBe brief.\n')
+    })
+
+    const acme = parseUiText({ app_name: 'Acme', tags: ['Dev', 'Data', 'Docs', 'HR'] })
+    const editExisting = (stored: string, states: SkillEditorState[] = [], ui = acme) =>
+        render(
+            <SkillEditor
+                target={{ kind: 'edit', skill: skill({}) }}
+                load={vi.fn().mockResolvedValue(detail({ skill_md: stored }))}
+                error={null}
+                onStateChange={(state) => states.push(state)}
+                onCopy={vi.fn()}
+                ui={ui}
+            />
+        )
+
+    it('puts the first focus on Description when editing and on Name for a new skill', async () => {
+        editExisting('---\ndescription: x\n---\nBody\n')
+        await waitFor(() => expect(screen.getByTestId('skill-description-input')).toHaveFocus())
+        cleanup()
+        render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+        expect(screen.getByTestId('skill-name-input')).toHaveFocus()
+    })
+
+    it('lets an existing skill be renamed in the Name field, and discards the new name with the rest', async () => {
+        const stored = '---\ndescription: x\n---\nBody\n'
+        const states: SkillEditorState[] = []
+        editExisting(stored, states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ text: stored, dirty: false }))
+        const name = screen.getByLabelText('Name')
+        expect(name).not.toHaveAttribute('readonly')
+        expect(screen.queryByTestId('skill-name-hint')).toBeNull()
+        expect(screen.queryByText(/cannot be changed yet/)).toBeNull()
+        fireEvent.change(name, { target: { value: 'Money Back' } })
+        expect(states.at(-1)).toMatchObject({ name: 'money-back', text: stored, dirty: true, saveable: true })
+        act(() => states.at(-1)!.discard())
+        expect(screen.getByLabelText('Name')).toHaveValue('refund')
+        expect(states.at(-1)).toMatchObject({ name: 'refund', dirty: false })
+    })
+
+    it('shows the name read-only with the reason when the skill keeps its name', async () => {
+        for (const reason of ['A copy keeps the name of its marketplace skill.', 'You can rename it after the review ends.']) {
+            render(
+                <SkillEditor
+                    target={{ kind: 'edit', skill: skill({}) }}
+                    load={vi.fn().mockResolvedValue(detail({ skill_md: '---\ndescription: x\n---\nBody\n' }))}
+                    error={null}
+                    onStateChange={vi.fn()}
+                    onCopy={vi.fn()}
+                    nameLocked={reason}
+                />
+            )
+            const name = screen.getByLabelText('Name')
+            expect(name).toHaveAttribute('readonly')
+            expect(name).toHaveAccessibleDescription(reason)
+            cleanup()
+        }
+        render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} ui={acme} />)
+        expect(screen.getByLabelText('Name')).not.toHaveAttribute('readonly')
+        expect(screen.queryByTestId('skill-name-hint')).toBeNull()
+    })
+
+    it('says why a skill keeps its name: a copy, in review or merged', () => {
+        const mine = [company({ name: 'refund', mine: true })]
+        expect(renameRefusal(skill({}), mine)).toBe('A copy keeps the name of its marketplace skill.')
+        expect(renameRefusal(skill({}), [company({ name: 'refund', mine: false })])).toBeNull()
+        expect(renameRefusal(skill({}), null)).toBeNull()
+        expect(renameRefusal(skill({ submission: submission({ state: 'open' }) }), [])).toBe('You can rename it after the review ends.')
+        expect(renameRefusal(skill({ submission: submission({ state: 'changes_requested' }) }), [])).toBe('You can rename it after the review ends.')
+        expect(renameRefusal(skill({ submission: submission({ state: 'checks_failed' }) }), [])).toBe('You can rename it after the review ends.')
+        expect(renameRefusal(skill({ submission: submission({ state: 'merged' }) }), [])).toMatch(/merged and reaches the marketplace soon/)
+        expect(renameRefusal(skill({ submission: submission({ state: 'closed' }) }), [])).toBeNull()
+    })
+
+    const withFiles = [
+        { path: 'logo.png', content_type: 'image/png', size: 4 },
+        { path: 'examples.md', content_type: 'text/markdown', size: 6 },
+    ]
+    const editWithFiles = (states: SkillEditorState[], loadFile = vi.fn().mockResolvedValue({ path: 'examples.md', content_type: 'text/markdown', size: 6, text: '- one\n' })) => {
+        render(
+            <SkillEditor
+                target={{ kind: 'edit', skill: skill({ files: withFiles }) }}
+                load={vi.fn().mockResolvedValue(detail({ skill_md: '---\ndescription: x\n---\nBody\n', files: withFiles }))}
+                error={null}
+                onStateChange={(state) => states.push(state)}
+                onCopy={vi.fn()}
+                loadFile={loadFile}
+            />
+        )
+        return loadFile
+    }
+
+    const card = (path: string) => screen.getByTestId(`skill-file-${path}`)
+    const toggleOf = (path: string) => within(card(path)).getByRole('button', { name: new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
+    const cardPaths = () => Array.from(screen.getByRole('region', { name: 'Files' }).querySelectorAll('[data-testid^="skill-file-"] > div > button[aria-expanded]')).map((button) => button.textContent)
+
+    it('shows every file as a card under the fields: SKILL.md open, the others collapsed until opened', async () => {
+        const states: SkillEditorState[] = []
+        const loadFile = editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false, saveable: true }))
+        expect(cardPaths()).toEqual(['SKILL.md', 'examples.md', 'logo.png'])
+        expect(toggleOf('SKILL.md')).toHaveAttribute('aria-expanded', 'true')
+        expect(within(card('SKILL.md')).getByTestId('skill-body-input')).toHaveValue('Body\n')
+        expect(toggleOf('examples.md')).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('tab')).toBeNull()
+        expect(loadFile).not.toHaveBeenCalled()
+
+        fireEvent.click(toggleOf('examples.md'))
+        expect(await within(card('examples.md')).findByRole('textbox', { name: 'examples.md' })).toHaveValue('- one\n')
+        expect(loadFile).toHaveBeenCalledWith('examples.md')
+        expect(screen.getByTestId('skill-description-input')).toHaveValue('x')
+        fireEvent.change(screen.getByRole('textbox', { name: 'examples.md' }), { target: { value: '- two\n' } })
+        expect(states.at(-1)).toMatchObject({ files: { 'examples.md': '- two\n' }, dirty: true })
+
+        fireEvent.click(toggleOf('examples.md'))
+        expect(screen.queryByRole('textbox', { name: 'examples.md' })).toBeNull()
+        fireEvent.click(toggleOf('examples.md'))
+        expect(screen.getByRole('textbox', { name: 'examples.md' })).toHaveValue('- two\n')
+        expect(loadFile).toHaveBeenCalledTimes(1)
+    })
+
+    it('marks each card with unsaved changes with a dot', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        expect(screen.queryByTestId('skill-file-SKILL.md-dirty')).toBeNull()
+        fireEvent.click(toggleOf('examples.md'))
+        fireEvent.change(await screen.findByRole('textbox', { name: 'examples.md' }), { target: { value: '- two\n' } })
+        expect(screen.getByTestId('skill-file-examples.md-dirty')).toHaveTextContent('Unsaved changes')
+        expect(screen.queryByTestId('skill-file-SKILL.md-dirty')).toBeNull()
+        expect(screen.queryByTestId('skill-file-logo.png-dirty')).toBeNull()
+        fireEvent.change(screen.getByTestId('skill-body-input'), { target: { value: 'Other\n' } })
+        expect(screen.getByTestId('skill-file-SKILL.md-dirty')).toBeInTheDocument()
+        fireEvent.change(screen.getByRole('textbox', { name: 'examples.md' }), { target: { value: '- one\n' } })
+        expect(screen.queryByTestId('skill-file-examples.md-dirty')).toBeNull()
+    })
+
+    it('says a binary file cannot be edited, with Delete and no Copy', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        expect(within(card('logo.png')).queryByRole('button', { name: 'Copy logo.png' })).toBeNull()
+        expect(within(card('logo.png')).getByRole('button', { name: 'Delete logo.png' })).toBeInTheDocument()
+        fireEvent.click(toggleOf('logo.png'))
+        expect(within(card('logo.png')).getByTestId('skill-file-binary')).toHaveTextContent('This file cannot be edited here.')
+        expect(within(card('logo.png')).queryByRole('textbox')).toBeNull()
+    })
+
+    it('shows a file that did not load with its error on its card', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states, vi.fn().mockRejectedValue(new Error('no such file')))
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        fireEvent.click(toggleOf('examples.md'))
+        expect(await within(card('examples.md')).findByRole('alert')).toHaveTextContent('no such file')
+        expect(within(card('examples.md')).queryByRole('textbox')).toBeNull()
+        expect(within(card('SKILL.md')).queryByRole('alert')).toBeNull()
+    })
+
+    it('copies a card’s text: SKILL.md whole, another file loaded on click and as edited', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+        const states: SkillEditorState[] = []
+        const loadFile = editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+        const copySkill = within(card('SKILL.md')).getByRole('button', { name: 'Copy SKILL.md' })
+        fireEvent.click(copySkill)
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('---\ndescription: x\n---\nBody\n'))
+        expect(copySkill).toHaveTextContent('Copied')
+        expect(within(card('SKILL.md')).getByRole('status')).toHaveTextContent('Copied SKILL.md')
+
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Copy examples.md' }))
+        await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('- one\n'))
+        expect(loadFile).toHaveBeenCalledTimes(1)
+        fireEvent.click(toggleOf('examples.md'))
+        fireEvent.change(await screen.findByRole('textbox', { name: 'examples.md' }), { target: { value: '- two\n' } })
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Copy examples.md' }))
+        await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('- two\n'))
+        expect(loadFile).toHaveBeenCalledTimes(1)
+    })
+
+    it('deletes a file only after a confirm, and Discard brings back every file as loaded', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        expect(within(card('SKILL.md')).queryByRole('button', { name: /^Delete/ })).toBeNull()
+        fireEvent.click(toggleOf('examples.md'))
+        fireEvent.change(await screen.findByRole('textbox', { name: 'examples.md' }), { target: { value: '- two\n' } })
+        fireEvent.click(within(card('logo.png')).getByRole('button', { name: 'Delete logo.png' }))
+        const ask = screen.getByRole('alertdialog', { name: 'Delete logo.png?' })
+        fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+        expect(card('logo.png')).toBeInTheDocument()
+        expect(states.at(-1)?.files).toEqual({ 'examples.md': '- two\n' })
+
+        fireEvent.click(within(card('logo.png')).getByRole('button', { name: 'Delete logo.png' }))
+        fireEvent.click(within(card('logo.png')).getByTestId('skill-file-delete-yes'))
+        expect(screen.queryByTestId('skill-file-logo.png')).toBeNull()
+        expect(states.at(-1)).toMatchObject({ files: { 'examples.md': '- two\n', 'logo.png': null }, dirty: true })
+
+        act(() => states.at(-1)!.discard())
+        expect(cardPaths()).toEqual(['SKILL.md', 'examples.md', 'logo.png'])
+        expect(toggleOf('examples.md')).toHaveAttribute('aria-expanded', 'false')
+        expect(states.at(-1)).toMatchObject({ files: {}, dirty: false })
+        fireEvent.click(toggleOf('examples.md'))
+        expect(screen.getByRole('textbox', { name: 'examples.md' })).toHaveValue('- one\n')
+    })
+
+    it('adds a text file at a path it checks, as an open empty card, and drops it again on delete', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        fireEvent.click(screen.getByRole('button', { name: '+ Add file' }))
+        const path = screen.getByLabelText('New file')
+        const add = screen.getByTestId('skill-file-add-confirm')
+        const problem = screen.getByTestId('skill-file-path-problem')
+        expect(add).toBeDisabled()
+        for (const [typed, reason] of [
+            ['SKILL.md', 'SKILL.md is the skill itself'],
+            ['examples.md', 'has a file of this name already'],
+            ['../up.md', 'a path inside the skill'],
+            ['logo.gif', 'Only text files can be added here'],
+        ]) {
+            fireEvent.change(path, { target: { value: typed } })
+            expect(problem).toHaveTextContent(reason)
+            expect(path).toHaveAttribute('aria-invalid', 'true')
+            expect(add).toBeDisabled()
+        }
+        fireEvent.change(path, { target: { value: 'references/new.md' } })
+        expect(add).not.toBeDisabled()
+        fireEvent.click(add)
+        expect(cardPaths().at(-1)).toMatch(/^references\/new\.md/)
+        expect(toggleOf('references/new.md')).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByRole('textbox', { name: 'references/new.md' })).toHaveValue('')
+        expect(screen.getByTestId('skill-file-references/new.md-dirty')).toBeInTheDocument()
+        expect(states.at(-1)).toMatchObject({ files: { 'references/new.md': '' }, dirty: true })
+        fireEvent.change(screen.getByRole('textbox', { name: 'references/new.md' }), { target: { value: '# New\n' } })
+        expect(states.at(-1)?.files).toEqual({ 'references/new.md': '# New\n' })
+
+        fireEvent.click(within(card('references/new.md')).getByRole('button', { name: 'Delete references/new.md' }))
+        fireEvent.click(within(card('references/new.md')).getByTestId('skill-file-delete-yes'))
+        expect(screen.queryByTestId('skill-file-references/new.md')).toBeNull()
+        expect(states.at(-1)).toMatchObject({ files: {}, dirty: false })
+    })
+
+    it('checks a new file’s path the way the server types files', () => {
+        expect(newFileProblem('', [])).toMatch(/Type a path/)
+        expect(newFileProblem('/abs.md', [])).toMatch(/inside the skill/)
+        expect(newFileProblem('a//b.md', [])).toMatch(/inside the skill/)
+        expect(newFileProblem('skill.md', [])).toMatch(/skill itself/)
+        expect(newFileProblem('A.md', ['a.md'])).toMatch(/already/)
+        expect(newFileProblem('Makefile', [])).toMatch(/Only text files/)
+        expect(newFileProblem('notes/a.yaml', [])).toBeNull()
+    })
+
+    it('shows no Add file and no Delete for a shipped skill opened read-only, and offers Copy in markdown mode', async () => {
+        const shipped = skill({ namespace: 'shipped', name: 'house', files: [{ path: 'a.md', content_type: 'text/markdown', size: 1 }] })
+        render(
+            <SkillEditor
+                target={{ kind: 'view', skill: shipped }}
+                load={vi.fn().mockResolvedValue(detail({ ...shipped, body: 'Be brief.', frontmatter: { description: 'd' } }))}
+                error={null}
+                onStateChange={vi.fn()}
+                onCopy={vi.fn()}
+                loadFile={vi.fn().mockResolvedValue({ path: 'a.md', content_type: 'text/markdown', size: 1, text: 'A' })}
+            />
+        )
+        expect(screen.queryByTestId('skill-file-add')).toBeNull()
+        fireEvent.click(toggleOf('a.md'))
+        expect(await screen.findByRole('textbox', { name: 'a.md' })).toHaveAttribute('readonly')
+        expect(screen.queryByTestId('skill-file-delete')).toBeNull()
+        expect(within(card('a.md')).queryByRole('button', { name: 'Copy a.md' })).toBeNull()
+        fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+        expect(within(card('a.md')).getByRole('button', { name: 'Copy a.md' })).toBeInTheDocument()
+    })
+
+    it('shows Copy only in markdown mode, on every text card, copying the card’s current text', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        expect(screen.queryAllByRole('button', { name: /^Copy / })).toEqual([])
+        fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+        expect(screen.getAllByRole('button', { name: /^Copy / }).map((button) => button.getAttribute('aria-label') ?? button.textContent)).toHaveLength(2)
+        expect(within(card('SKILL.md')).getByRole('button', { name: 'Copy SKILL.md' })).toBeInTheDocument()
+        expect(within(card('examples.md')).getByRole('button', { name: 'Copy examples.md' })).toBeInTheDocument()
+        expect(within(card('logo.png')).queryByRole('button', { name: 'Copy logo.png' })).toBeNull()
+        fireEvent.change(screen.getByTestId('skill-md-input'), { target: { value: '---\ndescription: y\n---\nBody\n' } })
+        fireEvent.click(within(card('SKILL.md')).getByRole('button', { name: 'Copy SKILL.md' }))
+        await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('---\ndescription: y\n---\nBody\n'))
+        fireEvent.click(toggleOf('examples.md'))
+        fireEvent.change(await screen.findByRole('textbox', { name: 'examples.md' }), { target: { value: '- edited\n' } })
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Copy examples.md' }))
+        await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('- edited\n'))
+        fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+        expect(screen.queryAllByRole('button', { name: /^Copy / })).toEqual([])
+    })
+
+    it('edits SKILL.md as markdown in its card, with the fields hidden and the other cards as they were', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        fireEvent.click(toggleOf('examples.md'))
+        await screen.findByRole('textbox', { name: 'examples.md' })
+        const toggle = within(card('SKILL.md')).getByTestId('skill-raw-toggle')
+        expect(toggle).toHaveTextContent('Edit as markdown')
+        fireEvent.click(toggle)
+        expect(within(card('SKILL.md')).getByTestId('skill-md-input')).toHaveValue('---\ndescription: x\n---\nBody\n')
+        expect(screen.queryByTestId('skill-description-input')).toBeNull()
+        expect(screen.queryByRole('group', { name: 'Who can run it' })).toBeNull()
+        expect(screen.getByLabelText('Name')).toHaveValue('refund')
+        expect(screen.getByRole('textbox', { name: 'examples.md' })).toHaveValue('- one\n')
+        expect(cardPaths()).toEqual(['SKILL.md', 'examples.md', 'logo.png'])
+
+        fireEvent.change(screen.getByTestId('skill-md-input'), { target: { value: '---\ndescription: y\n---\nNew body\n' } })
+        fireEvent.click(within(card('SKILL.md')).getByRole('button', { name: 'Back to the form' }))
+        expect(screen.getByTestId('skill-description-input')).toHaveValue('y')
+        expect(screen.getByTestId('skill-body-input')).toHaveValue('New body\n')
+        expect(states.at(-1)).toMatchObject({ text: '---\ndescription: y\n---\nNew body\n', files: {}, dirty: true })
+    })
+
+    it('saves only the files that changed, were added or were deleted', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        fireEvent.click(toggleOf('examples.md'))
+        await screen.findByRole('textbox', { name: 'examples.md' })
+        expect(states.at(-1)?.files).toEqual({})
+        fireEvent.click(screen.getByRole('button', { name: '+ Add file' }))
+        fireEvent.change(screen.getByLabelText('New file'), { target: { value: 'notes.md' } })
+        fireEvent.click(screen.getByTestId('skill-file-add-confirm'))
+        fireEvent.change(screen.getByRole('textbox', { name: 'notes.md' }), { target: { value: 'N\n' } })
+        fireEvent.click(within(card('logo.png')).getByRole('button', { name: 'Delete logo.png' }))
+        fireEvent.click(within(card('logo.png')).getByTestId('skill-file-delete-yes'))
+        expect(states.at(-1)?.files).toEqual({ 'notes.md': 'N\n', 'logo.png': null })
+    })
+
+    it('labels the fields as agreed, with no hint lines under them', async () => {
+        editExisting('---\ndescription: x\n---\nBody\n')
+        await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('x'))
+        expect(screen.getByLabelText(/Argument hint/)).toBeInTheDocument()
+        expect(screen.getByLabelText('SKILL.md')).toHaveValue('Body\n')
+        expect(screen.queryByText('Content')).toBeNull()
+        expect(screen.getByRole('group', { name: 'Who can run it' })).toBeInTheDocument()
+        expect(screen.getByRole('group', { name: 'Where it works' })).toBeInTheDocument()
+        expect(screen.getByRole('group', { name: /Tags/ })).toHaveTextContent('Tags (up to 3)')
+        expect(screen.queryByText(/The agent reads it when choosing a skill/)).toBeNull()
+        expect(screen.queryByText(/Markdown the agent follows/)).toBeNull()
+    })
+
+    it('moves each choice’s detail into a tooltip read as its description, in the app’s own name', async () => {
+        editExisting('---\ndescription: x\n---\nBody\n')
+        await waitFor(() => expect(screen.getByTestId('skill-mode-both')).toBeChecked())
+        expect(screen.getByRole('radio', { name: 'Only you' })).toHaveAccessibleDescription('A slash command: a prompt you reuse, a step you run on purpose.')
+        expect(screen.getByRole('radio', { name: 'Everywhere' })).toHaveAccessibleDescription('Here and in other tools.')
+        expect(screen.getByRole('radio', { name: 'Only in Acme' })).toHaveAccessibleDescription('It needs Acme tools.')
+        expect(screen.getByRole('radio', { name: 'Only outside Acme' })).toHaveAccessibleDescription('It runs scripts, which Acme never runs.')
+        expect(screen.getByTestId('skill-works-in-app_only-tip')).toHaveAttribute('role', 'tooltip')
+        expect(screen.getAllByRole('radio').filter((radio) => (radio as HTMLInputElement).checked)).toHaveLength(2)
+    })
+
+    it('writes where it works into metadata, keeping the other metadata keys', async () => {
+        const states: SkillEditorState[] = []
+        editExisting('---\ndescription: x\nmetadata:\n  team: ops\n  works_in: app_only\n---\nBody\n', states)
+        await waitFor(() => expect(screen.getByRole('radio', { name: 'Only in Acme' })).toBeChecked())
+        fireEvent.click(screen.getByRole('radio', { name: 'Only outside Acme' }))
+        expect(states.at(-1)?.text).toBe('---\ndescription: x\nmetadata:\n  team: ops\n  works_in: outside_app\n---\nBody\n')
+        fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+        expect(screen.getByTestId('skill-md-input')).toHaveValue(states.at(-1)?.text)
+    })
+
+    it('toggles up to three tags, says why a fourth is not allowed, and ignores its click', async () => {
+        const states: SkillEditorState[] = []
+        editExisting('---\ndescription: x\n---\nBody\n', states)
+        await waitFor(() => expect(screen.getByTestId('skill-tag-Dev')).toHaveAttribute('aria-pressed', 'false'))
+        for (const tag of ['Dev', 'Docs', 'Data']) fireEvent.click(screen.getByTestId(`skill-tag-${tag}`))
+        expect(states.at(-1)?.text).toBe('---\ndescription: x\nmetadata:\n  tags: Dev, Docs, Data\n---\nBody\n')
+        const hr = screen.getByTestId('skill-tag-HR')
+        expect(hr).toHaveAttribute('aria-disabled', 'true')
+        expect(hr).toHaveAccessibleDescription('Not allowed: a skill takes up to 3 tags. Remove one first.')
+        fireEvent.click(hr)
+        expect(hr).toHaveAttribute('aria-pressed', 'false')
+        fireEvent.click(screen.getByTestId('skill-tag-Docs'))
+        expect(screen.getByTestId('skill-tag-HR')).not.toHaveAttribute('aria-disabled')
+        expect(states.at(-1)?.text).toBe('---\ndescription: x\nmetadata:\n  tags: Dev, Data\n---\nBody\n')
+    })
+
+    it('hides the tags when the app configures none', async () => {
+        editExisting('---\ndescription: x\n---\nBody\n', [], parseUiText({ app_name: 'Acme' }))
+        await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('x'))
+        expect(screen.queryByTestId('skill-tags')).toBeNull()
+    })
+
+    it('reports unsaved changes and discards them back to the loaded text', async () => {
+        const stored = '---\ndescription: x\n---\nBody\n'
+        const states: SkillEditorState[] = []
+        editExisting(stored, states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ text: stored, dirty: false }))
+        fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'y' } })
+        expect(states.at(-1)?.dirty).toBe(true)
+        act(() => states.at(-1)!.discard())
+        expect(screen.getByLabelText('Description')).toHaveValue('x')
+        expect(states.at(-1)).toMatchObject({ text: stored, dirty: false })
+    })
+
+    describe('the name in markdown mode', () => {
+        const named = '---\nname: refund\ndescription: x\n---\nBody\n'
+        const NAME_ERROR = 'Change the name in the Name field above.'
+        const openRaw = async (stored: string, states: SkillEditorState[] = []) => {
+            editExisting(stored, states)
+            await waitFor(() => expect(states.at(-1)).toMatchObject({ text: stored }))
+            fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+            return screen.getByTestId('skill-md-input')
+        }
+
+        it('follows the Name field in the raw text, and saves with the new name', async () => {
+            const states: SkillEditorState[] = []
+            const raw = await openRaw(named, states)
+            fireEvent.change(screen.getByTestId('skill-name-input'), { target: { value: 'refunds' } })
+            const renamed = '---\nname: refunds\ndescription: x\n---\nBody\n'
+            expect(raw).toHaveValue(renamed)
+            expect(screen.queryByTestId('skill-name-line-error')).toBeNull()
+            expect(states.at(-1)).toMatchObject({ name: 'refunds', text: renamed, saveable: true, dirty: true })
+        })
+
+        it('blocks Save and Back to the form while the raw name line differs, until it matches again', async () => {
+            const states: SkillEditorState[] = []
+            const raw = await openRaw(named, states)
+            fireEvent.change(raw, { target: { value: named.replace('name: refund', 'name: other') } })
+            expect(screen.getByTestId('skill-name-line-error')).toHaveTextContent(NAME_ERROR)
+            expect(states.at(-1)).toMatchObject({ name: 'refund', saveable: false, problem: NAME_ERROR })
+            expectBlocked(screen.getByTestId('skill-raw-toggle'), NAME_ERROR)
+            fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+            expect(screen.getByTestId('skill-md-input')).toBeInTheDocument()
+            fireEvent.change(screen.getByTestId('skill-md-input'), { target: { value: named.replace('name: refund\n', '') } })
+            expect(screen.getByTestId('skill-name-line-error')).toBeInTheDocument()
+            fireEvent.change(screen.getByTestId('skill-md-input'), { target: { value: named } })
+            expect(screen.queryByTestId('skill-name-line-error')).toBeNull()
+            expect(states.at(-1)?.saveable).toBe(true)
+            fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+            expect(screen.getByTestId('skill-description-input')).toHaveValue('x')
+        })
+
+        it('leaves a file without a name line editable', async () => {
+            const states: SkillEditorState[] = []
+            const stored = '---\ndescription: x\n---\nBody\n'
+            const raw = await openRaw(stored, states)
+            fireEvent.change(raw, { target: { value: `${stored}More\n` } })
+            expect(screen.queryByTestId('skill-name-line-error')).toBeNull()
+            expect(states.at(-1)?.saveable).toBe(true)
+            fireEvent.change(screen.getByTestId('skill-name-input'), { target: { value: 'refunds' } })
+            expect(screen.getByTestId('skill-md-input')).toHaveValue(`${stored}More\n`)
+        })
+
+        it('applies the same rule when the Name field is read-only', async () => {
+            render(<SkillEditor target={{ kind: 'view', skill: skill({}) }} load={vi.fn().mockResolvedValue(detail({ skill_md: named }))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+            await waitFor(() => expect(screen.getByTestId('skill-raw-toggle')).toBeInTheDocument())
+            fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+            expect(screen.getByTestId('skill-name-input')).toHaveAttribute('readonly')
+            fireEvent.change(screen.getByTestId('skill-md-input'), { target: { value: named.replace('name: refund', 'name: other') } })
+            expect(screen.getByTestId('skill-name-line-error')).toHaveTextContent(NAME_ERROR)
+        })
+    })
+
+    it('keeps a file that was deleted and then added again at the same path', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Delete examples.md' }))
+        fireEvent.click(within(card('examples.md')).getByTestId('skill-file-delete-yes'))
+        expect(states.at(-1)?.files).toEqual({ 'examples.md': null })
+        fireEvent.click(screen.getByRole('button', { name: '+ Add file' }))
+        fireEvent.change(screen.getByLabelText('New file'), { target: { value: 'examples.md' } })
+        fireEvent.click(screen.getByTestId('skill-file-add-confirm'))
+        fireEvent.change(screen.getByRole('textbox', { name: 'examples.md' }), { target: { value: '- new\n' } })
+        expect(states.at(-1)?.files).toEqual({ 'examples.md': '- new\n' })
+        expect(cardPaths().filter((path) => path?.startsWith('examples.md'))).toHaveLength(1)
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Delete examples.md' }))
+        fireEvent.click(within(card('examples.md')).getByTestId('skill-file-delete-yes'))
+        expect(states.at(-1)?.files).toEqual({ 'examples.md': null })
+    })
+
+    it('returns focus to the card after Cancel, and to the next card or + Add file after Delete', async () => {
+        const states: SkillEditorState[] = []
+        editWithFiles(states)
+        await waitFor(() => expect(states.at(-1)).toMatchObject({ dirty: false }))
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Delete examples.md' }))
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(toggleOf('examples.md')).toHaveFocus())
+        fireEvent.click(within(card('examples.md')).getByRole('button', { name: 'Delete examples.md' }))
+        fireEvent.click(within(card('examples.md')).getByTestId('skill-file-delete-yes'))
+        await waitFor(() => expect(toggleOf('logo.png')).toHaveFocus())
+        fireEvent.click(within(card('logo.png')).getByRole('button', { name: 'Delete logo.png' }))
+        fireEvent.click(within(card('logo.png')).getByTestId('skill-file-delete-yes'))
+        await waitFor(() => expect(screen.getByRole('button', { name: '+ Add file' })).toHaveFocus())
+    })
+
+    it('shows a save error that names a file on that file’s card too, keeping its text box', async () => {
+        render(
+            <SkillEditor
+                target={{ kind: 'edit', skill: skill({ files: withFiles }) }}
+                load={vi.fn().mockResolvedValue(detail({ skill_md: '---\ndescription: x\n---\nBody\n', files: withFiles }))}
+                error="'examples.md' is not a text file, so it cannot be written here"
+                onStateChange={vi.fn()}
+                onCopy={vi.fn()}
+                loadFile={vi.fn().mockResolvedValue({ path: 'examples.md', content_type: 'text/markdown', size: 6, text: '- one\n' })}
+            />
+        )
+        expect(within(card('examples.md')).getByRole('alert')).toHaveTextContent("'examples.md' is not a text file")
+        expect(within(card('logo.png')).queryByRole('alert')).toBeNull()
+        fireEvent.click(toggleOf('examples.md'))
+        expect(await screen.findByRole('textbox', { name: 'examples.md' })).toHaveValue('- one\n')
+    })
+
+    it('keeps Export and Delete for a host that passes them, with the old confirm', async () => {
+        const onExport = vi.fn().mockResolvedValue(undefined)
+        const onDelete = vi.fn().mockResolvedValue(undefined)
+        const target = { kind: 'edit', skill: skill({}) } as const
+        const { rerender } = render(
+            <SkillEditor target={target} load={vi.fn().mockResolvedValue(detail({}))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} onExport={onExport} onDelete={onDelete} />
+        )
+        fireEvent.click(screen.getByTestId('skill-export'))
+        expect(onExport).toHaveBeenCalledWith(target.skill)
+        fireEvent.click(screen.getByTestId('skill-delete'))
+        expect(onDelete).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
+        expect(onDelete).toHaveBeenCalledWith(target.skill)
+        await waitFor(() => expect(screen.getByTestId('skill-delete')).toBeInTheDocument())
+        rerender(<SkillEditor target={target} load={vi.fn().mockResolvedValue(detail({}))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} onExport={onExport} onDelete={onDelete} busy />)
+        expect(screen.getByTestId('skill-export')).toBeDisabled()
+        expect(screen.getByTestId('skill-delete')).toBeDisabled()
+    })
+
+    it('takes the words of an older host without a tag list, and its state without the new fields', () => {
+        const { tags: _tags, ...older } = DEFAULT_UI_TEXT
+        const ui: SkillsUiText = older
+        const state: SkillEditorState = { name: '', text: '', saveable: false }
+        render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} ui={ui} />)
+        expect(screen.queryByTestId('skill-tags')).toBeNull()
+        expect(state.files ?? {}).toEqual({})
     })
 })
 
@@ -1965,26 +2642,64 @@ describe('skills plugin', () => {
         const drawer = await screen.findByTestId('skills-editor')
         expect(drawer.parentElement).toHaveAttribute('data-surface', 'drawer')
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
-        await waitFor(() => expect(screen.getByTestId('skill-body-input')).toHaveValue('\nRefund order $0.\n'))
-        fireEvent.change(screen.getByTestId('skill-body-input'), { target: { value: '\nRefund order $0.\nPolitely.\n' } })
+        await waitFor(() => expect(screen.getByTestId('skill-body-input')).toHaveValue('Refund order $0.\n'))
+        fireEvent.change(screen.getByTestId('skill-body-input'), { target: { value: 'Refund order $0.\nPolitely.\n' } })
         fireEvent.click(screen.getByTestId('skill-save'))
         await waitFor(() => expect(screen.queryByTestId('skills-editor')).toBeNull())
         const save = calls.find((call) => call.url.endsWith('/api/skills/personal'))
         expect(save?.init?.method).toBe('PUT')
-        expect(JSON.parse(String(save?.init?.body))).toEqual({ name: 'refund', skill_md: stored + 'Politely.\n' })
+        expect(JSON.parse(String(save?.init?.body))).toEqual({ name: 'refund', skill_md: stored + 'Politely.\n', base_revision: 'r1' })
         // The list is reloaded after the save; the panel stayed open beneath the drawer.
         expect(calls.filter((call) => call.url.endsWith('/api/skills')).length).toBeGreaterThanOrEqual(2)
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
     })
 
-    it('deletes a skill from the editor through DELETE /api/skills/personal and closes the drawer', async () => {
+    it('saves a rename and the changed files in one PUT, and the open page follows the new name', async () => {
+        const stored = '---\nname: refund\ndescription: x\n---\n\nBody\n'
+        const files = [{ path: 'examples.md', content_type: 'text/markdown', size: 6 }]
         const calls: { url: string; init?: RequestInit }[] = []
+        let renamed = false
         vi.stubGlobal(
             'fetch',
             vi.fn(async (url: string, init?: RequestInit) => {
                 calls.push({ url, init })
-                if (url.includes('/api/skills/skill?')) return json({ ...skill({}), body: 'Refund order $0.', skill_md: null, frontmatter: {} })
-                if (url.includes('/api/skills/personal?')) return json({})
+                const current = renamed ? skill({ name: 'money-back', menu_name: 'money-back', files }) : skill({ files })
+                if (url.endsWith('/api/skills')) return json(listing([current]))
+                if (url.includes('/api/skills/file?')) return json({ path: 'examples.md', content_type: 'text/markdown', size: 6, text: '- one\n' })
+                if (url.includes('/api/skills/skill?')) return json({ ...current, body: 'Body', skill_md: stored, frontmatter: {} })
+                if (url.endsWith('/api/skills/personal')) {
+                    renamed = true
+                    return json({ ...current, name: 'money-back', skill_md: stored })
+                }
+                return json({ format: 'f', skills: [] })
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        await screen.findByTestId('skills-panel')
+        fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Open refund' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
+        await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('x'))
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'money-back' } })
+        fireEvent.click(within(screen.getByTestId('skill-file-examples.md')).getByRole('button', { name: 'examples.md' }))
+        fireEvent.change(await screen.findByRole('textbox', { name: 'examples.md' }), { target: { value: '- two\n' } })
+        expect(screen.getByTestId('skill-unsaved')).toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('skill-save'))
+        await waitFor(() => expect(screen.queryByTestId('skills-editor')).toBeNull())
+        const save = calls.find((call) => call.url.endsWith('/api/skills/personal'))
+        expect(JSON.parse(String(save?.init?.body))).toEqual({ name: 'refund', skill_md: stored.replace('name: refund', 'name: money-back'), files: { 'examples.md': '- two\n' }, new_name: 'money-back', base_revision: 'r1' })
+        expect(calls.some((call) => call.url.includes('/api/skills/file?') && call.url.includes('name=refund') && call.url.includes('path=examples.md'))).toBe(true)
+        expect(await screen.findByRole('heading', { name: 'money-back' })).toBeInTheDocument()
+    })
+
+    const openEditorOf = async (stored: string) => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (url.includes('/api/skills/skill?')) return json({ ...skill({}), body: 'Body', skill_md: stored, frontmatter: {} })
                 return json(listing([skill({})]))
             })
         )
@@ -1996,13 +2711,76 @@ describe('skills plugin', () => {
         fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
         fireEvent.click(await screen.findByRole('button', { name: 'Open refund' }))
         fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
-        await screen.findByTestId('skills-editor')
-        fireEvent.click(screen.getByTestId('skill-delete'))
-        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
+        const drawer = await screen.findByTestId('skills-editor')
+        await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('x'))
+        return drawer
+    }
+
+    it('opens the editor wide, titled with the skill, and shows Unsaved changes with Discard only after a change', async () => {
+        const drawer = await openEditorOf('---\ndescription: x\n---\nBody\n')
+        expect(drawer).toHaveClass('max-w-[1088px]')
+        expect(within(drawer).getByRole('heading', { name: 'Edit refund' })).toBeInTheDocument()
+        expect(screen.queryByTestId('skill-unsaved')).toBeNull()
+        expect(screen.queryByTestId('skill-discard')).toBeNull()
+        fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'y' } })
+        expect(screen.getByTestId('skill-unsaved')).toHaveTextContent('Unsaved changes')
+        fireEvent.click(screen.getByTestId('skill-discard'))
+        expect(screen.getByLabelText('Description')).toHaveValue('x')
+        expect(screen.queryByTestId('skill-unsaved')).toBeNull()
+    })
+
+    it('asks before closing with unsaved changes: Keep editing stays, Discard changes closes', async () => {
+        const drawer = await openEditorOf('---\ndescription: x\n---\nBody\n')
+        fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'y' } })
+        fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+        const ask = await screen.findByRole('dialog', { name: 'Leave without saving?' })
+        expect(ask.parentElement).toHaveAttribute('data-surface', 'modal')
+        fireEvent.click(within(ask).getByRole('button', { name: 'Keep editing' }))
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Leave without saving?' })).toBeNull())
+        expect(screen.getByLabelText('Description')).toHaveValue('y')
+
+        fireEvent.keyDown(screen.getByLabelText('Description'), { key: 'Escape' })
+        const again = await screen.findByRole('dialog', { name: 'Leave without saving?' })
+        fireEvent.click(within(again).getByRole('button', { name: 'Discard changes' }))
         await waitFor(() => expect(screen.queryByTestId('skills-editor')).toBeNull())
-        const removal = calls.find((call) => call.url.includes('/api/skills/personal?name=refund'))
-        expect(removal?.init?.method).toBe('DELETE')
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
+    })
+
+    it('closes at once when nothing changed', async () => {
+        const drawer = await openEditorOf('---\ndescription: x\n---\nBody\n')
+        fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+        await waitFor(() => expect(screen.queryByTestId('skills-editor')).toBeNull())
+        expect(screen.queryByRole('dialog', { name: 'Leave without saving?' })).toBeNull()
+    })
+
+    it('shows a save refused by the server, such as a taken name, in the editor', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string, init?: RequestInit) => {
+                if (url.endsWith('/api/skills/personal') && init?.method === 'PUT') {
+                    return new Response(JSON.stringify({ detail: "'handbook' is the name of a core skill, which everyone has; pick another name" }), {
+                        status: 409,
+                        headers: { 'content-type': 'application/json' },
+                    })
+                }
+                return json(listing([]))
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: /^New/ }))
+        await screen.findByTestId('skills-editor')
+        const blocked = screen.getByTestId('skill-save')
+        expect(blocked).toHaveAttribute('aria-disabled', 'true')
+        expect(blocked).toHaveAccessibleDescription('Nothing to save yet: Give the skill a name.')
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'handbook' } })
+        fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Answers.' } })
+        fireEvent.click(screen.getByTestId('skill-save'))
+        expect(await screen.findByRole('alert')).toHaveTextContent('name of a core skill')
+        expect(screen.getByTestId('skills-editor')).toBeInTheDocument()
     })
 
     it('opens a skill page with the back link in the panel title, loading files through GET /api/skills/file', async () => {
@@ -2052,5 +2830,61 @@ describe('skills plugin', () => {
         const { container } = render(<Ui ctx={off.ctx} />)
         expect(container).toBeEmptyDOMElement()
         expect(off.rail).toBeEmptyDOMElement()
+    })
+
+    it('sends the revision it loaded with a save and says so when the skill changed elsewhere', async () => {
+        const calls: { url: string; init?: RequestInit }[] = []
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string, init?: RequestInit) => {
+                calls.push({ url, init })
+                if (url.endsWith('/api/skills/personal') && init?.method === 'PUT') {
+                    return new Response(JSON.stringify({ detail: 'This skill changed in another window. Reload it and try again.' }), {
+                        status: 409,
+                        headers: { 'content-type': 'application/json' },
+                    })
+                }
+                if (url.includes('/api/skills/skill?')) return json({ ...skill({ revision: 'loaded-rev' }), body: 'Body', skill_md: '---\ndescription: x\n---\nBody\n', frontmatter: {} })
+                return json(listing([skill({})]))
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Open refund' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
+        await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('x'))
+        fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'y' } })
+        fireEvent.click(screen.getByTestId('skill-save'))
+        expect(await screen.findByRole('alert')).toHaveTextContent('This skill changed in another window. Reload it and try again.')
+        const save = calls.find((call) => call.url.endsWith('/api/skills/personal'))
+        expect(JSON.parse(String(save?.init?.body))).toMatchObject({ name: 'refund', base_revision: 'loaded-rev' })
+        expect(screen.getByTestId('skills-editor')).toBeInTheDocument()
+    })
+
+    it('keeps the Name read-only, saying Checking…, until the company list says whether the skill is a copy', async () => {
+        let answer: (response: Response) => void = () => {}
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (url.endsWith('/api/skills/company')) return new Promise<Response>((resolve) => (answer = resolve))
+                if (url.includes('/api/skills/skill?')) return json({ ...skill({}), body: 'Body', skill_md: '---\ndescription: x\n---\nBody\n', frontmatter: {} })
+                return json(listing([skill({})]))
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Open refund' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
+        await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('x'))
+        expect(screen.getByLabelText('Name')).toHaveAttribute('readonly')
+        expect(screen.getByLabelText('Name')).toHaveAccessibleDescription('Checking…')
+        await act(async () => answer(json({ skills: [company({ name: 'refund', mine: true })], synced_at: null })))
+        await waitFor(() => expect(screen.getByLabelText('Name')).toHaveAccessibleDescription('A copy keeps the name of its marketplace skill.'))
     })
 })

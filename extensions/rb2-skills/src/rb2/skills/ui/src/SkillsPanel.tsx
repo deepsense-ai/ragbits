@@ -19,7 +19,8 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@ragbits/agui-react'
-import { bundleFromPicked, DEFAULT_UI_TEXT, fileToBase64, isWebUrl, suggestName, type CompanySkill, type SkillDetail, type SkillFile, type SkillSummary, type SkillsListing, type SkillsUiText, type Submission } from './api'
+import { bundleFromPicked, DEFAULT_UI_TEXT, fileToBase64, isWebUrl, suggestName, worksInLabel, worksInOf, type CompanySkill, type SkillDetail, type SkillFile, type SkillSummary, type SkillsListing, type SkillsUiText, type Submission } from './api'
+import { WORKS_IN, type WorksIn } from './frontmatter'
 import { Chip, type EditorTarget } from './SkillEditor'
 import { CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, Switch, WithTip } from './controls'
 import { SkillPage, type SkillNamespace, type SkillPageTarget } from './SkillPage'
@@ -389,15 +390,20 @@ interface Filters {
     query: string
     onOff: OnOff
     owner: 'anyone' | 'me'
+    worksIn: 'any' | WorksIn
+    /** One tag, or `''` for any. */
+    tag: string
 }
 
-const NO_FILTERS: Filters = { query: '', onOff: 'all', owner: 'anyone' }
+const NO_FILTERS: Filters = { query: '', onOff: 'all', owner: 'anyone', worksIn: 'any', tag: '' }
 
-function matches(filters: Filters, row: { name: string; description: string; on: boolean; mine: boolean }): boolean {
+function matches(filters: Filters, row: { name: string; description: string; on: boolean; mine: boolean; worksIn: WorksIn; tags: readonly string[] }): boolean {
     const query = filters.query.trim().toLowerCase()
     if (query && !row.name.toLowerCase().includes(query) && !row.description.toLowerCase().includes(query)) return false
     if (filters.onOff !== 'all' && row.on !== (filters.onOff === 'on')) return false
     if (filters.owner === 'me' && !row.mine) return false
+    if (filters.worksIn !== 'any' && row.worksIn !== filters.worksIn) return false
+    if (filters.tag !== '' && !row.tags.includes(filters.tag)) return false
     return true
 }
 
@@ -409,6 +415,7 @@ function Toolbar({
     searchLabel,
     appName,
     onOffNote,
+    tags,
     owner,
     children,
 }: {
@@ -417,10 +424,14 @@ function Toolbar({
     searchLabel: string
     appName: string
     onOffNote?: string
+    /** The configured tags; none hides the Tags filter. */
+    tags: readonly string[]
     owner?: boolean
     children?: ReactNode
 }) {
     const ownerId = useId()
+    const worksInId = useId()
+    const tagId = useId()
     return (
         <div className="flex flex-wrap items-center gap-2">
             <label
@@ -453,6 +464,30 @@ function Toolbar({
                     <select id={ownerId} value={filters.owner} onChange={(event) => onChange({ ...filters, owner: event.target.value as Filters['owner'] })} className={SELECT}>
                         <option value="anyone">Anyone</option>
                         <option value="me">Me</option>
+                    </select>
+                </span>
+            )}
+            <span className="flex items-center gap-1.5 text-xs text-ink-muted">
+                <label htmlFor={worksInId}>Works in:</label>
+                <select id={worksInId} value={filters.worksIn} onChange={(event) => onChange({ ...filters, worksIn: event.target.value as Filters['worksIn'] })} className={SELECT} data-testid="filter-works-in">
+                    <option value="any">Any</option>
+                    {WORKS_IN.map((value) => (
+                        <option key={value} value={value}>
+                            {worksInLabel(value, appName)}
+                        </option>
+                    ))}
+                </select>
+            </span>
+            {tags.length > 0 && (
+                <span className="flex items-center gap-1.5 text-xs text-ink-muted">
+                    <label htmlFor={tagId}>Tags:</label>
+                    <select id={tagId} value={filters.tag} onChange={(event) => onChange({ ...filters, tag: event.target.value })} className={SELECT} data-testid="filter-tag">
+                        <option value="">Any</option>
+                        {tags.map((tag) => (
+                            <option key={tag} value={tag}>
+                                {tag}
+                            </option>
+                        ))}
                     </select>
                 </span>
             )}
@@ -817,10 +852,13 @@ export function SkillsPanel({
             </>
         )
     } else if (tab === 'marketplace') {
-        const rows = market?.filter((skill) => matches(marketFilters, { name: skill.name, description: skill.description, on: skill.added, mine: skill.mine })) ?? []
+        const rows =
+            market?.filter((skill) =>
+                matches(marketFilters, { name: skill.name, description: skill.description, on: skill.added, mine: skill.mine, worksIn: worksInOf(skill), tags: skill.tags ?? [] })
+            ) ?? []
         body = (
             <>
-                <Toolbar filters={marketFilters} onChange={setMarketFilters} searchLabel="Search the marketplace" appName={ui.app_name} onOffNote={ui.on_off_note} owner />
+                <Toolbar filters={marketFilters} onChange={setMarketFilters} searchLabel="Search the marketplace" appName={ui.app_name} onOffNote={ui.on_off_note} tags={ui.tags ?? []} owner />
                 {market === null ? (
                     !shown && loading
                 ) : market.length === 0 ? (
@@ -847,7 +885,9 @@ export function SkillsPanel({
         )
     } else if (tab === 'personal') {
         // Personal skills are all on today, so Off shows the empty result.
-        const rows = personal.filter((skill) => matches(personalFilters, { name: skill.name, description: skill.description, on: true, mine: true }))
+        const rows = personal.filter((skill) =>
+            matches(personalFilters, { name: skill.name, description: skill.description, on: true, mine: true, worksIn: worksInOf(skill), tags: skill.tags ?? [] })
+        )
         body = (
             <>
                 <input ref={zipRef} type="file" accept=".zip,application/zip" className="hidden" data-testid="zip-input" onChange={(event) => event.target.files?.[0] && void importZip(event.target, event.target.files[0])} />
@@ -861,7 +901,7 @@ export function SkillsPanel({
                     webkitdirectory=""
                     onChange={(event) => event.target.files && event.target.files.length > 0 && void importDir(event.target, event.target.files)}
                 />
-                <Toolbar filters={personalFilters} onChange={setPersonalFilters} searchLabel="Search personal skills" appName={ui.app_name} onOffNote={ui.on_off_note}>
+                <Toolbar filters={personalFilters} onChange={setPersonalFilters} searchLabel="Search personal skills" appName={ui.app_name} onOffNote={ui.on_off_note} tags={ui.tags ?? []}>
                     {listing && limit ? (
                         <span className="text-xs text-ink-faint" data-testid="personal-limit">
                             {personal.length} of {limit} personal skills

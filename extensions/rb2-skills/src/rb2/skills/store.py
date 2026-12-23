@@ -56,6 +56,21 @@ class SkillAlreadyExists(SkillError):
     """A create-only import found a skill stored under the same owner and name."""
 
 
+class RenameRefused(SkillError):
+    """The skill cannot be renamed now: a copy, a submission in review, or a change in between (409)."""
+
+
+#: What a person reads when the revision they edited is no longer the stored one.
+CHANGED_ELSEWHERE = "This skill changed in another window. Reload it and try again."
+
+
+class SkillChanged(SkillError):
+    """The skill is no longer at the revision the caller read: saved, renamed or deleted since (409)."""
+
+    def __init__(self, message: str = CHANGED_ELSEWHERE) -> None:
+        super().__init__(message)
+
+
 #: The extension id — durable, spelled once: the entry point, ``Extension.id``, the
 #: storage module handle and the tool qualifier all read it from here.
 EXTENSION_ID = "skills"
@@ -74,6 +89,12 @@ COMPANY_ADDS = SKILLS_MODULE.table("company_adds", key=("tenant_id", "user_id", 
 #: A person's pull request publishing one of their skills (:mod:`.submissions`).
 # -> {kind: "publish" | "version" | "remove", revision, notes, url, number, state, updated_at}
 SUBMISSIONS = SKILLS_MODULE.table("submissions", key=("tenant_id", "user_id", "name"))
+#: Submission states in which the pull request may still change: they block anyone else's publish
+#: of the name, and deleting the skill, while its author may publish into it again.
+OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested", "checks_failed"})
+#: States that keep anyone else from publishing the name, and the skill from being renamed; of these
+#: only ``merged`` also stops its author. A ``merged`` row is one the mirror has not caught up with yet.
+BLOCKING_STATES: frozenset[str] = OPEN_STATES | {"merged"}
 
 PINS = SKILLS_MODULE.table("pins", key=("token", "owner_id", "name"), replicate=False)
 RETIRED = SKILLS_MODULE.table("retired", key=("tenant_id", "user_id", "name", "revision"), replicate=False)
@@ -195,6 +216,36 @@ def retire_row(txn: WriteView, tenant_id: str, user_id: str, name: str) -> str |
     return str(row["revision"])
 
 
+def _bundle_row(bundle: SkillBundle) -> dict[str, Any]:
+    """The fields of a row that come from the bundle itself."""
+    return {
+        "skill_md": bundle.skill_md.decode("utf-8-sig"),
+        "description": bundle.description,
+        "body": bundle.body,
+        "mode": bundle.mode,
+        "unavailable": [{"kind": u.kind, "detail": u.detail, "executes": u.executes} for u in bundle.unavailable],
+        "files": [{"path": f.path, "content_type": f.content_type, "size": f.size} for f in bundle.listing],
+    }
+
+
+def refuse_rename_in(view: ReadView, tenant_id: str, user_id: str, name: str) -> None:
+    """:class:`RenameRefused` when the personal skill ``name`` must keep its name.
+
+    A copy of the person's own marketplace skill keeps the name it is a copy of, and a skill with a
+    submission in review, or merged but not in the marketplace yet, keeps the name the pull
+    request proposes.
+    """
+    company = view.get(COMPANY_SKILLS, (tenant_id, name))
+    if company is not None and company.get("author") == user_id:
+        raise RenameRefused(f"{name!r} is a copy of your marketplace skill, so it keeps its name")
+    submission = view.get(SUBMISSIONS, (tenant_id, user_id, name))
+    state = None if submission is None else submission["state"]
+    if state == "merged":
+        raise RenameRefused(f"{name!r} is merged and reaches the marketplace soon, so it keeps its name")
+    if state in BLOCKING_STATES:
+        raise RenameRefused(f"{name!r} is in review; you can rename it after the review ends")
+
+
 def _put_record(
     txn: WriteView,
     tenant_id: str,
@@ -203,21 +254,22 @@ def _put_record(
     revision: str,
     source: Mapping[str, Any],
     replace_existing: bool = True,
+    base_revision: str | None = None,
 ) -> tuple[SkillRecord, str | None]:
-    """Replace the row for this name with ``revision``; returns the record and the revision it replaced."""
+    """Replace the row for this name with ``revision``; returns the record and the revision it replaced.
+
+    With ``base_revision``, :class:`SkillChanged` unless the row is there at that revision.
+    """
     previous = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, bundle.name))
+    if base_revision is not None and (previous is None or str(previous["revision"]) != base_revision):
+        raise SkillChanged()
     if previous is not None and not replace_existing:
         raise SkillAlreadyExists(f"skill {bundle.name!r} already exists")
     now = now_utc()
     row = {
         "revision": revision,
         "revision_number": (int(previous.get("revision_number", 0)) + 1) if previous else 1,
-        "skill_md": bundle.skill_md.decode("utf-8-sig"),
-        "description": bundle.description,
-        "body": bundle.body,
-        "mode": bundle.mode,
-        "unavailable": [{"kind": u.kind, "detail": u.detail, "executes": u.executes} for u in bundle.unavailable],
-        "files": [{"path": f.path, "content_type": f.content_type, "size": f.size} for f in bundle.listing],
+        **_bundle_row(bundle),
         "source": dict(source),
         "created_at": previous["created_at"] if previous else now,
         "updated_at": now,
@@ -379,6 +431,7 @@ class SkillStore:
         source: Mapping[str, Any] | None = None,
         replace_existing: bool = True,
         also: Callable[[WriteView, SkillRecord, str | None], None] | None = None,
+        base_revision: str | None = None,
     ) -> SkillRecord:
         """Store ``bundle`` as this user's skill of that name, as one new revision (module docstring).
 
@@ -387,7 +440,8 @@ class SkillStore:
         the same. Only once the row points at the new revision is anything of the old one touched.
 
         ``also`` runs in the row's transaction with the new record and the revision it replaced;
-        raising there aborts the save like any other failure.
+        raising there aborts the save like any other failure. ``base_revision`` refuses the save with
+        :class:`SkillChanged` unless the row is still at that revision when it is written.
         """
         revision = uuid.uuid4().hex
         prefix = revision_prefix(bundle.name, revision)
@@ -398,7 +452,7 @@ class SkillStore:
 
             def write(txn: WriteView) -> tuple[SkillRecord, str | None]:
                 record, replaced = _put_record(
-                    txn, tenant_id, user_id, bundle, revision, source or {}, replace_existing
+                    txn, tenant_id, user_id, bundle, revision, source or {}, replace_existing, base_revision
                 )
                 if also is not None:
                     also(txn, record, replaced)
@@ -410,6 +464,53 @@ class SkillStore:
             raise
         if replaced is not None and replaced != revision:
             await self.collect()
+        return record
+
+    async def arename(
+        self, tenant_id: str, user_id: str, name: str, revision: str, bundle: SkillBundle, *, source: Mapping[str, Any]
+    ) -> SkillRecord:
+        """Move the skill ``name`` at ``revision`` to ``bundle.name`` as its next revision, ``bundle``'s files.
+
+        The files go under the new name first; then one transaction checks the skill may be renamed
+        (:func:`refuse_rename_in`), still is at ``revision`` and the new name is free, writes the row
+        under the new name, keeps its revision count and creation time, adds ``source`` to the old
+        source, drops a closed submission of the old name and retires the old row. The old
+        revision's files stay for the executions that pinned them and are collected after.
+        """
+        new_revision = uuid.uuid4().hex
+        prefix = revision_prefix(bundle.name, new_revision)
+        try:
+            await self.files.put(tenant_id, user_id, prefix + SKILL_FILE, bundle.skill_md, content_type="text/markdown")
+            for path, data in bundle.files.items():
+                await self.files.put(tenant_id, user_id, prefix + path, data, content_type=content_type_for(path))
+
+            def write(txn: WriteView) -> SkillRecord:
+                old = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, name))
+                if old is None or str(old["revision"]) != revision:
+                    raise RenameRefused(f"{name!r} changed while it was being renamed; try again")
+                refuse_rename_in(txn, tenant_id, user_id, name)
+                if txn.get(PERSONAL_SKILLS, (tenant_id, user_id, bundle.name)) is not None:
+                    raise SkillAlreadyExists(f"you already have a skill called {bundle.name!r}; pick another name")
+                submission = txn.get(SUBMISSIONS, (tenant_id, user_id, name))
+                if submission is not None and submission["state"] == "closed":
+                    txn.delete(SUBMISSIONS, (tenant_id, user_id, name))
+                row = {
+                    **old,
+                    **_bundle_row(bundle),
+                    "revision": new_revision,
+                    "revision_number": int(old.get("revision_number", 1)) + 1,
+                    "source": {**(old.get("source") or {}), **source},
+                    "updated_at": now_utc(),
+                }
+                retire_row(txn, tenant_id, user_id, name)
+                txn.put(PERSONAL_SKILLS, (tenant_id, user_id, bundle.name), row)
+                return _row_to_record(tenant_id, user_id, bundle.name, row)
+
+            record = await self.db.awrite(write, PERSONAL_SKILLS.module_id, replicate=Context(tenant_id))
+        except BaseException:
+            await self._sweep(tenant_id, user_id, bundle.name, new_revision)
+            raise
+        await self.collect()
         return record
 
     async def adelete(self, tenant_id: str, user_id: str, name: str) -> bool:
@@ -491,13 +592,19 @@ __all__ = [
     "PERSONAL_SKILLS",
     "SCHEMA",
     "SUBMISSIONS",
+    "BLOCKING_STATES",
+    "OPEN_STATES",
+    "CHANGED_ELSEWHERE",
+    "RenameRefused",
     "SkillAlreadyExists",
+    "SkillChanged",
     "SkillRecord",
     "SkillStore",
     "load_company_for",
     "load_record",
     "load_records",
     "on_tenant_erase",
+    "refuse_rename_in",
     "retire_row",
     "revision_prefix",
 ]
