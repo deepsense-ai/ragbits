@@ -14,7 +14,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,13 +28,14 @@ from .bundle import (
     MAX_BUNDLE_BYTES,
     MAX_BUNDLE_FILES,
     SkillError,
+    is_text_type,
     write_zip,
 )
 from .catalog import ResolvedSkill, SkillCatalog, from_record
 from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor
 from .responses import CompanySkillResponse, CompanySkillsResponse, SubmissionResponse
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
-from .store import EXTENSION_ID, SkillAlreadyExists, load_company_for
+from .store import EXTENSION_ID, RenameRefused, SkillAlreadyExists, SkillChanged, SkillRecord, load_company_for
 from .submissions import PublishFailed, Submission, Submissions
 
 logger = logging.getLogger("serve")
@@ -49,13 +50,30 @@ class UploadedFile(BaseModel):
     content_base64: str
 
 
+BundlePath = Annotated[str, Field(min_length=1, max_length=512)]
+
+
 class SaveRequest(BaseModel):
-    """The editor's save: the text of ``SKILL.md`` for one of the caller's skills, new or existing."""
+    """The editor's save of one of the caller's skills, new or existing: the text of ``SKILL.md``,
+    the other text files it changed (``None`` deletes one), and a new name when it is renamed."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=64)
     skill_md: str = Field(max_length=MAX_BODY_BYTES * 2)
+    files: dict[BundlePath, Annotated[str, Field(max_length=MAX_BUNDLE_BYTES)] | None] | None = Field(
+        default=None, max_length=MAX_BUNDLE_FILES
+    )
+    new_name: str | None = Field(default=None, min_length=1, max_length=64)
+    #: The revision the editor loaded; the save is refused with 409 when the skill is no longer at it.
+    base_revision: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class RenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    new_name: str = Field(min_length=1, max_length=64)
 
 
 class ImportRequest(BaseModel):
@@ -103,7 +121,7 @@ def refused(exc: SkillError) -> HTTPException:
     """The HTTP answer for a skill error: 502 publisher failed, 409 taken, 403 not the author, 404 missing, else 422."""
     if isinstance(exc, PublishFailed):
         status = 502
-    elif isinstance(exc, NameTaken | SkillAlreadyExists):
+    elif isinstance(exc, NameTaken | SkillAlreadyExists | RenameRefused | SkillChanged):
         status = 409
     elif isinstance(exc, NotAuthor):
         status = 403
@@ -150,6 +168,8 @@ def skill_payload(skill: ResolvedSkill, catalog: SkillCatalog, *, record: Any = 
         "files": [{"path": f.path, "content_type": f.content_type, "size": f.size} for f in skill.files],
         "unknown_fields": list(manifest.unknown_fields),
         "metadata": dict(manifest.metadata),
+        "tags": list(manifest.tags),
+        "works_in": manifest.works_in,
         "revision": skill.revision,
     }
     if record is not None:
@@ -234,10 +254,6 @@ async def api_get_skill(
     return payload
 
 
-#: Media types besides ``text/*`` whose bytes the file route sends as text.
-_TEXT_TYPES = frozenset({"application/json", "application/yaml"})
-
-
 @router.get("/api/skills/file")
 async def api_get_skill_file(
     request: Request, name: str, path: str, namespace: str | None = None, principal: Principal = Depends(get_principal)
@@ -253,7 +269,7 @@ async def api_get_skill_file(
     listed = next((entry for entry in skill.files if entry.path == path), None)
     if listed is None:
         raise HTTPException(status_code=404, detail="no such file")
-    if not (listed.content_type.startswith("text/") or listed.content_type in _TEXT_TYPES):
+    if not is_text_type(listed.content_type):
         raise HTTPException(status_code=415, detail="only text files can be shown")
     data = await skill.read_file(path)
     if data is None:
@@ -283,7 +299,8 @@ async def api_import_skill(
     """Import a bundle as one of the caller's personal skills, replacing the same name as a new revision.
 
     Refused with 422 for anything the format does not accept, naming the reason; 409 at the
-    per-user limit. Nothing in the bundle executes on import or ever (decision 6).
+    per-user limit, and for a core skill's name or another person's marketplace skill's name.
+    Nothing in the bundle executes on import or ever (decision 6).
     """
     service = _service(request)
     user_id = _identified(principal)
@@ -293,17 +310,24 @@ async def api_import_skill(
     try:
         if body.zip_base64 is not None:
             record = await service.import_zip(
-                principal.tenant_key, user_id, _decode("zip_base64", body.zip_base64), name=body.name, source=source
+                principal.tenant_key,
+                user_id,
+                _decode("zip_base64", body.zip_base64),
+                name=body.name,
+                source=source,
+                company_names=True,
             )
         else:
             files = {item.path: _decode(item.path, item.content_base64) for item in body.files or []}
             if body.name is None:
                 raise HTTPException(status_code=422, detail="`name` is required when importing files")
-            record = await service.import_files(principal.tenant_key, user_id, body.name, files, source=source)
+            record = await service.import_files(
+                principal.tenant_key, user_id, body.name, files, source=source, company_names=True
+            )
     except LimitReached as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SkillError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise refused(exc) from exc
     catalog, records = await _catalog(request, principal)
     skill = catalog.resolve(f"personal/{record.name}")
     assert skill is not None
@@ -312,21 +336,71 @@ async def api_import_skill(
 
 @router.put("/api/skills/personal")
 async def api_save_skill(body: SaveRequest, request: Request, principal: Principal = Depends(get_principal)) -> dict:
-    """Write ``SKILL.md`` for one of the caller's skills — a new one, or the next revision of an existing one.
+    """Write one of the caller's skills — a new one, or the next revision of an existing one.
 
-    Bundled files beside ``SKILL.md`` are carried over untouched. The text is parsed exactly as an
-    upload is, so the same 422s apply; 409 at the per-user limit for a new name.
+    ``skill_md`` replaces ``SKILL.md``; ``files`` writes or adds the text files it names and deletes
+    those set to ``null``; every other file is carried over untouched. ``new_name`` renames the skill
+    in the same revision, under the rules of ``POST /api/skills/personal/rename``. The bundle is
+    parsed exactly as an upload is, so the same 422s and 409s apply, plus 422 for a binary file
+    written, a file deleted that is not there, ``SKILL.md`` in ``files``, and a ``metadata.works_in``
+    or ``metadata.tags`` the panel cannot show; 409 at the per-user limit for a new name, and when
+    ``base_revision`` is given and the skill is no longer at it (saved, renamed or deleted since).
     """
     service = _service(request)
     user_id = _identified(principal)
+    files = (
+        None
+        if body.files is None
+        else {path: None if text is None else text.encode("utf-8") for path, text in body.files.items()}
+    )
+    renaming = body.new_name is not None and body.new_name != body.name
+    if renaming and body.base_revision is None and await service.get(principal.tenant_key, user_id, body.name) is None:
+        raise HTTPException(status_code=404, detail="no such skill")
     try:
         record = await service.write_skill_md(
-            principal.tenant_key, user_id, body.name, body.skill_md.encode("utf-8"), source={"kind": "editor"}
+            principal.tenant_key,
+            user_id,
+            body.name,
+            body.skill_md.encode("utf-8"),
+            files=files,
+            new_name=body.new_name,
+            source={"kind": "editor"},
+            base_revision=body.base_revision,
         )
     except LimitReached as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SkillError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise refused(exc) from exc
+    return await _saved_payload(request, principal, record)
+
+
+@router.post("/api/skills/personal/rename")
+async def api_rename_skill(
+    body: RenameRequest, request: Request, principal: Principal = Depends(get_principal)
+) -> dict:
+    """Rename one of the caller's skills; the renamed skill, its ``SKILL.md`` frontmatter ``name`` changed.
+
+    The new name follows the rules of a new skill (422 for its format or a built-in command's name,
+    409 for a company skill's name, the caller's own marketplace skill's included, and for a name
+    the caller's skills hold). 409 for a copy of the caller's own marketplace skill and for a skill
+    with a submission in review or merged; 404 for a skill the caller does not have. The files move
+    with it as one new revision; a closed submission of the old name is dropped.
+    """
+    service = _service(request)
+    user_id = _identified(principal)
+    if await service.get(principal.tenant_key, user_id, body.name) is None:
+        raise HTTPException(status_code=404, detail="no such skill")
+    if body.new_name == body.name:
+        raise HTTPException(status_code=422, detail="the new name is the name the skill has")
+    try:
+        record = await service.rename(principal.tenant_key, user_id, body.name, body.new_name)
+    except SkillError as exc:
+        raise refused(exc) from exc
+    return await _saved_payload(request, principal, record)
+
+
+async def _saved_payload(request: Request, principal: Principal, record: SkillRecord) -> dict:
+    """The skill just written, as the listing has it, with ``SKILL.md`` as stored."""
     catalog, records = await _catalog(request, principal)
     skill = catalog.resolve(f"personal/{record.name}")
     assert skill is not None
@@ -467,6 +541,7 @@ __all__ = [
     "EditRequest",
     "ImportRequest",
     "PublishRequest",
+    "RenameRequest",
     "SaveRequest",
     "UploadedFile",
     "refused",

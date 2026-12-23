@@ -488,6 +488,29 @@ describe('shell surfaces', () => {
         expect(screen.getByTestId('wide.panel')).not.toHaveClass('max-w-[1040px]')
     })
 
+    it('a wide drawer grows to 1088px; the default drawer keeps its width', () => {
+        const shell = new ShellSurfaces()
+        const { rerender } = render(
+            <div className="relative">
+                <ShellSurface shell={shell} kind="drawer" id="wide.drawer" open onClose={() => {}} title="Wide" size="wide" testId="wide.drawer">
+                    <p>body</p>
+                </ShellSurface>
+            </div>
+        )
+        expect(screen.getByTestId('wide.drawer')).toHaveClass('max-w-[1088px]')
+        expect(screen.getByTestId('wide.drawer')).not.toHaveClass('max-w-xl')
+
+        rerender(
+            <div className="relative">
+                <ShellSurface shell={shell} kind="drawer" id="wide.drawer" open onClose={() => {}} title="Wide" testId="wide.drawer">
+                    <p>body</p>
+                </ShellSurface>
+            </div>
+        )
+        expect(screen.getByTestId('wide.drawer')).toHaveClass('max-w-xl')
+        expect(screen.getByTestId('wide.drawer')).not.toHaveClass('max-w-[1088px]')
+    })
+
     it('the widget hands every plugin the same registry and its authorized open', async () => {
         vi.stubGlobal(
             'fetch',

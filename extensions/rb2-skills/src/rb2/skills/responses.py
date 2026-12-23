@@ -1,7 +1,7 @@
 """The typed answers of the company skill and submission routes, and the status an author sees.
 
 The models are the routes' ``response_model``, so the shape a client reads is the one written
-here. A field the server does not fill yet (``tags``, ``counts``, the author's ``display_name``) is
+here. A field the server does not fill yet (``counts``, the author's ``display_name``) is
 there already, as ``null``, so a page can be built against the final shape.
 """
 
@@ -133,7 +133,10 @@ class CompanySkillResponse(BaseModel):
     metadata: dict[str, Any] = {}
     #: Where a person reads the source; ``null`` when the app gave the mirror no URL.
     source_url: str | None = None
+    #: ``metadata.tags``, split at commas; always a list now, still typed nullable as it was before it was filled.
     tags: list[str] | None = None
+    #: ``metadata.works_in``; ``null`` when the skill does not say.
+    works_in: str | None = None
     counts: CompanySkillCounts | None = None
 
     @classmethod
@@ -166,6 +169,8 @@ class CompanySkillResponse(BaseModel):
             files=[BundleFileResponse(path=f.path, content_type=f.content_type, size=f.size) for f in record.files],
             metadata=dict(record.manifest.metadata),
             source_url=skill.url,
+            tags=list(record.manifest.tags),
+            works_in=record.manifest.works_in,
         )
 
 

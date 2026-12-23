@@ -1,7 +1,8 @@
 /**
  * SkillPage — one skill, read-only, as a state of the skills panel's body: its files on the left;
  * About, Popularity and "Try it out" on the right. "Try it out" holds the switch that puts the
- * skill in this app's chat, then the other clients the app declares (`features.skills.ui.clients`).
+ * skill in this app's chat, then the other clients the app declares (`features.skills.ui.clients`);
+ * where the skill works (`works_in`) greys the rows it rules out.
  *
  * The page loads the skill's text itself (`load`) and each file when it is opened (`loadFile`).
  * What the lists already know (owner, version, whether it is on) comes in as `company` or `summary`.
@@ -99,7 +100,7 @@ function ClientRow({
     name,
     tier,
     appName,
-    shipped,
+    onlyInApp,
     busy,
     onExport,
 }: {
@@ -108,14 +109,14 @@ function ClientRow({
     name: string
     tier: string | null
     appName: string
-    shipped: boolean
+    onlyInApp: boolean
     busy: boolean
     onExport?: () => void
 }) {
     const testId = `client-${index}`
     if (row.action === 'soon') return <TryRow icon="clock" label={row.label} text={COMING_SOON} greyed testId={testId} />
-    // A shipped skill comes with this app and is in no other client's reach.
-    if (shipped) return <TryRow icon="monitor" label={row.label} text={`Works only in ${appName}.`} greyed testId={testId} />
+    // A shipped skill comes with this app and is in no other client's reach; one that needs this app's tools neither.
+    if (onlyInApp) return <TryRow icon="monitor" label={row.label} text={`Works only in ${appName}.`} greyed testId={testId} />
     if (row.action === 'link') {
         return (
             <TryRow
@@ -191,7 +192,8 @@ export function SkillPage({ target, company, summary, personalNames, ui, busy, l
     const unavailable = detail?.unavailable ?? company?.unavailable ?? summary?.unavailable ?? []
     const files: BundleFile[] = [...(detail?.files ?? company?.files ?? summary?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path))
     const runsCode = unavailable.some((item) => item.executes)
-    const tags = company?.tags ?? []
+    const tags = company?.tags ?? summary?.tags ?? detail?.tags ?? []
+    const worksIn = company?.works_in ?? summary?.works_in ?? detail?.works_in ?? null
     // Ownership is known once the company list is loaded; the caller's personal skill of the
     // same name as their own company skill is their copy of it, not a clash.
     const theirs = namespace === 'shipped' || (namespace === 'company' && company !== null && !company.mine)
@@ -215,6 +217,11 @@ export function SkillPage({ target, company, summary, personalNames, ui, busy, l
     }
 
     const partsDoNotRun = `Parts do not run in ${ui.app_name}.`
+    // A skill made for other tools that is on here anyway (added earlier, or always on) keeps its
+    // switch, so it can be switched off, and is not said to work only outside.
+    const appOn = namespace === 'company' && company?.tier === 'contrib' ? company.added : true
+    const outsideOnly = worksIn === 'outside_app'
+    const appText = [outsideOnly ? `Made for use outside ${ui.app_name}.` : null, runsCode ? partsDoNotRun : null].filter(Boolean).join(' ') || 'Use it in chat.'
     // A skill that runs code cannot be switched on here, but one already on can always be switched off.
     const blockedOn = runsCode && namespace === 'company' && company?.tier === 'contrib' && !company.added
     const appSwitch =
@@ -380,8 +387,10 @@ export function SkillPage({ target, company, summary, personalNames, ui, busy, l
                         <ul className="space-y-3">
                             {loadingCompany ? (
                                 <TryRow icon="sparkles" label={ui.app_name} text="Loading…" testId="client-app" />
+                            ) : outsideOnly && !appOn ? (
+                                <TryRow icon="sparkles" label={ui.app_name} text={`Works only outside ${ui.app_name}.`} greyed testId="client-app" />
                             ) : (
-                                <TryRow icon="sparkles" label={ui.app_name} text={runsCode ? partsDoNotRun : 'Use it in chat.'} greyed={blockedOn} control={appSwitch} testId="client-app" />
+                                <TryRow icon="sparkles" label={ui.app_name} text={appText} greyed={blockedOn} control={appSwitch} testId="client-app" />
                             )}
                             {clients.map(({ row, index }) => (
                                 <ClientRow
@@ -391,7 +400,7 @@ export function SkillPage({ target, company, summary, personalNames, ui, busy, l
                                     name={name}
                                     tier={tier}
                                     appName={ui.app_name}
-                                    shipped={namespace === 'shipped'}
+                                    onlyInApp={namespace === 'shipped' || worksIn === 'app_only'}
                                     busy={busy}
                                     onExport={onExport ? () => onExport(namespace, name) : undefined}
                                 />

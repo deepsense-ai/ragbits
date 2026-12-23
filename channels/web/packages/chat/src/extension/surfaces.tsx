@@ -5,7 +5,7 @@
  *
  * - `panel` — a wide sheet from the right, full height, the conversation still visible beside it:
  *   a feature's primary view (skills, memory, files, the permissions admin).
- * - `drawer` — a narrow sheet from the right: a form opened from a panel or a header action
+ * - `drawer` — a narrow sheet from the right (`wide` for a wider form): a form opened from a panel or a header action
  *   (file a report, edit one skill), so a panel underneath still shows.
  * - `modal` — a centred dialog for a short confirmation or a single form.
  *
@@ -175,7 +175,10 @@ export interface ShellSurfaceProps {
     footer?: ReactNode
     /** Clicking the backdrop or pressing Esc closes; off for a form mid-submit. */
     dismissable?: boolean
-    /** `wide` lets a panel grow to 1040px, for a table with several columns; the other kinds ignore it. */
+    /**
+     * `wide` lets a panel grow to 1040px, for a table with several columns, and a drawer to 1088px,
+     * for a form with fields side by side; a modal ignores it.
+     */
     size?: 'default' | 'wide'
     testId?: string
     children: ReactNode
@@ -344,7 +347,13 @@ function Overlay({
                     centred
                         ? 'agui-pop flex max-h-full w-full max-w-lg flex-col rounded-lg border border-line bg-paper shadow-lg'
                         : `agui-sheet flex h-full w-full flex-col border-l border-line bg-paper shadow-2xl ${
-                              kind === 'panel' ? (size === 'wide' ? 'max-w-[1040px]' : 'max-w-3xl') : 'max-w-xl'
+                              kind === 'panel'
+                                  ? size === 'wide'
+                                      ? 'max-w-[1040px]'
+                                      : 'max-w-3xl'
+                                  : size === 'wide'
+                                    ? 'max-w-[1088px]'
+                                    : 'max-w-xl'
                           }`
                 }
             >

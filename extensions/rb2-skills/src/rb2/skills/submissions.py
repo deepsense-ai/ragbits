@@ -34,7 +34,16 @@ from rb2.ext.record import now_utc
 from .bundle import SkillError
 from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor, NotPublished
 from .service import SkillService
-from .store import PERSONAL_SKILLS, SUBMISSIONS, SkillAlreadyExists, SkillRecord, retire_row
+from .store import (
+    BLOCKING_STATES,
+    OPEN_STATES,
+    PERSONAL_SKILLS,
+    SUBMISSIONS,
+    SkillAlreadyExists,
+    SkillChanged,
+    SkillRecord,
+    retire_row,
+)
 
 logger = logging.getLogger("serve")
 
@@ -42,14 +51,34 @@ SubmissionState = Literal["open", "changes_requested", "checks_failed", "merged"
 #: ``remove`` is reserved for a pull request that deletes a company skill; nothing opens one yet.
 SubmissionKind = Literal["publish", "version", "remove"]
 
-#: States in which the pull request may still change; they block anyone else's publish of the name,
-#: while its author may publish into it again.
-OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested", "checks_failed"})
 #: States :meth:`Submissions.refresh` reads again: open ones, and closed ones, which can be reopened.
 #: A ``merged`` row is one the mirror has not caught up with yet; it settles without reading GitHub.
 FOLLOWED_STATES: frozenset[str] = OPEN_STATES | {"closed", "merged"}
-#: States that keep anyone else from publishing the name; of these only ``merged`` also stops its author.
-BLOCKING_STATES: frozenset[str] = OPEN_STATES | {"merged"}
+
+
+#: The longest ``description`` the company repos accept.
+MAX_PUBLISHED_DESCRIPTION_CHARS = 1024
+#: Words the company repos refuse in a skill's name.
+RESERVED_NAME_WORDS = ("claude", "anthropic")
+
+
+def refuse_unpublishable(name: str, description: str) -> None:
+    """Refuse what the company repos' validator refuses, before a pull request opens.
+
+    A personal skill may keep such a name or description; only publishing it is refused.
+    """
+    if len(description) > MAX_PUBLISHED_DESCRIPTION_CHARS:
+        raise SkillError(
+            f"{name!r} cannot be published: its description is {len(description)} characters, "
+            f"and the company repos take at most {MAX_PUBLISHED_DESCRIPTION_CHARS}"
+        )
+    if "_" in name:
+        raise SkillError(f"{name!r} cannot be published: the company repos take no `_` in a name; use `-`")
+    if "--" in name:
+        raise SkillError(f"{name!r} cannot be published: the company repos take no `--` in a name")
+    reserved = next((word for word in RESERVED_NAME_WORDS if word in name), None)
+    if reserved is not None:
+        raise SkillError(f"{name!r} cannot be published: the company repos take no {reserved!r} in a name")
 
 
 @dataclass(frozen=True)
@@ -153,10 +182,25 @@ class Submissions:
         submission = Submission(name, kind, record.revision, notes, pull, base_version)
 
         def write(txn: WriteView) -> None:
+            # A save, rename or delete may have landed while the pull request opened.
+            current = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, name))
+            if current is None or str(current["revision"]) != record.revision:
+                raise SkillChanged(
+                    f"{name!r} changed while its pull request was opening, so it is not in review; publish it again"
+                )
             self._refuse_blocked(txn, tenant_id, user_id, name)
             txn.put(SUBMISSIONS, (tenant_id, user_id, name), self._row(submission))
 
-        await self.db.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant_id))
+        try:
+            await self.db.awrite(write, SUBMISSIONS.module_id, replicate=Context(tenant_id))
+        except SkillChanged:
+            logger.warning(
+                "[skills] pull request #%s (%s) for %r has no submission: the skill changed while it opened",
+                pull.number,
+                pull.url,
+                name,
+            )
+            raise
         return submission
 
     async def _prepare(
@@ -169,6 +213,7 @@ class Submissions:
         executes = [item.detail for item in record.unavailable if item.executes]
         if executes:
             raise SkillError(f"{name!r} cannot be published because it would run code: " + "; ".join(executes))
+        refuse_unpublishable(name, record.manifest.description or record.description)
         files = await self.service.store.aexport(record)
         kind: SubmissionKind = "publish"
         base_version: int | None = None
@@ -316,7 +361,9 @@ class Submissions:
 __all__ = [
     "BLOCKING_STATES",
     "FOLLOWED_STATES",
+    "MAX_PUBLISHED_DESCRIPTION_CHARS",
     "OPEN_STATES",
+    "RESERVED_NAME_WORDS",
     "PublishFailed",
     "PullRequest",
     "SkillPublisher",
@@ -324,4 +371,5 @@ __all__ = [
     "SubmissionKind",
     "SubmissionState",
     "Submissions",
+    "refuse_unpublishable",
 ]
