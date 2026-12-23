@@ -73,6 +73,7 @@ from .company import (
     SyncResult,
 )
 from .config import PICKER_PLACEMENTS, skills_dir, skills_files_dir, skills_picker
+from .copies import Copies, Sync, SyncState
 from .loader import MAX_DESCRIPTION_CHARS, Skill, SkillSet, load_skills, skill_scope
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import EXTENSION_ID, SCHEMA, SkillRecord, SkillStore, on_tenant_erase
@@ -84,6 +85,7 @@ __all__ = [
     "BLOCK_KIND",
     "CompanySkill",
     "CompanySkills",
+    "Copies",
     "EXTENSION_ID",
     "FORMAT_VERSION",
     "INVOKED_BLOCK_KIND",
@@ -123,6 +125,8 @@ __all__ = [
     "Submission",
     "SubmissionState",
     "Submissions",
+    "Sync",
+    "SyncState",
     "SyncResult",
     "Skills",
     "SkillsUi",

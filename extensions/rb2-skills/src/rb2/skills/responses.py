@@ -138,6 +138,8 @@ class CompanySkillResponse(BaseModel):
     #: ``metadata.works_in``; ``null`` when the skill does not say.
     works_in: str | None = None
     counts: CompanySkillCounts | None = None
+    #: When the skill last changed in the repo; ``null`` when the app does not say (show ``synced_at``).
+    updated_at: datetime | None = None
 
     @classmethod
     def of(
@@ -171,6 +173,7 @@ class CompanySkillResponse(BaseModel):
             source_url=skill.url,
             tags=list(record.manifest.tags),
             works_in=record.manifest.works_in,
+            updated_at=skill.updated_at,
         )
 
 

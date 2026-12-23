@@ -570,6 +570,7 @@ def test_the_extension_declares_its_parts(tmp_path: Path) -> None:
         "/api/skills/company",
         "/api/skills/personal/publish",
         "/api/skills/company/edit",
+        "/api/skills/company/fork",
         "/api/skills/company/added",
         "/api/skills/company/added",
     ]

@@ -57,12 +57,17 @@ class MirroredSkill:
 
     ``url`` is where a person reads the skill's source (a web page of that folder), when the app
     knows one; it is stored with a new or changed skill, like ``commit``.
+
+    ``updated_at`` is when the skill's folder last changed on the repo's default branch: the app
+    should pass the date of the last commit that touched the folder. It is stored with a new or
+    changed skill, and with an unchanged one whose stored date differs; ``None`` keeps the stored date.
     """
 
     name: str
     files: Mapping[str, bytes]
     path: str
     url: str | None = None
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,8 @@ class CompanySkill:
     synced_at: datetime | None = None
     #: Where a person reads the source, as the mirror was given it (``MirroredSkill.url``).
     url: str | None = None
+    #: When the skill's folder last changed in the repo (``MirroredSkill.updated_at``), if the app said.
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -97,14 +104,16 @@ class CompanySkills:
         """Make ``tier``'s mirror hold exactly ``skills`` (module docstring).
 
         A skill whose files equal the stored revision's byte for byte is left alone, ``commit``
-        included; a new or changed one is stored as a new revision. A skill that does not parse is
-        logged and skipped, keeping whatever was mirrored under its name. Names of this tier missing
-        from ``skills`` are retired with every add of them. The other tier is never touched, except
-        that a ``core`` skill replaces a ``contrib`` one of its name.
+        included, except that a new ``updated_at`` is stored; a new or changed one is stored as a new
+        revision. A skill that does not parse is logged and skipped, keeping whatever was mirrored
+        under its name. Names of this tier missing from ``skills`` are retired with every add of them.
+        The other tier is never touched, except that a ``core`` skill replaces a ``contrib`` one of
+        its name.
         """
-        mirrored = await self.store.db.aread(
-            lambda view: {key[1]: row["tier"] for key, row in view.prefix(COMPANY_SKILLS, tenant_id)}
+        rows = await self.store.db.aread(
+            lambda view: {key[1]: row for key, row in view.prefix(COMPANY_SKILLS, tenant_id)}
         )
+        mirrored = {name: row["tier"] for name, row in rows.items()}
         added: builtins.list[str] = []
         changed: builtins.list[str] = []
         clashes: builtins.list[str] = []
@@ -116,13 +125,16 @@ class CompanySkills:
             try:
                 bundle = parse_bundle(skill.name, skill.files, source=f"{tier} {skill.path}")
                 if current_tier == tier and await self._unchanged(tenant_id, skill):
+                    stored = rows[skill.name].get("updated_at")
+                    if skill.updated_at is not None and skill.updated_at != stored:
+                        await self._set_updated_at(tenant_id, tier, skill.name, skill.updated_at)
                     continue
                 await self.store.asave(
                     tenant_id,
                     COMPANY_OWNER,
                     bundle,
                     source={"kind": "sync", "tier": tier, "commit": commit},
-                    also=self._mirror_row(tenant_id, tier, commit, skill.path, skill.url),
+                    also=self._mirror_row(tenant_id, tier, commit, skill.path, skill.url, skill.updated_at),
                 )
             except _TierChanged:
                 clashes.append(skill.name)
@@ -203,9 +215,24 @@ class CompanySkills:
         except SkillError:
             return False  # a stored file went missing: store the repo's copy again
 
+    async def _set_updated_at(self, tenant_id: str, tier: Tier, name: str, updated_at: datetime) -> None:
+        """Store the repo date of an unchanged skill, leaving its version and ``synced_at`` alone."""
+
+        def write(txn: WriteView) -> None:
+            meta = txn.get(COMPANY_SKILLS, (tenant_id, name))
+            if meta is not None and meta["tier"] == tier:
+                txn.put(COMPANY_SKILLS, (tenant_id, name), {**meta, "updated_at": updated_at})
+
+        await self.store.db.awrite(write, COMPANY_SKILLS.module_id, replicate=Context(tenant_id))
+
     @staticmethod
     def _mirror_row(
-        tenant_id: str, tier: Tier, commit: str, path: str, url: str | None = None
+        tenant_id: str,
+        tier: Tier,
+        commit: str,
+        path: str,
+        url: str | None = None,
+        updated_at: datetime | None = None,
     ) -> Callable[[WriteView, SkillRecord, str | None], None]:
         """The ``also`` of a sync's save: the metadata row, in the skill row's transaction."""
 
@@ -227,6 +254,7 @@ class CompanySkills:
                     "author": meta.get("author") if same_tier else None,
                     "version": int(meta["version"]) + 1 if same_tier else 1,
                     "synced_at": now_utc(),
+                    "updated_at": updated_at or (meta.get("updated_at") if same_tier else None),
                 },
             )
 
@@ -263,6 +291,7 @@ class CompanySkills:
             int(meta["version"]),
             meta.get("synced_at"),
             meta.get("url"),
+            meta.get("updated_at"),
         )
 
 

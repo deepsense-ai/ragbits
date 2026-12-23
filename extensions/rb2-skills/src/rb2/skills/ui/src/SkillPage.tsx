@@ -6,15 +6,22 @@
  *
  * The page loads the skill's text itself (`load`) and each file when it is opened (`loadFile`).
  * What the lists already know (owner, version, whether it is on) comes in as `company` or `summary`.
+ *
+ * The caller's own skill gets a control panel: Edit, Delete, and Pull for a copy of their company
+ * skill or Submit for one only in Personal. A skill they do not own offers Fork instead. A copy and
+ * its marketplace version switch between their two pages, which share one header (`SkillHeader`)
+ * and one grid (`PageGrid`), so switching keeps the layout.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Icon, Markdown, type IconName } from '@ragbits/agui-react'
+import { ShellSurfaces } from '@ragbits/chat'
 import {
     clientCommand,
     composeSkillMd,
     DEFAULT_UI_TEXT,
     isTextFile,
     isWebUrl,
+    renameRefusal,
     type BundleFile,
     type CompanySkill,
     type SkillClientRow,
@@ -23,10 +30,11 @@ import {
     type SkillSummary,
     type SkillsUiText,
 } from './api'
-import { COMING_SOON, coreLocked, FOCUS_RING, NARROW, Placeholder, shippedLocked, Switch, WithTip } from './controls'
+import { COMING_SOON, CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
+import { ConfirmDialog, ForkDialog } from './SkillDialogs'
 import { FileBlock } from './FileCard'
 import type { EditorTarget } from './SkillEditor'
-import { relativeTime } from './status'
+import { companyStatus, relativeTime } from './status'
 
 export type SkillNamespace = SkillSummary['namespace']
 
@@ -45,6 +53,16 @@ export interface SkillPageProps {
     summary: SkillSummary | null
     /** The caller's personal skill names: a company skill of the same name gets a note. */
     personalNames: readonly string[]
+    /** On a personal page, the company skill of the same name, the caller's or not. */
+    marketplace?: CompanySkill | null
+    /** On a company page, the caller's personal skill of the same name. */
+    copy?: SkillSummary | null
+    /** The widget's surfaces, for the page's modals; the page keeps its own without it. */
+    shell?: ShellSurfaces
+    /** Whether the server can open pull requests: Submit says "Coming soon" without it. */
+    publishing?: boolean
+    /** Why no new personal skill can be made now (the limit): Fork shows it. */
+    newBlocked?: string | null
     ui: SkillsUiText
     busy: boolean
     load: (namespace: SkillNamespace, name: string) => Promise<SkillDetail>
@@ -54,6 +72,16 @@ export interface SkillPageProps {
     /** Delete the caller's own skill; resolves `true` when it is gone. */
     onDelete?: (skill: SkillSummary) => Promise<boolean>
     onExport?: (namespace: SkillNamespace, name: string) => void
+    /** Replace the caller's copy with the marketplace version; resolves `true` when it is done. */
+    onPull?: (name: string) => Promise<boolean>
+    /** Send the caller's personal skill for review; resolves `true` when the pull request is open. */
+    onSubmit?: (name: string) => Promise<boolean>
+    /** Fork a skill the caller does not own; rejects with the reason it was refused. */
+    onFork?: (namespace: 'company' | 'shipped', name: string, newName: string) => Promise<void>
+    /** Make the working copy of the caller's own company skill and open it in the editor. The page no longer offers it: Pull makes the copy. */
+    onEditCompany?: (skill: CompanySkill) => void
+    /** Show the other side of a copy: its marketplace version or the personal copy. */
+    onSwitch?: (namespace: 'company' | 'personal') => void
 }
 
 const PERSONAL_LOCKED = 'Switching personal skills off is coming soon.'
@@ -61,6 +89,141 @@ const SECTION_TITLE = 'mb-2 text-base font-semibold'
 const CARD = 'rounded-lg border border-line'
 
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+/** The states in which the pull request is still open: the skill cannot be deleted. */
+const IN_REVIEW: readonly string[] = ['open', 'changes_requested', 'checks_failed']
+
+/** Why a personal skill named like someone else's company skill cannot be submitted. */
+function nameTaken(marketplace: CompanySkill): string {
+    const owner = marketplace.tier === 'core' ? 'A core skill' : 'A marketplace skill'
+    return `${owner} has this name, so you cannot submit yours. Rename it to submit it.`
+}
+
+/** The company repos' name rules (`submissions.refuse_unpublishable`), in the order the server checks them. */
+function nameRuleBroken(name: string): string | null {
+    if (name.includes('_')) return 'Not allowed: the marketplace takes no _ in a name. Rename it with - instead to submit it.'
+    if (name.includes('--')) return 'Not allowed: the marketplace takes no -- in a name. Rename it to submit it.'
+    if (/claude|anthropic/.test(name)) return 'Not allowed: the marketplace takes no name with “claude” or “anthropic” in it. Rename it to submit it.'
+    return null
+}
+
+/** Why a personal skill cannot be submitted, or `null` when it can. */
+function submitBlocked(summary: SkillSummary, marketplace: CompanySkill | null | undefined, publishing: boolean): string | null {
+    if (!publishing) return COMING_SOON
+    if (marketplace && !marketplace.mine) return nameTaken(marketplace)
+    if (summary.unavailable.some((item) => item.executes)) return 'Not allowed: skills that run scripts cannot be submitted yet.'
+    const rule = nameRuleBroken(summary.name)
+    if (rule) return rule
+    const state = summary.submission?.state
+    // Changes requested or failed checks are fixed by submitting again into the same pull request.
+    if (state === 'open') return 'Not allowed: it is in review already.'
+    if (state === 'merged') return 'Nothing to submit: it is merged and reaches the marketplace soon.'
+    return null
+}
+
+/** The page's own button for an action, or the same button blocked with its reason. */
+function Action({
+    label,
+    ariaLabel,
+    reason,
+    onClick,
+    busy,
+    variant = 'bordered',
+    danger,
+    side,
+    testId,
+}: {
+    label: string
+    ariaLabel: string
+    reason?: string | null
+    onClick: () => void
+    busy: boolean
+    variant?: string
+    danger?: boolean
+    /** Where the reason opens; `below` in the page header, which the panel header sits over. */
+    side?: 'above' | 'below'
+    testId: string
+}) {
+    if (reason) return <Placeholder label={label} reason={reason} ariaLabel={ariaLabel} variant={variant} size="md" side={side} testId={testId} />
+    return (
+        <button type="button" onClick={onClick} disabled={busy} className={`agui-button ${NARROW}`} data-variant={variant} data-tone={danger ? 'danger' : undefined} aria-label={ariaLabel} data-testid={testId}>
+            {label}
+        </button>
+    )
+}
+
+/** Marketplace / Personal: the sides of the caller's own skill, the one shown marked current. */
+function VersionSwitch({ current, personalReason, onSwitch }: { current: 'company' | 'personal'; personalReason: string | null; onSwitch?: (namespace: 'company' | 'personal') => void }) {
+    // The light button's look is unlayered base CSS, so the current segment's accent needs `!` to show.
+    // No overflow-hidden on the group: it would clip the reasons, which open below.
+    const segment = (corner: string) => `border-0 px-3 rounded-none! ${corner}`
+    const item = (namespace: 'company' | 'personal', label: string, reason: string | null, corner: string) =>
+        current === namespace ? (
+            <button type="button" aria-current="page" className={`agui-button ${segment(corner)} bg-accent-soft! text-accent! font-semibold`} data-variant="light" data-testid={`version-${namespace}`}>
+                {label}
+            </button>
+        ) : reason || !onSwitch ? (
+            <Placeholder label={label} reason={reason ?? COMING_SOON} width={segment(corner)} variant="light" size="md" side="below" testId={`version-${namespace}`} />
+        ) : (
+            <button type="button" onClick={() => onSwitch(namespace)} className={`agui-button ${segment(corner)} ${FOCUS_RING}`} data-variant="light" data-testid={`version-${namespace}`}>
+                {label}
+            </button>
+        )
+    return (
+        <div role="group" aria-label="Version" className={`inline-flex divide-x divide-line rounded-md border ${CONTROL_BORDER}`} data-testid="version-switch">
+            {item('company', 'Marketplace', null, 'rounded-l-md!')}
+            {item('personal', 'Personal', personalReason, 'rounded-r-md!')}
+        </div>
+    )
+}
+
+/**
+ * The top of a skill's page: its name (focused when the page opens), pills after it, the
+ * description with the tags, and the actions on the right.
+ */
+export function SkillHeader({ name, description, tags = [], pills, actions }: { name: string; description: string; tags?: readonly string[]; pills?: ReactNode; actions?: ReactNode }) {
+    return (
+        <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                    <h3 tabIndex={-1} className="text-2xl font-semibold tracking-tight focus:outline-none" data-page-title>
+                        {name}
+                    </h3>
+                    {pills}
+                </div>
+                <p className="text-sm text-ink-muted">
+                    {description}
+                    {tags.length > 0 && (
+                        <span className="ml-2 inline-flex flex-wrap gap-1 align-middle" data-testid="page-tags">
+                            {tags.map((tag) => (
+                                <span key={tag} className="rounded-full bg-surface-sunken px-2 py-0.5 text-xs text-ink">
+                                    {tag}
+                                </span>
+                            ))}
+                        </span>
+                    )}
+                </p>
+            </div>
+            <div className="flex items-center gap-2" data-testid="page-actions">
+                {actions}
+            </div>
+        </div>
+    )
+}
+
+/** The body of a skill's page: a wide main column and a 340px side column, the same on every side of a skill. */
+export function PageGrid({ main, side }: { main: ReactNode; side: ReactNode }) {
+    return (
+        <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-8" data-testid="page-grid">
+            <div className="min-w-0 space-y-6" data-testid="page-main">
+                {main}
+            </div>
+            <div className="space-y-6" data-testid="page-side">
+                {side}
+            </div>
+        </div>
+    )
+}
 
 function sizeLabel(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`
@@ -164,11 +327,35 @@ function ClientRow({
     )
 }
 
-export function SkillPage({ target, company, summary, personalNames, ui, busy, load, loadFile, onSetAdded, onEdit, onDelete, onExport }: SkillPageProps) {
+export function SkillPage({
+    target,
+    company,
+    summary,
+    personalNames,
+    marketplace = null,
+    copy = null,
+    shell,
+    publishing = false,
+    newBlocked = null,
+    ui,
+    busy,
+    load,
+    loadFile,
+    onSetAdded,
+    onEdit,
+    onDelete,
+    onExport,
+    onPull,
+    onSubmit,
+    onFork,
+    onSwitch,
+}: SkillPageProps) {
     const { namespace, name } = target
     const [detail, setDetail] = useState<SkillDetail | null>(null)
     const [error, setError] = useState<string | null>(null)
-    const [confirmDelete, setConfirmDelete] = useState(false)
+    const [dialog, setDialog] = useState<'delete' | 'pull' | 'fork' | null>(null)
+    const [ownShell] = useState(() => new ShellSurfaces())
+    const surfaces = shell ?? ownShell
     // A new revision (an edit, a sync) loads the text again.
     const revision = namespace === 'company' ? (company ? `${company.version}:${company.commit}` : '') : (summary?.revision ?? '')
 
@@ -194,25 +381,45 @@ export function SkillPage({ target, company, summary, personalNames, ui, busy, l
     const runsCode = unavailable.some((item) => item.executes)
     const tags = company?.tags ?? summary?.tags ?? detail?.tags ?? []
     const worksIn = company?.works_in ?? summary?.works_in ?? detail?.works_in ?? null
+    const ownCompany = namespace === 'company' && company?.mine === true
     // Ownership is known once the company list is loaded; the caller's personal skill of the
     // same name as their own company skill is their copy of it, not a clash.
     const theirs = namespace === 'shipped' || (namespace === 'company' && company !== null && !company.mine)
     const sameName = namespace === 'company' && theirs && personalNames.includes(name)
     const loadingCompany = namespace === 'company' && company === null
+    // A copy: the caller's personal skill named like their own company skill.
+    const copyOf = namespace === 'personal' && marketplace?.mine ? marketplace : null
+    const taken = namespace === 'personal' && marketplace && !marketplace.mine ? marketplace : null
+    const sync = copyOf ? summary?.sync : ownCompany ? copy?.sync : null
+    const syncVersion = copyOf?.version ?? company?.version ?? 0
+    const baseVersion = summary?.base_version ?? (typeof summary?.source?.company_version === 'number' ? summary.source.company_version : null)
+    const forkedFrom = typeof summary?.source?.from === 'string' ? summary.source.from : null
     const tier = namespace === 'company' ? (company?.tier ?? null) : namespace
+    // The caller's own skill shows its review status on each of its sides, as the Submission side does.
+    const ownSkill = ownCompany ? company : copyOf
+    const status = ownSkill ? companyStatus(ownSkill) : null
+    const statusSubmission = (namespace === 'personal' ? summary?.submission : copy?.submission) ?? ownSkill?.submission ?? null
+    // A copy shows the votes and installs of its marketplace version, so both sides have the same sections.
+    const popular = namespace === 'company' ? (company?.tier === 'contrib' ? company : null) : copyOf?.tier === 'contrib' ? copyOf : null
 
     const about: [string, string][] = []
     if (namespace === 'company') {
         const owner = company?.tier === 'core' ? ui.core_owner : company?.mine ? 'You' : (company?.author.display_name ?? company?.author.id ?? null)
         if (owner) about.push(['Owner', owner])
         if (company) about.push(['Version', String(company.version)])
-        if (company?.synced_at) about.push(['Updated', capitalised(relativeTime(company.synced_at))])
+        const updated = company?.updated_at ?? company?.synced_at
+        if (updated) about.push(['Updated', capitalised(relativeTime(updated))])
         if (company?.tier === 'core') about.push(['For', 'Everyone'])
     } else if (namespace === 'shipped') {
         about.push(['Owner', ui.shipped_owner], ['For', 'Everyone'])
     } else {
         about.push(['Owner', 'You'])
-        if (summary?.revision_number) about.push(['Version', String(summary.revision_number)])
+        if (copyOf && baseVersion !== null) about.push(['Version', `Copy of version ${baseVersion}`])
+        else if (summary?.revision_number) about.push(['Version', String(summary.revision_number)])
+        if (forkedFrom) {
+            const version = summary?.source?.from_namespace === 'company' ? summary.source.company_version : undefined
+            about.push(['Forked from', typeof version === 'number' ? `${forkedFrom}, version ${version}` : forkedFrom])
+        }
         if (summary?.updated_at) about.push(['Updated', capitalised(relativeTime(summary.updated_at))])
     }
 
@@ -237,39 +444,111 @@ export function SkillPage({ target, company, summary, personalNames, ui, busy, l
     // Each row keeps its declared position as its key, so a row reads the same on every page.
     const clients = (ui.clients ?? []).map((row, index) => ({ row, index })).filter(({ row }) => row.namespaces.includes(namespace))
 
-    const actions: ReactNode =
-        namespace === 'personal' ? (
+    const source = company?.source_url && isWebUrl(company.source_url) && (
+        <a href={company.source_url} target="_blank" rel="noreferrer" className={`agui-button ${NARROW}`} data-variant="bordered" data-testid="page-source">
+            {ui.source_label ?? DEFAULT_UI_TEXT.source_label}
+        </a>
+    )
+    const inReview = IN_REVIEW.includes(summary?.submission?.state ?? '')
+    const controls: ReactNode =
+        namespace === 'personal' && summary ? (
             <>
-                {onEdit && summary && (
-                    <button type="button" onClick={() => onEdit({ kind: 'edit', skill: summary })} disabled={busy} className={`agui-button ${NARROW}`} data-variant="bordered" aria-label={`Edit ${name}`} data-testid="page-edit">
-                        Edit
-                    </button>
-                )}
-                {onDelete && summary && (
-                    <button type="button" onClick={() => setConfirmDelete(true)} disabled={busy} className={`agui-button ${NARROW}`} data-variant="bordered" data-tone="danger" aria-label={`Delete ${name}`} data-testid="page-delete">
-                        Delete
-                    </button>
+                {onEdit && <Action label="Edit" ariaLabel={`Edit ${name}`} variant="solid" busy={busy} onClick={() => onEdit({ kind: 'edit', skill: summary })} testId="page-edit" />}
+                {copyOf
+                    ? onPull && (
+                          <Action
+                              label="Pull"
+                              ariaLabel={`Pull ${name}`}
+                              reason={sync === 'in_sync' ? `Nothing to pull: your copy is the same as version ${copyOf.version}.` : null}
+                              busy={busy}
+                              onClick={() => setDialog('pull')}
+                              testId="page-pull"
+                          />
+                      )
+                    : onSubmit && (
+                          <>
+                              {(taken || nameRuleBroken(name)) && onEdit && (
+                                  <Action
+                                      label="Rename"
+                                      ariaLabel={`Rename ${name}`}
+                                      reason={renameRefusal(summary, null)}
+                                      busy={busy}
+                                      onClick={() => onEdit({ kind: 'edit', skill: summary, focus: 'name' })}
+                                      testId="page-rename"
+                                  />
+                              )}
+                              <Action label="Submit" ariaLabel={`Submit ${name}`} reason={submitBlocked(summary, marketplace, publishing)} busy={busy} onClick={() => void onSubmit(name)} testId="page-submit" />
+                          </>
+                      )}
+                {onDelete && (
+                    <Action
+                        label="Delete"
+                        ariaLabel={`Delete ${name}`}
+                        reason={inReview ? 'Not allowed: it is in review. You can delete it after the review ends.' : null}
+                        danger
+                        busy={busy}
+                        onClick={() => setDialog('delete')}
+                        testId="page-delete"
+                    />
                 )}
             </>
-        ) : (
+        ) : ownCompany && company && ((!copy && onPull) || source) ? (
             <>
-                {company?.source_url && isWebUrl(company.source_url) && (
-                    <a href={company.source_url} target="_blank" rel="noreferrer" className={`agui-button ${NARROW}`} data-variant="bordered" data-testid="page-source">
-                        {ui.source_label ?? DEFAULT_UI_TEXT.source_label}
-                    </a>
+                {/* With a copy, the Marketplace | Personal switch leads to it; without one, Pull makes it. */}
+                {!copy && onPull && (
+                    <Action
+                        label="Pull"
+                        ariaLabel={`Pull ${name}`}
+                        variant="solid"
+                        busy={busy}
+                        onClick={() => void onPull(name).then((done) => done && onSwitch?.('personal'))}
+                        testId="page-pull"
+                    />
                 )}
+                {source}
+            </>
+        ) : null
+
+    const headerActions: ReactNode =
+        copyOf || ownCompany ? (
+            <VersionSwitch
+                current={namespace === 'personal' ? 'personal' : 'company'}
+                personalReason={ownCompany && !copy ? 'Nothing to show: you have no personal copy. Pull makes one.' : null}
+                onSwitch={onSwitch}
+            />
+        ) : namespace === 'personal' ? null : (
+            <>
+                {onFork && (
+                    <Action label="Fork" ariaLabel={`Fork ${name}`} reason={newBlocked} busy={busy} side="below" onClick={() => setDialog('fork')} testId="page-fork" />
+                )}
+                {source}
                 {theirs && <Placeholder label="Report" ariaLabel={`Report ${name}`} variant="bordered" size="md" side="below" testId="page-report" />}
             </>
         )
 
     return (
         <div className="space-y-6" data-testid="skill-page" data-namespace={namespace}>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <h3 tabIndex={-1} className="text-2xl font-semibold tracking-tight focus:outline-none" data-page-title>
-                            {name}
-                        </h3>
+            <SkillHeader
+                name={name}
+                description={description}
+                tags={tags}
+                pills={
+                    <>
+                        {sync && <SyncPill name={name} sync={sync} version={syncVersion} align="left" side="below" />}
+                        {taken && (
+                            <WithTip text={nameTaken(taken)} align="left" side="below" testId="name-taken-tip">
+                                {(describedBy) => (
+                                    <button
+                                        type="button"
+                                        aria-describedby={describedBy}
+                                        className={`inline-flex cursor-default items-center rounded-full border border-alert/40 bg-alert-soft px-2 py-0.5 text-xs text-alert ${FOCUS_RING}`}
+                                        data-testid="name-taken"
+                                    >
+                                        Name taken
+                                    </button>
+                                )}
+                            </WithTip>
+                        )}
                         {sameName && (
                             <WithTip text={`In chat, /${name} runs your personal one; this one is company/${name}.`} align="left" side="below" testId="same-name-tip">
                                 {(describedBy) => (
@@ -284,131 +563,156 @@ export function SkillPage({ target, company, summary, personalNames, ui, busy, l
                                 )}
                             </WithTip>
                         )}
-                    </div>
-                    <p className="text-sm text-ink-muted">
-                        {description}
-                        {tags.length > 0 && (
-                            <span className="ml-2 inline-flex flex-wrap gap-1 align-middle" data-testid="page-tags">
-                                {tags.map((tag) => (
-                                    <span key={tag} className="rounded-full bg-surface-sunken px-2 py-0.5 text-xs text-ink">
-                                        {tag}
-                                    </span>
-                                ))}
-                            </span>
-                        )}
-                    </p>
-                </div>
-                <div className="flex items-center gap-2" data-testid="page-actions">
-                    {actions}
-                </div>
-            </div>
-            {confirmDelete && summary && onDelete && (
-                <div role="group" aria-label={`Delete ${name}?`} className="flex items-center gap-2 rounded-md border border-alert bg-alert-soft px-3 py-2 text-xs text-alert">
-                    <span className="flex-1">Delete {name}? This cannot be undone.</span>
-                    <button
-                        type="button"
-                        onClick={() => void onDelete(summary).then((gone) => !gone && setConfirmDelete(false))}
-                        disabled={busy}
-                        className={`agui-button ${NARROW}`}
-                        data-variant="solid"
-                        data-tone="danger"
-                        data-size="sm"
-                        aria-label={`Confirm delete ${name}`}
-                    >
-                        Delete
-                    </button>
-                    <button type="button" autoFocus onClick={() => setConfirmDelete(false)} className={`agui-button ${NARROW}`} data-variant="light" data-size="sm">
-                        Keep
-                    </button>
-                </div>
-            )}
+                        {status && <StatusBadge name={name} status={status} submission={statusSubmission} reviewNoun={ui.review_noun} />}
+                    </>
+                }
+                actions={headerActions}
+            />
             {error && (
                 <p role="alert" className="rounded-md border border-alert bg-alert-soft px-2.5 py-1.5 text-xs text-alert">
                     {error}
                 </p>
             )}
-            <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-8">
-                <section aria-label="Files">
-                    <h4 className={SECTION_TITLE}>Files</h4>
-                    {detail === null ? (
-                        !error && <p className="text-xs text-ink-faint">Loading…</p>
-                    ) : (
-                        <div className="space-y-3">
-                            <FileBlock path="SKILL.md" defaultOpen text={detail.skill_md ?? composeSkillMd(detail.frontmatter, detail.body)} />
-                            {files.map((file) => (
-                                <FileBlock
-                                    key={`${revision}:${file.path}`}
-                                    path={file.path}
-                                    load={loadFile ? () => loadFile(namespace, name, file.path) : undefined}
-                                    note={
-                                        !isTextFile(file)
-                                            ? `Not text (${sizeLabel(file.size)}), so it is not shown here.`
-                                            : !loadFile
-                                              ? 'Coming soon'
-                                              : undefined
-                                    }
-                                />
-                            ))}
-                        </div>
-                    )}
-                </section>
-                <div className="space-y-6">
-                    <section aria-label="About">
-                        <h4 className={SECTION_TITLE}>About</h4>
-                        <dl className={`${CARD} grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-2 px-4 py-3 text-sm`} data-testid="page-about">
-                            {about.map(([term, value]) => (
-                                <div key={term} className="contents">
-                                    <dt className="text-ink-muted">{term}</dt>
-                                    <dd>{value}</dd>
-                                </div>
-                            ))}
-                        </dl>
-                    </section>
-                    {namespace === 'company' && company?.tier === 'contrib' && (
-                        <section aria-label="Popularity">
-                            <h4 className={SECTION_TITLE}>Popularity</h4>
-                            <div className="grid grid-cols-2 gap-3" data-testid="page-popularity">
-                                {(
-                                    [
-                                        ['Votes', company.counts?.votes],
-                                        ['Installs', company.counts?.installs],
-                                    ] as const
-                                ).map(([label, count]) => (
-                                    <div key={label} className={`${CARD} px-4 py-3`}>
-                                        <p className="text-xs text-ink-muted">{label}</p>
-                                        <p className="font-semibold">{typeof count === 'number' ? count : COMING_SOON}</p>
-                                    </div>
+            <PageGrid
+                main={
+                    <section aria-label="Files">
+                        <h4 className={SECTION_TITLE}>Files</h4>
+                        {detail === null ? (
+                            !error && <p className="text-xs text-ink-faint">Loading…</p>
+                        ) : (
+                            <div className="space-y-3">
+                                <FileBlock path="SKILL.md" defaultOpen text={detail.skill_md ?? composeSkillMd(detail.frontmatter, detail.body)} />
+                                {files.map((file) => (
+                                    <FileBlock
+                                        key={`${revision}:${file.path}`}
+                                        path={file.path}
+                                        load={loadFile ? () => loadFile(namespace, name, file.path) : undefined}
+                                        note={
+                                            !isTextFile(file)
+                                                ? `Not text (${sizeLabel(file.size)}), so it is not shown here.`
+                                                : !loadFile
+                                                  ? 'Coming soon'
+                                                  : undefined
+                                        }
+                                    />
                                 ))}
                             </div>
-                        </section>
-                    )}
-                    <section aria-label="Try it out">
-                        <h4 className={SECTION_TITLE}>Try it out</h4>
-                        <ul className="space-y-3">
-                            {loadingCompany ? (
-                                <TryRow icon="sparkles" label={ui.app_name} text="Loading…" testId="client-app" />
-                            ) : outsideOnly && !appOn ? (
-                                <TryRow icon="sparkles" label={ui.app_name} text={`Works only outside ${ui.app_name}.`} greyed testId="client-app" />
-                            ) : (
-                                <TryRow icon="sparkles" label={ui.app_name} text={appText} greyed={blockedOn} control={appSwitch} testId="client-app" />
-                            )}
-                            {clients.map(({ row, index }) => (
-                                <ClientRow
-                                    key={index}
-                                    row={row}
-                                    index={index}
-                                    name={name}
-                                    tier={tier}
-                                    appName={ui.app_name}
-                                    onlyInApp={namespace === 'shipped' || worksIn === 'app_only'}
-                                    busy={busy}
-                                    onExport={onExport ? () => onExport(namespace, name) : undefined}
-                                />
-                            ))}
-                        </ul>
+                        )}
                     </section>
-                </div>
-            </div>
+                }
+                side={
+                    <>
+                        {controls && (
+                            <section aria-label="Control panel">
+                                <h4 className={SECTION_TITLE}>Control panel</h4>
+                                <div className="flex flex-wrap items-center gap-2" data-testid="page-controls">
+                                    {controls}
+                                </div>
+                            </section>
+                        )}
+                        <section aria-label="About">
+                            <h4 className={SECTION_TITLE}>About</h4>
+                            <dl className={`${CARD} grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-2 px-4 py-3 text-sm`} data-testid="page-about">
+                                {about.map(([term, value]) => (
+                                    <div key={term} className="contents">
+                                        <dt className="text-ink-muted">{term}</dt>
+                                        <dd>{value}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                        </section>
+                        {popular && (
+                            <section aria-label="Popularity">
+                                <h4 className={SECTION_TITLE}>Popularity</h4>
+                                <div className="grid grid-cols-2 gap-3" data-testid="page-popularity">
+                                    {(
+                                        [
+                                            ['Votes', popular.counts?.votes],
+                                            ['Installs', popular.counts?.installs],
+                                        ] as const
+                                    ).map(([label, count]) => (
+                                        <div key={label} className={`${CARD} px-4 py-3`}>
+                                            <p className="text-xs text-ink-muted">{label}</p>
+                                            <p className="font-semibold">{typeof count === 'number' ? count : COMING_SOON}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            </section>
+                        )}
+                        <section aria-label="Try it out">
+                            <h4 className={SECTION_TITLE}>Try it out</h4>
+                            <ul className="space-y-3">
+                                {loadingCompany ? (
+                                    <TryRow icon="sparkles" label={ui.app_name} text="Loading…" testId="client-app" />
+                                ) : outsideOnly && !appOn ? (
+                                    <TryRow icon="sparkles" label={ui.app_name} text={`Works only outside ${ui.app_name}.`} greyed testId="client-app" />
+                                ) : (
+                                    <TryRow icon="sparkles" label={ui.app_name} text={appText} greyed={blockedOn} control={appSwitch} testId="client-app" />
+                                )}
+                                {clients.map(({ row, index }) => (
+                                    <ClientRow
+                                        key={index}
+                                        row={row}
+                                        index={index}
+                                        name={name}
+                                        tier={tier}
+                                        appName={ui.app_name}
+                                        onlyInApp={namespace === 'shipped' || worksIn === 'app_only'}
+                                        busy={busy}
+                                        onExport={onExport ? () => onExport(namespace, name) : undefined}
+                                    />
+                                ))}
+                            </ul>
+                        </section>
+                    </>
+                }
+            />
+            {summary && onDelete && (
+                <ConfirmDialog
+                    shell={surfaces}
+                    id="skills.delete"
+                    open={dialog === 'delete'}
+                    title={`Delete ${name}?`}
+                    text={
+                        copyOf
+                            ? `Your personal copy goes. Version ${copyOf.version} stays in the marketplace.`
+                            : 'It is only in Personal, so it is gone for good.'
+                    }
+                    action="Delete"
+                    actionLabel={`Confirm delete ${name}`}
+                    danger
+                    busy={busy}
+                    onConfirm={() => {
+                        setDialog(null)
+                        void onDelete(summary)
+                    }}
+                    onClose={() => setDialog(null)}
+                    testId="skill-delete-confirm"
+                />
+            )}
+            {copyOf && onPull && (
+                <ConfirmDialog
+                    shell={surfaces}
+                    id="skills.pull"
+                    open={dialog === 'pull'}
+                    title={`Pull version ${copyOf.version}?`}
+                    text={`Your personal copy is replaced with version ${copyOf.version} from the marketplace.${
+                        sync === 'personal_ahead' || sync === 'both_changed' ? ' Your changes in it are lost.' : ''
+                    }`}
+                    action="Pull"
+                    actionLabel={`Confirm pull ${name}`}
+                    busy={busy}
+                    onConfirm={() => {
+                        setDialog(null)
+                        void onPull(name)
+                    }}
+                    onClose={() => setDialog(null)}
+                    testId="skill-pull-confirm"
+                />
+            )}
+            {onFork && namespace !== 'personal' && dialog === 'fork' && (
+                <ForkDialog shell={surfaces} open name={name} busy={busy} onFork={(newName) => onFork(namespace, name, newName)} onClose={() => setDialog(null)} />
+            )}
         </div>
     )
 }

@@ -12,14 +12,25 @@ import base64
 import io
 import zipfile
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from rb2.core.extension import Extension, Policy, discover_extensions
 from rb2.serve.app import build_fastapi_app
-from rb2.skills import FORMAT_VERSION, MAX_PERSONAL_SKILLS, MirroredSkill, PullRequest, Submission, Submissions, skills
+from rb2.skills import (
+    FORMAT_VERSION,
+    MAX_PERSONAL_SKILLS,
+    MirroredSkill,
+    PullRequest,
+    SkillStore,
+    Submission,
+    Submissions,
+    skills,
+)
 from rb2.skills.responses import CompanySkillsResponse, SubmissionResponse
+from rb2.skills.store import SUBMISSIONS
 from rb2.web import WebChannel
 
 SKILL = '---\ndescription: When the user asks for money back.\nargument-hint: "[order]"\n---\n\nRefund order $0.\n'
@@ -575,6 +586,19 @@ def test_a_company_page_has_no_skill_md_and_the_listing_what_a_page_needs(publis
     assert next(s for s in listing if s["name"] == "handbook")["source_url"] is None
 
 
+def test_the_company_listing_says_when_a_skill_last_changed_in_the_repo(publishing_as, db_conn, tenant) -> None:
+    company = skills(None).company_for(db_conn)
+    changed_at = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+    asyncio.run(
+        company.sync(tenant, "contrib", "c2", [MirroredSkill("deploy", COMPANY_FILES, "deploy", updated_at=changed_at)])
+    )
+    with publishing_as("bob") as c:
+        listing = CompanySkillsResponse.model_validate(c.get("/api/skills/company").json()).skills
+    by_name = {s.name: s for s in listing}
+    assert by_name["deploy"].updated_at == changed_at and by_name["deploy"].synced_at is not None
+    assert by_name["handbook"].updated_at is None
+
+
 def test_the_file_route_sends_one_listed_text_file_of_any_skill_the_caller_can_open(publishing_as, db_conn, tenant):
     files = {"SKILL.md": COMPANY_FILES["SKILL.md"], "references/steps.md": b"# Steps\n", "logo.png": b"\x89PNG\r\n"}
     company = skills(None).company_for(db_conn)
@@ -725,6 +749,242 @@ def test_publishing_a_name_the_company_repos_refuse_is_a_422_with_the_reason(pub
     refused = c.post("/api/skills/personal/publish", json={"name": "pr_review"})
     assert refused.status_code == 422
     assert "no `_` in a name" in refused.json()["detail"]
+
+
+def test_save_and_import_keep_the_link_to_the_company_version_the_copy_was_made_from(publishing_client) -> None:
+    c = publishing_client
+    assert c.post("/api/skills/company/edit", json={"name": "reviewer"}).status_code == 201
+
+    def source() -> dict:
+        listed = c.get("/api/skills").json()["skills"]
+        return next(s for s in listed if s["namespace"] == "personal" and s["name"] == "reviewer")["source"]
+
+    assert source() == {"kind": "edit", "company_version": 1}
+    assert c.put("/api/skills/personal", json={"name": "reviewer", "skill_md": SKILL}).status_code == 200
+    assert source() == {"kind": "editor", "company_version": 1}
+    imported = c.post("/api/skills/import", json=files_payload("reviewer", {"SKILL.md": SKILL.encode()}))
+    assert imported.status_code == 201
+    assert source() == {"kind": "upload", "company_version": 1}
+
+
+def personal_entry(c: TestClient, name: str) -> dict:
+    return next(s for s in c.get("/api/skills").json()["skills"] if s["namespace"] == "personal" and s["name"] == name)
+
+
+def test_a_copy_lists_whether_it_matches_its_marketplace_version(publishing_client, db_conn, tenant) -> None:
+    c = publishing_client
+    company = skills(None).company_for(db_conn)
+
+    def release(commit: str, text: bytes) -> None:
+        asyncio.run(company.sync(tenant, "contrib", commit, [MirroredSkill("reviewer", {"SKILL.md": text}, "r")]))
+
+    c.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL})
+    assert (personal_entry(c, "refund")["sync"], personal_entry(c, "refund")["base_version"]) == (None, None)
+
+    c.post("/api/skills/company/edit", json={"name": "reviewer"})
+    assert (personal_entry(c, "reviewer")["sync"], personal_entry(c, "reviewer")["base_version"]) == ("in_sync", 1)
+
+    c.put("/api/skills/personal", json={"name": "reviewer", "skill_md": SKILL})
+    assert personal_entry(c, "reviewer")["sync"] == "personal_ahead"
+
+    release("c2", b"---\ndescription: Reviews a pull request.\n---\n\nRead the diff twice.\n")
+    assert (personal_entry(c, "reviewer")["sync"], personal_entry(c, "reviewer")["base_version"]) == ("both_changed", 1)
+
+    c.delete("/api/skills/personal", params={"name": "reviewer"})
+    c.post("/api/skills/company/edit", json={"name": "reviewer"})
+    release("c3", b"---\ndescription: Reviews a pull request.\n---\n\nRead the diff three times.\n")
+    assert (personal_entry(c, "reviewer")["sync"], personal_entry(c, "reviewer")["base_version"]) == (
+        "marketplace_newer",
+        2,
+    )
+
+
+def test_only_the_authors_own_copy_has_a_sync_state(publishing_as, db_conn, tenant) -> None:
+    company = skills(None).company_for(db_conn)
+    with publishing_as("alice") as alice:
+        alice.put("/api/skills/personal", json={"name": "deploy", "skill_md": SKILL})
+    files = {"SKILL.md": SKILL.encode()}
+    asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("deploy", files, "deploy")]))
+    asyncio.run(company.set_author(tenant, "deploy", "bob"))
+    with publishing_as("alice") as alice:
+        assert personal_entry(alice, "deploy")["sync"] is None
+
+
+def test_a_copy_whose_stored_file_cannot_be_read_still_lists_without_a_sync_state(
+    publishing_client, monkeypatch
+) -> None:
+    c = publishing_client
+    c.post("/api/skills/company/edit", json={"name": "reviewer"})
+
+    async def broken(self, record):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(SkillStore, "aexport", broken)
+    listed = c.get("/api/skills")
+
+    assert listed.status_code == 200
+    assert personal_entry(c, "reviewer")["sync"] is None
+
+
+def test_pull_replaces_the_copy_with_the_marketplace_version(publishing_client, db_conn, tenant) -> None:
+    c = publishing_client
+    newer = b"---\ndescription: Reviews a pull request.\n---\n\nRead the diff twice.\n"
+    c.post("/api/skills/company/edit", json={"name": "reviewer"})
+    c.put("/api/skills/personal", json={"name": "reviewer", "skill_md": SKILL})
+    company = skills(None).company_for(db_conn)
+    asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("reviewer", {"SKILL.md": newer}, "r")]))
+
+    pulled = c.post("/api/skills/company/edit", json={"name": "reviewer", "replace": True})
+
+    assert pulled.status_code == 201, pulled.text
+    entry = personal_entry(c, "reviewer")
+    assert (entry["sync"], entry["base_version"], entry["revision_number"]) == ("in_sync", 2, 3)
+    assert entry["source"] == {"kind": "edit", "company_version": 2}
+    assert c.get("/api/skills/skill", params={"name": "reviewer"}).json()["skill_md"] == newer.decode()
+
+
+def test_pull_and_edit_need_no_publisher_but_only_the_author_may_use_them(db_conn, tenant, tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    extensions = discover_extensions()
+    extensions["skills"] = skills(tmp_path / "none")
+    company = extensions["skills"].company_for(db_conn)
+    asyncio.run(company.sync(tenant, "contrib", "c1", [MirroredSkill("reviewer", COMPANY_FILES, "reviewer")]))
+    asyncio.run(company.set_author(tenant, "reviewer", "alice"))
+
+    def as_user(user: str) -> TestClient:
+        monkeypatch.setenv("RAGBITS_USER_ID", user)
+        return TestClient(
+            build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
+        )
+
+    with as_user("alice") as alice:
+        assert alice.post("/api/skills/company/edit", json={"name": "reviewer", "replace": True}).status_code == 201
+        assert alice.post("/api/skills/company/edit", json={"name": "reviewer", "replace": True}).status_code == 201
+        assert personal_entry(alice, "reviewer")["sync"] == "in_sync"
+    with as_user("bob") as bob:
+        assert bob.post("/api/skills/company/edit", json={"name": "reviewer", "replace": True}).status_code == 403
+
+
+def test_delete_is_a_409_while_the_skills_pull_request_is_in_review(publishing_client) -> None:
+    c = publishing_client
+    c.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL})
+    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 201
+
+    refused = c.delete("/api/skills/personal", params={"name": "refund"})
+
+    assert refused.status_code == 409
+    assert "after the review ends" in refused.json()["detail"]
+    assert personal_entry(c, "refund")["name"] == "refund"
+
+
+def test_fork_copies_a_company_skill_under_a_new_name_linked_to_its_version(publishing_as, db_conn, tenant) -> None:
+    files = {"SKILL.md": b"---\nname: deploy\ndescription: Deploys.\n---\n\nShip.\n", "notes.md": b"- tag first\n"}
+    company = skills(None).company_for(db_conn)
+    asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("deploy", files, "deploy")]))
+    with publishing_as("bob") as bob:
+        forked = bob.post("/api/skills/company/fork", json={"name": "deploy", "new_name": "deploy-copy"})
+
+        assert forked.status_code == 201, forked.text
+        assert forked.json()["source"] == {
+            "kind": "fork",
+            "from": "deploy",
+            "from_namespace": "company",
+            "company_version": 1,
+        }
+        page = bob.get("/api/skills/skill", params={"name": "deploy-copy"}).json()
+        assert page["skill_md"] == "---\nname: deploy-copy\ndescription: Deploys.\n---\n\nShip.\n"
+        assert [f["path"] for f in page["files"]] == ["notes.md"]
+        assert personal_entry(bob, "deploy-copy")["sync"] is None
+
+        bob.put("/api/skills/personal", json={"name": "deploy-copy", "skill_md": SKILL})
+        assert personal_entry(bob, "deploy-copy")["source"]["from"] == "deploy"
+
+
+def test_fork_applies_the_name_rules_of_a_new_skill(publishing_as) -> None:
+    with publishing_as("bob") as bob:
+        bob.put("/api/skills/personal", json={"name": "mine", "skill_md": SKILL})
+        for new_name, status in (("handbook", 409), ("reviewer", 409), ("mine", 409), ("Bad Name", 422)):
+            forked = bob.post("/api/skills/company/fork", json={"name": "reviewer", "new_name": new_name})
+            assert forked.status_code == status, (new_name, forked.text)
+        assert bob.post("/api/skills/company/fork", json={"name": "nope", "new_name": "x"}).status_code == 404
+        assert bob.post("/api/skills/company/fork", json={"name": "handbook", "new_name": "hb"}).status_code == 201
+
+
+def test_fork_refuses_every_name_in_the_company_mirror_even_the_authors_own(publishing_as) -> None:
+    with publishing_as("alice") as alice:
+        for source, new_name in (("handbook", "reviewer"), ("handbook", "handbook"), ("reviewer", "reviewer")):
+            forked = alice.post("/api/skills/company/fork", json={"name": source, "new_name": new_name})
+            assert forked.status_code == 409, (source, new_name, forked.text)
+            assert "pick another name" in forked.json()["detail"]
+        assert [s for s in alice.get("/api/skills").json()["skills"] if s["namespace"] == "personal"] == []
+
+
+def test_fork_of_a_shipped_skill_the_callers_scopes_do_not_allow_is_a_404(
+    db_conn, tenant, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    shipped = tmp_path / "shipped"
+    (shipped / "secret").mkdir(parents=True)
+    (shipped / "secret" / "SKILL.md").write_text(
+        "---\ndescription: Gated.\nmetadata:\n  restricted: true\n---\n\nQuietly.\n"
+    )
+    extensions = {**discover_extensions(), "skills": skills(shipped)}
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
+    with TestClient(app) as bob:
+        forked = bob.post(
+            "/api/skills/company/fork", json={"name": "secret", "new_name": "mine", "namespace": "shipped"}
+        )
+        assert forked.status_code == 404, forked.text
+        assert [s for s in bob.get("/api/skills").json()["skills"] if s["namespace"] == "personal"] == []
+
+
+def test_delete_is_a_409_while_changes_are_requested_too(publishing_client, db_conn, tenant) -> None:
+    c = publishing_client
+    c.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL})
+    assert c.post("/api/skills/personal/publish", json={"name": "refund"}).status_code == 201
+
+    def request_changes(txn) -> None:
+        key = (tenant, "alice", "refund")
+        txn.put(SUBMISSIONS, key, {**txn.get(SUBMISSIONS, key), "state": "changes_requested"})
+
+    asyncio.run(db_conn.awrite(request_changes, SUBMISSIONS.module_id))
+
+    refused = c.delete("/api/skills/personal", params={"name": "refund"})
+
+    assert refused.status_code == 409
+    assert "after the review ends" in refused.json()["detail"]
+    assert personal_entry(c, "refund")["name"] == "refund"
+
+
+def test_pull_and_fork_refuse_another_users_or_another_tenants_skill(publishing_as, db_conn, tenant2) -> None:
+    company = skills(None).company_for(db_conn)
+    asyncio.run(company.sync(tenant2, "contrib", "c1", [MirroredSkill("elsewhere", COMPANY_FILES, "elsewhere")]))
+    asyncio.run(company.set_author(tenant2, "elsewhere", "bob"))
+    with publishing_as("alice") as alice:
+        alice.put("/api/skills/personal", json={"name": "refund", "skill_md": SKILL})
+    with publishing_as("bob") as bob:
+        pull = bob.post("/api/skills/company/edit", json={"name": "reviewer", "replace": True})
+        assert pull.status_code == 403, pull.text
+        for name in ("refund", "elsewhere"):
+            assert bob.post("/api/skills/company/edit", json={"name": name}).status_code == 404, name
+            forked = bob.post("/api/skills/company/fork", json={"name": name, "new_name": "mine"})
+            assert forked.status_code == 404, (name, forked.text)
+        assert [s for s in bob.get("/api/skills").json()["skills"] if s["namespace"] == "personal"] == []
+
+
+def test_fork_copies_a_shipped_skill_with_its_files(client) -> None:
+    forked = client.post(
+        "/api/skills/company/fork", json={"name": "house_style", "new_name": "my-style", "namespace": "shipped"}
+    )
+
+    assert forked.status_code == 201, forked.text
+    assert forked.json()["source"] == {"kind": "fork", "from": "house_style", "from_namespace": "shipped"}
+    assert [f["path"] for f in forked.json()["files"]] == ["examples.md"]
+    missing = {"name": "nope", "new_name": "x", "namespace": "shipped"}
+    assert client.post("/api/skills/company/fork", json=missing).status_code == 404
 
 
 def test_saving_an_existing_skill_skips_the_name_rule_when_a_marketplace_skill_took_its_name_later(

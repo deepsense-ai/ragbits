@@ -1,9 +1,11 @@
 /**
  * The small controls the skills panel and the skill page share: a tooltip, a disabled button that
- * says why, and the on/off switch.
+ * says why, the on/off switch, a copy's sync pill and the status badge of the caller's own skill.
  */
 import { useId, type ReactNode } from 'react'
-import type { SkillsUiText } from './api'
+import { Icon } from '@ragbits/agui-react'
+import { isWebUrl, type SkillsUiText, type Submission, type SyncState } from './api'
+import { STATUS_LABEL, syncTip, type SkillStatus } from './status'
 
 export const COMING_SOON = 'Coming soon'
 export const coreLocked = (ui: SkillsUiText) => `Core skills are always on, so you cannot switch them off. The ${ui.core_owner} updates them.`
@@ -123,5 +125,56 @@ export function Switch({ name, on, busy, onChange, locked }: { name: string; on:
         <WithTip text={locked} testId={`switch-tip-${name}`}>
             {(describedBy) => track(describedBy)}
         </WithTip>
+    )
+}
+
+/** "In sync" or "Out of sync" for a copy of the caller's company skill; the hover says which side changed. */
+export function SyncPill({ name, sync, version, align = 'right', side }: { name: string; sync: SyncState; version: number; align?: 'left' | 'right'; side?: 'above' | 'below' }) {
+    const inSync = sync === 'in_sync'
+    return (
+        <WithTip text={syncTip(sync, version)} align={align} side={side} testId={`sync-tip-${name}`}>
+            {(describedBy) => (
+                <button
+                    type="button"
+                    aria-describedby={describedBy}
+                    className={`inline-flex cursor-default items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs ${FOCUS_RING} ${
+                        inSync ? 'border-line text-ink-muted' : 'border-accent/60 bg-accent-soft text-accent'
+                    }`}
+                    data-testid={`sync-${name}`}
+                    data-sync={sync}
+                >
+                    {inSync ? <span aria-hidden="true">✓</span> : <Icon name="refresh" />}
+                    {inSync ? 'In sync' : 'Out of sync'}
+                </button>
+            )}
+        </WithTip>
+    )
+}
+
+const DOT: Record<SkillStatus, string> = {
+    public: 'bg-accent',
+    private: 'border border-ink-muted',
+    in_review: 'bg-warning',
+    removal_in_review: 'bg-warning',
+    changes_requested: 'bg-alert',
+    checks_failed: 'bg-alert',
+    declined: 'bg-ink-faint',
+}
+
+/** One badge style for every status, told apart by its dot; links to the pull request when there is one. */
+export function StatusBadge({ name, status, submission, reviewNoun }: { name: string; status: SkillStatus; submission?: Submission | null; reviewNoun: string }) {
+    const text = STATUS_LABEL[status]
+    const badge = (
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-xs text-ink-muted">
+            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT[status]}`} />
+            {text}
+        </span>
+    )
+    const common = { 'data-testid': `status-${name}`, 'data-status': status }
+    if (!submission || submission.state === 'merged' || !isWebUrl(submission.url)) return <span {...common}>{badge}</span>
+    return (
+        <a {...common} href={submission.url} target="_blank" rel="noreferrer" aria-label={`${text}, open ${reviewNoun} #${submission.number}`}>
+            {badge}
+        </a>
     )
 }

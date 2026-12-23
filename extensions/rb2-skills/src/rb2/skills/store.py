@@ -56,6 +56,10 @@ class SkillAlreadyExists(SkillError):
     """A create-only import found a skill stored under the same owner and name."""
 
 
+class InReview(SkillError):
+    """The skill has a pull request in review, so it cannot be deleted yet (409)."""
+
+
 class RenameRefused(SkillError):
     """The skill cannot be renamed now: a copy, a submission in review, or a change in between (409)."""
 
@@ -82,7 +86,7 @@ PERSONAL_SKILLS = SKILLS_MODULE.table("personal_skills", key=("tenant_id", "user
 
 #: The owner of every company skill's row and files. ``@`` keeps it out of any real user id.
 COMPANY_OWNER = "@company"
-# -> {tier: "core" | "contrib", commit, path, url, author, version, synced_at}
+# -> {tier: "core" | "contrib", commit, path, url, author, version, synced_at, updated_at}
 COMPANY_SKILLS = SKILLS_MODULE.table("company_skills", key=("tenant_id", "name"))
 # -> {added_at}
 COMPANY_ADDS = SKILLS_MODULE.table("company_adds", key=("tenant_id", "user_id", "name"))
@@ -95,6 +99,11 @@ OPEN_STATES: frozenset[str] = frozenset({"open", "changes_requested", "checks_fa
 #: States that keep anyone else from publishing the name, and the skill from being renamed; of these
 #: only ``merged`` also stops its author. A ``merged`` row is one the mirror has not caught up with yet.
 BLOCKING_STATES: frozenset[str] = OPEN_STATES | {"merged"}
+
+#: The keys of a row's ``source`` that link a copy or a fork to the skill it came from. A save or
+#: an import replaces ``source`` but keeps these as one unit, unless the new source carries a link
+#: of its own (a Pull), which replaces the old link whole.
+SOURCE_LINK = ("company_version", "from", "from_namespace")
 
 PINS = SKILLS_MODULE.table("pins", key=("token", "owner_id", "name"), replicate=False)
 RETIRED = SKILLS_MODULE.table("retired", key=("tenant_id", "user_id", "name", "revision"), replicate=False)
@@ -265,6 +274,10 @@ def _put_record(
         raise SkillChanged()
     if previous is not None and not replace_existing:
         raise SkillAlreadyExists(f"skill {bundle.name!r} already exists")
+    if previous is not None:
+        kept = previous.get("source") or {}
+        if not any(key in source for key in SOURCE_LINK):
+            source = {**{key: kept[key] for key in SOURCE_LINK if key in kept}, **source}
     now = now_utc()
     row = {
         "revision": revision,
@@ -516,11 +529,14 @@ class SkillStore:
     async def adelete(self, tenant_id: str, user_id: str, name: str) -> bool:
         """Remove the row, then its files. ``False`` when there was nothing under that name.
 
-        A not-accepted (``closed``) submission of the skill goes with it.
+        :class:`InReview` while a pull request of it is open or has changes requested. A
+        not-accepted (``closed``) submission of the skill goes with it.
         """
 
         def write(txn: WriteView) -> str | None:
             submission = txn.get(SUBMISSIONS, (tenant_id, user_id, name))
+            if submission is not None and submission["state"] in OPEN_STATES:
+                raise InReview(f"{name!r} is in review; you can delete it after the review ends")
             if submission is not None and submission["state"] == "closed":
                 txn.delete(SUBMISSIONS, (tenant_id, user_id, name))
             return retire_row(txn, tenant_id, user_id, name)
@@ -591,8 +607,10 @@ __all__ = [
     "FILE_PREFIX",
     "PERSONAL_SKILLS",
     "SCHEMA",
+    "SOURCE_LINK",
     "SUBMISSIONS",
     "BLOCKING_STATES",
+    "InReview",
     "OPEN_STATES",
     "CHANGED_ELSEWHERE",
     "RenameRefused",
