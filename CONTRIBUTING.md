@@ -135,9 +135,12 @@ override-dependencies = ["rb2-db==2.0.0rc2"]
 rb2-skills = { git = "https://github.com/deepsense-ai/ragbits", rev = "<sha>", subdirectory = "extensions/rb2-skills" }
 ```
 
-uv takes the other `rb2` packages it depends on from the same commit. `rb2-db` is written in Rust and
-would be compiled on every machine, so when the commit does not change it, the override keeps the
-released wheel. A package installed this way has no `ui/dist/runtime`, so the stock chat cannot load
+uv takes the other `rb2` packages it depends on from the same commit. Give every `rb2` package your
+project lists its own entry in `[tool.uv.sources]`: one without an entry that no package from the
+commit depends on comes from PyPI, without a warning.
+
+`rb2-db` is written in Rust and would be compiled on every machine, so when the commit does not change
+it, the override keeps the released wheel. A package installed this way has no `ui/dist/runtime`, so the stock chat cannot load
 the extension's UI from it.
 
 ## Building and releasing packages
