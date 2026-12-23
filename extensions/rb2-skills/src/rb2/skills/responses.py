@@ -8,10 +8,11 @@ there already, as ``null``, so a page can be built against the final shape.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .bundle import InvocationMode
 from .company import CompanySkill, Tier
 from .submissions import OPEN_STATES, Submission, SubmissionKind, SubmissionState
 
@@ -88,6 +89,26 @@ class CompanySkillCounts(BaseModel):
     installs: int | None = None
 
 
+class UnavailableResponse(BaseModel):
+    """A part of the skill this deployment does not do; ``executes`` when it would run code."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: str
+    detail: str
+    executes: bool
+
+
+class BundleFileResponse(BaseModel):
+    """One file beside ``SKILL.md``: its path, media type and size, never its bytes."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    path: str
+    content_type: str
+    size: int
+
+
 class CompanySkillResponse(BaseModel):
     """One company skill with what the caller has done with it."""
 
@@ -105,6 +126,13 @@ class CompanySkillResponse(BaseModel):
     commit: str
     synced_at: datetime | None
     author: CompanySkillAuthor
+    mode: InvocationMode = "both"
+    argument_hint: str | None = None
+    unavailable: list[UnavailableResponse] = []
+    files: list[BundleFileResponse] = []
+    metadata: dict[str, Any] = {}
+    #: Where a person reads the source; ``null`` when the app gave the mirror no URL.
+    source_url: str | None = None
     tags: list[str] | None = None
     counts: CompanySkillCounts | None = None
 
@@ -112,6 +140,7 @@ class CompanySkillResponse(BaseModel):
     def of(
         cls, skill: CompanySkill, *, added: bool, mine: bool, draft: bool, submission: Submission | None
     ) -> CompanySkillResponse:
+        record = skill.record
         return cls(
             name=skill.record.name,
             description=skill.record.description,
@@ -129,6 +158,14 @@ class CompanySkillResponse(BaseModel):
             commit=skill.commit,
             synced_at=skill.synced_at,
             author=CompanySkillAuthor(id=skill.author),
+            mode=record.mode,
+            argument_hint=record.manifest.argument_hint,
+            unavailable=[
+                UnavailableResponse(kind=u.kind, detail=u.detail, executes=u.executes) for u in record.unavailable
+            ],
+            files=[BundleFileResponse(path=f.path, content_type=f.content_type, size=f.size) for f in record.files],
+            metadata=dict(record.manifest.metadata),
+            source_url=skill.url,
         )
 
 
@@ -143,10 +180,12 @@ class CompanySkillsResponse(BaseModel):
 
 __all__ = [
     "AuthorStatus",
+    "BundleFileResponse",
     "CompanySkillAuthor",
     "CompanySkillCounts",
     "CompanySkillResponse",
     "CompanySkillsResponse",
     "SubmissionResponse",
+    "UnavailableResponse",
     "author_status",
 ]

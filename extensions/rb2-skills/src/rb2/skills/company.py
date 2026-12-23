@@ -57,11 +57,16 @@ class _TierChanged(SkillError):
 
 @dataclass(frozen=True)
 class MirroredSkill:
-    """One skill as read from a repo: its files, ``SKILL.md`` included, and the folder holding them."""
+    """One skill as read from a repo: its files, ``SKILL.md`` included, and the folder holding them.
+
+    ``url`` is where a person reads the skill's source (a web page of that folder), when the app
+    knows one; it is stored with a new or changed skill, like ``commit``.
+    """
 
     name: str
     files: Mapping[str, bytes]
     path: str
+    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +78,8 @@ class CompanySkill:
     version: int
     #: When the mirror last wrote this skill's row: a new or changed skill, not every poll.
     synced_at: datetime | None = None
+    #: Where a person reads the source, as the mirror was given it (``MirroredSkill.url``).
+    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,7 +126,7 @@ class CompanySkills:
                     COMPANY_OWNER,
                     bundle,
                     source={"kind": "sync", "tier": tier, "commit": commit},
-                    also=self._mirror_row(tenant_id, tier, commit, skill.path),
+                    also=self._mirror_row(tenant_id, tier, commit, skill.path, skill.url),
                 )
             except _TierChanged:
                 clashes.append(skill.name)
@@ -202,7 +209,7 @@ class CompanySkills:
 
     @staticmethod
     def _mirror_row(
-        tenant_id: str, tier: Tier, commit: str, path: str
+        tenant_id: str, tier: Tier, commit: str, path: str, url: str | None = None
     ) -> Callable[[WriteView, SkillRecord, str | None], None]:
         """The ``also`` of a sync's save: the metadata row, in the skill row's transaction."""
 
@@ -220,6 +227,7 @@ class CompanySkills:
                     "tier": tier,
                     "commit": commit,
                     "path": path,
+                    "url": url,
                     "author": meta.get("author") if same_tier else None,
                     "version": int(meta["version"]) + 1 if same_tier else 1,
                     "synced_at": now_utc(),
@@ -258,6 +266,7 @@ class CompanySkills:
             meta.get("author"),
             int(meta["version"]),
             meta.get("synced_at"),
+            meta.get("url"),
         )
 
 

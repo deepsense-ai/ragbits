@@ -67,7 +67,7 @@ PERSONAL_SKILLS = SKILLS_MODULE.table("personal_skills", key=("tenant_id", "user
 
 #: The owner of every company skill's row and files. ``@`` keeps it out of any real user id.
 COMPANY_OWNER = "@company"
-# -> {tier: "core" | "contrib", commit, path, author, version, synced_at}
+# -> {tier: "core" | "contrib", commit, path, url, author, version, synced_at}
 COMPANY_SKILLS = SKILLS_MODULE.table("company_skills", key=("tenant_id", "name"))
 # -> {added_at}
 COMPANY_ADDS = SKILLS_MODULE.table("company_adds", key=("tenant_id", "user_id", "name"))

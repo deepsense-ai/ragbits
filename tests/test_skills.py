@@ -561,6 +561,7 @@ def test_the_extension_declares_its_parts(tmp_path: Path) -> None:
     assert [r.path for r in ext.routers[0].routes] == [
         "/api/skills",
         "/api/skills/skill",
+        "/api/skills/file",
         "/api/skills/import",
         "/api/skills/personal",
         "/api/skills/export",

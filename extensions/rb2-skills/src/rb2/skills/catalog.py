@@ -81,7 +81,7 @@ def _from_shipped(skill: Skill) -> ResolvedSkill:
     )
 
 
-def _from_record(
+def from_record(
     namespace: Namespace, record: SkillRecord, read: Callable[[SkillRecord, str], Awaitable[bytes | None]]
 ) -> ResolvedSkill:
     async def read_file(path: str) -> bytes | None:
@@ -122,8 +122,8 @@ class SkillCatalog:
         read = read_personal_file or _none
         return cls(
             tuple(_from_shipped(skill) for skill in shipped.skills)
-            + tuple(_from_record("personal", record, read) for record in sorted(personal, key=lambda r: r.name))
-            + tuple(_from_record("company", record, read) for record in sorted(company, key=lambda r: r.name))
+            + tuple(from_record("personal", record, read) for record in sorted(personal, key=lambda r: r.name))
+            + tuple(from_record("company", record, read) for record in sorted(company, key=lambda r: r.name))
         )
 
     def __bool__(self) -> bool:
@@ -158,4 +158,4 @@ class SkillCatalog:
         return skill.qualified if clash else skill.name
 
 
-__all__ = ["SKILL_DIR_SCHEME", "Namespace", "ResolvedSkill", "SkillCatalog"]
+__all__ = ["SKILL_DIR_SCHEME", "Namespace", "ResolvedSkill", "SkillCatalog", "from_record"]

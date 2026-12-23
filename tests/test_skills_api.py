@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from rb2.core.extension import discover_extensions
+from rb2.core.extension import Extension, Policy, discover_extensions
 from rb2.serve.app import build_fastapi_app
 from rb2.skills import FORMAT_VERSION, MAX_PERSONAL_SKILLS, MirroredSkill, PullRequest, Submission, Submissions, skills
 from rb2.skills.responses import CompanySkillsResponse, SubmissionResponse
@@ -48,6 +48,7 @@ def app_factory(db_conn, tenant, tmp_path: Path, monkeypatch):
     shipped = tmp_path / "shipped"
     (shipped / "house_style").mkdir(parents=True)
     (shipped / "house_style" / "SKILL.md").write_text("---\ndescription: The house style.\n---\n\nBe brief.\n")
+    (shipped / "house_style" / "examples.md").write_text("- short\n")
     extensions = discover_extensions()
     extensions["skills"] = skills(shipped)
 
@@ -112,7 +113,8 @@ def test_the_detail_route_returns_the_body_and_frontmatter_for_either_namespace(
     assert personal["body"] == "Refund order $0." and personal["skill_md"] == SKILL
     assert personal["frontmatter"]["argument-hint"] == "[order]"
     shipped = client.get("/api/skills/skill", params={"name": "house_style", "namespace": "shipped"}).json()
-    assert shipped["body"] == "Be brief." and shipped["skill_md"] is None
+    assert shipped["body"] == "Be brief."
+    assert shipped["skill_md"] is None
     assert client.get("/api/skills/skill", params={"name": "nope"}).status_code == 404
 
 
@@ -234,6 +236,8 @@ def test_the_public_config_carries_the_panel_words_neutral_by_default(monkeypatc
         "organization": "your organization",
         "review_noun": "review",
         "subtitles": {},
+        "source_label": "Source",
+        "clients": [],
     }
     ui = SkillsUi(
         app_name="Northwind",
@@ -251,8 +255,84 @@ def test_the_public_config_carries_the_panel_words_neutral_by_default(monkeypatc
         "organization": "the company",
         "review_noun": "pull request",
         "subtitles": {"core": "Ours."},
+        "source_label": "Source",
+        "clients": [],
         "on_off_note": "Claude has its own settings.",
     }
+
+
+def test_the_public_config_carries_the_declared_clients_and_the_source_label(monkeypatch):
+    from rb2.skills import SkillClient, SkillsUi, skills
+
+    monkeypatch.delenv("RAGBITS_SKILLS_PICKER", raising=False)
+    ui = SkillsUi(
+        source_label="GitHub",
+        clients=(
+            SkillClient("Chat", "Switch it on in its settings.", action="link", url="https://chat.test/settings"),
+            SkillClient(
+                "Agent",
+                "Install it as a plugin.",
+                action="command",
+                command="/plugin install {name}@{marketplace}",
+                marketplaces={"core": "acme-core", "contrib": "acme"},
+                namespaces=("company",),
+            ),
+            SkillClient("Agent", "Export it.", action="export", namespaces=("personal",)),
+            SkillClient("Other"),
+        ),
+    )
+    config = skills(ui=ui).server.config()["ui"]
+    assert config["source_label"] == "GitHub"
+    assert config["clients"] == [
+        {
+            "label": "Chat",
+            "text": "Switch it on in its settings.",
+            "action": "link",
+            "namespaces": ["company", "shipped", "personal"],
+            "url": "https://chat.test/settings",
+        },
+        {
+            "label": "Agent",
+            "text": "Install it as a plugin.",
+            "action": "command",
+            "namespaces": ["company"],
+            "command": "/plugin install {name}@{marketplace}",
+            "marketplaces": {"core": "acme-core", "contrib": "acme"},
+        },
+        {"label": "Agent", "text": "Export it.", "action": "export", "namespaces": ["personal"]},
+        {"label": "Other", "text": "", "action": "soon", "namespaces": ["company", "shipped", "personal"]},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error"),
+    [
+        ({"label": ""}, ValueError),
+        ({"label": 3}, TypeError),
+        ({"label": "A", "action": "run"}, ValueError),
+        ({"label": "A", "action": "link"}, ValueError),
+        ({"label": "A", "action": "link", "url": "javascript:alert(1)"}, ValueError),
+        ({"label": "A", "action": "command"}, ValueError),
+        ({"label": "A", "marketplaces": {"core": 1}}, TypeError),
+        ({"label": "A", "namespaces": ("everyone",)}, ValueError),
+    ],
+)
+def test_a_client_row_is_refused_when_its_action_lacks_what_it_needs(kwargs, error):
+    from rb2.skills import SkillClient
+
+    with pytest.raises(error):
+        SkillClient(**kwargs)
+
+
+def test_the_ui_words_refuse_anything_but_strings_and_client_rows():
+    from rb2.skills import SkillClient, SkillsUi
+
+    with pytest.raises(TypeError, match="source_label"):
+        SkillsUi(source_label=None)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="clients"):
+        SkillsUi(clients=[SkillClient("A")])  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="clients"):
+        SkillsUi(clients=({"label": "A"},))  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("field", ["app_name", "core_owner", "review_noun", "core_subtitle", "on_off_note"])
@@ -264,6 +344,13 @@ def test_the_panel_words_accept_strings_only(field):
     with pytest.raises(TypeError, match="app_name"):
         SkillsUi(app_name=None)  # type: ignore[arg-type]
     SkillsUi(core_subtitle=None, on_off_note=None)
+
+
+def test_the_panel_words_keep_their_positions():
+    from rb2.skills import SkillsUi
+
+    ui = SkillsUi("App", "Core", "Shipped", "Org", "review", "m", "c", "p", "s", "Note.")
+    assert (ui.submissions_subtitle, ui.on_off_note, ui.source_label, ui.clients) == ("s", "Note.", "Source", ())
 
 
 COMPANY_FILES = {"SKILL.md": b"---\ndescription: Reviews a pull request.\n---\n\nRead the diff.\n"}
@@ -450,3 +537,121 @@ def test_a_failure_after_the_pull_request_opened_is_not_reported_as_a_publisher_
         with pytest.raises(RuntimeError, match="database write failed"):
             alice.post("/api/skills/personal/publish", json={"name": "refund"})
     assert publisher.proposed == ["refund"]
+
+
+def test_a_marketplace_skill_the_caller_has_not_switched_on_still_has_a_page(publishing_client: TestClient) -> None:
+    c = publishing_client
+    page = c.get("/api/skills/skill", params={"namespace": "company", "name": "reviewer"})
+    assert page.status_code == 200, page.text
+    assert page.json()["namespace"] == "company" and page.json()["body"] == "Read the diff."
+    assert c.get("/api/skills/skill", params={"namespace": "company", "name": "nope"}).status_code == 404
+
+
+def test_a_company_page_has_no_skill_md_and_the_listing_what_a_page_needs(publishing_as, db_conn, tenant) -> None:
+    files = {
+        "SKILL.md": b'---\ndescription: Deploys.\nargument-hint: "[env]"\nmetadata:\n  team: ops\n---\n\nShip it.\n',
+        "references/steps.md": b"# Steps\n",
+        "scripts/run.sh": b"echo no\n",
+    }
+    company = skills(None).company_for(db_conn)
+    url = "https://github.test/skills/tree/c2/deploy"
+    asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("deploy", files, "deploy", url=url)]))
+    with publishing_as("bob") as c:
+        page = c.get("/api/skills/skill", params={"namespace": "company", "name": "deploy"}).json()
+        assert page["skill_md"] is None and page["body"] == "Ship it."
+        listing = c.get("/api/skills/company").json()["skills"]
+    listed = next(s for s in listing if s["name"] == "deploy")
+    assert (listed["mode"], listed["argument_hint"], listed["metadata"]) == ("both", "[env]", {"team": "ops"})
+    assert [f["path"] for f in listed["files"]] == ["references/steps.md", "scripts/run.sh"]
+    assert [(u["kind"], u["executes"]) for u in listed["unavailable"]] == [("scripts", True)]
+    assert listed["source_url"] == url
+    assert next(s for s in listing if s["name"] == "handbook")["source_url"] is None
+
+
+def test_the_file_route_sends_one_listed_text_file_of_any_skill_the_caller_can_open(publishing_as, db_conn, tenant):
+    files = {"SKILL.md": COMPANY_FILES["SKILL.md"], "references/steps.md": b"# Steps\n", "logo.png": b"\x89PNG\r\n"}
+    company = skills(None).company_for(db_conn)
+    asyncio.run(company.sync(tenant, "contrib", "c2", [MirroredSkill("deploy", files, "deploy")]))
+    with publishing_as("alice") as alice:
+        personal = {"SKILL.md": SKILL.encode(), "notes.txt": b"plain"}
+        assert alice.post("/api/skills/import", json=files_payload("refund", personal)).status_code == 201
+
+        def get(namespace: str, name: str, path: str):
+            return alice.get("/api/skills/file", params={"namespace": namespace, "name": name, "path": path})
+
+        steps = get("company", "deploy", "references/steps.md")
+        assert steps.status_code == 200, steps.text
+        assert steps.json() == {
+            "path": "references/steps.md",
+            "content_type": "text/markdown",
+            "size": 8,
+            "text": "# Steps\n",
+        }
+        assert get("personal", "refund", "notes.txt").json()["text"] == "plain"
+        assert get("company", "deploy", "logo.png").status_code == 415
+        assert get("company", "deploy", "../reviewer/SKILL.md").status_code == 404
+        assert get("company", "deploy", "references/../SKILL.md").status_code == 404
+        assert get("company", "deploy", "missing.md").status_code == 404
+        assert get("company", "nope", "references/steps.md").status_code == 404
+    with publishing_as("bob") as bob:
+        params = {"namespace": "personal", "name": "refund", "path": "notes.txt"}
+        assert bob.get("/api/skills/file", params=params).status_code == 404
+
+
+def test_the_file_route_reads_a_shipped_skills_files(client) -> None:
+    params = {"namespace": "shipped", "name": "house_style", "path": "examples.md"}
+    answer = client.get("/api/skills/file", params=params)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["text"] == "- short\n"
+
+
+class ScopesByUser:
+    """A scope source that grants ``skills:booking_change`` to carol alone."""
+
+    async def scopes_for(self, principal, db) -> frozenset[str]:
+        return frozenset({"skills:booking_change"}) if principal.user_id == "carol" else frozenset()
+
+
+def test_a_restricted_shipped_skill_has_no_page_and_no_files_without_its_scope(
+    db_conn, tenant, tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    gated = tmp_path / "shipped" / "booking_change"
+    gated.mkdir(parents=True)
+    (gated / "SKILL.md").write_text(
+        "---\ndescription: Moving a booked trip.\nmetadata:\n  restricted: true\n---\n\nConfirm the fare rules.\n"
+    )
+    (gated / "rules.md").write_text("- fares\n")
+    # One extension may decide scopes: this one stands in for the installed permissions extension.
+    installed = {name: ext for name, ext in discover_extensions().items() if name != "permissions"}
+    extensions = {
+        **installed,
+        "skills": skills(tmp_path / "shipped"),
+        "scopes": Extension(id="scopes", policy=Policy(scope_source=ScopesByUser)),
+    }
+    skill = {"namespace": "shipped", "name": "booking_change"}
+    file = {**skill, "path": "rules.md"}
+
+    def as_user(user: str) -> TestClient:
+        monkeypatch.setenv("RAGBITS_USER_ID", user)
+        return TestClient(
+            build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
+        )
+
+    with as_user("alice") as alice:
+        assert alice.get("/api/skills/skill", params=skill).status_code == 404
+        assert alice.get("/api/skills/file", params=file).status_code == 404
+    with as_user("carol") as carol:
+        assert carol.get("/api/skills/skill", params=skill).status_code == 200
+        assert carol.get("/api/skills/file", params=file).json()["text"] == "- fares\n"
+
+
+def test_a_company_skill_of_another_tenant_has_no_page_and_no_files(publishing_client, db_conn, tenant2) -> None:
+    files = {"SKILL.md": COMPANY_FILES["SKILL.md"], "references/steps.md": b"# Steps\n"}
+    company = skills(None).company_for(db_conn)
+    asyncio.run(company.sync(tenant2, "contrib", "c1", [MirroredSkill("deploy", files, "deploy")]))
+    skill = {"namespace": "company", "name": "deploy"}
+    assert publishing_client.get("/api/skills/skill", params=skill).status_code == 404
+    assert publishing_client.get("/api/skills/file", params={**skill, "path": "references/steps.md"}).status_code == 404
+    assert "deploy" not in [s["name"] for s in publishing_client.get("/api/skills/company").json()["skills"]]

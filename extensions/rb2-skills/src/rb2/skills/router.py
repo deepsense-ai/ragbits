@@ -22,8 +22,15 @@ from rb2.ext import Principal
 from rb2.ext.http import database, extension_state, get_principal
 from rb2.ext.identity import held_scopes
 
-from .bundle import FORMAT_VERSION, MAX_BODY_BYTES, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError, write_zip
-from .catalog import ResolvedSkill, SkillCatalog
+from .bundle import (
+    FORMAT_VERSION,
+    MAX_BODY_BYTES,
+    MAX_BUNDLE_BYTES,
+    MAX_BUNDLE_FILES,
+    SkillError,
+    write_zip,
+)
+from .catalog import ResolvedSkill, SkillCatalog, from_record
 from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor
 from .responses import CompanySkillResponse, CompanySkillsResponse, SubmissionResponse
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
@@ -194,21 +201,69 @@ async def api_list_skills(request: Request, principal: Principal = Depends(get_p
     }
 
 
+async def _page_skill(
+    request: Request, principal: Principal, name: str, namespace: str | None
+) -> tuple[SkillCatalog, dict[str, Any], ResolvedSkill]:
+    """The skill a page shows, or 404: what the caller's catalog resolves, else any company skill.
+
+    A ``contrib`` skill the caller has not switched on is not in their catalog, but every company
+    skill is listed to them, so each one has a page.
+    """
+    catalog, records = await _catalog(request, principal)
+    skill = catalog.resolve(f"{namespace}/{name}" if namespace else name)
+    if skill is None and (namespace or "").strip().lower() == "company":
+        company = await _company(request).get(principal.tenant_key, name.strip().lower())
+        if company is not None:
+            skill = from_record("company", company.record, _service(request).read_file)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="no such skill")
+    return catalog, records, skill
+
+
 @router.get("/api/skills/skill")
 async def api_get_skill(
     request: Request, name: str, namespace: str | None = None, principal: Principal = Depends(get_principal)
 ) -> dict:
     """One skill with its body text — and, for the caller's own, ``SKILL.md`` as stored, which the editor opens."""
-    catalog, records = await _catalog(request, principal)
-    skill = catalog.resolve(f"{namespace}/{name}" if namespace else name)
-    if skill is None:
-        raise HTTPException(status_code=404, detail="no such skill")
+    catalog, records, skill = await _page_skill(request, principal, name, namespace)
     record = records.get(skill.name) if skill.namespace == "personal" else None
     payload = skill_payload(skill, catalog, record=record)
     payload["body"] = skill.body
     payload["skill_md"] = record.skill_md if record is not None else None
     payload["frontmatter"] = {key: _jsonable(value) for key, value in skill.manifest.fields.items()}
     return payload
+
+
+#: Media types besides ``text/*`` whose bytes the file route sends as text.
+_TEXT_TYPES = frozenset({"application/json", "application/yaml"})
+
+
+@router.get("/api/skills/file")
+async def api_get_skill_file(
+    request: Request, name: str, path: str, namespace: str | None = None, principal: Principal = Depends(get_principal)
+) -> dict:
+    """One file beside ``SKILL.md`` of a skill the caller can open a page of, as text.
+
+    Only a path the bundle lists is served, so nothing outside it is reachable; a file is at most
+    the bundle's own limit (``MAX_BUNDLE_BYTES``). Binary files are refused with 415 (a page shows
+    their name and size only); a text file that is not valid UTF-8 shows replacement characters.
+    ``SKILL.md`` itself rides the skill route. 404 for a skill or path that is not there.
+    """
+    _, _, skill = await _page_skill(request, principal, name, namespace)
+    listed = next((entry for entry in skill.files if entry.path == path), None)
+    if listed is None:
+        raise HTTPException(status_code=404, detail="no such file")
+    if not (listed.content_type.startswith("text/") or listed.content_type in _TEXT_TYPES):
+        raise HTTPException(status_code=415, detail="only text files can be shown")
+    data = await skill.read_file(path)
+    if data is None:
+        raise HTTPException(status_code=404, detail="no such file")
+    return {
+        "path": listed.path,
+        "content_type": listed.content_type,
+        "size": len(data),
+        "text": data.decode("utf-8", errors="replace"),
+    }
 
 
 def _jsonable(value: Any) -> Any:

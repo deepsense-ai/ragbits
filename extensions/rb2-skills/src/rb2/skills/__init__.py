@@ -61,6 +61,7 @@ from .bundle import (
 )
 from .capability import BLOCK_KIND, INVOKED_BLOCK_KIND, InvokedSkill, SkillMenu, SkillsCapability
 from .catalog import ResolvedSkill, SkillCatalog
+from .clients import SkillClient
 from .company import (
     CompanySkill,
     CompanySkills,
@@ -109,6 +110,7 @@ __all__ = [
     "Skill",
     "SkillBundle",
     "SkillCatalog",
+    "SkillClient",
     "SkillError",
     "SkillManifest",
     "SkillMenu",
@@ -162,11 +164,19 @@ class SkillsUi:
     submissions_subtitle: str | None = None
     #: A second sentence for the On/Off tooltip, after "On and Off apply to <app_name> only.".
     on_off_note: str | None = None
+    # Fields added later go last, so positional calls keep their meaning.
+    #: The label of the skill page's button to ``source_url`` ("GitHub").
+    source_label: str = "Source"
+    #: Other places a skill can be used, as rows of the skill page's "Try it out"; none by default.
+    clients: tuple[SkillClient, ...] = ()
 
     def __post_init__(self) -> None:
         for field in fields(self):
             value = getattr(self, field.name)
-            if not isinstance(value, str) and not (value is None and field.name.endswith(("_subtitle", "_note"))):
+            if field.name == "clients":
+                if not isinstance(value, tuple) or not all(isinstance(item, SkillClient) for item in value):
+                    raise TypeError("SkillsUi.clients must be a tuple of SkillClient")
+            elif not isinstance(value, str) and not (value is None and field.name.endswith(("_subtitle", "_note"))):
                 raise TypeError(f"SkillsUi.{field.name} must be a string, not {type(value).__name__}")
 
     def as_config(self) -> dict:
@@ -187,6 +197,8 @@ class SkillsUi:
             "organization": self.organization,
             "review_noun": self.review_noun,
             "subtitles": subtitles,
+            "source_label": self.source_label,
+            "clients": [client.as_config() for client in self.clients],
         }
         if self.on_off_note is not None:
             config["on_off_note"] = self.on_off_note
