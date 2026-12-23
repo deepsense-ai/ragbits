@@ -49,6 +49,8 @@ export interface CompanySkill {
     status: AuthorStatus
     commit: string
     synced_at: string | null
+    /** When the skill last changed in the repo; absent or `null` from an older server, then `synced_at` stands in. */
+    updated_at?: string | null
     author: { id: string | null; display_name: string | null }
     /** `metadata.tags`; `null` from an older server. */
     tags: string[] | null
@@ -70,6 +72,9 @@ export interface CompanySkillsListing {
     format: string
     skills: CompanySkill[]
 }
+
+/** How the caller's copy of their own company skill relates to its marketplace version. */
+export type SyncState = 'in_sync' | 'personal_ahead' | 'marketplace_newer' | 'both_changed'
 
 export interface SkillSummary {
     namespace: 'shipped' | 'personal' | 'company'
@@ -94,6 +99,10 @@ export interface SkillSummary {
     updated_at?: string
     source?: Record<string, unknown>
     submission?: Submission | null
+    /** For a copy of the caller's own company skill; `null` for any other personal skill. */
+    sync?: SyncState | null
+    /** The company version a copy was made from. */
+    base_version?: number | null
 }
 
 /** One skill with its text: `skill_md` as stored for the caller's own, `null` otherwise. */
@@ -403,6 +412,16 @@ export class SkillsClient {
     /** The author's working copy of a company skill: a personal skill of that name. */
     async editCompany(name: string): Promise<SkillSummary> {
         return (await this.postJson('/api/skills/company/edit', { name })).json() as Promise<SkillSummary>
+    }
+
+    /** Replace the author's copy of their company skill with the marketplace version. */
+    async pull(name: string): Promise<SkillSummary> {
+        return (await this.postJson('/api/skills/company/edit', { name, replace: true })).json() as Promise<SkillSummary>
+    }
+
+    /** A new personal skill `newName` made from a company or shipped skill. */
+    async fork(namespace: 'company' | 'shipped', name: string, newName: string): Promise<SkillSummary> {
+        return (await this.postJson('/api/skills/company/fork', { name, new_name: newName, namespace })).json() as Promise<SkillSummary>
     }
 
     async setAdded(name: string, added: boolean): Promise<void> {

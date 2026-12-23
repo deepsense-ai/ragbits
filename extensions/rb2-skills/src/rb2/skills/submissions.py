@@ -32,7 +32,8 @@ from rb2.db import Context, ReadView, WriteView
 from rb2.ext.record import now_utc
 
 from .bundle import SkillError
-from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor, NotPublished
+from .company import CompanySkills, NameTaken, NoSuchSkill
+from .copies import Copies
 from .service import SkillService
 from .store import (
     BLOCKING_STATES,
@@ -137,25 +138,8 @@ class Submissions:
         self.db = service.store.db
 
     async def edit(self, tenant_id: str, user_id: str, name: str) -> SkillRecord:
-        """Copy the author's company skill into their personal skill of that name, their working copy.
-
-        :class:`NotAuthor` for anyone else; :class:`~.store.SkillAlreadyExists` when the personal
-        skill is there already — it is their draft.
-        """
-        skill = await self.company.get(tenant_id, name)
-        if skill is None:
-            raise NotPublished(f"no company skill is called {name!r}")
-        if skill.author != user_id:
-            raise NotAuthor(f"only the author of {name!r} may work on a new version of it")
-        files = await self.service.store.aexport(skill.record)
-        return await self.service.import_files(
-            tenant_id,
-            user_id,
-            name,
-            files,
-            source={"kind": "edit", "company_version": skill.version},
-            replace_existing=False,
-        )
+        """The author's working copy of their company skill (:meth:`.copies.Copies.edit`)."""
+        return await Copies(self.service, self.company).edit(tenant_id, user_id, name)
 
     async def check(self, tenant_id: str, user_id: str, name: str) -> SubmissionKind:
         """What :meth:`publish` would open for the caller's skill ``name``, or the error it would refuse with."""

@@ -1,4 +1,4 @@
-import type { CompanySkill, SkillSummary } from './api'
+import type { CompanySkill, SkillSummary, SyncState } from './api'
 
 /** What the skills panel says about a skill: one value per badge in the Submissions tab. */
 export type SkillStatus = 'public' | 'private' | 'in_review' | 'changes_requested' | 'checks_failed' | 'declined' | 'removal_in_review'
@@ -78,4 +78,21 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
         if (Math.abs(seconds) >= size) return format.format(Math.trunc(seconds / size), unit)
     }
     return 'just now'
+}
+
+/**
+ * What the sync pill of a copy says on hover: the same version, or which side changed. One "Out of
+ * sync" pill covers the three ways a copy differs; it may split into ahead and behind later.
+ */
+export function syncTip(sync: SyncState, version: number): string {
+    switch (sync) {
+        case 'in_sync':
+            return `Your personal copy is the same as version ${version} in the marketplace.`
+        case 'personal_ahead':
+            return `You changed your personal copy. The marketplace still has version ${version}.`
+        case 'marketplace_newer':
+            return `The marketplace has a newer version (${version}). Pull it to update your personal copy.`
+        case 'both_changed':
+            return `You changed your personal copy, and the marketplace has a newer version (${version}).`
+    }
 }

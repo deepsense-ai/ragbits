@@ -22,7 +22,8 @@ import { CONTROL_BORDER, FOCUS_RING, WithTip } from './controls'
 import { CopyButton, FileCard } from './FileCard'
 import { frontmatterName, MAX_TAGS, readSkillMd, WORKS_IN, withFrontmatterName, writeSkillMd, type InvocationMode, type SkillDocument, type SkillFields, type WorksIn } from './frontmatter'
 
-export type EditorTarget = { kind: 'new'; seed?: string } | { kind: 'edit'; skill: SkillSummary } | { kind: 'view'; skill: SkillSummary }
+/** `focus: 'name'` opens an edit on its Name field, to rename the skill. */
+export type EditorTarget = { kind: 'new'; seed?: string } | { kind: 'edit'; skill: SkillSummary; focus?: 'name' } | { kind: 'view'; skill: SkillSummary }
 
 export interface SkillEditorState {
     name: string
@@ -412,7 +413,7 @@ export function SkillEditor({ target, load, error, onStateChange, onCopy, loadFi
                         <input
                             id={ids.name}
                             type="text"
-                            autoFocus={target.kind === 'new'}
+                            autoFocus={target.kind === 'new' || (target.kind === 'edit' && target.focus === 'name')}
                             autoComplete="off"
                             spellCheck={false}
                             value={name}
@@ -446,7 +447,7 @@ export function SkillEditor({ target, load, error, onStateChange, onCopy, loadFi
                         <input
                             id={ids.description}
                             type="text"
-                            autoFocus={target.kind === 'edit'}
+                            autoFocus={target.kind === 'edit' && target.focus !== 'name'}
                             value={fields.description}
                             readOnly={readOnly}
                             onChange={(event) => update({ description: event.target.value })}

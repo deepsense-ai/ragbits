@@ -267,6 +267,26 @@ async def test_pin_reads_personal_and_company_of_same_name(db, files, tenant):
     assert await service.store.read_pinned(token, personal[0], "ref.md") == b"personal"
 
 
+async def test_a_source_with_its_own_company_version_replaces_the_whole_old_link(db, files, tenant: str) -> None:
+    store = SkillStore(db, files)
+    fork = {"kind": "fork", "from": "x", "from_namespace": "company", "company_version": 1}
+    await store.asave(tenant, "alice", bundle("y", "one"), source=fork)
+
+    pulled = await store.asave(tenant, "alice", bundle("y", "two"), source={"kind": "edit", "company_version": 4})
+
+    assert pulled.source == {"kind": "edit", "company_version": 4}
+
+
+async def test_a_source_with_no_link_keeps_the_whole_old_link(db, files, tenant: str) -> None:
+    store = SkillStore(db, files)
+    fork = {"kind": "fork", "from": "x", "from_namespace": "company", "company_version": 1}
+    await store.asave(tenant, "alice", bundle("y", "one"), source=fork)
+
+    saved = await store.asave(tenant, "alice", bundle("y", "two"), source={"kind": "editor"})
+
+    assert saved.source == {**fork, "kind": "editor"}
+
+
 async def test_a_rename_moves_the_files_and_a_pinned_turn_keeps_reading_the_old_ones(db, files, tenant):
     service = SkillService(db, files)
     await service.save_bundle(tenant, "alice", bundle("s", "one", **{"ref.md": b"old", "logo.png": b"\x89PNG"}))

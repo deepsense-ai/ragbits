@@ -19,12 +19,13 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@ragbits/agui-react'
+import type { ShellSurfaces } from '@ragbits/chat'
 import { bundleFromPicked, DEFAULT_UI_TEXT, fileToBase64, isWebUrl, suggestName, worksInLabel, worksInOf, type CompanySkill, type SkillDetail, type SkillFile, type SkillSummary, type SkillsListing, type SkillsUiText, type Submission } from './api'
 import { WORKS_IN, type WorksIn } from './frontmatter'
 import { Chip, type EditorTarget } from './SkillEditor'
-import { CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, Switch, WithTip } from './controls'
+import { CONTROL_BORDER, coreLocked, FOCUS_RING, NARROW, Placeholder, ROW_BUTTON, shippedLocked, StatusBadge, Switch, SyncPill, WithTip } from './controls'
 import { SkillPage, type SkillNamespace, type SkillPageTarget } from './SkillPage'
-import { byName, companyStatus, latestSync, personalStatus, relativeTime, STATUS_LABEL, type SkillStatus } from './status'
+import { byName, companyStatus, latestSync, personalStatus, relativeTime } from './status'
 
 export type SkillsTab = 'marketplace' | 'core' | 'personal' | 'submissions'
 
@@ -67,6 +68,12 @@ export interface SkillsPanelProps {
     onLoadFile?: (namespace: SkillNamespace, name: string, path: string) => Promise<SkillFile>
     /** Download a skill as a zip, for the page's export rows. */
     onExportSkill?: (namespace: SkillNamespace, name: string) => Promise<void>
+    /** Replace the caller's copy of their company skill with the marketplace version. */
+    onPull?: (name: string) => Promise<void>
+    /** Fork a company or shipped skill as a new personal skill; rejects with the reason it was refused. */
+    onFork?: (namespace: 'company' | 'shipped', name: string, newName: string) => Promise<void>
+    /** The widget's surfaces, for the skill page's modals. */
+    shell?: ShellSurfaces
 }
 
 /** The back link's words: "Marketplace", "Core"… */
@@ -99,39 +106,7 @@ export function tabSubtitle(tab: SkillsTab, publishing: boolean, ui: SkillsUiTex
     return line
 }
 
-const DOT: Record<SkillStatus, string> = {
-    public: 'bg-accent',
-    private: 'border border-ink-muted',
-    in_review: 'bg-warning',
-    removal_in_review: 'bg-warning',
-    changes_requested: 'bg-alert',
-    checks_failed: 'bg-alert',
-    declined: 'bg-ink-faint',
-}
-
-/** One badge style for every status, told apart by its dot; links to the pull request when there is one. */
-function StatusBadge({ name, status, submission, reviewNoun }: { name: string; status: SkillStatus; submission?: Submission | null; reviewNoun: string }) {
-    const text = STATUS_LABEL[status]
-    const badge = (
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2 py-0.5 text-xs text-ink-muted">
-            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${DOT[status]}`} />
-            {text}
-        </span>
-    )
-    const common = { 'data-testid': `status-${name}`, 'data-status': status }
-    if (!submission || submission.state === 'merged' || !isWebUrl(submission.url)) return <span {...common}>{badge}</span>
-    return (
-        <a {...common} href={submission.url} target="_blank" rel="noreferrer" aria-label={`${text}, open ${reviewNoun} #${submission.number}`}>
-            {badge}
-        </a>
-    )
-}
-
-
-// The sync slot shows only what the API knows: "Not published" for a skill submitted for the
-// first time. A personal copy of a company skill shows nothing yet: the API records which
-// company version the copy was made from (`source.company_version`), not whether the content
-// still matches, so a guess would be wrong right after a merge.
+// "Not published" for a skill submitted for the first time; a copy shows its `SyncPill` instead.
 function SyncSlot({ name, firstPublish }: { name: string; firstPublish?: Submission | null }) {
     if (!firstPublish) return null
     const tip = firstPublish.state === 'closed' ? 'Only in Personal. A reviewer declined it, so it is not in the marketplace.' : 'Only in Personal until a reviewer merges it.'
@@ -574,6 +549,9 @@ export function SkillsPanel({
     onLoadSkill,
     onLoadFile,
     onExportSkill,
+    onPull,
+    onFork,
+    shell,
 }: SkillsPanelProps) {
     const [ownTab, setOwnTab] = useState<SkillsTab>('marketplace')
     const tab = shownTab ?? ownTab
@@ -660,7 +638,14 @@ export function SkillsPanel({
     const personal = byName(listing?.skills.filter((skill) => skill.namespace === 'personal') ?? [])
     const core = company ? byName(company.filter((skill) => skill.tier === 'core')) : null
     const market = company ? byName(company.filter((skill) => skill.tier === 'contrib')) : null
-    const isCopy = (skill: SkillSummary) => company?.some((entry) => entry.name === skill.name && entry.mine) ?? false
+    // A copy is a personal skill named like one of the caller's own company skills; it shows its
+    // sync pill instead of when it was updated, and nothing from a server that does not send it.
+    const ownCompany = (name: string) => company?.find((entry) => entry.name === name && entry.mine) ?? null
+    const syncOf = (name: string): ReactNode => {
+        const own = ownCompany(name)
+        const copy = personal.find((entry) => entry.name === name)
+        return own && copy?.sync ? <SyncPill name={name} sync={copy.sync} version={own.version} /> : null
+    }
     // Merged first submissions are left out: the skill shows up as a company row after the next sync.
     const submissions: SubmissionRow[] | null =
         company && listing
@@ -814,7 +799,7 @@ export function SkillsPanel({
                         tier={skill.tier}
                         skill={<SkillCell title={`/${skill.name}`} description={skill.description} />}
                         a={ui.core_owner}
-                        b={<Updated name={skill.name} at={skill.synced_at} />}
+                        b={<Updated name={skill.name} at={skill.updated_at ?? skill.synced_at} />}
                         button={openButton ? openButton('company', skill.name) : <CompanyDetails skill={skill} />}
                         toggle={openButton ? undefined : <Switch name={skill.name} on locked={coreLocked(ui)} />}
                     />
@@ -874,7 +859,7 @@ export function SkillsPanel({
                                 tier={skill.tier}
                                 skill={<SkillCell title={`/${skill.name}`} description={skill.description} />}
                                 a={<span data-testid={`owner-${skill.name}`}>{skill.mine ? 'You' : (skill.author.display_name ?? skill.author.id)}</span>}
-                                b={skill.mine ? <SyncSlot name={skill.name} /> : <Updated name={skill.name} at={skill.synced_at} />}
+                                b={skill.mine ? syncOf(skill.name) : <Updated name={skill.name} at={skill.updated_at ?? skill.synced_at} />}
                                 button={openButton ? openButton('company', skill.name) : <CompanyDetails skill={skill} />}
                                 toggle={openButton ? undefined : <Switch name={skill.name} on={skill.added} busy={busy} onChange={(on) => setAdded(skill, on)} />}
                             />
@@ -961,7 +946,7 @@ export function SkillsPanel({
                                         )}
                                     </>
                                 }
-                                b={isCopy(skill) ? <SyncSlot name={skill.name} /> : <Updated name={skill.name} at={skill.updated_at} />}
+                                b={ownCompany(skill.name) ? syncOf(skill.name) : <Updated name={skill.name} at={skill.updated_at} />}
                                 button={
                                     openButton ? (
                                         openButton('personal', skill.name)
@@ -1083,6 +1068,22 @@ export function SkillsPanel({
                     company={page.namespace === 'company' ? (company?.find((entry) => entry.name === page.name) ?? null) : null}
                     summary={listing?.skills.find((entry) => entry.namespace === page.namespace && entry.name === page.name) ?? null}
                     personalNames={personal.map((entry) => entry.name)}
+                    marketplace={page.namespace === 'personal' ? (company?.find((entry) => entry.name === page.name) ?? null) : null}
+                    copy={page.namespace === 'company' ? (personal.find((entry) => entry.name === page.name) ?? null) : null}
+                    shell={shell}
+                    publishing={publishing}
+                    newBlocked={atLimit ? limitReason : null}
+                    onPull={onPull && ((name) => act(() => onPull(name)))}
+                    onSubmit={onPublish && ((name) => publish(name, ''))}
+                    onFork={
+                        onFork &&
+                        (async (namespace, name, newName) => {
+                            await onFork(namespace, name, newName)
+                            openPage({ namespace: 'personal', name: newName, from: 'personal' })
+                        })
+                    }
+                    onEditCompany={onEditCompany && ((target) => void act(() => onEditCompany(target)))}
+                    onSwitch={(namespace) => openPage({ namespace, name: page.name, from: page.from })}
                     ui={ui}
                     busy={busy}
                     load={onLoadSkill}

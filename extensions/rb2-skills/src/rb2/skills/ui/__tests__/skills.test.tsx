@@ -2,12 +2,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore } from '@ragbits/agui'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, newFileProblem, parseSkillsConfig, parseUiText, renameRefusal, skillTemplate, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type SkillsUiText, type Submission } from '../src/api'
+import { bundleFromPicked, clientCommand, composeSkillMd, DEFAULT_UI_TEXT, newFileProblem, parseSkillsConfig, parseUiText, renameRefusal, skillTemplate, SkillsClient, suggestName, type CompanySkill, type SkillDetail, type SkillSummary, type SkillsUiText, type Submission } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
 import { SkillsPanel, tabSubtitle } from '../src/SkillsPanel'
-import { companyStatus, latestSync, personalStatus, relativeTime } from '../src/status'
+import { companyStatus, latestSync, personalStatus, relativeTime, syncTip } from '../src/status'
 
 afterEach(() => {
     cleanup()
@@ -447,6 +447,26 @@ describe('SkillsPanel marketplace', () => {
         }
     })
 
+    it('says when a skill last changed in the repo, and when it was synced from an older server', () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
+        try {
+            panel({
+                company: [
+                    company({ name: 'dated', synced_at: '2026-12-15T11:59:30Z', updated_at: '2026-12-12T12:00:00Z' }),
+                    company({ name: 'old', synced_at: '2026-12-15T09:00:00Z' }),
+                    company({ name: 'house', tier: 'core', added: true, synced_at: '2026-12-15T11:59:30Z', updated_at: '2026-12-14T12:00:00Z' }),
+                ],
+            })
+            expect(screen.getByTestId('updated-dated')).toHaveTextContent('Updated 3 days ago')
+            expect(screen.getByTestId('updated-old')).toHaveTextContent('Updated 3 hours ago')
+            openTab('Core')
+            expect(screen.getByTestId('updated-house')).toHaveTextContent('Updated yesterday')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('gives every row an Open button and no publish or manage action', () => {
         panel({ company: [company({ name: 'theirs' }), company({ name: 'mine', mine: true, status: 'in_review', submission: submission({}) })], publishing: true, ...withPage })
         const open = screen.getByRole('button', { name: 'Open theirs' })
@@ -513,6 +533,59 @@ describe('SkillsPanel marketplace', () => {
         panel({ company: [company({})] })
         expect(screen.getByLabelText('Works in:')).toBeInTheDocument()
         expect(screen.queryByLabelText('Tags:')).toBeNull()
+    })
+})
+
+describe('copies in the lists', () => {
+    const listing = (sync: SkillSummary['sync']) => ({ format: 'f', limits, skills: [skill({ name: 'copy', menu_name: 'copy', sync, base_version: 2 }), skill({ name: 'own', menu_name: 'own' })] })
+    const mine = [company({ name: 'copy', mine: true, version: 3 }), company({ name: 'solo', mine: true, version: 1 })]
+
+    it('marks a copy In sync or Out of sync in Personal, and its hover says which side changed', () => {
+        const view = panel({ listing: listing('in_sync'), company: mine })
+        openTab('Personal')
+        expect(screen.getByTestId('sync-copy')).toHaveTextContent('In sync')
+        expect(screen.getByTestId('sync-copy')).toHaveAccessibleDescription('Your personal copy is the same as version 3 in the marketplace.')
+        expect(screen.queryByTestId('updated-copy')).toBeNull()
+        expect(screen.queryByTestId('sync-own')).toBeNull()
+
+        for (const sync of ['personal_ahead', 'marketplace_newer', 'both_changed'] as const) {
+            view.rerender({ listing: listing(sync), company: mine })
+            expect(screen.getByTestId('sync-copy')).toHaveTextContent('Out of sync')
+            expect(screen.getByTestId('sync-copy')).toHaveAttribute('data-sync', sync)
+            expect(screen.getByTestId('sync-copy')).toHaveAccessibleDescription(syncTip(sync, 3))
+        }
+    })
+
+    it('shows the pill on the caller’s Marketplace row that has a copy, and nothing on one without', () => {
+        panel({ listing: listing('marketplace_newer'), company: [...mine, company({ name: 'theirs', mine: false, synced_at: '2026-12-15T11:55:00Z' })] })
+        expect(screen.getByTestId('sync-copy')).toHaveTextContent('Out of sync')
+        expect(screen.queryByTestId('sync-solo')).toBeNull()
+        expect(screen.queryByTestId('sync-theirs')).toBeNull()
+        expect(screen.getByTestId('updated-theirs')).toBeInTheDocument()
+    })
+
+    it('says the direction in words for each state', () => {
+        expect(syncTip('personal_ahead', 4)).toBe('You changed your personal copy. The marketplace still has version 4.')
+        expect(syncTip('marketplace_newer', 4)).toBe('The marketplace has a newer version (4). Pull it to update your personal copy.')
+        expect(syncTip('both_changed', 4)).toBe('You changed your personal copy, and the marketplace has a newer version (4).')
+    })
+})
+
+describe('SkillsClient copies', () => {
+    it('pulls with replace and forks with the new name and namespace', async () => {
+        const fetch = vi.fn(async () => new Response(JSON.stringify(skill({})), { status: 201, headers: { 'content-type': 'application/json' } }))
+        vi.stubGlobal('fetch', fetch)
+        const client = new SkillsClient('http://api.test', undefined, vi.fn())
+        await client.pull('review')
+        await client.fork('shipped', 'house', 'house-copy')
+        const sent = fetch.mock.calls.map((call) => {
+            const [url, init] = call as unknown as [string, RequestInit]
+            return [String(url), JSON.parse(String(init.body))]
+        })
+        expect(sent).toEqual([
+            ['http://api.test/api/skills/company/edit', { name: 'review', replace: true }],
+            ['http://api.test/api/skills/company/fork', { name: 'house', new_name: 'house-copy', namespace: 'shipped' }],
+        ])
     })
 })
 
@@ -1246,6 +1319,25 @@ describe('SkillPage', () => {
         }
     })
 
+    it('dates About by the last change in the repo, else by the sync', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'))
+        try {
+            const dated = company({ name: 'review', synced_at: '2026-12-15T11:59:30Z', updated_at: '2026-12-12T12:00:00Z' })
+            const { unmount } = onPage({ company: [dated], page: { namespace: 'company', name: 'review', from: 'marketplace' } }, detailOf({ name: 'review' }))
+            await screen.findByTestId('file-text-SKILL.md')
+            expect(within(screen.getByTestId('page-about')).getAllByRole('definition').map((value) => value.textContent)).toContain('3 days ago')
+            unmount()
+
+            const old = company({ name: 'review', synced_at: '2026-12-14T12:00:00Z' })
+            onPage({ company: [old], page: { namespace: 'company', name: 'review', from: 'marketplace' } }, detailOf({ name: 'review' }))
+            await screen.findByTestId('file-text-SKILL.md')
+            expect(within(screen.getByTestId('page-about')).getAllByRole('definition').map((value) => value.textContent)).toContain('Yesterday')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('loads a file when it is opened, and says a binary file is not shown without asking for it', async () => {
         const files = [
             { path: 'examples.md', content_type: 'text/markdown', size: 3 },
@@ -1575,6 +1667,256 @@ describe('SkillPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
         await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
         await waitFor(() => expect(onPageChange).toHaveBeenCalledWith(null))
+    })
+})
+
+describe('SkillPage copies and forks', () => {
+    const pageDetail = (namespace: SkillSummary['namespace']): SkillDetail => ({ ...skill({ namespace }), body: 'Body.', skill_md: 'Body.', frontmatter: {} })
+    const personalPage = (props: Partial<PanelProps>) =>
+        panel({ onLoadSkill: vi.fn().mockResolvedValue(pageDetail('personal')), page: { namespace: 'personal', name: 'refund', from: 'personal' }, ...props })
+    const companyPage = (props: Partial<PanelProps>, namespace: 'company' | 'shipped' = 'company') =>
+        panel({ onLoadSkill: vi.fn().mockResolvedValue(pageDetail(namespace)), page: { namespace, name: 'refund', from: 'marketplace' }, ...props })
+    const copy = (over: Partial<SkillSummary> = {}) => skill({ sync: 'marketplace_newer', base_version: 2, source: { kind: 'edit', company_version: 2 }, revision_number: 5, ...over })
+    const controls = () => within(screen.getByTestId('page-controls')).getAllByRole('button').map((button) => button.textContent?.trim())
+
+    it('gives a copy Edit, Pull and Delete, its sync pill, "Copy of version N" and the version switch', () => {
+        const onPageChange = vi.fn()
+        personalPage({ listing: { format: 'f', limits, skills: [copy()] }, company: [company({ mine: true, version: 3 })], onPull: vi.fn(), onDelete: vi.fn(), publishing: true, onPublish: vi.fn(), onPageChange })
+        expect(controls()).toEqual(['Edit', 'Pull', 'Delete'])
+        expect(screen.getByTestId('sync-refund')).toHaveTextContent('Out of sync')
+        expect(screen.getByTestId('sync-refund')).toHaveAccessibleDescription('The marketplace has a newer version (3). Pull it to update your personal copy.')
+        expect(within(screen.getByTestId('page-about')).getAllByRole('definition').map((value) => value.textContent)).toEqual(['You', 'Copy of version 2'])
+        expect(screen.getByTestId('version-personal')).toHaveAttribute('aria-current', 'page')
+        expect(screen.queryByTestId('version-submission')).toBeNull()
+        fireEvent.click(screen.getByTestId('version-company'))
+        expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'company', name: 'refund', from: 'personal' })
+    })
+
+    it('opens the sync tooltip below the pill on the page, so the header does not cut it off', () => {
+        personalPage({ listing: { format: 'f', limits, skills: [copy()] }, company: [company({ mine: true, version: 3 })], onPull: vi.fn(), onDelete: vi.fn() })
+        const tip = screen.getByTestId('sync-tip-refund')
+        expect(tip.className).toContain('top-full')
+        expect(tip.className).not.toContain('bottom-full')
+    })
+
+    it('asks before Pull, says changes are lost, and blocks Pull when the copy is in sync', async () => {
+        const onPull = vi.fn().mockResolvedValue(undefined)
+        const view = personalPage({ listing: { format: 'f', limits, skills: [copy({ sync: 'both_changed' })] }, company: [company({ mine: true, version: 3 })], onPull })
+        fireEvent.click(screen.getByTestId('page-pull'))
+        expect(await screen.findByText('Pull version 3?')).toBeInTheDocument()
+        expect(screen.getByText('Your personal copy is replaced with version 3 from the marketplace. Your changes in it are lost.')).toBeInTheDocument()
+        expect(onPull).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm pull refund' }))
+        await waitFor(() => expect(onPull).toHaveBeenCalledWith('refund'))
+
+        view.rerender({ listing: { format: 'f', limits, skills: [copy({ sync: 'in_sync' })] }, company: [company({ mine: true, version: 3 })], onPull, onLoadSkill: vi.fn().mockResolvedValue(pageDetail('personal')), page: { namespace: 'personal', name: 'refund', from: 'personal' } })
+        expectBlocked(screen.getByTestId('page-pull'), 'Nothing to pull: your copy is the same as version 3.')
+        fireEvent.click(screen.getByTestId('page-pull'))
+        expect(onPull).toHaveBeenCalledTimes(1)
+    })
+
+    it('says "gone for good" only for a skill with no marketplace version of its own', async () => {
+        const onDelete = vi.fn().mockResolvedValue(undefined)
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, onDelete })
+        fireEvent.click(screen.getByTestId('page-delete'))
+        expect(await screen.findByText('It is only in Personal, so it is gone for good.')).toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('skill-delete-confirm-cancel'))
+        expect(onDelete).not.toHaveBeenCalled()
+        cleanup()
+
+        personalPage({ listing: { format: 'f', limits, skills: [copy()] }, company: [company({ mine: true, version: 3 })], onDelete })
+        fireEvent.click(screen.getByTestId('page-delete'))
+        expect(await screen.findByText('Your personal copy goes. Version 3 stays in the marketplace.')).toBeInTheDocument()
+        expect(screen.queryByText(/gone for good/)).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
+        await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+    })
+
+    it('blocks Delete while the skill is in review, and allows it once the review ended', () => {
+        for (const state of ['open', 'changes_requested', 'checks_failed'] as const) {
+            personalPage({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state }) })] }, onDelete: vi.fn() })
+            expectBlocked(screen.getByTestId('page-delete'), 'Not allowed: it is in review. You can delete it after the review ends.')
+            cleanup()
+        }
+        personalPage({ listing: { format: 'f', limits, skills: [skill({ submission: submission({ state: 'closed' }) })] }, onDelete: vi.fn() })
+        expect(screen.getByTestId('page-delete')).not.toHaveAttribute('aria-disabled')
+    })
+
+    it('gives a skill only in Personal Submit, blocked with its reason when it cannot be submitted', async () => {
+        const onPublish = vi.fn().mockResolvedValue(undefined)
+        const reasonFor = (over: Partial<SkillSummary>, props: Partial<PanelProps> = {}) => {
+            personalPage({ listing: { format: 'f', limits, skills: [skill(over)] }, publishing: true, onPublish, ...props })
+            const button = screen.getByTestId('page-submit')
+            const reason = button.getAttribute('aria-disabled') ? button.getAttribute('aria-describedby') && document.getElementById(button.getAttribute('aria-describedby')!)?.textContent : null
+            cleanup()
+            return reason
+        }
+        expect(reasonFor({}, { publishing: false })).toBe('Coming soon')
+        expect(reasonFor({ unavailable: [{ kind: 'scripts', detail: 'scripts/run.sh', executes: true }] })).toBe('Not allowed: skills that run scripts cannot be submitted yet.')
+        expect(reasonFor({ submission: submission({ state: 'open' }) })).toBe('Not allowed: it is in review already.')
+        expect(reasonFor({ submission: submission({ state: 'changes_requested' }) })).toBeNull()
+        expect(reasonFor({ submission: submission({ state: 'checks_failed' }) })).toBeNull()
+        expect(reasonFor({}, { company: [company({ mine: false })] })).toBe('A marketplace skill has this name, so you cannot submit yours. Rename it to submit it.')
+        expect(reasonFor({}, { company: [company({ mine: false, tier: 'core' })] })).toBe('A core skill has this name, so you cannot submit yours. Rename it to submit it.')
+        expect(reasonFor({})).toBeNull()
+
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish, company: [company({ mine: false })] })
+        expect(screen.getByTestId('name-taken')).toHaveAccessibleDescription(/A marketplace skill has this name/)
+        fireEvent.click(screen.getByTestId('page-submit'))
+        expect(onPublish).not.toHaveBeenCalled()
+        cleanup()
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish })
+        fireEvent.click(screen.getByTestId('page-submit'))
+        await waitFor(() => expect(onPublish).toHaveBeenCalledWith('refund', ''))
+    })
+
+    it('offers Rename on a skill whose name a marketplace skill took, opening the editor on its Name', () => {
+        const onEdit = vi.fn()
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish: vi.fn(), onEdit, company: [company({ mine: false })] })
+        expect(screen.getByTestId('name-taken')).toHaveAccessibleDescription('A marketplace skill has this name, so you cannot submit yours. Rename it to submit it.')
+        expect(controls()).toEqual(['Edit', 'Rename', 'Submit'])
+        fireEvent.click(screen.getByRole('button', { name: 'Rename refund' }))
+        expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name: 'refund' }), focus: 'name' })
+        cleanup()
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, publishing: true, onPublish: vi.fn(), onEdit })
+        expect(screen.queryByRole('button', { name: 'Rename refund' })).toBeNull()
+    })
+
+    it('offers Rename for a name the marketplace refuses, with no marketplace skill of that name', () => {
+        for (const [name, reason] of [
+            ['pr_review', 'Not allowed: the marketplace takes no _ in a name. Rename it with - instead to submit it.'],
+            ['pr--review', 'Not allowed: the marketplace takes no -- in a name. Rename it to submit it.'],
+            ['claude-notes', 'Not allowed: the marketplace takes no name with “claude” or “anthropic” in it. Rename it to submit it.'],
+        ] as const) {
+            const onEdit = vi.fn()
+            const onPublish = vi.fn()
+            personalPage({ listing: { format: 'f', limits, skills: [skill({ name, menu_name: name })] }, publishing: true, onPublish, onEdit, page: { namespace: 'personal', name, from: 'personal' } })
+            expectBlocked(screen.getByTestId('page-submit'), reason)
+            expect(controls()).toEqual(['Edit', 'Rename', 'Submit'])
+            fireEvent.click(screen.getByRole('button', { name: `Rename ${name}` }))
+            expect(onEdit).toHaveBeenCalledWith({ kind: 'edit', skill: expect.objectContaining({ name }), focus: 'name' })
+            fireEvent.click(screen.getByTestId('page-submit'))
+            expect(onPublish).not.toHaveBeenCalled()
+            cleanup()
+        }
+    })
+
+    it('offers Fork on a skill the caller does not own, with the new name prefilled, and opens the fork', async () => {
+        const onFork = vi.fn().mockRejectedValueOnce(new Error("'refund-copy' is the name of a core skill")).mockResolvedValue(undefined)
+        const onPageChange = vi.fn()
+        companyPage({ company: [company({ source_url: 'https://github.test/refund' })], onFork, onPageChange })
+        expect(within(screen.getByTestId('page-actions')).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['Fork', 'Report'])
+        expect(screen.getByTestId('page-source')).toBeInTheDocument()
+        expect(screen.queryByTestId('page-controls')).toBeNull()
+        fireEvent.click(screen.getByTestId('page-fork'))
+        const input = await screen.findByLabelText('Name of your fork')
+        expect(input).toHaveValue('refund-copy')
+        fireEvent.click(screen.getByTestId('skill-fork-confirm'))
+        expect(await screen.findByTestId('skill-fork-error')).toHaveTextContent('is the name of a core skill')
+        fireEvent.change(input, { target: { value: '' } })
+        expectBlocked(screen.getByTestId('skill-fork-confirm'), 'Nothing to fork yet: give your fork a name.')
+        fireEvent.change(input, { target: { value: 'my-refund' } })
+        fireEvent.click(screen.getByTestId('skill-fork-confirm'))
+        await waitFor(() => expect(onFork).toHaveBeenLastCalledWith('company', 'refund', 'my-refund'))
+        await waitFor(() => expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'personal', name: 'my-refund', from: 'personal' }))
+    })
+
+    it('offers Fork on a shipped skill, and blocks it at the personal limit', () => {
+        const onFork = vi.fn()
+        companyPage({ listing: { format: 'f', limits: { ...limits, max_personal_skills: 1 }, skills: [skill({ namespace: 'shipped' }), skill({ name: 'mine', menu_name: 'mine' })] }, onFork }, 'shipped')
+        expectBlocked(screen.getByTestId('page-fork'), 'You keep the most skills allowed (1); delete one first.')
+    })
+
+    it('gives the caller’s own marketplace skill Pull, no Edit, and the switch, Personal blocked without a copy', () => {
+        companyPage({ company: [company({ mine: true })], onEditCompany: vi.fn(), onPull: vi.fn(), onFork: vi.fn() })
+        expect(screen.queryByTestId('page-fork')).toBeNull()
+        expect(screen.queryByTestId('page-edit')).toBeNull()
+        expect(controls()).toEqual(['Pull'])
+        expect(screen.getByTestId('version-company')).toHaveAttribute('aria-current', 'page')
+        expectBlocked(screen.getByTestId('version-personal'), 'Nothing to show: you have no personal copy. Pull makes one.')
+    })
+
+    it('makes the copy when Pull is pressed on the caller’s own marketplace skill without one, then shows it', async () => {
+        const onEditCompany = vi.fn()
+        const onPull = vi.fn().mockResolvedValue(undefined)
+        const onPageChange = vi.fn()
+        companyPage({ company: [company({ mine: true })], onEditCompany, onPull, onPageChange })
+        fireEvent.click(screen.getByTestId('page-pull'))
+        await waitFor(() => expect(onPull).toHaveBeenCalledWith('refund'))
+        await waitFor(() => expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'personal', name: 'refund', from: 'marketplace' }))
+        expect(onEditCompany).not.toHaveBeenCalled()
+    })
+
+    it('gives the caller’s own marketplace skill with a copy no Edit and no Pull: the switch leads to the copy', () => {
+        const onPageChange = vi.fn()
+        companyPage({ listing: { format: 'f', limits, skills: [copy()] }, company: [company({ mine: true, version: 3 })], onEditCompany: vi.fn(), onPull: vi.fn(), onPageChange })
+        expect(screen.queryByTestId('page-edit')).toBeNull()
+        expect(screen.queryByTestId('page-pull')).toBeNull()
+        fireEvent.click(screen.getByTestId('version-personal'))
+        expect(onPageChange).toHaveBeenLastCalledWith({ namespace: 'personal', name: 'refund', from: 'marketplace' })
+    })
+
+    it('marks the current version clearly, keeps aria-current, and opens the header reasons below', () => {
+        const tipOf = (element: HTMLElement) => document.getElementById(element.getAttribute('aria-describedby')!)!
+        companyPage({ company: [company({ mine: true })], onEditCompany: vi.fn() })
+        const current = screen.getByTestId('version-company')
+        expect(current).toHaveAttribute('aria-current', 'page')
+        expect(current.className.split(' ')).toEqual(expect.arrayContaining(['bg-accent-soft!', 'text-accent!', 'font-semibold']))
+        expect(screen.getByTestId('version-switch').className).not.toContain('overflow-hidden')
+        for (const id of ['version-personal']) {
+            expect(screen.getByTestId(id).className).not.toContain('bg-accent-soft')
+            expect(tipOf(screen.getByTestId(id)).className).toContain('top-full')
+        }
+        cleanup()
+        companyPage({ listing: { format: 'f', limits: { ...limits, max_personal_skills: 1 }, skills: [skill({ name: 'mine', menu_name: 'mine' })] }, company: [company({})], onFork: vi.fn() })
+        expect(tipOf(screen.getByTestId('page-fork')).className).toContain('top-full')
+        expect(screen.getByTestId('page-report-reason').className).toContain('top-full')
+    })
+
+    it('keeps one header and grid on both sides of the caller’s own skill, with its status and Popularity', () => {
+        const own = company({ mine: true, status: 'in_review', tags: ['Finance'], counts: { votes: 4, installs: 9 }, submission: submission({ number: 8, url: 'https://github.test/pull/8' }) })
+        const listing = { format: 'f', limits, skills: [copy({ tags: ['Finance'], submission: submission({ number: 9, url: 'https://github.test/pull/9' }) })] }
+        const layout = () => {
+            const grid = screen.getByTestId('page-grid')
+            const side = within(grid).getByTestId('page-side')
+            const badge = screen.getByTestId('status-refund')
+            return {
+                title: screen.getByRole('heading', { level: 3, name: 'refund' }).hasAttribute('data-page-title'),
+                main: within(within(grid).getByTestId('page-main')).queryByRole('region', { name: 'Files' }) !== null,
+                side: within(side).getAllByRole('region').map((section) => section.getAttribute('aria-label')),
+                tags: screen.getByTestId('page-tags').textContent,
+                switch: within(screen.getByTestId('page-actions')).queryByTestId('version-switch') !== null,
+                status: [badge.dataset.status, badge.getAttribute('href')],
+                popularity: within(side).getByTestId('page-popularity').textContent,
+            }
+        }
+        const expected = {
+            title: true,
+            main: true,
+            side: ['Control panel', 'About', 'Popularity', 'Try it out'],
+            tags: 'Finance',
+            switch: true,
+            status: ['in_review', 'https://github.test/pull/9'],
+            popularity: 'Votes4Installs9',
+        }
+        // With a copy, the marketplace side has no controls of its own: the switch leads to the copy.
+        companyPage({ listing, company: [own], onEditCompany: vi.fn(), onPull: vi.fn() })
+        expect(layout()).toEqual({ ...expected, side: ['About', 'Popularity', 'Try it out'] })
+        cleanup()
+        personalPage({ listing, company: [own], onPull: vi.fn(), onDelete: vi.fn() })
+        expect(layout()).toEqual(expected)
+    })
+
+    it('shows no status badge and no Popularity on a personal skill that is not a copy', () => {
+        personalPage({ listing: { format: 'f', limits, skills: [skill({})] }, company: [company({ name: 'other', mine: true })] })
+        expect(screen.getByTestId('page-side')).toBeInTheDocument()
+        expect(screen.queryByTestId('status-refund')).toBeNull()
+        expect(screen.queryByTestId('page-popularity')).toBeNull()
+    })
+
+    it('says where a fork came from', () => {
+        personalPage({ listing: { format: 'f', limits, skills: [skill({ revision_number: 2, source: { kind: 'editor', from: 'review', from_namespace: 'company', company_version: 4 } })] } })
+        expect(within(screen.getByTestId('page-about')).getAllByRole('definition').map((value) => value.textContent)).toEqual(['You', '2', 'review, version 4'])
     })
 })
 
@@ -1961,6 +2303,9 @@ describe('SkillEditor', () => {
         await waitFor(() => expect(screen.getByTestId('skill-description-input')).toHaveFocus())
         cleanup()
         render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+        expect(screen.getByTestId('skill-name-input')).toHaveFocus()
+        cleanup()
+        render(<SkillEditor target={{ kind: 'edit', skill: skill({}), focus: 'name' }} load={vi.fn().mockResolvedValue(detail({ skill_md: '---\ndescription: x\n---\nBody\n' }))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
         expect(screen.getByTestId('skill-name-input')).toHaveFocus()
     })
 
@@ -2693,6 +3038,29 @@ describe('skills plugin', () => {
         expect(JSON.parse(String(save?.init?.body))).toEqual({ name: 'refund', skill_md: stored.replace('name: refund', 'name: money-back'), files: { 'examples.md': '- two\n' }, new_name: 'money-back', base_revision: 'r1' })
         expect(calls.some((call) => call.url.includes('/api/skills/file?') && call.url.includes('name=refund') && call.url.includes('path=examples.md'))).toBe(true)
         expect(await screen.findByRole('heading', { name: 'money-back' })).toBeInTheDocument()
+    })
+
+    it('opens a copy in the editor with its Name read-only and the copy reason', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (url.endsWith('/api/skills/company')) return json({ format: 'f', skills: [company({ mine: true })] })
+                if (url.includes('/api/skills/skill?')) return json({ ...skill({}), body: 'Body', skill_md: '---\ndescription: x\n---\n\nBody\n', frontmatter: {} })
+                return json(listing([skill({ sync: 'in_sync' })]))
+            })
+        )
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        await screen.findByTestId('skills-panel')
+        fireEvent.click(screen.getByRole('tab', { name: /^Personal/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Open refund' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit refund' }))
+        await screen.findByTestId('skills-editor')
+        const name = await screen.findByLabelText('Name')
+        expect(name).toHaveAttribute('readonly')
+        expect(name).toHaveAccessibleDescription('A copy keeps the name of its marketplace skill.')
     })
 
     const openEditorOf = async (stored: string) => {

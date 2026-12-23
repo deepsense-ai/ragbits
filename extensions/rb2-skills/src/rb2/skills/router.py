@@ -14,7 +14,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,9 +33,18 @@ from .bundle import (
 )
 from .catalog import ResolvedSkill, SkillCatalog, from_record
 from .company import CompanySkills, NameTaken, NoSuchSkill, NotAuthor
+from .copies import Copies, Sync
 from .responses import CompanySkillResponse, CompanySkillsResponse, SubmissionResponse
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
-from .store import EXTENSION_ID, RenameRefused, SkillAlreadyExists, SkillChanged, SkillRecord, load_company_for
+from .store import (
+    EXTENSION_ID,
+    InReview,
+    RenameRefused,
+    SkillAlreadyExists,
+    SkillChanged,
+    SkillRecord,
+    load_company_for,
+)
 from .submissions import PublishFailed, Submission, Submissions
 
 logger = logging.getLogger("serve")
@@ -109,6 +118,11 @@ def _company(request: Request) -> CompanySkills:
     return _extension(request).company_for(database(request))
 
 
+def _copies(request: Request) -> Copies:
+    service = _service(request)
+    return Copies(service, CompanySkills(service))
+
+
 def _submissions(request: Request) -> Submissions:
     """The publishing service; 404 when the app gave no publisher."""
     extension = _extension(request)
@@ -118,10 +132,11 @@ def _submissions(request: Request) -> Submissions:
 
 
 def refused(exc: SkillError) -> HTTPException:
-    """The HTTP answer for a skill error: 502 publisher failed, 409 taken, 403 not the author, 404 missing, else 422."""
+    """The HTTP answer for a skill error: 502 publisher failed, 409 taken or in review, 403 not the author,
+    404 missing, else 422."""
     if isinstance(exc, PublishFailed):
         status = 502
-    elif isinstance(exc, NameTaken | SkillAlreadyExists | RenameRefused | SkillChanged):
+    elif isinstance(exc, NameTaken | SkillAlreadyExists | InReview | RenameRefused | SkillChanged):
         status = 409
     elif isinstance(exc, NotAuthor):
         status = 403
@@ -141,6 +156,10 @@ async def _submissions_of(request: Request, principal: Principal) -> dict[str, S
     if not _extension(request).publishing_enabled:
         return {}
     return await _submissions(request).for_user(principal.tenant_key, _identified(principal))
+
+
+def sync_payload(sync: Sync | None) -> dict[str, Any]:
+    return {"sync": None if sync is None else sync.state, "base_version": None if sync is None else sync.base_version}
 
 
 def _decode(field: str, value: str) -> bytes:
@@ -195,9 +214,14 @@ async def _catalog(request: Request, principal: Principal) -> tuple[SkillCatalog
 
 @router.get("/api/skills")
 async def api_list_skills(request: Request, principal: Principal = Depends(get_principal)) -> dict:
-    """Every skill this caller can see: the shipped set and their own, with mode and what is unavailable."""
+    """Every skill this caller can see: the shipped set and their own, with mode and what is unavailable.
+
+    A personal skill carries its submission, and, when it is a copy of the caller's own company
+    skill, its ``sync`` state and the ``base_version`` it was made from (both ``null`` otherwise).
+    """
     catalog, records = await _catalog(request, principal)
     submissions = await _submissions_of(request, principal)
+    syncs = await _copies(request).sync_states(principal.tenant_key, _identified(principal), records.values())
     return {
         "format": FORMAT_VERSION,
         "skills": [
@@ -206,7 +230,10 @@ async def api_list_skills(request: Request, principal: Principal = Depends(get_p
                     skill, catalog, record=records.get(skill.name) if skill.namespace == "personal" else None
                 ),
                 **(
-                    {"submission": submission_payload(submissions.get(skill.name))}
+                    {
+                        "submission": submission_payload(submissions.get(skill.name)),
+                        **sync_payload(syncs.get(skill.name)),
+                    }
                     if skill.namespace == "personal"
                     else {}
                 ),
@@ -435,9 +462,16 @@ async def api_export_skill(request: Request, name: str, principal: Principal = D
 
 @router.delete("/api/skills/personal", status_code=204)
 async def api_delete_skill(request: Request, name: str, principal: Principal = Depends(get_principal)) -> Response:
-    """Remove one of the caller's skills. Not theirs and not there read the same: 404."""
+    """Remove one of the caller's skills. Not theirs and not there read the same: 404.
+
+    409 while a pull request of it is open or has changes requested.
+    """
     service = _service(request)
-    if not await service.delete(principal.tenant_key, _identified(principal), name):
+    try:
+        deleted = await service.delete(principal.tenant_key, _identified(principal), name)
+    except SkillError as exc:
+        raise refused(exc) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail="no such skill")
     return Response(status_code=204)
 
@@ -475,9 +509,12 @@ class PublishRequest(BaseModel):
 
 
 class EditRequest(BaseModel):
+    """``replace`` pulls the marketplace version over an existing copy instead of refusing with 409."""
+
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=64)
+    replace: bool = False
 
 
 @router.post("/api/skills/personal/publish", status_code=201, response_model=SubmissionResponse)
@@ -505,10 +542,52 @@ async def api_publish_skill(
 async def api_edit_company_skill(
     body: EditRequest, request: Request, principal: Principal = Depends(get_principal)
 ) -> dict:
-    """Copy the author's company skill into their personal skills, the working copy of a new version."""
-    submissions = _submissions(request)
+    """Copy the author's company skill into their personal skills, the working copy of a new version.
+
+    With ``replace``, the marketplace version replaces the copy (Pull). Needs no publisher.
+    """
     try:
-        record = await submissions.edit(principal.tenant_key, _identified(principal), body.name)
+        record = await _copies(request).edit(
+            principal.tenant_key, _identified(principal), body.name, replace=body.replace
+        )
+    except SkillError as exc:
+        raise refused(exc) from exc
+    catalog, records = await _catalog(request, principal)
+    skill = catalog.resolve(f"personal/{record.name}")
+    assert skill is not None
+    return skill_payload(skill, catalog, record=records[record.name])
+
+
+class ForkRequest(BaseModel):
+    """Fork the company (or shipped) skill ``name`` as the caller's new personal skill ``new_name``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    new_name: str = Field(min_length=1, max_length=64)
+    namespace: Literal["company", "shipped"] = "company"
+
+
+@router.post("/api/skills/company/fork", status_code=201)
+async def api_fork_skill(body: ForkRequest, request: Request, principal: Principal = Depends(get_principal)) -> dict:
+    """Copy a company or shipped skill into a new personal skill, its frontmatter ``name`` set to ``new_name``.
+
+    The name rules of a new skill apply: 422 for a name the format refuses, 409 for a name the
+    caller already uses, a core skill's name or someone else's marketplace skill's name, and at
+    the per-user limit. 404 for a skill the caller cannot open. Needs no publisher.
+    """
+    copies = _copies(request)
+    user_id = _identified(principal)
+    try:
+        if body.namespace == "shipped":
+            shipped = _extension(request).skill_set.permitted(await held_scopes(request.app, principal)).get(body.name)
+            if shipped is None:
+                raise HTTPException(status_code=404, detail="no such skill")
+            record = await copies.fork_shipped(principal.tenant_key, user_id, shipped.bundle, body.new_name)
+        else:
+            record = await copies.fork_company(principal.tenant_key, user_id, body.name, body.new_name)
+    except LimitReached as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SkillError as exc:
         raise refused(exc) from exc
     catalog, records = await _catalog(request, principal)
@@ -539,6 +618,7 @@ async def api_remove_company_skill(
 
 __all__ = [
     "EditRequest",
+    "ForkRequest",
     "ImportRequest",
     "PublishRequest",
     "RenameRequest",
@@ -548,4 +628,5 @@ __all__ = [
     "router",
     "skill_payload",
     "submission_payload",
+    "sync_payload",
 ]

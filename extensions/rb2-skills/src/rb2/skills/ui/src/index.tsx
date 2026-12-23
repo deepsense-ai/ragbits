@@ -247,6 +247,9 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     onLoadFile={loadFile}
                     onExportSkill={download}
                     onDelete={(skill) => guarded(() => client.remove(skill.name))}
+                    onPull={(name) => guarded(() => client.pull(name)).then(() => undefined)}
+                    onFork={(namespace, name, newName) => guarded(() => client.fork(namespace, name, newName)).then(() => undefined)}
+                    shell={ctx.shell}
                 />
             </ShellSurface>
             {/* The editor is a drawer over the panel: the list stays in view, Esc closes the drawer alone. */}

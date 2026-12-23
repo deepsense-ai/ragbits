@@ -15,7 +15,7 @@ from rb2.core.files import DatabaseFileStorage, LocalDirectoryFileStorage
 from rb2.skills import SkillService, skills
 from rb2.skills.bundle import SKILL_FILE, SkillError
 from rb2.skills.company import CompanySkills, MirroredSkill, NameTaken, NoSuchSkill, NotAuthor
-from rb2.skills.store import SkillAlreadyExists
+from rb2.skills.store import InReview, SkillAlreadyExists
 from rb2.skills.submissions import PublishFailed, PullRequest, Submissions, SubmissionState
 
 SKILL_MD = b"---\ndescription: Reviews a pull request\n---\n\nRead the diff.\n"
@@ -523,6 +523,36 @@ async def test_publish_takes_a_description_of_exactly_1024_characters(
 
     await submissions.publish(tenant, "alice", "review")
     assert [p["name"] for p in publisher.proposed] == ["review"]
+
+
+async def test_a_skill_cannot_be_deleted_while_its_pull_request_is_open_or_waits_for_fixes(
+    submissions: Submissions, service: SkillService, publisher: FakePublisher, tenant: str
+) -> None:
+    await service.import_files(tenant, "alice", "review", FILES)
+    await submissions.publish(tenant, "alice", "review")
+
+    for state in ("open", "changes_requested", "checks_failed"):
+        publisher.states[1] = state
+        await submissions.refresh(tenant)
+        with pytest.raises(InReview, match="after the review ends"):
+            await service.delete(tenant, "alice", "review")
+        assert await service.get(tenant, "alice", "review") is not None
+
+    publisher.states[1] = "closed"
+    await submissions.refresh(tenant)
+    assert await service.delete(tenant, "alice", "review") is True
+    assert await submissions.for_user(tenant, "alice") == {}
+
+
+async def test_a_copy_of_a_marketplace_skill_can_be_deleted(
+    submissions: Submissions, service: SkillService, company: CompanySkills, tenant: str
+) -> None:
+    await company.sync(tenant, "contrib", "c1", [MirroredSkill("review", FILES, "skills/review")])
+    await company.set_author(tenant, "review", "alice")
+    await submissions.edit(tenant, "alice", "review")
+
+    assert await service.delete(tenant, "alice", "review") is True
+    assert await company.get(tenant, "review") is not None
 
 
 async def test_a_publish_that_a_rename_overtakes_writes_no_submission_and_logs_the_pull_request(
